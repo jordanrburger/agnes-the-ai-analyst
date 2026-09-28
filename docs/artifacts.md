@@ -1827,6 +1827,12 @@ menu and the detail page never disagree on its shape; the share id, like
 Ask-mode embed codes (`POST .../embed-codes` with `purpose: "ask"`) are
 minted only under the same two gates — `409 artifact_chat_disabled`
 otherwise — so a code and the companion session are refused by one rule.
+Who may mint one is the rule the companion page and the binding use
+(`resolve_agent_artifact` + `agent_read_level`): a grant, or — by the
+CURRENT share id only — a signed-in reader of a public link with no grant
+of their own; the page therefore mints by the ref it was opened with, and a
+rotated link cuts the mint off with the page. A plain `embed` code (the
+compare modal) keeps the narrower internal-id rule it always had.
 
 The companion profile itself, `artifact-companion` (`app/chat/profiles.py`,
 `app/chat/artifact_companion.py`), runs behind the same two gates: a session
@@ -1948,8 +1954,35 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   text-only chip above the composer with a remove button; it is sent with
   the reader's next message as `selection` on the `user_msg` frame
   (`BuilderPreview.send(text, {selection})`) and nothing runs or is charged
-  until Send. Later versions of this page may reuse the same server-side
-  verification the comment anchor uses.
+  until Send.
+- *Grounding.* The server never trusts the frame's claim
+  (`app/chat/artifact_selection.py`, called from the WebSocket route before
+  the message is persisted). The field is honoured only on an
+  `artifact-companion` session — on any other session, or from a co-driver,
+  the whole frame is refused with a `user_message_nack` naming
+  `selection_unsupported`, never silently stripped — and re-parsed under the
+  caps (`exact` 1..2000, `prefix`/`suffix` ≤ 64, text only, no other key;
+  `selection_invalid` otherwise). `exact` is then verified against the text
+  of the version the conversation is BOUND to (never the head), read as the
+  reader through the same resolution as the page (a reader who lost the
+  artifact gets the companion's `companion_access` refusal and nothing is
+  persisted), with the comment anchor's normalisation (`text_of_html`) made
+  whitespace-insensitive on both sides — the frame helper joins adjacent
+  table-cell text nodes with no separator, so a selection across cells must
+  still verify. A passage that occurs more than once is narrowed by its
+  prefix/suffix; if that does not single one out it is verified but reported
+  as occurring N times. A passage not found at all is kept as "what the
+  reader saw on screen, unverified" — script-rendered text is legitimate and
+  must not refuse the turn. What is persisted as the user message is ONE
+  server-rendered block ahead of the reader's own text: a verdict line built
+  from bounded values only (the version number, the count), then the quote
+  and its context inside the same nonce-fenced untrusted envelope
+  `artifact_read` uses (`fence_untrusted`) — the persona already treats
+  fenced content as data — then the question. The transcript, a restore and
+  "Open in full chat" all carry that block; the companion page shows a
+  restored row as the chip it was sent with. The audit row
+  `chat.companion_selection` records the verdict and lengths only, never the
+  quote.
 - *The chat.* A `BuilderPreview` session created with
   `{profile: "artifact-companion", profile_context: {artifact_id: <ref as
   given>, version: <n>}}` on the web surface, no `agent_slug` (a pinned
@@ -1961,11 +1994,11 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   turned off". On load the page looks for the reader's live companion
   session on this artifact (`GET /api/chat/sessions?profile=artifact-
   companion&subject=<ref>`) and adopts it with its transcript only when the
-  row reports the version it is bound to (`profile_context.version`) and
-  that is this page's version — a companion session is pinned to one
-  version, and *Switch to latest* (`?v=<head>`) starts a new one. The
-  listing does not project `profile_context` yet, so a page load currently
-  starts a fresh session.
+  row reports the version it is bound to (`profile_context.version` — the
+  one thing of the binding the listing projects on a companion row; never
+  the pin or the stored reference) and that is this page's version — a
+  companion session is pinned to one version, and *Switch to latest*
+  (`?v=<head>`) starts a new one.
 - *Headers.* The page sends its own Content-Security-Policy — the site
   default's three clauses restated (`frame-ancestors 'none'; object-src
   'none'; base-uri 'self'`) plus `img-src 'self' data:` (an assistant answer
@@ -1975,9 +2008,26 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   initials instead of an OAuth avatar and an externally hosted
   `instance_favicon` falls back to the built-in icon; operator
   `custom_scripts` that load remote images do not load on this page.
-- *"Open in full chat"* is a reserved slot in the toolbar (`#ask-open-full`)
-  until the endpoint that copies the conversation into a full-policy session
-  lands.
+- *"Open in full chat"* (spec §11 P3). The toolbar button, shown once there
+  is a conversation to carry over, calls `POST /api/chat/sessions/{id}/
+  open-in-full-chat` and navigates — in the same tab — to the `/chat` URL it
+  answers. The route is owner-only and re-validates the companion's binding
+  first (the same `404 artifact_not_found` / `409` every companion turn
+  answers; `409 not_a_companion_session` for any other conversation), then
+  creates a NEW `artifact-discuss` session on the same artifact reference
+  exactly as "Discuss in Agnes" would — the discuss context rendered as the
+  caller, the reader's default agent, full policy — and copies the whole
+  companion transcript into it (role, content, parts and tool calls, model,
+  sender; token counts are not copied, so the copy does not count against the
+  new conversation's budget twice). Its sandbox sees the history through the
+  ordinary restore context (`_build_restore_context`, which keeps the newest
+  4 000 chars per message / 24 000 in total — a very long companion
+  transcript is truncated at its head there, like any restored session).
+  The companion session is never upgraded in place: it stays a companion,
+  bound to its version, and the page can keep using it. Audit:
+  `chat.session.open_in_full_chat` on the new session, naming the source.
+  Postgres-only, like the companion (`501 requires_postgres_backend` on the
+  frozen DuckDB app-state backend).
 
 ### `artifact-publisher` skill
 

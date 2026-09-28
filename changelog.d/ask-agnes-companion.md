@@ -33,3 +33,42 @@
   there. `BuilderPreview.send(text, extra)` can now carry a `selection`
   on the `user_msg` frame; every existing caller sends the same frame it
   always did.
+- **Selection grounding.** The passage a reader highlights rides with their
+  question as `selection` on the `user_msg` frame and is grounded by the
+  server, never trusted from the frame: honoured only on an
+  `artifact-companion` session (anywhere else the frame is refused with a
+  `user_message_nack` naming `selection_unsupported`), re-capped
+  (`exact` 1..2000, `prefix`/`suffix` ≤ 64, text only — over the cap is
+  refused as `selection_invalid`, never trimmed), and verified against the
+  text of the version the conversation is BOUND to, read as the reader,
+  with the comment anchor's normalisation made whitespace-insensitive so a
+  selection across table cells verifies; a repeated passage is narrowed by
+  its context and otherwise reported as occurring N times, and a passage
+  not found is kept as "what the reader saw on screen, unverified". The
+  persisted question carries one server-rendered block ahead of the text —
+  the verdict, then the quote and its context inside the same nonce-fenced
+  untrusted envelope `artifact_read` uses — and the audit row
+  (`chat.companion_selection`) records the verdict and lengths only. A
+  reload of the companion page shows a restored question with its quote
+  as the chip it was sent with.
+- **Open in full chat.** The companion page's toolbar button copies the
+  conversation, whole, into a NEW full-policy `artifact-discuss` session on
+  the same artifact (`POST /api/chat/sessions/{id}/open-in-full-chat` —
+  owner-only, the companion's binding must still validate, `201 {id, url,
+  messages_copied}`) and opens it in the same tab; the companion session
+  itself is left as it is. Token counts are not copied, so the copy does
+  not count against the new conversation's budget twice.
+- **Continue the conversation.** `GET /api/chat/sessions?profile=
+  artifact-companion&subject=<ref>` now projects the bound version on a
+  companion row (`profile_context: {version}` — nothing else of the
+  binding), so a reload of the companion page picks the conversation up
+  where it was instead of starting a fresh one.
+
+### Fixed
+- **Ask-mode embed codes for public-link readers.** `POST
+  /api/artifacts/{ref}/embed-codes` with `purpose: "ask"` now authorises by
+  the rule the companion page and the companion binding already use — a
+  signed-in reader who reaches a public artifact by its CURRENT share id
+  with no grant of their own may mint — so the frame opens for the same
+  reader the page admits; by the internal id, or by a rotated link, it is
+  the same 404 as before. Plain `embed` codes keep their narrower rule.
