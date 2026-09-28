@@ -1311,9 +1311,18 @@ class TestDocumentedServerConfigKeysAreWritable:
         the system does — and the unset-boolean renderer then wrote that wrong
         default back on the next save. The declarations derive from the registry
         now; this fails if anyone re-introduces a literal (Devin Review on #1190).
+
+        A renamed knob (`LEGACY_CONFIG_KEYS`, e.g. `graph.enabled`) is the one
+        exception to the static dict: its declared default is resolved from the
+        environment — at import, and again per request by
+        `_known_fields_resolved` — so `_KNOWN_FIELDS` froze whatever an earlier
+        test in the worker had set when it first imported `app.api.admin`
+        (`AGNES_GRAPH_ENABLED=1` in `tests/db_pg/test_graph_ingest_pg.py`), and
+        this failed on test order alone. Those are checked through the resolver
+        under this test's own environment.
         """
-        from app.api.admin import _KNOWN_FIELDS
-        from app.instance_config import FEATURE_FLAGS
+        from app.api.admin import _KNOWN_FIELDS, _renamed_knob_default
+        from app.instance_config import FEATURE_FLAGS, LEGACY_CONFIG_KEYS
 
         mismatched = []
         for flag in FEATURE_FLAGS:
@@ -1321,8 +1330,13 @@ class TestDocumentedServerConfigKeysAreWritable:
                 continue
             section, key = flag.config_keys[0], flag.config_keys[-1]
             spec = _KNOWN_FIELDS.get(section, {}).get(key)
-            if spec is not None and spec.get("default") != flag.default:
-                mismatched.append(f"{section}.{key}: registry={flag.default} declared={spec.get('default')}")
+            if spec is None:
+                continue
+            declared = spec.get("default")
+            if tuple(flag.config_keys) in LEGACY_CONFIG_KEYS:
+                declared = _renamed_knob_default(tuple(flag.config_keys), declared)
+            if declared != flag.default:
+                mismatched.append(f"{section}.{key}: registry={flag.default} declared={declared}")
         assert not mismatched, "declared default contradicts FEATURE_FLAGS:\n" + "\n".join(mismatched)
 
     def test_the_bool_renderer_falls_back_to_the_declared_default(self):

@@ -149,22 +149,43 @@ Five pages run `FilterToolbar.init`: `admin_data_packages`, `admin_agents`, `lib
 ```ts
 // web/src/patterns/facets.test.ts
 import { describe, expect, it } from 'vitest'
-import { applyFacets, appliedCount, chipValues, countText, facetOptions, type Facet } from './facets'
+import {
+  applyFacets,
+  appliedCount,
+  chipValues,
+  countText,
+  facetOptions,
+  type Facet,
+} from './facets'
 
-interface Row { name: string; shared: string; tier: string[]; cat: string }
+interface Row {
+  name: string
+  shared: string
+  tier: string[]
+  cat: string
+}
 const rows: Row[] = [
   { name: 'a', shared: 'Shared', tier: ['Automatic'], cat: 'Finance' },
   { name: 'b', shared: 'Shared', tier: ['Automatic', 'Optional'], cat: '' },
   { name: 'c', shared: 'Not shared', tier: [], cat: 'Sales' },
 ]
 const shared: Facet<Row> = { key: 'shared', label: 'Sharing', values: (r) => [r.shared] }
-const tier: Facet<Row> = { key: 'tier', label: 'Access for any group', values: (r) => r.tier, multi: true }
+const tier: Facet<Row> = {
+  key: 'tier',
+  label: 'Access for any group',
+  values: (r) => r.tier,
+  multi: true,
+}
 const cat: Facet<Row> = { key: 'cat', label: 'Category', values: (r) => (r.cat ? [r.cat] : []) }
 
 describe('facetOptions', () => {
   it('offers only values that occur, sorted, never blank', () => {
     expect(facetOptions(rows, cat)).toEqual(['Finance', 'Sales'])
     expect(facetOptions(rows, tier)).toEqual(['Automatic', 'Optional'])
+  })
+
+  it('keeps a selected value the rows no longer carry', () => {
+    expect(facetOptions(rows, cat, ['Legal', 'Sales'])).toEqual(['Finance', 'Legal', 'Sales'])
   })
 })
 
@@ -183,7 +204,10 @@ describe('applyFacets', () => {
     expect(applyFacets(rows, [tier], { tier: ['Optional'] }).map((r) => r.name)).toEqual(['b'])
   })
   it('drops a row with no value for a selected facet', () => {
-    expect(applyFacets(rows, [tier], { tier: ['Automatic'] }).map((r) => r.name)).toEqual(['a', 'b'])
+    expect(applyFacets(rows, [tier], { tier: ['Automatic'] }).map((r) => r.name)).toEqual([
+      'a',
+      'b',
+    ])
   })
 })
 
@@ -218,6 +242,10 @@ Expected: FAIL, `Failed to resolve import "./facets"`.
     The wording helpers copy that file's strings so a flipped page's count
     and chips read exactly as its `/_legacy` twin's. */
 
+/** One multi-select category of the Filter menu — deliberately only the
+    basic mode of `filter_toolbar.js`. Its exclusive (radio), default-selection,
+    search-spanning and toggle modes are not modelled; a page that needs one
+    adds it here as a pattern change, rather than working around this type. */
 export interface Facet<T> {
   key: string
   label: string
@@ -231,8 +259,17 @@ export type FacetSelection = Readonly<Record<string, readonly string[]>>
 
 const CHIP_MAX_VALUES = 3
 
-export function facetOptions<T>(rows: T[], facet: Facet<T>): string[] {
-  const seen = new Set<string>()
+/**
+ * A facet's options: every value its rows carry, plus `keep` — the values
+ * already selected — so a selection that outlived its rows (the query
+ * refreshed) stays in the menu, where it can be unticked.
+ */
+export function facetOptions<T>(
+  rows: T[],
+  facet: Facet<T>,
+  keep: readonly string[] = [],
+): string[] {
+  const seen = new Set<string>(keep)
   for (const row of rows) for (const v of facet.values(row)) if (v !== '') seen.add(v)
   return [...seen].sort((a, b) => a.localeCompare(b))
 }
@@ -309,7 +346,13 @@ git commit -m "Add pure facet filtering for IndexPage sections"
 import { fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { describe, expect, it } from 'vitest'
-import { FacetChips, FacetFilter, submenuPosition, useFacetMenu } from './FacetFilter'
+import {
+  FacetChips,
+  FacetFilter,
+  menuMaxHeight,
+  submenuPosition,
+  useFacetMenu,
+} from './FacetFilter'
 import type { Facet, FacetSelection } from './facets'
 
 interface Row {
@@ -326,7 +369,11 @@ const facets: Facet<Row>[] = [
   { key: 'empty', label: 'Never offered', values: () => [] },
 ]
 
-function Harness({ initial = {} }: { initial?: FacetSelection }) {
+// Eleven owners — one past the point where a category grows a search field.
+const OWNERS = ['Ada', 'Bo', 'Cy', 'Di', 'Ed', 'Fay', 'Gus', 'Hal', 'Ivy', 'Jo', 'Kim']
+const manyRows = OWNERS.map((o) => ({ shared: 'Shared', cat: o }))
+
+function Harness({ initial = {}, data = rows }: { initial?: FacetSelection; data?: Row[] }) {
   const [sel, setSel] = useState<FacetSelection>(initial)
   const menu = useFacetMenu()
   return (
@@ -334,7 +381,7 @@ function Harness({ initial = {} }: { initial?: FacetSelection }) {
       <FacetFilter
         label="Filter data packages"
         facets={facets}
-        rows={rows}
+        rows={data}
         selection={sel}
         onChange={setSel}
         menu={menu}
@@ -389,6 +436,16 @@ describe('FacetFilter', () => {
     expect(document.activeElement).toBe(menu.querySelector('.fbar-cat.is-single input'))
   })
 
+  it('keeps a selected value its rows no longer carry, so the chip still edits it', () => {
+    render(<Harness initial={{ cat: ['Gone'] }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit filter — Category: Gone' }))
+    const menu = screen.getByRole('menu')
+    expect(menu.querySelector('.fbar-cat.is-single')?.getAttribute('data-cat')).toBe('cat')
+    const stale = screen.getByRole('checkbox', { name: 'Gone' })
+    fireEvent.click(stale)
+    expect(screen.queryByText('Category:')).toBeNull()
+  })
+
   it('drops single mode on close, so the Filter button opens the full menu', () => {
     render(<Harness initial={{ shared: ['Shared'] }} />)
     fireEvent.click(screen.getByRole('button', { name: 'Edit filter — Sharing: Shared' }))
@@ -416,6 +473,60 @@ describe('FacetFilter', () => {
     expect(screen.queryByText('Sharing:')).toBeNull()
   })
 
+  it('marks the Filter button is-active while anything is applied', () => {
+    render(<Harness initial={{ shared: ['Shared'] }} />)
+    const btn = screen.getByRole('button', { name: /^Filter/ })
+    expect(btn.classList.contains('is-active')).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all' }))
+    expect(btn.classList.contains('is-active')).toBe(false)
+  })
+
+  it('gives a category of ten options no search field', () => {
+    render(<Harness data={manyRows.slice(0, 10)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Category/ }))
+    expect(screen.queryByRole('searchbox', { name: 'Search Category options' })).toBeNull()
+  })
+
+  it('searches the options of a category with more than ten, never the rows', () => {
+    render(<Harness data={manyRows} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Category/ }))
+    const field = screen.getByRole('searchbox', { name: 'Search Category options' })
+    expect(field.className).toBe('fbar-cat__searchinput')
+    expect(field.parentElement?.className).toBe('fbar-cat__search')
+    fireEvent.change(field, { target: { value: ' i ' } })
+    const misses = document.querySelectorAll('.fbar-menu__opt--miss')
+    // Di, Ivy and Kim contain an "i"; the other eight are marked, not removed.
+    expect(misses).toHaveLength(8)
+    expect(document.querySelectorAll('.fbar-menu__opt')).toHaveLength(11)
+    expect(screen.getByRole('status', { hidden: true }).hidden).toBe(true)
+    fireEvent.change(field, { target: { value: 'zz' } })
+    expect(screen.getByRole('status').textContent).toBe('No matches')
+  })
+
+  it('clears the option search on Escape before closing the menu', () => {
+    render(<Harness data={manyRows} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Category/ }))
+    const field = screen.getByRole('searchbox', { name: 'Search Category options' })
+    fireEvent.change(field, { target: { value: 'zz' } })
+    fireEvent.keyDown(field, { key: 'Escape' })
+    expect(screen.getByRole('menu')).toBeTruthy()
+    expect((field as HTMLInputElement).value).toBe('')
+    expect(document.querySelectorAll('.fbar-menu__opt--miss')).toHaveLength(0)
+    fireEvent.keyDown(field, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('focuses the search field, not the first option, when a chip opens a long category', () => {
+    render(<Harness data={manyRows} initial={{ cat: ['Ada'] }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit filter — Category: Ada' }))
+    expect(document.activeElement).toBe(
+      screen.getByRole('searchbox', { name: 'Search Category options' }),
+    )
+  })
+
   it('closes on Escape and on a click outside', () => {
     render(<Harness />)
     fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
@@ -424,6 +535,20 @@ describe('FacetFilter', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
     fireEvent.mouseDown(document.body)
     expect(screen.queryByRole('menu')).toBeNull()
+  })
+})
+
+describe('menuMaxHeight', () => {
+  it('leaves the CSS cap when the room below is larger', () => {
+    expect(menuMaxHeight(100, 1000, 600)).toBeNull()
+  })
+
+  it('clamps to the room below the button, less the edge margin', () => {
+    expect(menuMaxHeight(500, 800, 480)).toBe(292)
+  })
+
+  it('never clamps below the floor', () => {
+    expect(menuMaxHeight(750, 800, 480)).toBe(160)
   })
 })
 
@@ -471,7 +596,7 @@ Expected: FAIL, `Failed to resolve import "./FacetFilter"`.
 - [ ] **Step 3: Implement**
 
 ```tsx
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { appliedCount, chipValues, facetOptions, type Facet, type FacetSelection } from './facets'
 
 export interface FacetMenu {
@@ -574,6 +699,99 @@ function placeSubmenu(menu: HTMLElement | null, pop: HTMLElement | null) {
   pop.style.top = `${top}px`
 }
 
+const MENU_EDGE = 8 // kept clear of the viewport's bottom edge
+const MENU_FLOOR = 160 // never clamped below: a scrollable stub beats none
+
+/** The menu's inline max-height — `filter_toolbar.js`'s `clampMenuHeight`.
+    The stylesheet caps it at 60vh, which says nothing about where it
+    starts: a toolbar partway down the page can still push Clear/Done below
+    the fold. Returns the room below `top` when that is the smaller limit,
+    `null` (leave the CSS cap) otherwise. Only ever reduces the height. */
+export function menuMaxHeight(top: number, viewportH: number, cssMax: number): number | null {
+  const room = Math.round(viewportH - top - MENU_EDGE)
+  return room < cssMax ? Math.max(MENU_FLOOR, room) : null
+}
+
+function clampMenu(menu: HTMLElement | null, cssMax: { current: number | null }) {
+  if (!menu) return
+  // Read the stylesheet's cap once, while no inline value is set: clearing
+  // it to re-measure would drop the menu's scrollTop on every scroll tick.
+  if (cssMax.current === null) {
+    const declared = parseFloat(getComputedStyle(menu).maxHeight)
+    cssMax.current = Number.isFinite(declared) ? declared : Infinity
+  }
+  const h = menuMaxHeight(menu.getBoundingClientRect().top, window.innerHeight, cssMax.current)
+  menu.style.maxHeight = h === null ? '' : `${h}px`
+}
+
+// Past this many options a category grows its own search field.
+const CAT_SEARCH_MIN = 10
+
+interface CatOptionsProps {
+  label: string
+  options: string[]
+  picked: readonly string[]
+  onToggle: (value: string) => void
+  /** The options changed height; re-place them against the viewport. */
+  onFilter: () => void
+}
+
+/** One category's options — with `setupCatSearch`'s field when there are
+    more than ten. The field narrows the OPTIONS, never the rows; a miss is
+    `fbar-menu__opt--miss`, as in the legacy script. Escape with a query
+    clears it rather than closing the menu. */
+function CatOptions({ label, options, picked, onToggle, onFilter }: CatOptionsProps) {
+  const [q, setQ] = useState('')
+  const needle = q.trim().toLowerCase()
+  const searchable = options.length > CAT_SEARCH_MIN
+  const hit = (v: string) => !needle || v.toLowerCase().trim().includes(needle)
+  const shown = options.filter(hit).length
+
+  useLayoutEffect(() => {
+    onFilter()
+  }, [needle, onFilter])
+
+  return (
+    <>
+      {searchable && (
+        <div className="fbar-cat__search">
+          <input
+            type="search"
+            className="fbar-cat__searchinput"
+            placeholder="Search…"
+            autoComplete="off"
+            aria-label={`Search ${label} options`}
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && q) {
+                e.stopPropagation()
+                setQ('')
+              }
+            }}
+          />
+        </div>
+      )}
+      {options.map((v) => (
+        <label
+          className={
+            searchable && !hit(v) ? 'fbar-menu__opt fbar-menu__opt--miss' : 'fbar-menu__opt'
+          }
+          key={v}
+        >
+          <input type="checkbox" checked={picked.includes(v)} onChange={() => onToggle(v)} />
+          <span className="fbar-menu__opt-text">{v}</span>
+        </label>
+      ))}
+      {searchable && (
+        <div className="fbar-cat__none" role="status" hidden={shown !== 0}>
+          No matches
+        </div>
+      )}
+    </>
+  )
+}
+
 function toggle(sel: FacetSelection, key: string, value: string): FacetSelection {
   const cur = sel[key] ?? []
   const next = cur.includes(value) ? cur.filter((v) => v !== value) : [...cur, value]
@@ -605,21 +823,40 @@ export function FacetFilter<T>({
   const popEl = useRef<HTMLDivElement>(null)
   const n = appliedCount(selection)
 
-  // Place the open category's options before paint, and again whenever the
-  // page scrolls or resizes under them (capture phase, as the legacy script).
-  useLayoutEffect(() => {
-    if (!open || openCat === null) return
-    const place = () => placeSubmenu(menuEl.current, popEl.current)
-    place()
-    window.addEventListener('resize', place)
-    window.addEventListener('scroll', place, true)
-    return () => {
-      window.removeEventListener('resize', place)
-      window.removeEventListener('scroll', place, true)
-    }
-  }, [open, openCat])
+  const cssMax = useRef<number | null>(null)
+  const place = useCallback(() => placeSubmenu(menuEl.current, popEl.current), [])
 
-  // A chip edit lands on the category's first option, as `openCategory` does.
+  // Before paint: clamp the menu to the room below its button and place the
+  // open category's options; again whenever the page scrolls or resizes
+  // under them (capture phase, as the legacy script). The menu's own
+  // scrolling re-places only — it cannot move a menu anchored to its button,
+  // and re-clamping on it is what fought the reader in the legacy script.
+  useLayoutEffect(() => {
+    if (!open) return
+    const node = menuEl.current
+    clampMenu(node, cssMax)
+    place()
+    const onResize = () => {
+      cssMax.current = null // the 60vh cap resolves differently now
+      clampMenu(node, cssMax)
+      place()
+    }
+    const onScroll = (e: Event) => {
+      if (!(e.target instanceof Node && node?.contains(e.target))) clampMenu(node, cssMax)
+      place()
+    }
+    window.addEventListener('resize', onResize)
+    window.addEventListener('scroll', onScroll, true)
+    node?.addEventListener('scroll', place)
+    return () => {
+      window.removeEventListener('resize', onResize)
+      window.removeEventListener('scroll', onScroll, true)
+      node?.removeEventListener('scroll', place)
+    }
+  }, [open, openCat, place])
+
+  // A chip edit lands on the category's search field, else its first option,
+  // as `openCategory` does.
   useEffect(() => {
     if (open && single) popEl.current?.querySelector('input')?.focus()
   }, [open, single, openCat])
@@ -644,7 +881,7 @@ export function FacetFilter<T>({
     <div className="fbar-filter" ref={root}>
       <button
         type="button"
-        className="fbar-filter__btn"
+        className={n > 0 ? 'fbar-filter__btn is-active' : 'fbar-filter__btn'}
         aria-haspopup="true"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
@@ -676,9 +913,9 @@ export function FacetFilter<T>({
           ref={menuEl}
         >
           {facets.map((f) => {
-            const options = facetOptions(rows, f)
-            if (options.length === 0) return null
             const picked = selection[f.key] ?? []
+            const options = facetOptions(rows, f, picked)
+            if (options.length === 0) return null
             const catOpen = openCat === f.key
             return (
               <div
@@ -716,16 +953,13 @@ export function FacetFilter<T>({
                 </button>
                 {catOpen && (
                   <div className="fbar-cat__pop" ref={popEl}>
-                    {options.map((v) => (
-                      <label className="fbar-menu__opt" key={v}>
-                        <input
-                          type="checkbox"
-                          checked={picked.includes(v)}
-                          onChange={() => onChange(toggle(selection, f.key, v))}
-                        />
-                        <span className="fbar-menu__opt-text">{v}</span>
-                      </label>
-                    ))}
+                    <CatOptions
+                      label={f.label}
+                      options={options}
+                      picked={picked}
+                      onToggle={(v) => onChange(toggle(selection, f.key, v))}
+                      onFilter={place}
+                    />
                   </div>
                 )}
               </div>
@@ -877,7 +1111,7 @@ export type ActionsColumn = Pick<Column<unknown>, 'className' | 'headClassName' 
 ```tsx
 // web/src/patterns/IndexSection.test.tsx
 import { fireEvent, render, screen } from '@testing-library/react'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { describe, expect, it } from 'vitest'
 import { IndexSection } from './IndexSection'
 import type { FacetSelection } from './facets'
@@ -893,7 +1127,15 @@ const rows: Row[] = [
   { id: '2', name: 'Churn', shared: 'Not shared' },
 ]
 
-function Harness({ data = rows, below = false }: { data?: Row[]; below?: boolean }) {
+function Harness({
+  data = rows,
+  below = false,
+  footer,
+}: {
+  data?: Row[]
+  below?: boolean
+  footer?: ReactNode
+}) {
   const [term, setTerm] = useState('')
   const [sel, setSel] = useState<FacetSelection>({})
   return (
@@ -936,6 +1178,7 @@ function Harness({ data = rows, below = false }: { data?: Row[]; below?: boolean
           },
         ],
         tableExtraClassName: 'adp-table',
+        footer,
         rowKey: (r) => r.id,
         messages: {
           loading: 'Loading…',
@@ -985,6 +1228,18 @@ describe('IndexSection', () => {
     expect(wrap.querySelector('table + .adp-noresults')).toBeTruthy()
     expect(wrap.querySelectorAll('tbody tr')).toHaveLength(0)
     expect(screen.getByRole('columnheader', { name: 'Package' })).toBeTruthy()
+  })
+
+  it("keeps the body's own footer, and yields it to nothingFound only while that shows", () => {
+    const { container } = render(
+      <Harness data={[rows[0]!]} below footer={<p className="pkg-foot">Footer</p>} />,
+    )
+    expect(container.querySelector('.data-table-wrap .pkg-foot')).toBeTruthy()
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zzz' } })
+    expect(container.querySelector('.pkg-foot')).toBeNull()
+    expect(container.querySelector('.adp-noresults')).toBeTruthy()
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } })
+    expect(container.querySelector('.pkg-foot')).toBeTruthy()
   })
 
   it('passes page class hooks through to the section, table, colgroup and headers', () => {
@@ -1151,7 +1406,7 @@ export function IndexSection<T>({
             {...body}
             rows={rows}
             state={belowTable ? 'ready' : state}
-            footer={belowTable ? nothingFound : undefined}
+            footer={belowTable ? nothingFound : body.footer}
           />
         </>
       )}
@@ -1216,6 +1471,14 @@ describe('IndexPage with sections', () => {
     expect(container.querySelector('.index-toolbar')).toBeNull()
     expect(screen.getAllByRole('heading', { level: 2 })).toHaveLength(2)
   })
+
+  it('stays in sections mode while sections is undefined', () => {
+    const { container } = render(
+      <IndexPage header={{ title: 'Data Packages & Memory Domains' }} sections={undefined} />,
+    )
+    expect(screen.getByRole('heading', { level: 1 })).toBeTruthy()
+    expect(container.querySelector('.data-table-wrap')).toBeNull()
+  })
 })
 ```
 
@@ -1267,7 +1530,10 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
         <PageHeader {...header} />
         {intro}
         {notice}
-        {props.sections !== undefined ? props.sections : <SingleList {...props} />}
+        {/* The key, not its value: `sections={undefined}` (a page whose
+            sections are still loading) is sections mode, not a single list
+            with no query. */}
+        {'sections' in props ? props.sections : <SingleList {...(props as IndexPageSingle<T>)} />}
       </div>
       {children}
     </>
