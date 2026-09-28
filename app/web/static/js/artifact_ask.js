@@ -511,6 +511,20 @@
     render();
   }
 
+  /* One row that cannot be drawn must not blank the page: `render()`
+     empties the transcript before redrawing it, and a renderer throwing on
+     one row used to leave nothing on screen — no rows, no error box, the
+     controls never repainted, which reads exactly like "nothing happened".
+     The bad row falls back to its plain text. */
+  function safeBubble(m, i) {
+    try {
+      return bubble(m, i);
+    } catch (e) {
+      console.error("ask: could not render a message", e);
+      return bubble({ role: m.role, text: String(m.text || ""), note: true });
+    }
+  }
+
   function render() {
     var st = preview.state;
     if (!transcript) return;
@@ -522,9 +536,9 @@
       empty.textContent = "Ask about what you see. Turn on Select: Text, highlight a passage in the document, and it rides along with your next question.";
       transcript.appendChild(empty);
     }
-    restored.concat(st.msgs).forEach(function (m, i) { transcript.appendChild(bubble(m, i)); });
+    restored.concat(st.msgs).forEach(function (m, i) { transcript.appendChild(safeBubble(m, i)); });
     if (st.busy && !st.question && !st.approval) {
-      transcript.appendChild(bubble({ role: "assistant", text: st.stream || "Thinking…", busy: true }));
+      transcript.appendChild(safeBubble({ role: "assistant", text: st.stream || "Thinking…", busy: true }));
     }
     if (st.question) transcript.appendChild(questionCard(st.question));
     if (st.approval) transcript.appendChild(approvalCard(st.approval));

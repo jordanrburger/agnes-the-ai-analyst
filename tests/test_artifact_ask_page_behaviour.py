@@ -678,3 +678,84 @@ def test_a_refusal_after_a_reload_shows_the_limit_and_gives_the_draft_and_chip_b
     assert out["composer"] == "Why did it grow?"
     assert out["chip"] == "grew 12 %" and out["chipHidden"] is False
     assert out["controls"] == {"composer": False, "send": False, "openFull": False, "slotHidden": False}
+
+
+def test_a_turn_after_a_reload_renders_the_question_and_the_answer_after_the_restored_rows():
+    """Real service, the paged messages route, a scripted socket: restore →
+    connect → ready → send → the server's ack, tokens, answer and done. The
+    question and the answer are drawn AFTER the restored rows, the stream is
+    shown while it runs, and the controls come back. Pinned on the rendered
+    transcript, not on the state."""
+    out = _run_real(
+        r"""
+(async () => {
+  await settle();
+  const ws = SOCKETS[0]; ws.open(); await settle();
+  ws.frame({ type: 'ready', turn_in_flight: false }); await settle();
+  IDS['ask-composer'].value = 'Why did it grow?';
+  IDS['ask-form'].listeners.submit[0]({ preventDefault() {} });
+  await settle();
+  const afterSend = { transcript: transcriptText(), composer: IDS['ask-composer'].value, sockets: SOCKETS.length, sent: ws.sent.length };
+  ws.frame({ type: 'user_message_ack', client_msg_id: ws.sent[0].client_msg_id, message_id: 'm10' });
+  ws.frame({ type: 'token', text: 'Because ' });
+  ws.frame({ type: 'token', text: 'enterprise.' });
+  await settle();
+  const streaming = transcriptText();
+  ws.frame({ type: 'assistant_message', content: 'Because enterprise.' });
+  ws.frame({ type: 'done' });
+  await settle();
+  console.log(JSON.stringify({ afterSend, streaming, transcript: transcriptText(), controls: controls(), err: STATE().err, errHidden: IDS['ask-error'].hidden }));
+})();
+""",
+        before=_SVC_BEFORE
+        + r"""
+ROUTES.messages = [];
+ROUTES.pages = { '': { messages: [{ role: 'user', content: 'earlier question' }], next_cursor: 'c1' },
+                 'c1': { messages: [{ role: 'assistant', content: 'earlier answer' }], next_cursor: null } };
+""",
+    )
+    assert out["afterSend"] == {
+        "transcript": "earlier question|earlier answer|Why did it grow?|Thinking…",
+        "composer": "",
+        "sockets": 1,
+        "sent": 1,
+    }, "the send rides the adopted session's socket and the question is drawn after the restored rows"
+    assert out["streaming"] == "earlier question|earlier answer|Why did it grow?|Because enterprise."
+    assert out["transcript"] == "earlier question|earlier answer|Why did it grow?|Because enterprise."
+    assert out["controls"] == {"composer": False, "send": False, "openFull": False, "slotHidden": False}
+    assert out["err"] is None and out["errHidden"] is True
+
+
+def test_one_row_the_markdown_renderer_cannot_draw_does_not_blank_the_page():
+    """`render()` empties the transcript before redrawing it; a row whose
+    Markdown rendering throws used to leave it empty — no rows, no error
+    box, controls never repainted — which reads exactly like "nothing
+    happened". The bad row falls back to its plain text; everything else,
+    the error box and the controls are drawn."""
+    out = _run_real(
+        r"""
+(async () => {
+  await settle();
+  const ws = SOCKETS[0]; ws.open(); await settle();
+  ws.frame({ type: 'ready', turn_in_flight: false }); await settle();
+  IDS['ask-composer'].value = 'Why did it grow?';
+  IDS['ask-form'].listeners.submit[0]({ preventDefault() {} });
+  await settle();
+  ws.frame({ type: 'assistant_message', content: 'BOOM <table>' });
+  ws.frame({ type: 'done' });
+  await settle();
+  const afterAnswer = { transcript: transcriptText(), controls: controls() };
+  ws.frame({ type: 'error', kind: 'engine_error', message: 'later failure' });
+  await settle();
+  console.log(JSON.stringify({ afterAnswer, transcript: transcriptText(), errBox: IDS['ask-error'].text(), errHidden: IDS['ask-error'].hidden, controls: controls() }));
+})();
+""",
+        before=_SVC_BEFORE
+        + r"""
+global.AgnesIssueMarkdown = { render: (t) => { if (t.indexOf('BOOM') >= 0) throw new TypeError('renderer bug'); const e = new El('div'); e.textContent = t; return e; } };
+""",
+    )
+    assert out["afterAnswer"]["transcript"] == "earlier question|earlier answer|Why did it grow?|BOOM <table>"
+    assert out["afterAnswer"]["controls"] == {"composer": False, "send": False, "openFull": False, "slotHidden": False}
+    assert out["transcript"] == "earlier question|earlier answer|Why did it grow?|BOOM <table>"
+    assert "later failure" in out["errBox"] and out["errHidden"] is False
