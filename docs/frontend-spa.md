@@ -72,6 +72,76 @@ entry is still `spa: false` and React ships unflipped.
    the Jinja twin already gives); and a `seed` plus a template `path` entry in
    `web/gates/pages.json` so the gates have a concrete id to render against.
 
+## `IndexPage`: sections and facets
+
+`IndexPage` has two modes, chosen by its props (a discriminated union):
+
+- **Single list** — `query`, `search?`, `primaryAction?`, `body`. One table
+  under the page header; the pilot `/admin/knowledge-digests` is the example.
+- **Sections** — `sections`, a fragment of `<IndexSection>` elements, and no
+  `query`/`body`. Use it when one index inventories **more than one kind of
+  row** (packages and memory domains on one page). Elements rather than an
+  array of props, so each section keeps its own row type.
+
+Both modes take `notice?`, a page-level strip (a `Note` warning) rendered
+under the header, above the list(s).
+
+An `IndexSection` is one titled list: an `.apg-sechead` head (`title`,
+`meta`, `actions`), then an `.fbar` toolbar — search, the `FacetFilter` menu
+and a "V of N <noun>" count — the `FacetChips` row, and an `IndexBody`. The
+head always renders; when the query returns no rows, `empty` replaces the
+toolbar and table, as the legacy `{% if … %}{% else %}<div class="empty-state">`
+does. Facets follow `filter_toolbar.js`: AND across facets, OR within one,
+chips collapse past three values, and a facet with no values is left out of
+the menu. A selected value the rows no longer carry (the query refreshed) stays
+among its facet's options, so its chip still opens an editor. A chip's edit button opens the menu in single-category mode
+(`.fbar-menu--single`, `data-single-cat`, the category `is-single`, focus on
+its first option), as `openCategory(key, true)` does; closing drops the mode,
+so the Filter button always opens the full menu. A category with more than
+ten options grows its own search field (`.fbar-cat__search`), which narrows the
+options and never the rows; Escape with a query clears the query rather than
+closing the menu. The menu's height is clamped to the room below its button, so
+Clear/Done stay on screen, and the Filter button takes `is-active` while any
+facet is applied. The pure logic lives in `web/src/patterns/facets.ts`.
+
+`Facet` models the legacy toolbar's basic multi-select only. Its exclusive,
+default-selection, search-spanning and toggle modes are not there yet; the
+first page that needs one adds it to `web/src/patterns/` as a pattern change.
+
+When search or facets match nothing, the body's `messages.nothingFound` fills
+a row inside the table by default. Pass `nothingFound` instead to keep the
+header row and render the message under the table, inside `.data-table-wrap`,
+as the legacy `.adp-noresults` does; it takes
+the place of `body.footer` only while it shows.
+
+A page whose legacy table has its own classes passes them through the body
+rather than restyling: `tableExtraClassName` joins `data-table`, a column's
+`col` (`className`, `width`) emits a `<colgroup>`, and `headClassName` /
+`headTitle` land on its `<th>`. The row-actions column takes the same hooks
+through `actionsColumn`; without it that column stays `num`. `IndexSection`'s own `className` joins `index-section`, for CSS keyed on the legacy wrapper (`.adp-section`).
+
+```tsx
+<IndexPage
+  header={{ title: 'Data Packages & Memory Domains' }}
+  notice={orphans > 0 && <Note tone="warn">…</Note>}
+  sections={
+    <>
+      <IndexSection<Pkg>
+        title="Data Packages"
+        actions={<a href="/admin/data-packages/new">+ New package</a>}
+        query={packages}
+        search={{ label: 'Search data packages', value, onChange, matches }}
+        facets={{ label: 'Filter data packages', list: PACKAGE_FACETS, selection, onChange: setSelection }}
+        count={{ noun: 'package' }}
+        empty={<div className="empty-state">…</div>}
+        body={{ columns, rowKey: (p) => p.id, messages }}
+      />
+      <IndexSection<Domain> title="Memory Domains" … />
+    </>
+  }
+/>
+```
+
 ## Dev loop
 
 ```bash

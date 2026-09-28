@@ -225,3 +225,39 @@ describe('ConfirmAction', () => {
     expect(onConfirm).toHaveBeenCalledTimes(1)
   })
 })
+
+describe('IndexPage with sections', () => {
+  it('renders the notice before the sections and no page toolbar', () => {
+    const { container } = render(
+      <IndexPage
+        header={{ title: 'Data Packages & Memory Domains' }}
+        notice={<div className="apg-strip">2 tables in no package</div>}
+        sections={
+          <>
+            <section className="index-section">
+              <h2>Data Packages</h2>
+            </section>
+            <section className="index-section">
+              <h2>Memory Domains</h2>
+            </section>
+          </>
+        }
+      />,
+    )
+    const notice = container.querySelector('.apg-strip')!
+    const firstSection = container.querySelector('.index-section')!
+    expect(
+      notice.compareDocumentPosition(firstSection) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(container.querySelector('.index-toolbar')).toBeNull()
+    expect(screen.getAllByRole('heading', { level: 2 })).toHaveLength(2)
+  })
+
+  it('stays in sections mode while sections is undefined', () => {
+    const { container } = render(
+      <IndexPage header={{ title: 'Data Packages & Memory Domains' }} sections={undefined} />,
+    )
+    expect(screen.getByRole('heading', { level: 1 })).toBeTruthy()
+    expect(container.querySelector('.data-table-wrap')).toBeNull()
+  })
+})

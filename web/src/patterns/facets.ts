@@ -1,0 +1,62 @@
+/** Faceted filtering for an IndexSection — the semantics of the legacy
+    `app/web/static/js/filter_toolbar.js`, as pure functions: AND across
+    facets, OR within one, and a `multi` facet reads its row value as a set.
+    The wording helpers copy that file's strings so a flipped page's count
+    and chips read exactly as its `/_legacy` twin's. */
+
+/** One multi-select category of the Filter menu — deliberately only the
+    basic mode of `filter_toolbar.js`. Its exclusive (radio), default-selection,
+    search-spanning and toggle modes are not modelled; a page that needs one
+    adds it here as a pattern change, rather than working around this type. */
+export interface Facet<T> {
+  key: string
+  label: string
+  /** The row's value(s) for this facet. An empty array means "no value". */
+  values: (row: T) => string[]
+  /** Informational: the row carries a set. Matching is the same either way. */
+  multi?: boolean
+}
+
+export type FacetSelection = Readonly<Record<string, readonly string[]>>
+
+const CHIP_MAX_VALUES = 3
+
+/**
+ * A facet's options: every value its rows carry, plus `keep` — the values
+ * already selected — so a selection that outlived its rows (the query
+ * refreshed) stays in the menu, where it can be unticked.
+ */
+export function facetOptions<T>(
+  rows: T[],
+  facet: Facet<T>,
+  keep: readonly string[] = [],
+): string[] {
+  const seen = new Set<string>(keep)
+  for (const row of rows) for (const v of facet.values(row)) if (v !== '') seen.add(v)
+  return [...seen].sort((a, b) => a.localeCompare(b))
+}
+
+export function applyFacets<T>(rows: T[], facets: Facet<T>[], sel: FacetSelection): T[] {
+  const active = facets.filter((f) => (sel[f.key]?.length ?? 0) > 0)
+  if (active.length === 0) return rows
+  return rows.filter((row) =>
+    active.every((f) => {
+      const wanted = sel[f.key]!
+      return f.values(row).some((v) => wanted.includes(v))
+    }),
+  )
+}
+
+export function appliedCount(sel: FacetSelection): number {
+  return Object.values(sel).reduce((n, vs) => n + vs.length, 0)
+}
+
+export function chipValues(values: readonly string[]): string {
+  if (values.length <= CHIP_MAX_VALUES) return values.join(', ')
+  return `${values.slice(0, CHIP_MAX_VALUES).join(', ')} +${values.length - CHIP_MAX_VALUES}`
+}
+
+export function countText(visible: number, total: number, noun: string): string {
+  const plural = noun + (total === 1 ? '' : 's')
+  return visible === total ? `${total} ${plural}` : `${visible} of ${total} ${plural}`
+}
