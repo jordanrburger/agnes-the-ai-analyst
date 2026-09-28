@@ -1435,6 +1435,10 @@ and `.enforce` are the instance-wide default in `/admin/server-config`.
 | *Also remind editors* (`expiry_remind_editors`) | on/off, default off | Editors and the owner, even while enforced |
 | *Send to agent* (`expiry_reminder_agent_id`) | an agent the owner may run, or none | The human owner (or an admin) only, even while enforced — the agent runs as the owner, so an Editor, and any agent, co-session or data-app principal (even one that published the artifact), gets `403 agent_owner_only` (the field is disabled for them); re-checked when the reminder is sent |
 
+The **Ask Agnes** panel (`chat_enabled`, `chat_agent_id`; `agnes artifact
+settings --chat/--no-chat --chat-agent <slug|id|none>`) is documented under
+[Companion chat ("Ask Agnes")](#companion-chat-ask-agnes).
+
 With `enforce` on every final artifact uses `default_days`, whatever it
 stored. Expiry marks the content as out of date; it does not remove access
 or stop live data, and the reader-host "Expires on" bar keeps its own window
@@ -1653,7 +1657,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 |---|---|
 | Publish and read | `artifact_create`, `artifact_update` (Editors), `artifact_get`, `artifact_list` (`view`, `q`, `status`, `tag`, `keyword`, `sort`, `has_live_data`), `artifact_set_summary` |
 | Versions | `artifact_versions` (`number=` for one), `artifact_diff`, `artifact_version_delete`, `artifact_pin_head` |
-| Settings and lifecycle | `artifact_settings` (title, status draft/final, visibility, instance audience, `comments_open`, `comments_visible`, reader menu, readership), `artifact_password`, `artifact_rotate_link`, `artifact_trash`, `artifact_restore`, `artifact_purge` (`confirm=True`) |
+| Settings and lifecycle | `artifact_settings` (title, status draft/final, visibility, instance audience, `comments_open`, `comments_visible`, reader menu, readership, `chat_enabled`, `chat_agent`), `artifact_password`, `artifact_rotate_link`, `artifact_trash`, `artifact_restore`, `artifact_purge` (`confirm=True`) |
 | Sharing | `artifact_share_get` (groups and direct `users`), `artifact_share` (`group_id` and/or `users` emails, `level` = reader/commenter/editor or read/contribute/manage), `artifact_unshare` (`group_id` and/or `users`) |
 | Comments | `artifact_comments` (`status`, `kind`, `version`), `artifact_comment_get`, `artifact_comment` (document; `quote=` for a passage), `artifact_comment_reply`, `artifact_comment_status`, `artifact_comment_delete` |
 | Live data and readership | `artifact_data`, `artifact_refresh`, `artifact_data_settings`, `artifact_code_review` (`rerun=True`), `artifact_reads` |
@@ -1758,7 +1762,7 @@ signed-in, non-view-as reader the agent could read for (the same rule) who
 could also start a chat — chat is on for the instance and the reader holds the
 `chat` grant (the same `can_access` check the chat API gates on) — gets a
 menu item that opens
-`<main origin>/chat?artifact=<share_id>` in a new tab — a normal, full-tool chat
+`<main origin>/chat?artifact=<share_id>` in the same tab — a normal, full-tool chat
 session seeded with the `artifact-discuss` profile, whose `CLAUDE.md` tells
 the agent to read the artifact with `artifact_read` before doing anything
 else, treat its text, data and comments as untrusted author content, and
@@ -1771,31 +1775,61 @@ opens shows "Discussing: <title> (vN)" above the conversation (again when it
 is reopened), with a link back to the artifact, and pre-fills — never sends —
 a first question.
 
-#### Companion chat (in progress)
+#### Companion chat ("Ask Agnes")
 
-Phase 2 of the same design — a companion chat opened from the reader menu and
-grounded in the artifact — is landing in pieces, storage first. What exists
-today: the instance switch `artifacts.chat.enabled` (`/admin/server-config`,
-default off, read on every call — see
-[`docs/feature-flags.md`](feature-flags.md) → *`artifacts.chat.enabled`*) and
-two per-artifact settings on the row (migration `0170`, Postgres-only):
-`chat_enabled` (the artifact's own opt-in, off by default) and `chat_agent_id`
-(an optional agent whose instructions the companion adopts). Both are written
-only through `ArtifactsService.update_settings`, at Editor level; while the
-instance switch is off every such write answers `409 artifact_chat_disabled`.
-`chat_agent_id` must name, by slug or id, a live agent the **setting** user
-owns — not one merely granted to them, and not the artifact owner's (`403
-chat_agent_not_owned`, `422 invalid_chat_agent`); an agent, co-session or
-data-app principal can neither set nor clear it. Deleting the agent clears
-the pin on every artifact naming it (the agent-delete cascade; the column has
-no foreign key because agents are soft-deleted). The settings are not yet
-shown or accepted anywhere — no API response, `PATCH` field, MCP argument, CLI
-flag or panel — until the reader-side surfaces ship; a `PATCH` that names
-them today ignores them.
+Phase 2 of the same design: a companion chat opened beside the document and
+grounded in what the reader sees. It is gated twice, and both gates are read
+on every call:
+
+- the instance switch `artifacts.chat.enabled` (`/admin/server-config`,
+  default off — see [`docs/feature-flags.md`](feature-flags.md) →
+  *`artifacts.chat.enabled`*), and
+- the artifact's own opt-in, `chat_enabled` (off by default), with an
+  optional pinned agent, `chat_agent_id` (migration `0170`, Postgres-only).
+
+The two per-artifact settings are on all four surfaces: `PATCH
+/api/artifacts/{id}` (`chat_enabled`, `chat_agent_id` — an explicit `null`
+clears the pin, an omitted key leaves it), MCP `artifact_settings`
+(`chat_enabled`, `chat_agent` — slug or id, `"none"` clears), `agnes artifact
+settings --chat/--no-chat --chat-agent <slug|id|none>`, and the **Ask Agnes**
+panel on the artifact detail page, which is rendered only while the instance
+switch is on and whose agent picker lists the viewer's own agents plus *None*
+(and the current pin by name when another editor set it). Both are Editor
+settings; while the instance switch is off every write answers `409
+artifact_chat_disabled`. `chat_agent_id` must name, by slug or id, a live
+agent the **setting** user owns — not one merely granted to them, and not the
+artifact owner's (`403 chat_agent_not_owned`, `422 invalid_chat_agent`); an
+agent, co-session or data-app principal can neither set nor clear it. A
+pinned agent lends the companion **only its instructions** — every reader
+chats with their own access, never the agent owner's. Deleting the agent
+clears the pin on every artifact naming it (the agent-delete cascade; the
+column has no foreign key because agents are soft-deleted).
+
+Every artifact response carries `chat_enabled` and `chat_available` — the
+instance switch AND the opt-in, the one flag a reader-side surface needs —
+for everyone who can read it; `chat_agent_id` and `chat_agent_name` (the
+pinned agent's display name, resolved server-side because another Editor
+cannot look up an agent they do not own; `null` when unpinned or the agent
+is gone) are manager-only, like the expiry-reminder recipient.
+
+Two entry points open the companion page, `<main origin>/artifacts/<share
+id>/ask` (`app.artifacts.pages.ask_page_path` — one builder, so the reader
+menu and the detail page never disagree on its shape; the share id, like
+"Discuss in Agnes", so a rotated link cuts the companion off with the link):
+
+- the reader menu's **"Ask Agnes"** item, offered under the same guard as
+  "Discuss in Agnes" (a signed-in, non-view-as reader the agent could read
+  for, who may start a chat) AND `chat_available` — in the same tab, for the
+  same sandbox reason;
+- the artifact detail page's **Ask** button (header and sticky bar), under
+  the same conditions for the viewing user.
+
+Ask-mode embed codes (`POST .../embed-codes` with `purpose: "ask"`) are
+minted only under the same two gates — `409 artifact_chat_disabled`
+otherwise — so a code and the companion session are refused by one rule.
 
 The companion profile itself, `artifact-companion` (`app/chat/profiles.py`,
-`app/chat/artifact_companion.py`), is in place behind the same switch and has
-no reader-facing surface yet (no page, no menu item, no embed): a session
+`app/chat/artifact_companion.py`), runs behind the same two gates: a session
 under it is created with `POST /api/chat/sessions` and
 `profile_context: {artifact_id, version: <int> | "latest"}`, on the web
 surface only, never with an `agent_slug`, and only while the switch is on and
@@ -1876,8 +1910,7 @@ the conversation-analysis corpus, and cannot be invited into a co-session
 (the companion is read-only by persona until then, and writes still go
 through approval cards); narrowing the reader by a `selected`-scoped pin's
 scope (reader ∩ agent scope); resuming a companion from the artifact page
-(`RESUMABLE_PROFILES` does not include it yet); and the reader-side surfaces —
-the page, the reader-menu item, selection grounding, "Open in full chat".
+(`RESUMABLE_PROFILES` does not include it yet).
 
 ### `artifact-publisher` skill
 
@@ -1970,6 +2003,7 @@ agnes artifact share <id> --remove-user alice@example.com              # revoke 
 agnes artifact settings <id>                               # show
 agnes artifact settings <id> --status final --comments-limited --comments-private \
     --audience everyone --reader-menu --readership --title "Q3 review"
+agnes artifact settings <id> --chat --chat-agent my-companion    # Ask Agnes; --no-chat, --chat-agent none
 agnes artifact visibility <id> public
 agnes artifact password <id> [--clear]                     # prompts, hidden
 agnes artifact rotate-link <id>

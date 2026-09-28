@@ -1892,6 +1892,50 @@
       "ArtifactDetail": {
         "description": "``GET /api/artifacts/{id}`` \u2014 the artifact plus its head version's summary.",
         "properties": {
+          "chat_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Agent Id"
+          },
+          "chat_agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Agent Name"
+          },
+          "chat_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Available"
+          },
+          "chat_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Enabled"
+          },
           "comments_open": {
             "anyOf": [
               {
@@ -2510,6 +2554,50 @@
       "ArtifactListItem": {
         "description": "One row of ``GET /api/artifacts`` \u2014 the artifact plus the caller's\nper-row projections (``null``/empty where the caller may not see them).",
         "properties": {
+          "chat_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Agent Id"
+          },
+          "chat_agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Agent Name"
+          },
+          "chat_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Available"
+          },
+          "chat_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Enabled"
+          },
           "comments_open": {
             "anyOf": [
               {
@@ -3214,6 +3302,50 @@
       "ArtifactOut": {
         "description": "One artifact as the service hands it out (``_decorated``): the stored\nrow without its password hash, plus ``password_active`` /\n``has_password`` and the reader URLs.",
         "properties": {
+          "chat_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Agent Id"
+          },
+          "chat_agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Agent Name"
+          },
+          "chat_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Available"
+          },
+          "chat_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Enabled"
+          },
           "comments_open": {
             "anyOf": [
               {
@@ -19008,6 +19140,28 @@
       },
       "SettingsUpdate": {
         "properties": {
+          "chat_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Agent Id"
+          },
+          "chat_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Enabled"
+          },
           "comments_open": {
             "anyOf": [
               {

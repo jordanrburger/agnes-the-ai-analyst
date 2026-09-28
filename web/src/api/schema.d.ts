@@ -26082,6 +26082,14 @@ export interface components {
          * @description ``GET /api/artifacts/{id}`` — the artifact plus its head version's summary.
          */
         ArtifactDetail: {
+            /** Chat Agent Id */
+            chat_agent_id?: string | null;
+            /** Chat Agent Name */
+            chat_agent_name?: string | null;
+            /** Chat Available */
+            chat_available?: boolean | null;
+            /** Chat Enabled */
+            chat_enabled?: boolean | null;
             /** Comments Open */
             comments_open?: boolean | null;
             /** Comments Visible */
@@ -26223,6 +26231,14 @@ export interface components {
          *     per-row projections (``null``/empty where the caller may not see them).
          */
         ArtifactListItem: {
+            /** Chat Agent Id */
+            chat_agent_id?: string | null;
+            /** Chat Agent Name */
+            chat_agent_name?: string | null;
+            /** Chat Available */
+            chat_available?: boolean | null;
+            /** Chat Enabled */
+            chat_enabled?: boolean | null;
             /** Comments Open */
             comments_open?: boolean | null;
             /** Comments Visible */
@@ -26365,6 +26381,14 @@ export interface components {
          *     ``has_password`` and the reader URLs.
          */
         ArtifactOut: {
+            /** Chat Agent Id */
+            chat_agent_id?: string | null;
+            /** Chat Agent Name */
+            chat_agent_name?: string | null;
+            /** Chat Available */
+            chat_available?: boolean | null;
+            /** Chat Enabled */
+            chat_enabled?: boolean | null;
             /** Comments Open */
             comments_open?: boolean | null;
             /** Comments Visible */
@@ -32216,6 +32240,10 @@ export interface components {
         };
         /** SettingsUpdate */
         SettingsUpdate: {
+            /** Chat Agent Id */
+            chat_agent_id?: string | null;
+            /** Chat Enabled */
+            chat_enabled?: boolean | null;
             /** Comments Open */
             comments_open?: boolean | null;
             /** Comments Visible */

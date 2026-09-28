@@ -688,15 +688,37 @@ def test_a_restricted_principal_never_pins_the_chat_agent(svc, chat_switch_on, a
     assert svc.repo.get(pub["id"])["chat_enabled"] is True
 
 
-def test_chat_settings_never_leave_the_service_yet(svc, chat_switch_on, agents):
-    """Nothing per-artifact is user-visible before the reader-side surfaces
-    ship: the row carries the two columns, the returned artifact does not."""
+def test_chat_settings_are_returned_with_availability_and_the_agent_name(svc, chat_switch_on, agents, monkeypatch):
+    """The surfaces release (spec §5.2): every returned artifact carries
+    ``chat_enabled`` and ``chat_agent_id`` as stored, ``chat_agent_name``
+    resolved server-side (an Editor who does not own the pinned agent
+    cannot look it up), and ``chat_available`` — the instance switch AND
+    the artifact's opt-in, so a reader-side surface needs one flag."""
     pub = _create(svc)
+    fresh = svc._decorated(svc.repo.get(pub["id"]))
+    assert fresh["chat_enabled"] is False and fresh["chat_available"] is False
+    assert fresh["chat_agent_id"] is None and fresh["chat_agent_name"] is None
+
     out = svc.update_settings(actor=U1, artifact_id=pub["id"], chat_enabled=True, chat_agent_id="mine")
-    assert "chat_enabled" not in out and "chat_agent_id" not in out
-    assert "chat_enabled" not in svc._decorated(svc.repo.get(pub["id"]))
-    row = svc.repo.get(pub["id"])
-    assert row["chat_enabled"] is True and row["chat_agent_id"] == "agt-u1"
+    assert out["chat_enabled"] is True and out["chat_available"] is True
+    assert out["chat_agent_id"] == "agt-u1" and out["chat_agent_name"] == "Mine"
+
+    # The switch is read per call: off, the row is unchanged but nothing is
+    # usable right now.
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    dark = svc._decorated(svc.repo.get(pub["id"]))
+    assert dark["chat_enabled"] is True and dark["chat_available"] is False
+
+
+def test_chat_agent_name_is_null_when_the_pinned_agent_is_gone(svc, chat_switch_on, agents):
+    """A stale pin (the agent was deleted and the cascade missed, or the
+    agents table is unreadable) shows no name rather than failing the
+    artifact read; the id stays so a manager can still clear it."""
+    pub = _create(svc)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id="mine")
+    agents.soft_delete("agt-u1")
+    out = svc._decorated(svc.repo.get(pub["id"]))
+    assert out["chat_agent_id"] == "agt-u1" and out["chat_agent_name"] is None
 
 
 def test_clear_chat_agent_unpins_every_artifact_naming_that_agent(svc, chat_switch_on, agents):

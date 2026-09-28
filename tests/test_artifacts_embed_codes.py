@@ -44,7 +44,19 @@ def instance_artifact(artifact):
     artifact["visibility"] = "instance"
     artifact["instance_audience"] = "shared"
     artifact["owner_user_id"] = OWNER
+    # Opted in to "Ask Agnes" so the ask-mode tests below can mint; the gate
+    # test flips it off. A plain (compare) code never looks at it.
+    artifact["chat_enabled"] = True
     return artifact
+
+
+@pytest.fixture(autouse=True)
+def chat_switch(monkeypatch):
+    """The instance switch `artifacts.chat.enabled`, read per call by the
+    ask gate; on for this module unless a test turns it off."""
+    state = {"on": True}
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: state["on"])
+    return state
 
 
 @pytest.fixture
@@ -402,18 +414,31 @@ def test_a_restricted_principal_gets_no_code_of_either_purpose(hosts, shared_app
     assert response.json()["detail"]["error"] == "embed_codes_interactive_only"
 
 
-def test_ask_mint_is_gated_by_the_one_ask_gate(hosts, monkeypatch):
-    """``_ask_embed_allowed`` is the ONE place the chat gates (instance switch,
-    per-artifact ``chat_enabled``) join later; today it answers True. A
-    refusal there is the same ``409 artifact_chat_disabled`` the companion
-    session answers, and it never touches a plain (compare) code."""
+def test_ask_mint_needs_the_switch_and_the_artifacts_opt_in(hosts, instance_artifact, chat_switch):
+    """``_ask_embed_allowed`` is the ONE place the chat gates join: the
+    instance switch ``artifacts.chat.enabled`` AND the artifact's own
+    ``chat_enabled``. Either off → ``409 artifact_chat_disabled`` (the same
+    code the companion session answers); a plain (compare) code is never
+    touched by it."""
     from app.api import artifacts as artifacts_api
 
-    assert artifacts_api._ask_embed_allowed(_fx.make_artifact(), {"id": OWNER}) is True
-    monkeypatch.setattr(artifacts_api, "_ask_embed_allowed", lambda artifact, user: False)
+    instance_artifact["chat_enabled"] = False
     response = _mint_ask(hosts["main"], [1])
-    assert response.status_code == 409
+    assert response.status_code == 409, response.text
     assert response.json()["detail"]["error"] == "artifact_chat_disabled"
+    assert artifacts_api._ask_embed_allowed(instance_artifact, {"id": OWNER}) is False
+
+    instance_artifact["chat_enabled"] = True
+    chat_switch["on"] = False
+    response = _mint_ask(hosts["main"], [1])
+    assert response.status_code == 409, response.text
+    assert response.json()["detail"]["error"] == "artifact_chat_disabled"
+    assert _mint(hosts["main"], [1]).status_code == 200
+
+    chat_switch["on"] = True
+    response = _mint_ask(hosts["main"], [1])
+    assert response.status_code == 200, response.text
+    assert artifacts_api._ask_embed_allowed(instance_artifact, {"id": OWNER}) is True
     assert _mint(hosts["main"], [1]).status_code == 200
 
 

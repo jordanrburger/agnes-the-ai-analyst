@@ -889,6 +889,35 @@
       }
     });
 
+    // Ask Agnes (spec §5.2) — the opt-in and the pinned agent, saved through
+    // the same PATCH, each ONLY when it changed: re-sending another editor's
+    // pin would be refused (403 chat_agent_not_owned), and the block is
+    // rendered only while the instance switch is on, so nothing here runs
+    // on a dark instance.
+    const saveChatBtn = $("pd-save-chat");
+    const chatEnabledBox = $("pd-chat-enabled");
+    const chatAgentSelect = $("pd-chat-agent");
+    const chatEnabledInitial = chatEnabledBox ? chatEnabledBox.checked : false;
+    const chatAgentInitial = chatAgentSelect ? chatAgentSelect.value : "";
+    if (saveChatBtn) saveChatBtn.addEventListener("click", async function () {
+      setBusy(saveChatBtn, true, "Saving…");
+      try {
+        const body = {};
+        if (chatEnabledBox && chatEnabledBox.checked !== chatEnabledInitial) body.chat_enabled = chatEnabledBox.checked;
+        if (chatAgentSelect && chatAgentSelect.value !== chatAgentInitial) {
+          // "" is the None option: an explicit null clears the pin.
+          body.chat_agent_id = chatAgentSelect.value === "" ? null : chatAgentSelect.value;
+        }
+        if (Object.keys(body).length === 0) { toast("success", "Nothing to save"); return; }
+        const res = await patchJSON(base, body);
+        if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not save")); return; }
+        toast("success", "Saved");
+        await reload();
+      } finally {
+        setBusy(saveChatBtn, false, "Save");
+      }
+    });
+
     // "Coming soon: add a Final artifact to the Library" — a teaser with no
     // backend. Its link opens "Report a problem" with a prefilled title when
     // that dialog exists on this instance; otherwise the link stays hidden.

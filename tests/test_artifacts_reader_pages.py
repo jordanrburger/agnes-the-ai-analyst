@@ -286,6 +286,38 @@ def test_menu_js_discuss_link_has_no_target_blank():
     assert ".target" not in discuss_section
 
 
+def test_menu_js_offers_ask_agnes_only_when_the_attribute_is_present():
+    js = _code(STATIC / "reader-menu.js")
+    assert "Ask Agnes" in js
+    assert "data-ask" in js
+    # Same defence in depth as the discuss link: only an http(s) URL is used.
+    assert 'askUrl.indexOf("https:") !== 0 && askUrl.indexOf("http:") !== 0' in js
+    # Offered before "Discuss in Agnes": the grounded companion is the
+    # closer answer to "what does this say"; Discuss is the wider tool.
+    assert js.index('"Ask Agnes"') < js.index('"Discuss in Agnes"')
+
+
+def test_menu_js_ask_link_has_no_target_blank():
+    """Same lesson as ``test_menu_js_discuss_link_has_no_target_blank``: a
+    tab opened from the sandboxed document inherits origin null, so "Ask
+    Agnes" navigates the top document (spec §5.7, PM decision)."""
+    js = _code(STATIC / "reader-menu.js")
+    ask_section = js[js.index('"Ask Agnes"') :]
+    ask_section = ask_section[: ask_section.index("item(")]
+    assert "_blank" not in ask_section
+    assert ".target" not in ask_section
+
+
+def test_ask_page_path_is_one_shape_for_every_surface():
+    """The reader menu (main-origin URL) and the detail page (same-origin
+    href) build the companion page link through ONE helper, so the route
+    that serves it has one shape to match. Keyed by the ref the caller
+    addresses the artifact with — the share id from the reader host, like
+    "Discuss in Agnes" — and percent-encoded, so no ref can add a segment."""
+    assert pages.ask_page_path("sharE1") == "/artifacts/sharE1/ask"
+    assert pages.ask_page_path("a/b?c") == "/artifacts/a%2Fb%3Fc/ask"
+
+
 def test_status_bar_tag_draft_attrs_name_owner():
     tag = pages.status_bar_script_tag(
         status="draft",
@@ -637,6 +669,13 @@ def test_menu_tag_has_no_discuss_url_for_an_anonymous_reader():
     (``ctx.actor is None``) -- the tag then carries no attribute at all."""
     tag = pages.reader_menu_script_tag(SHARE, discuss_url=None)
     assert "data-discuss" not in tag
+
+
+def test_menu_tag_carries_ask_url_only_when_given():
+    tag = pages.reader_menu_script_tag(SHARE, ask_url="https://agnes.example.com/artifacts/sharE1/ask")
+    assert 'data-ask="https://agnes.example.com/artifacts/sharE1/ask"' in tag
+    assert "data-ask" not in pages.reader_menu_script_tag(SHARE, ask_url=None)
+    assert "data-ask" not in pages.reader_menu_script_tag(SHARE)
 
 
 def test_menu_tag_has_no_discuss_url_in_view_as():
@@ -1272,6 +1311,67 @@ def test_menu_tail_offers_discuss_only_to_a_reader_who_can_chat(monkeypatch, cha
     assert ("data-discuss" in tag) is offered
     if enabled:
         assert seen == [("reader1", "chat", "chat")]
+
+
+@pytest.mark.parametrize(
+    ("switch", "chat_enabled", "chat_grant", "offered"),
+    [
+        (True, True, True, True),
+        # The instance switch is off: the companion page would refuse.
+        (False, True, True, False),
+        # The artifact has not opted in.
+        (True, False, True, False),
+        # Everything Discuss needs still applies (here: no `chat` grant).
+        (True, True, False, False),
+    ],
+)
+def test_menu_tail_offers_ask_agnes_under_the_discuss_guard_plus_the_chat_gates(
+    monkeypatch, switch, chat_enabled, chat_grant, offered
+):
+    """"Ask Agnes" (spec §5.7) is offered under the SAME guard as "Discuss in
+    Agnes" — a signed-in, non-view-as reader the agent could read for who may
+    start a chat — AND the two chat gates: the instance switch
+    ``artifacts.chat.enabled`` (read per call) and the artifact's own
+    ``chat_enabled``. It links the main-origin companion page by the share id
+    the reader addressed the artifact with, like Discuss does."""
+    from app.api import artifacts_reader
+    from app.artifacts import access
+
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: "read")
+    monkeypatch.setattr(artifacts_reader, "main_origin", lambda: "https://agnes.example.com")
+    monkeypatch.setattr("app.auth.access.can_access", lambda *a, **k: chat_grant)
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: switch)
+    ctx = _granted_reader_ctx()
+    ctx.artifact["chat_enabled"] = chat_enabled
+
+    tag = artifacts_reader._menu_tail(ctx, _chat_request()).decode()
+
+    assert ("data-ask" in tag) is offered
+    if offered:
+        assert f'data-ask="https://agnes.example.com/artifacts/{SHARE}/ask"' in tag
+        assert "pub_1" not in tag
+    # Discuss keeps its own, wider rule: the chat gates never hide it.
+    assert ("data-discuss" in tag) is chat_grant
+
+
+def test_menu_tail_offers_ask_agnes_to_no_anonymous_or_view_as_reader(monkeypatch):
+    from app.api import artifacts_reader
+    from app.artifacts import access
+    from app.artifacts.reader_auth import ReaderContext
+
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: "read")
+    monkeypatch.setattr(artifacts_reader, "main_origin", lambda: "https://agnes.example.com")
+    monkeypatch.setattr("app.auth.access.can_access", lambda *a, **k: True)
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    granted = _granted_reader_ctx()
+    granted.artifact["chat_enabled"] = True
+    anonymous = ReaderContext(artifact=granted.artifact, actor=None, level="read", user=None)
+    view_as = ReaderContext(
+        artifact=granted.artifact, actor=granted.actor, level="read", user=granted.user, read_only=True
+    )
+    for ctx in (anonymous, view_as):
+        tag = artifacts_reader._menu_tail(ctx, _chat_request()).decode()
+        assert "data-ask" not in tag and "data-discuss" not in tag
 
 
 def test_menu_tail_offers_discuss_after_a_stale_google_group_resyncs(monkeypatch):

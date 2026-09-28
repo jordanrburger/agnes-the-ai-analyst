@@ -226,6 +226,14 @@ class SettingsUpdate(BaseModel):
     expiry_reminder_days: int | None = None
     expiry_remind_editors: bool | None = None
     expiry_reminder_agent_id: str | None = None
+    # "Ask Agnes" (migration 0170, spec §5.2): the artifact's opt-in and the
+    # optional pinned agent (slug or id, resolved by the service; an explicit
+    # `null` clears the pin, an omitted key leaves it untouched). Both are
+    # refused with `409 artifact_chat_disabled` while `artifacts.chat.enabled`
+    # is off; the pin also answers `403 chat_agent_not_owned` /
+    # `422 invalid_chat_agent`.
+    chat_enabled: bool | None = None
+    chat_agent_id: str | None = None
 
     def fields(self) -> dict:
         result = {k: v for k, v in self.model_dump().items() if v is not None}
@@ -235,6 +243,8 @@ class SettingsUpdate(BaseModel):
             result["expiry_reminder_days"] = None
         if "expiry_reminder_agent_id" in self.model_fields_set and self.expiry_reminder_agent_id is None:
             result["expiry_reminder_agent_id"] = None
+        if "chat_agent_id" in self.model_fields_set and self.chat_agent_id is None:
+            result["chat_agent_id"] = None
         return result
 
 
@@ -284,9 +294,12 @@ def _normalized_keyword_or_400(keyword: str) -> str | None:
 
 
 #: Artifact fields only a manager (owner / Editor / admin) sees: who an expiry
-#: reminder goes to is the managers' business, not a Reader's. Dropped (not
-#: nulled) so the response omits them rather than reading as "unset".
-_MANAGER_ONLY_FIELDS = ("expiry_reminder_agent_id", "expiry_remind_editors")
+#: reminder goes to, and whose agent lends the "Ask Agnes" companion its
+#: instructions, are the managers' business, not a Reader's. Dropped (not
+#: nulled) so the response omits them rather than reading as "unset". The
+#: chat opt-in itself (`chat_enabled`) and `chat_available` stay visible to
+#: every reader: the reader-side surfaces decide on them.
+_MANAGER_ONLY_FIELDS = ("expiry_reminder_agent_id", "expiry_remind_editors", "chat_agent_id", "chat_agent_name")
 
 
 def _drop_manager_only(row: dict) -> None:
@@ -873,15 +886,18 @@ class EmbedCodesBody(BaseModel):
 def _ask_embed_allowed(artifact: dict, user: Any) -> bool:
     """May ``user`` mint an ``ask`` code for ``artifact``?
 
-    The ONE place the ask-mode gates live. Today: anyone who can read the
-    artifact as a signed-in person (the caller has passed ``_require_read``
-    and the restricted-principal refusal before this is asked). The chat
-    gates — the instance switch ``artifacts.chat.enabled`` and the
-    per-artifact ``chat_enabled`` setting — join here in PR C, so that a
-    code and the companion session are refused by the same rule.
+    The ONE place the ask-mode gates live, so that a code and the companion
+    session are refused by the same rule: the instance switch
+    ``artifacts.chat.enabled`` (read per call, never cached) AND the
+    artifact's own ``chat_enabled`` opt-in (spec §5.2). Who may ask at all is
+    settled before this is called — the caller has passed ``_require_read``
+    and the restricted-principal refusal — so ``user`` is not consulted
+    here; it stays in the signature for the rule that will narrow it.
     """
-    del artifact, user
-    return True
+    from app.instance_config import artifact_chat_enabled
+
+    del user
+    return bool(artifact.get("chat_enabled")) and artifact_chat_enabled()
 
 
 @router.post("/{artifact_id}/embed-codes", response_model=ArtifactEmbedCodesResponse, response_model_exclude_unset=True)

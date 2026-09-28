@@ -1526,12 +1526,14 @@ def _menu_tail(ctx: ReaderContext, request: Request) -> bytes | None:
     menu's "Reads are recorded" disclosure is appended on its own instead --
     the owner may hide the menu, not the fact that reads are tracked.
     """
+    from app.instance_config import artifact_chat_enabled
+
     pub = ctx.artifact
     if not pub.get("reader_menu"):
         if pub.get("readership_enabled"):
             return ("\n" + pages.read_notice_script_tag()).encode("utf-8")
         return None
-    discuss_url = None
+    discuss_url = ask_url = None
     # Offered only where the chat it opens can actually read the artifact —
     # the same ``agent_read_level`` the discuss context and the agent read
     # routes resolve through (a password-protected public link without a
@@ -1547,6 +1549,13 @@ def _menu_tail(ctx: ReaderContext, request: Request) -> bytes | None:
             # public link (``agent_read_level``), so a "Rotate link" cuts the
             # chat off together with the link.
             discuss_url = f"{origin}/chat?artifact={quote(str(pub['share_id']), safe='')}"
+            # "Ask Agnes" (spec §5.7): the companion page, under the same
+            # guard plus the two chat gates — the instance switch (read per
+            # call) and the artifact's own opt-in — so the menu never offers
+            # a page that would answer `artifact_chat_disabled`. Same-tab,
+            # same share-id addressing as Discuss.
+            if pub.get("chat_enabled") and artifact_chat_enabled():
+                ask_url = origin + pages.ask_page_path(str(pub["share_id"]))
     tag = pages.reader_menu_script_tag(
         str(pub["share_id"]),
         readership_enabled=bool(pub.get("readership_enabled")),
@@ -1557,6 +1566,7 @@ def _menu_tail(ctx: ReaderContext, request: Request) -> bytes | None:
         status=str(pub.get("status") or "draft"),
         expires_at=_iso_expiry(pub.get("expires_at")),
         discuss_url=discuss_url,
+        ask_url=ask_url,
     )
     return ("\n" + tag).encode("utf-8")
 

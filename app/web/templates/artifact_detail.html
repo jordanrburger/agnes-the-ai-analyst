@@ -446,6 +446,11 @@
   <a class="btn btn-primary" id="pd-open" href="{{ pub.url }}" target="_blank" rel="noopener">Open ↗</a>
   <button type="button" class="btn btn-secondary pd-copy" id="pd-copy-link" data-copy="{{ pub.url }}">Copy link</button>
   {% endif %}
+  {# "Ask Agnes" (spec §5.7): the companion page, the same link the reader
+     menu offers, under the same guard (router: `ask_url`). Same tab. #}
+  {% if ask_url %}
+  <a class="btn btn-secondary" id="pd-ask" href="{{ ask_url }}">Ask {{ instance_brand_short or 'Agnes' }}</a>
+  {% endif %}
   {% if can_manage and pub.status == 'trashed' %}
   <button type="button" class="btn btn-primary" id="pd-restore" data-pd-restore>Restore from trash</button>
   {% endif %}
@@ -466,6 +471,9 @@
       {% if pub.url %}
       <a class="btn btn-primary btn-sm" href="{{ pub.url }}" target="_blank" rel="noopener">Open ↗</a>
       <button type="button" class="btn btn-secondary btn-sm pd-copy" data-copy="{{ pub.url }}">Copy link</button>
+      {% endif %}
+      {% if ask_url %}
+      <a class="btn btn-secondary btn-sm" href="{{ ask_url }}">Ask {{ instance_brand_short or 'Agnes' }}</a>
       {% endif %}
       {% if can_manage and pub.status == 'trashed' %}
       <button type="button" class="btn btn-primary btn-sm" data-pd-restore>Restore from trash</button>
@@ -924,6 +932,31 @@
     {{ ds.drawer_checkbox(id='pd-reader-menu', label='Reader menu', checked=pub.reader_menu,
          hint='A small menu on the document with comment, versions and copy-link actions.') }}
     {{ ds.button('Save', variant='primary', size='sm', id='pd-save-readers') }}
+  </div>
+{{ detail.section_close() }}
+{% endif %}
+
+{# ── Ask Agnes (phase 2, spec §5.2) ───────────────────────────────────────
+   Manage-only, like For readers, and rendered ONLY while the instance
+   switch `artifacts.chat.enabled` is on (router: `artifact_chat_switch`) —
+   absent from the markup, never hidden with CSS, so a dark instance shows
+   no control that would only answer `artifact_chat_disabled`. The agent
+   picker lists the viewer's OWN agents (a pin must be one the setting user
+   owns) plus the current pin by name when it is another editor's. Saved
+   through the same `PATCH /api/artifacts/{id}`, each field only when it
+   changed (js/artifacts.js). #}
+{% if can_manage and pub.status != 'trashed' and artifact_chat_switch %}
+{{ detail.section_open('Ask ' ~ (instance_brand_short or 'Agnes'), icon='chat', id='pd-chat', collapse='artifact-chat',
+     status=('On' if pub.chat_enabled else 'Off')) }}
+  <p class="pd-note">A companion chat beside the document, grounded in what the reader sees. Turning it on
+    adds “Ask {{ instance_brand_short or 'Agnes' }}” to the reader menu and to this page.</p>
+  <div class="pd-form-row">
+    {{ ds.drawer_checkbox(id='pd-chat-enabled', label='Ask ' ~ (instance_brand_short or 'Agnes') ~ ' on this document',
+         checked=pub.chat_enabled,
+         hint='Readers can ask questions about the document, side by side with it.') }}
+    {{ ds.drawer_select(id='pd-chat-agent', label='Agent', selected=(pub.chat_agent_id or ''), options=chat_agent_options,
+         hint='Optional. A pinned agent lends only its instructions — each reader chats with their own access, never the agent owner’s. Only agents you own are listed.') }}
+    {{ ds.button('Save', variant='primary', size='sm', id='pd-save-chat') }}
   </div>
 {{ detail.section_close() }}
 {% endif %}

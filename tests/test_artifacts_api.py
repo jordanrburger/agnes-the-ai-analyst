@@ -582,31 +582,48 @@ def test_create_and_read_roundtrip(client: TestClient, fake_service, auth_header
     assert r2.status_code == 200 and r2.json()["title"] == "Q3"
 
 
-def test_chat_settings_are_stored_but_never_shown_or_accepted_over_the_api(
-    client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch
-):
-    """Ask Agnes phase 2 groundwork (migration 0170): the two per-artifact
-    chat columns exist on the row but nothing per-artifact is user-visible
-    yet — no response carries them and the PATCH body ignores them, even
-    with the instance switch on."""
+def test_chat_settings_round_trip_over_the_api(client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch):
+    """Ask Agnes phase 2 (spec §5.2): ``PATCH`` accepts ``chat_enabled`` and
+    ``chat_agent_id`` (explicit ``null`` clears the pin, like the reminder
+    agent), and every artifact response carries ``chat_enabled`` plus the
+    computed ``chat_available`` (switch AND opt-in) for its readers, and the
+    pin (`chat_agent_id` / `chat_agent_name`) for its managers."""
     monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
-    fake_repo._pubs[created_pub["id"]].update({"chat_enabled": True, "chat_agent_id": "agt-1"})
+    assert created_pub["chat_enabled"] is False and created_pub["chat_available"] is False
+    assert created_pub["chat_agent_id"] is None and created_pub["chat_agent_name"] is None
+
+    fake_repo._pubs[created_pub["id"]]["chat_agent_id"] = "agt-1"
+    r = client.patch(f"/api/artifacts/{created_pub['id']}", json={"chat_enabled": True}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["chat_enabled"] is True and r.json()["chat_available"] is True
+    assert r.json()["chat_agent_id"] == "agt-1"  # untouched: the key was not sent
+
+    r = client.patch(f"/api/artifacts/{created_pub['id']}", json={"chat_agent_id": None}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["chat_agent_id"] is None and r.json()["chat_agent_name"] is None
+    assert fake_repo._pubs[created_pub["id"]]["chat_agent_id"] is None
     for body in (
-        created_pub,
         client.get(f"/api/artifacts/{created_pub['id']}", headers=auth_headers).json(),
         *client.get("/api/artifacts", headers=auth_headers).json()["data"],
     ):
-        assert "chat_enabled" not in body and "chat_agent_id" not in body
+        assert body["chat_enabled"] is True and body["chat_available"] is True
+
+
+def test_chat_settings_are_refused_over_the_api_while_the_switch_is_off(
+    client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch
+):
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
     r = client.patch(
-        f"/api/artifacts/{created_pub['id']}",
-        json={"title": "Renamed", "chat_enabled": False, "chat_agent_id": None},
-        headers=auth_headers,
+        f"/api/artifacts/{created_pub['id']}", json={"title": "Renamed", "chat_enabled": True}, headers=auth_headers
     )
-    assert r.status_code == 200, r.text
-    assert r.json()["title"] == "Renamed"
-    assert "chat_enabled" not in r.json() and "chat_agent_id" not in r.json()
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["error"] == "artifact_chat_disabled"
     row = fake_repo._pubs[created_pub["id"]]
-    assert row["chat_enabled"] is True and row["chat_agent_id"] == "agt-1"
+    assert row["chat_enabled"] is False and row["title"] != "Renamed"
+    # Stored on, the switch still decides what is usable right now.
+    row["chat_enabled"] = True
+    body = client.get(f"/api/artifacts/{created_pub['id']}", headers=auth_headers).json()
+    assert body["chat_enabled"] is True and body["chat_available"] is False
 
 
 def test_non_visible_artifact_is_404_not_403(client: TestClient, other_user_headers, created_pub):

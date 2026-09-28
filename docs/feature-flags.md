@@ -281,14 +281,15 @@ Not a separate switch row — a sub-key of the locked `artifacts` section, like
 variable, read on every call (`app.instance_config.artifact_chat_enabled`), so
 a save applies without a restart. Default `false`. The instance switch for
 "Ask Agnes" in artifacts — a companion chat a reader opens from the reader
-menu, grounded in the artifact. Today it gates the per-artifact opt-in
-(`chat_enabled`) and pinned agent (`chat_agent_id`) that
-`ArtifactsService.update_settings` stores (`409 artifact_chat_disabled` while
-off) and the `artifact-companion` chat profile itself (a companion session
+menu, grounded in the artifact. It gates the per-artifact opt-in
+(`chat_enabled`) and pinned agent (`chat_agent_id`) on every surface (`409
+artifact_chat_disabled` while off), the detail page's Ask Agnes panel (not
+rendered while off), the reader menu's "Ask Agnes" item and the detail page's
+Ask button (both offered only while on and the artifact opted in), ask-mode
+embed codes, and the `artifact-companion` chat profile itself (a companion session
 cannot be created, spawned, resumed or continued while it is off — every turn
-re-reads it); the reader-side surfaces that make those settings visible ship
-separately. Full context: [`docs/artifacts.md`](artifacts.md) → *Companion
-chat (in progress)*.
+re-reads it). Full context: [`docs/artifacts.md`](artifacts.md) → *Companion
+chat ("Ask Agnes")*.
 
 ### `artifacts.limits.*` (Artifacts)
 

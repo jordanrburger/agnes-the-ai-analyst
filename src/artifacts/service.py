@@ -186,13 +186,6 @@ _SETTINGS_FIELDS = frozenset(
     }
 )
 
-#: Settings that are stored but not yet shown: nothing per-artifact about
-#: the companion chat is user-visible before its reader-side surfaces ship,
-#: so :meth:`ArtifactsService._public` drops these from every artifact it
-#: returns (REST, MCP and CLI all read through it) and no PATCH body, MCP
-#: argument or CLI flag accepts them. The surfaces PR deletes this set.
-_UNRELEASED_SETTINGS_FIELDS = frozenset({"chat_enabled", "chat_agent_id"})
-
 #: Days an explicit ``expiry_reminder_days`` may hold; ``0`` is "off",
 #: ``None`` is "use the instance default" and is not in this range check.
 _MIN_REMINDER_DAYS, _MAX_REMINDER_DAYS = 0, 365
@@ -2457,20 +2450,55 @@ class ArtifactsService:
     def _public(self, artifact: dict) -> dict:
         """The artifact row without its password hash, plus the two
         expiry-reminder fields computed from it (spec §1 Settings):
-        ``effective_expiry_reminder_days`` and ``expiry_reminder_enforced``.
+        ``effective_expiry_reminder_days`` and ``expiry_reminder_enforced``,
+        and the two "Ask Agnes" fields computed from it (spec §5.2):
+        ``chat_available`` and ``chat_agent_name``.
 
         Every method that returns an artifact goes through here: the row
         travels straight into a JSON response on four surfaces, and a hash
         that leaves the process once is a hash an offline cracker has.
         """
+        from app.instance_config import artifact_chat_enabled
+
         row = dict(artifact)
         row["password_active"] = password_active(row)
         row["has_password"] = bool(row.pop("password_hash", None))
         row["effective_expiry_reminder_days"] = self.effective_reminder_days(row)
         row["expiry_reminder_enforced"] = bool(self.config.get("expiry_reminders_enforce"))
-        for name in _UNRELEASED_SETTINGS_FIELDS:
-            row.pop(name, None)
+        # "Ask Agnes" is usable on this artifact right now: the instance
+        # switch (read per call, never cached) AND the artifact's own opt-in.
+        # One flag, so a reader-side surface (the reader menu, the detail
+        # page's Ask button) never has to know about the switch.
+        row["chat_enabled"] = bool(row.get("chat_enabled"))
+        row["chat_available"] = row["chat_enabled"] and artifact_chat_enabled()
+        # The pin is a manager-only field: the list route drops it from a
+        # Reader's row BEFORE decorating, and a dropped pin must stay
+        # dropped — never re-added as ``None``, which would read as "unset".
+        if "chat_agent_id" in row:
+            row["chat_agent_id"] = row["chat_agent_id"] or None
+            row["chat_agent_name"] = self._chat_agent_name(row["chat_agent_id"])
         return row
+
+    @staticmethod
+    def _chat_agent_name(agent_id: str | None) -> str | None:
+        """The pinned agent's display name, for the managers' settings
+        panel: an Editor who did not pin it cannot look up an agent they do
+        not own, so the name travels with the artifact. ``None`` when
+        nothing is pinned, the agent is gone (soft-deleted, or the pin is
+        stale) or the agents table is unreadable — the read must never fail
+        on a display detail, and the id stays so the pin can still be
+        cleared."""
+        if not agent_id:
+            return None
+        try:
+            from src.repositories import agents_repo
+
+            agent = agents_repo().get_by_id(agent_id)
+        except Exception:  # noqa: BLE001 — display only
+            return None
+        if agent is None or agent.get("deleted_at") is not None:
+            return None
+        return str(agent.get("name") or "") or None
 
     def effective_reminder_days(self, artifact: dict) -> int:
         """The reminder lead time that actually applies (spec §1 Settings):

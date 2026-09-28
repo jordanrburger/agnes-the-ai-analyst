@@ -15494,6 +15494,44 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
         except Exception:  # noqa: BLE001 — display only; the id still works
             pass
 
+    # "Ask Agnes" (spec §5.2 / §5.7). The Chat block renders only while the
+    # instance switch is on (absent from the markup, never CSS-hidden) and
+    # offers the VIEWER's own agents — a pin must be one the setting user
+    # owns — plus the current pin by name when it is another editor's, so a
+    # save that leaves it alone never re-sends it. The header's Ask button
+    # follows the reader menu's own guard: switch on, the artifact opted in,
+    # and the viewer able to start a chat (`user_may_start_chat`, the same
+    # predicate `_menu_tail` uses; it also refuses restricted principals).
+    # Both are read per call — the switch is editable at runtime.
+    from app.api.chat import user_may_start_chat
+    from app.artifacts import pages as artifact_pages
+    from app.instance_config import artifact_chat_enabled
+
+    decorated = svc._decorated(pub)
+    chat_switch = artifact_chat_enabled()
+    chat_agent_options: list[dict] = []
+    if chat_switch and at_least(level, "manage"):
+        chat_agent_options.append({"value": "", "label": "None"})
+        pinned = decorated.get("chat_agent_id") or ""
+        try:
+            from src.repositories import agents_repo
+
+            own = agents_repo().list_for_user(human_id(user))
+        except Exception:  # noqa: BLE001 — the picker degrades to "None" + the current pin
+            own = []
+        for agent in own:
+            label = str(agent.get("name") or agent.get("slug") or agent["id"])
+            if agent.get("slug"):
+                label = f"{label} ({agent['slug']})"
+            chat_agent_options.append({"value": agent["id"], "label": label})
+        if pinned and all(o["value"] != pinned for o in chat_agent_options):
+            name = decorated.get("chat_agent_name") or pinned
+            chat_agent_options.append({"value": pinned, "label": f"{name} — pinned by another editor"})
+    ask_url = None
+    if chat_switch and pub.get("chat_enabled") and user_may_start_chat(request.app, user):
+        # The same URL the reader menu's "Ask Agnes" opens, by share id.
+        ask_url = artifact_pages.ask_page_path(str(pub["share_id"]))
+
     owner_label = (owner or {}).get("name") or (owner or {}).get("email") or pub["owner_user_id"]
     shared_with = _artifact_shared_with(svc.repo, pub["id"])
     # A group outside the caller's own shareable set (an admin's or a
@@ -15582,7 +15620,10 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
         "artifact_detail.html",
         {
             **_chrome_ctx(request, user),
-            "pub": svc._decorated(pub),
+            "pub": decorated,
+            "artifact_chat_switch": chat_switch,
+            "chat_agent_options": chat_agent_options,
+            "ask_url": ask_url,
             "author_slides": author_slides,
             "level": level,
             "versions": versions,

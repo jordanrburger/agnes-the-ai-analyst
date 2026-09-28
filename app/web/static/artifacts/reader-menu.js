@@ -212,6 +212,14 @@ html.agnes-presenting .pubmenu { display: none; }
   if (discussUrl.indexOf("https:") !== 0 && discussUrl.indexOf("http:") !== 0) {
     discussUrl = "";
   }
+  /* Ask Agnes (phase 2): the main-origin companion page, offered only when
+     the server decided this reader may have it (the Discuss guard plus the
+     instance switch and the artifact's own opt-in) -- same http(s)-only
+     rule, same `a.href` assignment. */
+  var askUrl = script.getAttribute("data-ask") || "";
+  if (askUrl.indexOf("https:") !== 0 && askUrl.indexOf("http:") !== 0) {
+    askUrl = "";
+  }
   if (!share) { return; }
 
   /* "Valid until {date}" (status bars design 2026-09-25 §2): the ONE place
@@ -458,6 +466,17 @@ html.agnes-presenting .pubmenu { display: none; }
      (or signed in while an admin was viewing as someone) cannot read a
      public link as an anonymous visitor again. */
   if (signedIn) {
+    if (askUrl) {
+      // Same-tab on purpose, like Discuss below: a tab opened from this
+      // sandboxed document inherits the sandbox (origin null) and the
+      // companion page would load nothing.
+      var askLink = link(askUrl, "Ask Agnes");
+      item(
+        askLink,
+        "Ask questions about this document, side by side with it. Answers " +
+          "are grounded in what you are reading."
+      );
+    }
     if (discussUrl) {
       // Deliberately no target="_blank": a new tab opened from this
       // sandboxed artifact document (CSP `sandbox allow-scripts

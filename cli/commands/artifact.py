@@ -1127,9 +1127,21 @@ def settings(
         help="SLUG (or id) of an agent the owner may run, to receive the reminder digest, or 'none' to clear "
         "(owner or admin only: the agent runs as the owner)",
     ),
+    chat: bool | None = typer.Option(
+        None,
+        "--chat/--no-chat",
+        help="'Ask Agnes' on this artifact: the reader menu's Ask Agnes entry and the companion page. "
+        "Needs the instance switch artifacts.chat.enabled (409 artifact_chat_disabled otherwise).",
+    ),
+    chat_agent: str | None = typer.Option(
+        None,
+        "--chat-agent",
+        help="SLUG (or id) of an agent YOU own whose instructions the companion adopts, or 'none' to clear. "
+        "The agent lends only its instructions; the reader's own access applies.",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show or change an artifact's settings (People & access and Lifecycle on the detail page).
+    """Show or change an artifact's settings (People & access, Lifecycle and Ask Agnes on the detail page).
 
     With no option it prints the current settings. --visibility goes through
     its own owner-only route first, exactly like the page's single Save.
@@ -1159,6 +1171,8 @@ def settings(
     }
     if remind_editors is not None:
         fields["expiry_remind_editors"] = remind_editors
+    if chat is not None:
+        fields["chat_enabled"] = chat
     if expires is not None:
         # 'none' clears (sent as explicit JSON null); any other value is
         # passed through for the server to parse (YYYY-MM-DD or full ISO).
@@ -1181,6 +1195,9 @@ def settings(
         # 'none' clears (explicit JSON null); any other value is the agent
         # slug or id, passed through for the server to resolve.
         fields["expiry_reminder_agent_id"] = None if remind_agent.strip().lower() == "none" else remind_agent
+    if chat_agent is not None:
+        # Same 'none' sentinel: an explicit JSON null clears the pin.
+        fields["chat_agent_id"] = None if chat_agent.strip().lower() == "none" else chat_agent
     row: dict | None = None
     if visibility is not None:
         resp = api_put(f"{_BASE}/{artifact_id}/visibility", json={"visibility": visibility})
@@ -1217,6 +1234,10 @@ def settings(
         "expiry_reminder_enforced",
         "expiry_remind_editors",
         "expiry_reminder_agent_id",
+        "chat_enabled",
+        "chat_available",
+        "chat_agent_id",
+        "chat_agent_name",
     ):
         if key in row:
             typer.echo(f"{key}={row[key]}")
