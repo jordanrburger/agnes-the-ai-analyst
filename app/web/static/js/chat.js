@@ -10694,7 +10694,7 @@ function closePalette() {
 })();
 
 // ---------------------------------------------------------------------------
-// §5.3 Co-presence surface — pill, avatar cluster, invite/fork affordances
+// §5.3 Co-presence surface — pill and avatar cluster
 // ---------------------------------------------------------------------------
 
 /** Full re-render of the co-presence host element.
@@ -10711,7 +10711,7 @@ function renderParticipants(participants) {
   renderCoPresence(host, participants);
 }
 
-/** Render the co-drive pill, avatar cluster, and invite/fork button into host. */
+/** Render the co-drive pill and avatar cluster into host. */
 function renderCoPresence(host, participants) {
   // Co-drive pill — styled via inline var(--ds-*) tokens so no raw hex is
   // introduced. chat.css is the canonical place for layout rules.
@@ -10746,25 +10746,12 @@ function renderCoPresence(host, participants) {
   }
   host.appendChild(cluster);
 
-  // Invite (owner) or Fork (collaborator) action button.
-  const isOwner = participants.some(
-    (p) => p.email === currentUserEmail && p.role === "owner",
-  );
-  const btn = document.createElement("button");
-  btn.className = "co-presence-action";
-  btn.style.cssText = (
-    "margin-left:6px;padding:2px 8px;border-radius:var(--ds-radius-sm,4px);" +
-    "border:1px solid var(--ds-border);background:var(--ds-surface);" +
-    "color:var(--ds-text-primary);cursor:pointer;font-size:var(--ds-text-xs,0.75rem);"
-  );
-  if (isOwner) {
-    btn.textContent = "Invite";
-    btn.dataset.action = "invite";
-  } else {
-    btn.textContent = "Fork";
-    btn.dataset.action = "fork";
-  }
-  host.appendChild(btn);
+  // No Invite/Fork control here. The strip only draws inside a co-session,
+  // but invite (POST /api/chat/{id}/invite) forks an owner's PERSONAL session
+  // into a new co-session, so an Invite drawn here would be on the wrong
+  // session; and a button with no click handler is a control that does
+  // nothing. Wire both where they belong when the co-drive web surface is
+  // finished — see tests/test_copresence_web_surface.py.
 }
 
 // ---------------------------------------------------------------------------
