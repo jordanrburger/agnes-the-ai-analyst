@@ -4,10 +4,16 @@ Drives the script as a subprocess with a hook-style JSON payload on stdin and
 asserts: non-.py paths pass through, a missing path is a no-op, a fixable .py
 file is reformatted + passes, and an unfixable .py file blocks (exit != 0).
 ruff-dependent cases skip when ruff is not on PATH (e.g. minimal CI images).
+
+The tool-resolution cases build a throwaway git repo with a linked worktree and
+a sealed PATH, so they prove which ruff the hook reaches (the project's venv,
+the main checkout's venv, or none) without depending on the host's tools.
 """
+
 from __future__ import annotations
 
 import json
+import os
 import pathlib
 import shutil
 import subprocess
@@ -17,20 +23,32 @@ import pytest
 REPO_ROOT = pathlib.Path(__file__).resolve().parent.parent
 HOOK = REPO_ROOT / "scripts" / "post-edit-quality.sh"
 RUFF = shutil.which("ruff")
+# Absolute, so the hook still starts when a test seals PATH down to a few tools.
+BASH = shutil.which("bash") or "/bin/bash"
 
 
-def run_hook(payload: str) -> subprocess.CompletedProcess:
+def run_hook(
+    payload: str, env: dict[str, str] | None = None, cwd: pathlib.Path = REPO_ROOT
+) -> subprocess.CompletedProcess:
+    if env is None:
+        # The suite may itself run inside a Claude Code session; an inherited
+        # CLAUDE_PROJECT_DIR would scope the hook away from tmp_path files.
+        env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
     return subprocess.run(
-        ["bash", str(HOOK)],
+        [BASH, str(HOOK)],
         input=payload,
         text=True,
         capture_output=True,
-        cwd=str(REPO_ROOT),
+        cwd=str(cwd),
+        env=env,
+        check=False,
     )
 
 
-def run_hook_for(file_path: str) -> subprocess.CompletedProcess:
-    return run_hook(json.dumps({"tool_input": {"file_path": file_path}}))
+def run_hook_for(
+    file_path: str, env: dict[str, str] | None = None, cwd: pathlib.Path = REPO_ROOT
+) -> subprocess.CompletedProcess:
+    return run_hook(json.dumps({"tool_input": {"file_path": file_path}}), env, cwd)
 
 
 def test_hook_exists():
@@ -73,13 +91,108 @@ def test_settings_wires_post_edit_hook():
     data = json.loads(settings.read_text(encoding="utf-8"))
     entries = data.get("hooks", {}).get("PostToolUse", [])
     assert entries, "PostToolUse hooks must be configured"
-    commands = [
-        h.get("command", "")
-        for entry in entries
-        for h in entry.get("hooks", [])
-    ]
+    commands = [h.get("command", "") for entry in entries for h in entry.get("hooks", [])]
     assert any("post-edit-quality.sh" in c for c in commands), (
         "a PostToolUse hook must invoke scripts/post-edit-quality.sh"
     )
     matchers = [entry.get("matcher", "") for entry in entries]
     assert any("Edit" in m for m in matchers), "matcher must cover Edit"
+
+
+# --- tool resolution: project scope, worktree fallback, missing ruff --------
+
+# The only commands the hook needs besides ruff/mypy/uv. A PATH holding just
+# these makes "no ruff anywhere" true regardless of what the host has installed.
+_SEALED_TOOLS = ("python3", "git", "dirname", "basename", "head", "tail", "cat")
+
+
+def _git(cwd: pathlib.Path, *args: str) -> None:
+    subprocess.run(
+        ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args],
+        cwd=str(cwd),
+        check=True,
+        capture_output=True,
+    )
+
+
+def _sealed_env(tmp_path: pathlib.Path, project_dir: pathlib.Path) -> dict[str, str]:
+    bin_dir = tmp_path / "sealed-bin"
+    bin_dir.mkdir(exist_ok=True)
+    for name in _SEALED_TOOLS:
+        real = shutil.which(name)
+        assert real, f"{name} must be on PATH for this test"
+        link = bin_dir / name
+        if not link.exists():
+            link.symlink_to(real)
+    return {
+        "PATH": str(bin_dir),
+        "HOME": str(tmp_path),
+        "CLAUDE_PROJECT_DIR": str(project_dir),
+    }
+
+
+def _fake_ruff(path: pathlib.Path, log: pathlib.Path, check_exit: int = 0) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(
+        f'#!/bin/sh\necho "$@" >> "{log}"\nif [ "$1" = check ]; then exit {check_exit}; fi\nexit 0\n',
+        encoding="utf-8",
+    )
+    path.chmod(0o755)
+
+
+@pytest.fixture
+def repo_with_worktree(tmp_path: pathlib.Path) -> tuple[pathlib.Path, pathlib.Path]:
+    """A main checkout plus a linked worktree that has no .venv of its own."""
+    main = tmp_path / "main"
+    main.mkdir()
+    _git(main, "init", "-q")
+    (main / "README.md").write_text("x\n", encoding="utf-8")
+    _git(main, "add", "README.md")
+    _git(main, "commit", "-q", "-m", "init")
+    worktree = tmp_path / "wt"
+    _git(main, "worktree", "add", "-q", str(worktree), "-b", "side")
+    return main, worktree
+
+
+def test_file_outside_project_is_ignored(tmp_path):
+    project = tmp_path / "project"
+    project.mkdir()
+    outside = tmp_path / "scratch.py"
+    outside.write_text("def broken(:\n", encoding="utf-8")
+    result = run_hook_for(str(outside), _sealed_env(tmp_path, project), cwd=project)
+    assert result.returncode == 0, result.stderr
+    assert result.stderr == ""
+
+
+def test_worktree_without_venv_uses_main_checkout_ruff(tmp_path, repo_with_worktree):
+    main, worktree = repo_with_worktree
+    log = tmp_path / "ruff.log"
+    _fake_ruff(main / ".venv" / "bin" / "ruff", log)
+    target = worktree / "mod.py"
+    target.write_text("x = 1\n", encoding="utf-8")
+    result = run_hook_for(str(target), _sealed_env(tmp_path, worktree), cwd=worktree)
+    assert result.returncode == 0, result.stderr
+    calls = log.read_text(encoding="utf-8").splitlines()
+    assert any(c.startswith("check --fix") and c.endswith("mod.py") for c in calls)
+    assert any(c.startswith("format") for c in calls)
+
+
+def test_no_ruff_anywhere_blocks_with_not_available(tmp_path, repo_with_worktree):
+    _, worktree = repo_with_worktree
+    target = worktree / "mod.py"
+    target.write_text("x = 1\n", encoding="utf-8")
+    result = run_hook_for(str(target), _sealed_env(tmp_path, worktree), cwd=worktree)
+    assert result.returncode == 2
+    assert "ruff not available" in result.stderr
+    assert "found unresolved issues" not in result.stderr
+
+
+def test_ruff_reporting_issues_blocks(tmp_path, repo_with_worktree):
+    _, worktree = repo_with_worktree
+    log = tmp_path / "ruff.log"
+    _fake_ruff(worktree / ".venv" / "bin" / "ruff", log, check_exit=1)
+    target = worktree / "mod.py"
+    target.write_text("x = 1\n", encoding="utf-8")
+    result = run_hook_for(str(target), _sealed_env(tmp_path, worktree), cwd=worktree)
+    assert result.returncode == 2
+    assert "ruff found unresolved issues" in result.stderr
