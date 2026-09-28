@@ -84,6 +84,7 @@ from app.services.activity_summary import (
     resolve_activity_view,
     resolve_period_days,
 )
+from app.services.data_packages_overview import domain_description, package_description
 from app.services.package_overview import (
     _mode_words,
     build_package_overview,
@@ -2252,10 +2253,7 @@ def _data_package_entry_dict(
     Add/Remove toggle meaningful: it now drives the LOCAL DOWNLOAD state
     (subscribe = keep a local copy), not stack membership.
     """
-    description = entry.description or (
-        f"{table_count} table{'s' if table_count != 1 else ''}. "
-        f"Keep a local copy so `agnes pull` syncs the data to your workspace."
-    )
+    description = package_description(entry.description, table_count)
     out = {
         "id": entry.id,
         "name": entry.name,
@@ -5819,7 +5817,7 @@ def _memory_domain_entry_dict(
     meta = f"{items_count} item{'s' if items_count != 1 else ''}"
     if required_count:
         meta += f" · {required_count} required"
-    description = entry.description or (f"Curated knowledge for the {entry.name} domain.")
+    description = domain_description(entry.description, entry.name)
     return {
         "id": entry.id,
         "name": entry.name,
@@ -8343,132 +8341,35 @@ async def admin_data_packages(
     whether an empty package needs table assignment) independent of their
     own group grants.
     """
-    from app.resource_types import ResourceType
-    from app.services.stack_resolver import StackResolver
+    # One computation for this page and GET /api/admin/data-packages/overview
+    # (the React twin); only the card shaping below is Jinja's own.
+    from app.services.data_packages_overview import collect_inventory
 
-    resolver = StackResolver(conn)
-    pkg_repo = data_packages_repo()
-    domains_repo = memory_domains_repo()
-
-    # `list_tables` returns only (id, name) — the source type lives on the
-    # registry row, so join it here rather than widening a repository method
-    # (and its _pg sibling) for one caller, exactly as the detail handler
-    # below does. Without the join the source-type tags this page renders were
-    # silently always empty: every `t.get("source_type")` read a key the
-    # junction query never selects.
-    registry_types: dict[str, str] = {}
-    try:
-        registry_types = {t["id"]: (t.get("source_type") or "") for t in table_registry_repo().list_all()}
-    except Exception as e:
-        logger.warning("admin data-packages: could not read the table registry: %s", e)
-
-    pkg_meta: dict[str, dict] = {}
-    try:
-        for pkg in pkg_repo.list():
-            tables = pkg_repo.list_tables(pkg["id"])
-            source_types = sorted({registry_types.get(t["id"], "") for t in tables} - {""})
-            pkg_meta[pkg["id"]] = {
-                "table_count": len(tables),
-                "source_types": source_types,
-            }
-    except Exception as e:
-        logger.warning("admin data-packages: could not enumerate data_packages: %s", e)
+    inv = collect_inventory(conn, user)
 
     def _adapt_pkg(e):
-        meta = pkg_meta.get(e.id, {})
+        meta = inv.pkg_meta.get(e.id, {})
         return _data_package_entry_dict(
             e,
-            # The package's OWN admin page, not the analyst-facing
-            # /catalog/p/<slug>. This card is the admin's index of packages;
-            # its drilldown used to leave the admin area entirely, so "what is
-            # in Revenue, and who gets it" was answered by a read-only page
-            # written for a different reader. `View as analyst` on the detail
-            # page keeps the catalog view one click away, which is the right
-            # depth for "how does this look to them".
-            drilldown_url=f"/admin/data-packages/{e.id}",
+            drilldown_url=inv.package_drilldown(e.id),
             table_count=meta.get("table_count", 0),
             source_types=meta.get("source_types", []),
             is_admin_view=True,
         )
 
-    pkg_entries = resolver.browse_admin(user["id"], ResourceType.DATA_PACKAGE)
-    pkg_entries = sorted(pkg_entries, key=lambda e: e.name or "")
-    package_cards = [_adapt_pkg(e) for e in pkg_entries]
-
-    dom_meta: dict[str, dict] = {}
-    try:
-        for d in domains_repo.list(limit=10000):
-            summaries = domains_repo.list_items_of_domain(d["id"], limit=10000)
-            dom_meta[d["id"]] = {
-                "items_count": len(summaries),
-                "required_count": sum(1 for s in summaries if s.get("is_required")),
-                "slug": d["slug"],
-            }
-    except Exception as e:
-        logger.warning("admin data-packages: could not enumerate memory_domains: %s", e)
-
     def _adapt_domain(e):
-        meta = dom_meta.get(e.id, {})
-        slug = meta.get("slug")
+        meta = inv.dom_meta.get(e.id, {})
         return _memory_domain_entry_dict(
             e,
-            drilldown_url=f"/memory/d/{slug}" if slug else f"/corporate-memory#{e.id}",
+            drilldown_url=inv.domain_drilldown(e.id),
             items_count=meta.get("items_count", 0),
             required_count=meta.get("required_count", 0),
         )
 
-    domain_entries = resolver.browse_admin(user["id"], ResourceType.MEMORY_DOMAIN)
-    domain_entries = sorted(domain_entries, key=lambda e: e.name or "")
-    domain_cards = [_adapt_domain(e) for e in domain_entries]
-
-    # ── Sharing state, per package — who can use it, at which tier. ──
-    # The grant matrix on a group's detail page stays the canonical editor;
-    # this page adds the OTHER direction ("who can use Revenue?"), which
-    # previously had no answer anywhere in the product. Same rows, same API
-    # (/api/admin/grants) — rendered from the package's side.
-    #
-    # Read-only here. The card states WHO can use each package and stops —
-    # editing sharing from an index card meant a grant could be written from
-    # a surface that shows none of its consequences (how many people that
-    # actually reaches, whether any of them have pulled). The package's own
-    # page owns the edit, next to the delivery read-out that answers for it.
-    pkg_sharing: dict[str, list[dict]] = {}
-    dom_sharing: dict[str, list[dict]] = {}
-    try:
-        for rt, sink in (("data_package", pkg_sharing), ("memory_domain", dom_sharing)):
-            for g in resource_grants_repo().list_all(resource_type=rt):
-                sink.setdefault(g["resource_id"], []).append(
-                    {
-                        "grant_id": g["id"],
-                        "group_id": g["group_id"],
-                        "group_name": g.get("group_name") or g["group_id"],
-                        # 'available' | 'required' in the API; the page words them
-                        # Optional / Automatic — what each one DOES.
-                        "requirement": g.get("requirement") or "available",
-                    }
-                )
-    except Exception as e:
-        logger.warning("admin data-packages: could not enumerate sharing state: %s", e)
-
-    # ── The unpackaged tray — distributable tables no analyst can pull. ──
-    # Same fold as the /admin gap card: blank query_mode reads as local,
-    # `remote` rows are excluded (they answer server-side without a package).
-    # `internal` rows are packageable now (they carry the seeded `agnes-usage`
-    # package) but their query_mode is `internal`, so this distribution-shaped
-    # tray still passes over them — there is no parquet to pull.
-    unpackaged_tables: list[dict] = []
-    try:
-        packaged_ids: set[str] = set()
-        for ids in pkg_repo.list_member_ids_bulk().values():
-            packaged_ids.update(ids)
-        for t in table_registry_repo().list_all():
-            if (t.get("query_mode") or "") not in ("", "local", "materialized"):
-                continue
-            if t["id"] not in packaged_ids:
-                unpackaged_tables.append({"id": t["id"], "name": t.get("name") or t["id"]})
-        unpackaged_tables.sort(key=lambda t: t["name"])
-    except Exception as e:
-        logger.warning("admin data-packages: could not enumerate unpackaged tables: %s", e)
+    package_cards = [_adapt_pkg(e) for e in inv.pkg_entries]
+    domain_cards = [_adapt_domain(e) for e in inv.domain_entries]
+    pkg_sharing, dom_sharing = inv.pkg_sharing, inv.dom_sharing
+    unpackaged_tables = inv.unpackaged_tables
 
     ctx = _build_context(
         request,

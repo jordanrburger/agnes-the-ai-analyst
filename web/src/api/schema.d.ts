@@ -2980,6 +2980,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/data-packages/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Data Packages Overview
+         * @description Typed read model for the admin index — every Data Package and Memory
+         *     Domain with its sharing, plus the distributable tables no package carries.
+         *     The exact computation /admin/data-packages renders, as JSON.
+         *
+         *     Declared ahead of ``GET /{pkg_id}`` so the literal segment is never read
+         *     as a package id.
+         */
+        get: operations["get_data_packages_overview_api_admin_data_packages_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/data-packages/{pkg_id}": {
         parameters: {
             query?: never;
@@ -28701,6 +28726,15 @@ export interface components {
             /** Version */
             version?: string | null;
         };
+        /** DataPackagesOverview */
+        DataPackagesOverview: {
+            /** Domains */
+            domains: components["schemas"]["InventoryDomain"][];
+            /** Packages */
+            packages: components["schemas"]["InventoryPackage"][];
+            /** Unpackaged Tables */
+            unpackaged_tables: components["schemas"]["InventoryTable"][];
+        };
         /** DataSettingsUpdate */
         DataSettingsUpdate: {
             /** Data Identity User Id */
@@ -30030,6 +30064,63 @@ export interface components {
             entity_id: string;
             /** Installed */
             installed: boolean;
+        };
+        /** InventoryDomain */
+        InventoryDomain: {
+            /** Description */
+            description: string;
+            /** Drilldown Url */
+            drilldown_url: string;
+            /** Id */
+            id: string;
+            /** Items Count */
+            items_count: number;
+            /** Name */
+            name: string;
+            /** Required Count */
+            required_count: number;
+            /** Sharing */
+            sharing: components["schemas"]["InventoryShare"][];
+        };
+        /** InventoryPackage */
+        InventoryPackage: {
+            /** Category */
+            category?: string | null;
+            /** Description */
+            description: string;
+            /** Drilldown Url */
+            drilldown_url: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Sharing */
+            sharing: components["schemas"]["InventoryShare"][];
+            /** Source Types */
+            source_types: string[];
+            /** Table Count */
+            table_count: number;
+        };
+        /** InventoryShare */
+        InventoryShare: {
+            /** Grant Id */
+            grant_id: string;
+            /** Group Id */
+            group_id: string;
+            /** Group Name */
+            group_name: string;
+            /**
+             * Requirement
+             * @enum {string}
+             */
+            requirement: "required" | "available";
+        };
+        /** InventoryTable */
+        InventoryTable: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /** InviteBody */
         InviteBody: {
@@ -38996,6 +39087,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_data_packages_overview_api_admin_data_packages_overview_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataPackagesOverview"];
                 };
             };
             /** @description Not authenticated */
