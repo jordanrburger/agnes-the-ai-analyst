@@ -636,3 +636,92 @@ def test_routes_no_other_test_reaches_answer_through_their_response_models(state
     fork = c.post(f"/api/design-systems/{ds['slug']}/fork", json={"slug": "typed-fork", "name": "Fork"}, headers=tok)
     assert fork.status_code == 201, fork.text
     assert fork.json()["slug"] == "typed-fork" and fork.json()["forked_from"]
+
+
+# -- Ask Agnes phase 2 groundwork: chat settings (migration 0170, spec §5.2) --
+
+
+def test_api_chat_settings_are_ignored_by_patch_and_absent_from_responses(state_backend, seeded_app_both, monkeypatch):
+    """Nothing per-artifact is user-visible before the reader-side surfaces
+    ship: PATCH drops the two keys (even with the instance switch on), and
+    neither the detail nor the list carries them once the service has
+    written them in-process."""
+    _skip_unless_pg(state_backend)
+    from src.artifacts.service import service
+    from src.repositories import agents_repo, artifacts_repo
+
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    agents_repo().create(id="agt_chat", owner_user_id="analyst1", name="Chat Bot", slug="chat-bot")
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
+    base = f"/api/artifacts/{pub['id']}"
+
+    r = c.patch(base, json={"title": "T2", "chat_enabled": True, "chat_agent_id": "chat-bot"}, headers=tok)
+    assert r.status_code == 200, r.text
+    assert r.json()["title"] == "T2"
+    row = artifacts_repo().get(pub["id"])
+    assert row["chat_enabled"] is False and row["chat_agent_id"] is None
+
+    service().update_settings(actor={"id": "analyst1"}, artifact_id=pub["id"], chat_enabled=True, chat_agent_id="chat-bot")
+    row = artifacts_repo().get(pub["id"])
+    assert row["chat_enabled"] is True and row["chat_agent_id"] == "agt_chat"
+    detail = c.get(base, headers=tok).json()
+    (listed,) = c.get("/api/artifacts", headers=tok).json()["data"]
+    for body in (detail, listed, r.json()):
+        assert "chat_enabled" not in body and "chat_agent_id" not in body
+
+
+def test_deleting_an_agent_clears_every_artifact_pinned_to_it(state_backend, seeded_app_both, monkeypatch):
+    """Spec §5.2: "cleared automatically if the agent is deleted". The pin is
+    FK-less (agents are soft-deleted), so the agent-delete cascade does it."""
+    _skip_unless_pg(state_backend)
+    from src.artifacts.service import service
+    from src.repositories import agents_repo, artifacts_repo
+
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    agents_repo().create(id="agt_gone", owner_user_id="analyst1", name="Gone", slug="gone")
+    agents_repo().create(id="agt_stays", owner_user_id="analyst1", name="Stays", slug="stays")
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pinned = c.post("/api/artifacts", json={"markdown": "# A"}, headers=tok).json()
+    other = c.post("/api/artifacts", json={"markdown": "# B"}, headers=tok).json()
+    service().update_settings(actor={"id": "analyst1"}, artifact_id=pinned["id"], chat_enabled=True, chat_agent_id="gone")
+    service().update_settings(actor={"id": "analyst1"}, artifact_id=other["id"], chat_agent_id="stays")
+
+    r = c.delete("/api/v1/agents/agt_gone", headers=tok)
+    assert r.status_code == 204, r.text
+    row = artifacts_repo().get(pinned["id"])
+    assert row["chat_agent_id"] is None
+    assert row["chat_enabled"] is True  # only the pin goes; the opt-in is the artifact's
+    assert artifacts_repo().get(other["id"])["chat_agent_id"] == "agt_stays"
+
+
+def test_a_failing_pin_cleanup_never_blocks_the_agent_delete(state_backend, seeded_app_both, monkeypatch):
+    """Best-effort like the grant cleanup: the delete has already committed
+    when the pin is cleared, so a failure here is logged, not surfaced."""
+    _skip_unless_pg(state_backend)
+    from src.repositories import agents_repo
+
+    agents_repo().create(id="agt_flaky", owner_user_id="analyst1", name="Flaky", slug="flaky")
+
+    class _Broken:
+        def clear_chat_agent(self, agent_id):
+            raise RuntimeError("artifacts table unreachable")
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Broken(), raising=False)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    r = c.delete("/api/v1/agents/agt_flaky", headers=tok)
+    assert r.status_code == 204, r.text
+    assert agents_repo().get_by_id("agt_flaky")["deleted_at"] is not None
+
+
+def test_agent_delete_still_answers_204_on_duckdb_where_artifacts_are_pg_only(state_backend, seeded_app_both):
+    """The DuckDB half of the cascade: ``artifacts_repo()`` raises the typed
+    ``RequiresPostgresBackend`` there, which the cascade tolerates."""
+    if state_backend != "duckdb":
+        pytest.skip("the DuckDB half")
+    from src.repositories import agents_repo
+
+    agents_repo().create(id="agt_duck", owner_user_id="analyst1", name="Duck", slug="duck")
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    r = c.delete("/api/v1/agents/agt_duck", headers=tok)
+    assert r.status_code == 204, r.text

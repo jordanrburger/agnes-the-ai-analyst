@@ -62,7 +62,9 @@ def test_artifacts_is_editable_for_the_review_model_and_status_bars(seeded_app):
     body = r.json()
     assert "artifacts" in body["editable_sections"]
     fields = body["known_fields"]["artifacts"]
-    assert set(fields) == {"code_review", "status_bars", "expiry_reminders", "usage_telemetry"}
+    assert set(fields) == {"code_review", "status_bars", "expiry_reminders", "usage_telemetry", "chat"}
+    assert set(fields["chat"]["fields"]) == {"enabled"}
+    assert fields["chat"]["fields"]["enabled"]["default"] is False
     assert set(fields["code_review"]["fields"]) == {"model"}
     assert set(fields["status_bars"]["fields"]) == {"expiry_warning_days", "draft"}
     assert set(fields["expiry_reminders"]["fields"]) == {"default_days", "enforce"}
@@ -202,6 +204,38 @@ def test_an_invalid_expiry_reminders_value_is_refused_and_nothing_is_written(see
     assert "artifacts" not in _overlay(seeded_app)
 
 
+def test_a_saved_chat_switch_is_used_by_the_next_call_without_a_restart(seeded_app):
+    """``artifacts.chat.enabled`` (Ask Agnes, spec §5.2): off by default,
+    read per call by ``artifact_chat_enabled()`` — never a ``Switch`` row,
+    the ``artifacts`` section is locked."""
+    from app.instance_config import artifact_chat_enabled
+
+    assert artifact_chat_enabled() is False
+    r = _post(seeded_app, {"chat": {"enabled": True}})
+    assert r.status_code == 200, r.text
+    assert r.json()["sections_effect"]["artifacts"] == "live"
+    assert artifact_chat_enabled() is True
+    assert _overlay(seeded_app)["artifacts"]["chat"] == {"enabled": True}
+    assert _post(seeded_app, {"chat": {"enabled": False}}).status_code == 200
+    assert artifact_chat_enabled() is False
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"chat": {"enabled": "yes"}},
+        {"chat": {"enabled": 1}},
+        {"chat": {"agent_id": "x"}},
+        {"chat": None},
+        {"chat": True},
+    ],
+)
+def test_an_invalid_chat_value_is_refused_and_nothing_is_written(seeded_app, patch):
+    r = _post(seeded_app, patch)
+    assert r.status_code == 422, r.text
+    assert "artifacts" not in _overlay(seeded_app)
+
+
 def test_a_saved_model_is_used_by_the_next_check_without_a_restart(seeded_app):
     from src.artifacts.code_review import review_config
 
@@ -272,6 +306,7 @@ _POPULATED = {
         "include_identity": True,
         "events": False,
     },
+    "chat": {"enabled": True},
 }
 
 
@@ -298,6 +333,7 @@ def test_the_form_gets_only_the_editable_leaf_of_a_populated_section(seeded_app)
         "status_bars": {"expiry_warning_days": 7, "draft": "full"},
         "expiry_reminders": {"default_days": 21, "enforce": True},
         "usage_telemetry": _POPULATED["usage_telemetry"],
+        "chat": {"enabled": True},
     }
 
 
@@ -314,6 +350,7 @@ def test_saving_what_the_form_shows_succeeds_and_keeps_every_other_key(seeded_ap
     assert on_disk["status_bars"] == {"expiry_warning_days": 7, "draft": "full"}
     assert on_disk["expiry_reminders"] == {"default_days": 21, "enforce": True}
     assert on_disk["usage_telemetry"] == _POPULATED["usage_telemetry"]
+    assert on_disk["chat"] == {"enabled": True}
     for key in ("enabled", "host", "external_access", "object_store", "summaries"):
         assert on_disk[key] == _POPULATED[key], key
 
@@ -328,6 +365,7 @@ def test_an_export_of_a_populated_section_applies_back_cleanly(seeded_app):
         "status_bars": {"expiry_warning_days": 7, "draft": "full"},
         "expiry_reminders": {"default_days": 21, "enforce": True},
         "usage_telemetry": _POPULATED["usage_telemetry"],
+        "chat": {"enabled": True},
     }
     r = c.post("/api/admin/server-config", json={"sections": exported}, headers=_auth(token))
     assert r.status_code == 200, r.text

@@ -527,6 +527,193 @@ def test_update_settings_validates_and_refuses_unknown_fields(svc):
     assert exc.value.code == "invalid_content"
 
 
+# -- "Ask Agnes" chat settings (migration 0170, spec §5.2) ----------------
+
+
+@pytest.fixture
+def agents(pg_engine, monkeypatch):
+    """Real agents on the test Postgres, reachable through the factory the
+    service resolves a ``chat_agent_id`` with."""
+    from src.repositories.agents_pg import AgentsPgRepository
+
+    repo = AgentsPgRepository(pg_engine)
+    monkeypatch.setattr("src.repositories.agents_repo", lambda: repo, raising=False)
+    repo.create(id="agt-u1", owner_user_id="u1", name="Mine", slug="mine")
+    repo.create(id="agt-u2", owner_user_id="u2", name="Theirs", slug="theirs")
+    return repo
+
+
+@pytest.fixture
+def chat_switch_on(monkeypatch):
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+
+
+U2_EDITOR = {"id": "u2", "level": "manage"}
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"chat_enabled": True}, {"chat_enabled": False}, {"chat_agent_id": "mine"}, {"chat_agent_id": None}],
+)
+def test_chat_settings_are_refused_while_the_instance_switch_is_off(svc, monkeypatch, fields):
+    """``artifacts.chat.enabled`` gates the whole feature, read on every call:
+    with it off, neither chat setting can be written — not even "off"/"clear",
+    so the stored row never moves while the feature is dark."""
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], **fields)
+    assert exc.value.code == "artifact_chat_disabled" and exc.value.status == 409
+    row = svc.repo.get(pub["id"])
+    assert row["chat_enabled"] is False and row["chat_agent_id"] is None
+
+
+def test_an_editor_may_turn_chat_on_and_off(svc, chat_switch_on):
+    pub = _create(svc)
+    svc.update_settings(actor=U2_EDITOR, artifact_id=pub["id"], chat_enabled=True)
+    assert svc.repo.get(pub["id"])["chat_enabled"] is True
+    svc.update_settings(actor=U2_EDITOR, artifact_id=pub["id"], chat_enabled=0)
+    assert svc.repo.get(pub["id"])["chat_enabled"] is False
+
+
+def test_chat_agent_id_pins_an_agent_the_setting_user_owns_by_slug_or_id(svc, chat_switch_on, agents):
+    pub = _create(svc)
+    svc.update_settings(actor=U2_EDITOR, artifact_id=pub["id"], chat_agent_id="theirs")
+    assert svc.repo.get(pub["id"])["chat_agent_id"] == "agt-u2"
+    svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id="agt-u1")
+    assert svc.repo.get(pub["id"])["chat_agent_id"] == "agt-u1"
+    svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id=None)
+    assert svc.repo.get(pub["id"])["chat_agent_id"] is None
+
+
+def test_chat_agent_id_refuses_an_agent_the_setting_user_does_not_own(svc, chat_switch_on, agents):
+    """Ownership, not runnability: an agent granted to the setter (or owned
+    by the artifact's owner) does not qualify — ``403 chat_agent_not_owned``."""
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U2_EDITOR, artifact_id=pub["id"], chat_agent_id="agt-u1")
+    assert exc.value.code == "chat_agent_not_owned" and exc.value.status == 403
+    # The artifact's owner naming the Editor's agent by id is refused the same way.
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id="agt-u2")
+    assert exc.value.code == "chat_agent_not_owned" and exc.value.status == 403
+    assert svc.repo.get(pub["id"])["chat_agent_id"] is None
+
+
+@pytest.mark.parametrize("ref", ["no-such-agent", "", "   ", 42])
+def test_chat_agent_id_refuses_an_agent_that_does_not_resolve(svc, chat_switch_on, agents, ref):
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id=ref)
+    assert exc.value.code == "invalid_chat_agent" and exc.value.status == 422
+
+
+def test_chat_agent_id_refuses_a_soft_deleted_agent(svc, chat_switch_on, agents):
+    agents.soft_delete("agt-u1")
+    pub = _create(svc)
+    for ref in ("mine", "agt-u1"):
+        with pytest.raises(ArtifactError) as exc:
+            svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id=ref)
+        assert exc.value.code == "invalid_chat_agent" and exc.value.status == 422
+
+
+def test_chat_agent_id_refuses_the_scratch_preview_agent(svc, chat_switch_on, agents):
+    """The template builder's hidden ``status='scratch'`` agent is owned by the
+    person, but its instructions are rewritten on every preview — a pin to it
+    would silently change meaning, so it is not a pinnable agent."""
+    agents.create(id="agt-scratch", owner_user_id="u1", name="Preview", slug="preview", status="scratch")
+    pub = _create(svc)
+    for ref in ("preview", "agt-scratch"):
+        with pytest.raises(ArtifactError) as exc:
+            svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id=ref)
+        assert exc.value.code == "invalid_chat_agent" and exc.value.status == 422
+    assert svc.repo.get(pub["id"])["chat_agent_id"] is None
+
+
+def test_an_agent_deleted_while_the_pin_is_written_leaves_no_stale_pin(svc, chat_switch_on, agents):
+    """The pin is resolved, then written in a separate statement. An agent
+    delete (and its cascade unpin) that commits in between must not leave the
+    row naming a deleted agent: the service re-checks after its write."""
+    pub = _create(svc)
+    write = svc._write_settings
+
+    def delete_then_write(*args, **kwargs):
+        agents.soft_delete("agt-u1")
+        assert svc.repo.clear_chat_agent("agt-u1") == 0  # the cascade ran before our write
+        return write(*args, **kwargs)
+
+    svc._write_settings = delete_then_write
+    svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id="mine")
+    assert svc.repo.get(pub["id"])["chat_agent_id"] is None
+
+
+@pytest.mark.parametrize("kind", ["agent", "co-session", "viewer"])
+def test_a_restricted_principal_never_pins_the_chat_agent(svc, chat_switch_on, agents, kind):
+    """Same rule as the reminder agent: an agent / co-session / data-app
+    viewer principal is not a person who owns agents, so it may neither set
+    nor clear the pin — even at ``owner`` level. ``chat_enabled`` stays open
+    to it like every other plain toggle."""
+    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+
+    pub = _create(svc)
+    principal = {
+        "agent": lambda: AgentPrincipal(
+            session_id="s1",
+            agent_id="agt-u1",
+            owner_user_id="u1",
+            owner_email="u1@example.com",
+            intersection={},
+            caller_user_id="u1",
+            caller_email="u1@example.com",
+        ),
+        "co-session": lambda: SessionPrincipal(
+            session_id="s2", participant_user_ids=["u1"], participant_emails=["u1@example.com"], intersection={}
+        ),
+        "viewer": lambda: DataAppViewerPrincipal(
+            slug="app",
+            app_id="app-1",
+            owner_user_id="u1",
+            owner_email="u1@example.com",
+            viewer_user_id="u1",
+            viewer_email="u1@example.com",
+            intersection={},
+        ),
+    }[kind]()
+    actor = {"id": "u1", "agent_id": "agt-u1", "principal": principal, "level": "owner"}
+    for ref in ("mine", None):
+        with pytest.raises(ArtifactError) as exc:
+            svc.update_settings(actor=actor, artifact_id=pub["id"], chat_agent_id=ref)
+        assert exc.value.code == "chat_agent_not_owned" and exc.value.status == 403
+    svc.update_settings(actor=actor, artifact_id=pub["id"], chat_enabled=True)
+    assert svc.repo.get(pub["id"])["chat_enabled"] is True
+
+
+def test_chat_settings_never_leave_the_service_yet(svc, chat_switch_on, agents):
+    """Nothing per-artifact is user-visible before the reader-side surfaces
+    ship: the row carries the two columns, the returned artifact does not."""
+    pub = _create(svc)
+    out = svc.update_settings(actor=U1, artifact_id=pub["id"], chat_enabled=True, chat_agent_id="mine")
+    assert "chat_enabled" not in out and "chat_agent_id" not in out
+    assert "chat_enabled" not in svc._decorated(svc.repo.get(pub["id"]))
+    row = svc.repo.get(pub["id"])
+    assert row["chat_enabled"] is True and row["chat_agent_id"] == "agt-u1"
+
+
+def test_clear_chat_agent_unpins_every_artifact_naming_that_agent(svc, chat_switch_on, agents):
+    """The repository half of the agent-delete cascade: the pin is FK-less,
+    so this is what clears it — only where it equals the id, and it says how
+    many rows moved."""
+    a, b, c = _create(svc), _create(svc), _create(svc)
+    svc.update_settings(actor=U1, artifact_id=a["id"], chat_agent_id="mine")
+    svc.update_settings(actor=U1, artifact_id=b["id"], chat_agent_id="mine")
+    svc.update_settings(actor=U2_EDITOR, artifact_id=c["id"], chat_agent_id="theirs")
+    assert svc.repo.clear_chat_agent("agt-u1") == 2
+    assert svc.repo.get(a["id"])["chat_agent_id"] is None
+    assert svc.repo.get(b["id"])["chat_agent_id"] is None
+    assert svc.repo.get(c["id"])["chat_agent_id"] == "agt-u2"
+    assert svc.repo.clear_chat_agent("agt-u1") == 0
+
+
 def test_final_can_be_reopened_and_then_accepts_versions_again(svc):
     pub = _create(svc)
     svc.update_settings(actor=U1, artifact_id=pub["id"], status="final")

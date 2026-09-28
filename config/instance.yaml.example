@@ -2597,6 +2597,12 @@ studio:
 #     scope: all                      # all | live (shared/viewer data) | static
 #     include_identity: false         # add user.id/email/full_name for signed-in people
 #     events: true                    # false = only the daily summary is sent
+#   chat:
+#     # "Ask Agnes" in artifacts: the instance switch for a companion chat a
+#     # reader opens from the reader menu (docs/artifacts.md → "Companion
+#     # chat"). Also editable in /admin/server-config, read per call (no
+#     # restart). Each artifact is then opted in by its Editors.
+#     enabled: false
 #   object_store:
 #     bucket: my-agnes-artifacts
 #     prefix: agnes/artifacts
