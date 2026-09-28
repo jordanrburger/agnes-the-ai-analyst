@@ -572,12 +572,7 @@ def _subject_key(s: Any) -> tuple[str, str, int | None] | None:
     subject = getattr(s, "profile_subject_id", None)
     if not profile or not subject:
         return None
-    version = None
-    if profile == ARTIFACT_COMPANION_SLUG:
-        stored = getattr(s, "profile_context", None)
-        raw = stored.get("version") if isinstance(stored, dict) else None
-        version = raw if isinstance(raw, int) and not isinstance(raw, bool) else None
-    return (profile, subject, version)
+    return (profile, subject, _companion_bound_version(s))
 
 
 def _subject_resolver(subject_map: dict[tuple[str, str, int | None], dict | None]) -> Callable[[Any], dict | None]:
