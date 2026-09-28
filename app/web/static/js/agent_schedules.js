@@ -502,6 +502,13 @@
   /** The DOM half, with no request of its own — the history list's Dismiss has
    *  already made the call by the time it needs this, and calling again would
    *  POST the same acknowledgement twice. */
+  /** The Last run cell's "N earlier need you" note, its words and tooltip. */
+  function setNote(note, older) {
+    note.textContent = older + " earlier need" + (older === 1 ? "s" : "") + " you";
+    note.title = older + " earlier run" + (older === 1 ? "" : "s") + " of this schedule still need" +
+      (older === 1 ? "s" : "") + " you. Open the row to see " + (older === 1 ? "it" : "them") + ".";
+  }
+
   function noteRowDismissed(row, runId) {
     var before = askingIds(row);
     var left = before.filter(function (id) {
@@ -518,7 +525,7 @@
         return id !== row.dataset.lastRunId;
       }).length;
       if (older > 0) {
-        note.textContent = older + " earlier need" + (older === 1 ? "s" : "") + " you";
+        setNote(note, older);
       } else {
         note.remove();
       }
@@ -813,9 +820,7 @@
       note.className = "act-attn-note";
       note.setAttribute("data-attn-note", "");
     }
-    note.textContent = older + " earlier need" + (older === 1 ? "s" : "") + " you";
-    note.title = older + " earlier run" + (older === 1 ? "" : "s") + " of this schedule still need" +
-      (older === 1 ? "s" : "") + " you. Open the row to see " + (older === 1 ? "it" : "them") + ".";
+    setNote(note, older);
     cellEl.appendChild(note);
   }
 
