@@ -201,7 +201,7 @@ def ensure_head_reviewed(artifact: dict, repo: Any = None) -> None:
 # ---------------------------------------------------------------------------
 
 
-def viewer_hold(artifact: dict, number: Any, repo: Any = None) -> dict | None:
+def viewer_hold(artifact: dict, number: Any, repo: Any = None, *, schedule: bool = True) -> dict | None:
     """``None`` when ``viewer`` data may flow to version ``number``'s page;
     otherwise ``{"state", "error", "message"}`` describing why it is held.
 
@@ -212,6 +212,11 @@ def viewer_hold(artifact: dict, number: Any, repo: Any = None) -> dict | None:
     releases data. A never-reviewed version is requested here (lazily), an
     approval made under an older policy is re-requested; both answer
     ``pending`` until the job decides.
+
+    ``schedule=False`` is the read-only variant: the same answer, but it
+    never requests a review. A document GET (the status bar's hold state)
+    uses it, since a GET must never mutate review state; only the live-data
+    routes, whose call is the actual request for held data, schedule.
     """
     repo = repo or _repo()
     try:
@@ -229,10 +234,12 @@ def viewer_hold(artifact: dict, number: Any, repo: Any = None) -> dict | None:
     if state == "approved":
         if version.get("code_review_binding") == binding_for(version):
             return None
-        request_review(str(artifact["id"]), num, force=True, repo=repo)
+        if schedule:
+            request_review(str(artifact["id"]), num, force=True, repo=repo)
         return _hold("pending")
     if state is None:
-        request_review(str(artifact["id"]), num, repo=repo)
+        if schedule:
+            request_review(str(artifact["id"]), num, repo=repo)
         return _hold("pending")
     return _hold(state if state in HOLDS else "error")
 
@@ -614,6 +621,186 @@ def _extractor(cfg: dict | None = None) -> Any:
     # With no `ai:` block the factory falls back to env credentials; the
     # override still applies there instead of the factory's default model.
     return create_extractor_from_env_or_config(ai_config, model=model or None)
+
+
+# ---------------------------------------------------------------------------
+# choosing the model: list what the provider offers, probe one before saving
+# ---------------------------------------------------------------------------
+
+#: Whole-call budget of one probe. The admin is waiting on it in the browser,
+#: so it is much shorter than a real review's (``code_review.timeout_seconds``).
+PROBE_TIMEOUT_SECONDS = 30.0
+#: How long listing the provider's models may take before the curated list is
+#: shown instead.
+LIST_MODELS_TIMEOUT_SECONDS = 5.0
+
+_PROBE_SCHEMA: dict = {
+    "type": "object",
+    "properties": {"ok": {"type": "boolean"}},
+    "required": ["ok"],
+    "additionalProperties": False,
+}
+
+_PROVIDER_NAMES = {
+    "AnthropicExtractor": "anthropic",
+    "VertexExtractor": "vertex",
+    "OpenAICompatExtractor": "openai_compat",
+}
+
+
+def _provider_of(extractor: Any) -> str:
+    kind = type(extractor).__name__
+    return _PROVIDER_NAMES.get(kind, kind)
+
+
+def _not_configured_detail(exc: ValueError) -> str:
+    text = str(exc)
+    if text.startswith("LLM not configured"):
+        return "No AI provider is configured. Set one in the AI settings (`ai:`) first."
+    return f"The AI settings do not produce a usable model client: {text[:300]}"
+
+
+def probe_model(model: str | None) -> dict:
+    """One tiny structured-output call with ``model`` (empty = the ``ai:``
+    default) through the exact client path a review uses (:func:`_extractor`).
+
+    ``{ok, provider, model, latency_ms, reason, detail}``; ``reason`` is a
+    short code (``model_not_found``, ``auth``, ``quota``, ``timeout`` …) and
+    ``detail`` a sentence an admin can act on. Never raises. The save guard
+    in ``app/api/admin.py`` and the "Test model" button share it, so what the
+    button accepts is exactly what a save accepts.
+    """
+    from connectors.llm import exceptions as llm_exc
+    from src.observability import llm_context
+
+    wanted = (model or "").strip()
+    out: dict = {"ok": False, "provider": None, "model": wanted or None, "latency_ms": None}
+    try:
+        extractor = _extractor({"model": wanted} if wanted else None)
+    except ValueError as exc:
+        return {**out, "reason": "not_configured", "detail": _not_configured_detail(exc)}
+    except Exception as exc:  # noqa: BLE001 - a broken setup is an answer, not a 500
+        return {
+            **out,
+            "reason": "setup_failed",
+            "detail": f"The model client could not be set up ({type(exc).__name__}).",
+        }
+    name = str(getattr(extractor, "_model", None) or wanted)
+    out.update(provider=_provider_of(extractor), model=name)
+    started = time.monotonic()
+    try:
+        with llm_context(workload="artifacts", purpose="artifact_code_review_probe"):
+            answer = extractor.extract_json(
+                prompt='Answer with {"ok": true}.',
+                max_tokens=32,
+                json_schema=_PROBE_SCHEMA,
+                schema_name="artifact_code_review_probe",
+                timeout_s=PROBE_TIMEOUT_SECONDS,
+            )
+    except Exception as exc:  # noqa: BLE001 - every failure is mapped to words below
+        out["latency_ms"] = int((time.monotonic() - started) * 1000)
+        if isinstance(exc, llm_exc.LLMModelNotFoundError):
+            reason, detail = (
+                "model_not_found",
+                (
+                    f"This provider does not offer the model '{name}' (it does not exist, or it is not "
+                    "enabled for this account, project or region)."
+                ),
+            )
+        elif isinstance(exc, llm_exc.LLMAuthError):
+            reason, detail = "auth", "The provider rejected the credentials in the AI settings."
+        elif isinstance(exc, llm_exc.LLMQuotaExhaustedError):
+            reason, detail = "quota", f"The provider account's budget is spent: {str(exc)[:300]}"
+        elif isinstance(exc, llm_exc.LLMRateLimitError):
+            reason, detail = "rate_limited", "The provider is rate-limiting requests right now; try again shortly."
+        elif isinstance(exc, llm_exc.LLMTimeoutError):
+            reason, detail = (
+                "timeout",
+                (
+                    f"The model did not answer within {int(PROBE_TIMEOUT_SECONDS)} seconds, or the provider "
+                    "could not be reached."
+                ),
+            )
+        elif isinstance(exc, llm_exc.LLMUnsupportedError):
+            reason, detail = (
+                "unsupported",
+                f"The model '{name}' does not support the structured answers the check needs.",
+            )
+        elif isinstance(exc, (llm_exc.LLMFormatError, llm_exc.LLMRefusalError)):
+            reason, detail = "bad_answer", f"The model '{name}' answered, but not in the form the check needs."
+        else:
+            reason, detail = "error", f"The call failed ({type(exc).__name__})."
+        return {**out, "reason": reason, "detail": detail}
+    out["latency_ms"] = int((time.monotonic() - started) * 1000)
+    if not (isinstance(answer, dict) and answer.get("ok") is True):
+        # The review parses a strict verdict (_parse_verdict); a model that
+        # cannot return the requested JSON here would error every review.
+        return {
+            **out,
+            "reason": "bad_answer",
+            "detail": f"The model '{name}' answered, but not with the requested JSON, so it cannot run the check.",
+        }
+    return {**out, "ok": True, "reason": None, "detail": f"works ({out['provider']}, {name}, {out['latency_ms']} ms)"}
+
+
+def _curated_models() -> list[dict]:
+    """The fallback when the provider cannot be asked: the current Claude
+    models, newest first (``connectors/llm/factory.py::CURRENT_CLAUDE_MODELS``)."""
+    from connectors.llm.factory import CURRENT_CLAUDE_MODELS
+
+    return [{"id": mid, "label": mid} for mid in CURRENT_CLAUDE_MODELS]
+
+
+def _live_models(extractor: Any, provider: str) -> list[dict] | None:
+    """The provider's own model list, or ``None`` when it cannot be listed
+    (Vertex has no cheap listing; anything else that fails falls back)."""
+    if provider not in ("anthropic", "openai_compat"):
+        return None
+    client = getattr(extractor, "_client", None)
+    if client is None:
+        return None
+    try:
+        page = client.with_options(timeout=LIST_MODELS_TIMEOUT_SECONDS, max_retries=0).models.list()
+        models = []
+        for item in list(getattr(page, "data", None) or [])[:200]:
+            mid = str(getattr(item, "id", "") or "")
+            if not mid:
+                continue
+            display = getattr(item, "display_name", None)
+            models.append({"id": mid, "label": f"{display} ({mid})" if display and display != mid else mid})
+        return models or None
+    except Exception as exc:  # noqa: BLE001 - listing is a convenience; fall back
+        log.info("artifacts: could not list %s models: %s", provider, type(exc).__name__)
+        return None
+
+
+def available_models() -> dict:
+    """What the model picker offers: ``{provider, default_model,
+    current_model, models: [{id, label}], source: "provider"|"curated"}``.
+    Never raises; with no provider configured ``provider`` is ``None``."""
+    current = review_config().get("model") or ""
+    try:
+        extractor = _extractor(None)
+    except Exception:  # noqa: BLE001 - "no provider" is an answer
+        return {
+            "provider": None,
+            "default_model": None,
+            "current_model": current,
+            "models": _curated_models(),
+            "source": "curated",
+        }
+    provider = _provider_of(extractor)
+    live = _live_models(extractor, provider)
+    # Claude ids mean nothing to an OpenAI-compatible server: offer none
+    # there (Default and Other… remain) rather than misleading suggestions.
+    fallback = [] if provider == "openai_compat" else _curated_models()
+    return {
+        "provider": provider,
+        "default_model": getattr(extractor, "_model", None),
+        "current_model": current,
+        "models": live if live is not None else fallback,
+        "source": "provider" if live is not None else "curated",
+    }
 
 
 def _clip(value: Any) -> str:

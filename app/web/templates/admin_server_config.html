@@ -350,6 +350,13 @@
     padding: 1px 4px; border-radius: 3px; color: var(--text-primary, #111827);
   }
   .ds-vault-hint-icon { flex-shrink: 0; font-size: 15px; margin-top: 1px; }
+  /* Security check model picker (artifacts.code_review.model) */
+  .crm-picker { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 6px; }
+  .crm-picker .ds-dropdown { min-width: 320px; }
+  .crm-result { font-size: 13px; line-height: 1.5; margin-top: 4px; }
+  .crm-result.is-ok { color: var(--ds-accent-success-ink); }
+  .crm-result.is-error { color: var(--ds-accent-danger-ink); }
+  .crm-note { font-size: 12px; color: var(--ds-text-muted); margin-top: 2px; }
 </style>
 {% endblock %}
 
@@ -530,6 +537,47 @@
     </div>
     <div class="section-actions">
       <button type="button" class="btn btn-primary" id="support-secrets-save-btn">Save secrets</button>
+    </div>
+  </section>
+
+  <!-- Workspace usage-telemetry auth headers — bespoke panel (vault-backed,
+       never instance.yaml). The `artifacts.usage_telemetry.*` config fields
+       (enabled/endpoint/scope/include_identity/events) render generically
+       from the artifacts section above; only the write-only vault secret,
+       "Send test" and the delivery-health status live here.
+       Presence from GET /api/admin/artifacts/usage-telemetry/headers, writes
+       via PUT/DELETE .../headers. -->
+  <section class="cfg-section" id="artifacts-usage-telemetry-section">
+    <header>
+      <div>
+        <h3>Usage telemetry — auth headers &amp; status</h3>
+        <div class="section-help">
+          The OTLP/HTTP collector's auth headers, stored encrypted in the
+          server vault and never returned by any endpoint — <code>k1=v1,k2=v2</code>
+          form (same as <code>OTEL_EXPORTER_OTLP_HEADERS</code>). Leave blank
+          if the collector needs none. The endpoint, scope and identity
+          settings are in the Artifacts section above. Storing headers
+          requires <code>AGNES_VAULT_KEY</code> on the server.
+        </div>
+      </div>
+    </header>
+    <div class="section-body">
+      <div id="usage-telemetry-headers-status" class="cfg-loading">Loading…</div>
+      <div class="iw-form-field">
+        <label for="usage-telemetry-headers">Auth headers</label>
+        <input type="password" id="usage-telemetry-headers" placeholder="Authorization=Bearer tok,X-Team=data"
+               autocomplete="off">
+      </div>
+      <div id="usage-telemetry-status" class="cfg-loading">Loading status…</div>
+    </div>
+    <div class="section-actions">
+      {# btn-secondary, not btn-primary: the paper theme's primary fill is
+         4.1:1 against its white label (every primary on this page is on the
+         a11y allowlist for it); a new control must meet 4.5:1, not join it. #}
+      <button type="button" class="btn btn-secondary" id="usage-telemetry-headers-save-btn">Save headers</button>
+      <button type="button" class="btn btn-secondary" id="usage-telemetry-headers-clear-btn">Clear headers</button>
+      <button type="button" class="btn btn-secondary" id="usage-telemetry-test-btn">Send test</button>
+      <span id="usage-telemetry-test-result" hidden style="margin-left: 8px; font-size: 13px;"></span>
     </div>
   </section>
 
@@ -810,8 +858,8 @@ const SECTION_META = {
     help: "Mirrors issue reports to an external support tracker. Non-secret settings only; the two shared secrets are set in the Support mirror secrets card below, never here. A field an AGNES_SUPPORT_* variable sets renders read-only.",
   },
   artifacts: {
-    title: "Artifacts security check",
-    help: "The model that checks each version of an artifact before per-reader live data (\"Each reader sees their own\") reaches its script. Only this is editable here; turning Artifacts on, its reader host and its storage are set by the deployment.",
+    title: "Artifacts: security check, expiry reminders & usage telemetry",
+    help: "code_review.model: the model that checks each version of an artifact before per-reader live data (\"Each reader sees their own\") reaches its script. expiry_reminders: the default lead time before a Final artifact's expiry and whether an admin enforces it for every artifact. usage_telemetry: workspace usage telemetry sent to one OTLP/HTTP collector for the whole workspace — the auth headers and \"Send test\" are in the bespoke card below. Only these leaves are editable here; turning Artifacts on, its reader host and its storage are set by the deployment.",
   },
   mcp: {
     title: "MCP access",
@@ -1430,6 +1478,7 @@ const SECTION_GROUPS = [
     { id: "chat-section",          title: "Cloud chat" },
     { id: "slack-secrets-section", title: "Slack bot secrets" },
     { id: "support-secrets-section", title: "Support mirror secrets" },
+    { id: "artifacts-usage-telemetry-section", title: "Usage telemetry — auth headers & status" },
     { id: "sso-section",           title: "External SSO sign-in" },
     { id: "artifact-summaries-section", title: "Artifact summaries" },
     { id: "feature-flags-section", title: "Feature flags" },
@@ -1600,7 +1649,7 @@ function renderFeatureFlags(flags) {
             : (f.effective ? '<span style="color: #2a8c4a;">&#10003; on</span>' : '<span style="color: #888;">&#10007; off</span>')}</td>
       <td>${flagSourceBadge(f.source)}</td>
       <td>${flagEffectBadge(f.effect)}</td>
-      <td><code>${escHtml(f.env_var)}</code></td>
+      <td>${f.env_var ? `<code>${escHtml(f.env_var)}</code>` : "—"}</td>
       <td style="color: var(--text-secondary, #6b7280);">${escHtml(f.description)}</td>
     </tr>`;
   }).join("");
@@ -1678,6 +1727,8 @@ function renderAll(data) {
       w.querySelectorAll(".ds-dropdown").forEach(window.dsDropdownInit);
     }
   });
+  // The security check's model field becomes a picker (see crmEnhance()).
+  crmEnhance();
 
   // Wire array-of-scalars + map-of-scalars add/remove buttons via event
   // delegation on all wrappers. Re-attaching after every renderAll() is
@@ -2020,9 +2071,127 @@ async function onTestKeboola(btn) {
   }
 }
 
+// ── Security check model picker (artifacts.code_review.model) ─────────
+// The registry renders this leaf as a plain text input, which is still what
+// collectSection() posts. This turns it into a dropdown of the models the
+// configured AI provider offers (+ "Default" = empty, + "Other…" revealing
+// the text input) and a "Test model" button. The save itself goes through
+// POST /api/admin/server-config, which runs the same test call and refuses a
+// model that fails it; postPatch() shows that refusal as the save error.
+const CRM_API = "/api/admin/artifacts/code-review";
+const CRM_OTHER = "__other__";
+// The model list is fetched once per page load and reused across re-renders
+// (every save re-renders the form); saving the AI settings clears it.
+let crmModelsPromise = null;
+
+async function crmEnhance() {
+  const input = document.getElementById("f_artifacts_code_review_model");
+  if (!input || input.dataset.crmEnhanced) return;
+  input.dataset.crmEnhanced = "1";
+  const host = document.createElement("div");
+  host.className = "crm-picker";
+  host.innerHTML = '<span class="cfg-loading">Loading the models your AI provider offers…</span>';
+  input.parentNode.insertBefore(host, input);
+  const result = document.createElement("div");
+  result.className = "crm-result";
+  result.hidden = true;
+  input.insertAdjacentElement("afterend", result);
+
+  let data;
+  try {
+    crmModelsPromise = crmModelsPromise || fetch(CRM_API + "/models", { credentials: "include" }).then(r => {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    });
+    data = await crmModelsPromise;
+  } catch (e) {
+    crmModelsPromise = null;
+    host.innerHTML = '<span class="crm-note">Could not load the model list (' + escHtml(e.message) + '). Type a model id below.</span>';
+    return;
+  }
+  const current = input.value.trim();
+  const opts = [{
+    value: "",
+    label: data.default_model
+      ? "Default — the model in AI settings (" + data.default_model + ")"
+      : "Default — the model in AI settings",
+  }];
+  (data.models || []).forEach(m => {
+    if (m && m.id && !opts.some(o => o.value === m.id)) opts.push({ value: String(m.id), label: String(m.label || m.id) });
+  });
+  opts.push({ value: CRM_OTHER, label: "Other…" });
+  const selected = opts.some(o => o.value === current && o.value !== CRM_OTHER) ? current : CRM_OTHER;
+
+  const native = '<select id="crm-select" class="ds-dropdown-native" aria-label="Security check model">' +
+    opts.map(o => '<option value="' + escHtml(o.value) + '"' + (o.value === selected ? " selected" : "") + '>' + escHtml(o.label) + '</option>').join("") +
+    '</select>';
+  host.innerHTML = native + dsDropdownMarkup("crm-select", opts, selected, "Security check model") +
+    '<button type="button" class="btn btn-secondary" id="crm-test-btn">Test model</button>';
+  const note = document.createElement("div");
+  note.className = "crm-note";
+  const provider = data.provider ? "the " + data.provider + " provider" : null;
+  note.textContent = !provider
+    ? "No AI provider is configured, so the security check cannot run yet. Set one in the AI settings first."
+    : (data.source === "provider"
+      ? "Models offered by " + provider + "."
+      : ((data.models || []).length
+        ? "Suggested models (" + provider + " could not list its models). Test a model before saving it."
+        : provider + " could not list its models. Pick Other… and type the model id, then test it."));
+  host.insertAdjacentElement("afterend", note);
+
+  input.placeholder = "Model id, exactly as the provider names it";
+  input.style.display = selected === CRM_OTHER ? "" : "none";
+  if (window.dsDropdownInit) host.querySelectorAll(".ds-dropdown").forEach(window.dsDropdownInit);
+
+  const sel = document.getElementById("crm-select");
+  sel.addEventListener("change", () => {
+    result.hidden = true;
+    if (sel.value === CRM_OTHER) {
+      input.style.display = "";
+      input.focus();
+    } else {
+      input.value = sel.value;
+      input.style.display = "none";
+    }
+  });
+  input.addEventListener("input", () => { result.hidden = true; });
+  document.getElementById("crm-test-btn").addEventListener("click", (e) => crmTest(e.currentTarget, input, result));
+}
+
+async function crmTest(btn, input, result) {
+  const model = input.value.trim();
+  btn.disabled = true;
+  result.hidden = false;
+  result.className = "crm-result";
+  result.textContent = "Testing " + (model || "the default model") + "…";
+  try {
+    const r = await fetch(CRM_API + "/test", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ model }),
+    });
+    const b = await r.json().catch(() => ({}));
+    if (!r.ok) throw new Error(window.apiDetailText(b.detail) || "HTTP " + r.status);
+    if (b.ok) {
+      result.className = "crm-result is-ok";
+      result.textContent = "✓ Works (" + b.provider + ", " + b.model + ", " + b.latency_ms + " ms).";
+    } else {
+      result.className = "crm-result is-error";
+      result.textContent = "✗ " + (b.detail || "The test call failed.");
+    }
+  } catch (e) {
+    result.className = "crm-result is-error";
+    result.textContent = "✗ The test could not run: " + e.message;
+  } finally {
+    btn.disabled = false;
+  }
+}
+
 // ── Save flow ─────────────────────────────────────────────────────────
 async function onSaveSection(section) {
   hideBanner();
+  if (section === "ai") crmModelsPromise = null;
   let patch;
   try { patch = collectSection(section); }
   catch (e) { showBanner(e.message, "error"); return; }
@@ -2627,6 +2796,139 @@ async function supportSecretsSave(btn) {
 
 document.getElementById("support-secrets-save-btn").addEventListener("click", (e) => supportSecretsSave(e.currentTarget));
 supportSecretsLoad();
+
+// ════════════════════════════════════════════════════════════════════════
+// Workspace usage-telemetry vault headers, "Send test" and delivery status
+// (design 2026-09-26 §2). Presence from GET .../usage-telemetry/headers,
+// writes via PUT/DELETE .../headers (write-only, never echoed back). The
+// endpoint/scope/identity/events fields render generically as part of the
+// `artifacts` section above — this card is only the vault secret, the test
+// button and the read-only status.
+// ════════════════════════════════════════════════════════════════════════
+
+const USAGE_TELEMETRY_API = "/api/admin/artifacts/usage-telemetry";
+
+async function usageTelemetryHeadersLoad() {
+  const el = document.getElementById("usage-telemetry-headers-status");
+  if (!el) return;
+  try {
+    const r = await fetch(USAGE_TELEMETRY_API + "/headers", { credentials: "include" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const s = await r.json();
+    el.className = "";
+    el.innerHTML = s.has_value
+      ? '<span style="color: var(--ds-accent-success-ink);">✓ headers set</span> '
+        + '<button type="button" class="btn btn-secondary btn-sm" id="usage-telemetry-headers-inline-clear">Clear</button>'
+      : '<span style="color: var(--ds-text-muted);">— no headers set (collector needs none, or not yet configured)</span>';
+    const inlineClear = document.getElementById("usage-telemetry-headers-inline-clear");
+    if (inlineClear) inlineClear.addEventListener("click", () => usageTelemetryHeadersClear());
+  } catch (e) {
+    el.className = "";
+    el.innerHTML = '<span style="color: var(--ds-accent-danger-ink);">Failed to load headers status: ' + escHtml(e.message) + '</span>';
+  }
+}
+
+async function usageTelemetryHeadersSave(btn) {
+  const inp = document.getElementById("usage-telemetry-headers");
+  const value = inp && inp.value.trim();
+  if (!value) {
+    showBanner("No headers entered.", "error");
+    return;
+  }
+  btn.disabled = true;
+  try {
+    const r = await fetch(USAGE_TELEMETRY_API + "/headers", {
+      method: "PUT",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ value }),
+    });
+    if (r.status === 409) {
+      showBanner("AGNES_VAULT_KEY is not configured on the server — cannot store usage-telemetry headers.", "error");
+      return;
+    }
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    inp.value = "";  // don't let the secret linger in the DOM
+    showBanner("Usage-telemetry headers saved.", "success");
+  } catch (e) {
+    showBanner("Failed to save usage-telemetry headers: " + e.message, "error");
+  } finally {
+    btn.disabled = false;
+    usageTelemetryHeadersLoad();
+    usageTelemetryStatusLoad();
+  }
+}
+
+async function usageTelemetryHeadersClear(btn) {
+  if (btn) btn.disabled = true;
+  try {
+    const r = await fetch(USAGE_TELEMETRY_API + "/headers", { method: "DELETE", credentials: "include" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    showBanner("Usage-telemetry headers cleared.", "success");
+  } catch (e) {
+    showBanner("Failed to clear usage-telemetry headers: " + e.message, "error");
+  } finally {
+    if (btn) btn.disabled = false;
+    usageTelemetryHeadersLoad();
+    usageTelemetryStatusLoad();
+  }
+}
+
+async function usageTelemetryTest(btn) {
+  const out = document.getElementById("usage-telemetry-test-result");
+  btn.disabled = true;
+  out.hidden = false;
+  out.textContent = "Sending…";
+  try {
+    const r = await fetch(USAGE_TELEMETRY_API + "/test", { method: "POST", credentials: "include" });
+    if (!r.ok) {
+      const detail = (await r.json().catch(() => ({}))).detail;
+      throw new Error((detail && (detail.error || detail.message)) || detail || "HTTP " + r.status);
+    }
+    const s = await r.json();
+    out.innerHTML = s.ok
+      ? '<span class="badge badge--success">ok</span> HTTP ' + s.status_code + " (" + s.duration_ms + "ms)"
+      : '<span class="badge badge--danger">failed</span> ' + escHtml(s.error || "unknown error");
+  } catch (e) {
+    out.innerHTML = '<span class="badge badge--danger">failed</span> ' + escHtml(e.message);
+  } finally {
+    btn.disabled = false;
+    usageTelemetryStatusLoad();
+  }
+}
+
+async function usageTelemetryStatusLoad() {
+  const el = document.getElementById("usage-telemetry-status");
+  if (!el) return;
+  try {
+    const r = await fetch(USAGE_TELEMETRY_API + "/status", { credentials: "include" });
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const s = await r.json();
+    el.className = "";
+    const paused = s.paused
+      ? '<span class="badge badge--danger">paused</span> '
+      : "";
+    el.innerHTML =
+      "<strong>Status:</strong> " + paused
+      + (s.enabled ? '<span class="badge badge--success">enabled</span>' : '<span style="color: var(--ds-text-muted);">disabled</span>')
+      + " · endpoint: <code>" + escHtml(s.endpoint_host || "—") + "</code>"
+      + " · headers: " + (s.headers_set ? "set" : "unset")
+      + " · backlog: " + (s.backlog ?? 0)
+      + (s.oldest_pending_at ? " (oldest " + escHtml(s.oldest_pending_at) + ")" : "")
+      + " · last success: " + escHtml(s.last_success_at || "never")
+      + (s.rejected_records ? " · rejected by collector: " + escHtml(String(s.rejected_records)) : "")
+      + (s.last_error ? " · last error: " + escHtml(s.last_error) : "");
+  } catch (e) {
+    el.className = "";
+    el.innerHTML = '<span style="color: var(--ds-accent-danger-ink);">Failed to load status: ' + escHtml(e.message) + '</span>';
+  }
+}
+
+document.getElementById("usage-telemetry-headers-save-btn").addEventListener("click", (e) => usageTelemetryHeadersSave(e.currentTarget));
+document.getElementById("usage-telemetry-headers-clear-btn").addEventListener("click", (e) => usageTelemetryHeadersClear(e.currentTarget));
+document.getElementById("usage-telemetry-test-btn").addEventListener("click", (e) => usageTelemetryTest(e.currentTarget));
+usageTelemetryHeadersLoad();
+usageTelemetryStatusLoad();
 
 // ════════════════════════════════════════════════════════════════════════
 // External SSO sign-in — runtime DB config (design 2026-08-28). Status +

@@ -94,6 +94,7 @@ object itself.
 from __future__ import annotations
 
 import json
+import re
 import threading
 import uuid
 from datetime import datetime, timedelta, timezone
@@ -105,6 +106,25 @@ import duckdb
 #: heartbeat, complete, fail) across ALL JobsRepository instances (see
 #: module docstring for why this must be module-level, not per-instance).
 _JOBS_LOCK = threading.Lock()
+
+#: Matches a named ``:param`` placeholder in a ``require_sql`` fragment
+#: (see ``enqueue``) so it can be rewritten to DuckDB's positional ``?``
+#: style. Server-authored fragments only — see ``enqueue``'s docstring.
+_NAMED_PARAM_RE = re.compile(r":(\w+)")
+
+
+def _named_sql_to_positional(sql: str, params: Dict[str, Any]) -> tuple[str, List[Any]]:
+    """Rewrite a ``:name``-style SQL fragment (the convention shared with
+    ``JobsPgRepository.enqueue``'s ``require_sql``) into DuckDB's
+    positional ``?`` placeholders, in occurrence order, so ONE caller-
+    supplied fragment works against either backend's own bind style."""
+    values: List[Any] = []
+
+    def _sub(match: "re.Match[str]") -> str:
+        values.append(params[match.group(1)])
+        return "?"
+
+    return _NAMED_PARAM_RE.sub(_sub, sql), values
 
 
 class JobsRepository:
@@ -153,7 +173,10 @@ class JobsRepository:
         run_after: Optional[datetime] = None,
         max_attempts: int = 3,
         idempotency_key: Optional[str] = None,
-    ) -> Dict[str, Any]:
+        require_sql: Optional[str] = None,
+        require_params: Optional[dict] = None,
+        lock_key: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
         """Insert a queued job and return its row.
 
         If ``idempotency_key`` matches an existing job whose status is
@@ -171,8 +194,47 @@ class JobsRepository:
         one already in flight" (e.g. ``POST /api/sync/trigger`` deciding
         between 200 and 409) should branch on it instead of racily
         pre-checking for an in-flight job before calling ``enqueue()``.
+
+        ``require_sql``, when given, is a boolean SQL expression bound
+        against ``require_params`` (``:name`` placeholders — the same
+        convention ``JobsPgRepository.enqueue`` uses; rewritten here to
+        DuckDB's positional ``?`` style) that gates the insert: the row is
+        only created while the expression is true, checked under the SAME
+        ``_JOBS_LOCK`` critical section as the insert, so no window is
+        left between checking it and writing for a concurrent caller to
+        invalidate the check. ``require_sql`` MUST be a fixed, server-
+        authored fragment (a constant string the caller wrote, never
+        request/user-supplied text) — only the VALUES in ``require_params``
+        are safe to take from untrusted input. Returns ``None`` when the
+        guard is false; the caller lost a race for whatever the guard
+        checks, not for the idempotency key, and must not treat this as an
+        enqueue failure.
+
+        The guard is evaluated BEFORE the idempotency dedup lookup, on
+        PURPOSE, to match ``JobsPgRepository.enqueue``'s precedence: a
+        false guard always returns ``None``, even when a live (queued or
+        running) job with the same ``idempotency_key`` already exists.
+        Reusing that dedup match instead would tell a caller whose fence
+        just failed "your enqueue succeeded" for work it does not actually
+        own — the caller's own post-``None`` fallback (looking up any
+        persisted job for the key, regardless of status) is the correct
+        way to find and reuse someone else's job.
+
+        ``lock_key`` is accepted for signature parity with
+        ``JobsPgRepository.enqueue`` (whose ``require_sql`` guard needs an
+        explicit ``pg_advisory_xact_lock`` to be safe against a concurrent
+        writer's uncommitted transaction). DuckDB has no such race here:
+        ``_JOBS_LOCK`` already serializes this entire critical section
+        in-process across every ``JobsRepository`` instance (see the
+        module docstring), so ``lock_key`` is a no-op on this backend.
         """
         with _JOBS_LOCK:
+            if require_sql is not None:
+                guard_sql, guard_values = _named_sql_to_positional(require_sql, require_params or {})
+                guard_row = self.conn.execute(f"SELECT 1 WHERE ({guard_sql})", guard_values).fetchone()
+                if guard_row is None:
+                    return None
+
             if idempotency_key is not None:
                 existing = self.conn.execute(
                     """SELECT * FROM jobs

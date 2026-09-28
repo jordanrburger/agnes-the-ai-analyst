@@ -5,6 +5,8 @@ import asyncio
 
 import pytest
 
+from tests._system_db import migrated_system_db
+
 
 @pytest.fixture(autouse=True)
 def _shared_slack_db(monkeypatch):
@@ -12,11 +14,8 @@ def _shared_slack_db(monkeypatch):
     DuckDB. The Slack command handler resolves the caller via users_repo()
     (factory) now, not repo._conn, so a user seeded in _agnes_app must be
     visible through the factory on the default DuckDB backend."""
-    import duckdb
-    from src.db import _ensure_schema
 
-    shared = duckdb.connect(":memory:")
-    _ensure_schema(shared)
+    shared = migrated_system_db()
     monkeypatch.setattr("src.db.get_system_db", lambda: shared)
     monkeypatch.setattr("src.repositories.get_system_db", lambda: shared)
     yield shared

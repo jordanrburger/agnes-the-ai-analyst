@@ -228,6 +228,38 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_stream_block_sealing",
+        config_keys=("features", "chat_stream_block_sealing"),
+        # No environment override: a NEW knob is changed by an admin on the
+        # running instance (CLAUDE.md → "New configuration values"), so the
+        # overlay and instance.yaml are its only sources. The resolver and
+        # the /admin flag list both skip an empty name.
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "How the web chat paints a streaming answer. ON (the default): a "
+            "markdown block that has closed — block structure ends at a blank "
+            "line outside a code fence — is rendered once and kept, and each "
+            "tick re-renders only the open tail, so a long answer costs linear "
+            "parse work and the finished part of the bubble is never rebuilt. "
+            "OFF: the pre-existing painter, which hands the whole accumulated "
+            "answer to the markdown renderer on every tick and replaces every "
+            "node of the bubble — quadratic in the answer's length, kept as a "
+            "kill switch in case a streamed answer renders wrongly under "
+            "sealing. Both paths go through the same sanitizing renderer and "
+            "the finished bubble is always repainted whole at the end of the "
+            "turn, so the switch changes WHEN a block is painted, never what. "
+            "The /chat route stamps the value on the page, so a flip reaches "
+            "every chat opened after the save without a restart; a tab that is "
+            "already open keeps the painter it loaded with until it reloads. "
+            "The gate is web/gates/chat-stream.spec.ts."
+        ),
+    ),
+    Switch(
         name="guardrails",
         config_keys=("guardrails", "enabled"),
         env_var="AGNES_GUARDRAILS_ENABLED",

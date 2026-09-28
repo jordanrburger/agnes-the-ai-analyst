@@ -48,7 +48,7 @@ One-line purposes quoted from each script's header docstring.
 | `verify_everyone_scope_migration.py` | Snapshot who can see what, on a real instance, either side of migration 0098 |
 | `verify_syncmap.py` | Deterministic verifier for the `CONTRIBUTING.md` sync-map rows CI does not guard |
 | `install-adbc-driver.sh` | Install the ADBC Snowflake driver into DuckDB's extension directory |
-| `post-edit-quality.sh` | Post-edit quality gate: ruff fix/format (blocking) + mypy (advisory) on the single Python file just edited |
+| `post-edit-quality.sh` | Post-edit quality gate: ruff fix/format (blocking; a missing ruff blocks too) + mypy (advisory) on the single project Python file just edited |
 | `run-local-dev.sh` / `run-local-dev.ps1` | Run Agnes locally with auth bypass + dev-mode magic links (PowerShell sibling for Windows) |
 | `smoke-test.sh` | Agnes smoke test — verifies a running instance is functional |
 | `smoke-test-materialized-bq.sh` | Smoke test — `query_mode='materialized'` for BigQuery |
@@ -62,7 +62,7 @@ One-line purposes quoted from each script's header docstring.
 | Directory | Contents |
 |-----------|----------|
 | `ci/` | CI helpers: `docs_only_change.py`, `install-from-lock.sh`, `stamp_build_version.py`, `verify_release_cut.py` |
-| `dev/` | Developer helpers: `worktree-spawn.sh`, `run-local.sh`, `impacted_tests.py`, `mock_crm_mcp_server.py`, `poc_mcp_e2e.py`, C4/prompt rendering scripts |
+| `dev/` | Developer helpers: `worktree-spawn.sh`, `worktree-link-shared.sh`, `run-local.sh`, `impacted_tests.py`, `mock_crm_mcp_server.py`, `poc_mcp_e2e.py`, C4/prompt rendering scripts |
 | `ops/` | VM-side host scripts and systemd units: `agnes-auto-upgrade.sh`, `agnes-compose-file.sh`, `agnes-state-applier.{sh,service,timer}`, `agnes-tls-rotate.sh`, `post-deploy-smoke-test.sh`, `prune-dev-tags.sh`, `agnes-chat-sandbox-image.sh`, `agnes-metadata-harden.sh` |
 | `e2e/` | Browser smoke scripts and the unstructured-data probe pack — see [`e2e/README.md`](e2e/README.md) |
 | `eval/`, `stress/`, `debug/`, `ontology/`, `migrate_duckdb_to_pg/` | Evaluation harnesses, stress tests, debugging aids, ontology tooling, DuckDB→Postgres migration helpers |

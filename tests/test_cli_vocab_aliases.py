@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from unittest.mock import patch
 
-from typer.testing import CliRunner
+from tests._cli import CliRunner
 
 runner = CliRunner()
 

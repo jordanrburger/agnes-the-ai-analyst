@@ -188,7 +188,7 @@ class TestThePackagePageReadsAndDoesNotWrite:
         c = seeded_app["client"]
         token = seeded_app["admin_token"]
         pkg_id = seeded_app_package_id(seeded_app)
-        html = c.get(f"/admin/data-packages/{pkg_id}", headers=_auth(token)).text
+        html = c.get(f"/_legacy/admin/data-packages/{pkg_id}", headers=_auth(token)).text
         assert "/admin/tables?edit_package=" not in html, (
             "the package page must not send the admin to the Tables lens"
         )
@@ -205,7 +205,7 @@ class TestThePackagePageReadsAndDoesNotWrite:
         and the delivery arithmetic under Sharing."""
         c = seeded_app["client"]
         pkg_id = seeded_app_package_id(seeded_app)
-        html = c.get(f"/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get(f"/_legacy/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])).text
         assert 'id="apd-delivery"' in html, "shared != delivered is this page's whole point"
         assert 'id="apd-share-rows"' in html
         assert "At a glance" in html

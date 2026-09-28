@@ -41,7 +41,7 @@ import httpx
 import logging
 
 import pytest
-from typer.testing import CliRunner
+from tests._cli import CliRunner
 
 from cli.client import RedirectHardStop, _check_moved_server
 

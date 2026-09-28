@@ -685,6 +685,7 @@ from app.api.artifact_comments import router as artifact_comments_router
 from app.api.artifact_watches import router as artifact_watches_router
 from app.api.artifacts_admin import router as artifacts_admin_router
 from app.api.artifacts_gc import router as artifacts_gc_router
+from app.api.artifacts_usage_telemetry_admin import router as artifacts_usage_telemetry_admin_router
 from app.api.design_systems import router as design_systems_router, admin_router as design_systems_admin_router
 from app.api.cli_artifacts import router as cli_artifacts_router
 from app.api.llms_txt import router as llms_txt_router
@@ -817,7 +818,7 @@ from app.api.data_apps_git import router as data_apps_git_router
 from app.api.data_apps_proxy import router as data_apps_proxy_router
 from app.web.router import router as web_router
 from app.web.router import apps_web_router as data_apps_web_router
-from app.web.spa import spa_router
+from app.web.spa import anchor_param_routes, spa_router
 from app.api.chat import router as chat_router
 from app.api.chat_citation import router as chat_citation_router
 from app.api.chat_session_files import router as chat_session_files_router
@@ -3500,6 +3501,7 @@ def create_app() -> FastAPI:
     app.include_router(design_systems_router)
     app.include_router(design_systems_admin_router)
     app.include_router(artifacts_admin_router)
+    app.include_router(artifacts_usage_telemetry_admin_router)
     # Inbound receiver for the external support tracker. Sits beside
     # `issues_router` because it writes the same two tables; gated by the
     # push secret in its own handler, never by a session or PAT.
@@ -3617,6 +3619,13 @@ def create_app() -> FastAPI:
 
     # Web UI router (must be last — has catch-all routes)
     app.include_router(web_router)
+
+    # A parameterized SPA route (e.g. `/admin/data-packages/{package_id}`) was
+    # just mounted ahead of every literal web_router route, including a
+    # sibling like `/admin/data-packages/new` — see anchor_param_routes'
+    # docstring in app/web/spa.py for why this reorders rather than reordering
+    # the include_router calls above.
+    anchor_param_routes(app)
 
     # Paths served as API responses (JSON / ZIP / git smart-HTTP) — never
     # redirect a 401 here to the HTML login page; clients expect the raw 401.

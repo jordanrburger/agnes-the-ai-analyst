@@ -730,6 +730,8 @@ class TestToolRegistration:
             "artifact_data",
             "artifact_refresh",
             "artifact_data_settings",
+            "artifact_read",
+            "artifact_query",
             "artifact_reads",
             "artifact_webhook_add",
             "artifact_webhook_test",

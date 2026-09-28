@@ -1,6 +1,6 @@
 """Tests for `agnes diagnose system` (former `agnes status` content)."""
 
-from typer.testing import CliRunner
+from tests._cli import CliRunner
 from cli.commands.diagnose import diagnose_app
 
 # CI-safety: Typer/rich emits ANSI escapes in --help output. Strip before asserts.

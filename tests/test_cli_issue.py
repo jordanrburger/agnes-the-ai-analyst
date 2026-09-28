@@ -16,9 +16,9 @@ import json
 import re
 
 import pytest
-from typer.testing import CliRunner
 
 from cli.main import app
+from tests._cli import CliRunner
 
 #: Typer/Click colourise their own usage errors when the runner reports a
 #: colour-capable terminal, and CI does. That splits `--kind` across escape
