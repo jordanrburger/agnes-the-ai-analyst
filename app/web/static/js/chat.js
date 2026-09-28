@@ -7058,10 +7058,20 @@ function _streamSealingEnabled() {
  *  or a blank line inside a code block would seal half of it. */
 const _FENCE_LINE_RE = /^ {0,3}(`{3,}|~{3,})/;
 /** A line that CONTINUES the block above a blank line rather than opening a
- *  new one: indented (a list item's lazy paragraph, indented code) or a list
- *  marker (the next item of a loose list — splitting there would restart the
- *  numbering and drop the list's `loose` spacing). */
-const _CONTINUES_BLOCK_RE = /^(?: {4}|\t| {0,3}(?:[-*+]|\d{1,9}[.)])(?:\s|$))/;
+ *  new one: ANY indentation, or a list marker at column 0.
+ *
+ *  A list item's next paragraph continues at the item's content column —
+ *  two spaces under `- `, three under `1. `, more under a nested item — so
+ *  what counts as "indented enough" depends on the open list, which this
+ *  splitter does not track. It does not have to: the two errors are not
+ *  symmetric. Reading an indented line as a continuation when it was a fresh
+ *  paragraph only DEFERS the seal to the next boundary (the sealed chunk is
+ *  parsed whole, as the full render parses it). Reading a continuation as a
+ *  fresh block seals the list without it and paints the item's paragraph
+ *  OUTSIDE its list for the rest of the stream (review on #2951). Indented
+ *  code continues too. A column-0 marker is the next item of a loose list —
+ *  splitting there would restart the numbering and drop the `loose` spacing. */
+const _CONTINUES_BLOCK_RE = /^(?:[ \t]|(?:[-*+]|\d{1,9}[.)])(?:\s|$))/;
 
 /** The furthest offset in `text` at or after `from` where every block before
  *  it is closed: the end of a blank line outside a fence whose next non-blank

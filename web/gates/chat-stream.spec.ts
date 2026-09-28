@@ -19,13 +19,21 @@ import { gotoSettled } from './lib/render'
  *  The bounds below only move DOWN. A change that raises either number is a regression of the
  *  exact kind the issue measured; tighten a bound when a change lowers it for good.
  *
+ *  What the two numbers do NOT bound is the rest of a tick: the fence-parity guard in
+ *  `_streamingSafeText` still walks the accumulated text with a native `indexOf` on every tick,
+ *  and the safe text is sliced whole. That walk is memchr-speed and never registered in the
+ *  issue's profile, where `marked.parse` and the DOM rebuild were the whole cost; the ratchet
+ *  is on those two, not on a tick's total. If that walk ever shows up, resume it from the
+ *  last scanned offset and add a third counter here — do not loosen these.
+ *
  *  The hook `window.__agnesStreamBench` exists only when `window.__AGNES_STREAM_BENCH__` was
  *  set before chat.js (an ES module) evaluated — an init script here, nothing in production. */
 
 // ── Ratchet bounds — only ever lower these ─────────────────────────────────────────
-// Measured with block sealing on: 4.5× (parse) / 0.7× (churn) at 100-char chunks — the parse
-// share above 1× is the open tail of the wide table and the long paragraphs being re-parsed
-// as they grow. With the switch off (the pre-sealing painter): 91× / 89×.
+// Measured with block sealing on: 4.8× (parse) / 0.8× (churn) at 100-char chunks, 209 ticks
+// over a 20.8 KB answer, ~125 ms wall-clock on a laptop — the parse share above 1× is the open
+// tail of the wide table and the long paragraphs being re-parsed as they grow. With the switch
+// off (the pre-sealing painter), same corpus: 105× / 22×, ~1 000 ms.
 const PARSE_AMPLIFICATION_MAX = 6
 const NODE_CHURN_MAX = 1.5
 // ────────────────────────────────────────────────────────────────────────────────────
@@ -75,6 +83,20 @@ function corpus(): string {
       )
     }
     parts.push('- tight item one\n- tight item two\n- tight item three\n\n')
+    // Loose items whose NEXT paragraph is indented to the item's content column — two spaces
+    // under `- `, three under `1. `. The splitter must not seal the list at the blank line
+    // before it (review on #2951): the paragraph would paint outside its list until finalize.
+    parts.push(
+      `- Segment ${s} kept its largest account, which renewed early.\n\n` +
+        '  The renewal landed a quarter ahead of plan, so the item continues here.\n\n' +
+        '- The second-largest account expanded.\n\n' +
+        '  Its expansion is booked in the following month.\n\n',
+    )
+    parts.push(
+      `1. Segment ${s} opened one new region.\n\n` +
+        '   Three spaces this time, the width of the ordered marker.\n\n' +
+        '2. It closed none.\n\n',
+    )
     parts.push('| Month | Segment | MRR (USD) | Net new | Churn |\n|---|---|---:|---:|---:|\n')
     for (let r = 1; r <= 12; r++) {
       parts.push(
@@ -106,6 +128,10 @@ interface BenchResult {
   removedNodes: number
   addedNodes: number
   finalNodes: number
+  /** Wall-clock of the whole replay on this machine. Reported, never gated: a CI runner's
+   *  clock is noise, but the number next to its switch-off twin says whether the ratchet's
+   *  two counts bought anything a person can feel. */
+  elapsedMs: number
   streamedHtml: string
   expectedHtml: string
 }
@@ -141,6 +167,7 @@ async function replay(page: Page, text: string, sealing: boolean): Promise<Bench
       const observer = new MutationObserver(count)
       observer.observe(messages, { childList: true, subtree: true })
       let ticks = 0
+      const startedAt = performance.now()
       try {
         bench.reset()
         for (let i = 0; i < text.length; i += chunk) {
@@ -153,6 +180,7 @@ async function replay(page: Page, text: string, sealing: boolean): Promise<Bench
         observer.disconnect()
         marked.parse = originalParse
       }
+      const elapsedMs = performance.now() - startedAt
       const body = bench.currentBody()
       if (!body) throw new Error('no streaming bubble after the replay')
       const streamedHtml = body.innerHTML
@@ -173,6 +201,7 @@ async function replay(page: Page, text: string, sealing: boolean): Promise<Bench
         removedNodes,
         addedNodes,
         finalNodes,
+        elapsedMs,
         streamedHtml,
         expectedHtml,
       }
@@ -181,10 +210,23 @@ async function replay(page: Page, text: string, sealing: boolean): Promise<Bench
   )
 }
 
-function annotate(result: BenchResult): { parseAmplification: number; nodeChurn: number } {
+function annotate(
+  result: BenchResult,
+  label: string,
+): { parseAmplification: number; nodeChurn: number } {
   const parseAmplification = result.parsedChars / result.answerChars
   const nodeChurn = result.removedNodes / Math.max(1, result.finalNodes)
+  // One line in the run log per painter, so a before/after can be read off any CI run
+  // without opening the report.
+  console.log(
+    `[chat-stream] ${label}: parse ${parseAmplification.toFixed(1)}×, churn ${nodeChurn.toFixed(1)}×, ` +
+      `${result.ticks} ticks, ${result.answerChars} chars, ${result.elapsedMs.toFixed(0)} ms wall-clock`,
+  )
   test.info().annotations.push(
+    {
+      type: 'replay wall-clock',
+      description: `${result.elapsedMs.toFixed(0)} ms (informational, not gated)`,
+    },
     {
       type: 'parse amplification',
       description: `${parseAmplification.toFixed(1)}× (${result.parsedChars} chars over ${result.ticks} ticks)`,
@@ -223,7 +265,7 @@ test.describe('chat streaming render: bounded re-parse and re-paint', () => {
       'nothing was parsed — the hook is not wired to marked',
     ).toBeGreaterThan(0)
 
-    const { parseAmplification, nodeChurn } = annotate(result)
+    const { parseAmplification, nodeChurn } = annotate(result, 'sealing on')
     expect(
       parseAmplification,
       `marked.parse saw ${parseAmplification.toFixed(1)}× the answer over ${result.ticks} ticks; the ratchet is ${PARSE_AMPLIFICATION_MAX}×. ` +
@@ -258,7 +300,7 @@ test.describe('chat streaming render: bounded re-parse and re-paint', () => {
     const result = await replay(page, corpus(), false)
 
     expect(errors, 'an uncaught error while streaming').toEqual([])
-    const { parseAmplification } = annotate(result)
+    const { parseAmplification } = annotate(result, 'sealing off (legacy painter)')
     expect(
       parseAmplification,
       'the switch is not reaching the painter — the legacy path re-parses everything every tick',

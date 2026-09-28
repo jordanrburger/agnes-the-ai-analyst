@@ -767,6 +767,43 @@ def test_transcript_export_keeps_the_raw_tool_id():
     assert "name.title = tool" in card, "the rendered card's tooltip carries the raw id (both paths)"
 
 
+def test_last_sealable_boundary_keeps_a_list_item_paragraph_in_its_list():
+    """A loose list item's next paragraph is indented to the item's content
+    column — two spaces under `- `, three under `1. ` — not to four. Sealing
+    at the blank line before it parses the paragraph on its own and paints it
+    OUTSIDE its list for the rest of the stream (review on #2951). The
+    splitter treats ANY indentation as a continuation: the cost of the other
+    misread is only a later seal. The inputs end right after the continuation
+    line, as the stream does mid-answer — once a column-0 line follows, every
+    rule agrees on the final cut and the misread is invisible."""
+    js = _read(CHAT_JS)
+    fn = js[js.index("const _FENCE_LINE_RE") : js.index("function _appendRenderedBlocks")]
+    cases = {
+        "two_space_bullet": "- First paragraph\n\n  Second paragraph\n",
+        "three_space_ordered": "1. First\n\n   Second paragraph\n\n2. Next item\n",
+        "nested_marker": "- item\n\n  - nested\n",
+        "indented_code": "Prose.\n\n    code line\n",
+        "column_zero_after_list": "- a\n\n  b\n\nOutside\n",
+        "plain_paragraphs": "One.\n\nTwo.\n\nThree\n",
+        "blank_inside_fence": "```sql\nSELECT 1\n\nFROM t\n```\n\nAfter\n",
+    }
+    script = (
+        fn
+        + f"\nprocess.stdout.write(JSON.stringify(Object.fromEntries(Object.entries({json.dumps(cases)}).map(([k, v]) => [k, _lastSealableBoundary(v, 0)]))));\n"
+    )
+    res = json.loads(_node_run(script))
+    c = cases
+    assert res["two_space_bullet"] == 0, "a two-space continuation paragraph must stay in its `- ` item"
+    assert res["three_space_ordered"] == 0, "a three-space paragraph stays in its `1. ` item; `2.` continues the list"
+    assert res["nested_marker"] == 0
+    assert res["indented_code"] == 0
+    assert res["column_zero_after_list"] == c["column_zero_after_list"].index("Outside"), (
+        "a column-0 line after a blank is the next block: the list seals before it"
+    )
+    assert res["plain_paragraphs"] == c["plain_paragraphs"].index("Three"), "consecutive paragraphs seal one by one"
+    assert res["blank_inside_fence"] == c["blank_inside_fence"].index("After"), "a blank line inside a fence is not a boundary"
+
+
 def test_streaming_safe_text_executable():
     js = _read(CHAT_JS)
     fn = js[js.index("function _streamingSafeText") : js.index("function _scheduleStreamRender")]
