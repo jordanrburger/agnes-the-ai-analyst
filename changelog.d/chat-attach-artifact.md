@@ -55,4 +55,7 @@
   the document stages it as a chip for the next question at once; *Off*
   remains available. A staged passage is still visible and removable
   before Send, still verified against the artifact by the server, and the
-  page still ignores whatever the frame posts while *Off* is selected.
+  page still ignores whatever the frame posts while *Off* is selected — and,
+  while *Text* is on, stages or replaces a chip only on a real gesture
+  (browser user activation), so the document's own script cannot swap what
+  you are about to send.

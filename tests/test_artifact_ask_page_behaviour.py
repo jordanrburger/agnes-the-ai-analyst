@@ -801,3 +801,93 @@ def test_new_conversation_drops_the_adoption_and_the_next_send_starts_a_fresh_se
     assert out["duringTurn"]["disabled"] is True
     assert out["transcript"] == "Start again|Fresh answer"
     assert out["after"] == {"disabled": False, "session": "fresh1"}
+
+
+# ---------------------------------------------------------------------------
+# Review round: restored rows with attached artifacts; staging needs a gesture
+# ---------------------------------------------------------------------------
+
+
+def _attached_row(question: str, grounded: bool = False) -> str:
+    from app.chat.artifact_attachments import AttachedArtifact, render_attached
+    from app.chat.artifact_selection import GroundedSelection, Selection, render_grounded
+
+    inner = render_grounded(GroundedSelection(Selection("grew 12 %"), 2, True, 1), question) if grounded else question
+    return render_attached([AttachedArtifact("shr_a", "art_a", 3, "Quarterly report <b>x</b>")], inner)
+
+
+def test_a_restored_row_with_attached_artifacts_shows_chips_and_the_question_never_the_block():
+    """A companion row can carry the "Attached artifacts" block (attachable
+    from /chat, where companion rows are listed): restore splits it first —
+    the chips as text, then the grounded quote if any, then the question —
+    never the instruction lines, the fence or the JSON."""
+    rows = [
+        {"role": "user", "content": _attached_row("Summarize it.")},
+        {"role": "assistant", "content": "Sure."},
+        {"role": "user", "content": _attached_row("Why did it grow?", grounded=True)},
+    ]
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  const rows = IDS['ask-transcript'].children.map((c) => ({ text: c.text(), chips: c.querySelectorAll('.ask-msg__artifact').map((e) => e.text()),
+    quote: c.querySelectorAll('.ask-msg__quote').map((e) => e.text()) }));
+  console.log(JSON.stringify({ rows }));
+})();
+""",
+        before=f"ROUTES.sessions = [{{ id: 'old1', profile_context: {{ version: 2 }} }}];\nROUTES.messages = {json.dumps(rows)};\n",
+    )
+    assert [r["chips"] for r in out["rows"]] == [
+        ["Quarterly report <b>x</b> · v3"],
+        [],
+        ["Quarterly report <b>x</b> · v3"],
+    ]
+    assert out["rows"][2]["quote"] == ["grew 12 %"]
+    for r in out["rows"]:
+        assert "UNTRUSTED_ARTIFACT_CONTENT" not in r["text"] and "artifact_read" not in r["text"]
+    assert out["rows"][0]["text"].endswith("Summarize it.") and out["rows"][2]["text"].endswith("Why did it grow?")
+
+
+def test_a_frame_selection_is_staged_only_on_a_real_user_gesture():
+    """Select: Text is the default, so the frame's `ask-select` is accepted
+    while the mode is on — but the frame runs the author's code, which can
+    post one at any moment and, since `stage()` replaces the chip, swap
+    what the reader is about to send. Staging is gated on user activation
+    (a highlight is a gesture; activation in the child frame propagates to
+    this page): with `navigator.userActivation` supported, no activation
+    means nothing is staged and nothing replaced; without support, the
+    first selection stages and a later one never silently replaces it."""
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  const activation = { isActive: false };
+  Object.defineProperty(global, 'navigator', { value: { userActivation: activation }, configurable: true, writable: true });
+  message({ type: 'ask-select', exact: 'forged while idle' });
+  const idle = IDS['ask-selection-text'].textContent;
+  activation.isActive = true;
+  message({ type: 'ask-select', exact: 'grew 12 %' });
+  const gesture = IDS['ask-selection-text'].textContent;
+  activation.isActive = false;
+  message({ type: 'ask-select', exact: 'swapped without a gesture' });
+  const notSwapped = IDS['ask-selection-text'].textContent;
+  activation.isActive = true;
+  message({ type: 'ask-select', exact: 'replaced on a gesture' });
+  const swappedOnGesture = IDS['ask-selection-text'].textContent;
+  /* No support: the first selection stages; a second never replaces it. */
+  Object.defineProperty(global, 'navigator', { value: {}, configurable: true, writable: true });
+  IDS['ask-selection-clear'].listeners.click[0]({});
+  message({ type: 'ask-select', exact: 'first without support' });
+  const firstUnsupported = IDS['ask-selection-text'].textContent;
+  message({ type: 'ask-select', exact: 'second without support' });
+  const secondUnsupported = IDS['ask-selection-text'].textContent;
+  console.log(JSON.stringify({ idle, gesture, notSwapped, swappedOnGesture, firstUnsupported, secondUnsupported }));
+})();
+"""
+    )
+    assert out["idle"] == ""
+    assert out["gesture"] == "grew 12 %"
+    assert out["notSwapped"] == "grew 12 %"
+    assert out["swappedOnGesture"] == "replaced on a gesture"
+    assert out["firstUnsupported"] == "first without support"
+    assert out["secondUnsupported"] == "first without support"

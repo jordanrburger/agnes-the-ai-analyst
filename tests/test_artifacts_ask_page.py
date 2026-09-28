@@ -350,7 +350,11 @@ def test_page_js_opens_the_full_chat_in_the_same_tab_and_restores_grounded_rows(
     # keyed on the fence nonce.
     assert "var splitGrounded = window.GroundedSelection.split;" in js
     assert 'FENCE_END + nonce + ">>>"' in _code(PAGE_JS.parent / "grounded_selection.js")
-    assert "selection: { exact: grounded.quote }" in js
+    assert "if (grounded) row.selection = { exact: grounded.quote };" in js
+    # ...and the attached-artifacts block is split off first (chips, never
+    # the block), through the same shared parser.
+    assert "var splitAttached = window.GroundedSelection.splitAttached;" in js
+    assert "if (attached) row.artifacts = attached.artifacts;" in js
 
 
 def test_the_toolbar_carries_the_open_in_full_chat_button(web_client, owner_headers, fake_service, chat_on):

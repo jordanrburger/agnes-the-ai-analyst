@@ -210,6 +210,14 @@
     return { exact: exact, prefix: prefix, suffix: suffix };
   }
 
+  /* true / false when the browser reports user activation; null when it
+     cannot (no `navigator.userActivation`). */
+  function userActivationState() {
+    var nav = typeof navigator !== "undefined" ? navigator : null;
+    if (!nav || !nav.userActivation || typeof nav.userActivation.isActive !== "boolean") return null;
+    return nav.userActivation.isActive;
+  }
+
   function stage(selection) {
     staged = selection;
     if (!chip || !chipText) return;
@@ -245,6 +253,16 @@
          document that posts `ask-select` on its own must not stage anything
          while the reader's Select mode is Off. This page's mode decides. */
       if (mode !== "text") return;
+      /* And with Text the default, the frame could post one at any moment
+         and swap the chip right before Send. Staging is gated on a real
+         gesture: `navigator.userActivation.isActive` (Chrome 72+, Firefox
+         120+, Safari 16.4+ — a highlight is a gesture, and activation in
+         the child frame propagates to this page). Where unsupported, the
+         first selection stages and a later one never replaces it without
+         the reader clearing the chip first. */
+      var active = userActivationState();
+      if (active === false) return;
+      if (staged && active !== true) return;
       var selection = readSelection(data);
       if (selection) stage(selection);
     }
@@ -311,6 +329,19 @@
     var text = document.createElement("div");
     text.className = "ask-msg__text";
     if (m.role === "user") {
+      if (Array.isArray(m.artifacts) && m.artifacts.length) {
+        /* Text-only chips: the title is the author's. */
+        var chips = document.createElement("span");
+        chips.className = "ask-msg__artifacts";
+        m.artifacts.forEach(function (a) {
+          var chip = document.createElement("span");
+          chip.className = "ask-msg__artifact";
+          var title = (a.title || "").trim() || ("Artifact " + a.ref);
+          chip.textContent = Number.isInteger(a.version) ? title + " \u00b7 v" + a.version : title;
+          chips.appendChild(chip);
+        });
+        text.appendChild(chips);
+      }
       var quote = m.selection || quotes[index];
       if (quote && quote.exact) {
         var q = document.createElement("span");
@@ -497,6 +528,21 @@
      restored row shows the way it was sent; a row not shaped like that is
      shown as it is. */
   var splitGrounded = window.GroundedSelection.split;
+  /* A companion row can also carry the "Attached artifacts" block (a
+     companion conversation is listed in /chat, where "+ → Artifact"
+     attaches to it): split first, then the grounded quote inside it, as
+     chat.js does — chips and the question, never the block. */
+  var splitAttached = window.GroundedSelection.splitAttached;
+
+  function restoredUserRow(text) {
+    var attached = splitAttached ? splitAttached(text) : null;
+    var rest = attached ? attached.question : text;
+    var grounded = splitGrounded(rest);
+    var row = { role: "user", text: grounded ? grounded.question : rest };
+    if (grounded) row.selection = { exact: grounded.quote };
+    if (attached) row.artifacts = attached.artifacts;
+    return row;
+  }
 
   /* ---- a conversation the server has closed --------------------------- */
 
@@ -662,12 +708,7 @@
           msgs.forEach(function (m) {
             var text = String((m && m.content) || "");
             if (!text || (m.role !== "user" && m.role !== "assistant")) return;
-            var grounded = m.role === "user" ? splitGrounded(text) : null;
-            if (grounded) {
-              rows_.push({ role: "user", text: grounded.question, selection: { exact: grounded.quote } });
-            } else {
-              rows_.push({ role: m.role, text: text });
-            }
+            rows_.push(m.role === "user" ? restoredUserRow(text) : { role: m.role, text: text });
           });
           restored = rows_;
           preview.adopt({ id: row.id });
