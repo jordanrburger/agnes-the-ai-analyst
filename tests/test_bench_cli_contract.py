@@ -241,7 +241,13 @@ def test_verify_interactive_gate_refuses_a_non_verbatim_quote(two_doc_corpus):
 
     result, stats = _verify_interactive(gold, docs, input_fn=lambda prompt: "a")
     assert stats["gate_refused"] == 1
-    assert result["nodes"] == []
+    # The candidate SURVIVES, unreviewed. A refusal says the proposed evidence
+    # is bad, not that the reviewer rejected the fact -- they pressed accept.
+    # This line previously asserted `== []`, codifying a silent deletion:
+    # cmd_gold_verify overwrites the gold file with this workspace, so a fact
+    # nobody rejected could never be edited on a later pass.
+    assert len(result["nodes"]) == 1
+    assert not result["nodes"][0].get("_reviewed")
 
 
 def test_gold_verify_never_finalizes_in_place_even_when_everything_is_reviewed(tmp_path, two_doc_corpus, monkeypatch):

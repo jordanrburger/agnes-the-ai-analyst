@@ -14,6 +14,11 @@ models:
     checkpoint: fastino/gliner2.5-multi-v1
     entity_confidence: 0.5
     attr_confidence: 0.5
+  # DECLARED BUT NEVER RUN END-TO-END. The registry test proves every entry
+  # here instantiates, with the checkpoint load stubbed; only gliner25 has
+  # real-model coverage. NuNER is a different checkpoint family on the same
+  # adapter, so whether it supports every extraction call this adapter makes
+  # is unverified. Treat a first nuner run as a bring-up, not a measurement.
   nuner:
     adapter: span
     checkpoint: numind/NuNER_Zero
