@@ -609,7 +609,7 @@ def compact_graph_result(
     required_node_ids: Iterable[str] | None = None,
 ) -> Any:
     """Fit a ``{"nodes": [...], "edges": [...], "truncated": {...}}``
-    fact-graph response (``fact_edges``, ``fact_neighbors``) into the tool
+    fact-graph response (``graph_edges``, ``graph_neighbors``) into the tool
     output budget.
 
     The two lists are correlated — every edge names a ``src``/``dst`` node
@@ -624,16 +624,16 @@ def compact_graph_result(
     SURVIVING edge still references, so a caller never sees a dangling
     reference.
 
-    ``required_node_ids`` (e.g. ``fact_neighbors``'s queried root, which
-    ``facts_repo().neighbors`` always seeds into ``nodes`` even when the
+    ``required_node_ids`` (e.g. ``graph_neighbors``'s queried root, which
+    ``graph_repo().neighbors`` always seeds into ``nodes`` even when the
     subject has zero visible edges) are retained ADDITIVELY on top of the
     edge-derived set, regardless of whether any surviving edge still
     references them — a node the caller explicitly asked about must never
     be the one compaction drops. An id not actually present in
     ``payload["nodes"]`` is silently ignored rather than inventing an entry.
 
-    Disclosure rides the EXISTING ``truncated`` dict ``fact_edges``/
-    ``fact_neighbors`` already return (``depth``/``fanout``/``result``/
+    Disclosure rides the EXISTING ``truncated`` dict ``graph_edges``/
+    ``graph_neighbors`` already return (``depth``/``fanout``/``result``/
     ``claims`` keys) — this only ever ADDS an ``"output"`` key to it, never
     replaces the dict with a bare boolean, so an existing reader of those
     flags is unaffected — plus a new top-level ``truncated_note``. Never
@@ -757,8 +757,8 @@ TITLE_OVERRIDES: dict[str, str] = {
     "agent_attention": "List Runs Waiting On You",
     "agent_schedules": "List Your Scheduled Runs",
     "agent_run_report_outcome": "Report What Became Of An Agent Run",
-    "fact_type_map": "List Fact Types With Counts",
-    "fact_facets": "List Filterable Entity Values",
+    "graph_type_map": "List Node Types With Counts",
+    "graph_facets": "List Filterable Entity Values",
     "schema": "Get Table Schema",
     "skills": "List Skills",
     "chat_skills": "List Chat Skills",
@@ -794,9 +794,9 @@ TITLE_OVERRIDES: dict[str, str] = {
     "admin_store_lint_findings": "List Store Lint Findings",
     "agent_usage": "Get Agent Usage",
     "data_app_logs": "Get Data App Logs",
-    "fact_neighbors": "Get Fact Neighbors",
-    "fact_edges": "List Fact Edges Of One Type",
-    "fact_claims": "Get Fact Claims",
+    "graph_neighbors": "Get Node Neighbors",
+    "graph_edges": "List Node Edges Of One Type",
+    "graph_claims": "Get Node Claims",
     "activity": "Get Activity Timeline",
     "effective_access": "Check Table Access Policy",
     # Issue reporting (step 1) — "report" and "resolve" name the same open/

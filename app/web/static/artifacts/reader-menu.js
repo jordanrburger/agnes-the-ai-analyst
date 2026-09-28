@@ -75,6 +75,15 @@
 .pubmenu-btn:hover { opacity: .9; }
 .pubmenu-btn:focus-visible { outline: 2px solid var(--pubmenu-ink, #0d1622); outline-offset: 2px; }
 
+/* Presenting (spec §3): the presenter toolbar's own controls (including its
+   Exit button) cover this corner, and the toolbar itself already offers a
+   "Present" exit path — so the reader-menu button (and its panel, in case
+   it was already open) simply hides while 'html.agnes-presenting' is set,
+   rather than being lifted above the toolbar. Pure CSS, so it returns on
+   exit with no JS bookkeeping. */
+html.agnes-presenting .pubmenu-btn { display: none; }
+html.agnes-presenting .pubmenu { display: none; }
+
 .pubmenu {
   position: fixed;
   right: 1rem;
@@ -189,7 +198,48 @@
      (Reader role with comments closed, a Final artifact and a read-only
      view-as session all may not). */
   var mayComment = script.getAttribute("data-may-comment") === "1";
+  /* Fix round 2 (spec §3 Entry): 'off' drops the "Present" row below --
+     the `#present` URL fragment still works, this is only the menu offer. */
+  var presentationOff = script.getAttribute("data-presentation") === "off";
+  var pubStatus = script.getAttribute("data-status") || "";
+  var expiresAt = script.getAttribute("data-expires-at") || "";
+  /* Task 6: opens `<main origin>/chat?artifact=<id>` in a new tab, offered
+     only when the server decided this reader may have it (signed in, not a
+     view-as session) -- see `_menu_tail` in app/api/artifacts_reader.py.
+     Defence in depth even so: only an http(s) URL from the attribute is
+     ever used, and it is set via `a.href`, never innerHTML. */
+  var discussUrl = script.getAttribute("data-discuss") || "";
+  if (discussUrl.indexOf("https:") !== 0 && discussUrl.indexOf("http:") !== 0) {
+    discussUrl = "";
+  }
+  /* Ask Agnes (phase 2): the main-origin companion page, offered only when
+     the server decided this reader may have it (the Discuss guard plus the
+     instance switch and the artifact's own opt-in) -- same http(s)-only
+     rule, same `a.href` assignment. */
+  var askUrl = script.getAttribute("data-ask") || "";
+  if (askUrl.indexOf("https:") !== 0 && askUrl.indexOf("http:") !== 0) {
+    askUrl = "";
+  }
   if (!share) { return; }
+
+  /* "Valid until {date}" (status bars design 2026-09-25 §2): the ONE place
+     an artifact's expiry date is always shown, regardless of the status
+     bar's own warning/expired window -- the bar itself stays silent outside
+     the last N days, so a reader who wants to know earlier looks here. */
+  function formatExpiryDate(iso) {
+    var deadline = new Date(iso);
+    if (isNaN(deadline.getTime())) { return ""; }
+    /* Same rule as status-bar.js `formatExpiry`: `expires_at` is exclusive;
+       at exactly 00:00:00Z the day shown is the one before (the date-only
+       form), any other instant is shown with its UTC time. */
+    var opts = { year: "numeric", month: "long", day: "numeric", timeZone: "UTC" };
+    if (deadline.getTime() % 86400000 === 0) {
+      return new Date(deadline.getTime() - 1).toLocaleDateString(undefined, opts);
+    }
+    function pad(n) { return (n < 10 ? "0" : "") + n; }
+    return deadline.toLocaleDateString(undefined, opts) + ", " +
+      pad(deadline.getUTCHours()) + ":" + pad(deadline.getUTCMinutes()) + " UTC";
+  }
 
   /* Built with createElement/textContent throughout rather than innerHTML:
      the share id arrives from the URL, and this script runs in a document
@@ -216,11 +266,16 @@
   btn.setAttribute("aria-controls", "pubmenu-panel");
   btn.setAttribute("aria-label", LABEL);
   btn.title = LABEL;
+  /* Agnes-injected chrome, not the author's document — the presenter
+     (present.js) excludes any node carrying this attribute when it builds
+     its slide model, so the menu button/panel never become slide content. */
+  btn.setAttribute("data-agnes-chrome", "");
 
   var panel = el("div", "pubmenu");
   panel.id = "pubmenu-panel";
   panel.setAttribute("role", "dialog");
   panel.setAttribute("aria-label", LABEL);
+  panel.setAttribute("data-agnes-chrome", "");
   panel.hidden = true;
   panel.appendChild(el("h2", null, LABEL));
 
@@ -276,6 +331,16 @@
 
   function renderFreshness() {
     var info = state();
+    if (info && info.disconnected) {
+      /* The data token could not be renewed: nothing more will load. The
+         status bar (always present, unlike this menu) carries the "reload"
+         instruction; the menu only stops claiming the data is current. */
+      freshRow.hidden = false;
+      freshLine.textContent = "Live data disconnected";
+      freshNote.textContent = "";
+      refreshBtn.hidden = true;
+      return;
+    }
     if (!info || info.mode === "none") { freshRow.hidden = true; return; }
     freshRow.hidden = false;
     if (info.held) {
@@ -318,6 +383,7 @@
   /* The helper's tag is appended AFTER this one, so `window.Agnes` does not
      exist yet; its first manifest arrives as this event. */
   document.addEventListener("agnes:data", renderFreshness);
+  document.addEventListener("agnes:data-disconnected", renderFreshness);
 
   if (mayComment) {
     item(
@@ -340,6 +406,25 @@
     "Downloads the document as a plain Markdown file, for reading somewhere " +
       "else or for reuse."
   );
+
+  /* Presentation mode (design spec §3): present.js listens for this event
+     rather than a link, since entering fills the window in place — there is
+     nothing to navigate to. Omitted entirely when the artifact's
+     presentation setting is 'off' -- the `#present` fragment still enters,
+     this is only the menu's own offer. */
+  if (!presentationOff) {
+    var presentBtn = el("button", null, "Present");
+    presentBtn.type = "button";
+    presentBtn.addEventListener("click", function () {
+      setOpen(false);
+      document.dispatchEvent(new CustomEvent("agnes:present"));
+    });
+    item(
+      presentBtn,
+      "Shows this document as slides. Mark slides explicitly with a " +
+        "`slide` class, or let Agnes split on headings or horizontal rules."
+    );
+  }
 
   var copy = el("button", "pubmenu-copy", "Copy link");
   copy.type = "button";
@@ -365,6 +450,12 @@
   if (readershipOn) {
     aboutNote += " Reads are recorded.";
   }
+  if (pubStatus === "final" && expiresAt) {
+    var expiryDate = formatExpiryDate(expiresAt);
+    if (expiryDate) {
+      aboutNote += " Valid until " + expiryDate + ".";
+    }
+  }
   item(
     link("/llms.txt", "About artifacts"),
     aboutNote
@@ -375,6 +466,31 @@
      (or signed in while an admin was viewing as someone) cannot read a
      public link as an anonymous visitor again. */
   if (signedIn) {
+    if (askUrl) {
+      // Same-tab on purpose, like Discuss below: a tab opened from this
+      // sandboxed document inherits the sandbox (origin null) and the
+      // companion page would load nothing.
+      var askLink = link(askUrl, "Ask Agnes");
+      item(
+        askLink,
+        "Ask questions about this document, side by side with it. Answers " +
+          "are grounded in what you are reading."
+      );
+    }
+    if (discussUrl) {
+      // Deliberately no target="_blank": a new tab opened from this
+      // sandboxed artifact document (CSP `sandbox allow-scripts
+      // allow-popups` without `allow-popups-to-escape-sandbox`) inherits
+      // the sandbox — origin null — and the Agnes chat it points at loads
+      // nothing. Same-tab navigation gives the new document its own
+      // headers, so it navigates the top-level document instead.
+      var discussLink = link(discussUrl, "Discuss in Agnes");
+      item(
+        discussLink,
+        "Opens this document in an Agnes chat, so you can ask about it or " +
+          "have Agnes act on it."
+      );
+    }
     item(
       link("/_signout?next=" + encodeURIComponent(base), "Sign out of the reader host"),
       viewAs

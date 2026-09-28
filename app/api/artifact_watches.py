@@ -255,16 +255,26 @@ def send_webhook_test_url(
 @router.get("/api/me/artifact-watches", response_model=MyWatchesResponse, response_model_exclude_unset=True)
 def list_my_watches(user: Any = Depends(get_current_user), svc: Any = Depends(_service)) -> dict:
     """Every artifact you watch, with its channel and last delivery status."""
+    from app.artifacts.access import effective_level
+
     uid = _person(user)
     rows = svc.watches.list_watches_for_user(uid)
     titles: dict[str, Any] = {}
+    hidden: set[str] = set()
     for row in rows:
         pid = row["artifact_id"]
-        if pid not in titles:
+        if pid not in titles and pid not in hidden:
             pub = svc.repo.get(pid)
+            # A trashed artifact is invisible to everyone but its owner and
+            # Admins (PR #2969 decision 4) — its watch row, title included.
+            if pub and pub.get("status") == "trashed" and effective_level(user, pub) is None:
+                hidden.add(pid)
+                continue
             titles[pid] = (pub or {}).get("title")
+        if pid in hidden:
+            continue
         row["artifact_title"] = titles[pid]
-    return {"data": rows}
+    return {"data": [row for row in rows if row["artifact_id"] not in hidden]}
 
 
 @router.get(

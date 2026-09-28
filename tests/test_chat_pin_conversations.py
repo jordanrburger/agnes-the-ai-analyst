@@ -60,14 +60,13 @@ def test_renderers_no_longer_carry_inline_row_action_buttons():
 
 
 def test_menu_offers_pin_rename_delete_with_archive_optional_between():
-    """Pin · Rename · Delete is the base set, in that order.
+    """Pin · Rename is the base set, in that order.
 
-    Archive (or Restore, on an archived row) is spliced in BETWEEN Rename and
-    Delete — after the harmless actions, before the irreversible one — and only
-    where the caller passes the handler. The two rail renderers don't: neither
-    lists archived conversations, so archiving from there would put a chat
-    somewhere the caller cannot see it again. /chats does (chats_page.js), which
-    is the surface that can list and undo the state."""
+    Archive (or Restore, on an archived row) comes next, then Delete — after the
+    harmless actions, before the irreversible one — each only where the caller
+    passes the handler. The two rail renderers pass Archive only (their route is
+    the soft-archive one); /chats (chats_page.js) passes all three, as the
+    surface that lists archived rows and offers permanent delete."""
     js = _read(MENU_JS)
     ids = re.findall(r'id:\s*"([a-z]+)"', js)
     assert ids == ["pin", "rename", "restore", "archive", "delete"], f"unexpected action set: {ids}"
@@ -200,13 +199,18 @@ def test_rename_uses_the_app_modal_and_the_title_endpoint():
         assert "next === null" in js, f"{path} must treat a cancelled prompt as a no-op"
 
 
-def test_delete_is_confirmed_in_both_renderers():
-    """Delete is one keystroke ("D") away from Pin inside the menu, so it cannot
-    be unconfirmed."""
+def test_archive_is_confirmed_in_both_renderers():
+    """Neither renderer has an Undo for Archive (/chats does, as a toast), so a
+    slip would send the user to another page to recover the conversation — it
+    is confirmed. It is reversible, so the confirmation is NOT styled
+    destructive (`confirmModal` defaults to destructive, hence the explicit
+    opt-out). The copy itself is pinned to its route in
+    tests/test_web_chats_page.py."""
     for path in _RENDERERS:
         js = _read(path)
-        assert "confirmModal" in js, f"{path} must confirm before deleting"
-        assert "danger: true" in js, f"{path}'s delete confirmation must be styled destructive"
+        assert "confirmModal" in js, f"{path} must confirm before archiving"
+        assert "danger: false" in js, f"{path}'s archive confirmation must not be styled destructive"
+        assert "danger: true" not in js, f"{path} has no destructive row action any more"
 
 
 # --- CSS / loading contract -------------------------------------------

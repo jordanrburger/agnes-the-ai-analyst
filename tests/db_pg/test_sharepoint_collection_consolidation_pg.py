@@ -2,7 +2,7 @@
 
 There is no DuckDB half to parametrize against (PG-first ratchet, A3) — see
 ``docs/migrations.md`` -> "Adding a PG-only feature". Seeding style mirrors
-``tests/db_pg/test_facts_ingest_pg.py`` / ``tests/db_pg/test_corpus_file_sources_pg.py``.
+``tests/db_pg/test_graph_ingest_pg.py`` / ``tests/db_pg/test_corpus_file_sources_pg.py``.
 """
 
 from __future__ import annotations
@@ -13,18 +13,19 @@ from pathlib import Path
 import pytest
 import sqlalchemy as sa
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.fixture
 def pg_env(monkeypatch, pg_engine):
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
     import src.db_pg as db_pg
@@ -99,7 +100,7 @@ def _seed_event(pg_env, *, corpus_id: str, file_id: str) -> None:
 
 def _seed_fact(pg_env, fact_id: str) -> None:
     with pg_env.begin() as conn:
-        conn.execute(sa.text("INSERT INTO facts (id, type) VALUES (:id, 'company')"), {"id": fact_id})
+        conn.execute(sa.text("INSERT INTO nodes (id, type) VALUES (:id, 'company')"), {"id": fact_id})
 
 
 def _seed_claim(pg_env, *, claim_id: str, fact_id: str, corpus_file_id: str, corpus_id: str) -> None:
@@ -117,14 +118,14 @@ def _seed_fact_alias_source(pg_env, *, fact_id: str, natural_key: str, corpus_id
     with pg_env.begin() as conn:
         conn.execute(
             sa.text(
-                "INSERT INTO fact_aliases (fact_id, type, natural_key) VALUES (:fid, 'company', :nk) "
+                "INSERT INTO node_aliases (fact_id, type, natural_key) VALUES (:fid, 'company', :nk) "
                 "ON CONFLICT DO NOTHING"
             ),
             {"fid": fact_id, "nk": natural_key},
         )
         conn.execute(
             sa.text(
-                "INSERT INTO fact_alias_sources (type, natural_key, corpus_id) VALUES ('company', :nk, :corpus_id)"
+                "INSERT INTO node_alias_sources (type, natural_key, corpus_id) VALUES ('company', :nk, :corpus_id)"
             ),
             {"nk": natural_key, "corpus_id": corpus_id},
         )
@@ -313,7 +314,7 @@ class TestConsolidate:
             rows = (
                 conn.execute(
                     sa.text(
-                        "SELECT corpus_id FROM fact_alias_sources WHERE type = 'company' AND natural_key = 'acme-corp'"
+                        "SELECT corpus_id FROM node_alias_sources WHERE type = 'company' AND natural_key = 'acme-corp'"
                     )
                 )
                 .scalars()

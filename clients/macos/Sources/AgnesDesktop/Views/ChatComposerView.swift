@@ -3,15 +3,20 @@ import SwiftUI
 
 struct ChatComposerView: View {
   @ObservedObject var model: ChatModel
-  /// The upload is no longer immediate — the panel
-  /// only stages a URL, and the kind/table-name row below confirms it.
+  @ObservedObject var app: AppModel
+  @ObservedObject var account: AccountModel
+  /// The upload is no longer immediate — the panel only stages a URL,
+  /// and the kind/table-name row below confirms it.
   @State private var pendingUploadURL: URL?
   @State private var uploadKind: ChatUploadKind = .data
   @State private var tableName = ""
+  @State private var isAgentMenuPresented = false
+  @State private var agentFilterTerm = ""
 
   private var draft: Binding<String> {
     Binding(get: { model.currentState.draft }, set: { model.setDraft($0) })
   }
+
 
   var body: some View {
     VStack(alignment: .leading, spacing: 9) {
@@ -19,7 +24,10 @@ struct ChatComposerView: View {
         HStack(spacing: 8) {
           ForEach(model.currentState.attachments) { attachment in
             HStack(spacing: 5) {
+              // Decorative — the attachment's own summary text carries
+              // the meaning.
               Image(systemName: "paperclip")
+                .accessibilityHidden(true)
               Text(attachment.summary).font(.caption2).lineLimit(1)
               Button {
                 model.removeAttachment(id: attachment.id)
@@ -27,6 +35,7 @@ struct ChatComposerView: View {
                 Image(systemName: "xmark.circle.fill")
               }
               .buttonStyle(.plain)
+              .accessibilityLabel(Vocabulary.desktopAttachmentRemove)
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 5)
@@ -46,53 +55,67 @@ struct ChatComposerView: View {
           Image(systemName: "plus.circle")
         }
         .buttonStyle(.plain)
-        // Gated on `canIssueCommand` too — without it,
-        // the `+` button stayed enabled while disconnected, opened the modal
-        // panel, and the upload then silently no-op'd inside the model. A
-        // disabled control is a better failure than that.
+        // Gated on `canIssueCommand` too — without it, the `+` button stayed
+        // enabled while disconnected, opened the modal panel, and the upload
+        // then silently no-op'd inside the model. A disabled control is a
+        // better failure than that.
         .disabled(
           model.pending.upload != nil || model.currentState.isReadOnly || !model.canIssueCommand
         )
-        .help(
-          model.canIssueCommand
-            ? "Upload a file into the conversation workspace"
-            : SendBlockedReason.notConnected)
+        .help(model.canIssueCommand ? Vocabulary.chatAttachFile : SendBlockedReason.notConnected)
+        .accessibilityLabel(Vocabulary.chatAttachFile)
 
-        TextEditor(text: draft)
-          .font(.system(size: 13))
-          .frame(minHeight: 44, maxHeight: 140)
-          .padding(6)
-          .background(AgnesTheme.surfaceMuted, in: RoundedRectangle(cornerRadius: AgnesTheme.controlRadius))
-          .overlay {
-            RoundedRectangle(cornerRadius: AgnesTheme.controlRadius).stroke(AgnesTheme.border)
+        ZStack(alignment: .topLeading) {
+          if draft.wrappedValue.isEmpty {
+            Text(Vocabulary.chatComposerPlaceholder)
+              .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
+              .foregroundStyle(AgnesTheme.textMuted)
+              .padding(.horizontal, 10)
+              .padding(.vertical, 12)
+              .allowsHitTesting(false)
           }
+          TextEditor(text: draft)
+            .font(AgnesTheme.font(size: 13, weight: .regular, relativeTo: .body))
+            .scrollContentBackground(.hidden)
+        }
+        .frame(minHeight: 44, maxHeight: 140)
+        .padding(6)
+        .background(AgnesTheme.surfaceMuted, in: RoundedRectangle(cornerRadius: AgnesTheme.controlRadius))
+        .overlay {
+          RoundedRectangle(cornerRadius: AgnesTheme.controlRadius).stroke(AgnesTheme.border)
+        }
 
         if model.turn.isActive {
-          Button("Stop") { Task { await model.stop() } }
+          Button(Vocabulary.chatStop) { Task { await model.stop() } }
             .buttonStyle(AgnesSecondaryButtonStyle())
             .disabled(model.pending.cancel != nil)
         } else {
           // Every path — click, shortcut, chip — goes through `send()`, which
           // re-checks `canSend` after reserving the turn.
-          Button("Send") { Task { await model.send() } }
+          Button(Vocabulary.chatSend) { Task { await model.send() } }
             .buttonStyle(AgnesPrimaryButtonStyle())
             .keyboardShortcut(.return, modifiers: .command)
             .disabled(!model.canSend)
-            .help(model.sendBlockedReason ?? "Send (\u{2318}\u{21A9})")
+            .help(model.sendBlockedReason ?? "\(Vocabulary.chatSend) (\u{2318}\u{21A9})")
+            .accessibilityLabel(Vocabulary.chatSend)
         }
       }
 
-      // A disabled Send used to give no reason at all
-      // — read-only and fatal already had banners, so "not connected" and "a
-      // turn is still running" were exactly the unexplained common cases.
+      // A disabled Send used to give no reason at all — read-only and fatal
+      // already had banners, so "not connected" and "a turn is still
+      // running" were exactly the unexplained common cases.
       if let reason = model.sendBlockedReason {
         Text(reason)
           .font(.caption2)
           .foregroundStyle(AgnesTheme.textMuted)
       }
+
+      Divider().overlay(AgnesTheme.border)
+      agentSelectorRow
     }
     .padding(14)
     .background(AgnesTheme.surface)
+    .task { await model.refreshAgentCards() }
   }
 
   private func uploadConfirmationRow(for url: URL) -> some View {
@@ -101,27 +124,29 @@ struct ChatComposerView: View {
       Text(url.lastPathComponent)
         .font(.caption2)
         .lineLimit(1)
-      // The spec calls for a user-changeable kind — the
-      // panel only infers a starting value (`ChatUploadKind.inferred`).
-      Picker("Kind", selection: $uploadKind) {
+      // The spec calls for a user-changeable kind — the panel only infers a
+      // starting value (`ChatUploadKind.inferred`).
+      Picker(selection: $uploadKind) {
         ForEach(ChatUploadKind.allCases, id: \.self) { kind in
           Text(kind.title).tag(kind)
         }
+      } label: {
+        EmptyView()
       }
       .pickerStyle(.menu)
       .labelsHidden()
       .frame(width: 110)
-      TextField("Table name (optional)", text: $tableName)
+      TextField(Vocabulary.chatUploadTableNamePlaceholder, text: $tableName)
         .textFieldStyle(.roundedBorder)
         .frame(width: 170)
-      Button("Upload") {
+      Button(Vocabulary.chatUploadConfirm) {
         let table = tableName.trimmingCharacters(in: .whitespacesAndNewlines)
         Task { await model.upload(url: url, kind: uploadKind, asTable: table.isEmpty ? nil : table) }
         pendingUploadURL = nil
         tableName = ""
       }
       .buttonStyle(AgnesPrimaryButtonStyle())
-      Button("Cancel") {
+      Button(Vocabulary.commonCancel) {
         pendingUploadURL = nil
         tableName = ""
       }
@@ -133,12 +158,101 @@ struct ChatComposerView: View {
 
   private func chooseUpload() {
     let panel = NSOpenPanel()
-    panel.title = "Upload to the conversation workspace"
+    panel.title = Vocabulary.chatAttachFile
     panel.canChooseDirectories = false
     panel.allowsMultipleSelection = false
     guard panel.runModal() == .OK, let url = panel.url else { return }
     uploadKind = ChatUploadKind.inferred(for: url)
     tableName = ""
     pendingUploadURL = url
+  }
+
+  // MARK: - Agent selector (spec 3.2/3.7): below the composer, not above it.
+
+  /// The current-agent label now lives on `ChatModel`
+  /// (`currentAgentSelectorLabel`) so it is directly testable and shares
+  /// the exact same fallback the thread header already used — never the
+  /// brand name for a named agent just because `agentCards` has not (yet)
+  /// loaded or matched.
+  private var currentAgentLabel: String { model.currentAgentSelectorLabel }
+
+  /// A card's own label for the picker list: "Agnes" only for the genuine
+  /// default; otherwise its name, slug, or its id as a neutral last resort
+  /// — never the brand name for a merely nameless, non-default row.
+  private func label(for card: AgentCard) -> String {
+    card.ownership.kind == "default"
+      ? Vocabulary.brandDefaultName : (card.name ?? card.slug ?? card.id)
+  }
+
+  private var filteredAgentCards: [AgentCard] {
+    let term = agentFilterTerm.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+    guard !term.isEmpty else { return model.agentCards }
+    // Match the card's real name/slug too, not only its displayed label —
+    // otherwise the default agent's actual `name` never finds it (only
+    // its slug did).
+    return model.agentCards.filter { card in
+      label(for: card).lowercased().contains(term)
+        || (card.name ?? "").lowercased().contains(term)
+        || (card.slug ?? "").lowercased().contains(term)
+    }
+  }
+
+  private var agentSelectorRow: some View {
+    HStack {
+      Button {
+        isAgentMenuPresented = true
+      } label: {
+        Label(currentAgentLabel, systemImage: "person.crop.circle")
+          .font(.caption)
+      }
+      .buttonStyle(.plain)
+      .popover(isPresented: $isAgentMenuPresented, arrowEdge: .top) {
+        agentMenu
+      }
+      Spacer()
+    }
+  }
+
+  private var agentMenu: some View {
+    VStack(alignment: .leading, spacing: 10) {
+      TextField(Vocabulary.librarySearchPlaceholder, text: $agentFilterTerm)
+        .textFieldStyle(.roundedBorder)
+      if let error = model.agentCardsError {
+        Text(error).font(.caption).foregroundStyle(.orange)
+      }
+      ScrollView {
+        VStack(alignment: .leading, spacing: 4) {
+          ForEach(filteredAgentCards) { card in
+            Button {
+              guard card.canChat, let slug = card.slug else { return }
+              isAgentMenuPresented = false
+              Task { await model.openNew(agentSlug: slug) }
+            } label: {
+              VStack(alignment: .leading, spacing: 2) {
+                Text(label(for: card)).font(AgnesTheme.font(size: 13, weight: .medium, relativeTo: .body))
+                if let slug = card.slug {
+                  Text(slug).font(.caption2.monospaced()).foregroundStyle(AgnesTheme.textMuted)
+                }
+              }
+              .frame(maxWidth: .infinity, alignment: .leading)
+              .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .disabled(!card.canChat)
+          }
+        }
+      }
+      .frame(maxHeight: 220)
+      Divider().overlay(AgnesTheme.border)
+      Button {
+        isAgentMenuPresented = false
+        app.selectedDestination = .agents
+      } label: {
+        Text(Vocabulary.chatManageAgents)
+      }
+      .buttonStyle(.plain)
+    }
+    .padding(14)
+    .frame(width: 280)
   }
 }

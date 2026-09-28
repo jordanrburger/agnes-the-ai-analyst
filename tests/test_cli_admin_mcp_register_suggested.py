@@ -16,9 +16,9 @@ from __future__ import annotations
 from unittest.mock import MagicMock, patch
 
 import pytest
-from typer.testing import CliRunner
 
 from cli.main import app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 
@@ -62,7 +62,9 @@ def _run(args, existing=None):
         if path == "/api/admin/mcp-sources/src_1":
             return _resp(200, {"id": "src_1", "name": "lin"})
         if path == "/api/admin/mcp-tools":
-            return _resp(200, existing or [])
+            # The listing is scoped to the source it was asked about, as the API does.
+            sid = (kwargs.get("params") or {}).get("source_id")
+            return _resp(200, [r for r in (existing or []) if sid is None or r.get("source_id", sid) == sid])
         if path == "/api/admin/mcp-sources":
             return _resp(200, [{"id": "src_1", "name": "lin"}])
         raise AssertionError(path)
@@ -105,6 +107,28 @@ def test_already_registered_tools_are_left_alone():
     assert result.exit_code == 0, result.output
     assert "get_issue" not in posted and "save_comment" in posted
     assert "already registered get_issue" in result.output
+
+
+def test_a_tool_registered_under_another_id_is_left_alone():
+    """The web builder and the source page register `<source>__<name>`; the CLI's
+    own id is `<source>.<exposed name>`. Comparing ids only never saw the first
+    kind, and registered the same upstream tool a second time."""
+    result, posted = _run([], existing=[{"tool_id": "src_1__get_issue", "original_name": "get_issue"}])
+    assert result.exit_code == 0, result.output
+    assert "get_issue" not in posted and "save_comment" in posted, list(posted)
+    # It names the row that exists, not an id the command would have derived.
+    assert "already registered get_issue (src_1__get_issue)" in result.output, result.output
+
+
+def test_a_tool_of_another_source_with_the_same_name_does_not_count():
+    """The match is by name, so it is only safe because the listing is scoped to
+    this source. A tool named get_issue on ANOTHER source must not stop it here."""
+    result, posted = _run(
+        [],
+        existing=[{"tool_id": "src_2__get_issue", "source_id": "src_2", "original_name": "get_issue"}],
+    )
+    assert result.exit_code == 0, result.output
+    assert "get_issue" in posted, "another source's tool suppressed this one"
 
 
 def test_introspect_mutating_column_reads_read_only():

@@ -581,6 +581,43 @@ def _next_action_mining_schedule() -> "str | None":
         logger.exception("scheduler: could not tell the app-state backend; no next-action-mining row")
         return None
     return _seconds_to_schedule(_read_positive_int("SCHEDULER_NEXT_ACTION_MINING_INTERVAL"))
+
+
+def _artifacts_expiry_reminders_schedule() -> "str | None":
+    """``every 15m`` for ``artifacts-expiry-reminders`` on Postgres, else
+    ``None`` (omitted, same discipline as :func:`_next_action_mining_schedule`).
+    A fixed cadence: it bounds how late a reminder may be, and is not an
+    operator knob."""
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no artifacts-expiry-reminders row")
+        return None
+    return "every 15m"
+
+
+def _artifacts_usage_telemetry_schedules() -> "tuple[str, str] | None":
+    """``(flush, daily)`` schedules for workspace usage telemetry on
+    Postgres, else ``None`` (omitted, same discipline as
+    :func:`_artifacts_expiry_reminders_schedule`). Fixed cadences from the
+    spec (2026-09-26 §2 "Pipeline"): the flush every minute, the daily
+    summary at 00:15 UTC for the previous UTC day. Both handlers read
+    ``artifacts.usage_telemetry.enabled`` live on every tick, so the rows
+    need no restart when an admin turns the feature on."""
+    try:
+        from src.repositories import use_pg
+
+        if not use_pg():
+            return None
+    except Exception:
+        logger.exception("scheduler: could not tell the app-state backend; no artifacts usage-telemetry rows")
+        return None
+    return "every 1m", "daily 00:15"
+
+
 def _session_topics_schedule() -> "str | None":
     """``every Nh``/``every Nm`` row for the ``session-topics-assign`` job
     (design 2026-09-16), or ``None`` when clustering is off.
@@ -861,6 +898,24 @@ _ENQUEUE_BODIES: dict[str, dict[str, str]] = {
     "session-topics-assign": {
         "kind": "session-topics-assign",
         "idempotency_key": "session-topics-assign",
+    },
+    # Artifact expiry reminders (spec 2026-09-26 §1). Postgres only — the
+    # notice outbox is a Postgres-only table; the handler also no-ops while
+    # `artifacts.enabled` is off, which it reads live on every tick.
+    "artifacts-expiry-reminders": {
+        "kind": "artifacts-expiry-reminders",
+        "idempotency_key": "artifacts-expiry-reminders",
+    },
+    # Workspace usage telemetry (spec 2026-09-26 §2). Postgres only — the
+    # outbox is a Postgres-only table; both handlers no-op while
+    # `artifacts.usage_telemetry.enabled` is off, read live on every tick.
+    "artifacts-usage-telemetry-flush": {
+        "kind": "artifacts-usage-telemetry-flush",
+        "idempotency_key": "artifacts-usage-telemetry-flush",
+    },
+    "artifacts-usage-daily": {
+        "kind": "artifacts-usage-daily",
+        "idempotency_key": "artifacts-usage-daily",
     },
 }
 
@@ -1370,6 +1425,28 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
                 _ENQUEUE_BODIES["session-topics-assign"],
             )
         )
+
+    # Artifact expiry reminders (spec 2026-09-26 §1) — Postgres only, see
+    # `_artifacts_expiry_reminders_schedule`.
+    expiry_sched = _artifacts_expiry_reminders_schedule()
+    if expiry_sched is not None:
+        jobs.append(
+            (
+                "artifacts-expiry-reminders",
+                expiry_sched,
+                "/api/jobs",
+                "POST",
+                _ENQUEUE_TIMEOUT_SEC,
+                _ENQUEUE_BODIES["artifacts-expiry-reminders"],
+            )
+        )
+
+    # Workspace usage telemetry (spec 2026-09-26 §2) — Postgres only, see
+    # `_artifacts_usage_telemetry_schedules`.
+    telemetry_scheds = _artifacts_usage_telemetry_schedules()
+    if telemetry_scheds is not None:
+        for name, sched in zip(("artifacts-usage-telemetry-flush", "artifacts-usage-daily"), telemetry_scheds):
+            jobs.append((name, sched, "/api/jobs", "POST", _ENQUEUE_TIMEOUT_SEC, _ENQUEUE_BODIES[name]))
 
     return jobs
 

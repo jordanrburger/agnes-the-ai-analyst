@@ -73,6 +73,14 @@ const requests = [];
 let _status = 415;
 let _warning = null;
 let _detail = "";
+// The sliced dialog code reads this module-level variable (TEAG-213) to
+// decide whether to send chat_id — null here is the "brand-new chat" case.
+let currentChatId = null;
+// TEAG-212 (#2869, round 5): each dialog handler now resolves
+// a chat_id (creating one lazily on a fresh landing) before it uploads. This
+// suite is about the dialogs' upload/rejection copy, not chat creation, so
+// the stub just echoes whatever `currentChatId` a test has set.
+async function _ensureUploadChatId() { return currentChatId; }
 
 function _mkEl(tag, id) {
   const classes = new Set();

@@ -1,0 +1,123 @@
+/* web/src/patterns/patterns.css — layout the legacy per-page stylesheets do
+   not already provide. Everything else (`.page-header`, `.data-table`,
+   `.modal-backdrop`/`.modal-card`/`.modal-actions`, `.state-panel`) is the
+   app's existing design-system vocabulary, loaded globally by
+   app/web/templates/base_ds.html for every page including the SPA shell —
+   see the ADR-FE-6 amendment (Deviation 1) in the frontend contracts spec.
+   Colors and radii are `--ds-*` tokens only; there are no `--ds-space-*`
+   tokens yet, so gaps/padding below are literal pixels, matching the rest
+   of the codebase. */
+
+.index-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0;
+}
+
+.index-toolbar__search {
+  flex: 1 1 auto;
+  max-width: 360px;
+  padding: 8px 12px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-btn);
+  background: var(--ds-surface);
+  color: var(--ds-text-primary);
+  font-size: 13.5px;
+}
+
+.index-toolbar__search::placeholder {
+  color: var(--ds-text-muted);
+}
+
+/* Mirrors the Jinja `.apg-back` (app/web/static/css/admin_page.css): the arrow
+   and the label are separate flex items, so the page reads the same. Scoped
+   under `.page-header--plain` to outrank style-custom.css's
+   `.page-header--plain a`, which would paint it as a body link. */
+.page-header--plain .page-header__back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ds-text-secondary);
+  text-decoration: none;
+}
+
+.page-header--plain .page-header__back:hover {
+  color: var(--ds-primary);
+  text-decoration: underline;
+}
+
+/* DetailPage — the two-column layout `.apd-cols` gives admin_package_detail
+   today, generalized so any DetailPage consumer can use it; same breakpoint,
+   `--ds-*` tokens only. Section CARD styling itself is `section_card.css`'s
+   existing `.dsec` family (loaded per-route via its own stylesheet link),
+   not duplicated here. */
+.detail-page__cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 320px;
+  gap: 16px;
+  align-items: start;
+}
+
+@media (max-width: 980px) {
+  .detail-page__cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.dsec-actions {
+  flex-shrink: 0;
+}
+
+.detail-page__section-footer {
+  margin: 16px 0 0;
+  font-size: 12.5px;
+  color: var(--ds-text-secondary);
+}
+
+/* Note — a warning or neutral strip above a DetailPage's sections, with an
+   optional trailing button-styled link. Shape mirrors admin_page.css's
+   `.apg-strip` context strip, but built only from globally-loaded tokens:
+   `.apg-strip` is scoped to admin surfaces (admin_page.css's own header
+   comment), and Note must work on any DetailPage. `warn` uses the
+   `--ds-warn-*` tokens `components.css`'s `.callout-rec` already uses — a
+   universally-defined family. */
+.note {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 14px;
+  margin: 0 0 14px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-btn);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+.note__body {
+  flex: 1 1 0;
+}
+
+.note--warn {
+  border-color: var(--ds-warn-line);
+  background: var(--ds-warn-bg);
+  color: var(--ds-warn-ink);
+}
+
+.note--neutral {
+  background: var(--ds-surface);
+  color: var(--ds-text-secondary);
+}
+
+.note--neutral b {
+  color: var(--ds-text-primary);
+  font-weight: 600;
+}
+
+.note__end {
+  flex: 0 0 auto;
+}

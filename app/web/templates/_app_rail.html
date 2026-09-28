@@ -1344,7 +1344,10 @@
             <button type="button" class="app-user-menu-trigger rail-user" id="userMenuTrigger"
                    
                     aria-haspopup="menu" aria-expanded="false" aria-controls="userMenuPanel">
-                {% if session.user.picture %}
+                {# `avatar_initials_only`: a page whose own CSP is `img-src 'self'
+                   data:` (the artifact companion page) would show the OAuth
+                   picture as a broken image; it asks for the initials instead. #}
+                {% if session.user.picture and not avatar_initials_only %}
                 <img src="{{ session.user.picture }}" alt="" class="app-avatar-img">
                 {% else %}
                 <span class="app-avatar" aria-hidden="true">{{ (session.user.name or session.user.email)[:2] | upper }}</span>

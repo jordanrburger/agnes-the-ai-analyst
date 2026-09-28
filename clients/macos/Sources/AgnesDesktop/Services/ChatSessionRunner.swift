@@ -5,9 +5,9 @@ import Foundation
 /// them, so a caller that must reason about the whole wall-clock envelope
 /// (`TerminationCoordinator`) can derive its own deadline from these same
 /// numbers instead of an independently-chosen literal that can silently
-/// drift out of sync with the real escalation (an
-/// 8 s coordinator deadline — the spec's literal step sum — would reply
-/// `true` before the gate's own SIGKILL step is even reached).
+/// drift out of sync with the real escalation (an 8 s coordinator deadline —
+/// the spec's literal step sum — would reply `true` before the gate's own
+/// SIGKILL step is even reached).
 enum ChatShutdownEnvelope {
   /// Bound on each shutdown-path `send` (the cancel, and the closing `exit`).
   static let sendTimeout: TimeInterval = 2
@@ -242,10 +242,10 @@ private final class ChatConsumedRecordIterator: @unchecked Sendable {
 ///
 /// `readabilityHandler` fires on Foundation's own queue; every handler hops
 /// here immediately, which is what makes stdout ordering and the EOF contract
-/// (exit **and** both pipes drained) a single-threaded decision.
-/// `internal`, not `private`: the descendant-pipe
-/// test pins its elapsed time against `postExitDrainTimeout` through
-/// `@testable import`, which needs at least module visibility.
+/// (exit **and** both pipes drained) a single-threaded decision. `internal`,
+/// not `private`: the descendant-pipe test pins its elapsed time against
+/// `postExitDrainTimeout` through `@testable import`, which needs at least
+/// module visibility.
 final class ChatRunnerState: @unchecked Sendable {
   private let queue = DispatchQueue(label: "com.agnes.desktop.chat.session")
   private var framer: ChatLineFramer
@@ -567,12 +567,11 @@ public actor ChatSessionRunner: ChatSessionRunning {
         try? handle.close()
       }
     }
-    // The natural per-handler drop above only runs
-    // when THIS process's own write end closes; a descendant holding a
-    // duplicated fd keeps the read end from ever seeing that empty read.
-    // `forceFinish()` (bounded by `postExitDrainTimeout`) calls this
-    // regardless, so both handlers and the read ends are torn down even
-    // when a grandchild is still alive.
+    // The natural per-handler drop above only runs when THIS process's own
+    // write end closes; a descendant holding a duplicated fd keeps the read
+    // end from ever seeing that empty read. `forceFinish()` (bounded by
+    // `postExitDrainTimeout`) calls this regardless, so both handlers and
+    // the read ends are torn down even when a grandchild is still alive.
     state.setForceDropHandler { [stdoutPipe, stderrPipe] in
       stdoutPipe.fileHandleForReading.readabilityHandler = nil
       stderrPipe.fileHandleForReading.readabilityHandler = nil
@@ -749,10 +748,9 @@ private actor ChatShutdownGate {
 /// Resumes a `CheckedContinuation` at most once, whichever of two racing
 /// callers (the real event, or a cancellation handler) gets there first.
 ///
-/// `internal`, not `private`: `TerminationCoordinator`
-/// wants the exact same "resume once from two racers" primitive for its own
-/// deadline race and used to keep a verbatim duplicate rather than reusing
-/// this one.
+/// `internal`, not `private`: `TerminationCoordinator` wants the exact same "resume
+/// once from two racers" primitive for its own deadline race and used to keep a
+/// verbatim duplicate rather than reusing this one.
 ///
 /// A result may arrive before the continuation is armed: when the awaiting
 /// task is already cancelled, `withTaskCancellationHandler` runs `onCancel`

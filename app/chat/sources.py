@@ -25,6 +25,14 @@ Two things follow from that being parseable rather than prose:
   reported to the reader as unverified. This is the part that separates
   "the prompt asks for it" from "the answer is accountable for it".
 
+  "The turn" is generous on purpose: a follow-up that answers from context
+  it already holds, without re-running the tool that named a document two
+  messages ago, is not lying about its source — it just did not need to ask
+  again. Both call sites (below) therefore hand :func:`verify` this chat's
+  EARLIER assistant turns too, not only the one being judged (TEAG-216); this
+  module stays agnostic to where the record came from and checks whatever it
+  is given.
+
 An ``assumption:`` is the one claim nothing can check, so it carries its own
 accountability instead (TCRD-289 — a reader looking at six ``assumes …``
 chips could not tell where any of them came from, or why). Each line names
@@ -477,7 +485,7 @@ def _document_needles(ref: str) -> list[str]:
     """Every spelling of ``ref`` we accept as naming the same document.
 
     A document is cited by whatever the agent saw it called, and the tools do
-    not agree with each other on that: `fact_claims` names the file, a
+    not agree with each other on that: `graph_claims` names the file, a
     collections listing carries a path in front of it, a distillate may drop
     the extension, and the model may append a description of its own. So a
     directory prefix, a trailing extension and a description tail are peeled
@@ -520,7 +528,7 @@ def verify(
     name off the back of one listing call.
 
     A `document:` names an OUTPUT. No document tool takes a filename argument
-    (`fact_search` takes a query, `fact_claims` a subject id, a collections
+    (`graph_search` takes a query, `graph_claims` a subject id, a collections
     listing nothing at all), so the file is named for the first time in the
     tool's own result. Checked against arguments alone — which is what
     shipped — a document cited by filename could not verify on any turn, at

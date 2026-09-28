@@ -79,7 +79,7 @@ from app.web.router import (
     admin_data_sources_page,
     library_detail,
     library_facet_search,
-    library_facts_section,
+    library_graph_section,
     library_folder_peek_rows,
 )
 
@@ -166,7 +166,7 @@ _OFFLOADED_API_HANDLERS = [
     # reads (Devin Review on #2173).
     library_folder_peek_rows,
     # /library index round 3: the "search facets" typeahead — zero awaits,
-    # purely blocking facts_pg/accessible_collection_ids DB work.
+    # purely blocking graph_pg/accessible_collection_ids DB work.
     library_facet_search,
     # TCRD-296 gap #72: every OTHER `async def` route in admin_extraction.py
     # had zero awaits — pure blocking `extraction_runs`/jobs/facts-ledger
@@ -189,10 +189,10 @@ _OFFLOADED_API_HANDLERS = [
     # a large collection ran ON the event loop and froze every other request
     # behind it: measured 2026-09-08, six concurrent loads took 35s each
     # (6 x 5.85s, perfectly serialized) where six loads of a small collection
-    # stayed under 0.7s. `library_facts_section` carries the expensive half
+    # stayed under 0.7s. `library_graph_section` carries the expensive half
     # and must never drift back either.
     library_detail,
-    library_facts_section,
+    library_graph_section,
 ]
 
 

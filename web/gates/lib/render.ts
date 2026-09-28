@@ -1,6 +1,7 @@
 import type { Page } from '@playwright/test'
 import { expect } from '@playwright/test'
 import { GATE_CLOCK } from '../../playwright.config'
+import { matchesTemplate } from '../../src/routePattern'
 import type { Manifest, PageEntry } from './manifest'
 
 const DEFAULT_SETTLE_MS = 300
@@ -12,11 +13,12 @@ const clocked = new WeakSet<Page>()
 /** Pages already carrying the mask stylesheet hook — tracked apart from the clock so the a11y gate
  *  can take the clock without the masks. */
 const masked = new WeakSet<Page>()
-/** Pages whose seed has already run. Unlike the clock, a seed is not idempotent in general — a
- *  POST that inserts a row inserts it again — and both legacy comparisons audit two paths on ONE
- *  page. Seeding a second time would leave the twins looking at different data, and the comparison
- *  would then be about the seed rather than about the rewrite. */
-const seeded = new WeakSet<Page>()
+/** Pages whose seed has already run, mapped to the concrete path the seed produced (or, for an
+ *  unparameterized page, `entry.path` itself). Unlike the clock, a seed is not idempotent in
+ *  general — a POST that inserts a row inserts it again — and both legacy comparisons audit two
+ *  paths on ONE page. Seeding a second time would leave the twins looking at different data, and
+ *  the comparison would then be about the seed rather than about the rewrite. */
+const seededPath = new WeakMap<Page, string>()
 
 /** Install the fixed clock before the FIRST navigation on a page; a no-op on every later call. */
 export async function installClock(
@@ -120,9 +122,23 @@ export async function assertLanded(
   )
 }
 
-/** Wait for fonts, an optional page-specific selector, then a short settle for fetch-populated tables. */
+/** Wait for the page's own fetches to finish, fonts, an optional page-specific selector, then a
+ *  short settle for the DOM those fetches populate.
+ *
+ *  `networkidle` is what makes a fetch-populated page capture the same twice. A fixed delay alone
+ *  raced every page that renders its body from an API call after `load`: on a loaded CI runner
+ *  /admin/server-config's `GET /api/admin/server-config` sometimes answered after the settle, so one
+ *  capture had the ~40 rendered sections and the other only the static shell (40,995 vs 4,147 px
+ *  tall), and /admin/telemetry, /admin/users and the a11y audit of /admin/server-config flaked the
+ *  same way. Chained fetches (one issued from another's handler) keep the network busy without a
+ *  gap, so the whole chain is covered; the settle delay below then covers the synchronous render
+ *  that follows the last response. A request a page issues only after a TIMER (a gap of more than
+ *  networkidle's 500 ms) is not covered: such a page declares its own readiness through `waitFor`
+ *  in pages.json, as /admin/sync does (a 503 on its registry read defers the fill to the next 5 s
+ *  status tick). */
 export async function settle(page: Page, entry: PageEntry): Promise<void> {
   await page.waitForLoadState('load')
+  await page.waitForLoadState('networkidle')
   await page.evaluate(() => (document as Document & { fonts: FontFaceSet }).fonts.ready)
   if (entry.waitFor) await page.locator(entry.waitFor).first().waitFor({ state: 'visible' })
   await page.waitForTimeout(entry.settleMs ?? DEFAULT_SETTLE_MS)
@@ -132,18 +148,41 @@ export async function capture(page: Page): Promise<Buffer> {
   return page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide', scale: 'css' })
 }
 
-/** Run the page's optional seed module (web/gates/seed/<name>.ts) once, before the first capture.
+/** Run the page's optional seed module (web/gates/seed/<name>.ts) once, before the first capture,
+ *  and return the concrete path the comparison should render.
+ *
  *  The fixed clock is installed FIRST (idempotent, so renderOnce's later `preparePage` only adds the
  *  masks — the a11y gate, which never masks, installs the same clock and nothing more), which gives
  *  `seed(page)` a fixed, deterministic contract: it runs in the dev-mode session under the gate
  *  clock. Seed through `page.request` (API calls share the browser context's cookies) or `page.goto`
- *  (UI-driven seeding) — either way the later renderOnce sees the data. */
-export async function runSeed(page: Page, entry: PageEntry, manifest: Manifest): Promise<void> {
-  if (!entry.seed || seeded.has(page)) return
-  seeded.add(page)
+ *  (UI-driven seeding) — either way the later renderOnce sees the data.
+ *
+ *  A page with no seed answers with its own `entry.path` — unless that path is itself a template,
+ *  which no seed can mean anything but a bug: a template has no concrete path of its own, so with no
+ *  seed there is nothing to render. A seed's returned path must still match the template it was
+ *  named for, or the comparison would silently audit some other route under this one's name. */
+export async function runSeed(page: Page, entry: PageEntry, manifest: Manifest): Promise<string> {
+  const known = seededPath.get(page)
+  if (known !== undefined) return known
+  if (!entry.seed) {
+    if (entry.path.includes('{')) {
+      throw new Error(
+        `${entry.path} is a template and has no seed — see docs/frontend-gates.md → Parameterized routes`,
+      )
+    }
+    return entry.path
+  }
   await installClock(page, entry, manifest)
-  const mod = (await import(`../seed/${entry.seed}.ts`)) as { seed: (page: Page) => Promise<void> }
-  await mod.seed(page)
+  const mod = (await import(`../seed/${entry.seed}.ts`)) as {
+    seed: (page: Page) => Promise<void | { path: string }>
+  }
+  const out = await mod.seed(page)
+  const path = out?.path ?? entry.path
+  if (!matchesTemplate(entry.path, path)) {
+    throw new Error(`seed ${entry.seed} returned ${path}, which does not match ${entry.path}`)
+  }
+  seededPath.set(page, path)
+  return path
 }
 
 /** Navigate to `path` and prove the page under test is the real one: a response arrived, it is the

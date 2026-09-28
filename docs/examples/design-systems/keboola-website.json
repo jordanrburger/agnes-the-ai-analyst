@@ -334,10 +334,7 @@
     },
     "fonts": [
       {
-        "href": "https://fonts.googleapis.com/css2?family=Manrope:wght@400;500;700;800&display=swap"
-      },
-      {
-        "href": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400&display=swap"
+        "href": "/_static/fonts/fonts.css"
       }
     ]
   }

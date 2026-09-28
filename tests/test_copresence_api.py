@@ -278,3 +278,33 @@ def test_leave_unknown_session_404(co_api_joined):
     client, s1, collab_hdr, stranger_hdr = co_api_joined
     r = client.post("/api/chat/does-not-exist/leave", headers=collab_hdr)
     assert r.status_code == 404, r.text
+
+
+def test_a_companion_session_cannot_be_invited_into_a_co_session(co_api, monkeypatch):
+    """B10: a companion transcript is private to the reader; no invite, no
+    co-session conversion, so an artifact editor or a pin owner can never
+    obtain another reader's conversation through co-presence."""
+    import dataclasses
+
+    client, s0, owner_hdr, invitee_email = co_api
+    from app.chat.persistence import ChatRepository
+
+    real_get = ChatRepository.get_session
+
+    def _overlay(self, sid):
+        row = real_get(self, sid)
+        if row is not None and sid == s0:
+            return dataclasses.replace(
+                row,
+                profile="artifact-companion",
+                profile_subject_id="shr_1",
+                profile_context={"artifact_id": "shr_1", "version": 1, "agent_id": None, "pin_fingerprint": None},
+            )
+        return row
+
+    monkeypatch.setattr(ChatRepository, "get_session", _overlay)
+    r = client.post(f"/api/chat/{s0}/invite", json={"invitee_email": invitee_email}, headers=owner_hdr)
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"] == {"error": "companion_session"}
+    conn = get_system_db()
+    assert conn.execute("SELECT COUNT(*) FROM chat_sessions WHERE is_co_session = TRUE").fetchone()[0] == 0

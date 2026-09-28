@@ -7,9 +7,12 @@ Deps:   pytest, scripts/list_web_routes.py (loaded by path), shared_app
 Tested: —
 
 Key responsibilities:
-- ``web/gates/pages.json`` lists exactly the parameter-free GET HTML routes of
-  the web UI: a page added or removed in ``app/web`` without re-running
-  ``scripts/list_web_routes.py --write`` fails here with the fix named.
+- ``web/gates/pages.json`` lists exactly the GET HTML routes of the web UI: a
+  page added or removed in ``app/web`` without re-running
+  ``scripts/list_web_routes.py --write`` fails here with the fix named. A
+  parameterized route (one with a ``{param}`` segment) is the one opt-in
+  exception — it survives only when its manifest entry already carries a
+  ``seed`` (see ``merged_manifest``/``drift`` in ``scripts/list_web_routes.py``).
 - Every entry keeps the shape the Playwright gates read.
 
 Design constraints:
@@ -61,7 +64,11 @@ def test_manifest_exists(routes_mod) -> None:
 
 def test_manifest_matches_router(routes_mod, shared_app) -> None:
     current = json.loads(routes_mod.PAGES_JSON.read_text(encoding="utf-8"))
-    added, removed = routes_mod.drift(current, routes_mod.html_page_paths(shared_app))
+    added, removed = routes_mod.drift(
+        current,
+        routes_mod.html_page_paths(shared_app),
+        param_routes=routes_mod.html_param_page_paths(shared_app),
+    )
     assert not added and not removed, (
         f"web/gates/pages.json is out of step with app/web — pages missing from the manifest: {added}; "
         f"manifest entries with no route: {removed}. {FIX}"
@@ -75,7 +82,12 @@ def test_manifest_entries_have_gate_shape(routes_mod) -> None:
     seen: set[str] = set()
     for entry in current["pages"]:
         path = entry["path"]
-        assert path.startswith("/") and "{" not in path, path
+        assert path.startswith("/"), path
+        # A template path is opt-in and only ever survives regeneration carrying a 'seed' (see
+        # merged_manifest) — a brace with no seed is not something a human could have written on
+        # purpose, since nothing in the generator would keep it.
+        if "{" in path:
+            assert entry.get("seed"), f"{path}: a templated manifest entry needs a 'seed'"
         assert path not in seen, f"duplicate manifest entry for {path}"
         seen.add(path)
         assert isinstance(entry["maxDiffRatio"], (int, float)) and 0 <= entry["maxDiffRatio"] <= 1, path
@@ -91,8 +103,7 @@ def test_manifest_entries_have_gate_shape(routes_mod) -> None:
             # about which one the reader should believe.
             assert isinstance(entry["skipParity"], str) and entry["skipParity"].strip(), path
             assert "skip" not in entry, (
-                f"{path}: 'skip' and 'skipParity' together — a page that never renders needs only "
-                f"the 'skip'"
+                f"{path}: 'skip' and 'skipParity' together — a page that never renders needs only the 'skip'"
             )
 
 
@@ -134,6 +145,39 @@ def test_merge_keeps_tuning_and_drops_dead_pages(routes_mod) -> None:
     assert by_path["/a"]["maxDiffRatio"] == 0.02 and by_path["/a"]["masks"] == [".clock"]
     assert by_path["/b"] == {"path": "/b", "maxDiffRatio": routes_mod.DEFAULT_MAX_DIFF_RATIO, "masks": []}
     assert merged["globalMasks"] == ["#toast-stack"]
+
+
+def test_seeded_param_entry_survives_regeneration(routes_mod) -> None:
+    current = {
+        "pages": [
+            {
+                "path": "/admin/data-packages/{package_id}",
+                "seed": "data-package",
+                "maxDiffRatio": 0.001,
+                "masks": [],
+            }
+        ]
+    }
+    merged = routes_mod.merged_manifest(
+        current,
+        ["/admin/data-packages"],
+        param_routes=["/admin/data-packages/{package_id}"],
+    )
+    assert [p["path"] for p in merged["pages"]] == [
+        "/admin/data-packages",
+        "/admin/data-packages/{package_id}",
+    ]
+
+
+def test_unseeded_param_entry_is_dropped(routes_mod) -> None:
+    current = {"pages": [{"path": "/admin/data-packages/{package_id}", "maxDiffRatio": 0.001, "masks": []}]}
+    merged = routes_mod.merged_manifest(current, [], param_routes=["/admin/data-packages/{package_id}"])
+    assert merged["pages"] == []
+
+
+def test_param_entry_for_a_dead_route_is_dropped(routes_mod) -> None:
+    current = {"pages": [{"path": "/admin/gone/{x}", "seed": "s", "maxDiffRatio": 0.001, "masks": []}]}
+    assert routes_mod.merged_manifest(current, [], param_routes=[])["pages"] == []
 
 
 def test_no_page_renders_html_without_declaring_it(routes_mod, shared_app) -> None:
@@ -312,9 +356,7 @@ def test_redirect_only_paths_reads_the_handler_not_the_declaration(routes_mod) -
 def test_every_recorded_alias_is_still_an_alias(routes_mod, shared_app) -> None:
     """The real manifest's ``redirectOnly`` entries against the real app."""
     current = json.loads(routes_mod.PAGES_JSON.read_text(encoding="utf-8"))
-    now_renders, newly_alias = routes_mod.redirect_drift(
-        current, routes_mod.redirect_only_paths(shared_app)
-    )
+    now_renders, newly_alias = routes_mod.redirect_drift(current, routes_mod.redirect_only_paths(shared_app))
     assert not now_renders, (
         f"these paths are recorded as redirect-only but render a page now, while keeping the "
         f"'skip' that holds them out of both gates: {now_renders}. {FIX}"
@@ -331,9 +373,7 @@ def test_the_app_really_has_aliases_to_classify(routes_mod, shared_app) -> None:
     assert not unskipped, f"a path that only redirects cannot be gated — give it a 'skip': {unskipped}"
 
 
-def test_a_converted_alias_is_a_red_check_rather_than_a_quiet_skip(
-    routes_mod, monkeypatch, tmp_path, capsys
-) -> None:
+def test_a_converted_alias_is_a_red_check_rather_than_a_quiet_skip(routes_mod, monkeypatch, tmp_path, capsys) -> None:
     """The finding this flag exists for: the alias grows a template and the URL does not move.
 
     Drift compares URLs, so it stays green; the entry keeps the ``skip`` that says the path never

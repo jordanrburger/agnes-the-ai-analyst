@@ -351,9 +351,14 @@ def test_the_rejection_set_holds_only_codes_a_browser_can_see():
     """4401/4503 are sent BEFORE ws.accept() — a handshake rejection, which
     reaches the browser as an abnormal 1006 and never as the code itself. A
     branch on them would never fire; the ticket HTTP status is where those
-    failures are legible, and WS_MINT_FATAL_STATUS is that branch."""
+    failures are legible, and WS_MINT_FATAL_STATUS is that branch.
+
+    4404 and 4409 (an artifact companion refused at attach/resume,
+    app/api/chat.py's ``_close_companion_refused``) are both sent AFTER
+    ``ws.accept()`` — the browser sees them as themselves, so a branch on
+    them fires."""
     block = _reconnect_block()
-    assert "const WS_CLOSE_REJECTED = new Set([4404]);" in block
+    assert "const WS_CLOSE_REJECTED = new Set([4404, 4409]);" in block
     assert "const WS_MINT_FATAL_STATUS = new Set([401, 403, 404]);" in block
 
 

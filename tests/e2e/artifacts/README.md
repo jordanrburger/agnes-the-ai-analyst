@@ -120,6 +120,35 @@ Per spec §20/§21 (`docs/superpowers/specs/2026-09-15-publications-design.md`):
    `pub_session` cookie minted and the one-time `pub_hs` nonce cookie
    cleared.
 
+6. **Expiry reminders and workspace usage telemetry**
+   (`test_reminders_telemetry_e2e.py`, spec
+   `docs/superpowers/specs/2026-09-26-artifact-expiry-reminders-usage-telemetry-design.md`)
+   — against the `otlp-sink` service below: admin config + vault headers +
+   "Send test" land one OTLP record with the header; a read on the reader
+   host, a version, a comment and a sharing change each arrive as an
+   `agnes.artifact.*` record with identity (and without it once identity is
+   off), `scope=live` stops a static artifact's events, the daily job sends
+   `agnes.artifact.usage.daily` for yesterday, and an expiry reminder
+   reaches an artifact webhook subscribed to `expiry` exactly once. The
+   scheduled jobs have no scheduler here, so the test runs each worker kind
+   once with `docker compose exec app`.
+
+## The OTLP sink (`otlp-sink`)
+
+`otlp_sink/sink.py` stores every POST and returns them at
+`http://localhost:4318/received` (`DELETE` clears; `PUT /mode {"fail": true}`
+makes it answer 503). Point `artifacts.usage_telemetry.endpoint`, or an
+artifact webhook, at `https://otlp-sink:4318/v1/logs` (or any path).
+
+Agnes only sends to a public `https` address and has no dev bypass. The
+compose file mounts `otlp_sink/sitecustomize.py` into the `app` container
+(`PYTHONPATH=/e2e-hooks`, `AGNES_E2E_OTLP_SINK_HOST=otlp-sink`): for that
+ONE hostname it returns the sink's compose address from the SSRF guard and
+connects over plain http. Every other URL still hits the unmodified guard,
+and none of this is in the image. The stack also sets a fixed test
+`AGNES_VAULT_KEY`, so a vault secret the server saves is readable by a
+worker kind run in a second process.
+
 ## Known limitations
 
 - Runs Chromium only, matching the rest of the `tests/e2e/` suites.

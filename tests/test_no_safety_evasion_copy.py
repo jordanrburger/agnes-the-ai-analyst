@@ -29,7 +29,7 @@ from __future__ import annotations
 import re
 from pathlib import Path
 
-from typer.testing import CliRunner
+from tests._cli import CliRunner
 
 _REPO_ROOT = Path(__file__).resolve().parents[1]
 

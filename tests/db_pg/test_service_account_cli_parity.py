@@ -12,9 +12,9 @@ from __future__ import annotations
 
 import pytest
 import sqlalchemy as sa
-from typer.testing import CliRunner
 
 from cli.main import app as cli_app
+from tests._cli import CliRunner
 from tests.db_pg._parity_sweep_util import build_seeded_client
 from tests.test_cli_api_parity import _patch_cli_to_testclient
 

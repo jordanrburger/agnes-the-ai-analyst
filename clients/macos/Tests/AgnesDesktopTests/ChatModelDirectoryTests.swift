@@ -46,9 +46,9 @@ final class ChatModelDirectoryTests: XCTestCase {
     while model.appliedRecordCount < count, Date() < deadline {
       try? await Task.sleep(nanoseconds: 1_000_000)
     }
-    // Without this, a test whose assertion happens to
-    // also hold for the pre-record state passes vacuously when the record
-    // never arrives at all.
+    // Without this, a test whose assertion happens to also hold for the
+    // pre-record state passes vacuously when the record never arrives at
+    // all.
     XCTAssertGreaterThanOrEqual(
       model.appliedRecordCount, count, "records never arrived", file: file, line: line)
     // As in `ChatModelTests`: a delta applied within the same throttle window
@@ -100,9 +100,9 @@ final class ChatModelDirectoryTests: XCTestCase {
     XCTAssertFalse(model.conversations[1].isResumable, "agent_id null is not resumable here")
   }
 
-  /// A `CLI_EXIT` landing while termination has
-  /// already begun must not spawn `agnes chat sessions` — that child could
-  /// outlive `TerminationCoordinator`'s `reply(true)`.
+  /// A `CLI_EXIT` landing while termination has already begun must not
+  /// spawn `agnes chat sessions` — that child could outlive
+  /// `TerminationCoordinator`'s `reply(true)`.
   func testACLIExitDuringTerminationSpawnsNoListingRefresh() async {
     await connect(emptySession)
     let callsBefore = cli.listChatSessionsCallCount
@@ -243,9 +243,9 @@ final class ChatModelDirectoryTests: XCTestCase {
     XCTAssertEqual(
       items[1].text, "Here is the summary", "the persisted trailer is lifted on resume too")
     XCTAssertEqual(items[1].actions, ["Show the top rows", "Chart it by month"])
-    // A non-standard role must carry its raw
-    // payload, or "rendered as inspectable entries" (the spec's own wording)
-    // is not actually true — there would be nothing to inspect.
+    // A non-standard role must carry its raw payload, or "rendered as
+    // inspectable entries" (the spec's own wording) is not actually true —
+    // there would be nothing to inspect.
     XCTAssertNotNil(items[3].raw, "a non-standard history role must be inspectable")
   }
 
@@ -767,5 +767,87 @@ final class ChatModelDirectoryTests: XCTestCase {
 
     XCTAssertTrue(model.isAgentPickerPresented)
     XCTAssertEqual(runner.startCount, 1, "no second launch was attempted")
+  }
+
+  // MARK: - Reconciliation listing covers every page
+
+  /// The server answers 50 sessions by default; the listing that proves a
+  /// deletion must page through all of them, or an older open conversation
+  /// is taken for deleted.
+  func testTheReconciliationListingPagesThroughEverySession() async {
+    let cli = ChatTestCLI()
+    let first = (1...200).map { ConversationRow(id: "s\($0)") }
+    cli.setSessionPages(
+      [
+        "": .success(ConversationPage(rows: first, nextCursor: "p2")),
+        "p2": .success(ConversationPage(rows: [ConversationRow(id: "s275")], nextCursor: nil)),
+      ], forScope: .all)
+    let chat = ChatModel(cli: cli, executableLocator: { .success(URL(fileURLWithPath: "/tmp/agnes")) })
+
+    let rows = await chat.fetchAllConversationsForReconciliation(
+      executable: URL(fileURLWithPath: "/tmp/agnes"))
+
+    XCTAssertEqual(rows?.count, 201)
+    XCTAssertEqual(rows?.last?.id, "s275")
+    XCTAssertEqual(cli.listChatSessionsCalls.map(\.cursor), [nil, "p2"])
+    XCTAssertTrue(cli.listChatSessionsCalls.allSatisfy { $0.scope == .all && $0.limit != nil })
+  }
+
+  /// A later page that fails leaves the listing incomplete, so nothing may
+  /// be judged deleted from it.
+  func testAFailedLaterPageYieldsNoReconciliationListing() async {
+    let cli = ChatTestCLI()
+    cli.setSessionPages(
+      [
+        "": .success(ConversationPage(rows: [ConversationRow(id: "s1")], nextCursor: "p2")),
+        "p2": .failure(AgnesCLIError.invalidJSON("boom")),
+      ], forScope: .all)
+    let chat = ChatModel(cli: cli, executableLocator: { .success(URL(fileURLWithPath: "/tmp/agnes")) })
+
+    let rows = await chat.fetchAllConversationsForReconciliation(
+      executable: URL(fileURLWithPath: "/tmp/agnes"))
+    XCTAssertNil(rows)
+  }
+
+  // MARK: - A listing overtaken twice publishes nothing
+
+  /// A listing is retried when the directory moved while it ran; if it moved
+  /// again during the retry, that answer is stale too and must be dropped,
+  /// never published into the directory.
+  func testAConversationListingOvertakenOnItsRetryPublishesNothing() async {
+    let cli = ChatTestCLI()
+    cli.sessions = [ConversationRow(id: "stale")]
+    let chat = ChatModel(cli: cli, executableLocator: { .success(URL(fileURLWithPath: "/tmp/agnes")) })
+    cli.blockNext("listChatSessions", count: 2)
+    async let listed: Void = chat.refreshConversations()
+    await cli.waitUntilBlocked("listChatSessions")
+    chat.bumpDirectoryEpochForTesting()
+    cli.resume("listChatSessions")
+    await cli.waitUntilBlocked("listChatSessions")
+    chat.bumpDirectoryEpochForTesting()
+    cli.resume("listChatSessions")
+    await listed
+
+    XCTAssertTrue(chat.conversations.isEmpty, "\(chat.conversations.map(\.id))")
+    XCTAssertFalse(chat.lastRefreshSucceeded)
+    XCTAssertNil(chat.conversationsError)
+  }
+
+  func testAnAgentListingOvertakenOnItsRetryPublishesNothing() async {
+    let cli = ChatTestCLI()
+    cli.agents = [AgentRow(id: "a1", slug: "stale", name: "Stale")]
+    let chat = ChatModel(cli: cli, executableLocator: { .success(URL(fileURLWithPath: "/tmp/agnes")) })
+    cli.blockNext("listAgents", count: 2)
+    async let listed: Void = chat.refreshAgents()
+    await cli.waitUntilBlocked("listAgents")
+    chat.bumpDirectoryEpochForTesting()
+    cli.resume("listAgents")
+    await cli.waitUntilBlocked("listAgents")
+    chat.bumpDirectoryEpochForTesting()
+    cli.resume("listAgents")
+    await listed
+
+    XCTAssertTrue(chat.agents.isEmpty)
+    XCTAssertNil(chat.agentsError)
   }
 }

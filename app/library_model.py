@@ -28,6 +28,19 @@ from app.web import vocabulary
 
 logger = logging.getLogger(__name__)
 
+def builtin_marketplace_label() -> str:
+    """What a member reads for the marketplace bundled with every instance,
+    wherever marketplaces are named beside the ones an admin registered.
+
+    Named after THIS instance ("From <instance name>"), never after the
+    product: a white-labelled instance is the only name its members know, and
+    `get_instance_name` already falls back to the brand when the name was left
+    at the shipped placeholder. Read per call, so a rename applies at once.
+    """
+    from app.instance_config import get_instance_name
+
+    return f"From {get_instance_name()}"
+
 
 # Artifact type facets for the /artefacts toolbar filter. A single-file
 # artifact filters by its file's kind (so "Images", "Spreadsheets" etc. group
@@ -287,13 +300,13 @@ def _library_type_map(user: dict) -> list[dict]:
     caller's main inventory page.
     """
     try:
-        from app.instance_config import feature_enabled
+        from app.instance_config import feature_enabled_with_legacy
 
-        if not feature_enabled("facts", "enabled", env_var="AGNES_FACTS_ENABLED", default=False):
+        if not feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False):
             return []
-        from src.repositories import facts_repo
+        from src.repositories import graph_repo
 
-        counts = facts_repo().count_visible_facts_by_type(user)
+        counts = graph_repo().count_visible_nodes_by_type(user)
     except Exception:
         logger.debug("library: type map unavailable", exc_info=True)
         return []
@@ -1352,7 +1365,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
 
     # `auth.user` is passed straight through to every RBAC/visibility helper
     # below (`get_accessible_tables`, `readable_semantic_model_rows`,
-    # `count_visible_facts_for_collections`) rather than downgraded to a
+    # `count_visible_nodes_for_collections`) rather than downgraded to a
     # bare `{"id", "email"}` dict — `src/rbac.py` and its callers already
     # handle a restricted `Principal` (`AgentPrincipal`, ...) natively via
     # its own `intersection`, and downgrading it here would route an
@@ -1471,7 +1484,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     # plus a full owned-collections scan), so the page cost grew with the
     # number of collections the caller can see. The batch resolves that set
     # once — visibility still decided inside the repo, never here.
-    _fact_counts: dict = {}
+    _node_counts: dict = {}
     if facts_repo_ is not None:
         # Admin god-mode widens this to EVERY collection (not just owned or
         # granted) so an admin-visible-only card's "N facts" is the real
@@ -1482,7 +1495,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
         ]
         try:
             if caller_is_admin:
-                # `count_visible_facts_for_collections` is a Python-level batch
+                # `count_visible_nodes_for_collections` is a Python-level batch
                 # over an exact, per-caller visibility CTE — but that CTE is
                 # still ONE STATEMENT PER COLLECTION (its own docstring says
                 # so), and on an admin Library that sees every collection
@@ -1493,9 +1506,9 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 # — which `caller_is_admin` stands in for without importing the
                 # repo's private RBAC resolver here.
                 approx = facts_repo_.approximate_counts_for_collections(_visible_ids)
-                _fact_counts = {cid: counts.get("facts", 0) for cid, counts in approx.items()}
+                _node_counts = {cid: counts.get("facts", 0) for cid, counts in approx.items()}
             else:
-                _fact_counts = facts_repo_.count_visible_facts_for_collections(auth.user, _visible_ids)
+                _node_counts = facts_repo_.count_visible_nodes_for_collections(auth.user, _visible_ids)
         except Exception as e:
             logger.warning("/library: fact counts failed: %s", e)
     # `file_count` per collection, in ONE query — replaces the per-collection
@@ -1583,7 +1596,7 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                         "file_type": f0.get("file_type"),
                         "size_bytes": f0.get("size_bytes"),
                     }
-            fact_count = _fact_counts.get(col["id"], 0)
+            fact_count = _node_counts.get(col["id"], 0)
             c = _catalog_card_upload(
                 {
                     "id": col["id"],
@@ -2303,7 +2316,32 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
     try:
         from app.api.store import ORGANIZATION_PUBLISHER_LABEL
 
-        for g in granted_plugins(uid) if _sweep_needed("plugin") else ():
+        _granted_plugins = granted_plugins(uid) if _sweep_needed("plugin") else []
+        # Which registered marketplace each plugin came from, by its display
+        # name — the Marketplace facet's value. An organization that keeps one
+        # marketplace per business domain filters by domain through it. Read
+        # only when a plugin row exists; a missing registry row falls back to
+        # the id rather than dropping the plugin out of the facet.
+        #
+        # The marketplace bundled with every instance is not a team or a
+        # domain, and its admin-facing name read like one beside them, so a
+        # member sees it as `builtin_marketplace_label()` and it sorts last.
+        _marketplace_names: dict = {}
+        _builtin_marketplaces: set = set()
+        if _granted_plugins:
+            try:
+                from src.repositories import marketplace_registry_repo
+
+                for m in marketplace_registry_repo().list_all():
+                    if m.get("is_builtin"):
+                        _builtin_marketplaces.add(m["id"])
+                        _marketplace_names[m["id"]] = builtin_marketplace_label()
+                    else:
+                        _marketplace_names[m["id"]] = m.get("name") or m["id"]
+            except Exception as e:
+                logger.warning("/library: could not read marketplace names: %s", e)
+
+        for g in _granted_plugins:
             pl = g.row
             mid, pname = pl.get("marketplace_id"), pl.get("name")
             _add_shared_row(
@@ -2317,7 +2355,11 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 origin="granted",
                 origin_label="Shared with you",
                 added=None,
-                meta_text=pl.get("category") or "",
+                # The card's meta line names the marketplace ("Plugin ·
+                # Marketing"): where an item comes from is what the reader
+                # browses by, and the category it used to print here is now
+                # the row's tag pill, so it would have read twice.
+                meta_text=_marketplace_names.get(mid) or mid or "",
                 # A curated plugin is served off an admin-registered
                 # marketplace: the organization stands behind it, exactly as
                 # `/api/marketplace/items` reports it (`publisher_kind=
@@ -2331,8 +2373,18 @@ def build_library_model(auth: AuthContext, query: LibraryQuery, conn: Any) -> di
                 # The tier is real for plugins too, so the Optional/Required
                 # facet slices them the way it slices data packages.
                 requirement=("required" if g.requirement == "required" else "optional"),
+                # The category is a Tag here exactly as it is on a store
+                # entity's row — `marketplace-metadata.json` promises it as a
+                # filter, and without this a curated plugin was the one kind
+                # the Tags facet could never match.
+                tags=[pl["category"]] if pl.get("category") else [],
             )
             row = items[-1]
+            row["marketplace_key"] = mid or ""
+            row["marketplace_label"] = _marketplace_names.get(mid) or mid or ""
+            row["marketplace_builtin"] = mid in _builtin_marketplaces
+            if row["marketplace_label"]:
+                row["search"] = f"{row['search']} {row['marketplace_label'].lower()}"
             # Same three fields the store-entity rows carry, so the trust
             # marker macro reads one vocabulary across every Library row.
             # A curated plugin has no per-item verification state — the

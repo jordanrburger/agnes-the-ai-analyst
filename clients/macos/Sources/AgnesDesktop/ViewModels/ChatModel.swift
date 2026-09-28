@@ -30,35 +30,76 @@ public final class ChatModel: ObservableObject {
   // Retained, process-independent state.
   @Published public var conversations: [ConversationRow] = []
   @Published public var agents: [AgentRow] = []
+  /// `AgentCard` (not `AgentRow`) carries `ownership`, which is what lets
+  /// the composer's agent selector (Task 7) know which agent is the
+  /// account's default — `AgentRow` cannot express that.
+  @Published public internal(set) var agentCards: [AgentCard] = []
+  @Published public internal(set) var agentCardsError: String?
   @Published public private(set) var selectedConversationID: String?
   @Published public private(set) var states: [String: ConversationState] = [:]
 
   // Live-connection state.
   @Published public private(set) var turn: TurnState = .idle
-  // `internal(set)`, not `private(set)`: `ChatModelDirectory.swift`
+  // `internal(set)`, not `private(set)`: `ChatModelDirectory.swift` (Task 6)
   // reserves the upload/history slots, and `private` means file scope.
   @Published public internal(set) var pending = PendingCommands()
   @Published public private(set) var isConnected = false
   @Published public private(set) var isTransitioning = false
   @Published public private(set) var connectionError: String?
   @Published public private(set) var sessionInfo: ChatSessionInfo?
-  // `internal(set)` for the same reason as `pending` above: `ChatModelDirectory.swift`,
-  // in another file, writes it. Split in two:
-  // `conversations` and `agents` are refreshed independently, and sharing one
-  // field let a successful agents refresh erase a sessions-refresh failure
-  // the user still needed to see.
+  // `internal(set)` for the same reason as `pending` above: `ChatModelDirectory.swift`
+  // (Task 6), in another file, writes it. Split in two: `conversations` and `agents`
+  // are refreshed independently, and sharing one field let a successful agents refresh
+  // erase a sessions-refresh failure the user still needed to see.
   @Published public internal(set) var conversationsError: String?
   @Published public internal(set) var agentsError: String?
   @Published public var isAgentPickerPresented = false
 
+  /// The ops the connected CLI reports in HELLO (spec 8). A surface whose op
+  /// is absent renders #2488's behaviour plus a named notice, never a
+  /// half-working control.
+  public enum ChatCapability: String, Sendable {
+    case approve
+    case answer
+    case artifacts
+  }
+
+  @Published public private(set) var capabilities: Set<String> = []
+  @Published public internal(set) var sessionFiles: [ConversationFile] = []
+  /// The conversation `sessionFiles` was listed for. A download targets
+  /// this id — never whatever session is live when the click lands — and
+  /// is refused if it is no longer the open one.
+  @Published public internal(set) var sessionFilesConversationID: String?
+  /// `SessionFilesResponse.truncated` — the CLI's own human renderer
+  /// prints "listing truncated — not every file is shown" for this; the
+  /// Files drawer says the same rather than reading a truncated listing
+  /// as complete.
+  @Published public internal(set) var sessionFilesTruncated = false
+  @Published public internal(set) var filesError: String?
+  @Published public internal(set) var isCopyingTranscript = false
+  /// Gates the trust line (spec 3.9): only a refresh that actually succeeded
+  /// entitles the screen to claim "Always in sync". Written by
+  /// `ChatModelDirectory.swift`'s `refreshConversations()`.
+  @Published public internal(set) var lastRefreshSucceeded = false
+  /// Set when the currently open conversation disappeared from a refreshed
+  /// listing (spec 3.9: renamed/archived/deleted on the web). Cleared
+  /// whenever a conversation is (re)selected — `launch(_:)` resets it for
+  /// every transition, including the empty `.none` state.
+  @Published public private(set) var deletedElsewhereNotice: String?
+
   public private(set) var connectionGeneration = 0
-  /// `conversations`/`agents` are retained,
-  /// process-independent state, so they must not be invalidated by
-  /// `connectionGeneration` — a conversation switch would then silently
-  /// discard (and never re-issue) a listing that was already in flight. This
-  /// counter is bumped once per transition instead (`launch()`), and a
-  /// listing crossed by it is re-issued exactly once rather than lost.
+  /// `conversations`/`agents` are retained, process-independent state, so
+  /// they must not be invalidated by `connectionGeneration` — a conversation
+  /// switch would then silently discard (and never re-issue) a listing that
+  /// was already in flight. This counter is bumped once per transition
+  /// instead (`launch()`), and a listing crossed by it is re-issued exactly
+  /// once rather than lost.
   public private(set) var directoryEpoch = 0
+  /// Bumped only by `invalidateWorkspace()`. Async teardown work (retention
+  /// capture, abandonment notes, a queued transition) stamps it before
+  /// suspending and writes nothing if it moved, so the previous workspace's
+  /// child can never write into the new one.
+  public private(set) var workspaceEpoch = 0
   public private(set) var appliedRecordCount = 0
   public private(set) var lastLaunch: ChatLaunch?
 
@@ -69,8 +110,8 @@ public final class ChatModel: ObservableObject {
   /// observes it. `ChatView` used to allocate its own `ChatMarkdownCache()` in
   /// a stored property, which SwiftUI's `View` struct re-runs on every body
   /// evaluation — so the cap, the eviction and the whole point of the cache
-  /// were dead in production. `ChatModel` already
-  /// owns transcript identity for the screen's life, so it owns this too.
+  /// were dead in production. `ChatModel` already owns transcript identity for
+  /// the screen's life, so it owns this too.
   let markdownCache = ChatMarkdownCache()
 
   let cli: any AgnesCLIProviding
@@ -88,22 +129,22 @@ public final class ChatModel: ObservableObject {
   /// (`applyTurnEnd`), so it never survives into an unrelated later turn.
   private var turnAgentItemID: String?
   private var isShuttingDown = false
-  /// Unlike `isShuttingDown` (reset by `disconnect`'s
-  /// `defer` so `handleExecutablePathChanged()` can keep using the model
-  /// afterward), this never resets once set. `beginTerminating()` latches it
-  /// synchronously, before `TerminationCoordinator.beginTermination` does
-  /// anything else, so a switch REQUESTED after termination began — but not
-  /// yet far enough along to have assigned `transitionTask` — cannot slip
-  /// past `disconnect()`'s wait (which only waits for an already-assigned
-  /// `transitionTask`) and spawn a child after termination has already
-  /// replied. See `transition(_:)` and `launch(_:)`.
+  /// Unlike `isShuttingDown` (reset by `disconnect`'s `defer` so
+  /// `handleExecutablePathChanged()` can keep using the model afterward), this
+  /// never resets once set. `beginTerminating()` latches it synchronously,
+  /// before `TerminationCoordinator.beginTermination` does anything else, so a
+  /// switch REQUESTED after termination began — but not yet far enough along
+  /// to have assigned `transitionTask` — cannot slip past `disconnect()`'s
+  /// wait (which only waits for an already-assigned `transitionTask`) and
+  /// spawn a child after termination has already replied. See `transition(_:)`
+  /// and `launch(_:)`.
   ///
-  /// Not `private`: `ChatModelDirectory.swift`, in
-  /// another file, must refuse `refreshConversations()`/`refreshAgents()` —
-  /// and the `Task {}` `reconcileDisconnection` spawns to call the former —
-  /// once termination has begun, or a `CLI_EXIT` arriving in the shutdown
-  /// gate's own wait window still spawns an `agnes chat sessions` child that
-  /// can outlive `reply(true)`.
+  /// Not `private`: `ChatModelDirectory.swift`, in another file, must refuse
+  /// `refreshConversations()`/`refreshAgents()` — and the `Task {}`
+  /// `reconcileDisconnection` spawns to call the former — once termination
+  /// has begun, or a `CLI_EXIT` arriving in the shutdown gate's own wait
+  /// window still spawns an `agnes chat sessions` child that can outlive
+  /// `reply(true)`.
   var isTerminating = false
   private var pendingTransition: Transition?
   /// The in-flight coordinator loop, so a coalesced caller can `await` it
@@ -128,6 +169,11 @@ public final class ChatModel: ObservableObject {
   private enum Transition: Equatable {
     case new(agentSlug: String)
     case resume(conversationID: String)
+    /// "New chat" lands on the empty chat state rather than immediately
+    /// spawning a child for a picked agent — this transition detaches the
+    /// current connection exactly like `.new` or `.resume` would, then
+    /// selects nothing.
+    case none
   }
 
   public init(
@@ -173,11 +219,11 @@ public final class ChatModel: ObservableObject {
     states[key] ?? ConversationState()
   }
 
-  /// The shared part of the command gate: the
-  /// connection must be alive, past startup (`isConnected` flips only on
-  /// `SESSION`, but `self.controller` is assigned before that — checking
-  /// `controller != nil` alone would admit a command issued mid-startup),
-  /// not mid-shutdown, in a sendable session state, and not already fatally
+  /// The shared part of the command gate: the connection must be alive,
+  /// past startup (`isConnected` flips only on `SESSION`, but
+  /// `self.controller` is assigned before that — checking `controller !=
+  /// nil` alone would admit a command issued mid-startup), not
+  /// mid-shutdown, in a sendable session state, and not already fatally
   /// broken. `executionMayContinue` and `isReadOnly` are deliberately
   /// excluded — the uncertainty banner's "Refresh history" action and the
   /// always-allowed cancel must keep working while either is set; `send()`
@@ -196,6 +242,7 @@ public final class ChatModel: ObservableObject {
   /// Evaluated inside `send()` after the turn is reserved, so a keyboard
   /// shortcut, a suggestion chip and a direct call cannot each pass it.
   public var canSend: Bool {
+    if isEmptyChatState { return firstMessageBlockedReason == nil }
     guard canIssueCommand else { return false }
     let state = currentState
     guard !state.isReadOnly, !state.executionMayContinue else { return false }
@@ -207,6 +254,7 @@ public final class ChatModel: ObservableObject {
   /// `canSend` is `true`. Mirrors `canSend`'s own gate order so the composer
   /// can show *why* Send is disabled instead of a dead control.
   public var sendBlockedReason: String? {
+    if isEmptyChatState { return firstMessageBlockedReason }
     guard controller != nil, isConnected, !isShuttingDown, !isTerminating else {
       return SendBlockedReason.notConnected
     }
@@ -219,6 +267,24 @@ public final class ChatModel: ObservableObject {
     if pending.cancel != nil { return SendBlockedReason.cancelPending }
     if pending.upload != nil { return SendBlockedReason.uploadPending }
     if state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      return SendBlockedReason.emptyDraft
+    }
+    return nil
+  }
+
+  /// The chat's empty state — after New chat, or before any conversation
+  /// was opened — has no connection at all, yet it shows the composer. Send
+  /// there starts the conversation (`send()` below).
+  var isEmptyChatState: Bool {
+    selectedConversationID == nil && controller == nil && !isTerminating
+  }
+
+  /// Why a typed first message cannot be sent from the empty state yet;
+  /// `nil` when Send may open the default agent with it.
+  private var firstMessageBlockedReason: String? {
+    if isTransitioning { return ChatGateReason.startingConversation }
+    if defaultAgentSlug == nil { return ChatGateReason.noDefaultAgent }
+    if currentState.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
       return SendBlockedReason.emptyDraft
     }
     return nil
@@ -241,6 +307,372 @@ public final class ChatModel: ObservableObject {
     currentState.executionMayContinue && controller != nil
   }
 
+  public func supports(_ capability: ChatCapability) -> Bool {
+    capabilities.contains(capability.rawValue)
+  }
+
+  public var uploadedFiles: [ConversationFile] { sessionFiles.filter { $0.group == .uploaded } }
+  public var generatedFiles: [ConversationFile] { sessionFiles.filter { $0.group == .generated } }
+  /// A `group` this build does not recognise — spec §5 requires an unknown
+  /// enum value be rendered as its `label`, never dropped.
+  public var otherFiles: [ConversationFile] { sessionFiles.filter { $0.group == nil } }
+
+  /// Spec 3.2: without the `artifacts` op the drawer shows only uploaded
+  /// files, with this note.
+  public var generatedFilesNotice: String? {
+    supports(.artifacts) ? nil : Vocabulary.chatGeneratedFilesUnavailable
+  }
+
+  /// The text of the most recent user message in the open conversation —
+  /// what Ask again re-submits, verbatim.
+  public var lastUserMessageText: String? {
+    currentState.items.last { $0.kind == .user }?.text
+  }
+
+  /// Ask again is offered only for a turn that could safely be re-sent:
+  /// idle, sendable, and not read-only/uncertain/fatal (spec 3.2: disabled
+  /// while starting, running or uncertain).
+  public var canAskAgain: Bool {
+    guard canSend || currentState.draft.isEmpty else { return false }
+    guard lastUserMessageText != nil else { return false }
+    guard turn == .idle, pending.cancel == nil, pending.upload == nil else { return false }
+    let state = currentState
+    return !state.isReadOnly && !state.executionMayContinue && state.lastFatal == nil
+      && canIssueCommand
+  }
+
+  /// Re-submits the last user message text exactly, with no attachments.
+  ///
+  /// A draft the user had already typed (but not yet sent) is restored once
+  /// the re-send is issued — `setDraft`/`send()` would otherwise silently
+  /// discard it in favour of the resubmitted text.
+  public func askAgain() async {
+    guard canAskAgain, let text = lastUserMessageText else { return }
+    // The draft's TEXT is already pinned against a switch mid-`send()`, but
+    // not its DESTINATION: `setDraft(previousDraft)` below writes through
+    // `conversationKey`, which reads whatever conversation is CURRENTLY
+    // selected — if the user switched conversations while `send()` awaited,
+    // the restored draft would land in the wrong one. `key` pins the
+    // conversation this call started against, mirroring `send()`'s own
+    // `key`.
+    let key = conversationKey
+    let previousDraft = currentState.draft
+    setDraft(text)
+    await send()
+    if !previousDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+      mutate(key) { $0.draft = previousDraft }
+    }
+  }
+
+  /// Spec 3.9: a workspace (account/instance) change must not let a
+  /// previous workspace's successful refresh keep entitling the trust line
+  /// before anything has been refreshed against the new one. Called from
+  /// `AccountModel.onWorkspaceChanged`.
+  public func invalidateTrust() {
+    lastRefreshSucceeded = false
+  }
+
+  /// A workspace (account/instance) change drops the WHOLE chat directory
+  /// — not just the trust flag. `conversations` and `agents` are retained,
+  /// process-independent state that
+  /// `refreshConversations()`/`refreshAgents()` deliberately MERGE into
+  /// (`mergedByID` keeps a row the latest listing did not mention) rather
+  /// than replace, precisely so a listing lagging the same workspace never
+  /// drops a row it simply hasn't caught up to yet. That same merge is
+  /// exactly why a workspace switch must clear these arrays outright: a
+  /// previous workspace's rows are not "not yet caught up", they belong to
+  /// a different account/instance and must never be merged with the new
+  /// one's. `agentCards` and every per-conversation `states` transcript
+  /// cache are dropped for the same reason.
+  ///
+  /// A workspace switch must also drop the LIVE session, not just the cached
+  /// lists — spec 3.9's "a CLI configuration switch can never mix
+  /// workspaces" covers the connection itself, not only what the rail shows.
+  /// Without this, the very same sweep that invalidated these caches would
+  /// go on to reconcile the still-selected conversation against the NEW
+  /// workspace's `--all` listing, find it absent (it belongs to the OLD
+  /// workspace), and mislabel a perfectly live conversation "deleted on the
+  /// web" — the precedent for tearing down a live session on a configuration
+  /// change is `handleExecutablePathChanged()` below; this reuses the same
+  /// `disconnect(cancelRunningTurn:)`, only keyed explicitly (see that
+  /// method's `key` parameter) since `selectedConversationID` is cleared
+  /// right here, synchronously, before `disconnect`'s async body ever runs.
+  /// `directoryEpoch` is bumped too: `refreshConversations()` /
+  /// `refreshAgents()` treat it as a fence, discarding (and re-issuing once)
+  /// an in-flight listing from the OLD workspace that lands after this call
+  /// — otherwise `mergedByID` would repopulate the just-emptied rail with
+  /// workspace A's rows.
+  public func invalidateWorkspace() {
+    // Everything below is synchronous. The old child's records already
+    // queued behind this call (a late SESSION, an answer, CLI_EXIT) carry
+    // the old `connectionGeneration` and are dropped by `apply`'s check; a
+    // queued transition is cancelled; and the old controller is detached
+    // from the model HERE, then shut down on its own — the previous
+    // `disconnect(cancelRunningTurn:key:)` ran later, could reach whatever
+    // controller the NEW workspace had connected by then, and wrote the old
+    // child's stderr/abandonment notes into the new workspace's (just
+    // emptied) `states`.
+    connectionGeneration += 1
+    workspaceEpoch += 1
+    pendingTransition = nil
+    // A copy still fetching the previous workspace's transcript no longer
+    // holds the Copy button.
+    isCopyingTranscript = false
+    let doomed = controller
+    controller = nil
+    isConnected = false
+    sessionInfo = nil
+    connectionError = nil
+    deletedElsewhereNotice = nil
+    transportFailureSummary = nil
+    resetLiveFields()
+    conversations = []
+    // The previous workspace's locally inserted rows are not "pending" here.
+    pendingConversationIDs = []
+    agents = []
+    agentCards = []
+    agentCardsError = nil
+    states = [:]
+    lastRefreshSucceeded = false
+    directoryEpoch += 1
+    selectedConversationID = nil
+    // An in-flight `transition` needs no handle here: its `detach()` and
+    // `launch(_:)` both re-check `workspaceEpoch`/`connectionGeneration`
+    // after every suspension, and a controller `launch` had already
+    // assigned is exactly `doomed`.
+    if let doomed {
+      Task { _ = await doomed.shutdown(.graceful(cancelRunningTurn: nil)) }
+    }
+  }
+
+  /// Spec 3.9: a rename on the web updates the open conversation's title in
+  /// place; an archive marks it read-only and is otherwise left to the
+  /// Chats page's own filter (the row simply stops matching "active"
+  /// there); an id absent from `rows` shows the note and disconnects — a
+  /// running turn is not force-cancelled (only termination does that), but
+  /// the connection itself is torn down since the server no longer has this
+  /// conversation to talk to (or, for the "archived" case, cannot resume it
+  /// from here).
+  ///
+  /// `rows` MUST be a fresh, unmerged `chat sessions --all` listing — never
+  /// `chat.conversations` (which `mergedByID` deliberately keeps rows the
+  /// latest `--active` listing did not mention) and never an
+  /// `--active`-only listing (which cannot distinguish "archived" from
+  /// "deleted": both are simply absent). Only against an `--all` fetch is
+  /// "absent" proof of an actual delete rather than an archive or a caching
+  /// lag. See `ChatModelDirectory.fetchAllConversationsForReconciliation`.
+  ///
+  /// Idempotent — a conversation already flagged deleted does not
+  /// re-enter the notice/disconnect branch on every subsequent refresh
+  /// (each of which would otherwise flip `isShuttingDown` again and spawn
+  /// another no-op `disconnect` `Task`).
+  public func reconcileSelectedConversation(with rows: [ConversationRow]) {
+    guard let id = selectedConversationID, !id.hasPrefix("new:") else { return }
+    guard let fresh = rows.first(where: { $0.id == id }) else {
+      guard deletedElsewhereNotice == nil else { return }
+      deletedElsewhereNotice = Vocabulary.chatDeletedOnTheWeb
+      disconnectIfStillConnected(to: controller)
+      return
+    }
+    deletedElsewhereNotice = nil
+    if let index = conversations.firstIndex(where: { $0.id == id }) {
+      conversations[index] = fresh
+    }
+    // Read-only follows the listing both ways: archived elsewhere locks the
+    // composer, unarchived elsewhere unlocks it again. Unlocking is only
+    // done for the live session — a conversation shown without a connection
+    // may be read-only for another reason (no agent to resume it with).
+    if fresh.archived == true {
+      mutate(id) { $0.isReadOnly = true }
+    } else if fresh.archived == false, controller != nil, sessionInfo?.sessionID == id {
+      mutate(id) { $0.isReadOnly = false }
+    }
+  }
+
+  /// A mutation the DESKTOP itself just performed (today: a Chats-page
+  /// delete) reconciles silently — the user did it, there is nothing on the
+  /// web to explain, and it may well be a reversible soft delete. Never the "deleted on the web" wording, which
+  /// `reconcileSelectedConversation` reserves for a refresh that finds the
+  /// row genuinely gone server-side.
+  public func reconcileLocallyDeletedConversation(_ id: String) {
+    conversations.removeAll { $0.id == id }
+    pendingConversationIDs.remove(id)
+    guard selectedConversationID == id else { return }
+    deletedElsewhereNotice = nil
+    disconnectIfStillConnected(to: controller)
+  }
+
+  /// Tears down `target` — the connection of the conversation just found
+  /// deleted — once any transition in flight has settled, and only if it is
+  /// still the live connection. A switch the user started meanwhile already
+  /// detached it; the connection that switch produced belongs to another
+  /// conversation and must not be closed, nor its launch refused by a
+  /// shutdown flag raised on the deleted conversation's behalf.
+  private func disconnectIfStillConnected(to target: ChatSessionController?) {
+    guard let target else { return }
+    Task {
+      while let running = transitionTask { await running.value }
+      guard controller === target else { return }
+      _ = await disconnect(cancelRunningTurn: false)
+    }
+  }
+
+  /// The server's 409 on send while another client is already answering
+  /// this conversation (spec 3.9). The real code is `turn_in_flight` —
+  /// `app/api/agent_sessions.py:309` raises `409 {"code":
+  /// "turn_in_flight"}` server-side, and `cli/commands/chat_jsonl.py:591`
+  /// emits the same code for its own local refusal via `CLI_ERROR` —
+  /// verified read-only on `pd-desktop-web-ia-parity`. Nothing anywhere
+  /// emits the invented `conversation_busy` this constant used to hold,
+  /// which made the whole branch below dead code.
+  static let turnInFlightCode = "turn_in_flight"
+  /// The previous request on this connection may still be running — not a
+  /// flat rejection, so it must never share that code's wording.
+  static let sessionUncertainCode = "session_uncertain"
+
+  /// The wording `failSend` records for a rejected send: the spec's own
+  /// copy for the named 409, a general fallback for most other rejections,
+  /// and — for `session_uncertain` — no tag at all: `executionMayContinue`'s
+  /// own uncertainty banner already tells the truthful story ("may still be
+  /// running"), and tagging the same event "could not accept that message"
+  /// would flatly contradict it.
+  static func rejectionText(code: String) -> String? {
+    switch code {
+    case turnInFlightCode: return Vocabulary.chatAnsweringElsewhere
+    case sessionUncertainCode: return nil
+    default: return Vocabulary.chatSendRejected
+    }
+  }
+
+  /// The server's own 409 arrives as a `TURN_END` with `outcome:
+  /// "http_error"` and the code buried at `error.body.detail.code` —
+  /// never as a `CLI_ERROR` (that path is only the CLI's own LOCAL
+  /// refusal, `cli_error(..., "turn_in_flight", ...)` in `chat_jsonl.py`,
+  /// before it ever asks the server). Both paths must recognize the same
+  /// code.
+  private func refreshAfterConversationBusy() {
+    Task { [weak self] in
+      guard let self else { return }
+      await self.refreshConversations()
+      guard case .success(let executable) = self.executableLocator() else { return }
+      if let rows = await self.fetchAllConversationsForReconciliation(executable: executable) {
+        self.reconcileSelectedConversation(with: rows)
+      }
+    }
+  }
+
+  /// Test seam: pins `selectedConversationID` without a real transition, so
+  /// `reconcileSelectedConversation(with:)` can be exercised without
+  /// spawning a CLI child.
+  func selectConversationForTesting(_ id: String) {
+    selectedConversationID = id
+  }
+
+  // MARK: - Agent selector and suggestion chips
+
+  /// The `AgentCard` behind the currently open conversation's agent, if
+  /// known — resolved via the conversation's `agentID` against the loaded
+  /// `agentCards` (moved from `ChatComposerView` so it is directly
+  /// testable).
+  public var currentAgentCard: AgentCard? {
+    guard let conversationID = selectedConversationID,
+      let agentID = conversations.first(where: { $0.id == conversationID })?.agentID
+    else { return nil }
+    return agentCards.first { $0.id == agentID }
+  }
+
+  /// The composer's agent-selector label (spec 3.2): "Agnes" only when the
+  /// resolved card is genuinely the account's default. While `agentCards`
+  /// has not loaded, failed, or does not (yet) contain a matching row, this
+  /// falls back to the plain `AgentRow` name the conversation list already
+  /// has — never the brand name for a named agent.
+  public var currentAgentSelectorLabel: String {
+    if let card = currentAgentCard {
+      return card.ownership.kind == "default"
+        ? Vocabulary.brandDefaultName : (card.name ?? card.slug ?? Vocabulary.brandDefaultName)
+    }
+    if let name = agentForCurrentConversation?.name, !name.isEmpty {
+      return name
+    }
+    return Vocabulary.brandDefaultName
+  }
+
+  /// Spec 3.2's agent-scoped intro: shown for an EMPTY conversation (never
+  /// one with any items yet) whose session names a named, non-default
+  /// agent — from Agents → Chat, the composer's own selector, or a resumed
+  /// conversation that never got a first message (gated on the session's
+  /// agent rather than on whether the conversation was just opened fresh —
+  /// a resumed, still-empty agent-scoped conversation gets the same intro
+  /// a freshly opened one does).
+  public var agentScopedIntroAgent: AgentCard? {
+    guard currentState.items.isEmpty, let agentID = sessionInfo?.agentID else { return nil }
+    guard let card = agentCards.first(where: { $0.id == agentID }) else { return nil }
+    guard card.ownership.kind != "default" else { return nil }
+    return card
+  }
+
+  /// The account's default agent (`ownership.kind == "default"`) — the
+  /// implicit target of a "Suggested for you" chip clicked before any
+  /// conversation exists.
+  public var defaultAgentSlug: String? {
+    agentCards.first { $0.ownership.kind == "default" }?.slug
+  }
+
+  /// Why a "Suggested for you" chip cannot be tapped right now; `nil` when
+  /// it may be.
+  public var suggestionChipBlockedReason: String? {
+    if isTransitioning { return ChatGateReason.startingConversation }
+    if defaultAgentSlug == nil { return ChatGateReason.noDefaultAgent }
+    return nil
+  }
+
+  /// Spec 3.2: a "Suggested for you" chip clicked from the empty state (no
+  /// conversation open yet) opens a new conversation with the account's
+  /// default agent and sends the prompt as the first message once the
+  /// session is connected — never `setDraft` before a connection exists, so
+  /// a failed launch cannot strand the prompt in an unrelated conversation's
+  /// draft (the launch failure's own `connectionError` is what surfaces the
+  /// error). A chip inside an already-open conversation keeps using
+  /// `sendSuggestion(_:)` instead.
+  public func sendSuggestionFromEmptyState(_ text: String) async {
+    guard suggestionChipBlockedReason == nil, let slug = defaultAgentSlug else { return }
+    await openNew(agentSlug: slug)
+    // `canSend` alone would always read `false` here — its own empty-draft
+    // check fires before `setDraft` below ever runs. `canIssueCommand` is
+    // the same connection-liveness gate without that check; a failed launch
+    // already left `connectionError` set for the empty state's banner, so
+    // there is nothing more to surface here.
+    guard canIssueCommand else { return }
+    setDraft(text)
+    await send()
+  }
+
+  /// The empty state's typed first message goes the suggestion chip's way —
+  /// open the default agent, then send the text as the new conversation's
+  /// first message. The draft moves only once a child actually connected.
+  /// If the launch fails, the model returns to the empty state with the
+  /// draft still in its composer and `connectionError` shown, so Send can
+  /// retry — a placeholder conversation with no connection could never send
+  /// it.
+  private func sendFirstMessageFromEmptyState() async {
+    guard firstMessageBlockedReason == nil, let slug = defaultAgentSlug else { return }
+    let emptyKey = conversationKey
+    let text = currentState.draft
+    await openNew(agentSlug: slug)
+    guard conversationKey != emptyKey else { return }
+    guard controller != nil else {
+      let failedKey = conversationKey
+      selectedConversationID = nil
+      if failedKey != emptyKey { pruneIfEmpty(failedKey) }
+      return
+    }
+    mutate(emptyKey) { $0.draft = "" }
+    pruneIfEmpty(emptyKey)
+    setDraft(text)
+    guard canIssueCommand else { return }
+    await send()
+  }
+
   public func setDraft(_ text: String) {
     mutate(conversationKey) { $0.draft = text }
   }
@@ -256,18 +688,27 @@ public final class ChatModel: ObservableObject {
     await transition(.resume(conversationID: conversationID))
   }
 
+  /// Spec 3.2: "New chat" disconnects the
+  /// current conversation exactly like `openNew`/`select` would (`detach()`
+  /// marks a running turn `executionMayContinue` rather than dropping it)
+  /// and lands on the empty chat state — no conversation selected, no CLI
+  /// child spawned. Picking an agent happens afterward, from the chat
+  /// screen's own agent picker, not from a rail-level modal up front.
+  public func beginNewConversation() async {
+    await transition(.none)
+  }
+
   /// The coordinator. Requests coalesce — the latest wins — and the previous
   /// connection is shut down to real process exit before the next launch.
   ///
   /// A `Task` handle, not a bare `isTransitioning` bool: the bool alone let a
   /// coalesced caller's `await` return the instant it had merely *recorded*
-  /// its request, before the transition it asked for had actually happened
-  /// — `await model.select(id); render(model.currentState)` would then
-  /// intermittently read the previous conversation's state. Every caller in
-  /// a burst now awaits the same `Task`, so no `await` returns before the
-  /// whole coalesced loop (every `detach()`/`launch()` pair it ran) has
-  /// finished. `isTransitioning` remains published for the UI.
-  /// Latched synchronously by
+  /// its request, before the transition it asked for had actually happened —
+  /// `await model.select(id); render(model.currentState)` would then
+  /// intermittently read the previous conversation's state. Every caller in a
+  /// burst now awaits the same `Task`, so no `await` returns before the whole
+  /// coalesced loop (every `detach()`/`launch()` pair it ran) has finished.
+  /// `isTransitioning` remains published for the UI. Latched synchronously by
   /// `TerminationCoordinator.beginTermination` before it does anything else
   /// (including creating the `Task` that calls `disconnect`). Once set, no
   /// later switch request may start a new child — checked here so a switch
@@ -292,15 +733,27 @@ public final class ChatModel: ObservableObject {
       await running.value
       return
     }
+    // Latched synchronously here, before the coordinator `Task` is even
+    // created — mirroring `isTerminating`/`beginTerminating()`. Setting it
+    // inside the `Task`'s own body instead left a window between this call
+    // returning control (at the `await task.value` below) and the task's
+    // body actually running: a reader on the MainActor in that window (the
+    // empty state's `suggestionChipBlockedReason`, say) could observe
+    // `isTransitioning == false` even though a transition had already been
+    // requested and `transitionTask` was already non-nil.
+    isTransitioning = true
     let task = Task { @MainActor in
-      isTransitioning = true
       defer {
         isTransitioning = false
         transitionTask = nil
       }
       while let next = pendingTransition {
         pendingTransition = nil
+        let epoch = workspaceEpoch
         await detach()
+        // A workspace change during `detach()` cancels this request: it
+        // named the previous workspace's conversation.
+        guard epoch == workspaceEpoch else { continue }
         await launch(next)
       }
     }
@@ -310,6 +763,7 @@ public final class ChatModel: ObservableObject {
 
   private func detach() async {
     guard let controller else { return }
+    let epoch = workspaceEpoch
     // Detaching keeps the session and does not cancel the run: a REPL
     // disconnect does the same today.
     if turn.isActive {
@@ -319,6 +773,9 @@ public final class ChatModel: ObservableObject {
       }
     }
     _ = await controller.shutdown(.graceful(cancelRunningTurn: nil))
+    // `invalidateWorkspace()` already reset the model and dropped this
+    // controller; its evidence belongs to the previous workspace.
+    guard epoch == workspaceEpoch else { return }
     // The controller (and the evidence it alone can read) is about to be
     // dropped — capture it into the retained state before that happens, not
     // after, or it is gone for good.
@@ -343,19 +800,15 @@ public final class ChatModel: ObservableObject {
   /// surfaced on the right conversation's transcript rather than silently
   /// discarded along with `pending`.
   private func clearLiveState(key: String) {
-    // A delta buffered inside the current throttle
-    // window must be settled into `key`'s transcript before anything else
-    // resets — otherwise the tail of a still-streaming answer silently
-    // disappears on detach/disconnect, and a leftover scheduled flush can
-    // later misapply a stale buffer to whatever conversation is live by
-    // then. `flushDeltas` itself cancels `flushTask` and empties the buffer
-    // when there is something to flush; the explicit reset below is a
-    // backstop for the case there was nothing pending.
+    // A delta buffered inside the current throttle window must be settled
+    // into `key`'s transcript before anything else resets — otherwise the
+    // tail of a still-streaming answer silently disappears on
+    // detach/disconnect, and a leftover scheduled flush can later misapply
+    // a stale buffer to whatever conversation is live by then.
+    // `flushDeltas` itself cancels `flushTask` and empties the buffer when
+    // there is something to flush; the explicit reset below is a backstop
+    // for the case there was nothing pending (`resetLiveFields`).
     flushDeltas(key: key)
-    flushTask?.cancel()
-    flushTask = nil
-    deltaBuffer.removeAll()
-    deltaBufferKey = nil
     if pending.history != nil {
       appendActivity(
         "History request abandoned: the connection closed before a result arrived.",
@@ -372,6 +825,17 @@ public final class ChatModel: ObservableObject {
           + "(target \(cancel.target)).",
         raw: nil, key: key)
     }
+    resetLiveFields()
+  }
+
+  /// The write-free half of `clearLiveState(key:)`: resets every live
+  /// connection field without touching any transcript — what a workspace
+  /// change needs, since there is no conversation left to note anything in.
+  private func resetLiveFields() {
+    flushTask?.cancel()
+    flushTask = nil
+    deltaBuffer.removeAll()
+    deltaBufferKey = nil
     turn = .idle
     pending = PendingCommands()
     openAgentItemID = nil
@@ -383,6 +847,13 @@ public final class ChatModel: ObservableObject {
     // to a turn whose connection just ended; nothing will ever correlate it
     // again.
     sendTexts.removeAll()
+    // A surface gated on a capability or a file listing must never stay
+    // unlocked/populated after the process that reported it is gone.
+    capabilities = []
+    sessionFiles = []
+    sessionFilesConversationID = nil
+    sessionFilesTruncated = false
+    filesError = nil
   }
 
   /// Reads the controller's stderr tail and retained-byte counter into the
@@ -398,18 +869,17 @@ public final class ChatModel: ObservableObject {
   }
 
   private func launch(_ request: Transition) async {
-    // A queued transition must not start a child
-    // after shutdown has begun — `disconnect()` sets `isShuttingDown` before
-    // awaiting this task, so a `launch(_:)` that has not yet reached this
-    // line has nothing else guaranteeing it won't spawn an orphan.
+    // A queued transition must not start a child after shutdown has begun —
+    // `disconnect()` sets `isShuttingDown` before awaiting this task, so a
+    // `launch(_:)` that has not yet reached this line has nothing else
+    // guaranteeing it won't spawn an orphan.
     //
-    // `isShuttingDown` alone is not enough —
-    // `disconnect()` resets it in a `defer` on return, and it can finish
-    // (and the coordinator can already have replied `true`) before a switch
-    // requested just beforehand ever reaches this guard. `isTerminating`
-    // never resets, so it still catches that case even though
-    // `transition(_:)`'s own guard above should already have stopped a
-    // fresh request from getting this far.
+    // `isShuttingDown` alone is not enough — `disconnect()` resets it in a
+    // `defer` on return, and it can finish (and the coordinator can already
+    // have replied `true`) before a switch requested just beforehand ever
+    // reaches this guard. `isTerminating` never resets, so it still catches
+    // that case even though `transition(_:)`'s own guard above should
+    // already have stopped a fresh request from getting this far.
     guard !isShuttingDown, !isTerminating else { return }
     connectionGeneration += 1
     transportFailureSummary = nil
@@ -417,10 +887,20 @@ public final class ChatModel: ObservableObject {
     let generation = connectionGeneration
     connectionError = nil
     sessionInfo = nil
+    // Spec 3.9: any earlier "deleted on the web" notice belongs to whatever
+    // was open before this transition — every destination (a fresh
+    // conversation, a resumed one, or the empty state) starts without it.
+    deletedElsewhereNotice = nil
 
     let key: String
     let arguments: [String]
     switch request {
+    case .none:
+      // Nothing to launch: `detach()` (already run by `transition(_:)`
+      // before this call) tore down any previous connection, and the empty
+      // chat state needs no key/state of its own.
+      selectedConversationID = nil
+      return
     case .new(let slug):
       key = "new:\(UUID().uuidString)"
       // `--agent` never a positional slug: a slug equal to a subcommand name
@@ -477,7 +957,12 @@ public final class ChatModel: ObservableObject {
 
     switch await controller.start() {
     case .ready(let info):
-      guard generation == connectionGeneration else { return }
+      guard generation == connectionGeneration else {
+        // Overtaken while starting (a workspace change): nobody else owns
+        // this child now, so it is reaped here rather than left running.
+        _ = await controller.shutdown(.graceful(cancelRunningTurn: nil))
+        return
+      }
       isConnected = true
       sessionInfo = info
       adopt(info, key: key)
@@ -491,6 +976,9 @@ public final class ChatModel: ObservableObject {
       // race a still-live previous child. `shutdown` is idempotent, so this
       // is a no-op beyond waiting when the controller's own reap already won.
       _ = await controller.shutdown(.forced)
+      // A workspace change during startup already dropped this controller
+      // and every state; nothing here may be written back.
+      guard generation == connectionGeneration else { return }
       // Capture whatever the child said on stderr before startup failed —
       // often the only clue why (e.g. a bad CLI flag, a missing agent) — and
       // only then decide whether the placeholder state is worth keeping.
@@ -543,12 +1031,11 @@ public final class ChatModel: ObservableObject {
       ? NextActionsTrailer.parse(message.content)
       : NextActionsTrailer.Result(text: message.content, actions: [])
     let kind: TranscriptItem.Kind
-    // The spec calls a non-standard history role
-    // "rendered as inspectable entries" — carrying the original message
-    // payload onto the item is what makes that literally true, now that
-    // `TranscriptItem.raw` is a `JSONValue?` a view can format lazily
-    // instead of a pre-formatted string this method would have
-    // had to build eagerly.
+    // The spec calls a non-standard history role "rendered as inspectable
+    // entries" — carrying the original message payload onto the item is what
+    // makes that literally true, now that `TranscriptItem.raw` is a
+    // `JSONValue?` a view can format lazily instead of a
+    // pre-formatted string this method would have had to build eagerly.
     var raw: JSONValue?
     switch message.role {
     case "user": kind = .user
@@ -572,13 +1059,18 @@ public final class ChatModel: ObservableObject {
       isOpen: false,
       isPersisted: true,
       contentTruncated: message.contentTruncated,
-      raw: raw
+      raw: raw,
+      createdAt: message.createdAt
     )
   }
 
   // MARK: - Commands
 
   public func send() async {
+    if isEmptyChatState {
+      await sendFirstMessageFromEmptyState()
+      return
+    }
     // Reserve before the first suspension: `canSend` alone cannot serialize
     // two callers that both read it before either wrote.
     guard canSend, let controller else { return }
@@ -600,7 +1092,7 @@ public final class ChatModel: ObservableObject {
     } catch {
       // Never auto-retry a send.
       failSend(
-        opID: opID, key: key, code: "not sent: \(error.localizedDescription)", sentText: text)
+        opID: opID, key: key, tag: "not sent: \(error.localizedDescription)", sentText: text)
     }
   }
 
@@ -625,52 +1117,62 @@ public final class ChatModel: ObservableObject {
   /// `handleExecutablePathChanged()` below (Settings changing the CLI path
   /// while connected).
   ///
-  /// `isShuttingDown` is set, and any in-flight
-  /// `transitionTask` awaited, BEFORE the `controller` guard below — not
-  /// after. `transition()` runs `detach()` then `launch(next)` on the
-  /// MainActor with real suspension points in between (each an actor hop
-  /// into `ChatSessionController`), so a caller landing between them would
-  /// otherwise see `self.controller == nil` — the state right after
-  /// `detach()` clears the outgoing controller but before `launch()`
-  /// assigns the incoming one — and return `.graceful` immediately. That
-  /// let the still-running `launch()` go on to spawn a brand new child for
-  /// the destination conversation with nothing left to ever shut it down.
-  /// Awaiting `transitionTask` first lets that pair finish: `detach()`'s own
-  /// shutdown call handles the outgoing controller, and `launch(_:)`'s own
-  /// `isShuttingDown` guard (see below) stops the incoming one from ever
-  /// starting, so there is always exactly one coherent outcome by the time
-  /// this guard runs.
-  public func disconnect(cancelRunningTurn: Bool) async -> ShutdownOutcome {
+  /// `isShuttingDown` is set, and any in-flight `transitionTask` awaited,
+  /// BEFORE the `controller` guard below — not after. `transition()` runs
+  /// `detach()` then `launch(next)` on the MainActor with real suspension
+  /// points in between (each an actor hop into `ChatSessionController`), so
+  /// a caller landing between them would otherwise see `self.controller ==
+  /// nil` — the state right after `detach()` clears the outgoing controller
+  /// but before `launch()` assigns the incoming one — and return `.graceful`
+  /// immediately. That let the still-running `launch()` go on to spawn a
+  /// brand new child for the destination conversation with nothing left to
+  /// ever shut it down. Awaiting `transitionTask` first lets that pair
+  /// finish: `detach()`'s own shutdown call handles the outgoing controller,
+  /// and `launch(_:)`'s own `isShuttingDown` guard (see below) stops the
+  /// incoming one from ever starting, so there is always exactly one
+  /// coherent outcome by the time this guard runs.
+  ///
+  /// `key` lets a caller that has ALREADY cleared `selectedConversationID` —
+  /// `invalidateWorkspace()` below must do this synchronously, before this
+  /// async body even starts running — still capture retention and post
+  /// abandonment messages against the conversation that was actually live,
+  /// rather than the empty `conversationKey` a cleared selection would
+  /// otherwise resolve to. Every existing caller omits it and keeps reading
+  /// the live `conversationKey`, unchanged.
+  public func disconnect(cancelRunningTurn: Bool, key explicitKey: String? = nil) async
+    -> ShutdownOutcome
+  {
     isShuttingDown = true
     defer { isShuttingDown = false }
     if let running = transitionTask {
       await running.value
     }
     guard let controller else { return .graceful }
+    let key = explicitKey ?? conversationKey
     let policy: ShutdownPolicy = .graceful(
       cancelRunningTurn: cancelRunningTurn ? turn.opID : nil)
     let outcome = await controller.shutdown(policy)
-    await captureRetention(from: controller, key: conversationKey)
+    await captureRetention(from: controller, key: key)
     self.controller = nil
     isConnected = false
-    // `detach()` already reset the live-turn fields on its own
-    // teardown path; `disconnect` must too, or the model keeps reporting a
-    // running turn (and a live watchdog) against a controller that is
-    // already `nil`.
-    clearLiveState(key: conversationKey)
+    // `detach()` already reset the live-turn fields on its own teardown
+    // path; `disconnect` must too, or the model keeps reporting a running
+    // turn (and a live watchdog) against a controller that is already
+    // `nil`.
+    clearLiveState(key: key)
     if outcome == .remoteExecutionUnknown {
-      mutate(conversationKey) { $0.executionMayContinue = true }
+      mutate(key) { $0.executionMayContinue = true }
     }
     return outcome
   }
 
-  /// Called by Settings when the configured
-  /// Agnes CLI path changes while a conversation is connected. The live
-  /// child was launched from the OLD executable, so leaving it running would
-  /// silently contradict what Settings now shows as selected — this
-  /// disconnects it (never cancelling a running turn; only termination does
-  /// that) and leaves the conversation's existing `lastDisconnection` banner
-  /// as an explicit reconnect notice. A no-op while nothing is connected.
+  /// Called by Settings when the configured Agnes CLI path changes while a
+  /// conversation is connected. The live child was launched from the OLD
+  /// executable, so leaving it running would silently contradict what
+  /// Settings now shows as selected — this disconnects it (never cancelling
+  /// a running turn; only termination does that) and leaves the
+  /// conversation's existing `lastDisconnection` banner as an explicit
+  /// reconnect notice. A no-op while nothing is connected.
   ///
   /// A launch still waiting for SESSION (`isConnected` false, but a
   /// controller or transition in flight) counts too, or its child — started
@@ -709,8 +1211,8 @@ public final class ChatModel: ObservableObject {
     let key = conversationKey
 
     switch record {
-    case .hello:
-      break
+    case .hello(let hello):
+      capabilities = Set(hello.capabilities)
 
     case .session(let info):
       sessionInfo = info
@@ -784,7 +1286,17 @@ public final class ChatModel: ObservableObject {
       controller = nil
       isConnected = false
       if let priorController {
-        Task { await self.captureRetention(from: priorController, key: key) }
+        let epoch = workspaceEpoch
+        Task {
+          let tail = await priorController.stderrTail()
+          let bytes = await priorController.retainedBytes()
+          // The workspace may have changed while reading.
+          guard epoch == self.workspaceEpoch else { return }
+          self.mutate(key) {
+            $0.stderrTail = tail
+            $0.retainedBytes = bytes
+          }
+        }
       }
     }
   }
@@ -823,9 +1335,28 @@ public final class ChatModel: ObservableObject {
     if end.droppedRecords > 0 {
       tags.append(TranscriptTag.recordsDropped(end.droppedRecords))
     }
-    if end.outcome != .finished { tags.append(end.outcome.wireValue) }
+    // The server's own `turn_in_flight` 409 arrives here as `outcome:
+    // "http_error"` with the code at `error.body.detail.code` — never a
+    // `CLI_ERROR` (`chat_jsonl.py:330-333` classifies a 409 caught calling
+    // the server as `outcome: "http_error"` on `TURN_END`). Rendering
+    // `end.outcome.wireValue` unconditionally used to tag the bubble with
+    // the raw protocol string `http_error` — precisely what spec §1/§3.2
+    // say the web never shows — and fired no refresh, so spec 3.9's rule
+    // was dead code on this, the ONLY path the real server 409 actually
+    // takes.
+    let isConversationBusy = end.outcome == .httpError && end.httpErrorCode == Self.turnInFlightCode
+    if isConversationBusy {
+      tags.append(Vocabulary.chatAnsweringElsewhere)
+    } else if end.outcome != .finished {
+      tags.append(end.outcome.wireValue)
+    }
 
     if turn.opID == end.opID {
+      // "…with a refresh" (spec 3.9) — only for the turn this model is
+      // still actually tracking, the same scoping the `CLI_ERROR` local-
+      // refusal path (`applyCLIError`) uses; a stale/duplicate `TURN_END`
+      // for an op this model has already moved past must not re-trigger it.
+      if isConversationBusy { refreshAfterConversationBusy() }
       if openAgentItemID != nil {
         // The normal case: the answer is still streaming (or never closed by
         // an earlier TEXT_MESSAGE_END) — finalize it in place.
@@ -856,20 +1387,34 @@ public final class ChatModel: ObservableObject {
       // the safer default — the user item is the one guaranteed to exist for
       // every turn, so it must always carry the tag on its own; whether a
       // rendered row should suppress a tag it can see already shown on its
-      // paired bubble is a display decision the view makes, not a data
-      // decision for this model.
-      if !tags.isEmpty {
+      // paired bubble is a display decision for Task 7, not a data decision
+      // for this model. The server's own `turn_in_flight` 409 rejects the
+      // send just as surely as the CLI's local refusal does (`failSend`,
+      // below) — the message never reached anything — so it gets the
+      // composer text back the same way, rather than silently dropping it as
+      // this used to (only `sendTexts[end.opID] = nil`, no restore). Popped
+      // BEFORE the mutate closure so the "nothing is lost to a refusal" rule
+      // applies even if this branch has no other tags to append (kept for
+      // symmetry with `failSend`, though `isConversationBusy` always adds
+      // one today).
+      let restoredDraftText = isConversationBusy ? sendTexts.removeValue(forKey: end.opID) : nil
+      if !tags.isEmpty || restoredDraftText != nil {
         mutate(key) { state in
           if let index = state.items.firstIndex(where: { $0.id == end.opID }) {
             state.items[index].tags.append(contentsOf: tags)
           }
+          if let restoredDraftText,
+            state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+          {
+            state.draft = restoredDraftText
+          }
         }
       }
-      // A clean finish means the turn's items are now
-      // persisted server-side. Marking them here — rather than leaving that
-      // to a later history fetch — is what lets `applyHistory`'s
-      // reconciliation replace them with the server's own rows instead of
-      // keeping a second, "unconfirmed" copy alongside those rows. Gated on
+      // A clean finish means the turn's items are now persisted
+      // server-side. Marking them here — rather than leaving that to a
+      // later history fetch — is what lets `applyHistory`'s reconciliation
+      // replace them with the server's own rows instead of keeping a
+      // second, "unconfirmed" copy alongside those rows. Gated on
       // `!end.marksSessionUncertain` even though `.finished` should never
       // pair with an unknown remote state in practice — a turn the protocol
       // itself cannot vouch for must never be marked as safely persisted.
@@ -937,14 +1482,26 @@ public final class ChatModel: ObservableObject {
     let label = "\(error.code)\(error.reason.map { " (\($0))" } ?? "")"
 
     if let opID = error.opID, turn.opID == opID {
-      // A rejected send has exactly one CLI_ERROR and no lifecycle.
-      failSend(opID: opID, key: key, code: "not sent: \(label)")
+      // A rejected send has exactly one CLI_ERROR and no lifecycle. Spec
+      // 3.9: the server's `turn_in_flight` 409 renders its own named
+      // wording rather than a raw code (Task 8). This is the CLI's own
+      // LOCAL refusal path — the server's 409 arrives instead as a
+      // `TURN_END` `http_error`, handled in `applyTurnEnd`.
+      failSend(opID: opID, key: key, tag: Self.rejectionText(code: error.code))
+      // "…with a refresh" — the 409 means someone else is mid-turn on
+      // this conversation right now, so the listing (which reflects
+      // `last_message_at`/state) and the conversation's own history are
+      // both worth re-checking immediately rather than waiting for the
+      // next scheduled sweep.
+      if error.code == Self.turnInFlightCode {
+        refreshAfterConversationBusy()
+      }
     }
     if let opID = error.opID, pending.cancel?.opID == opID { pending.cancel = nil }
     if let opID = error.opID, pending.upload == opID { pending.upload = nil }
     if let opID = error.opID, pending.history == opID { pending.history = nil }
 
-    if error.code == "session_uncertain" {
+    if error.code == Self.sessionUncertainCode {
       mutate(key) {
         $0.executionMayContinue = true
         $0.uncertainOpID = error.uncertainOpID ?? $0.uncertainOpID
@@ -960,7 +1517,13 @@ public final class ChatModel: ObservableObject {
   /// op that still owns `turn` may reset it (and its watchdog). The item tag
   /// and the draft restore are keyed by `key` and always apply — `sentText`
   /// carries the text because a teardown already emptied `sendTexts`.
-  private func failSend(opID: String, key: String, code: String, sentText: String? = nil) {
+  ///
+  /// `tag`: the text this rejection appends to the originating user item,
+  /// `nil` when the rejection is better left to another, more truthful
+  /// indicator already on screen (`Self.rejectionText`'s `session_uncertain`
+  /// case). The raw wire code always still reaches the activity feed via
+  /// `applyCLIError`'s own `appendActivity` call, regardless of `tag`.
+  private func failSend(opID: String, key: String, tag: String?, sentText: String? = nil) {
     let text = sendTexts.removeValue(forKey: opID) ?? sentText
     if turn.opID == opID {
       turn = .idle
@@ -968,8 +1531,8 @@ public final class ChatModel: ObservableObject {
       watchdog = nil
     }
     mutate(key) { state in
-      if let index = state.items.firstIndex(where: { $0.id == opID }) {
-        state.items[index].tags.append(code)
+      if let tag, let index = state.items.firstIndex(where: { $0.id == opID }) {
+        state.items[index].tags.append(tag)
       }
       // The composer gets the text back; nothing is lost to a refusal.
       if let text, state.draft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
@@ -1000,12 +1563,11 @@ public final class ChatModel: ObservableObject {
     clearLiveState(key: key)
     mutate(key) { $0.lastDisconnection = summary }
     if sawCLIExit { isConnected = false }
-    // A `CLI_EXIT` landing while
-    // `TerminationCoordinator` is already inside its bounded shutdown wait
-    // must not spawn `agnes chat sessions` — that child can outlive
-    // `reply(true)`. `refreshConversations()` guards this itself too, but
-    // refusing to even schedule the `Task` here is one fewer place a future
-    // caller could reintroduce the same window.
+    // A `CLI_EXIT` landing while `TerminationCoordinator` is already inside
+    // its bounded shutdown wait must not spawn `agnes chat sessions` — that
+    // child can outlive `reply(true)`. `refreshConversations()` guards this
+    // itself too, but refusing to even schedule the `Task` here is one
+    // fewer place a future caller could reintroduce the same window.
     guard !isTerminating else { return }
     Task { await self.refreshConversations() }
   }
@@ -1041,9 +1603,9 @@ public final class ChatModel: ObservableObject {
   /// for; `clearLiveState` clears both together on teardown, so a task that
   /// wakes after the conversation has since switched finds a mismatch and
   /// does nothing instead of misapplying stale text to the wrong
-  /// conversation's items. Belt-and-suspenders on top
-  /// of `flushTask?.cancel()`, which alone cannot stop a task already past
-  /// its `Task.sleep` when teardown runs.
+  /// conversation's items. Belt-and-suspenders on top of
+  /// `flushTask?.cancel()`, which alone cannot stop a task already past its
+  /// `Task.sleep` when teardown runs.
   private var deltaBufferKey: String?
   private var throttle = TranscriptPublishThrottle()
   private var flushTask: Task<Void, Never>?
@@ -1129,18 +1691,18 @@ public final class ChatModel: ObservableObject {
   /// The one place an activity item's id is minted.
   static func activityID() -> String { "activity-\(UUID().uuidString)" }
 
-  /// `internal`, not `private`: `ChatModelDirectory.swift`
-  /// reuses this instead of hand-rolling its own copy of the same
-  /// `TranscriptItem(kind: .activity, …)` shape — the same reasoning already
-  /// applied to `pending` and `conversationsError`/`agentsError` above.
+  /// `internal`, not `private`: `ChatModelDirectory.swift` reuses this instead
+  /// of hand-rolling its own copy of the same `TranscriptItem(kind: .activity,
+  /// …)` shape — the same reasoning already applied to `pending` and
+  /// `conversationsError`/`agentsError` above.
   func appendActivity(_ text: String, raw: JSONValue?, key: String? = nil) {
-    // The raw payload is stored as-is,
-    // never pretty-printed here. `JSONValue.prettyPrinted`'s own doc comment
-    // says this is never done on arrival; formatting a `HELLO.limits.
-    // event_payload_bytes`-sized (up to 4 MiB) payload synchronously, on the
-    // main actor, for every tool call/result/unknown event/refusal was
-    // exactly that violation. The inspector views format lazily, off the
-    // main actor, only for the item the user actually expands.
+    // The raw payload is stored as-is, never pretty-printed here.
+    // `JSONValue.prettyPrinted`'s own doc comment says this is never done on
+    // arrival; formatting a `HELLO.limits. event_payload_bytes`-sized (up to
+    // 4 MiB) payload synchronously, on the main actor, for every tool
+    // call/result/unknown event/refusal was exactly that violation. The
+    // inspector views format lazily, off the main actor, only for the item
+    // the user actually expands.
     appendItem(
       TranscriptItem(
         id: Self.activityID(),
@@ -1162,10 +1724,10 @@ public final class ChatModel: ObservableObject {
     states[key] = state
   }
 
-  /// Flips an item from "local, unresolved" to
-  /// "persisted server-side" in place, clearing `isUnconfirmed` at the same
-  /// time — a clean finish is proof positive, not merely "no longer flagged
-  /// suspicious", so leaving a stale `true` behind would be its own lie.
+  /// Flips an item from "local, unresolved" to "persisted server-side" in
+  /// place, clearing `isUnconfirmed` at the same time — a clean finish is
+  /// proof positive, not merely "no longer flagged suspicious", so leaving
+  /// a stale `true` behind would be its own lie.
   private func markPersisted(itemID: String, key: String) {
     mutate(key) { state in
       if let index = state.items.firstIndex(where: { $0.id == itemID }) {

@@ -5,141 +5,196 @@ description: Attach named live-data queries to an Agnes Artifact so its charts a
 
 # Live data for Agnes Artifacts
 
-Companion to the `artifact-publisher` skill — read that one first for how to
-publish, version and share an artifact at all. This skill covers the one
-addition wave 2 makes: a version can carry named SQL queries whose results the
-document reads and refreshes at read time, instead of numbers baked into the
-HTML at publish time.
+Companion to the `artifact-publisher` skill — read that first for
+publishing, versions and sharing. Here: a version can carry named SQL
+queries over the Agnes catalog; the document reads their results when it is
+opened and can refresh them, instead of numbers baked in at publish time.
 
-Design: `docs/superpowers/specs/2026-09-22-artifacts-wave2-design.md` §2.
+## When to use it
 
-## When to reach for this
+Use live data when the numbers must change after publishing — a KPI
+dashboard, a report that stays current without a new version every day, a
+per-rep sales view. For a one-off chart or a point-in-time analysis,
+compute the numbers once and write them into the document. Live data costs
+a warehouse query per refresh and only runs catalog SQL.
 
-Use live data when the artifact should show numbers that change after
-publish — a KPI dashboard, a report that should stay current without a new
-version every day, a per-rep sales view. Do **not** use it for a one-off
-chart or a point-in-time analysis: just compute the numbers once and write
-them into the HTML/Markdown as usual (see `artifact-publisher`). Live data
-adds a real cost (a warehouse query on every refresh) and a real limit
-(catalog SQL only, no arbitrary computation) — only reach for it when the
-document's whole point is that the numbers move.
-
-## Two modes — pick one before writing SQL
+## Pick a mode first
 
 | | `shared` | `viewer` |
 |---|---|---|
-| Runs as | one service account, chosen by the author | the signed-in person looking at the page |
-| Result | one snapshot, same for every reader | one result per viewer, never shown to anyone else |
-| Storage | stored server-side, served on every load | cached per-viewer for the cadence window only |
-| Use for | a dashboard everyone should see the same numbers on | "your own numbers" — each rep sees their own region |
-| Public-link readers | see the document with data panels marked "sign in to see the data" (unless the author also publishes a static, audience-safe snapshot in the HTML itself) | never see any result at all |
+| Runs as | one service account the author picks | the signed-in person looking at the page |
+| Result | one stored snapshot, the same for every reader | each reader's own result, never shown to anyone else |
+| Use for | a dashboard everyone sees the same numbers on | "your own numbers" — each rep sees their region |
+| Anonymous public-link readers | only if the author opts in to publishing the stored snapshot (below) | never |
 
-Both modes need a signed-in reader — there is no live data for an anonymous
-public-link reader, in either mode. If the artifact is meant to be public, either
-skip live data entirely or bake a static, already-audience-safe snapshot into
-the document body, and reserve the live panel for signed-in readers only.
+**`shared`** needs a service account an admin has created and given an
+artifact audience (the groups it may serve). Ask the user which account to
+use; an admin can check one's coverage with `admin_artifacts_audience`.
+The artifact cannot be shared wider than that audience: a setting or
+sharing change that would exceed it is refused with `409
+audience_exceeded`, never silently narrowed.
 
-`viewer` is gated twice, because each reader's own rows reach the document's
-script. Switching to it needs the author (you, or the person your agent acts
-for) to be an **approved live-data author** — an Admin adds people to the
-"Artifact live-data authors" group; Admins always qualify — otherwise it is
-refused `403 viewer_data_author_not_approved`. And every version is
-**security-checked** before its viewer data flows: an automatic scan plus the
-server-side model look for any way the data could leave the page
-(navigation, `window.open`, a link built from the rows and clicked, an
-injected meta refresh, `postMessage`, WebRTC, generated code…). Until the
-check passes, `Agnes.data` fails with `409 code_review_pending` and the
-reader chrome says why. Render the rows on the page and never put them in a
-URL, a link, a popup or a message; plain static links are fine. Read the
-check with `artifact_code_review` / `agnes artifact code-review <id>`.
+**`viewer`** hands each reader's own rows to the document's script, so it
+is gated twice:
 
-`shared` needs a **service account** the admin has already created and given
-an `artifact_audience` (the groups it may serve) — ask the user which account
-to use, or use `admin_artifacts_audience`/`agnes admin artifacts audience` to
-check one's coverage before picking it. The artifact cannot be shared wider
-than that account's audience; Agnes refuses the setting change
-(`409 audience_exceeded`) rather than silently narrowing.
+1. Switching to `viewer` needs an approved live-data author (a member of the
+   "Artifact live-data authors" group, which an admin manages; admins always
+   qualify) — otherwise `403 viewer_data_author_not_approved`. Viewer data
+   is served for a version only while its publisher is approved.
+2. After each publish, the version gets an automatic security check (a
+   scan plus the instance's model) for ways the rows could leave the page:
+   navigation, `window.open`, a link built from the rows, a meta refresh,
+   `postMessage`, WebRTC, generated code. Until it passes, the page's data
+   is held and the reader sees why. Render rows on the page only — never
+   put them in a URL, a link, a popup or a message. Plain static links are
+   fine.
 
-## Writing `queries.json`
+**Public snapshot (shared mode only).** Anonymous readers of a public link
+normally get no live data. With `artifact_data_settings(id,
+public_snapshot_allowed=True)` they receive the stored shared snapshot
+(read-only, no refresh) — only while the link is public, has no password,
+the instance allows public links, and the service account's audience still
+covers the artifact. Turn it on only when the user means to publish those
+rows to anyone with the link.
 
-One object, sent as `queries` on `artifact_create`/`artifact_update`
-(or `--queries FILE.json` on the CLI):
+## Write the queries
 
-```json
-{
-  "schema": 1,
-  "queries": [
-    {
-      "name": "revenue_by_region",
-      "sql": "SELECT region, SUM(amount) AS revenue FROM orders GROUP BY region ORDER BY revenue DESC",
-      "description": "Revenue by region, current quarter",
-      "max_rows": 5000
-    }
-  ]
-}
-```
+Each query is `{"name", "sql", "description"?, "max_rows"?}`:
 
-- `name` — lowercase snake_case, `^[a-z][a-z0-9_]{0,63}$`. This is the key
-  the document reads with `Agnes.data(name)`, so pick something the JS side
-  will actually reference.
-- `sql` — DuckDB-flavoured SQL over catalog ids, exactly what `agnes query`
-  or the `query` MCP tool accepts. **Look the table up first** — the same
-  catalog discovery discipline as any other Agnes query (`agnes catalog`,
-  `agnes schema <table>`) — never guess a table or column name.
-- `description` — optional, human-readable; shows up in the artifact's
-  `data-settings`/`data` responses for whoever configures it later.
-- `max_rows` — optional, default 5000, hard cap 50000. Set it to what the
-  document actually renders (a table of 20 rows needs `max_rows: 20`, not
-  the default).
+- `name` — `^[a-z][a-z0-9_]{0,63}$`; the key the document reads with
+  `Agnes.data(name)`.
+- `sql` — read-only DuckDB SQL over catalog tables, exactly what `agnes
+  query` accepts. Look tables and columns up first (`agnes catalog`,
+  `agnes schema <table>`); never guess. Select only the columns the page
+  renders.
+- `description` — optional, up to 500 characters, shown to whoever
+  maintains it.
+- `max_rows` — optional, default 5000, at most 50000 — but every query is
+  also capped by the instance's per-query row limit (default 5000). Set it
+  to what the page shows.
 
-Rules enforced server-side, both at publish and again at every refresh
-(never assume publish-time validation is still true later):
+How to send them differs by surface:
 
-- Read-only `SELECT` only — the same guard `POST /api/query` runs, plus an
-  explicit refusal of `ATTACH`/`DETACH`/`INSTALL`/`LOAD`/`COPY`/
-  `EXPORT DATABASE`/`IMPORT DATABASE`/file-reading functions
-  (`read_*`, `glob`, `parquet_scan`, …).
-- A query naming a `query_mode='remote'` table (e.g. BigQuery) is refused
-  unless the artifact's `remote_allowed` setting is on — ask before turning
-  that on, since it means every refresh may cost money on the customer's
-  warehouse.
-- Authorization is never decided by the query itself: it runs under a real
-  identity (the service account in `shared`, the viewer in `viewer`), and
-  that identity's own catalog RBAC and row/column access policies are what
-  actually filter what comes back.
+- **MCP and REST:** `queries` is the ARRAY:
+  `artifact_create(..., queries=[{"name": "revenue_by_region", "sql": "SELECT region, SUM(amount) AS revenue FROM orders GROUP BY region ORDER BY revenue DESC", "max_rows": 20}])`.
+- **CLI:** a file, `--queries queries.json`, containing either the array or
+  `{"schema": 1, "queries": [...]}`.
 
-A version with no `queries.json` at all is a version with no queries — omit
-the field entirely rather than sending an empty list unless you deliberately
-mean "this version drops its predecessor's queries."
+Checked when you publish and again at every refresh:
 
-## Reading and refreshing from the document
+- `SELECT` only; `ATTACH`, `COPY`, `INSTALL`/`LOAD`, `EXPORT`/`IMPORT
+  DATABASE` and file-reading functions (`read_*`, `glob`, `parquet_scan`,
+  …) are refused.
+- A query on a remote (warehouse) table is refused unless the artifact's
+  `remote_allowed` is on — see the publish order below.
+- The query never decides who sees what: it runs as the service account
+  (`shared`) or the reader (`viewer`), and that identity's catalog access
+  and row/column policies filter the result.
+- At most 50 queries, 20,000 characters of SQL each. Instance defaults per
+  run: 60-second timeout, 5 MB result, 500 refreshes per day, and at least
+  60 seconds between refreshes.
 
-The reader host injects `/_static/agnes-artifact.js` and a short-lived,
-artifact-bound data token into every document response — the artifact does
-not authenticate itself; the page already carries what it needs. One global,
-`Agnes`, is available to the document's own inline script.
+## Publish order
 
-### `Agnes` does not exist yet while your script runs — wait for the page
+**Local catalog tables:**
 
-The helper is appended **after** the document's own bytes, so an inline
-script that touches `Agnes` at the top level runs before the helper is
-loaded and fails with `ReferenceError: Agnes is not defined` — the page
-stays on its loading state forever and nothing tells the reader why. Start
-every use of `Agnes` from `DOMContentLoaded` (by then the appended helper
-has run):
+1. `artifact_create(..., queries=[...])` (or `update` with `queries`).
+2. `artifact_data_settings(id, data_mode="shared", data_identity_user_id="<service account id>",
+   refresh_min_interval_s=3600)` — or `data_mode="viewer"`.
+   CLI: `agnes artifact data-settings ID --mode shared --identity SA_ID --cadence 3600`.
+
+**Remote (warehouse) tables** — creation always validates with remote
+access off, so a remote query in `artifact_create` is refused:
+
+1. Create the artifact WITHOUT `queries`.
+2. Ask the user: every refresh may run a billed warehouse query. Then
+   `artifact_data_settings(id, remote_allowed=True, data_mode=...)`.
+3. Publish a new version WITH the queries:
+   `artifact_update(id, base_version=<head_version>, ..., queries=[...])`.
+
+**Every later version** must send the queries again. A version published
+without `queries` (or with `[]`) has no live data. Keep your query file; an
+Editor can also read each query's `name`, `sql`, `description` and
+`max_rows` back from `artifact_data(id)`.
+
+## Read and refresh from the document
+
+The reader host appends a helper script and a short-lived, artifact-bound
+data token to the page; the document does not authenticate itself. The
+helper defines one global, `Agnes`, and runs AFTER your own inline scripts
+— the reader host appends it after your HTML, so at the top level of your
+script `window.Agnes` does not exist yet and a call there fails with
+`ReferenceError: Agnes is not defined`. Touch `Agnes` only from a
+`DOMContentLoaded` handler registered at the top level of your script (never
+one added inside another handler; it would not fire), or from a listener for
+the `agnes:data` event, which the helper dispatches on `document` once its
+data manifest has loaded.
+
+The helper renews its token (valid 15 minutes) before it expires, so a page
+left open keeps working, and it retries a renewal that fails for a
+transient reason. It disconnects only when renewal is definitively refused
+(access revoked, the artifact trashed or its link changed) or the token's
+deadline passes: from then on `Agnes.data` and `Agnes.refresh` reject at
+once, `freshness()` reports `can_refresh: false, disconnected: true`, and
+the reader chrome asks the reader to reload the page. You write no code for
+this beyond keeping the last good data on a failed read and disabling your
+Refresh control on `can_refresh`.
 
 ```js
-// One wiring helper for every live panel. `Agnes.onData` draws once the
-// first data has loaded and after every refresh. If that first load fails
-// (network, an expired token) the helper stays silent, so after a few
-// seconds draw anyway and let the panel say what went wrong. Draws never
-// overlap: a request that arrives mid-draw waits and runs once afterwards,
-// by when the first read has cached the reader's result. So a slow first
-// load cannot run the reader's queries twice, and newer data is not missed.
+// Everything below runs inside a DOMContentLoaded handler: the helper is
+// appended after your HTML, so window.Agnes does not exist at the top level.
+document.addEventListener("DOMContentLoaded", async () => {
+  if (!window.Agnes) return;   // no helper: a local preview, or no live data here
+
+  // Read only on load. One query's result: { columns, rows, row_count,
+  // refreshed_at, stale_seconds, truncated, generation, last_error }. A
+  // successful call does NOT mean the query succeeded: check last_error and
+  // whether rows is present (see below). In viewer mode a reader's first
+  // read runs the queries for them first.
+  const rev = await Agnes.data("revenue_by_region");
+
+  // Freshness for the "Data as of" line and the Refresh button:
+  // { refreshed_at, stale_seconds, mode, can_refresh, next_allowed_at, last_error,
+  //   truncated, held, disconnected, queries }
+  const f = Agnes.freshness();
+
+  // Register a render function: called once the data manifest has loaded, after
+  // every refresh (including one whose job finishes later), and after every poll.
+  Agnes.onData(renderDashboard);
+
+  // Optional: pick up refreshes triggered elsewhere (another reader, an Editor)
+  // every N seconds — never faster than the author's cadence; pauses in
+  // background tabs. Not needed for this page's own refreshes. Agnes.live(0) stops it.
+  Agnes.live(300);
+
+  // Wire the Refresh button — do NOT call Agnes.refresh() on load. Every
+  // refresh re-runs the queries against the warehouse and counts against the
+  // author's daily refresh cap, so only a reader's explicit click should
+  // trigger one.
+  document.getElementById("refresh-btn")?.addEventListener("click", async () => {
+    // Resolves with { status: "done" | "failed" | "pending" | "not_refreshed"
+    // | "unknown", error, ... }; rejects on a network or HTTP failure.
+    const result = await Agnes.refresh();
+  });
+});
+
+// Alternatively, react to the helper's own signal that the data is ready:
+document.addEventListener("agnes:data", (event) => {
+  // event.detail is Agnes.freshness() at that moment.
+});
+```
+
+Several panels reading at once is fine: concurrent refreshes share one
+request, so the query bundle runs once.
+
+### The recommended pattern: one render function for the whole page
+
+```js
+// Draw every panel from one function. onData calls it after the first load
+// and after every refresh; the fallback timer draws anyway if the first load
+// fails, so each panel can say what went wrong.
 function startLive(render) {
-  let fired = false;
-  let busy = false;
-  let again = false;
+  let fired = false, busy = false, again = false;
   const draw = async () => {
     if (busy) { again = true; return; }
     busy = true;
@@ -150,151 +205,114 @@ function startLive(render) {
   setTimeout(() => { if (!fired) draw(); }, 4000);
 }
 
+const drawn = {};
+function note(selector, text) {
+  // A small status line under each panel (your own element).
+  document.querySelector(selector + "-note").textContent = text;
+}
+async function renderDashboard() {
+  const f = Agnes.freshness();
+  document.querySelector("#freshness").textContent = f.refreshed_at
+    ? `Data as of ${new Date(f.refreshed_at).toLocaleString()}`
+    : "No data yet";
+  document.querySelector("#refresh-btn").disabled = !f.can_refresh;
+  for (const [name, selector] of [["revenue_by_region", "#revenue"], ["orders_by_week", "#orders"]]) {
+    let result;
+    try {
+      result = await Agnes.data(name);
+    } catch (err) {
+      // Network, held viewer data, disconnected: keep the last good panel.
+      if (!drawn[name]) document.querySelector(selector).textContent = "Live data could not be loaded.";
+      continue;
+    }
+    const hasRows = Array.isArray(result.rows);
+    if (!hasRows || !result.refreshed_at) {
+      // No usable result (never refreshed, unavailable, or withheld): say so,
+      // never draw it as an empty chart.
+      if (!drawn[name]) document.querySelector(selector).textContent = result.last_error
+        ? `Data unavailable: ${result.last_error}` : "No data yet.";
+      continue;
+    }
+    drawPanel(selector, result.columns, result.rows);   // your chart/table code
+    drawn[name] = true;
+    const stamp = new Date(result.refreshed_at).toLocaleString();
+    note(selector, result.last_error
+      ? `Last refresh failed (${result.last_error}); showing data from ${stamp}.`
+      : result.truncated ? `Showing the first ${result.rows.length} rows only.` : "");
+  }
+}
+
 document.addEventListener("DOMContentLoaded", () => {
   if (!window.Agnes) {
-    // The helper is missing: a local preview, a public-link reader of an
-    // artifact that does not publish its stored snapshot (with that opt-in
-    // the helper IS present and serves the snapshot), or it failed to load. Replace only the "Loading…" placeholders — never a
-    // panel that holds a static snapshot published for anonymous readers.
+    // No helper: a local preview, or an anonymous reader without a public snapshot.
     document.querySelectorAll("[data-live-loading]").forEach((el) => {
       el.textContent = "Live data is not available here.";
     });
     return;
   }
-  startLive(render);
+  const button = document.querySelector("#refresh-btn");
+  button.addEventListener("click", async () => {
+    button.disabled = true;
+    try {
+      const r = await Agnes.refresh();
+      if (r.status === "failed") document.querySelector("#freshness").textContent = `Refresh failed: ${r.error || "see the panels"}`;
+      if (r.status === "pending") document.querySelector("#freshness").textContent = "Refreshing…";
+    } catch (err) {
+      document.querySelector("#freshness").textContent = "Refresh failed; showing the previous data.";
+    } finally {
+      button.disabled = !Agnes.freshness().can_refresh;
+    }
+  });
+  startLive(renderDashboard);
 });
 ```
 
-Put `data-live-loading` on each "Loading…" placeholder (not on a panel
-that already holds a static, audience-safe snapshot) so that message
-reaches only what would otherwise never finish loading. `render` must cope with a failed read: wrap its `Agnes.data` call in
-`try/catch`, keep what the panel already shows, and show the error only if
-nothing was drawn yet.
+- Register through `startLive` / `Agnes.onData` and do not also call the
+  render function yourself right away.
+- Put `data-live-loading` on each "Loading…" placeholder (not on a panel
+  holding static content) so only those get the fallback message.
+- Always show a "Data as of …" line and a Refresh control disabled while
+  `can_refresh` is false. To pick up refreshes made by others, use
+  `Agnes.live()`, not your own `setInterval`.
+- On re-render, update the chart in place (Chart.js: `chart.data = …;
+  chart.update()`) rather than recreating it. Chart and table recipes:
+  the `artifact-publisher` skill's `references/visualizations.md`.
 
-The same holds for `<script src>` files of your own and for `defer`/`type=
-"module"` scripts placed before the helper: never read `Agnes` before
-`DOMContentLoaded`.
+### Failures and truncation
 
-Two rules for wiring it up:
+- **An answer is not a success.** `Agnes.data` can resolve with a
+  `last_error`, with no `rows`, or with no `refreshed_at`. Check all three
+  (and `truncated`) before drawing. Never render a missing or withheld
+  result as an empty chart; show carried-forward rows as stale, with their
+  original `refreshed_at`.
+- `Agnes.data` rejects on a network failure, held viewer data, or a
+  disconnected page. Keep the last good panel.
+- `Agnes.refresh()` rejects on a network or HTTP failure and otherwise
+  resolves with `status`: `done`, `failed` (the previous snapshot stays;
+  per-query `last_error` says why), `not_refreshed` (inside the cadence),
+  `pending` or `unknown`. For `pending` the helper keeps following the job
+  and calls your `onData` function when the new snapshot lands.
+- `truncated: true` means the result hit its row cap; tell the reader or
+  narrow the query.
+- What Agnes shows on its own: the status bar shows held viewer data and a
+  disconnected page (with the reload prompt); the reader menu — only when
+  the artifact's `reader_menu` is on — shows the last refresh, errors and
+  truncation. Show errors from your own Refresh control and panels rather
+  than relying on the menu.
 
-- **Register through `startLive` (or `Agnes.onData`), and do not also call
-  the function yourself right away.** `onData` calls it as soon as the
-  first data has loaded (or at once, if it already has) and again after
-  every refresh. An extra immediate call reads the same query twice — and
-  on a reader's first visit in `viewer` mode both reads may run the
-  warehouse query. `startLive`'s delayed fallback runs only when `onData`
-  has not fired.
-- **Never add a `DOMContentLoaded` listener from inside another one** — a
-  listener added while that event is being handled never fires. Either put
-  all your `Agnes` wiring in one handler, or give each snippet its own
-  handler at the top level of the script, as the examples below do. The
-  one-line calls in the next block belong inside such a handler.
+## Verify before handing out the link
 
-```js
-// One query's current result — resolves from the stored (or per-viewer
-// cached) snapshot. In `viewer` mode a reader opening the page for the first
-// time has no result yet; `Agnes.data` then runs the queries for them once
-// (the server answers `409 refresh_required`, the helper refreshes and
-// re-reads), so the first load may take as long as the query does.
-const { columns, rows, refreshed_at, stale_seconds } = await Agnes.data("revenue_by_region");
-
-// Re-run every query for this artifact (respects the author's cadence —
-// an early call just returns the cached result with a "next refresh at" time).
-await Agnes.refresh();
-
-// What to show as the freshness line.
-const { refreshed_at, stale_seconds, mode, can_refresh } = Agnes.freshness();
-
-// Re-render whatever reads live data, after the initial load AND after every refresh.
-Agnes.onData(() => renderCharts());
-
-// Optional: poll for a fresh snapshot without a manual click (never faster
-// than the author's refresh_min_interval_s, however often you ask).
-Agnes.live(300); // check every 5 minutes
-```
-
-### Always render two things
-
-1. **A visible "Data as of …" line**, built from `Agnes.freshness()`. A
-   reader must never have to guess whether the number on screen is live or
-   from last week:
-
-   ```js
-   function renderFreshness() {
-     const { refreshed_at, stale_seconds, can_refresh } = Agnes.freshness();
-     const el = document.querySelector("#freshness");
-     el.textContent = refreshed_at
-       ? `Data as of ${new Date(refreshed_at).toLocaleString()}`
-       : "No data yet";
-     document.querySelector("#refresh-btn").disabled = !can_refresh;
-   }
-   document.addEventListener("DOMContentLoaded", () => startLive(renderFreshness));
-   ```
-
-2. **A Refresh control**, wired to `Agnes.refresh()`, disabled (or showing
-   "next refresh possible at …") when `can_refresh` is false. Never poll
-   faster than the author's own `refresh_min_interval_s` — `Agnes.live()`
-   already enforces the floor, so prefer it over a hand-rolled `setInterval`.
-
-### Re-render on every data event
-
-Whatever draws charts/tables from a query's rows should be a function
-registered with `Agnes.onData`, not something that runs once at page load —
-`Agnes.refresh()` and `Agnes.live()` both fire the same event, and a document
-that only reads data once on load will show a stale "Data as of" line next to
-numbers that quietly never update.
-
-```js
-let chartDrawn = false;
-async function renderCharts() {
-  try {
-    const rev = await Agnes.data("revenue_by_region");
-    drawBarChart("#chart", rev.columns, rev.rows);
-    chartDrawn = true;
-  } catch (err) {
-    // Keep the last good chart on a transient failure; the reader chrome
-    // reports the error. Only an empty panel gets a message.
-    if (!chartDrawn) document.querySelector("#chart").textContent = "Live data could not be loaded.";
-  }
-}
-// startLive (defined above) draws on the first data and every refresh, with
-// a fallback if the first load fails — no separate first call.
-document.addEventListener("DOMContentLoaded", () => startLive(renderCharts));
-```
-
-### Errors and truncation
-
-A failed refresh leaves the previous snapshot in place — `Agnes.refresh()`
-resolves with a per-query error rather than throwing away good data. The
-reader-host chrome (not your script) already surfaces the last successful
-refresh, the last error, and any row truncation, so the document itself does
-not need its own error banner — just keep showing the last good snapshot and
-let `Agnes.onData` re-render when a real one arrives.
-
-## Checklist before publishing a live-data artifact
-
-1. Confirm the tables exist and the columns are what you think (`agnes
-   catalog`, `agnes schema <table>`) — do not guess.
-2. Pick `shared` or `viewer` per the table above, and for `shared`, a service
-   account whose `artifact_audience` already covers who you're about to
-   share the artifact with.
-3. Write `queries.json` with tight `max_rows` and only the columns the
-   document renders.
-4. Author the document to call `Agnes.data`/`Agnes.freshness`/`Agnes.onData`
-   as shown above — never bake in the first result as if it were static —
-   and start every one of those calls from `DOMContentLoaded`, never at the
-   top level of an inline script (the helper loads after your code). Render
-   through `startLive`/`Agnes.onData` (no extra immediate call, but a delayed
-   fallback for a failed first load), handle a failed `Agnes.data` read in
-   the panel, and never register a `DOMContentLoaded` listener inside
-   another one.
-5. Publish with `queries` set (`artifact_create`/`artifact_update`, or
-   `--queries FILE.json`), then set the data settings
-   (`artifact_data_settings` / `agnes artifact data-settings`) — mode,
-   identity, cadence, `remote_allowed`.
-6. Read it back once with `artifact_data`/`agnes artifact data <id>` to
-   confirm the manifest and first snapshot look right before handing out the
-   link.
-7. `viewer` mode: check `artifact_code_review` — the version's data is held
-   until the security check says `approved` (a `flagged` result lists what
-   to change; publish a fixed version rather than asking for re-runs).
+- **Shared mode:** `artifact_refresh(id)` (or `agnes artifact data ID
+  --refresh`), wait, then `artifact_data(id)` until every query has a
+  snapshot. Check `last_error` and `truncated`. Inside the cadence the
+  refresh answers `429 refresh_too_soon` with `next_allowed_at`.
+- **Viewer mode:** `artifact_data` shows no rows (they belong to each
+  reader). Check `artifact_code_review(id)`: `data_released: true` means
+  readers get data. By `state`: `pending` — wait; `flagged` — read
+  `findings`, fix the page and publish a new version; `needs_admin` — ask an
+  admin to review it; `error` or stuck — `artifact_code_review(id,
+  rerun=True)` (subject to a cooldown). `author.approved: false` means
+  the version's publisher is not an approved live-data author — ask an
+  admin to add them (membership is checked live; no new version needed).
+  Then open the link as a signed-in reader and confirm the panels load.
+- Both: open the page and check the console for CSP errors.

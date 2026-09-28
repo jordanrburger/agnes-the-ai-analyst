@@ -36,7 +36,7 @@ def _node_run(script: str) -> str:
     node = shutil.which("node")
     if not node:
         pytest.skip("node not available")
-    out = subprocess.run([node, "-e", script], capture_output=True, text=True)
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
     return out.stdout
 
@@ -385,3 +385,58 @@ def test_the_slide_card_styles_use_only_design_system_tokens() -> None:
     assert "--ds-" in slide_block
     for rule in re.findall(r"\.fp-slide[^{]*\{[^}]*\}", css, re.DOTALL):
         assert "#" not in rule, f"raw hex colour in a slide-card rule: {rule}"
+
+
+def test_chat_page_hosts_the_deck_preview_island() -> None:
+    """The mount + entry that let chat.js hand a deck off to the React
+    widget (ADR-FE-7). A missing mount or entry means the island never
+    ships, and the eye button silently falls back to the text modal for
+    everyone."""
+    html = CHAT_HTML.read_text(encoding="utf-8")
+    assert 'data-agnes-island="deck-preview"' in html
+    assert "data-agnes-spa-portal" in html
+    assert "spa_island_tags('src/islands/deck-preview/main.tsx')" in html
+
+
+def test_chat_js_only_hands_decks_to_a_ready_island() -> None:
+    """chat.js must gate on the island's own `data-ready` flag, never merely
+    on the mount's presence — a mounted-but-not-yet-rendered island would
+    otherwise swallow the open event and show nothing."""
+    js = CHAT_JS.read_text(encoding="utf-8")
+    assert '[data-agnes-island="deck-preview"][data-ready]' in js
+    assert '"agnes:deck-preview-open"' in js
+    assert '"agnes:deck-preview-close"' in js
+
+
+def test_deleting_the_open_chat_closes_the_deck_pane() -> None:
+    js = CHAT_JS.read_text(encoding="utf-8")
+    body = js[js.index("async function archiveSession(") : js.index("function markActiveSidebar(")]
+    assert 'new CustomEvent("agnes:deck-preview-close")' in body
+
+
+def test_opening_a_deck_keeps_the_shared_grid_track() -> None:
+    js = CHAT_JS.read_text(encoding="utf-8")
+    assert "_teardownPreviewPane({ keepGrid: true })" in js
+
+
+def test_every_app_preview_activation_closes_the_deck_pane() -> None:
+    """A reused app pane must still close the deck, so the latest directive wins
+    the slot — the close is dispatched before the existing-pane return."""
+    js = CHAT_JS.read_text(encoding="utf-8")
+    body = js[js.index("function _ensurePreviewPane(") : js.index("function _teardownPreviewPane(")]
+    assert body.index('"agnes:deck-preview-close"') < body.index("if (previewPaneEl) return previewPaneEl;")
+
+
+def test_app_preview_teardown_keeps_the_track_while_the_deck_holds_it() -> None:
+    js = CHAT_JS.read_text(encoding="utf-8")
+    teardown = js[js.index("function _teardownPreviewPane(") :]
+    teardown = teardown[: teardown.index("\n}\n")]
+    assert "_deckPaneOpen()" in teardown
+    close = js[js.index("function closeDataAppPreview(") :]
+    close = close[: close.index("\n}\n")]
+    # A late close directive after a deck took the slot is a no-op.
+    assert "if (!previewPaneEl) return;" in close
+    render = js[js.index("async function renderDataAppPreview(") :]
+    render = render[: render.index("\n}\n")]
+    # A render that awaited the cookie gives up if the pane was replaced meanwhile.
+    assert "if (previewPaneEl !== pane) return;" in render

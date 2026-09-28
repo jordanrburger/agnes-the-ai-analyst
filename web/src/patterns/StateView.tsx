@@ -1,0 +1,39 @@
+import type { ReactNode } from 'react'
+
+// The UI vocabulary (tests/test_ui_vocabulary_contract.py) plus loading/not_found,
+// the two states the Jinja vocabulary has no need for but a query-backed page does.
+export type ViewState = 'loading' | 'empty' | 'nothing_found' | 'blocked' | 'failed' | 'not_found'
+
+export interface StateViewProps {
+  state: ViewState
+  message: ReactNode
+  action?: ReactNode
+  asRow?: { colSpan: number }
+}
+
+// Three tones, not six states — mirrors macros/_state.html: `blocked` is the
+// one disclosed exception (warn), `failed` must never read as neutral
+// (danger), everything else (loading/empty/nothing_found/not_found) is the
+// same calm neutral card.
+function tone(state: ViewState): 'neutral' | 'warn' | 'danger' {
+  if (state === 'blocked') return 'warn'
+  if (state === 'failed') return 'danger'
+  return 'neutral'
+}
+
+export function StateView({ state, message, action, asRow }: StateViewProps) {
+  const panel = (
+    <div className={`state-panel state-panel--${tone(state)}`} data-state-kind={state}>
+      <div className="state-panel__body">
+        <p className="state-panel__text">{message}</p>
+        {action && <div className="state-panel__cta">{action}</div>}
+      </div>
+    </div>
+  )
+  if (!asRow) return panel
+  return (
+    <tr>
+      <td colSpan={asRow.colSpan}>{panel}</td>
+    </tr>
+  )
+}

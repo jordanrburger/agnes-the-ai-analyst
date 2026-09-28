@@ -10,33 +10,45 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as AdminKnowledgeDigestsRouteImport } from './routes/admin/knowledge-digests'
+import { Route as AdminDataPackagesPackage_idRouteImport } from './routes/admin/data-packages/$package_id'
 
 const AdminKnowledgeDigestsRoute = AdminKnowledgeDigestsRouteImport.update({
   id: '/admin/knowledge-digests',
   path: '/admin/knowledge-digests',
   getParentRoute: () => rootRouteImport,
 } as any)
+const AdminDataPackagesPackage_idRoute =
+  AdminDataPackagesPackage_idRouteImport.update({
+    id: '/admin/data-packages/$package_id',
+    path: '/admin/data-packages/$package_id',
+    getParentRoute: () => rootRouteImport,
+  } as any)
 
 export interface FileRoutesByFullPath {
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
+  '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
 }
 export interface FileRoutesByTo {
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
+  '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
+  '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/admin/knowledge-digests'
+  fullPaths: '/admin/knowledge-digests' | '/admin/data-packages/$package_id'
   fileRoutesByTo: FileRoutesByTo
-  to: '/admin/knowledge-digests'
-  id: '__root__' | '/admin/knowledge-digests'
+  to: '/admin/knowledge-digests' | '/admin/data-packages/$package_id'
+  id:
+    '__root__' | '/admin/knowledge-digests' | '/admin/data-packages/$package_id'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   AdminKnowledgeDigestsRoute: typeof AdminKnowledgeDigestsRoute
+  AdminDataPackagesPackage_idRoute: typeof AdminDataPackagesPackage_idRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -48,11 +60,19 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminKnowledgeDigestsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/admin/data-packages/$package_id': {
+      id: '/admin/data-packages/$package_id'
+      path: '/admin/data-packages/$package_id'
+      fullPath: '/admin/data-packages/$package_id'
+      preLoaderRoute: typeof AdminDataPackagesPackage_idRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   AdminKnowledgeDigestsRoute: AdminKnowledgeDigestsRoute,
+  AdminDataPackagesPackage_idRoute: AdminDataPackagesPackage_idRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

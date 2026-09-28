@@ -1674,7 +1674,7 @@ class TestVerificationProcessorTimeBudget:
             "verifications": [
                 {
                     "detection_type": "correction",
-                    "title": f"Fact {i}",
+                    "title": f"Node {i}",
                     "content": f"Content {i}",
                     "user_quote": f"quote {i}",
                     "domain": "finance",
@@ -1708,7 +1708,7 @@ class TestVerificationProcessorTimeBudget:
         # rather than raising before doing any work.
         items = repo.list_items(source_type="user_verification")
         assert len(items) == 1
-        assert items[0]["title"] == "Fact 0"
+        assert items[0]["title"] == "Node 0"
 
         # The runner must see this as "not processed" so the session stays
         # eligible for pickup on the next scheduler tick — no state row.
@@ -1729,7 +1729,7 @@ class TestVerificationProcessorTimeBudget:
             "verifications": [
                 {
                     "detection_type": "correction",
-                    "title": f"Fact {i}",
+                    "title": f"Node {i}",
                     "content": f"Content {i}",
                     "user_quote": f"quote {i}",
                     "domain": "finance",
@@ -1776,7 +1776,7 @@ class TestVerificationProcessorTimeBudget:
             "verifications": [
                 {
                     "detection_type": "correction",
-                    "title": "Fact 0",
+                    "title": "Node 0",
                     "content": "Content 0",
                     "user_quote": "quote 0",
                     "domain": "finance",
@@ -1784,7 +1784,7 @@ class TestVerificationProcessorTimeBudget:
                 },
                 {
                     "detection_type": "correction",
-                    "title": "Fact 1",
+                    "title": "Node 1",
                     "content": "Content 1",
                     "user_quote": "quote 1",
                     "domain": "finance",
@@ -1812,7 +1812,7 @@ class TestVerificationProcessorTimeBudget:
         with pytest.raises(verification_module.TimeBudgetExceeded):
             processor.process_session(session_path, "alice", "alice/s.jsonl", conn)
 
-        item0_id = _generate_id("Fact 0", "Content 0")
+        item0_id = _generate_id("Node 0", "Content 0")
         assert len(repo.list_evidence(item0_id)) == 1
 
         # Second tick (retry): budget doesn't blow this time, both items are
@@ -1822,7 +1822,7 @@ class TestVerificationProcessorTimeBudget:
         result = processor.process_session(session_path, "alice", "alice/s.jsonl", conn)
 
         assert len(repo.list_evidence(item0_id)) == 1
-        item1_id = _generate_id("Fact 1", "Content 1")
+        item1_id = _generate_id("Node 1", "Content 1")
         assert len(repo.list_evidence(item1_id)) == 1
         assert result.items_count == 1
         conn.close()
