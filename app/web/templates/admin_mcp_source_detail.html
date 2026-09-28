@@ -33,9 +33,22 @@
   .src-status-sep { color: var(--ds-text-disabled); }
   .src-dup-note {
     display: inline-flex; align-items: center; gap: 4px;
-    font-size: 12px; color: var(--ds-accent-warn-ink); cursor: help;
+    font-size: 12px; color: var(--ds-accent-warn-ink);
   }
   .src-dup-note svg { width: 13px; height: 13px; }
+  /* Explains an Error/possible-duplicate status pill in the strip above —
+     an admin who opens this page from a direct link, never the list row's
+     own hover tooltip, still needs to see WHY without hovering (UX review). */
+  .src-status-detail[hidden] { display: none; }
+  .src-status-detail {
+    display: block; margin: 0 0 14px; padding: 8px 10px; border-radius: 8px;
+    font-size: 12px; line-height: 1.5;
+    background: var(--ds-accent-warn-bg);
+    border: 1px solid var(--ds-accent-warn-line);
+    color: var(--ds-accent-warn-ink);
+  }
+  .src-status-detail p { margin: 0; }
+  .src-status-detail p + p { margin-top: 4px; }
 
   /* ── Section grouping — a light-touch eyebrow above each cluster of
      cards, not a new container, so the three questions this page answers
@@ -225,6 +238,7 @@
      knowing whether the thing works instead of piecing it together from
      four separate cards below (UX review). #}
   <div class="src-status-strip" id="src-status-strip"></div>
+  <div class="src-status-detail" id="src-status-detail" hidden></div>
 
   <p class="src-group-label">Connection</p>
   <!-- Configuration card -->
@@ -377,6 +391,11 @@
         Store this source's secret encrypted at rest in the vault — no host env var needed.
         The value is write-only: it can be set, rotated, or cleared, but never read back.
       </p>
+      <p id="vault-peruser-note" hidden style="margin: 0 0 12px; font-size: 13px; color: var(--ds-text-secondary);">
+        This source is <strong>per_user</strong>-scoped, so an analyst's own call
+        never borrows this secret — only their own connection (below) does. This
+        one only backs runs with no signed-in caller, like scheduled tool discovery.
+      </p>
       <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
         <input id="set-vault-secret" type="password" autocomplete="new-password"
                placeholder="Enter secret value to set or rotate"
@@ -485,17 +504,17 @@
   <div class="src-card" id="my-connection-card" hidden>
     <div class="src-card-head">
       <h3>Your connection</h3>
-      <span id="myconn-status" style="font-size: 12px; color: var(--text-secondary, #6b7280);">…</span>
+      <span id="myconn-status" style="font-size: 12px; color: var(--ds-text-secondary);">…</span>
     </div>
     <div class="src-card-body">
-      <p id="myconn-desc-secret" style="margin: 0 0 12px; font-size: 13px; color: var(--text-secondary, #6b7280);">
+      <p id="myconn-desc-secret" style="margin: 0 0 12px; font-size: 13px; color: var(--ds-text-secondary);">
         This source is <strong>per_user</strong>-scoped: every analyst connects
         their own credential (yours is what Introspect / Test connection run
         under). Analysts do this on <a href="/me/connections">My connections</a>;
         as an admin you can connect yours right here. Write-only — the value is
         never shown back.
       </p>
-      <p id="myconn-desc-oauth" style="display:none; margin: 0 0 12px; font-size: 13px; color: var(--text-secondary, #6b7280);">
+      <p id="myconn-desc-oauth" style="display:none; margin: 0 0 12px; font-size: 13px; color: var(--ds-text-secondary);">
         This source is <strong>per_user</strong>-scoped and OAuth-authenticated:
         every analyst authorizes their own account in their browser (yours is
         what Introspect / Test connection run under). Analysts do this on
@@ -505,7 +524,7 @@
       <div id="myconn-secret-controls" style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
         <input id="myconn-token" type="password" autocomplete="new-password"
                placeholder="Paste your personal token for this source"
-               style="flex:1; min-width:240px; padding:8px 11px; border:1px solid var(--border, #e5e7eb); border-radius:6px; font-size:13px; box-sizing:border-box;">
+               style="flex:1; min-width:240px; padding:8px 11px; border:1px solid var(--ds-border); border-radius:6px; font-size:13px; box-sizing:border-box;">
         {{ ds.button('Save', variant='primary', id='myconn-save-btn') }}
         {{ ds.button('Test', variant='secondary', id='myconn-test-btn') }}
         {{ ds.button('Disconnect', variant='danger', id='myconn-clear-btn') }}
@@ -708,6 +727,7 @@ function renderConfigSummary() {
 // works, instead of piecing it together from four separate cards below.
 function renderStatusStrip() {
   const el = document.getElementById("src-status-strip");
+  const detailEl = document.getElementById("src-status-detail");
   if (!el || !source) return;
   const status = window.McpStatus.sourceStatus(source);
   const parts = [`<span class="status-pill ${status.cls}">${esc(status.label)}</span>`];
@@ -716,12 +736,28 @@ function renderStatusStrip() {
   parts.push(`<span class="src-status-fact">${esc(AUTH_LABEL[source.auth_method || ""] || source.auth_method)}</span>`);
   if (source.possible_duplicate) {
     parts.push(
-      `<span class="src-dup-note" title="Another connected source has the same endpoint — possible duplicate">` +
+      `<span class="src-dup-note">` +
       `<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 9v4M12 16.5h.01M10.29 3.86 1.82 18a1.5 1.5 0 0 0 1.3 2.25h17.76a1.5 1.5 0 0 0 1.3-2.25L13.71 3.86a1.5 1.5 0 0 0-2.42 0Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>` +
       `Possible duplicate</span>`
     );
   }
   el.innerHTML = parts.join(`<span class="src-status-sep">&middot;</span>`);
+
+  // Same info the pill/badge above already carries, but spelled out — a
+  // hover-only tooltip on a page an admin can land on directly (a bookmark,
+  // a shared link) never gets discovered (UX review: the list page's own
+  // possible-duplicate banner is already visible text, not a tooltip).
+  if (detailEl) {
+    const lines = [];
+    if (status.cls === "status-error" && source.url_policy_verdict?.reasons?.length) {
+      lines.push(`This source's URL is now blocked by the current connection policy: ${esc(source.url_policy_verdict.reasons.join("; "))}.`);
+    }
+    if (source.possible_duplicate) {
+      lines.push("Another connected source has the same endpoint as this one — nothing is merged automatically; compare the two and remove the one you don't need.");
+    }
+    detailEl.hidden = lines.length === 0;
+    detailEl.innerHTML = lines.map(l => `<p>${l}</p>`).join("");
+  }
 }
 
 // "Access" groups Per-user secret coverage, OAuth client and Your connection
@@ -784,6 +820,12 @@ function renderSecretStatus() {
   // applies to 'none' or 'oauth' with nothing on file, where a vault secret
   // cannot exist yet and the card was pure clutter (UX review).
   if (card) card.hidden = (source.auth_method || "").toLowerCase() !== "bearer" && !source.has_vault_secret;
+  // A per_user bearer source keeps this card (it still backs the caller-less
+  // materialize path — enforce_per_user_credential() never borrows it for an
+  // identified caller), but showing it with no context read as "which secret
+  // actually wins?" next to the per-analyst cards below (UX review).
+  const perUserNote = document.getElementById("vault-peruser-note");
+  if (perUserNote) perUserNote.hidden = (source.scope || "shared") !== "per_user";
   if (source.has_vault_secret) {
     // Same "(since YYYY-MM-DD)" convention renderMyConnection() below already
     // uses for the per-user connection card — one date format on this page.
@@ -1219,7 +1261,7 @@ async function renderMyConnection() {
     if (st.has_secret) {
       const expiry = st.expires_at ? `, expires ${st.expires_at.slice(0, 10)}` : "";
       el.textContent = "Connected" + (st.updated_at ? ` (since ${st.updated_at.slice(0, 10)})` : "") + expiry;
-      el.style.color = "#166534";
+      el.style.color = "var(--ds-accent-success-ink)";
       const link = document.getElementById("myconn-oauth-connect-link");
       if (link) link.textContent = "Reconnect";
       const disc = document.getElementById("myconn-oauth-disconnect-btn");
@@ -1229,14 +1271,14 @@ async function renderMyConnection() {
       // offer Disconnect so the dead row can be removed (Devin Review on
       // #1130).
       el.textContent = "Connection expired — reconnect or disconnect";
-      el.style.color = "#b45309";
+      el.style.color = "var(--ds-accent-warn-ink)";
       const link = document.getElementById("myconn-oauth-connect-link");
       if (link) link.textContent = "Reconnect";
       const disc = document.getElementById("myconn-oauth-disconnect-btn");
       if (disc) disc.style.display = "";
     } else {
       el.textContent = "Not connected — Introspect will run without your credential";
-      el.style.color = "#b45309";
+      el.style.color = "var(--ds-accent-warn-ink)";
       // Reset the label too — after a disconnect this branch re-renders and
       // "Reconnect" would linger on a source with no connection (Devin
       // Review on #1130).

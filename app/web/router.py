@@ -85,7 +85,6 @@ from app.services.activity_summary import (
     resolve_period_days,
 )
 from app.services.package_overview import (
-    _mode_words,
     build_package_overview,
     resolve_access_group_ctx,
     resolve_simulate_preview_ctx,
@@ -11306,11 +11305,21 @@ async def admin_mcp_source_detail_page(
         from src.repositories import mcp_user_oauth_tokens_repo
 
         just_connected = mcp_user_oauth_tokens_repo().get(source_id, user["id"]) is not None
+    if error_code == "client_registration_missing":
+        # Every viewer of this route is already an admin (`require_admin`
+        # above) — the shared map's "contact your admin" reads as the admin
+        # being told to contact themselves. The fix is the OAuth client card
+        # on this same page, so point there instead of at nothing actionable
+        # (mirrors me_connections_page's own admin-viewer special-case for
+        # this one code, minus the cross-page link since we're already here).
+        connect_error = "no OAuth client is registered for this source yet — register one below, then reconnect"
+    else:
+        connect_error = CONNECT_ERROR_MESSAGES.get(error_code, CONNECT_ERROR_FALLBACK) if error_code else ""
     ctx = _build_context(
         request,
         user=user,
         source_id=source_id,
-        connect_error=CONNECT_ERROR_MESSAGES.get(error_code, CONNECT_ERROR_FALLBACK) if error_code else "",
+        connect_error=connect_error,
         just_connected=just_connected,
     )
     return templates.TemplateResponse(request, "admin_mcp_source_detail.html", ctx)
