@@ -1,5 +1,6 @@
 /* The selection helper inside the companion page's frame (Ask Agnes,
- * design spec 2026-09-27 §5.6 — text selection only).
+ * design spec 2026-09-27 §5.6 — text selection, element pick and region
+ * drag, with a chart image where there is one).
  *
  * WHERE THIS RUNS. Appended by the reader router to the document served at
  * `/p/{share_id}/v/{n}/embed?ask=1` (with a code minted for `ask`), which the
@@ -8,7 +9,7 @@
  * runs in an OPAQUE origin: it cannot read the companion page's DOM, its
  * cookies, its storage or the chat session the page holds. Its only channel
  * out is `postMessage`, and the only thing it can put on that channel is a
- * proposed quote from the document it is already in.
+ * proposed selection from the document it is already in.
  *
  * WHAT THE PARENT MUST ASSUME. Everything here is untrusted: this file ships
  * with Agnes, but the document it is appended to is author-controlled and may
@@ -17,29 +18,55 @@
  * every message, caps every field again, never renders a byte of it as HTML,
  * and only STAGES the selection as a chip — nothing runs or is charged until
  * the reader presses Send in the trusted panel. The server then re-verifies
- * that `exact` occurs in the version's text before grounding the turn on it.
- * A malicious author script can at worst propose a wrong quote from its own
- * document; it cannot send a message, read the chat, or reach the parent.
+ * the text against the version, resolves every named query itself as the
+ * reader (the numbers here are never used), and validates, decodes and
+ * re-encodes every image before a model sees it. A malicious author script
+ * can at worst propose a wrong selection from its own document; it cannot
+ * send a message, read the chat, or reach the parent.
  *
  * `data-origin` is why the target origin is not `"*"`: the parent's origin is
  * the main Agnes origin, the router knows it, and naming it means a nested
  * embedding cannot receive selections meant for the companion page. When the
  * attribute is absent the script stays silent rather than broadcasting.
  *
- * Messages in: `ask-mode` ({mode: "off" | "text"}). The helper starts OFF and
- * posts no selection until the parent turns text mode on; any other value
- * turns it off again.
- * Messages out: `ask-ready`, `ask-select` ({exact ≤ 2000, prefix ≤ 64,
- * suffix ≤ 64}). Nothing else, ever.
+ * Messages in: `ask-mode` ({mode: "off" | "text" | "pick" | "region"}). The
+ * helper starts OFF and posts nothing until the parent turns a mode on; any
+ * other value turns it off again. Region mode draws a crosshair overlay
+ * inside this frame (the parent cannot paint over a cross-origin frame);
+ * `off` removes it.
+ * Messages out, all bounded by the caps below:
+ *   `ask-ready`
+ *   `ask-select` {exact ≤ 2000, prefix ≤ 64, suffix ≤ 64}
+ *   `ask-pick`   {text ≤ 2000, query ≤ 64 | null, keys ≤ 20 × 200,
+ *                 chart: {kind, dataset?, label?, value?} | null,
+ *                 image: PNG data URL | null, image_error: reason | null,
+ *                 section ≤ 200}
+ *   `ask-region` {rect, text ≤ 4000, queries ≤ 10 × 64, keys ≤ 20 × 200,
+ *                 images ≤ 3, image_errors ≤ 3}
+ * Nothing else, ever.
+ *
+ * Images are made here because only this frame can read its own canvases:
+ * a `<canvas>` via `toDataURL` (shrunk until the PNG fits MAX_IMAGE_BYTES),
+ * an `<svg>` by serialising a clone — with the computed presentation
+ * inlined, cross-document `<use>` targets copied into its `<defs>` and the
+ * nearest painted ancestor's background as a ground — into a `data:` image
+ * drawn on a canvas. All of it stays inside the reader host's own CSP
+ * (`img-src data: blob:`); nothing is fetched. A WebGL canvas drawn without
+ * `preserveDrawingBuffer` reads back fully transparent, which is reported
+ * as `image_error: "blank"` rather than sent as an empty rectangle.
+ *
+ * Data binding: an element carrying `data-agnes-query="<name>"` (optionally
+ * `data-agnes-key="<row key>"`) declares which live query fed it; the
+ * live-data helper's `Agnes.bind(el, name, key)` sets both. A Chart.js or
+ * ECharts (cartesian) chart is hit-tested through the library so a click on
+ * a bar names its dataset, label and value without any binding.
  *
  * `flatten`, `offsetOf` and `post` are copied VERBATIM from
  * `review-helper.js` (the two files run in different frames and there is no
  * shared module to load them from without a second script tag); a test pins
- * the copies equal. The quote is a slice of the same flattened text the
- * review helper builds, so the server's anchor check — `exact in
- * text_of_html(version)` with whitespace collapsed — sees the same string
- * from both. A selection across table cells concatenates the cells' text
- * nodes exactly as the review helper does.
+ * the copies equal. A text quote and a region's text are slices/joins of the
+ * same flattened text nodes, so the server's anchor check — `exact in
+ * text_of_html(version)` with whitespace collapsed — sees the same string.
  */
 (function () {
   "use strict";
@@ -50,7 +77,25 @@
 
   var MAX_EXACT = 2000;
   var CTX = 64;
+  var MAX_PICK_TEXT = 2000;
+  var MAX_REGION_TEXT = 4000;
+  var MAX_QUERY = 64;
+  var MAX_KEYS = 20;
+  var MAX_KEY = 200;
+  var MAX_QUERIES = 10;
+  var MAX_SECTION = 200;
+  var MAX_CHART_FIELD = 200;
+  var MAX_CHART_VALUE = 64;
+  var MAX_IMAGE_BYTES = 1.5 * 1024 * 1024;   /* of the encoded PNG, not the data URL */
+  var MAX_REGION_IMAGES = 3;
+  var MAX_SIDE = 2048;                       /* longest side of a captured PNG, px */
+  var MIN_DRAG = 4;                          /* px; a smaller drag is a click, not a region */
+  var MODES = ["off", "text", "pick", "region"];
+
   var mode = "off";
+  /* One capture at a time: a second click or drag while an image is still
+     being encoded is ignored rather than queued. */
+  var busy = false;
 
   function post(message) {
     try { parent.postMessage(message, ORIGIN); } catch (err) { /* detached */ }
@@ -165,9 +210,516 @@
     if (!data || typeof data !== "object") { return; }
     if (data.type === "ask-mode") {
       var next = String(data.mode || "off");
-      mode = (next === "off" || next === "text") ? next : "off";
+      mode = MODES.indexOf(next) >= 0 ? next : "off";
+      setRegionOverlay(mode === "region");
     }
   });
+
+  /* ---------------------------------------------------------------------
+   * Pure helpers: bounded strings, PNG size, rectangles, message builders.
+   * No DOM in any of them, so they run under node in the tests.
+   * ------------------------------------------------------------------- */
+
+  function clip(s, n) {
+    s = String(s === undefined || s === null ? "" : s).replace(/\s+/g, " ").trim();
+    return s.length > n ? s.slice(0, n) : s;
+  }
+
+  function clipList(list, max, each) {
+    var out = [];
+    for (var i = 0; i < list.length && out.length < max; i++) {
+      var v = clip(list[i], each);
+      if (v && out.indexOf(v) < 0) { out.push(v); }
+    }
+    return out;
+  }
+
+  function pngBytes(dataUrl) {
+    /* base64 length -> byte length, no decode. */
+    var i = dataUrl.indexOf(",");
+    var b64 = i < 0 ? "" : dataUrl.slice(i + 1);
+    var pad = /==$/.test(b64) ? 2 : (/=$/.test(b64) ? 1 : 0);
+    return Math.floor(b64.length * 3 / 4) - pad;
+  }
+
+  function normRect(a, b) {
+    var x = Math.min(a.x, b.x), y = Math.min(a.y, b.y);
+    return { x: x, y: y, width: Math.abs(a.x - b.x), height: Math.abs(a.y - b.y) };
+  }
+
+  function roundRect(r) {
+    return {
+      x: Math.max(0, Math.round(r.x)), y: Math.max(0, Math.round(r.y)),
+      width: Math.max(0, Math.round(r.width)), height: Math.max(0, Math.round(r.height))
+    };
+  }
+
+  function intersects(r, rect) {
+    return r.width > 0 && r.height > 0 && r.left < rect.x + rect.width && r.right > rect.x && r.top < rect.y + rect.height && r.bottom > rect.y;
+  }
+
+  /* An image result ({image} | {error}) -> the two fields a message
+     carries. Only the closed error vocabulary goes out. */
+  function imageFields(img) {
+    if (img && img.image) { return { image: img.image, image_error: null }; }
+    var reason = img && img.error ? img.error : null;
+    if (!reason) { return { image: null, image_error: null }; }
+    if (reason !== "blank" && reason !== "tainted" && reason !== "too_large") { reason = "failed"; }
+    return { image: null, image_error: reason };
+  }
+
+  function chartField(hit) {
+    if (!hit || !hit.kind) { return null; }
+    var out = { kind: hit.kind };
+    if (hit.dataset !== undefined && hit.dataset !== null) { out.dataset = clip(hit.dataset, MAX_CHART_FIELD); }
+    if (hit.label !== undefined && hit.label !== null) { out.label = clip(hit.label, MAX_CHART_FIELD); }
+    if (typeof hit.value === "number" && isFinite(hit.value)) { out.value = hit.value; }
+    else if (hit.value !== undefined && hit.value !== null) { out.value = clip(hit.value, MAX_CHART_VALUE); }
+    return out;
+  }
+
+  /* The `ask-pick` message from its raw parts, every field capped. */
+  function pickMessage(parts) {
+    var img = imageFields(parts.image);
+    return {
+      type: "ask-pick",
+      text: clip(parts.text, MAX_PICK_TEXT),
+      query: parts.query ? clip(parts.query, MAX_QUERY) : null,
+      keys: clipList(parts.keys || [], MAX_KEYS, MAX_KEY),
+      chart: chartField(parts.chart),
+      image: img.image,
+      image_error: img.image_error,
+      section: clip(parts.section, MAX_SECTION)
+    };
+  }
+
+  /* The `ask-region` message from its raw parts, every field capped. */
+  function regionMessage(parts) {
+    var images = [], errors = [];
+    var list = parts.images || [];
+    for (var i = 0; i < list.length && i < MAX_REGION_IMAGES; i++) {
+      var f = imageFields(list[i]);
+      if (f.image) { images.push(f.image); } else if (f.image_error) { errors.push(f.image_error); }
+    }
+    return {
+      type: "ask-region",
+      rect: roundRect(parts.rect),
+      text: clip(parts.text, MAX_REGION_TEXT),
+      queries: clipList(parts.queries || [], MAX_QUERIES, MAX_QUERY),
+      keys: clipList(parts.keys || [], MAX_KEYS, MAX_KEY),
+      images: images,
+      image_errors: errors
+    };
+  }
+
+  /* ---------------------------------------------------------------------
+   * Images
+   * ------------------------------------------------------------------- */
+
+  /* A canvas whose every pixel is fully transparent — what a WebGL canvas
+     drawn without `preserveDrawingBuffer` reads back as. Sampled on a small
+     copy so the check costs nothing. */
+  function isBlank(source) {
+    try {
+      var c = document.createElement("canvas");
+      c.width = 32; c.height = 32;
+      var ctx = c.getContext("2d");
+      ctx.drawImage(source, 0, 0, 32, 32);
+      var px = ctx.getImageData(0, 0, 32, 32).data;
+      for (var i = 3; i < px.length; i += 4) { if (px[i] !== 0) { return false; } }
+      return true;
+    } catch (err) {
+      return false; /* a tainted read: let toDataURL report it */
+    }
+  }
+
+  /* toDataURL of a canvas, shrunk until the PNG fits MAX_IMAGE_BYTES.
+     Returns {image} or {error}. A tainted canvas throws SecurityError on the
+     first toDataURL. */
+  function encodeCanvas(source) {
+    var w = source.width, h = source.height;
+    if (!w || !h) { return { error: "failed" }; }
+    if (isBlank(source)) { return { error: "blank" }; }
+    var scale = Math.min(1, MAX_SIDE / Math.max(w, h));
+    var attempts = 0;
+    while (attempts++ < 6) {
+      var out;
+      try {
+        if (scale === 1) {
+          out = source.toDataURL("image/png");
+        } else {
+          var c = document.createElement("canvas");
+          c.width = Math.max(1, Math.round(w * scale));
+          c.height = Math.max(1, Math.round(h * scale));
+          c.getContext("2d").drawImage(source, 0, 0, c.width, c.height);
+          out = c.toDataURL("image/png");
+        }
+      } catch (err) {
+        return { error: "tainted" };
+      }
+      if (!out || out.indexOf("data:image/png;base64,") !== 0) { return { error: "failed" }; }
+      var bytes = pngBytes(out);
+      if (bytes <= MAX_IMAGE_BYTES) { return { image: out }; }
+      scale *= Math.sqrt(MAX_IMAGE_BYTES / bytes) * 0.9;
+    }
+    return { error: "too_large" };
+  }
+
+  /* Inline the computed presentation of every SVG node so that a chart
+     styled by the document's <style> (a d3 chart with classes) survives
+     being loaded as a standalone image, where the document's CSS does not
+     apply. Only a fixed set of properties — enough for bars, lines, labels. */
+  var SVG_PROPS = ["fill", "fill-opacity", "stroke", "stroke-width", "stroke-opacity", "stroke-dasharray",
+    "opacity", "font-family", "font-size", "font-weight", "text-anchor", "dominant-baseline",
+    "display", "visibility", "color"];
+
+  function inlineSvgStyles(src, dst) {
+    var srcNodes = src.querySelectorAll("*");
+    var dstNodes = dst.querySelectorAll("*");
+    if (srcNodes.length !== dstNodes.length) { return; }
+    for (var i = 0; i < srcNodes.length; i++) {
+      var cs = window.getComputedStyle(srcNodes[i]);
+      var decl = "";
+      for (var p = 0; p < SVG_PROPS.length; p++) {
+        var v = cs.getPropertyValue(SVG_PROPS[p]);
+        if (v) { decl += SVG_PROPS[p] + ":" + v + ";"; }
+      }
+      if (decl) { dstNodes[i].setAttribute("style", decl); }
+    }
+  }
+
+  /* A `<use href="#id">` that points OUTSIDE this svg (a sprite/symbol in
+     another inline svg of the document) resolves to nothing in the
+     standalone image; copy each such target into the clone's <defs>. */
+  function inlineUseTargets(src, dst) {
+    var uses = dst.querySelectorAll("use");
+    if (!uses.length) { return; }
+    var defs = null;
+    for (var i = 0; i < uses.length; i++) {
+      var ref = uses[i].getAttribute("href") || uses[i].getAttributeNS("http://www.w3.org/1999/xlink", "href") || "";
+      if (ref.charAt(0) !== "#") { continue; }
+      var id = ref.slice(1);
+      if (dst.querySelector("#" + CSS.escape(id))) { continue; }
+      var target = document.getElementById(id);
+      if (!target || src.contains(target)) { continue; }
+      if (!defs) { defs = document.createElementNS("http://www.w3.org/2000/svg", "defs"); dst.insertBefore(defs, dst.firstChild); }
+      defs.appendChild(target.cloneNode(true));
+    }
+  }
+
+  function groundOf(el) {
+    var node = el;
+    while (node && node.nodeType === 1) {
+      var bg = window.getComputedStyle(node).backgroundColor;
+      if (bg && bg !== "transparent" && !/^rgba\(\s*\d+,\s*\d+,\s*\d+,\s*0\s*\)$/.test(bg)) { return bg; }
+      node = node.parentNode;
+    }
+    return "#fff";
+  }
+
+  /* An <svg> element -> PNG data URL, via serialisation -> data: URL ->
+     <img> -> canvas -> toDataURL. Async (image decode). Resolves to the same
+     shape as encodeCanvas. */
+  function encodeSvg(svg) {
+    return new Promise(function (resolve) {
+      var box = svg.getBoundingClientRect();
+      var w = Math.max(1, Math.round(box.width)), h = Math.max(1, Math.round(box.height));
+      var clone = svg.cloneNode(true);
+      try { inlineSvgStyles(svg, clone); } catch (err) { /* best effort */ }
+      try { inlineUseTargets(svg, clone); } catch (err) { /* best effort */ }
+      clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+      clone.setAttribute("xmlns:xlink", "http://www.w3.org/1999/xlink");
+      clone.setAttribute("width", String(w));
+      clone.setAttribute("height", String(h));
+      if (!clone.getAttribute("viewBox")) { clone.setAttribute("viewBox", "0 0 " + w + " " + h); }
+      var xml;
+      try { xml = new XMLSerializer().serializeToString(clone); } catch (err) { resolve({ error: "failed" }); return; }
+      var url = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml);
+      var img = new Image();
+      var dpr = Math.min(2, window.devicePixelRatio || 1);
+      var settled = false;
+      var timer = window.setTimeout(function () { if (!settled) { settled = true; resolve({ error: "failed" }); } }, 5000);
+      img.onload = function () {
+        if (settled) { return; }
+        settled = true; window.clearTimeout(timer);
+        var c = document.createElement("canvas");
+        c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
+        var ctx = c.getContext("2d");
+        /* A solid ground: SVG charts are usually transparent, and a
+           transparent PNG on a dark viewer is unreadable. The page's own
+           background (nearest painted ancestor) keeps light-on-dark text
+           legible; white is the fallback. */
+        ctx.fillStyle = groundOf(svg); ctx.fillRect(0, 0, c.width, c.height);
+        try { ctx.drawImage(img, 0, 0, c.width, c.height); } catch (err) { resolve({ error: "failed" }); return; }
+        resolve(encodeCanvas(c));
+      };
+      img.onerror = function () {
+        if (settled) { return; }
+        settled = true; window.clearTimeout(timer);
+        resolve({ error: "failed" });
+      };
+      img.src = url;
+    });
+  }
+
+  function chartRoot(el) {
+    /* The nearest chart the element belongs to: a canvas, or the OUTERMOST
+       svg (a bar is an element inside it). */
+    if (!el || !el.closest) { return null; }
+    var c = el.closest("canvas");
+    if (c) { return c; }
+    var s = el.closest("svg");
+    while (s && s.ownerSVGElement) { s = s.ownerSVGElement; }
+    return s;
+  }
+
+  function imageOf(el) {
+    /* -> Promise of {image} | {error} | null when `el` is not a chart. */
+    if (!el) { return Promise.resolve(null); }
+    if (el.tagName === "CANVAS") { return Promise.resolve(encodeCanvas(el)); }
+    if (el.tagName && el.tagName.toLowerCase() === "svg") { return encodeSvg(el); }
+    return Promise.resolve(null);
+  }
+
+  /* ---------------------------------------------------------------------
+   * Pick: what the reader clicked, in words and data
+   * ------------------------------------------------------------------- */
+
+  function sectionOf(el) {
+    /* The last heading before `el` in document order, as the reader's
+       orientation ("under 'Revenue by region'"). */
+    var heads = document.querySelectorAll("h1,h2,h3,h4,h5,h6");
+    var best = "";
+    for (var i = 0; i < heads.length; i++) {
+      var pos = el.compareDocumentPosition(heads[i]);
+      if (pos & Node.DOCUMENT_POSITION_PRECEDING || heads[i].contains(el)) { best = heads[i].textContent; } else { break; }
+    }
+    return best;
+  }
+
+  function boundQuery(el) {
+    var q = el && el.closest ? el.closest("[data-agnes-query]") : null;
+    return q ? q.getAttribute("data-agnes-query") : null;
+  }
+
+  function boundKeys(el) {
+    var k = el && el.closest ? el.closest("[data-agnes-key]") : null;
+    return k ? [k.getAttribute("data-agnes-key")] : [];
+  }
+
+  /* Chart.js: a canvas has no DOM per bar, but the library can hit-test
+     the event for us and name the label/dataset/value. */
+  function chartJsHit(canvas, event) {
+    var C = window.Chart;
+    if (!C || typeof C.getChart !== "function") { return null; }
+    var chart;
+    try { chart = C.getChart(canvas); } catch (err) { return null; }
+    if (!chart) { return null; }
+    try {
+      var hits = chart.getElementsAtEventForMode(event, "nearest", { intersect: true }, true);
+      if (!hits || !hits.length) { return { kind: "chartjs" }; }
+      var hit = hits[0];
+      var ds = chart.data.datasets[hit.datasetIndex] || {};
+      var label = chart.data.labels ? chart.data.labels[hit.index] : hit.index;
+      var value = ds.data ? ds.data[hit.index] : null;
+      if (value && typeof value === "object") { value = value.y !== undefined ? value.y : (value.v !== undefined ? value.v : null); }
+      return { kind: "chartjs", dataset: ds.label || ("dataset " + hit.datasetIndex), label: label, value: value };
+    } catch (err) { return { kind: "chartjs" }; }
+  }
+
+  /* ECharts (canvas renderer, cartesian): the instance lives on the
+     container the author passed to `echarts.init`; a pixel inside the grid
+     converts to a category index on the first series. */
+  function echartsHit(canvas, event) {
+    var E = window.echarts;
+    if (!E || typeof E.getInstanceByDom !== "function") { return null; }
+    var node = canvas, chart = null;
+    for (var up = 0; node && up < 4 && !chart; up++) {
+      try { chart = E.getInstanceByDom(node); } catch (err) { chart = null; }
+      node = node.parentNode;
+    }
+    if (!chart) { return null; }
+    try {
+      var box = chart.getDom().getBoundingClientRect();
+      var px = [event.clientX - box.left, event.clientY - box.top];
+      if (!chart.containPixel("grid", px)) { return { kind: "echarts" }; }
+      var pt = chart.convertFromPixel({ seriesIndex: 0 }, px);
+      var opt = chart.getOption();
+      var series = (opt.series || [])[0] || {};
+      var axis = (opt.xAxis || [])[0] || {};
+      var idx = Math.round(pt[0]);
+      var label = axis.data && axis.data[idx] !== undefined ? axis.data[idx] : idx;
+      var value = series.data && series.data[idx] !== undefined ? series.data[idx] : null;
+      if (value && typeof value === "object") { value = value.value !== undefined ? value.value : null; }
+      return { kind: "echarts", dataset: series.name || "series 0", label: label, value: value };
+    } catch (err) { return { kind: "echarts" }; }
+  }
+
+  function svgText(el) {
+    /* For an element inside an SVG: its own <title>/aria-label, then the
+       text of the nearest group, then the chart's accessible name. */
+    var parts = [];
+    var t = el.querySelector && el.querySelector(":scope > title");
+    if (t) { parts.push(t.textContent); }
+    if (el.getAttribute && el.getAttribute("aria-label")) { parts.push(el.getAttribute("aria-label")); }
+    var g = el.closest("g");
+    if (g && g.textContent.trim()) { parts.push(g.textContent); }
+    var root = chartRoot(el);
+    if (root && root.getAttribute("aria-label")) { parts.push(root.getAttribute("aria-label")); }
+    return parts.join(" | ");
+  }
+
+  function pickText(el) {
+    var root = chartRoot(el);
+    if (root && root.tagName !== "CANVAS") { return svgText(el); }
+    if (root) { return root.getAttribute("aria-label") || ""; }
+    /* A card, a row, a cell: the nearest "unit" of content. */
+    var unit = el.closest("[data-agnes-key],[data-agnes-query],td,th,tr,li,figure,article,section,blockquote,p,div") || el;
+    return unit.innerText !== undefined ? unit.innerText : unit.textContent;
+  }
+
+  function targetOf(event) {
+    /* `composedPath()[0]` reaches into an open shadow root (a component
+       library's cell) where `event.target` would stop at the host. */
+    var path = typeof event.composedPath === "function" ? event.composedPath() : null;
+    var el = path && path.length ? path[0] : event.target;
+    return el && el.nodeType === 1 ? el : (el && el.parentNode && el.parentNode.nodeType === 1 ? el.parentNode : null);
+  }
+
+  function onPick(event) {
+    if (mode !== "pick") { return; }
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (busy) { return; }
+    try { pick(event); } catch (err) { busy = false; }
+  }
+
+  function pick(event) {
+    var el = targetOf(event);
+    if (!el) { return; }
+    var root = chartRoot(el);
+    var hit = null;
+    if (root && root.tagName === "CANVAS") { hit = chartJsHit(root, event) || echartsHit(root, event); }
+    else if (root) { hit = { kind: "svg" }; }
+    var keys = boundKeys(el);
+    var text = pickText(el);
+    if (hit && hit.label !== undefined) {
+      if (keys.length === 0) { keys.push(String(hit.label)); }
+      text = hit.dataset + ": " + hit.label + " = " + hit.value + (text ? " | " + text : "");
+    }
+    if (root && root.tagName === "CANVAS" && !hit) { hit = { kind: "canvas" }; }
+    var query = boundQuery(el);
+    var section = sectionOf(el);
+    busy = true;
+    imageOf(root).catch(function () { return { error: "failed" }; }).then(function (img) {
+      busy = false;
+      if (mode !== "pick") { return; }
+      post(pickMessage({ text: text, query: query, keys: keys, chart: hit, image: img, section: section }));
+    });
+  }
+  document.addEventListener("click", onPick, true);
+
+  /* ---------------------------------------------------------------------
+   * Region: the frame draws its own overlay (the parent cannot reach a
+   * cross-origin frame's viewport)
+   * ------------------------------------------------------------------- */
+  var overlay = null, box = null, dragFrom = null;
+
+  function cancelDrag() {
+    dragFrom = null;
+    if (box) { box.style.display = "none"; }
+  }
+
+  function setRegionOverlay(on) {
+    if (on && !overlay) {
+      overlay = document.createElement("div");
+      overlay.setAttribute("data-agnes-ask-overlay", "");
+      overlay.style.cssText = "position:fixed;inset:0;z-index:2147483647;cursor:crosshair;background:transparent;user-select:none;-webkit-user-select:none;touch-action:none;";
+      box = document.createElement("div");
+      box.style.cssText = "position:fixed;border:2px dashed #2563eb;background:rgba(37,99,235,.12);display:none;pointer-events:none;";
+      overlay.appendChild(box);
+      overlay.addEventListener("pointerdown", function (e) {
+        if (busy) { return; }
+        dragFrom = { x: e.clientX, y: e.clientY };
+        try { overlay.setPointerCapture(e.pointerId); } catch (err) { /* not supported */ }
+        box.style.display = "block";
+        drawBox(e.clientX, e.clientY);
+        e.preventDefault();
+      });
+      overlay.addEventListener("pointermove", function (e) { if (dragFrom) { drawBox(e.clientX, e.clientY); } });
+      overlay.addEventListener("pointercancel", cancelDrag);
+      overlay.addEventListener("pointerup", function (e) {
+        if (!dragFrom) { return; }
+        var rect = normRect(dragFrom, { x: e.clientX, y: e.clientY });
+        cancelDrag();
+        if (rect.width < MIN_DRAG || rect.height < MIN_DRAG) { return; }
+        captureRegion(rect);
+      });
+      (document.body || document.documentElement).appendChild(overlay);
+    } else if (!on && overlay) {
+      overlay.remove(); overlay = null; box = null; dragFrom = null;
+    }
+  }
+
+  /* Escape abandons a drag in progress; nothing is posted. */
+  window.addEventListener("keydown", function (e) {
+    if (e.key === "Escape" && dragFrom) { cancelDrag(); }
+  }, true);
+
+  function drawBox(x, y) {
+    var r = normRect(dragFrom, { x: x, y: y });
+    box.style.left = r.x + "px"; box.style.top = r.y + "px"; box.style.width = r.width + "px"; box.style.height = r.height + "px";
+  }
+
+  function captureRegion(rect) {
+    if (busy) { return; }
+    busy = true;
+    try { captureRegionInner(rect); } catch (err) { busy = false; }
+  }
+
+  function captureRegionInner(rect) {
+    /* 1. text: the flattened text nodes whose rendered boxes intersect,
+          joined in document order — a subsequence of the same nodes the
+          text mode and the server's anchor check use. */
+    var flat = flatten();
+    var text = "";
+    for (var i = 0; i < flat.parts.length && text.length < MAX_REGION_TEXT; i++) {
+      var node = flat.parts[i].node;
+      if (overlay && overlay.contains(node)) { continue; }
+      var range = document.createRange();
+      range.selectNodeContents(node);
+      var rects = range.getClientRects();
+      var hitAny = false;
+      for (var r = 0; r < rects.length; r++) { if (intersects(rects[r], rect)) { hitAny = true; break; } }
+      if (!hitAny) { continue; }
+      var value = node.nodeValue.replace(/\s+/g, " ");
+      if (value.trim()) { text += (text && !/\s$/.test(text) ? " " : "") + value.trim(); }
+    }
+    /* 2. bound queries, keys and chart elements intersecting the rectangle. */
+    var queries = [], qEls = document.querySelectorAll("[data-agnes-query]");
+    for (var q = 0; q < qEls.length; q++) {
+      if (intersects(qEls[q].getBoundingClientRect(), rect)) { queries.push(qEls[q].getAttribute("data-agnes-query")); }
+    }
+    var keys = [], kEls = document.querySelectorAll("[data-agnes-key]");
+    for (var k = 0; k < kEls.length && keys.length < MAX_KEYS; k++) {
+      if (intersects(kEls[k].getBoundingClientRect(), rect)) { keys.push(kEls[k].getAttribute("data-agnes-key")); }
+    }
+    var charts = [], cEls = document.querySelectorAll("canvas, svg");
+    for (var c = 0; c < cEls.length && charts.length < MAX_REGION_IMAGES; c++) {
+      var ce = cEls[c];
+      if (ce.ownerSVGElement) { continue; } /* nested svg */
+      if (overlay && overlay.contains(ce)) { continue; }
+      if (intersects(ce.getBoundingClientRect(), rect)) { charts.push(ce); }
+    }
+    var jobs = charts.map(function (el) {
+      return imageOf(el).catch(function () { return { error: "failed" }; });
+    });
+    Promise.all(jobs).then(function (imgs) {
+      busy = false;
+      if (mode !== "region") { return; }
+      post(regionMessage({ rect: rect, text: text, queries: queries, keys: keys, images: imgs }));
+    });
+  }
 
   post({ type: "ask-ready" });
 })();

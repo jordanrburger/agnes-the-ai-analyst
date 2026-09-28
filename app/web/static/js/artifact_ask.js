@@ -19,13 +19,17 @@
  *     frame can legitimately report — the literal string "null" for the
  *     sandboxed frame (an opaque origin serialises as "null"), or the reader
  *     host's origin should a deployment ever frame it unsandboxed. Then the
- *     shape is checked and every field re-capped (the helper caps too; a
- *     forged message need not). A selection is only STAGED as a text-only
- *     chip (`textContent`, never markup); nothing is sent, run or charged
- *     until the reader presses Send in this trusted panel. Parent → frame
- *     messages (`ask-mode`) use targetOrigin "*": the sandboxed frame's
- *     origin is null, so no named origin can address it, and the message
- *     carries nothing secret.
+ *     shared panel module (`artifact_selection_panel.js` — the same object
+ *     the unified chat pane uses) gates it by THIS page's mode (Off / Text /
+ *     Pick / Region), checks the shape and re-caps every field (the helper
+ *     caps too; a forged message need not). A selection is only STAGED as
+ *     a text-only chip (`textContent`, never markup — an excerpt, the bound
+ *     query, "chart image attached" or "image unavailable"); an image sits
+ *     in this page's memory and nothing is sent, run or charged until the
+ *     reader presses Send in this trusted panel. Parent → frame messages
+ *     (`ask-mode`) use targetOrigin "*": the sandboxed frame's origin is
+ *     null, so no named origin can address it, and the message carries
+ *     nothing secret.
  *
  *  3. THE CHAT. A `BuilderPreview` session on the `artifact-companion`
  *     profile with `profile_context = {artifact_id: <ref as given>,
@@ -59,7 +63,7 @@
   "use strict";
 
   var page = document.getElementById("ask-page");
-  if (!page || !window.BuilderPreview || !window.AgnesIssueMarkdown || !window.GroundedSelection) return;
+  if (!page || !window.BuilderPreview || !window.AgnesIssueMarkdown || !window.GroundedSelection || !window.ArtifactSelectionPanel) return;
 
   function $(id) { return document.getElementById(id); }
 
@@ -79,6 +83,7 @@
   var transcript = $("ask-transcript");
   var errorBox = $("ask-error");
   var chip = $("ask-selection");
+  var chipLabel = $("ask-selection-label");
   var chipText = $("ask-selection-text");
   var chipClear = $("ask-selection-clear");
   var form = $("ask-form");
@@ -88,14 +93,10 @@
   var openFullSlot = $("ask-open-full");
   var openFullBtn = $("ask-open-full-btn");
 
-  /* The same caps the helper applies (ask-helper.js) and the server verifies
-     against; a message over them is dropped, never trimmed — a forged
-     message that ignores the contract gets nothing staged. */
-  var MAX_EXACT = 2000;
-  var MAX_CONTEXT = 64;
-
-  var mode = "off";
-  var staged = null;
+  /* Mode, validation, the staged selection and its chip text live in the
+     shared panel module (the caps it applies are the helper's and the
+     server's; a message over them is dropped, never trimmed). */
+  var panel = window.ArtifactSelectionPanel.create({ mode: "off" });
   /* The selection each sent turn carried, by its index in the transcript —
      kept beside `preview.state` (which is the service's to write). */
   var quotes = {};
@@ -193,30 +194,27 @@
     if (!frame || !frame.contentWindow) return;
     /* "*" on purpose: the sandboxed frame's origin is null and nothing else
        can address it; the message carries only the mode. */
-    frame.contentWindow.postMessage({ type: "ask-mode", mode: mode }, "*");
+    frame.contentWindow.postMessage({ type: "ask-mode", mode: panel.mode() }, "*");
   }
 
-  function readSelection(data) {
-    if (typeof data.exact !== "string") return null;
-    var exact = data.exact;
-    if (!exact.replace(/\s+/g, "") || exact.length > MAX_EXACT) return null;
-    var prefix = typeof data.prefix === "string" ? data.prefix : "";
-    var suffix = typeof data.suffix === "string" ? data.suffix : "";
-    if (prefix.length > MAX_CONTEXT || suffix.length > MAX_CONTEXT) return null;
-    return { exact: exact, prefix: prefix, suffix: suffix };
+  /* The chip: text only, from the panel's description of what is staged. */
+  function renderChip() {
+    var staged = panel.staged();
+    if (!chip || !chipText) return;
+    var d = panel.describe();
+    chipText.textContent = staged ? d.text : "";
+    if (chipLabel) chipLabel.textContent = staged ? d.label : "";
+    chip.hidden = !staged;
   }
 
   function stage(selection) {
-    staged = selection;
-    if (!chip || !chipText) return;
-    chipText.textContent = selection.exact;
-    chip.hidden = false;
+    panel.stage(selection);
+    renderChip();
   }
 
   function clearStaged() {
-    staged = null;
-    if (chip) chip.hidden = true;
-    if (chipText) chipText.textContent = "";
+    panel.clear();
+    renderChip();
   }
 
   window.addEventListener("message", function (event) {
@@ -236,13 +234,12 @@
       sendMode();
       return;
     }
-    if (data.type === "ask-select") {
+    if (data.type === "ask-select" || data.type === "ask-pick" || data.type === "ask-region") {
       /* The mode check inside the frame runs in author-controlled code: a
-         document that posts `ask-select` on its own must not stage anything
-         while the reader's Select mode is Off. This page's mode decides. */
-      if (mode !== "text") return;
-      var selection = readSelection(data);
-      if (selection) stage(selection);
+         document that posts a selection on its own must not stage anything
+         while the reader's mode does not ask for that kind. The panel's
+         mode — this page's — decides, then validates the shape and caps. */
+      if (panel.accept(data)) renderChip();
     }
   });
 
@@ -250,7 +247,7 @@
     modeBox.addEventListener("change", function (e) {
       var t = e.target;
       if (!t || t.name !== "ask-mode") return;
-      mode = t.value === "text" ? "text" : "off";
+      panel.setMode(t.value);
       sendMode();
     });
   }
@@ -297,10 +294,13 @@
     text.className = "ask-msg__text";
     if (m.role === "user") {
       var quote = m.selection || quotes[index];
-      if (quote && quote.exact) {
+      /* A restored row carries `{exact}` (the block's quote); a row sent
+         from this page carries the staged selection of whichever kind. */
+      var quoteText = quote ? (quote.exact || window.ArtifactSelectionPanel.describe(quote).text) : "";
+      if (quoteText) {
         var q = document.createElement("span");
         q.className = "ask-msg__quote";
-        q.textContent = quote.exact;
+        q.textContent = quoteText;
         text.appendChild(q);
       }
       text.appendChild(document.createTextNode(m.text || ""));
@@ -486,7 +486,7 @@
     if (!restored.length && !st.msgs.length && !st.stream && !st.busy) {
       var empty = document.createElement("p");
       empty.className = "ask-empty";
-      empty.textContent = "Ask about what you see. Turn on Select: Text, highlight a passage in the document, and it rides along with your next question.";
+      empty.textContent = "Ask about what you see. Turn on Select: Text to highlight a passage, Pick to click an element or a chart, or Region to drag a box around part of the document — it rides along with your next question.";
       transcript.appendChild(empty);
     }
     restored.concat(st.msgs).forEach(function (m, i) { transcript.appendChild(bubble(m, i)); });
@@ -517,11 +517,12 @@
       e.preventDefault();
       var text = composer ? composer.value.trim() : "";
       if (!text || preview.state.busy) return;
-      var sel = staged;
+      var sel = panel.staged();
+      var payload = panel.payload();
       /* The draft stays in the composer until the turn is on the socket:
          a session that fails to start (a refused creation, a ticket that
          could not be minted) must not eat the question or its chip. */
-      preview.send(text, staged ? { selection: staged } : undefined).then(function (ok) {
+      preview.send(text, payload ? { selection: payload } : undefined).then(function (ok) {
         if (!ok) return;
         quotes[restored.length + preview.state.msgs.length - 1] = sel;
         if (composer) composer.value = "";
@@ -531,7 +532,7 @@
         /* The pane state already says what happened; the draft and the
            staged chip are exactly where the reader left them. */
         if (composer && !composer.value) composer.value = text;
-        if (sel && !staged) stage(sel);
+        if (sel && !panel.staged()) stage(sel);
       });
     });
   }

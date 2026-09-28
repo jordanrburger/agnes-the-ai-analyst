@@ -33,6 +33,7 @@ from tests.test_artifacts_web import (  # noqa: F401 — pytest fixtures
 )
 
 PAGE_JS = Path("app/web/static/js/artifact_ask.js")
+PANEL_JS = Path("app/web/static/js/artifact_selection_panel.js")
 PREVIEW_JS = Path("app/web/static/js/components/builder_preview.js")
 RAIL = Path("app/web/templates/_app_rail.html")
 
@@ -216,9 +217,12 @@ def test_the_page_renders_the_frame_the_chat_panel_and_its_data(web_client, owne
     assert " src=" not in frame, "the page JS mints a code and sets the src; no code is baked into the HTML"
     assert 'id="ask-chat"' in text and 'id="ask-composer"' in text and 'id="ask-send"' in text
     assert 'id="ask-selection"' in text
-    # Select mode: Off / Text only — pick and region are phase 3.
-    assert 'name="ask-mode" value="off"' in text and 'name="ask-mode" value="text"' in text
-    assert 'value="pick"' not in text and 'value="region"' not in text
+    # Select mode: Off (default) / Text / Pick / Region — phase 3.
+    assert 'name="ask-mode" value="off" checked' in text and 'name="ask-mode" value="text"' in text
+    assert 'name="ask-mode" value="pick"' in text and 'name="ask-mode" value="region"' in text
+    assert 'id="ask-selection-label"' in text
+    # The shared panel module loads before the page script.
+    assert text.index("js/artifact_selection_panel.js") < text.index("js/artifact_ask.js")
     # Version chip on head: no "switch to latest".
     assert ">v1<" in text
     assert "Switch to latest" not in text
@@ -290,12 +294,18 @@ def test_page_js_accepts_frame_messages_by_source_and_origin_only():
 
 
 def test_page_js_caps_and_shape_checks_every_selection_field():
+    """The caps and the shape checks live in the shared panel module; the
+    page hands every frame message to it and stages only what it accepts."""
     js = _code(PAGE_JS)
-    assert "var MAX_EXACT = 2000;" in js
-    assert "var MAX_CONTEXT = 64;" in js
-    assert 'typeof data.exact !== "string"' in js
-    assert "exact.length > MAX_EXACT" in js
-    assert "prefix.length > MAX_CONTEXT" in js and "suffix.length > MAX_CONTEXT" in js
+    panel = _code(PANEL_JS)
+    assert "exact: 2000, context: 64," in panel
+    assert "pickText: 2000, regionText: 4000, query: 64, queries: 10, keys: 20, key: 200, section: 200," in panel
+    assert "regionImages: 3, imageChars: 2100000" in panel
+    assert "isText(data.exact, CAPS.exact, false)" in panel
+    assert "prefix.length > CAPS.context || suffix.length > CAPS.context" in panel
+    assert 'data.type === "ask-select" || data.type === "ask-pick" || data.type === "ask-region"' in js
+    assert "if (panel.accept(data)) renderChip();" in js
+    assert "window.ArtifactSelectionPanel.create({" in js
 
 
 def test_page_js_renders_the_selection_chip_as_text_only():
@@ -307,15 +317,18 @@ def test_page_js_renders_the_selection_chip_as_text_only():
 
 def test_page_js_stages_a_selection_and_sends_it_only_with_the_readers_message():
     js = _code(PAGE_JS)
-    # A frame message only stages; the WS frame carries it on Send.
-    assert "staged = selection;" in js
-    assert "preview.send(text, staged ? { selection: staged } : undefined)" in js
+    # A frame message only stages; the WS frame carries it on Send, in the
+    # panel's payload shape (a text selection as {exact, prefix, suffix}, a
+    # pick/region with its kind and its in-memory image).
+    assert "panel.stage(selection);" in js
+    assert "var payload = panel.payload();" in js
+    assert "preview.send(text, payload ? { selection: payload } : undefined)" in js
 
 
 def test_page_js_talks_to_the_frame_with_a_wildcard_target_and_mints_ask_codes():
     js = _code(PAGE_JS)
     # The sandboxed frame's origin is null: "*" is the only target that reaches it.
-    assert 'postMessage({ type: "ask-mode", mode: mode }, "*")' in js
+    assert 'postMessage({ type: "ask-mode", mode: panel.mode() }, "*")' in js
     assert '"/embed-codes"' in js and 'purpose: "ask"' in js
     # Minted by the REF the page was opened with (a public link's share id
     # opens the mint as it opened the page), never the internal id.

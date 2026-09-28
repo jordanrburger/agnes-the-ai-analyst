@@ -1461,26 +1461,70 @@ def test_ask_helper_never_reads_a_credential_or_parses_markup():
         assert forbidden not in js, f"ask-helper.js must not touch {forbidden}"
 
 
-def test_ask_helper_sends_nothing_until_the_parent_turns_text_mode_on():
-    """Mode is ``"off"`` until the parent says otherwise, and only ``"text"``
-    is a mode this helper knows: a selection made in any other mode posts
-    nothing at all."""
+def test_ask_helper_sends_nothing_until_the_parent_turns_a_mode_on():
+    """Mode is ``"off"`` until the parent says otherwise, and each capture
+    runs only in its own mode: a text selection posts only in ``text``, a
+    click only in ``pick``, a drag only in ``region`` — and each re-checks
+    the mode once its (async) image work is done, so a mode turned off
+    mid-capture posts nothing."""
     js = _code(STATIC / "ask-helper.js")
     assert 'var mode = "off";' in js
+    assert 'var MODES = ["off", "text", "pick", "region"];' in js
     assert 'if (mode !== "text") { return; }' in js
+    assert 'if (mode !== "pick") { return; }' in js
+    assert 'if (mode !== "region") { return; }' in js
     assert 'data.type === "ask-mode"' in js
-    # The parent's mode message is shape-checked to the two known values.
-    assert 'next === "off" || next === "text"' in js
+    # The parent's mode message is shape-checked to the four known values.
+    assert 'mode = MODES.indexOf(next) >= 0 ? next : "off";' in js
+    # Region mode's overlay lives in THIS frame and goes away with the mode.
+    assert 'setRegionOverlay(mode === "region");' in js
 
 
 def test_ask_helper_bounds_every_field_it_posts():
     js = _code(STATIC / "ask-helper.js")
     assert "var MAX_EXACT = 2000;" in js
     assert "var CTX = 64;" in js
+    assert "var MAX_PICK_TEXT = 2000;" in js
+    assert "var MAX_REGION_TEXT = 4000;" in js
+    assert "var MAX_QUERY = 64;" in js
+    assert "var MAX_KEYS = 20;" in js
+    assert "var MAX_KEY = 200;" in js
+    assert "var MAX_QUERIES = 10;" in js
+    assert "var MAX_SECTION = 200;" in js
+    assert "var MAX_IMAGE_BYTES = 1.5 * 1024 * 1024;" in js
+    assert "var MAX_REGION_IMAGES = 3;" in js
+    assert "var MAX_SIDE = 2048;" in js
     assert 'post({ type: "ask-select", exact: exact, prefix: prefix, suffix: suffix });' in js
-    # Nothing else goes out: ready + one selection kind.
-    assert js.count("post({") == 2
+    assert "post(pickMessage({" in js
+    assert "post(regionMessage({" in js
     assert 'post({ type: "ask-ready" });' in js
+    # Nothing else goes out: ready + the three selection kinds, every one
+    # of the latter through a capping builder.
+    assert js.count("post(") == 4 + 1  # the four sends + the function itself
+    assert "ask-error" not in js and "spike" not in js
+
+
+def test_ask_helper_reports_a_blank_or_tainted_image_instead_of_sending_one():
+    """A WebGL canvas without ``preserveDrawingBuffer`` reads back fully
+    transparent; a tainted canvas throws on ``toDataURL``. Both become an
+    ``image_error`` from the closed vocabulary — never a white rectangle
+    and never an exception out of the capture."""
+    js = _code(STATIC / "ask-helper.js")
+    assert 'if (isBlank(source)) { return { error: "blank" }; }' in js
+    assert 'return { error: "tainted" };' in js
+    assert 'return { error: "too_large" };' in js
+    assert 'reason !== "blank" && reason !== "tainted" && reason !== "too_large"' in js
+
+
+def test_ask_helper_makes_images_only_from_the_documents_own_pixels():
+    """The SVG path serialises a CLONE into a ``data:`` image (inside the
+    reader host's ``img-src data: blob:``) and never loads a URL; the
+    overlay is a fixed div in this frame; Escape abandons a drag."""
+    js = _code(STATIC / "ask-helper.js")
+    assert 'var url = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml);' in js
+    assert "new XMLSerializer().serializeToString(clone)" in js
+    assert "position:fixed;inset:0;z-index:2147483647;cursor:crosshair" in js
+    assert 'if (e.key === "Escape" && dragFrom) { cancelDrag(); }' in js
 
 
 def test_ask_helper_shares_the_flatten_logic_with_review_helper():

@@ -2628,7 +2628,10 @@ async def _compose_user_msg(
     frame carrying a ``selection`` on an ``artifact-companion`` session, the
     server-grounded block ahead of it (``app.chat.artifact_selection``:
     caps re-applied, the quote verified against the BOUND version as the
-    reader, rendered inside the untrusted-content fence). ``None`` when the
+    reader, rendered inside the untrusted-content fence; a ``pick`` or
+    ``region`` kind — ``app.chat.artifact_selection_rich`` — also resolves
+    its bound queries as the reader and stages its validated images through
+    the chat upload path before the block is rendered). ``None`` when the
     frame was refused instead, in which case the refusal is already on the
     socket: a ``user_message_nack`` naming ``selection_unsupported`` (not a
     companion — the field is refused, never silently stripped) or
@@ -2672,18 +2675,13 @@ async def _compose_user_msg(
             )
         return None
     if grounded is not None:
-        sel = grounded.selection
+        # Verdict, lengths and counts only — a text selection's quote, a
+        # pick's keys and rows, an image's bytes are content and never
+        # enter ``params`` (each kind's ``audit_params`` keeps to that).
         log_safe(
             action="chat.companion_selection",
             resource=f"session:{chat_id}",
-            params={
-                "session_id": chat_id,
-                "version": grounded.version,
-                "verified": grounded.verified,
-                "occurrences": grounded.occurrences,
-                "exact_chars": len(sel.exact),
-                "context_chars": len(sel.prefix) + len(sel.suffix),
-            },
+            params=grounded.audit_params(chat_id),
         )
     return composed
 

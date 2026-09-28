@@ -167,6 +167,22 @@ const scenarios = {
       events,
     };
   },
+
+  async bind_marks_elements() {
+    routes = {'GET /': [MANIFEST]};
+    const Agnes = load();
+    await settle();
+    class El { constructor() { this.attrs = {}; } setAttribute(k, v) { this.attrs[k] = v; } removeAttribute(k) { delete this.attrs[k]; } }
+    const chart = new El(), card = new El(), plain = new El(), rebound = new El();
+    const same = Agnes.bind(chart, 'revenue_by_region');
+    Agnes.bind(card, '  kpis ', 42);
+    Agnes.bind(plain, 'x'.repeat(100), 'k'.repeat(300));
+    Agnes.bind(rebound, 'kpis', 'mrr'); Agnes.bind(rebound, 'kpis', null); Agnes.bind(rebound, '', undefined);
+    const nothing = Agnes.bind(null, 'kpis');
+    return { chained: same === chart, chart: chart.attrs, card: card.attrs,
+      plainQuery: plain.attrs['data-agnes-query'].length, plainKey: plain.attrs['data-agnes-key'].length,
+      rebound: rebound.attrs, nothing: nothing === null };
+  }
 };
 
 Object.assign(scenarios, {
@@ -457,3 +473,17 @@ def test_the_status_bar_says_live_data_disconnected_without_a_reader_menu():
     assert result["bars"] == 1
     assert result["text"] == ["Live data disconnected. Reload this page to reconnect live data."]
     assert result["role"] == ["status"]
+
+
+def test_bind_marks_an_element_with_its_query_and_row_key():
+    """``Agnes.bind(el, name, key?)`` (Ask Agnes pick/region binding): sets
+    ``data-agnes-query`` and, when given, ``data-agnes-key``, bounded like
+    the messages that carry them; ``null`` clears the key, a blank name
+    clears the binding; returns the element; a missing element is a no-op."""
+    result = _run("bind_marks_elements")
+    assert result["chained"] is True
+    assert result["chart"] == {"data-agnes-query": "revenue_by_region"}
+    assert result["card"] == {"data-agnes-query": "kpis", "data-agnes-key": "42"}
+    assert (result["plainQuery"], result["plainKey"]) == (64, 200)
+    assert result["rebound"] == {}
+    assert result["nothing"] is True

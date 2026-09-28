@@ -1,0 +1,238 @@
+"""`artifact_selection_panel.js` under node — the trusted parent-side half
+of Ask Agnes selections (phase 3), shared by the companion page and the
+unified chat pane. Pinned: the page's own mode gates every frame message
+(a pick while the mode is Text stages nothing, whatever the frame posts);
+every field is re-capped and an over-cap message is dropped whole, never
+trimmed; a chip's description is text only and says what was picked; the
+payload for Send is the protocol's shape (a text selection in the phase-2
+form, a pick/region with its kind); clearing drops the staged image."""
+
+from __future__ import annotations
+
+import json
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+PANEL = ROOT / "app" / "web" / "static" / "js" / "artifact_selection_panel.js"
+
+_HARNESS = r"""
+const EVENTS = [];
+const png = 'data:image/png;base64,' + 'A'.repeat(64);
+const P = window.ArtifactSelectionPanel;
+const panel = P.create({ onChange: (what) => EVENTS.push(what) });
+function pick(over) { return Object.assign({ type: 'ask-pick', text: 'Revenue ($k): DE = 210', query: 'revenue_by_region',
+  keys: ['DE'], chart: { kind: 'chartjs', dataset: 'Revenue ($k)', label: 'DE', value: 210 }, image: png, image_error: null,
+  section: 'Revenue by region' }, over || {}); }
+function region(over) { return Object.assign({ type: 'ask-region', rect: { x: 1, y: 2, width: 300, height: 200 },
+  text: 'Costs stayed flat.', queries: ['kpis', 'revenue_by_region'], keys: ['mrr'], images: [png, png], image_errors: ['blank'] }, over || {}); }
+"""
+
+
+def _node(body: str) -> dict:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    script = "global.window = global;\n" + PANEL.read_text() + "\n" + _HARNESS + "\n" + body
+    out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
+
+def test_the_mode_gates_every_message_kind():
+    out = _node(
+        r"""
+const r = {};
+r.start = panel.mode();
+r.textWhileOff = panel.accept({ type: 'ask-select', exact: 'grew 12 %' });
+panel.setMode('text');
+r.pickWhileText = panel.accept(pick());
+r.regionWhileText = panel.accept(region());
+r.textWhileText = !!panel.accept({ type: 'ask-select', exact: 'grew 12 %' });
+panel.setMode('pick');
+r.textWhilePick = panel.accept({ type: 'ask-select', exact: 'grew 12 %' });
+r.pickWhilePick = !!panel.accept(pick());
+r.stagedKind = panel.staged().kind;
+r.unknownMode = panel.setMode('screenshot');
+r.pickWhileUnknown = panel.accept(pick());
+r.events = EVENTS;
+console.log(JSON.stringify(r));
+"""
+    )
+    assert out["start"] == "off"
+    assert out["textWhileOff"] is None and out["pickWhileText"] is None and out["regionWhileText"] is None
+    assert out["textWhileText"] is True and out["textWhilePick"] is None and out["pickWhilePick"] is True
+    assert out["stagedKind"] == "pick"
+    assert out["unknownMode"] == "off" and out["pickWhileUnknown"] is None
+    assert out["events"] == ["mode", "staged", "mode", "staged", "mode"]
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        "{ text: '' }",
+        "{ text: '   ' }",
+        "{ text: 'x'.repeat(2001) }",
+        "{ text: 5 }",
+        "{ query: 'q'.repeat(65) }",
+        "{ query: '' }",
+        "{ query: 7 }",
+        "{ keys: 'DE' }",
+        "{ keys: Array(21).fill('k') }",
+        "{ keys: ['k'.repeat(201)] }",
+        "{ keys: [1] }",
+        "{ chart: 'chartjs' }",
+        "{ chart: { kind: 'plotly' } }",
+        "{ chart: { kind: 'chartjs', extra: 1 } }",
+        "{ chart: { kind: 'chartjs', dataset: 'd'.repeat(201) } }",
+        "{ chart: { kind: 'chartjs', value: 'v'.repeat(65) } }",
+        "{ chart: { kind: 'chartjs', value: Infinity } }",
+        "{ chart: { kind: 'chartjs', value: [1] } }",
+        "{ image: 'data:image/jpeg;base64,AAAA' }",
+        "{ image: 'data:image/png;base64,' + 'A'.repeat(2100001) }",
+        "{ image: 12 }",
+        "{ image_error: 'meh' }",
+        "{ section: 's'.repeat(201) }",
+        "{ section: 3 }",
+    ],
+)
+def test_a_pick_over_any_cap_or_off_shape_is_dropped_whole(over):
+    out = _node(
+        f"""
+panel.setMode('pick');
+const ok = !!panel.accept(pick());
+panel.clear();
+const bad = panel.accept(pick({over}));
+console.log(JSON.stringify({{ ok, bad, staged: panel.staged() }}));
+"""
+    )
+    assert out["ok"] is True and out["bad"] is None and out["staged"] is None
+
+
+@pytest.mark.parametrize(
+    "over",
+    [
+        "{ rect: null }",
+        "{ rect: { x: 1, y: 2, width: 3 } }",
+        "{ rect: { x: 1, y: 2, width: 3, height: 4, z: 5 } }",
+        "{ rect: { x: -1, y: 2, width: 3, height: 4 } }",
+        "{ rect: { x: 1.5, y: 2, width: 3, height: 4 } }",
+        "{ rect: { x: 1, y: 2, width: 70000, height: 4 } }",
+        "{ text: '' }",
+        "{ text: 'x'.repeat(4001) }",
+        "{ queries: Array(11).fill('q') }",
+        "{ queries: ['q'.repeat(65)] }",
+        "{ keys: Array(21).fill('k') }",
+        "{ images: [png, png, png, png] }",
+        "{ images: ['data:image/gif;base64,AAAA'] }",
+        "{ images: 'nope' }",
+        "{ image_errors: ['weird'] }",
+        "{ image_errors: ['blank', 'blank', 'blank', 'blank'] }",
+    ],
+)
+def test_a_region_over_any_cap_or_off_shape_is_dropped_whole(over):
+    out = _node(
+        f"""
+panel.setMode('region');
+const ok = !!panel.accept(region());
+panel.clear();
+const bad = panel.accept(region({over}));
+console.log(JSON.stringify({{ ok, bad, staged: panel.staged() }}));
+"""
+    )
+    assert out["ok"] is True and out["bad"] is None and out["staged"] is None
+
+
+def test_the_caps_are_inclusive_and_blank_keys_are_dropped():
+    out = _node(
+        r"""
+panel.setMode('pick');
+const p = panel.accept(pick({ text: 't'.repeat(2000), query: 'q'.repeat(64), keys: Array(18).fill('k'.repeat(200)).concat(['', '  ']), section: 's'.repeat(200) }));
+panel.setMode('region');
+const r = panel.accept(region({ text: 't'.repeat(4000), queries: Array.from({length: 10}, (_, i) => 'q' + i), images: [png, png, png], image_errors: [] }));
+console.log(JSON.stringify({ p: !!p, pkeys: p && p.keys.length, r: !!r, rimgs: r && r.images.length }));
+"""
+    )
+    assert out == {"p": True, "pkeys": 18, "r": True, "rimgs": 3}
+
+
+def test_the_chip_description_is_text_only_and_says_what_was_picked():
+    out = _node(
+        r"""
+const r = {};
+panel.setMode('pick');
+panel.accept(pick());
+r.pick = panel.describe();
+panel.accept(pick({ image: null, image_error: 'blank', query: null, section: '' }));
+r.pickNoImage = panel.describe();
+panel.accept(pick({ text: '<b>bold</b> ' + 'long '.repeat(80), image: null }));
+r.pickLong = panel.describe();
+panel.setMode('region');
+panel.accept(region());
+r.region = panel.describe();
+panel.accept(region({ images: [], image_errors: [], queries: [] }));
+r.regionPlain = panel.describe();
+panel.setMode('text');
+panel.accept({ type: 'ask-select', exact: 'grew 12 %', prefix: 'the US ', suffix: ' year' });
+r.text = panel.describe();
+r.none = P.describe(null);
+console.log(JSON.stringify(r));
+"""
+    )
+    assert out["pick"] == {
+        "label": "Picked",
+        "text": "Revenue ($k): DE = 210 · query: revenue_by_region · chart image attached · under “Revenue by region”",
+    }
+    assert out["pickNoImage"] == {"label": "Picked", "text": "Revenue ($k): DE = 210 · image unavailable (blank)"}
+    assert out["pickLong"]["text"].startswith("<b>bold</b> long long") and "…" in out["pickLong"]["text"]
+    assert "data:image" not in json.dumps(out)
+    assert out["region"] == {
+        "label": "Region",
+        "text": "Costs stayed flat. · queries: kpis, revenue_by_region · 2 chart images attached · 1 image unavailable",
+    }
+    assert out["regionPlain"] == {"label": "Region", "text": "Costs stayed flat."}
+    assert out["text"] == {"label": "Selected", "text": "grew 12 %"}
+    assert out["none"] == {"label": "", "text": ""}
+
+
+def test_the_payload_is_the_protocols_shape_and_clearing_drops_the_image():
+    out = _node(
+        r"""
+const r = {};
+r.empty = panel.payload() === undefined;
+panel.setMode('text');
+panel.accept({ type: 'ask-select', exact: 'grew 12 %', prefix: 'the US ', suffix: ' year' });
+r.text = panel.payload();
+panel.setMode('pick');
+panel.accept(pick({ image_error: 'blank' }));
+r.pick = panel.payload();
+panel.setMode('region');
+panel.accept(region());
+r.region = panel.payload();
+panel.clear();
+r.afterClear = panel.payload() === undefined;
+r.stagedAfterClear = panel.staged();
+console.log(JSON.stringify(r));
+"""
+    )
+    assert out["empty"] is True
+    # A text selection rides in the phase-2 shape, no `kind`.
+    assert out["text"] == {"exact": "grew 12 %", "prefix": "the US ", "suffix": " year"}
+    assert list(out["pick"]) == ["kind", "text", "query", "keys", "chart", "image", "image_error", "section"]
+    assert out["pick"]["kind"] == "pick" and out["pick"]["image"].startswith("data:image/png;base64,")
+    # An image present makes the error irrelevant: never both.
+    assert out["pick"]["image_error"] is None
+    assert list(out["region"]) == ["kind", "rect", "text", "queries", "keys", "images", "image_errors"]
+    assert len(out["region"]["images"]) == 2 and out["region"]["image_errors"] == ["blank"]
+    assert out["afterClear"] is True and out["stagedAfterClear"] is None
+
+
+def test_the_module_is_a_classic_script_with_no_markup_apis():
+    js = PANEL.read_text()
+    for forbidden in ("innerHTML", "insertAdjacentHTML", "document.write", "eval(", "new Function", "fetch("):
+        assert forbidden not in js, forbidden
+    assert "window.ArtifactSelectionPanel = {" in js
+    assert 'var MODES = ["off", "text", "pick", "region"];' in js

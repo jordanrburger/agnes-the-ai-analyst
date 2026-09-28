@@ -3775,8 +3775,10 @@ no token at all and every data route answers `403 sign_in_required`. A
 `artifact_audience` answers `403 audience_exceeded`. Content documents'
 CSP `connect-src` is the reader host origin (was `'none'`), which is the
 only network the document has. The helper exposes `Agnes.data(name)`,
-`Agnes.refresh()`, `Agnes.freshness()`, `Agnes.onData(fn)` and
-`Agnes.live(seconds)`; the reader menu shows "Data as of …", the last error,
+`Agnes.refresh()`, `Agnes.freshness()`, `Agnes.onData(fn)`,
+`Agnes.live(seconds)` and `Agnes.bind(el, name, key?)` (marks an element
+with `data-agnes-query` / `data-agnes-key` for the companion page's Pick
+and Region selections); the reader menu shows "Data as of …", the last error,
 truncation and a Refresh control in Agnes's own chrome.
 
 **Postgres-only** (A3 ratchet): every route resolves `artifacts_repo()`

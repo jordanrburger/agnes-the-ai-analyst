@@ -26,6 +26,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = ROOT / "app" / "web" / "static" / "js" / "artifact_ask.js"
 SPLITTER = ROOT / "app" / "web" / "static" / "js" / "grounded_selection.js"
+PANEL = ROOT / "app" / "web" / "static" / "js" / "artifact_selection_panel.js"
 HELPER = ROOT / "app" / "web" / "static" / "artifacts" / "ask-helper.js"
 
 
@@ -76,7 +77,7 @@ const layout = new El('div'); layout.className = 'ask-layout'; page.appendChild(
 const toolbar = new El('div'); toolbar.className = 'ask-toolbar'; page.appendChild(toolbar);
 const frame = el('ask-frame', 'iframe'); const POSTED = [];
 frame.contentWindow = { postMessage(m) { POSTED.push(m); } };
-['ask-frame-status', 'ask-transcript', 'ask-error', 'ask-selection', 'ask-selection-text', 'ask-selection-clear',
+['ask-frame-status', 'ask-transcript', 'ask-error', 'ask-selection', 'ask-selection-label', 'ask-selection-text', 'ask-selection-clear',
  'ask-form', 'ask-composer', 'ask-send', 'ask-mode', 'ask-open-full', 'ask-open-full-btn'].forEach((id) => el(id));
 /* As the template ships them: the chip and the full-chat slot start hidden. */
 IDS['ask-selection'].hidden = true; IDS['ask-open-full'].hidden = true;
@@ -140,7 +141,9 @@ function transcriptText() { return IDS['ask-transcript'].children.map((c) => c.t
 
 
 def _run(body: str, *, before: str = "") -> dict:
-    return _node(_HARNESS + before + SPLITTER.read_text() + "\n" + PAGE.read_text() + "\n" + body)
+    return _node(
+        _HARNESS + before + SPLITTER.read_text() + "\n" + PANEL.read_text() + "\n" + PAGE.read_text() + "\n" + body
+    )
 
 
 def test_a_frame_selection_is_staged_only_while_select_mode_is_on():
@@ -206,6 +209,92 @@ def test_a_staged_selection_rides_on_the_next_send_only():
         ["send", "And then?", None],
     ]
     assert out["chip"] is True
+
+
+def test_a_pick_or_region_is_staged_only_in_its_own_mode_as_a_text_only_chip():
+    """Phase 3: the page's mode gates the KIND too — a pick while Select is
+    Text stages nothing — and the chip is the panel's text-only description
+    (excerpt, query, "chart image attached"), never the image itself."""
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  const png = 'data:image/png;base64,' + 'A'.repeat(40);
+  const pick = { type: 'ask-pick', text: 'Revenue ($k): DE = 210', query: 'revenue_by_region', keys: ['DE'],
+    chart: { kind: 'chartjs', dataset: 'Revenue ($k)', label: 'DE', value: 210 }, image: png, image_error: null, section: 'Revenue' };
+  const region = { type: 'ask-region', rect: { x: 1, y: 2, width: 300, height: 200 }, text: 'Costs stayed flat.',
+    queries: ['kpis'], keys: [], images: [png], image_errors: ['blank'] };
+  setMode('text');
+  message(pick); message(region);
+  const whileText = IDS['ask-selection-text'].textContent;
+  setMode('pick');
+  message(region);
+  const regionWhilePick = IDS['ask-selection-text'].textContent;
+  message(pick);
+  const picked = { hidden: IDS['ask-selection'].hidden, label: IDS['ask-selection-label'].textContent, text: IDS['ask-selection-text'].textContent };
+  message(Object.assign({}, pick, { text: 'x'.repeat(2001) }));
+  const overCap = IDS['ask-selection-text'].textContent;
+  setMode('region');
+  message(region);
+  const regioned = { label: IDS['ask-selection-label'].textContent, text: IDS['ask-selection-text'].textContent };
+  IDS['ask-selection-clear'].click();
+  console.log(JSON.stringify({ whileText, regionWhilePick, picked, overCap, regioned, cleared: IDS['ask-selection'].hidden,
+    modes: POSTED.filter((m) => m.type === 'ask-mode').map((m) => m.mode) }));
+})();
+"""
+    )
+    assert out["whileText"] == "" and out["regionWhilePick"] == ""
+    assert out["picked"] == {
+        "hidden": False,
+        "label": "Picked",
+        "text": "Revenue ($k): DE = 210 · query: revenue_by_region · chart image attached · under “Revenue”",
+    }
+    # Over a cap: dropped whole, the earlier chip stays.
+    assert out["overCap"] == out["picked"]["text"]
+    assert out["regioned"] == {
+        "label": "Region",
+        "text": "Costs stayed flat. · queries: kpis · 1 chart image attached · 1 image unavailable",
+    }
+    assert "data:image" not in out["picked"]["text"] and "data:image" not in out["regioned"]["text"]
+    assert out["cleared"] is True
+    assert out["modes"] == ["text", "pick", "region"]
+
+
+def test_a_staged_pick_rides_on_send_with_its_kind_and_image_then_shows_as_a_quote():
+    out = _run(
+        r"""
+(async () => {
+  await settle(); setMode('pick');
+  const png = 'data:image/png;base64,' + 'A'.repeat(40);
+  message({ type: 'ask-pick', text: 'Plain card', query: null, keys: [], chart: null, image: png, image_error: null, section: '' });
+  IDS['ask-composer'].value = 'What is this?';
+  IDS['ask-form'].listeners.submit[0]({ preventDefault() {} });
+  await settle();
+  const quotes = IDS['ask-transcript'].all().filter((e) => e.has('ask-msg__quote')).map((e) => e.textContent);
+  console.log(JSON.stringify({ sends: CALLS.filter((c) => c[0] === 'send'), chip: IDS['ask-selection'].hidden, quotes }));
+})();
+"""
+    )
+    assert out["sends"] == [
+        [
+            "send",
+            "What is this?",
+            {
+                "selection": {
+                    "kind": "pick",
+                    "text": "Plain card",
+                    "query": None,
+                    "keys": [],
+                    "chart": None,
+                    "image": "data:image/png;base64," + "A" * 40,
+                    "image_error": None,
+                    "section": "",
+                }
+            },
+        ]
+    ]
+    assert out["chip"] is True
+    assert out["quotes"] == ["Plain card · chart image attached"]
 
 
 _SVC_BEFORE = r"""
@@ -422,6 +511,8 @@ def _run_real(body: str, *, before: str = "") -> dict:
         + "\n"
         + before
         + SPLITTER.read_text()
+        + "\n"
+        + PANEL.read_text()
         + "\n"
         + PAGE.read_text()
         + "\n"

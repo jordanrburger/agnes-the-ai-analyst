@@ -7,8 +7,11 @@
   Trust boundary. The frame is the reader host's ask-mode embed, sandboxed
   with `allow-scripts` only, so the author's document runs in an opaque
   origin and reaches this page through `postMessage` alone. Everything it
-  posts is a CLAIM: js/artifact_ask.js checks `event.source`, the origin,
-  the shape and the caps, and renders a selection as a text-only chip. The
+  posts is a CLAIM: js/artifact_ask.js checks `event.source` and the
+  origin, then the shared js/artifact_selection_panel.js gates it by this
+  page's mode (Off / Text / Pick / Region), checks the shape and the caps,
+  and describes the staged selection as a text-only chip (images stay in
+  memory until Send; the server validates and re-encodes them). The
   chat is a `BuilderPreview` session on the `artifact-companion` profile;
   assistant Markdown goes through `AgnesIssueMarkdown.render` (an AST built
   with createElement — no HTML string, no innerHTML). The page's own CSP
@@ -111,6 +114,8 @@
       <legend>Select</legend>
       <label><input type="radio" name="ask-mode" value="off" checked> Off</label>
       <label><input type="radio" name="ask-mode" value="text"> Text</label>
+      <label title="Click an element or a chart"><input type="radio" name="ask-mode" value="pick"> Pick</label>
+      <label title="Drag a box around part of the document"><input type="radio" name="ask-mode" value="region"> Region</label>
     </fieldset>
     <span class="ask-version">
       <span class="ask-version__chip">v{{ version }}</span>
@@ -133,11 +138,11 @@
     </section>
     <section class="ask-chat-pane" id="ask-chat" aria-label="Companion chat">
       <div id="ask-transcript" class="ask-transcript" aria-live="polite">
-        <p class="ask-empty">Ask about what you see. Turn on <b>Select: Text</b>, highlight a passage in the document, and it rides along with your next question.</p>
+        <p class="ask-empty">Ask about what you see. Turn on <b>Select: Text</b> to highlight a passage, <b>Pick</b> to click an element or a chart, or <b>Region</b> to drag a box around part of the document — it rides along with your next question.</p>
       </div>
       <div id="ask-error" class="ask-error" role="alert" hidden></div>
       <div id="ask-selection" class="ask-selection" hidden>
-        <span class="ask-selection__label">Selected</span>
+        <span class="ask-selection__label" id="ask-selection-label">Selected</span>
         <span id="ask-selection-text" class="ask-selection__text"></span>
         <button type="button" class="btn btn-secondary btn-sm ask-selection__clear" id="ask-selection-clear" aria-label="Remove the selection">×</button>
       </div>
@@ -154,6 +159,7 @@
 {% if ask_available %}
 <script src="{{ static_url('js/issue_markdown.js') }}" defer></script>
 <script src="{{ static_url('js/grounded_selection.js') }}" defer></script>
+<script src="{{ static_url('js/artifact_selection_panel.js') }}" defer></script>
 <script src="{{ static_url('js/components/builder_preview.js') }}" defer></script>
 <script src="{{ static_url('js/artifact_ask.js') }}" defer></script>
 {% endif %}
