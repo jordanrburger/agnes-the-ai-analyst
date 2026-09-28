@@ -2330,7 +2330,11 @@ recording counts in its job row:
   committed.
 - **`artifacts-reserved-expire`** — a version stuck in `reserved`
   (upload started, never finished) past `artifacts.upload_grace_seconds`
-  (default 900s) is cleaned up: the row and any partial blob it wrote.
+  (default 900s) is cleaned up: the row and any partial blob it wrote. The
+  same job then deletes `artifact_counters` rows whose quota window closed
+  long ago — hour buckets older than 48 hours, day buckets older than 3
+  days (`src/artifacts/gc.py::prune_counters`); the current window's counts
+  are never touched.
 - **`artifacts-reconcile`** — the belt-and-braces sweep: lists every
   object actually in the bucket and diffs it against what the metadata
   database says should exist. An orphaned key is deleted; a key the
