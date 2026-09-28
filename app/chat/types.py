@@ -88,6 +88,14 @@ class ChatSession:
     #: delegate child. ``ChatManager._delegation_depth_of`` treats unknown as
     #: "may not delegate" for an agent-API session, and as 0 otherwise.
     delegation_depth: Optional[int] = None
+    #: The server-owned binding of an `artifact-companion` conversation
+    #: (0171): `{"artifact_id": <ref as given>, "version": int, "agent_id":
+    #: <pin or None>}` — what every turn, spawn and resume of that session is
+    #: re-validated against (`app/chat/artifact_companion.py`). None for
+    #: every other session. Postgres-only under the A3 ratchet: the frozen
+    #: DuckDB app-state backend refuses to create a session carrying one and
+    #: reads None back for every row.
+    profile_context: Optional[dict] = None
 
 
 @dataclass

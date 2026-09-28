@@ -163,6 +163,21 @@ def _principal_level(principal: Any, artifact: dict) -> str | None:
 
 
 def effective_level(user: Any, artifact: dict) -> str | None:
+    """The caller's level on ``artifact``, or ``None`` when they cannot see it.
+
+    A TRASHED artifact is visible to its owner and Admins only (PR #2969
+    decision 4): every other level — a grant, a role, instance-wide
+    visibility — answers ``None``, so each route that resolves an artifact
+    through here (and ``require_artifact_level``) 404s it uniformly, and
+    ``ArtifactsPgRepository.list_view`` applies the same rule to lists.
+    """
+    level = _live_level(user, artifact)
+    if artifact.get("status") == "trashed" and level not in ("owner", "admin"):
+        return None
+    return level
+
+
+def _live_level(user: Any, artifact: dict) -> str | None:
     if isinstance(user, PRINCIPAL_TYPES):
         return _principal_level(user, artifact)
     if _is_admin(user):
@@ -185,6 +200,77 @@ def effective_level(user: Any, artifact: dict) -> str | None:
     if _rank(user_granted) > _rank(granted):
         return user_granted
     return granted
+
+
+def resolve_agent_artifact(ref: str) -> dict | None:
+    """The artifact an agent read surface was addressed by: ``ref`` as the
+    internal id first, else as a share id. Which one matched matters —
+    :func:`agent_read_level` opens a public link only for the share id."""
+    from src.repositories import artifacts_repo
+
+    repo = artifacts_repo()
+    return repo.get(ref) or repo.get_by_share_id(ref)
+
+
+def agent_read_level(user: Any, artifact: dict, ref: str) -> str | None:
+    """The caller's level for the agent read surfaces (Ask Agnes in Artifacts:
+    ``GET /api/artifacts/{ref}/content``, ``.../data/{name}``, the
+    ``artifact-discuss`` chat context, and the reader menu's "Discuss in
+    Agnes" link), for an artifact the caller addressed as ``ref``.
+
+    :func:`effective_level`, raised to ``read`` for exactly the reader the
+    reader host already lets in through a public link
+    (``app/artifacts/reader_auth.py::reader_level``): a plain signed-in
+    person who addressed a ``public`` artifact by its CURRENT share id,
+    while ``artifacts.external_access`` is not ``deny``. Narrower than
+    ``reader_level`` on purpose:
+
+    - only the current share id opens the link, never the internal id —
+      the id outlives a link rotation (it is in URLs, data tokens,
+      responses), and "Rotate link" must cut every link-holder off here as
+      it does on the reader host;
+    - a restricted principal (agent / co-session / data-app viewer) keeps
+      :func:`effective_level` alone — its authority is its intersection,
+      never the open web's;
+    - a trashed artifact is served by no reader route, so it opens nothing;
+    - a password-protected public link stays gated by its unlock on the
+      reader host — the main origin never bypasses it.
+    """
+    level = effective_level(user, artifact)
+    if level is not None or isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict):
+        return level
+    if not ref or ref != artifact.get("share_id"):
+        return None
+    from src.artifacts.secrets import password_active
+
+    if artifact.get("visibility") == "public" and artifact.get("status") != "trashed" and not password_active(artifact):
+        from app.instance_config import artifacts_config
+
+        if artifacts_config().get("external_access") != "deny":
+            return "read"
+    return None
+
+
+def require_agent_read_level(required: str):
+    """:func:`require_artifact_level` for the agent read surfaces: the same
+    ``(user, artifact, level)`` contract and the same 404 existence non-leak,
+    but the path segment may be the internal id OR the share id
+    (:func:`resolve_agent_artifact`), and the level is
+    :func:`agent_read_level`'s. Every other route keeps
+    :func:`require_artifact_level` and its narrower rule."""
+
+    def _dep(request: Request, user: Any = Depends(get_current_user)):
+        ref = request.path_params["artifact_id"]
+        pub = resolve_agent_artifact(ref)
+        level = agent_read_level(user, pub, ref) if pub else None
+        if pub is None or level is None:
+            raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+        if not at_least(level, required):
+            raise HTTPException(status_code=403, detail={"error": "insufficient_level", "required": required})
+        return user, pub, level
+
+    _dep.__qualname__ = f"require_agent_read_level.<locals>._dep[{required}]"
+    return _dep
 
 
 def may_comment(level: str | None, artifact: dict) -> bool:

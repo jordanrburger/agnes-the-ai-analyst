@@ -154,6 +154,18 @@
 
     <div id="chat-status" class="cloud-chat-status" aria-live="polite"></div>
 
+    {# What this conversation is ABOUT — "Discussing: <title> (vN)" above an
+       artifact-discuss session opened from an artifact reader's "Discuss in
+       Agnes" (and again when it is reopened). Filled by chat.js
+       (_syncSubjectLine) from the session's `subject`; the title is
+       author-written, so it is set with textContent only. Hidden for every
+       other conversation. #}
+    <p id="chat-subject" class="cloud-chat-subject" hidden>
+      <span class="cloud-chat-subject-label">Discussing:</span>
+      <a id="chat-subject-link" class="cloud-chat-subject-link" target="_blank" rel="noopener"></a>
+      <span id="chat-subject-version" class="cloud-chat-subject-version"></span>
+    </p>
+
     {# Empty-state capability panel. JS hides this as soon as the first
        user message is sent or a previous session is opened from the
        sidebar. Counts (tables, plugins, snapshots) are loaded
@@ -1096,6 +1108,10 @@
      what matters: a module script always defers to after parsing, same as
      `defer`, so document order here is enough. #}
   <script>window.AGNES_BRAND_SHORT = {{ (instance_brand_short or 'Agnes') | tojson }};</script>
+  {# window.GroundedSelection — a user row copied from an artifact companion
+     carries the server's grounded selection block; chat.js shows it as the
+     quote chip + the question. Classic script, defined before the module. #}
+  <script src="{{ static_url('js/grounded_selection.js') }}"></script>
   <script type="module" src="{{ static_url('js/chat.js') }}"></script>
   {{ spa_island_tags('src/islands/deck-preview/main.tsx') }}
 {% endblock %}

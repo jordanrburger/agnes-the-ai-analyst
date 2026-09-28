@@ -4,6 +4,7 @@
 !.claude/skills/
 !.claude/commands/
 !.claude/settings.json
+!.claude/rules/
 # Shared dev-server definitions for the Claude Code browser preview (the same
 # reason settings.json is tracked): the local-dev docs name these entries, so
 # a fresh clone has to actually have them. Ports are localhost-only and the

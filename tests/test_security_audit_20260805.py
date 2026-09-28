@@ -469,6 +469,12 @@ _NON_SQL_QUOTED_FAMILIES: list[tuple[str, str]] = [
     (r'label = f\'"\{query\}"\'', "CLI display label for a quoted search term"),
     (r"return f'\"\{escaped\}\"'", "dotenv value quoting (see the escaping above it)"),
     (r"vocab_list", "LLM prompt: a quoted vocabulary list, never executed"),
+    (
+        r'^scripts/bench_extraction/stages/jev\.py:\d+:\s*"has_finding": ',
+        "extraction-bench Jev stage: an English claim sent to a judge model, where the quotes set off a "
+        "finding's text in the sentence -- never executed, never a SQL identifier. Kept verbatim because it "
+        "is the exact claim the recorded run measured (tests/fixtures/eval/jev_replay/claims_sent.json)",
+    ),
     (r"header_line", "CSV header row, not SQL"),
     (r'project = "\{jira_project\}"', "JQL string literal, not a SQL identifier"),
     (r'database "\{dbname\}" does not exist', "substring match against a Postgres error message"),

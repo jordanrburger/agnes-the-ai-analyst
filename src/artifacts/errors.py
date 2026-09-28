@@ -25,16 +25,22 @@ class ArtifactError(Exception):
     and through the subclasses below for the cataloged codes.
     """
 
-    def __init__(self, code: str, status: int, message: str, hint: str | None = None) -> None:
+    def __init__(
+        self, code: str, status: int, message: str, hint: str | None = None, extra: dict[str, Any] | None = None
+    ) -> None:
         super().__init__(message)
         self.code = code
         self.status = status
         self.message = message
         self.hint = hint
+        # Structured detail a client acts on (e.g. the groups an
+        # ``audience_exceeded`` names) — merged into the body, never over
+        # ``error``/``message``/``hint``.
+        self.extra = dict(extra or {})
 
     def as_dict(self) -> dict[str, Any]:
         """The response body — ``error`` is the key every Agnes surface uses."""
-        body: dict[str, Any] = {"error": self.code, "message": self.message}
+        body: dict[str, Any] = {**self.extra, "error": self.code, "message": self.message}
         if self.hint:
             body["hint"] = self.hint
         return body

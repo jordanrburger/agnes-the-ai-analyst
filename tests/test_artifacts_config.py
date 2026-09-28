@@ -219,3 +219,35 @@ def test_expiry_reminders_block_reads_yaml_and_refuses_nonsense(monkeypatch):
             ic, "get_value", lambda *k, default=None, block=block: block if k == ("artifacts",) else default
         )
         assert ic.artifacts_config()["expiry_reminders_default_days"] == 14
+
+
+def test_artifact_chat_enabled_reads_the_nested_switch_per_call(monkeypatch):
+    """``artifacts.chat.enabled`` (spec §5.2): off by default, a plain flag
+    read on every call — a save in /admin/server-config applies to the next
+    call without a restart — and NOT a key of ``artifacts_config()``, whose
+    exact shape is pinned above."""
+    calls: list[tuple] = []
+
+    def _get_value(*k, default=None):
+        calls.append(k)
+        return default
+
+    monkeypatch.setattr(ic, "get_value", _get_value)
+    assert ic.artifact_chat_enabled() is False
+    assert ("artifacts", "chat", "enabled") in calls
+    assert "chat_enabled" not in ic.artifacts_config() and "chat" not in ic.artifacts_config()
+
+    # The house truthiness rule (coerce_flag_value): an unrecognised string is
+    # ON, so a typo never silently disables what an operator meant to enable.
+    for raw, expected in ((True, True), ("true", True), ("1", True), (False, False), ("no", False), ("junk", True)):
+        monkeypatch.setattr(
+            ic, "get_value", lambda *k, default=None, raw=raw: raw if k == ("artifacts", "chat", "enabled") else default
+        )
+        assert ic.artifact_chat_enabled() is expected, raw
+    # A non-dict ``chat`` value (a stray scalar in instance.yaml) reads as
+    # "off" through the real get_value path rather than raising.
+    monkeypatch.undo()
+    monkeypatch.setattr(ic, "load_instance_config", lambda **kw: {"artifacts": {"chat": "yes"}})
+    assert ic.artifact_chat_enabled() is False
+    monkeypatch.setattr(ic, "load_instance_config", lambda **kw: {"artifacts": {"chat": {"enabled": True}}})
+    assert ic.artifact_chat_enabled() is True

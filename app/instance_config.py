@@ -3286,6 +3286,21 @@ def artifacts_config() -> dict:
     return cfg
 
 
+def artifact_chat_enabled() -> bool:
+    """Whether "Ask Agnes" in artifacts is on for this instance —
+    ``artifacts.chat.enabled`` (spec 2026-09-27 §5.2), default off.
+
+    Read on EVERY call, straight from :func:`get_value`: the key is editable
+    in ``/admin/server-config`` and gates every per-artifact chat setting
+    write (and, later, the companion session itself), so a save must reach
+    the next call without a restart. Deliberately not a key of
+    :func:`artifacts_config` — that dict is rebuilt per call too, but this is
+    the one function every gate reads, and a stray non-object ``chat`` value
+    in the yaml reads as off rather than raising into a request.
+    """
+    return coerce_flag_value(get_value("artifacts", "chat", "enabled", default=False), default=False)
+
+
 def artifacts_object_store_config() -> dict | None:
     """Resolved bucket config for artifact blobs, or ``None`` when no
     bucket is configured. Same shape and ``*_env`` indirection as

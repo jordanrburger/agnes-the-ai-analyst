@@ -1434,6 +1434,12 @@ chat:
   # the agent is never told to guess the answer it just said it needed — and
   # the user is shown "no answer provided; reply and it picks up from here".
   question_timeout_seconds: 1800
+  # Ask Agnes in artifacts, "Open in full chat": with no published session
+  # status for the companion conversation, an unanswered question younger
+  # than this counts as an answer still being written (the copy is refused
+  # with companion_busy); older, it is taken as abandoned. Editable in
+  # /admin/server-config, read per call.
+  # companion_copy_stale_after_seconds: 1800
   marketplace_sha_debounce_seconds: 300
   # How the chat broker authenticates to Anthropic:
   #   api_key           (default) — use the static ANTHROPIC_API_KEY.
@@ -2597,6 +2603,12 @@ studio:
 #     scope: all                      # all | live (shared/viewer data) | static
 #     include_identity: false         # add user.id/email/full_name for signed-in people
 #     events: true                    # false = only the daily summary is sent
+#   chat:
+#     # "Ask Agnes" in artifacts: the instance switch for a companion chat a
+#     # reader opens from the reader menu (docs/artifacts.md → "Companion
+#     # chat"). Also editable in /admin/server-config, read per call (no
+#     # restart). Each artifact is then opted in by its Editors.
+#     enabled: false
 #   object_store:
 #     bucket: my-agnes-artifacts
 #     prefix: agnes/artifacts

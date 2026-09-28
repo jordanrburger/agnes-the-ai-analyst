@@ -43,6 +43,7 @@ from pydantic import BaseModel, Field
 
 from app.api.artifacts_models import (
     ArtifactCodeReview,
+    ArtifactContentResponse,
     ArtifactDataResponse,
     ArtifactDataSettings,
     ArtifactDetail,
@@ -51,6 +52,7 @@ from app.api.artifacts_models import (
     ArtifactListResponse,
     ArtifactOut,
     ArtifactPeopleSearchResponse,
+    ArtifactQueryResult,
     ArtifactReadsResponse,
     ArtifactRefreshQueued,
     ArtifactSummarySuggestion,
@@ -64,7 +66,7 @@ from app.api.artifacts_models import (
     DeliveryTestResult,
 )
 from app.artifacts import access as pub_access
-from app.artifacts.access import human_id, require_artifact_level
+from app.artifacts.access import human_id, require_agent_read_level, require_artifact_level
 from app.auth.dependencies import get_current_user
 from app.instance_config import artifacts_config
 from src.artifacts.errors import ArtifactError
@@ -79,6 +81,10 @@ router = APIRouter(prefix="/api/artifacts", tags=["artifacts"])
 _require_read = require_artifact_level("read")
 _require_manage = require_artifact_level("manage")
 _require_owner = require_artifact_level("owner")
+#: The agent read surfaces (``/content``, ``/data/{name}``) only: also opens
+#: a public link to a signed-in person, as the reader host does
+#: (``app/artifacts/access.py::agent_read_level``).
+_require_agent_read = require_agent_read_level("read")
 
 
 def _service() -> Any:
@@ -220,6 +226,14 @@ class SettingsUpdate(BaseModel):
     expiry_reminder_days: int | None = None
     expiry_remind_editors: bool | None = None
     expiry_reminder_agent_id: str | None = None
+    # "Ask Agnes" (migration 0170, spec §5.2): the artifact's opt-in and the
+    # optional pinned agent (slug or id, resolved by the service; an explicit
+    # `null` clears the pin, an omitted key leaves it untouched). Both are
+    # refused with `409 artifact_chat_disabled` while `artifacts.chat.enabled`
+    # is off; the pin also answers `403 chat_agent_not_owned` /
+    # `422 invalid_chat_agent`.
+    chat_enabled: bool | None = None
+    chat_agent_id: str | None = None
 
     def fields(self) -> dict:
         result = {k: v for k, v in self.model_dump().items() if v is not None}
@@ -229,6 +243,8 @@ class SettingsUpdate(BaseModel):
             result["expiry_reminder_days"] = None
         if "expiry_reminder_agent_id" in self.model_fields_set and self.expiry_reminder_agent_id is None:
             result["expiry_reminder_agent_id"] = None
+        if "chat_agent_id" in self.model_fields_set and self.chat_agent_id is None:
+            result["chat_agent_id"] = None
         return result
 
 
@@ -278,9 +294,12 @@ def _normalized_keyword_or_400(keyword: str) -> str | None:
 
 
 #: Artifact fields only a manager (owner / Editor / admin) sees: who an expiry
-#: reminder goes to is the managers' business, not a Reader's. Dropped (not
-#: nulled) so the response omits them rather than reading as "unset".
-_MANAGER_ONLY_FIELDS = ("expiry_reminder_agent_id", "expiry_remind_editors")
+#: reminder goes to, and whose agent lends the "Ask Agnes" companion its
+#: instructions, are the managers' business, not a Reader's. Dropped (not
+#: nulled) so the response omits them rather than reading as "unset". The
+#: chat opt-in itself (`chat_enabled`) and `chat_available` stay visible to
+#: every reader: the reader-side surfaces decide on them.
+_MANAGER_ONLY_FIELDS = ("expiry_reminder_agent_id", "expiry_remind_editors", "chat_agent_id", "chat_agent_name")
 
 
 def _drop_manager_only(row: dict) -> None:
@@ -857,22 +876,76 @@ def _diff(svc: Any, artifact_id: str, a: int, b: int, fmt: str, *, include_query
 
 class EmbedCodesBody(BaseModel):
     versions: list[int] = Field(min_length=1, max_length=2)
+    #: What the frame the code opens is for. ``embed`` is the compare modal's
+    #: read-only preview; ``ask`` is the companion page's frame, which the
+    #: reader host renders like the reading page (live-data token, selection
+    #: helper) when — and only when — the URL also says ``ask=1``.
+    purpose: Literal["embed", "ask"] = "embed"
+
+
+def _ask_embed_allowed(artifact: dict, user: Any) -> bool:
+    """May ``user`` mint an ``ask`` code for ``artifact``?
+
+    The ONE place the ask-mode gates live, so that a code and the companion
+    session are refused by the same rule: the instance switch
+    ``artifacts.chat.enabled`` (read per call, never cached) AND the
+    artifact's own ``chat_enabled`` opt-in (spec §5.2). Who may ask at all is
+    settled before this is called — the caller has passed
+    ``_embed_read_ctx`` and the restricted-principal refusal — so ``user``
+    is not consulted here; it stays in the signature for the rule that will
+    narrow it.
+    """
+    from app.instance_config import artifact_chat_enabled
+
+    del user
+    return bool(artifact.get("chat_enabled")) and artifact_chat_enabled()
+
+
+def _embed_read_ctx(request: Request, user: Any, ref: str, purpose: str) -> tuple[Any, dict, str]:
+    """``(user, artifact, level)`` for a mint — the SAME rule the frame's
+    page applies, which depends on the purpose.
+
+    ``embed`` (the compare modal) keeps ``_require_read``: the internal id
+    and a level of the caller's own. ``ask`` is minted by the companion page,
+    which admits — like "Discuss in Agnes" and the companion binding — a
+    signed-in reader who reaches a public artifact by its CURRENT share id
+    with no grant (``resolve_agent_artifact`` + ``agent_read_level``); gating
+    the mint on the narrower rule rendered that reader the page and then
+    answered its mint 404, so the frame never opened. The page sends the
+    ref it was opened with, so a rotated link cuts the mint off with the
+    page. Unreadable is the same 404 either way.
+    """
+    if purpose != "ask":
+        return _require_read(request, user)
+    pub = pub_access.resolve_agent_artifact(ref)
+    level = pub_access.agent_read_level(user, pub, ref) if pub else None
+    if pub is None or level is None or not pub_access.at_least(level, "read"):
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+    return user, pub, level
 
 
 @router.post("/{artifact_id}/embed-codes", response_model=ArtifactEmbedCodesResponse, response_model_exclude_unset=True)
-def mint_embed_codes(request: Request, body: EmbedCodesBody, ctx: Any = Depends(_require_read)):
-    """One-time codes that let the compare modal frame ``/v/{n}/embed``.
+def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, user: Any = Depends(get_current_user)):
+    """One-time codes that let this origin frame ``/v/{n}/embed``.
 
-    The modal lives on this origin and frames the READER host. A browser does
-    not send the reader host's ``pub_session`` cookie into a frame whose
-    top-level page is another site, so without this an instance-only artifact
-    could only ever show the embed gate there. Each code is:
+    The compare modal and the companion page live on this origin and frame
+    the READER host. A browser does not send the reader host's
+    ``pub_session`` cookie into a frame whose top-level page is another
+    site, so without this an instance-only artifact could only ever show the
+    embed gate there. Each code is:
 
     * single-use (the reader host redeems it with a get-and-delete),
     * alive for ``EMBED_CODE_TTL_SECONDS`` (120 s),
-    * bound to this artifact, ONE version, the caller and the reader host,
-      and read-only (the embed has no menu, no data token, no write route);
+    * bound to this artifact, ONE version, the caller, the reader host and
+      its ``purpose``, and read-only (no menu, no write route; a data token
+      only in ask mode, and a read-only one);
     * stored hashed (``embed_code_key``) and never logged.
+
+    ``purpose`` is ``embed`` (the compare modal's read-only preview, the
+    default) or ``ask``: the companion page's frame, which the reader host
+    renders with the reading page's live-data tail and the selection helper
+    — see ``version_embed``. An ``ask`` code names exactly one version and
+    passes ``_ask_embed_allowed`` (``409 artifact_chat_disabled`` otherwise).
 
     The reader host re-checks the caller's CURRENT access and that the
     artifact is not trashed when the code is spent, so a code outlives
@@ -883,6 +956,9 @@ def mint_embed_codes(request: Request, body: EmbedCodesBody, ctx: Any = Depends(
     anything else answers ``404 version_not_found``, like an unknown number.
     A UI helper only: an agent or a script reads a version through
     ``/versions/{n}`` or the reader host with its own credentials.
+
+    ``artifact_id`` is the internal id for ``embed``; for ``ask`` it may also
+    be the current share id (``_embed_read_ctx``).
     """
     import json as _json
 
@@ -895,7 +971,7 @@ def mint_embed_codes(request: Request, body: EmbedCodesBody, ctx: Any = Depends(
     from src.artifacts.secrets import embed_code_key, new_handoff_code
     from src.repositories import artifacts_repo
 
-    user, pub, _level = ctx
+    user, pub, _level = _embed_read_ctx(request, user, artifact_id, body.purpose)
     config = instance_config.artifacts_config()
     host = (config.get("host") or "").strip().lower().rstrip(".")
     if not config.get("enabled") or not host:
@@ -913,6 +989,11 @@ def mint_embed_codes(request: Request, body: EmbedCodesBody, ctx: Any = Depends(
         raise HTTPException(status_code=403, detail={"error": "embed_codes_interactive_only"})
     repo = artifacts_repo()
     numbers = list(dict.fromkeys(int(n) for n in body.versions))
+    if body.purpose == "ask":
+        if len(numbers) != 1:
+            raise HTTPException(status_code=422, detail={"error": "ask_embed_one_version"})
+        if not _ask_embed_allowed(pub, user):
+            raise HTTPException(status_code=409, detail={"error": "artifact_chat_disabled"})
     for number in numbers:
         version = repo.get_version(pub["id"], number)
         if version is None or version["state"] != "live":
@@ -930,6 +1011,7 @@ def mint_embed_codes(request: Request, body: EmbedCodesBody, ctx: Any = Depends(
             "host": host,
             "read_only": True,
             "binding": binding,
+            "purpose": body.purpose,
         }
         backend.kv_set(embed_code_key(code), _json.dumps(payload), ttl_s=EMBED_CODE_TTL_SECONDS)
         codes[str(number)] = code
@@ -1177,6 +1259,110 @@ def refresh_data(ctx: Any = Depends(_require_manage), svc: Any = Depends(_servic
         params={"job_id": job_id},
     )
     return {"job_id": job_id}
+
+
+# ---------------------------------------------------------------------------
+# Ask Agnes in Artifacts, phase 1 (spec:
+# docs/superpowers/specs/2026-09-27-ask-agnes-in-artifacts-design.md) —
+# main-origin, caller-authorised reads of an artifact's
+# content and its live-data queries. Both are thin adapters over
+# ``src/artifacts/agent_access.py``, which owns the whole gate (level, held
+# viewer data, audience); a route here never re-derives any of it.
+# ---------------------------------------------------------------------------
+@router.get("/{artifact_id}/content", response_model=ArtifactContentResponse, response_model_exclude_unset=True)
+def get_content(
+    version: int | None = Query(default=None, ge=1),
+    representation: Literal["agent", "source"] = Query(default="agent"),
+    offset: int = Query(default=0, ge=0),
+    limit: int = Query(default=40000, ge=1, le=200_000),
+    ctx: Any = Depends(_require_agent_read),
+    svc: Any = Depends(_service),
+) -> dict:
+    """One version's text, paged — the read surface an agent (MCP tool /
+    CLI, later tasks) answers a question about the document from.
+
+    ``representation="agent"`` (default) is the author's own Markdown when
+    there is one, else a Markdown/plain-text conversion — never raw markup
+    to execute. ``"source"`` is the retained source verbatim and needs at
+    least Editor (``manage``) access, same as the export/source routes.
+    Charges the per-artifact-per-client hourly export counter under the
+    caller's id — one unit per version and representation per hour,
+    whatever the ``offset`` — and only once the version is known to exist.
+
+    ``{artifact_id}`` is the internal id or the share id. Besides a grant, a
+    signed-in person may read a ``public`` link they hold no grant for,
+    exactly as the reader host does — but only when addressing it by its
+    CURRENT share id, so "Rotate link" cuts them off here too
+    (``agent_read_level``).
+    """
+    from src.artifacts.agent_access import read_content
+
+    user, pub, level = ctx
+    try:
+        return read_content(
+            svc,
+            pub,
+            level,
+            version=version,
+            representation=representation,
+            offset=offset,
+            limit=limit,
+            client_key=human_id(user),
+        )
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+
+
+def _require_reader_data_parity(user: Any, pub: dict) -> None:
+    """A caller admitted ONLY through the public-link allowance
+    (``agent_read_level`` — no grant, no ownership) gets live data exactly
+    when the reader host would give that same signed-in person a data token
+    that ``verify_data_token`` honours: its own predicates, called here
+    rather than re-implemented — ``reader_level`` (else the same 404) and the
+    backing account's audience (``require_audience``, 403 as there).
+    ``public_snapshot_allowed`` is the ANONYMOUS reader's gate and does not
+    apply to a signed-in one on either host. A caller with a grant keeps the
+    ordinary rules ``read_query`` applies."""
+    from app.artifacts import access, reader_auth
+    from src.artifacts import audience
+
+    if access.effective_level(user, pub) is not None:
+        return
+    if not access.at_least(reader_auth.reader_level(user, pub), "read"):
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+    audience.require_audience(pub, status_code=403)
+
+
+@router.get("/{artifact_id}/data/{name}", response_model=ArtifactQueryResult, response_model_exclude_unset=True)
+def get_data_query(name: str, ctx: Any = Depends(_require_agent_read)) -> dict:
+    """One published query's current result, as the CALLER would see it.
+
+    Declared after ``/data``/``/data/refresh`` so a literal path segment is
+    never mistaken for a query ``name``. Mirrors the reader host's
+    ``/data/{name}`` gate: a ``shared`` artifact answers only while its
+    backing account's audience still covers the current sharing (``409
+    audience_exceeded``); a ``viewer``-mode query answers as the caller's own
+    held/cached result, and a held security check refuses with ``409``
+    (``src/artifacts/code_review.py::hold_error``) before anything runs. A
+    ``viewer``-mode caller's FIRST read (no cached result for them yet)
+    computes that caller's own rows on the spot rather than answering ``404``
+    — it runs the artifact's queries as the caller, subject to the same
+    refresh cooldown and daily refresh cap a manual refresh is (``409`` once
+    the daily cap is exhausted). ``artifact.data_mode == "none"`` is ``409
+    data_disabled``; an unknown query ``name`` is ``404 no_such_query``; a
+    known query with genuinely no result (after the compute-on-read above has
+    had its chance) is ``404 no_snapshot``. The result's ``error`` field
+    carries a failed or entitlement-denied query's message — such a query
+    still answers ``200`` with its rows emptied out, which without ``error``
+    would read indistinguishably from "the query ran and found nothing"."""
+    from src.artifacts.agent_access import read_query
+
+    user, pub, level = ctx
+    try:
+        _require_reader_data_parity(user, pub)
+        return read_query(pub, name, level=level, viewer=user)
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
 
 
 # ---------------------------------------------------------------------------

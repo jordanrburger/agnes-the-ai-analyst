@@ -654,3 +654,76 @@ def test_adding_uncovered_group_refused(env):
     assert r.status_code == 409, r.text
     assert r.json()["detail"]["error"] == "audience_exceeded"
     assert _generation(env["pub"]["id"]) == gen
+
+
+def test_adding_a_group_counts_a_preserved_admin_group_in_the_audience(env):
+    """A request that adds a group is checked against the FULL resulting
+    audience — which includes a group an Admin shared that the owner cannot
+    share into, since the PUT preserves it. It used to be left out of the
+    check, so the owner could widen an artifact whose stored sharing the
+    backing account already did not cover. Found by the access model walk
+    (``tests/db_pg/test_artifacts_access_model.py``)."""
+    from app.services.library_sharing import set_shares
+    from src.repositories import artifacts_repo, user_groups_repo
+
+    group_c = user_groups_repo().create(name="team-c")["id"]  # the owner is not a member
+    _shared_mode(env, [env["group"]])
+    repo = artifacts_repo()
+    with repo.engine.begin() as conn:  # an Admin's share, outside the (since narrowed) audience
+        set_shares(
+            resource_type="artifact",
+            resource_id=env["pub"]["id"],
+            group_ids=[group_c],
+            actor_id="admin1",
+            is_admin=True,
+            conn=conn,
+        )
+    gen = _generation(env["pub"]["id"])
+    r = env["c"].put(_url(env), json={"group_ids": [env["group"]]}, headers=env["tok"])
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["error"] == "audience_exceeded"
+    assert _generation(env["pub"]["id"]) == gen
+
+    # Narrowing stays allowed: the owner's own, covered share goes away fine.
+    assert env["c"].put(_url(env), json={"group_ids": []}, headers=env["tok"]).status_code == 200
+
+
+def test_a_role_above_reader_on_everyone_is_refused_cleanly(env):
+    """``everyone`` is a sharing scope, not a group: ``artifact_grants`` holds
+    a Commenter/Editor role for a real group only. A role above Reader on it
+    used to reach the grant table and fail its foreign key (a 500); it is a
+    malformed request instead, and nothing is written. Found by the access
+    model walk (``tests/db_pg/test_artifacts_access_model.py``)."""
+    c, tok = env["c"], env["tok"]
+    gen = _generation(env["pub"]["id"])
+    r = c.put(_url(env), json={"group_ids": ["everyone"], "levels": {"everyone": "manage"}}, headers=tok)
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["error"] == "invalid_level"
+    assert c.get(_url(env), headers=tok).json()["group_ids"] == []
+    assert _generation(env["pub"]["id"]) == gen
+
+    ok = c.put(_url(env), json={"levels": {"everyone": "Reader"}}, headers=tok)
+    assert ok.status_code == 200, ok.text
+    assert ok.json()["group_ids"] == ["everyone"]
+    assert ok.json()["levels"] == {}
+
+
+def test_role_only_group_visibility_is_shared(env):
+    """A group whose ONLY access is a Commenter/Editor role in
+    ``artifact_grants`` (no plain read row in ``resource_grants``) can open
+    the artifact, so the sharing API and the owner's list badge both say
+    ``shared`` — never ``private`` (PR #2969 review, round 3)."""
+    from src.repositories import artifacts_repo, resource_grants_repo
+
+    c, tok, g = env["c"], env["tok"], env["group"]
+    pid = env["pub"]["id"]
+    artifacts_repo().set_grant(pid, g, "manage", assigned_by="analyst1")
+    assert not [r for r in resource_grants_repo().list_all(resource_type="artifact") if r["resource_id"] == pid]
+
+    got = c.get(_url(env), headers=tok)
+    assert got.status_code == 200, got.text
+    assert got.json()["visibility"] == "shared"
+
+    text = c.get("/artifacts?view=mine", headers=tok).text
+    row = text.split(f'data-artifact-id="{pid}"', 1)[1].split("</tr>", 1)[0]
+    assert "detail-vis--private" not in row

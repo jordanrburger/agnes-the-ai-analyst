@@ -959,9 +959,16 @@ _ARTIFACTS_EDITABLE_USAGE_TELEMETRY_KEYS: frozenset[str] = frozenset(
     {"enabled", "endpoint", "scope", "include_identity", "events"}
 )
 
+#: "Ask Agnes" in artifacts (spec 2026-09-27 §5.2): the instance switch that
+#: gates the whole feature. Read per call in
+#: `app/instance_config.py::artifact_chat_enabled()` — no restart needed.
+#: Not a `Switch` row: the `artifacts` section is locked, so its on/off knobs
+#: are plain sub-keys here, like `usage_telemetry.enabled`.
+_ARTIFACTS_EDITABLE_CHAT_KEYS: frozenset[str] = frozenset({"enabled"})
+
 #: The top-level keys `_validate_artifacts_section` allows under `artifacts`.
 _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
-    {"code_review", "status_bars", "expiry_reminders", "usage_telemetry"}
+    {"code_review", "status_bars", "expiry_reminders", "usage_telemetry", "chat"}
 )
 
 
@@ -990,8 +997,9 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             status_code=422,
             detail=(
                 f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model, "
-                "artifacts.status_bars.*, artifacts.expiry_reminders.* and artifacts.usage_telemetry.* are "
-                "editable at runtime. The rest of artifacts is set in instance.yaml or by the deployment."
+                "artifacts.status_bars.*, artifacts.expiry_reminders.*, artifacts.usage_telemetry.* and "
+                "artifacts.chat.enabled are editable at runtime. The rest of artifacts is set in "
+                "instance.yaml or by the deployment."
             ),
         )
     if "code_review" in patch:
@@ -1104,6 +1112,19 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             raise HTTPException(status_code=422, detail="artifacts.usage_telemetry.include_identity must be a boolean")
         if "events" in telemetry and not isinstance(telemetry["events"], bool):
             raise HTTPException(status_code=422, detail="artifacts.usage_telemetry.events must be a boolean")
+    if "chat" in patch:
+        chat = patch["chat"]
+        # Same null-replaces-the-subtree hazard as code_review/status_bars above.
+        if not isinstance(chat, dict):
+            raise HTTPException(status_code=422, detail="artifacts.chat must be an object")
+        extra = sorted(k for k in chat if k not in _ARTIFACTS_EDITABLE_CHAT_KEYS)
+        if extra:
+            raise HTTPException(
+                status_code=422,
+                detail=f"artifacts.chat.{extra[0]} cannot be changed here; only artifacts.chat.enabled is.",
+            )
+        if "enabled" in chat and not isinstance(chat["enabled"], bool):
+            raise HTTPException(status_code=422, detail="artifacts.chat.enabled must be a boolean")
 
 
 def _probe_artifacts_code_review_model(sections: dict[str, dict[str, Any]], user: dict) -> None:
@@ -1859,7 +1880,8 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.status_bars.* (the reader-host status bars), "
         "artifacts.expiry_reminders.* (the expiry-reminder default and enforcement) and "
         "artifacts.usage_telemetry.* (workspace usage telemetry config; its auth "
-        "headers are a separate vault secret); the artifacts switch "
+        "headers are a separate vault secret) and artifacts.chat.enabled (the "
+        "Ask Agnes instance switch); the artifacts switch "
         "stays locked and _validate_artifacts_section refuses everything else"
     ),
 }
@@ -1881,6 +1903,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("usage_telemetry", "scope"),
         ("usage_telemetry", "include_identity"),
         ("usage_telemetry", "events"),
+        ("chat", "enabled"),
     ),
 }
 
@@ -2044,7 +2067,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "sharepoint": "live",  # matches its switch — no other known key under this section
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
     "extraction": "live",  # schedule/timeout_s (and the crawler/anonymization keys) are read per call; the on/off state lives on the `sharepoint` switch
-    "artifacts": "live",  # its editable leaves, code_review.model (read per review job via review_config() -> artifacts_config() -> get_value()), status_bars.* (read per reader-host request in _status_tail), expiry_reminders.* (read per call via artifacts_config() in ArtifactsService.effective_reminder_days) and usage_telemetry.* (read per send in src/artifacts/usage_telemetry.py's _resolve_send_target()), apply without a restart; _validate_artifacts_section refuses every restart-bound key (enabled/host/object_store)
+    "artifacts": "live",  # its editable leaves, code_review.model (read per review job via review_config() -> artifacts_config() -> get_value()), status_bars.* (read per reader-host request in _status_tail), expiry_reminders.* (read per call via artifacts_config() in ArtifactsService.effective_reminder_days) and usage_telemetry.* (read per send in src/artifacts/usage_telemetry.py's _resolve_send_target()) and chat.enabled (read per call via app/instance_config.py's artifact_chat_enabled()), apply without a restart; _validate_artifacts_section refuses every restart-bound key (enabled/host/object_store)
     # --- restart: something under the section is built once at boot and
     # never rebuilt from a later save.
     "session_analysis": "restart",  # the scheduler calls build_jobs() ONCE before its loop (services/scheduler/__main__.py::run), so a save that flips `enabled` or changes `interval_minutes` registers no job row until the scheduler restarts. The drivers themselves DO read the config per invocation, which is why "Run now" on /admin/session-analysis works immediately after a save
@@ -2344,6 +2367,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         # per-SECTION statement and stays as it is — conservative, never
         # under-claiming — so the honest per-KEY answer lives in the hint the
         # operator reads next to the input.
+        "companion_copy_stale_after_seconds": {
+            "kind": "int",
+            "default": 1800,
+            "hint": (
+                "Ask Agnes in artifacts: when a companion conversation is copied into "
+                "a full chat and no session status was ever published for it, an "
+                "unanswered question younger than this many seconds counts as an "
+                "answer still being written (the copy is refused with companion_busy); "
+                "older, it is taken as abandoned and copied. Read per call."
+            ),
+        },
         "concurrency_per_user": {
             "kind": "int",
             "default": _chat_config_default("concurrency_per_user"),
@@ -2554,6 +2588,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "The live event stream (read/version/comment/sharing/lifecycle/refresh). "
                         "The daily summary is always sent while `enabled` is on, independent of this."
+                    ),
+                },
+            },
+        },
+        "chat": {
+            "kind": "object",
+            "hint": (
+                "Ask Agnes in artifacts: a companion chat a reader opens from the reader "
+                "menu, grounded in the artifact. The instance switch for the whole feature; "
+                "each artifact is then opted in by its Editors."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": False,
+                    "hint": (
+                        "Off by default. Turning this on lets Editors enable the chat per "
+                        "artifact; with it off every per-artifact chat setting is refused. "
+                        "Read per call, so a save applies immediately."
                     ),
                 },
             },

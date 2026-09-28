@@ -553,6 +553,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "slack.command": AuditEvent("slack.command", "mutation", "A Slack slash command was dispatched."),
     "chat.session.create": AuditEvent("chat.session.create", "mutation", "A chat session was created."),
+    "chat.session.open_in_full_chat": AuditEvent(
+        "chat.session.open_in_full_chat",
+        "mutation",
+        "An artifact companion conversation was copied, whole, into a new full-policy chat session.",
+    ),
     "chat.session.delete": AuditEvent("chat.session.delete", "mutation", "A chat session was permanently deleted."),
     "chat.session.archive": AuditEvent("chat.session.archive", "mutation", "A chat session was archived or restored."),
     "chat.session.prepare": AuditEvent(
@@ -671,6 +676,19 @@ CATALOG: dict[str, AuditEvent] = {
         "chat.delegation_denied",
         "system",
         "A delegation request was refused (scope or availability).",
+    ),
+    "chat.companion_denied": AuditEvent(
+        "chat.companion_denied",
+        "system",
+        "An artifact companion conversation was refused a turn, spawn, resume, "
+        "workspace or continuation (access, switch, chat_enabled, version, pin, sender).",
+    ),
+    "chat.companion_selection": AuditEvent(
+        "chat.companion_selection",
+        "mutation",
+        "A reader's highlighted passage was grounded against the artifact version an "
+        "artifact companion conversation is bound to and sent with their question "
+        "(verdict and lengths only — never the quote).",
     ),
     "upgrade_freeze.set": AuditEvent(
         "upgrade_freeze.set",

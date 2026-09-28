@@ -88,6 +88,7 @@ from src.artifacts.selectors import (
     text_of_html,
     validate_body,
 )
+from src.artifacts.slides import author_slide_count
 from src.artifacts.summaries import normalize_keywords, normalize_summary
 from src.models.artifacts import (
     ARTIFACT_AUDIENCES,
@@ -178,6 +179,10 @@ _SETTINGS_FIELDS = frozenset(
         "expiry_reminder_days",
         "expiry_remind_editors",
         "expiry_reminder_agent_id",
+        # "Ask Agnes" chat settings (migration 0170, spec §5.2): the
+        # per-artifact opt-in and the optional pinned agent.
+        "chat_enabled",
+        "chat_agent_id",
     }
 )
 
@@ -210,6 +215,28 @@ def _utc_day() -> str:
 
 def _utc_hour() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H")
+
+
+def reader_urls_for(artifact: dict, config: dict) -> dict:
+    """The five reader-host URLs for one artifact, from the ``artifacts:``
+    config alone — callable without building the service (and its object
+    store), e.g. by the chat's "Discussing" line.
+
+    Empty when ``artifacts.host`` is unset: a URL built on a blank host would
+    be a broken link that looks like a working one, and the startup guard
+    already refuses that configuration when the feature is enabled.
+    """
+    host = (config.get("host") or "").strip()
+    if not host or not artifact.get("share_id"):
+        return {}
+    base = f"https://{host}/p/{artifact['share_id']}"
+    return {
+        "url": base,
+        "raw_url": f"{base}/raw",
+        "meta_url": f"{base}/meta",
+        "versions_url": f"{base}/versions",
+        "review_url": f"{base}/review",
+    }
 
 
 def _md5(data: bytes) -> str:
@@ -355,9 +382,14 @@ class ArtifactsService:
         queries: Manifest | None = None,
         summary: str | None = None,
         keywords: list[str] | None = None,
+        rename_to: str | None = None,
     ) -> dict:
         """The two-phase publish, used by both :meth:`create` and
         :meth:`submit_version`. See the module docstring for the ordering.
+
+        ``rename_to`` (a live version's explicitly requested title) renames
+        the artifact in transaction B, with the head move it belongs to —
+        and only if this version is the head that move produced.
 
         ``summary``/``keywords`` (already normalized) ride transaction A on
         the reserved row — a version's summary is written with it, never
@@ -450,11 +482,16 @@ class ArtifactsService:
                     queries_hash=queries.hash,
                 )
             if state == "live":
-                self.repo.recompute_head(conn, artifact_id)
+                head = self.repo.recompute_head(conn, artifact_id)
                 # The artifact's ref is the provenance of its HEAD, so a
                 # live version without a design system clears it rather than
                 # leaving the previous one claiming credit.
                 self.repo.update_settings_in(conn, artifact_id, design_system_ref=design_system_ref)
+                # Only when this version became the head: an older upload
+                # finalising after a newer one (or a pin elsewhere) must not
+                # relabel the document readers are actually served.
+                if rename_to is not None and head == number:
+                    self.repo.update_settings_in(conn, artifact_id, title=rename_to)
         if not summary:
             self._enqueue_summary(artifact_id, number)
         if state == "live":
@@ -590,6 +627,11 @@ class ArtifactsService:
         )
         if password is not None:
             self.repo.update_settings(artifact["id"], password_hash=self._password_hash(password))
+        # A document its author built as a deck (explicit slide marks) opens
+        # as a presentation by default. Only at creation: a later version never
+        # overrides a presentation setting somebody may have chosen since.
+        if author_slide_count(built[0].html) is not None:
+            self.repo.update_settings(artifact["id"], presentation="start")
         # A failure below leaves an artifact row with no live version. That
         # is deliberate: the reserved row (if it survived) is the expiry job's
         # to clean, and cascade-deleting the parent here would orphan its blob
@@ -648,6 +690,10 @@ class ArtifactsService:
         base = self._check_base_version(artifact_id, base_version)
         built = self._build(content, title)
         manifest = self._validate_queries(queries, remote_allowed=bool(artifact.get("remote_allowed")))
+        # An explicit title renames the artifact too — the same Editor could
+        # do it through settings, and an `update --title` that published the
+        # version but left the old name was a silent no-op. A title derived
+        # from the document's own <h1> never renames it.
         written = self._write_version(
             artifact_id=artifact_id,
             actor=actor,
@@ -659,6 +705,7 @@ class ArtifactsService:
             queries=manifest,
             summary=summary,
             keywords=keywords,
+            rename_to=title.strip() if title is not None else None,
         )
         self.notify_changed(artifact_id, "version")
         usage_telemetry.emit(
@@ -896,38 +943,145 @@ class ArtifactsService:
                         hint="ask the owner to set it; the agent runs under the owner's identity",
                     )
                 patch["expiry_reminder_agent_id"] = agent_id
+            elif name in ("chat_enabled", "chat_agent_id"):
+                # "Ask Agnes" (spec §5.2). The instance switch gates the
+                # whole feature and is read on every call: while it is off
+                # neither setting moves — not even to "off"/"clear" — so the
+                # stored row stays exactly as it was while the feature is
+                # dark. Editor level is what the settings route requires,
+                # and that is the level both settings take.
+                self._require_chat_switch()
+                if name == "chat_enabled":
+                    patch["chat_enabled"] = bool(value)
+                    continue
+                # The pinned agent lends its INSTRUCTIONS to a companion that
+                # runs as the reader, so the rule is ownership by the person
+                # making this call — not the artifact owner's agents, not one
+                # merely granted to the setter. A restricted principal
+                # (agent / co-session / data-app viewer) is not a person who
+                # owns agents and may neither set nor clear the pin.
+                if self._restricted(actor):
+                    raise ArtifactError(
+                        "chat_agent_not_owned",
+                        403,
+                        "only a signed-in person can choose the artifact's chat agent",
+                        hint="ask an Editor to set it; the agent must be one they own",
+                    )
+                patch["chat_agent_id"] = None if value is None else self._resolve_chat_agent(actor, value)
         if "instance_audience" not in patch:
-            return self._decorated(self._write_settings(artifact_id, patch, bump=False, actor=actor))
-        # A change of reach: same per-artifact lock as sharing and the data
-        # settings, re-reading the row the rule is checked against.
-        with self.repo.reach_lock(artifact_id):
-            artifact = self._require(artifact_id)
-            self._require_reach_covered(artifact, instance_audience=patch["instance_audience"])
-            widened = patch["instance_audience"] != artifact.get("instance_audience")
-            written = self._write_settings(artifact_id, patch, bump=widened, actor=actor)
+            written = self._write_settings(artifact_id, patch, bump=False, actor=actor)
+        else:
+            # A change of reach: same per-artifact lock as sharing and the data
+            # settings, re-reading the row the rule is checked against.
+            with self.repo.reach_lock(artifact_id):
+                artifact = self._require(artifact_id)
+                self._reauthorize(actor, artifact, "manage")
+                self._require_reach_covered(artifact, actor=actor, instance_audience=patch["instance_audience"])
+                widened = patch["instance_audience"] != artifact.get("instance_audience")
+                written = self._write_settings(artifact_id, patch, bump=widened, actor=actor)
+        if patch.get("chat_agent_id"):
+            written = self._drop_stale_chat_pin(artifact_id, patch["chat_agent_id"], written)
         return self._decorated(written)
 
-    def _require_reach_covered(
-        self, artifact: dict, *, visibility: str | None = None, instance_audience: str | None = None
-    ) -> None:
-        """Refuse a visibility/audience change that would open a ``shared``
-        artifact to more people than its backing account may serve — the
-        same ``409 audience_exceeded`` as the sharing API (spec §2.1)."""
-        from src.artifacts.audience import audience_covers
+    def _reauthorize(self, actor: Any, artifact: dict, required: str) -> None:
+        """Re-derive the caller's level from ``artifact`` — the row re-read
+        under the reach lock — and refuse when it no longer reaches ``required``.
 
-        if not audience_covers(
+        The route resolved the level before the lock
+        (``require_artifact_level``), so without this an ownership transfer
+        or a revoked Editor grant that committed while this write waited for
+        the lock let a caller who had just lost that authority change who the
+        artifact's data reaches (``formal/artifact_sharing``,
+        ``NoUnauthorisedWrite``). The sharing PUT re-authorises the same way.
+        The per-artifact ``level`` an ``actor`` dict carries is deliberately
+        ignored here, and so is a pre-computed ``is_admin`` flag: Admin
+        authority is re-derived from the caller's CURRENT Admin group
+        membership, read under the lock like the owner and the grants. A
+        caller the route resolved as ``admin`` whose membership was revoked
+        while this write waited is refused (PR #2969 review, round 3).
+        ``is_user_admin`` reads the membership from the database on every
+        call (the resolver is cache-less, see ``app/auth/access.py``), so the
+        answer reflects a revocation that committed while this write waited;
+        ``tests/db_pg/test_artifacts_reach_races_pg.py::test_revoked_admin_*``
+        pin that for every caller of this method.
+        """
+        from app.artifacts.access import at_least
+
+        fresh = {k: v for k, v in actor.items() if k not in ("level", "is_admin")} if isinstance(actor, dict) else actor
+        level = self._level(fresh, artifact)
+        if at_least(level, required):
+            return
+        user_id = self._user_id(actor, required=False)
+        if user_id and not self._restricted(actor):
+            from app.auth.access import is_user_admin
+
+            if is_user_admin(user_id):
+                return
+        if level is None:
+            raise NotFound("no such artifact")
+        raise InsufficientLevel(f"this change needs the {required} level")
+
+    def _require_reach_covered(
+        self,
+        artifact: dict,
+        *,
+        actor: Any = None,
+        visibility: str | None = None,
+        instance_audience: str | None = None,
+    ) -> None:
+        """Refuse a visibility/audience change that would leave a ``shared``
+        artifact reaching more people than its backing account may serve —
+        the same ``409 audience_exceeded`` as the sharing API (spec §2.1).
+
+        Judged on the RESULTING audience, so a link change that narrows
+        (public -> instance, everyone -> shared) is still refused while the
+        stored sharing is uncovered (product decision, PR #2969): the refusal
+        then says so, names who is not covered and lists the three ways out
+        (:func:`src.artifacts.audience.audience_hint`). People are named to
+        the owner and Admins only; an Editor gets a count.
+        """
+        from src.artifacts.audience import audience_covers, audience_exceeded, audience_gap, reaches_everyone
+
+        artifact_id = str(artifact["id"])
+        groups = self.share_group_ids(artifact_id)
+        users = self.share_user_ids(artifact_id)
+        if audience_covers(
+            artifact, groups, grant_user_ids=users, visibility=visibility, instance_audience=instance_audience
+        ):
+            return
+        widens = reaches_everyone(artifact, visibility=visibility, instance_audience=instance_audience) and (
+            not reaches_everyone(artifact)
+        )
+        gap = audience_gap(
             artifact,
-            self.share_group_ids(str(artifact["id"])),
-            grant_user_ids=self.share_user_ids(str(artifact["id"])),
+            groups,
+            grant_user_ids=users,
             visibility=visibility,
             instance_audience=instance_audience,
-        ):
-            raise ArtifactError(
-                "audience_exceeded",
-                409,
+            name_people=self._names_people(actor, artifact),
+        )
+        if widens:
+            raise audience_exceeded(
                 "this change would open the artifact to people its backing account may not serve",
-                hint="keep the narrower setting, or ask an admin to add Everyone to the account's artifact audience",
+                gap,
+                first_option="keep the narrower setting",
             )
+        raise audience_exceeded(
+            "this artifact is already shared with people its backing account may not serve, "
+            "so its link setting cannot change until that is fixed",
+            gap,
+        )
+
+    def _names_people(self, actor: Any, artifact: dict) -> bool:
+        """Whether a refusal may NAME individual grantees to this caller —
+        the owner or an Admin, the audience of the detail page's People
+        list (``app/artifacts/reach_summary.py``)."""
+        if actor is None:
+            return False
+        try:
+            return self._level(actor, artifact) in ("owner", "admin")
+        except Exception:  # noqa: BLE001 - naming is advice; a count is the safe answer
+            return False
 
     def _write_settings(self, artifact_id: str, patch: dict[str, Any], *, bump: bool, actor: Any = None) -> dict:
         """Apply a settings patch; with ``bump`` also move ``share_generation``
@@ -1067,6 +1221,7 @@ class ArtifactsService:
         # passing against the other's old state (tenth review).
         with self.repo.reach_lock(artifact_id):
             artifact = self._require(artifact_id)
+            self._reauthorize(actor, artifact, "manage")
             self._refuse_if_trashed(artifact)
             effective_mode = patch.get("data_mode", artifact.get("data_mode") or "none")
             identity = patch.get("data_identity_user_id", artifact.get("data_identity_user_id"))
@@ -1082,7 +1237,7 @@ class ArtifactsService:
                         "shared data needs a backing account",
                         hint="pick a service account with an artifact audience, or use the viewer mode",
                     )
-                self._require_audience_covers(artifact_id, identity)
+                self._require_audience_covers(artifact_id, identity, actor)
             self.repo.set_data_settings(artifact_id, **patch)
         if patch.get("data_mode") == "viewer":
             # Viewer data reaches the author's script; it waits for the
@@ -1103,7 +1258,7 @@ class ArtifactsService:
             )
         return seconds
 
-    def _require_audience_covers(self, artifact_id: str, identity_user_id: str) -> None:
+    def _require_audience_covers(self, artifact_id: str, identity_user_id: str, actor: Any = None) -> None:
         from src.artifacts.audience import audience_covers
         from src.repositories import users_repo
 
@@ -1116,19 +1271,25 @@ class ArtifactsService:
                 hint="an admin sets a service account's artifact audience in /admin/service-accounts",
             )
         artifact = self._require(artifact_id)
+        groups = self.share_group_ids(artifact_id)
+        users = self.share_user_ids(artifact_id)
         if not audience_covers(
             artifact,
-            self.share_group_ids(artifact_id),
-            grant_user_ids=self.share_user_ids(artifact_id),
+            groups,
+            grant_user_ids=users,
             identity_user_id=identity_user_id,
             data_mode="shared",
         ):
-            raise ArtifactError(
-                "audience_exceeded",
-                409,
-                "this artifact is shared with groups the backing account may not serve",
-                hint="narrow the sharing, or ask an admin to widen the account's artifact audience",
+            from src.artifacts.audience import audience_exceeded, audience_gap
+
+            gap = audience_gap(
+                artifact,
+                groups,
+                grant_user_ids=users,
+                identity_user_id=identity_user_id,
+                name_people=self._names_people(actor, artifact),
             )
+            raise audience_exceeded("this artifact is shared with people the backing account may not serve", gap)
 
     def share_group_ids(self, artifact_id: str) -> list[str]:
         """Every group this artifact is currently shared with.
@@ -1178,7 +1339,8 @@ class ArtifactsService:
         self._check_visibility(visibility)
         with self.repo.reach_lock(artifact_id):
             artifact = self._require(artifact_id)
-            self._require_reach_covered(artifact, visibility=visibility)
+            self._reauthorize(actor, artifact, "owner")
+            self._require_reach_covered(artifact, actor=actor, visibility=visibility)
             changed = visibility != artifact.get("visibility")
             written = self._write_settings(artifact_id, {"visibility": visibility}, bump=changed, actor=actor)
         return self._decorated(written)
@@ -1649,6 +1811,31 @@ class ArtifactsService:
                 str(exc), hint="diff the Markdown sources, or raise artifacts.limits.diff_max_bytes"
             ) from exc
 
+    def charge_export(self, artifact_id: str, client_key: str, *, once_per: str | None = None) -> None:
+        """Charge one export against the per-artifact-per-client hourly
+        counter, ``QuotaExceeded`` once it is spent. One budget for every
+        surface that hands out an artifact's text (``export_markdown``, the
+        agent read path).
+
+        ``once_per`` makes the charge idempotent per key within the current
+        UTC hour: the agent read path pages one version in many calls, and
+        charges ``"v<N>:<representation>"`` so a whole version costs one
+        unit whatever ``offset`` each page asks for. The dedup mark and the
+        charge share one transaction, so a refused charge leaves no mark —
+        the retry is refused again, never served free.
+        """
+        hour = _utc_hour()
+        with self.repo.engine.begin() as conn:
+            if once_per is not None:
+                seen = self.repo.bump_counter(conn, "export_reads", f"{artifact_id}:{client_key}:{once_per}", hour)
+                if seen > 1:
+                    return
+            used = self.repo.bump_counter(conn, "exports", f"{artifact_id}:{client_key}", hour)
+            if used > self.limits["max_exports_per_hour"]:
+                raise QuotaExceeded(
+                    f"hourly export limit ({self.limits['max_exports_per_hour']}) reached for this artifact"
+                )
+
     def export_markdown(
         self, artifact_id: str, number: int | None = None, *, client_key: str | None = None
     ) -> tuple[str, str, str, str]:
@@ -1661,12 +1848,7 @@ class ArtifactsService:
         """
         version = self._require_version(artifact_id, number, servable=True)
         if client_key:
-            with self.repo.engine.begin() as conn:
-                used = self.repo.bump_counter(conn, "exports", f"{artifact_id}:{client_key}", _utc_hour())
-                if used > self.limits["max_exports_per_hour"]:
-                    raise QuotaExceeded(
-                        f"hourly export limit ({self.limits['max_exports_per_hour']}) reached for this artifact"
-                    )
+            self.charge_export(artifact_id, client_key)
         return head_source(
             title=version["title"],
             html=self.read_html_text(artifact_id, version["number"]),
@@ -1674,24 +1856,9 @@ class ArtifactsService:
         )
 
     def reader_urls(self, artifact: dict) -> dict:
-        """The five reader-host URLs for one artifact.
-
-        Empty when ``artifacts.host`` is unset: a URL built on a blank
-        host would be a broken link that looks like a working one, and the
-        startup guard already refuses that configuration when the feature is
-        enabled.
-        """
-        host = (self.config.get("host") or "").strip()
-        if not host or not artifact.get("share_id"):
-            return {}
-        base = f"https://{host}/p/{artifact['share_id']}"
-        return {
-            "url": base,
-            "raw_url": f"{base}/raw",
-            "meta_url": f"{base}/meta",
-            "versions_url": f"{base}/versions",
-            "review_url": f"{base}/review",
-        }
+        """The five reader-host URLs for one artifact — see
+        :func:`reader_urls_for`."""
+        return reader_urls_for(artifact, self.config)
 
     # ------------------------------------------------------------------
     # readership (wave 2 Task 5, spec §3)
@@ -2283,18 +2450,55 @@ class ArtifactsService:
     def _public(self, artifact: dict) -> dict:
         """The artifact row without its password hash, plus the two
         expiry-reminder fields computed from it (spec §1 Settings):
-        ``effective_expiry_reminder_days`` and ``expiry_reminder_enforced``.
+        ``effective_expiry_reminder_days`` and ``expiry_reminder_enforced``,
+        and the two "Ask Agnes" fields computed from it (spec §5.2):
+        ``chat_available`` and ``chat_agent_name``.
 
         Every method that returns an artifact goes through here: the row
         travels straight into a JSON response on four surfaces, and a hash
         that leaves the process once is a hash an offline cracker has.
         """
+        from app.instance_config import artifact_chat_enabled
+
         row = dict(artifact)
         row["password_active"] = password_active(row)
         row["has_password"] = bool(row.pop("password_hash", None))
         row["effective_expiry_reminder_days"] = self.effective_reminder_days(row)
         row["expiry_reminder_enforced"] = bool(self.config.get("expiry_reminders_enforce"))
+        # "Ask Agnes" is usable on this artifact right now: the instance
+        # switch (read per call, never cached) AND the artifact's own opt-in.
+        # One flag, so a reader-side surface (the reader menu, the detail
+        # page's Ask button) never has to know about the switch.
+        row["chat_enabled"] = bool(row.get("chat_enabled"))
+        row["chat_available"] = row["chat_enabled"] and artifact_chat_enabled()
+        # The pin is a manager-only field: the list route drops it from a
+        # Reader's row BEFORE decorating, and a dropped pin must stay
+        # dropped — never re-added as ``None``, which would read as "unset".
+        if "chat_agent_id" in row:
+            row["chat_agent_id"] = row["chat_agent_id"] or None
+            row["chat_agent_name"] = self._chat_agent_name(row["chat_agent_id"])
         return row
+
+    @staticmethod
+    def _chat_agent_name(agent_id: str | None) -> str | None:
+        """The pinned agent's display name, for the managers' settings
+        panel: an Editor who did not pin it cannot look up an agent they do
+        not own, so the name travels with the artifact. ``None`` when
+        nothing is pinned, the agent is gone (soft-deleted, or the pin is
+        stale) or the agents table is unreadable — the read must never fail
+        on a display detail, and the id stays so the pin can still be
+        cleared."""
+        if not agent_id:
+            return None
+        try:
+            from src.repositories import agents_repo
+
+            agent = agents_repo().get_by_id(agent_id)
+        except Exception:  # noqa: BLE001 — display only
+            return None
+        if agent is None or agent.get("deleted_at") is not None:
+            return None
+        return str(agent.get("name") or "") or None
 
     def effective_reminder_days(self, artifact: dict) -> int:
         """The reminder lead time that actually applies (spec §1 Settings):
@@ -2327,6 +2531,80 @@ class ArtifactsService:
                 hint="list the owner's agents with `agnes agent list`; a shared agent is named by its id",
             )
         return str(agent["id"])
+
+    @staticmethod
+    def _require_chat_switch() -> None:
+        """``409 artifact_chat_disabled`` unless ``artifacts.chat.enabled`` is
+        on — read here, per call, never cached on the service (spec §5.2:
+        "read on every call")."""
+        from app.instance_config import artifact_chat_enabled
+
+        if not artifact_chat_enabled():
+            raise ArtifactError(
+                "artifact_chat_disabled",
+                409,
+                "Ask Agnes is off for this instance",
+                hint="an admin turns it on with artifacts.chat.enabled in /admin/server-config",
+            )
+
+    def _resolve_chat_agent(self, actor: Any, ref: Any) -> str:
+        """The stored ``agent_id`` for a ``chat_agent_id`` write — an agent
+        the SETTING user owns, by slug or id (spec §5.2: "an agent the
+        setting user owns"). Deliberately not
+        :meth:`_resolve_reminder_agent`: that one keys on the artifact's
+        owner and accepts granted agents, because the reminder later runs
+        AS the owner. ``422 invalid_chat_agent`` when nothing live resolves,
+        ``403 chat_agent_not_owned`` when it resolves to someone else's."""
+        from src.repositories import agents_repo
+
+        user_id = self._user_id(actor)
+        if not isinstance(ref, str) or not ref.strip():
+            raise ArtifactError("invalid_chat_agent", 422, "chat_agent_id needs an agent slug or id")
+        ref = ref.strip()
+        repo = agents_repo()
+        agent = repo.get_by_slug(user_id, ref)
+        if agent is None:
+            agent = repo.get_by_id(ref)
+            if agent is not None and agent.get("deleted_at") is not None:
+                agent = None
+        # The template builder's hidden preview identity (``status='scratch'``)
+        # has its instructions rewritten on every preview, so a pin to it
+        # would silently change meaning: it is not a pinnable agent.
+        if agent is not None and agent.get("status") == "scratch":
+            agent = None
+        if agent is None:
+            raise ArtifactError(
+                "invalid_chat_agent",
+                422,
+                f"no agent '{ref}' among yours",
+                hint="list your agents with `agnes agent list`; name one by its slug or id",
+            )
+        if str(agent.get("owner_user_id") or "") != str(user_id):
+            raise ArtifactError(
+                "chat_agent_not_owned",
+                403,
+                f"agent '{ref}' is not yours",
+                hint="the artifact's chat agent must be one the person setting it owns",
+            )
+        return str(agent["id"])
+
+    def _drop_stale_chat_pin(self, artifact_id: str, agent_id: str, written: dict) -> dict:
+        """Re-check a just-written pin and unpin a deleted agent.
+
+        The pin is resolved, then written in a separate statement, and the
+        agent-delete cascade (``clear_chat_agent``) runs in its own
+        transaction after the soft delete commits. Re-reading the agent AFTER
+        our write closes the window: either the delete committed before this
+        read (we see it and unpin), or it commits after, and its cascade then
+        runs after our write and unpins. No row is left naming a deleted agent.
+        """
+        from src.repositories import agents_repo
+
+        agent = agents_repo().get_by_id(agent_id)
+        if agent is not None and agent.get("deleted_at") is None:
+            return written
+        self.repo.clear_chat_agent(agent_id)
+        return self._require(artifact_id)
 
     def _password_hash(self, password: str | None) -> str | None:
         if password is None:

@@ -80,8 +80,10 @@ from app.artifacts.reader_auth import (
     PasswordChallenge,
     ReaderContext,
     csrf_ok,
+    data_token_ttl,
     mint_csrf,
     mint_data_token,
+    renew_data_token,
     resolve_reader_context,
     safe_return_path,
     set_csrf_cookie,
@@ -130,6 +132,7 @@ _STATIC_FILES: dict[str, tuple[str, str]] = {
     "reader-menu.js": ("artifacts/reader-menu.js", "application/javascript; charset=utf-8"),
     "read-notice.js": ("artifacts/read-notice.js", "application/javascript; charset=utf-8"),
     "review-helper.js": ("artifacts/review-helper.js", "application/javascript; charset=utf-8"),
+    "ask-helper.js": ("artifacts/ask-helper.js", "application/javascript; charset=utf-8"),
     "review.js": ("artifacts/review.js", "application/javascript; charset=utf-8"),
     "agnes-artifact.js": ("artifacts/agnes-artifact.js", "application/javascript; charset=utf-8"),
     "gate.js": ("artifacts/gate.js", "application/javascript; charset=utf-8"),
@@ -1044,6 +1047,7 @@ def context() -> Response:
                 "/p/{share_id}/data/{name}",
                 "/p/{share_id}/data/refresh",
                 "/p/{share_id}/data/jobs/{job_id}",
+                "/p/{share_id}/data/token",
             ],
             "helper": "/_static/agnes-artifact.js",
             "helper_api": [
@@ -1496,7 +1500,21 @@ def sign_out(request: Request, csrf_token: str = Form(""), next: str = Form(""))
 # ---------------------------------------------------------------------------
 
 
-def _menu_tail(ctx: ReaderContext) -> bytes | None:
+def _agent_may_read(ctx: ReaderContext) -> bool:
+    from app.artifacts.access import agent_read_level, at_least
+
+    if ctx.user is None:
+        return False
+    return at_least(agent_read_level(ctx.user, ctx.artifact, str(ctx.artifact.get("share_id") or "")), "read")
+
+
+def _reader_may_chat(ctx: ReaderContext, request: Request) -> bool:
+    from app.api.chat import user_may_start_chat
+
+    return user_may_start_chat(request.app, ctx.user)
+
+
+def _menu_tail(ctx: ReaderContext, request: Request) -> bytes | None:
     """The reader-menu tag, when this artifact has the menu on.
 
     Appended to the RESPONSE, after the last byte. Browsers execute a trailing
@@ -1508,11 +1526,36 @@ def _menu_tail(ctx: ReaderContext) -> bytes | None:
     menu's "Reads are recorded" disclosure is appended on its own instead --
     the owner may hide the menu, not the fact that reads are tracked.
     """
+    from app.instance_config import artifact_chat_enabled
+
     pub = ctx.artifact
     if not pub.get("reader_menu"):
         if pub.get("readership_enabled"):
             return ("\n" + pages.read_notice_script_tag()).encode("utf-8")
         return None
+    discuss_url = ask_url = None
+    # Offered only where the chat it opens can actually read the artifact —
+    # the same ``agent_read_level`` the discuss context and the agent read
+    # routes resolve through (a password-protected public link without a
+    # grant would otherwise show a dead link).
+    #
+    # ...and only to a reader who could start that chat at all (chat on for
+    # the instance, the `chat` grant through the same check the chat API
+    # gates on) — otherwise the link lands on a no-access page.
+    if ctx.actor is not None and not ctx.read_only and _agent_may_read(ctx) and _reader_may_chat(ctx, request):
+        origin = main_origin()
+        if origin:
+            # The share id, never the internal id: only the share id opens a
+            # public link (``agent_read_level``), so a "Rotate link" cuts the
+            # chat off together with the link.
+            discuss_url = f"{origin}/chat?artifact={quote(str(pub['share_id']), safe='')}"
+            # "Ask Agnes" (spec §5.7): the companion page, under the same
+            # guard plus the two chat gates — the instance switch (read per
+            # call) and the artifact's own opt-in — so the menu never offers
+            # a page that would answer `artifact_chat_disabled`. Same-tab,
+            # same share-id addressing as Discuss.
+            if pub.get("chat_enabled") and artifact_chat_enabled():
+                ask_url = origin + pages.ask_page_path(str(pub["share_id"]))
     tag = pages.reader_menu_script_tag(
         str(pub["share_id"]),
         readership_enabled=bool(pub.get("readership_enabled")),
@@ -1522,6 +1565,8 @@ def _menu_tail(ctx: ReaderContext) -> bytes | None:
         presentation=str(pub.get("presentation") or "available"),
         status=str(pub.get("status") or "draft"),
         expires_at=_iso_expiry(pub.get("expires_at")),
+        discuss_url=discuss_url,
+        ask_url=ask_url,
     )
     return ("\n" + tag).encode("utf-8")
 
@@ -1671,7 +1716,8 @@ def _data_tail(ctx: ReaderContext, number: int | None) -> bytes | None:
         read_only=ctx.read_only,
         binding=ctx.binding,
     )
-    return ("\n" + pages.live_data_script_tag(str(pub["share_id"]), token)).encode("utf-8")
+    ttl = data_token_ttl(ctx.binding)
+    return ("\n" + pages.live_data_script_tag(str(pub["share_id"]), token, ttl_s=ttl)).encode("utf-8")
 
 
 def _version_for_token(ctx: ReaderContext, number: int | None) -> dict | None:
@@ -1806,7 +1852,7 @@ def _status_tail(ctx: ReaderContext, number: int | None) -> bytes:
     return ("\n" + tag).encode("utf-8")
 
 
-def _tail(ctx: ReaderContext, number: int | None = None, *, head: bool = False) -> bytes | None:
+def _tail(ctx: ReaderContext, request: Request, number: int | None = None, *, head: bool = False) -> bytes | None:
     """Everything appended to a document response, in one place.
 
     ``head`` marks the head route ``/p/{s}``, the only one where
@@ -1815,7 +1861,7 @@ def _tail(ctx: ReaderContext, number: int | None = None, *, head: bool = False) 
     parts = [
         part
         for part in (
-            _menu_tail(ctx),
+            _menu_tail(ctx, request),
             _present_tail(ctx, head=head),
             _status_tail(ctx, number),
             _data_tail(ctx, number),
@@ -1836,7 +1882,7 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
     return _document_response(
         stream,
         request=request,
-        tail=_tail(ctx, pub["head_version"], head=True),
+        tail=_tail(ctx, request, pub["head_version"], head=True),
         head=_ai_snippet(ctx, pub["head_version"]),
     )
 
@@ -1879,31 +1925,46 @@ def one_version(request: Request, number: int, raw: int = 0, ctx: ReaderContext 
     stream = _open_document(ctx, number, source="raw" if raw else "page")
     if raw:
         return _document_response(stream, request=request)
-    return _document_response(stream, request=request, tail=_tail(ctx, number), head=_ai_snippet(ctx, number))
+    return _document_response(stream, request=request, tail=_tail(ctx, request, number), head=_ai_snippet(ctx, number))
 
 
 @router.get("/p/{share_id}/v/{number}/embed", dependencies=[Depends(_require_host_scope)])
 @_content_route
-def version_embed(request: Request, share_id: str, number: int, c: str = "", vs: str = "") -> Response:
-    """One version as a read-only preview the MAIN Agnes origin may frame.
+def version_embed(request: Request, share_id: str, number: int, c: str = "", vs: str = "", ask: str = "") -> Response:
+    """One version as a preview the MAIN Agnes origin may frame.
 
     The compare modal's "Side by side" tab (``/artifacts/{id}``) renders two
-    of these next to each other. Same access as :func:`one_version` (the
-    reader's own session, live versions only), but:
+    of these next to each other; the companion page ("Ask Agnes") renders
+    one in ask mode. Same access as :func:`one_version` (the reader's own
+    session, live versions only), but:
 
     * ``frame-ancestors`` names exactly the main origin and no
       ``X-Frame-Options`` is sent (:func:`app.artifacts.headers.embed_csp`);
       every other reader route stays unframable by it;
-    * no reader menu and no live-data token — a preview, not a reading
-      session — so ``connect-src`` is ``'none'``;
+    * no reader menu, and — in the plain embed — no live-data token: a
+      preview, not a reading session, so ``connect-src`` is ``'none'``;
     * not recorded as a read: the person comparing is managing the
-      artifact, not reading it.
+      artifact, not reading it (and the companion page, not its frame, is
+      where the reader's session lives).
 
     ``?c=<code>`` is the cookie-less way in: a one-time code the main origin
     minted (``POST /api/artifacts/{id}/embed-codes``), because a browser does
     not send ``pub_session`` into a frame whose top-level page is another
     site. See :func:`_embed_code_context`. Without ``c`` the reader's own
     session decides, as before.
+
+    ``?ask=1`` asks for ASK MODE, honoured only when ``c`` is a code minted
+    with ``purpose="ask"`` — both halves must agree; ``ask=1`` with a plain
+    code, with no code, or an ask code opened without the flag, is the plain
+    embed above (ignored like an unusable ``vs``, never an error — the safer
+    of the two answers, since it hands out nothing). Ask mode renders the
+    document the way the reading page ``/p/{s}/v/{n}`` does: the live-data
+    tail (:func:`_data_tail` — a read-only data token for this reader, bound
+    to the code's credential; viewer-mode data stays behind the approved-
+    author and code-review gates exactly as there), ``connect-src`` naming
+    the reader host, and ``ask-helper.js`` bound to the main origin, which
+    posts the reader's text selections to the companion page and nothing
+    else. Still no menu, still not a read.
 
     ``?vs=<n>`` names the version this one is shown NEXT TO. When the same
     reader may see that version too, the blocks of text that differ are
@@ -1912,10 +1973,12 @@ def version_embed(request: Request, share_id: str, number: int, c: str = "", vs:
     ``vs`` -- garbage, the same number, a version the reader may not see --
     is ignored, never an error: the highlight is a hint, the preview is not.
     """
+    ask_mode = False
     if c:
-        ctx = _embed_code_context(request, share_id, number, c)
-        if ctx is None:
+        redeemed = _embed_code_context(request, share_id, number, c, ask=ask == "1")
+        if redeemed is None:
             return _embed_gate_response(request, share_id, "sign_in")
+        ctx, ask_mode = redeemed
     else:
         ctx = resolve_reader_context(request, share_id, need="read")
     _require_version_visibility(ctx, number)
@@ -1925,9 +1988,13 @@ def version_embed(request: Request, share_id: str, number: int, c: str = "", vs:
     diff_tail = _embed_diff_tail(ctx, number, vs)
     if diff_tail:
         body = _chain(body, diff_tail)
+    if ask_mode:
+        body = _chain(
+            body, (_data_tail(ctx, number) or b"") + ("\n" + pages.ask_helper_script_tag(parent)).encode("utf-8")
+        )
     response = StreamingResponse(_bounded(body), media_type="text/html; charset=utf-8")
     apply_content_headers(response, asset_origin=asset_origin_for(request))
-    apply_embed_headers(response, csp=embed_csp(asset_origin_for(request), parent), parent_origin=parent)
+    apply_embed_headers(response, csp=embed_csp(asset_origin_for(request), parent, ask=ask_mode), parent_origin=parent)
     return response
 
 
@@ -1987,8 +2054,11 @@ def _embed_diff_tail(ctx: ReaderContext, number: int, vs: str) -> bytes | None:
     ).encode("utf-8")
 
 
-def _embed_code_context(request: Request, share_id: str, number: int, code: str) -> ReaderContext | None:
-    """Redeem a one-time embed code into a read-only :class:`ReaderContext`.
+def _embed_code_context(
+    request: Request, share_id: str, number: int, code: str, *, ask: bool = False
+) -> tuple[ReaderContext, bool] | None:
+    """Redeem a one-time embed code into a read-only :class:`ReaderContext`,
+    plus whether the response is to be rendered in ask mode.
 
     ``None`` on ANY failure — unknown, spent, expired, minted for another
     share, version or host, a trashed artifact, a user who no longer exists or
@@ -2000,6 +2070,14 @@ def _embed_code_context(request: Request, share_id: str, number: int, code: str)
 
     A password-protected artifact still needs its unlock cookie (or manage
     level) — the code proves who is asking, not that they know the password.
+
+    Ask mode is ``ask`` (the URL said so) AND the code's own ``purpose`` is
+    ``"ask"`` (the main origin minted it for the companion page). Only then
+    does the context carry what :func:`_data_tail` needs to mint a data
+    token — a ``code`` binding (:func:`app.artifacts.reader_auth._binding_holds`)
+    made of the code's issue time, governing admin and originating
+    credential, and the user row — so a plain-embed context stays exactly
+    what it was: no binding, no user, no token.
     """
     from app.artifacts.access import at_least, human_id
     from app.artifacts.reader_auth import _password_satisfied, reader_level
@@ -2034,7 +2112,8 @@ def _embed_code_context(request: Request, share_id: str, number: int, code: str)
     # Account state, the minting credential and the view-as epoch, all as of
     # NOW against the code's own issue time: a code minted before a logout,
     # a deactivation or a view-as change opens nothing after it.
-    user = code_binding_user(ticket.get("binding"), str(ticket["user_id"]))
+    binding = ticket.get("binding")
+    user = code_binding_user(binding, str(ticket["user_id"]))
     if user is None:
         return None
     level = reader_level(user, artifact)
@@ -2042,11 +2121,38 @@ def _embed_code_context(request: Request, share_id: str, number: int, code: str)
         return None
     if password_active(artifact) and not at_least(level, "manage") and not _password_satisfied(request, artifact):
         return None
-    return ReaderContext(
-        artifact=artifact,
-        actor={"id": human_id(user), "level": level},
-        level=level,
-        read_only=True,
+    # Ask mode needs BOTH gates to hold NOW, not only when the code was
+    # minted: a code lives 120 s, and chat turned off (the instance switch
+    # or the artifact's opt-in) in between renders the plain preview —
+    # no data tail, no selection helper — exactly as a non-ask request.
+    from app.instance_config import artifact_chat_enabled
+
+    ask_mode = (
+        bool(ask) and ticket.get("purpose") == "ask" and bool(artifact.get("chat_enabled")) and artifact_chat_enabled()
+    )
+    if not ask_mode:
+        return ReaderContext(
+            artifact=artifact, actor={"id": human_id(user), "level": level}, level=level, read_only=True
+        ), False
+    # The code's own binding, re-keyed for the data token: `code_binding_user`
+    # has just verified it, and `_binding_holds` re-runs the same rule on
+    # every data call.
+    code_binding = {
+        "sb": "code",
+        "cms": int(binding.get("issued_ms") or 0),
+        "cadm": str(binding.get("admin") or ""),
+        "org": dict(binding["origin"]),
+    }
+    return (
+        ReaderContext(
+            artifact=artifact,
+            actor={"id": human_id(user), "level": level},
+            level=level,
+            read_only=True,
+            binding=code_binding,
+            user=user,
+        ),
+        True,
     )
 
 
@@ -2619,6 +2725,20 @@ def data_job(job_id: str, ctx: DataContext = _DATA) -> Response:
     )
 
 
+@router.post("/p/{share_id}/data/token", dependencies=[Depends(_require_host_scope)])
+def data_token_renew(request: Request, share_id: str) -> Response:
+    """Trade a still-valid data token for a fresh one (``{token, expires_in}``).
+
+    The helper calls this before its token runs out, so a page left open
+    keeps its live data. Every access rule is re-taken, not extended
+    (:func:`app.artifacts.reader_auth.renew_data_token`); an expired token
+    is refused and the page has to be reloaded. Declared before
+    ``/data/{name}`` for the same reason as ``/data/jobs``.
+    """
+    token, expires_in = renew_data_token(request, share_id)
+    return _data_json({"token": token, "expires_in": expires_in})
+
+
 @router.get("/p/{share_id}/data/{name}", dependencies=[Depends(_require_host_scope)])
 def data_snapshot(name: str, ctx: DataContext = _DATA_READ, live=_LIVE) -> Response:
     """One query's current result.
@@ -2687,11 +2807,17 @@ def data_refresh(ctx: DataContext = _DATA, live=_LIVE) -> Response:
         resource=f"artifact:{ctx.artifact['share_id']}",
         params={"job": job_id, "mode": mode, "surface": "reader_host"},
     )
+    # How long the helper keeps following this job: the worker's own ceiling
+    # for one run (every query of a full bundle at the configured query
+    # timeout, plus margin) -- past it, the run is no longer expected to land.
+    from app.worker.kinds import _artifacts_refresh_lease_ttl_s
+
     return _data_json(
         {
             "job_id": job_id,
             "generation": manifest.get("generation"),
             "next_allowed_at": manifest.get("next_allowed_at"),
+            "max_wait_s": _artifacts_refresh_lease_ttl_s(),
         },
         status_code=202,
     )

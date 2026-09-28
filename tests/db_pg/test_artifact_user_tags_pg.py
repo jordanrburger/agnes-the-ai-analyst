@@ -445,7 +445,11 @@ def test_view_owners_respect_status_and_structured_filters(repos):
     pubs.update_settings(final["id"], status="final")
 
     assert _owner_ids(pubs.list_view_owners("u1", group_ids=[], include_trashed=False)) == ["u2"]
-    assert _owner_ids(pubs.list_view_owners("u1", group_ids=[], status="trashed")) == ["u3"]
+    # Trash is visible to its owner and Admins only (PR #2969 decision 4),
+    # so the typeahead never names the owner of someone else's trash.
+    assert _owner_ids(pubs.list_view_owners("u1", group_ids=[], status="trashed")) == []
+    assert _owner_ids(pubs.list_view_owners("u3", group_ids=[], status="trashed")) == ["u3"]
+    assert _owner_ids(pubs.list_view_owners("u1", group_ids=[], status="trashed", is_admin=True)) == ["u3"]
     assert _owner_ids(pubs.list_view_owners("u1", group_ids=[], status="draft")) == []
     assert _owner_ids(pubs.list_view_owners("u1", group_ids=[], has_live_data=True)) == []
 

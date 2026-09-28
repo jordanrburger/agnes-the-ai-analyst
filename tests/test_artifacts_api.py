@@ -104,6 +104,8 @@ class FakeArtifactsRepo:
             "trashed_at": None,
             "expires_at": None,
             "presentation": "available",
+            "chat_enabled": False,
+            "chat_agent_id": None,
             "head_mode": "latest",
             "head_version": None,
             "next_version": 1,
@@ -120,6 +122,12 @@ class FakeArtifactsRepo:
     def get(self, artifact_id: str) -> dict | None:
         row = self._pubs.get(artifact_id)
         return dict(row) if row else None
+
+    def get_by_share_id(self, share_id: str) -> dict | None:
+        for row in self._pubs.values():
+            if row.get("share_id") == share_id:
+                return dict(row)
+        return None
 
     def list_for_user(self, user_id, *, group_ids, status=None, q=None, limit=50) -> list[dict]:
         out = []
@@ -574,6 +582,50 @@ def test_create_and_read_roundtrip(client: TestClient, fake_service, auth_header
     assert r2.status_code == 200 and r2.json()["title"] == "Q3"
 
 
+def test_chat_settings_round_trip_over_the_api(client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch):
+    """Ask Agnes phase 2 (spec §5.2): ``PATCH`` accepts ``chat_enabled`` and
+    ``chat_agent_id`` (explicit ``null`` clears the pin, like the reminder
+    agent), and every artifact response carries ``chat_enabled`` plus the
+    computed ``chat_available`` (switch AND opt-in) for its readers, and the
+    pin (`chat_agent_id` / `chat_agent_name`) for its managers."""
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    assert created_pub["chat_enabled"] is False and created_pub["chat_available"] is False
+    assert created_pub["chat_agent_id"] is None and created_pub["chat_agent_name"] is None
+
+    fake_repo._pubs[created_pub["id"]]["chat_agent_id"] = "agt-1"
+    r = client.patch(f"/api/artifacts/{created_pub['id']}", json={"chat_enabled": True}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["chat_enabled"] is True and r.json()["chat_available"] is True
+    assert r.json()["chat_agent_id"] == "agt-1"  # untouched: the key was not sent
+
+    r = client.patch(f"/api/artifacts/{created_pub['id']}", json={"chat_agent_id": None}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["chat_agent_id"] is None and r.json()["chat_agent_name"] is None
+    assert fake_repo._pubs[created_pub["id"]]["chat_agent_id"] is None
+    for body in (
+        client.get(f"/api/artifacts/{created_pub['id']}", headers=auth_headers).json(),
+        *client.get("/api/artifacts", headers=auth_headers).json()["data"],
+    ):
+        assert body["chat_enabled"] is True and body["chat_available"] is True
+
+
+def test_chat_settings_are_refused_over_the_api_while_the_switch_is_off(
+    client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch
+):
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    r = client.patch(
+        f"/api/artifacts/{created_pub['id']}", json={"title": "Renamed", "chat_enabled": True}, headers=auth_headers
+    )
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["error"] == "artifact_chat_disabled"
+    row = fake_repo._pubs[created_pub["id"]]
+    assert row["chat_enabled"] is False and row["title"] != "Renamed"
+    # Stored on, the switch still decides what is usable right now.
+    row["chat_enabled"] = True
+    body = client.get(f"/api/artifacts/{created_pub['id']}", headers=auth_headers).json()
+    assert body["chat_enabled"] is True and body["chat_available"] is False
+
+
 def test_non_visible_artifact_is_404_not_403(client: TestClient, other_user_headers, created_pub):
     r = client.get(f"/api/artifacts/{created_pub['id']}", headers=other_user_headers)
     assert r.status_code == 404 and r.json()["detail"]["error"] == "artifact_not_found"
@@ -823,3 +875,14 @@ def test_design_systems_list_is_typed_501_on_duckdb_backend(seeded_app):
         "/api/design-systems", headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"}
     )
     assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend"
+
+
+def test_reply_length_limit_is_the_services_own():
+    """The REST reply model and the service validator (which the reader
+    host's reply path also uses) share ONE limit."""
+    from app.api.artifact_comments import ReplyCreate
+    from src.artifacts.selectors import MAX_BODY_CHARS
+
+    ReplyCreate(body="x" * MAX_BODY_CHARS)
+    with pytest.raises(ValueError):
+        ReplyCreate(body="x" * (MAX_BODY_CHARS + 1))

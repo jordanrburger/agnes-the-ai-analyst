@@ -113,6 +113,116 @@ def test_prepare_session_dir_materializes_profile(workdir_mgr: WorkdirManager):
     assert not (ws / ".claude" / "skills" / "agnes-data-package").exists()
 
 
+def test_prepare_session_dir_respawn_drops_stale_profile_materialization(workdir_mgr: WorkdirManager):
+    """Regression: a session first prepared WITH a profile (e.g. Discuss on
+    an artifact), then re-prepared with ``profile=None`` (access revoked, so
+    ``resolve_session_profile`` falls back to no profile) must not keep the
+    stale profile CLAUDE.md and skill around — the session dir is reused,
+    not recreated, so the copied ``.claude`` and written ``CLAUDE.md`` from
+    the first call would otherwise survive untouched."""
+    from app.chat.profiles import get_profile
+
+    workdir_mgr.ensure_user_workdir("admin@x")
+    ws = workdir_mgr.user_workspace("admin@x")
+
+    sdir = workdir_mgr.prepare_session_dir("admin@x", "chat_respawn", profile=get_profile("data-package-builder"))
+    assert "Data Package Builder" in (sdir / "CLAUDE.md").read_text(encoding="utf-8")
+    assert (sdir / ".claude" / "skills" / "agnes-data-package").exists()
+
+    sdir2 = workdir_mgr.prepare_session_dir("admin@x", "chat_respawn", profile=None)
+    assert sdir2 == sdir
+    assert (sdir2 / "CLAUDE.md").is_symlink()
+    assert (sdir2 / "CLAUDE.md").read_text(encoding="utf-8") == (ws / "CLAUDE.md").read_text(encoding="utf-8")
+    assert not (sdir2 / ".claude" / "skills" / "agnes-data-package").exists()
+    assert (sdir2 / ".claude").is_symlink()
+
+
+def test_prepare_session_dir_respawn_keeps_preview_skill(workdir_mgr: WorkdirManager):
+    """A preview chat's ``.claude`` is a real copy holding the draft skill and
+    its ``.preview`` marker. Re-preparing it (reconnect/resume, always
+    ``profile=None``) must not treat that copy as a stale profile."""
+    workdir_mgr.ensure_user_workdir("u@x")
+    sdir = workdir_mgr.prepare_session_dir("u@x", "chat_preview")
+    safe = workdir_mgr.materialize_preview_skill(sdir, "u@x", "My Draft", "draft body")
+
+    workdir_mgr.prepare_session_dir("u@x", "chat_preview", profile=None)
+    skills = sdir / ".claude" / "skills"
+    assert not (sdir / ".claude").is_symlink()
+    assert (skills / safe / "SKILL.md").read_text(encoding="utf-8") == "draft body"
+    assert (skills / ".preview").read_text(encoding="utf-8") == safe
+
+
+def test_prepare_session_dir_respawn_keeps_scoped_agent_rules(workdir_mgr: WorkdirManager):
+    """A scoped agent's session holds a NARROWED rules copy. Re-preparing it
+    must not swap that copy for the caller's full shared rules (widening)."""
+    workdir_mgr.ensure_user_workdir("u@x")
+    ws = workdir_mgr.user_workspace("u@x")
+    (ws / ".claude" / "rules").mkdir(parents=True, exist_ok=True)
+    (ws / ".claude" / "rules" / "km_secret.md").write_text("wide rule", encoding="utf-8")
+    sdir = workdir_mgr.prepare_session_dir("u@x", "chat_scoped")
+    workdir_mgr.override_session_memory_rules(sdir, "u@x", {})
+    assert not (sdir / ".claude" / "rules" / "km_secret.md").exists()
+
+    workdir_mgr.prepare_session_dir("u@x", "chat_scoped", profile=None)
+    assert not (sdir / ".claude").is_symlink()
+    assert not (sdir / ".claude" / "rules" / "km_secret.md").exists()
+
+
+def test_prepare_session_dir_respawn_never_profiled_unchanged(workdir_mgr: WorkdirManager):
+    """A never-profiled session is left exactly as it was: links stay links,
+    and a real CLAUDE.md nobody's profile wrote is not deleted."""
+    workdir_mgr.ensure_user_workdir("u@x")
+    sdir = workdir_mgr.prepare_session_dir("u@x", "chat_plain")
+    assert (sdir / ".claude").is_symlink()
+    (sdir / "CLAUDE.md").unlink()
+    (sdir / "CLAUDE.md").write_text("own", encoding="utf-8")
+
+    workdir_mgr.prepare_session_dir("u@x", "chat_plain", profile=None)
+    assert (sdir / ".claude").is_symlink()
+    assert (sdir / "CLAUDE.md").read_text(encoding="utf-8") == "own"
+
+
+def test_prepare_session_dir_previously_profiled_relinks_claude_md(workdir_mgr: WorkdirManager):
+    """A legacy session dir profiled BEFORE the ownership marker existed has a
+    real CLAUDE.md (the persona) and a real .claude copy but no marker. With
+    ``previously_profiled=True`` (access revoked, row still names a profile),
+    the stale CLAUDE.md must be dropped so the symlink loop re-links the
+    workspace default — but .claude is left alone, since it may hold a
+    scoped agent's narrowed rules or a preview skill."""
+    workdir_mgr.ensure_user_workdir("u@x")
+    ws = workdir_mgr.user_workspace("u@x")
+    sdir = workdir_mgr.prepare_session_dir("u@x", "chat_legacy")
+    assert (sdir / "CLAUDE.md").is_symlink()
+    (sdir / "CLAUDE.md").unlink()
+    (sdir / "CLAUDE.md").write_text("stale persona", encoding="utf-8")
+    (sdir / ".claude").unlink()
+    (sdir / ".claude").mkdir()
+    (sdir / ".claude" / "scoped_marker.txt").write_text("keep me", encoding="utf-8")
+
+    workdir_mgr.prepare_session_dir("u@x", "chat_legacy", profile=None, previously_profiled=True)
+
+    assert (sdir / "CLAUDE.md").is_symlink()
+    assert (sdir / "CLAUDE.md").read_text(encoding="utf-8") == (ws / "CLAUDE.md").read_text(encoding="utf-8")
+    assert not (sdir / ".claude").is_symlink()
+    assert (sdir / ".claude" / "scoped_marker.txt").read_text(encoding="utf-8") == "keep me"
+
+
+def test_prepare_session_dir_previously_profiled_false_leaves_legacy_dir_untouched(
+    workdir_mgr: WorkdirManager,
+):
+    """Same legacy dir shape, but ``previously_profiled=False`` (the default):
+    nothing is touched."""
+    workdir_mgr.ensure_user_workdir("u@x")
+    sdir = workdir_mgr.prepare_session_dir("u@x", "chat_legacy2")
+    (sdir / "CLAUDE.md").unlink()
+    (sdir / "CLAUDE.md").write_text("stale persona", encoding="utf-8")
+
+    workdir_mgr.prepare_session_dir("u@x", "chat_legacy2", profile=None)
+
+    assert not (sdir / "CLAUDE.md").is_symlink()
+    assert (sdir / "CLAUDE.md").read_text(encoding="utf-8") == "stale persona"
+
+
 def test_prepare_session_dir_without_profile_symlinks_claude_md(workdir_mgr: WorkdirManager):
     """Regression: with no profile the session still symlinks the workspace
     CLAUDE.md (unchanged behaviour)."""

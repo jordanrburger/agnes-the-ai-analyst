@@ -311,3 +311,144 @@ def test_a_session_the_server_no_longer_has_is_replaced_by_a_fresh_one():
 """
     )
     assert out["sid"] == "s2" and out["sockets"] == 2
+
+
+def test_send_without_extras_sends_exactly_the_frame_it_always_did():
+    """`send(text, extra)` grew a second argument for the artifact companion
+    page; a caller that passes none must put the byte-identical frame on the
+    socket — the two builder pages and their tests depend on it."""
+    out = _run(
+        r"""
+(async () => {
+  const p = BuilderPreview({ resolveSlug: () => '' });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  console.log(JSON.stringify({ raw: JSON.stringify(ws.sent[0]), keys: Object.keys(ws.sent[0]) }));
+})();
+"""
+    )
+    assert out["raw"] == '{"type":"user_msg","text":"hello"}'
+    assert out["keys"] == ["type", "text"]
+
+
+def test_send_with_a_selection_puts_it_on_the_user_msg_frame():
+    out = _run(
+        r"""
+(async () => {
+  const p = BuilderPreview({ resolveSlug: () => '' });
+  const sel = { exact: 'US revenue', prefix: 'the ', suffix: ' bar' };
+  const sent = p.send('why so high?', { selection: sel }); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  console.log(JSON.stringify({ frame: ws.sent[0], shown: p.state.msgs.map((m) => m.text) }));
+})();
+"""
+    )
+    assert out["frame"] == {
+        "type": "user_msg",
+        "text": "why so high?",
+        "selection": {"exact": "US revenue", "prefix": "the ", "suffix": " bar"},
+    }
+    assert out["shown"] == ["why so high?"]
+
+
+def test_a_companion_access_refusal_reads_as_a_closed_conversation():
+    """The server re-checks a companion session's access on every turn and
+    refuses with kind `companion_access` — as a nack before the turn runs,
+    or as an error. Both unlock the composer and say what changed."""
+    out = _run(
+        r"""
+(async () => {
+  const p = BuilderPreview({ resolveSlug: () => '', noun: 'The companion' });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'user_message_nack', client_msg_id: null, reason: 'companion_access' });
+  const afterNack = { busy: p.state.busy, err: p.state.err };
+  const sent2 = p.send('again'); await tick(); await tick(); await sent2; await tick();
+  ws.frame({ type: 'error', kind: 'companion_access', message: '' });
+  console.log(JSON.stringify({ afterNack, afterError: { busy: p.state.busy, err: p.state.err } }));
+})();
+"""
+    )
+    closed = "This conversation is closed — you no longer have access, or chat was turned off."
+    assert out["afterNack"] == {"busy": False, "err": closed}
+    assert out["afterError"] == {"busy": False, "err": closed}
+
+
+def test_a_seat_reporting_a_turn_in_flight_paints_the_working_state_until_the_answer_lands():
+    """Review round on PR C: a page that adopted a session and reconnected
+    mid-answer used to sit idle — `adopt()` restored only the id and no
+    frame said an answer was being written. The seat's own `ready` frame
+    carries `turn_in_flight`; the pane goes busy on it and the turn's own
+    `assistant_message` clears it, with the answer in the transcript."""
+    out = _run(
+        r"""
+(async () => {
+  const p = BuilderPreview({ resolveSlug: () => '', sessionKey: () => 'k' });
+  p.adopt({ id: 'old1' });
+  global.fetch = async (url) => ({ ok: true, status: 201, json: async () => ({ ws_url: '/api/chat/sessions/old1/stream?ticket=t2' }) });
+  const connected = p.connect();
+  await tick(); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await connected; await tick();
+  const afterOpen = { busy: p.state.busy, sent: ws.sent.length, url: ws.url };
+  // The server's real order: the seat replays the turn's buffered tokens
+  // BEFORE its `ready` — the prefix must survive the busy mark.
+  ws.frame({ type: 'token', text: 'Beca' });
+  ws.frame({ type: 'ready', turn_in_flight: true });
+  const afterReady = { busy: p.state.busy, stream: p.state.stream };
+  ws.frame({ type: 'token', text: 'use.' });
+  ws.frame({ type: 'assistant_message', content: 'Because.' });
+  ws.frame({ type: 'done' });
+  console.log(JSON.stringify({ afterOpen, afterReady, after: { busy: p.state.busy, msgs: p.state.msgs, session: p.state.session.id } }));
+})();
+"""
+    )
+    # Reconnected to the ADOPTED session with a fresh ticket, and sent no turn.
+    assert out["afterOpen"] == {
+        "busy": False,
+        "sent": 0,
+        "url": "wss://agnes.test/api/chat/sessions/old1/stream?ticket=t2",
+    }
+    assert out["afterReady"] == {"busy": True, "stream": "Beca"}
+    assert out["after"] == {"busy": False, "msgs": [{"role": "assistant", "text": "Because."}], "session": "old1"}
+
+
+def test_a_seat_reporting_no_turn_leaves_an_idle_pane_idle():
+    out = _run(
+        r"""
+(async () => {
+  const p = BuilderPreview({ resolveSlug: () => '', sessionKey: () => 'k' });
+  p.adopt({ id: 'old1' });
+  global.fetch = async () => ({ ok: true, status: 201, json: async () => ({ ws_url: '/api/chat/sessions/old1/stream?ticket=t2' }) });
+  const connected = p.connect(); await tick(); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await connected; await tick();
+  ws.frame({ type: 'ready', turn_in_flight: false });
+  ws.frame({ type: 'approval_request', request_id: 'a1', tool: 'Bash' });
+  console.log(JSON.stringify({ busy: p.state.busy, approval: p.state.approval && p.state.approval.request_id }));
+})();
+"""
+    )
+    assert out["busy"] is False
+    # A card the server replays to the new seat is parked on the pane.
+    assert out["approval"] == "a1"
+
+
+def test_a_refusal_names_its_kind_beside_the_copy():
+    """`errKind` is what a page uses to tell a companion's terminal refusal
+    from a retryable failure (the companion page offers a fresh start on
+    the former only). Cleared by the next send."""
+    out = _run(
+        r"""
+(async () => {
+  const p = BuilderPreview({ resolveSlug: () => '' });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'user_message_nack', reason: 'companion_access' });
+  const nack = p.state.errKind;
+  const sent2 = p.send('again'); await tick(); await sent2;
+  const cleared = p.state.errKind;
+  ws.frame({ type: 'error', kind: 'runner_not_ready', message: '' });
+  console.log(JSON.stringify({ nack, cleared, error: p.state.errKind }));
+})();
+"""
+    )
+    assert out == {"nack": "companion_access", "cleared": None, "error": "runner_not_ready"}

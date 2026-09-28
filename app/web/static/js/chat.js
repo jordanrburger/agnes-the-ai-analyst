@@ -324,6 +324,8 @@ function _resyncOpenSessionMeta() {
   if (!currentChatId) return;
   const meta = _sessionsCache.find(s => s.id === currentChatId);
   if (!meta) return;
+  // The early deep-link restore had no row to read the subject from either.
+  _syncSubjectLine(meta.subject);
   if (meta.agent_id && !_currentAgentId) {
     _currentAgentId = meta.agent_id;
     _syncAgentIdentity();
@@ -401,7 +403,11 @@ const WS_RECONNECT_FAILED_COPY =
 // failures that a retry genuinely cannot cure are caught at the HTTP mint,
 // where the status IS legible. 4403 belongs to the co-drive ``join`` route,
 // which this handler never opens.
-const WS_CLOSE_REJECTED = new Set([4404]);
+// 4409: an artifact companion the server refused to make live (access,
+// switch, chat_enabled, pin, version — app/api/chat.py's ws_stream/ws_join).
+// The refusal already arrived as a `companion_access` error frame; retrying
+// would only reproduce it.
+const WS_CLOSE_REJECTED = new Set([4404, 4409]);
 // The server's own drain (app/chat/manager.py's ChatShuttingDown) closes
 // with this dedicated code instead of leaving an unhandled exception to
 // uvicorn's generic 1011 — see app/api/chat.py's ws_stream. Retrying INTO a
@@ -872,6 +878,55 @@ function setThreadTitle(title) {
   // across in-page open-session / new-chat transitions. Absent on topnav — no-op.
   const railNewChat = document.getElementById("new-chat");
   if (railNewChat) railNewChat.classList.toggle("on", !title);
+}
+
+/** Longest artifact title the "Discussing" line shows. The server already
+ *  truncates to the same length (`SUBJECT_TITLE_MAX` in
+ *  app/chat/profile_context.py); repeated here because the title is
+ *  untrusted author text and this is the last place it passes through. */
+const SUBJECT_TITLE_MAX = 120;
+
+/** The "Discussing: <title> (vN)" line above a conversation that is ABOUT
+ *  something — today an `artifact-discuss` session opened from an artifact
+ *  reader's "Discuss in Agnes". `subject` is the `{kind, title, version, url}`
+ *  object `POST`/`GET /api/chat/sessions` carry (null for every other
+ *  session, which hides the line). Without it such a session looked exactly
+ *  like the empty chat home and readers thought nothing had happened.
+ *
+ *  The title is untrusted author text: textContent only, never innerHTML.
+ *  The link takes only an http(s) URL, set via `href`. */
+function _syncSubjectLine(subject) {
+  const line = $("chat-subject");
+  const link = $("chat-subject-link");
+  const version = $("chat-subject-version");
+  if (!line || !link || !version) return;
+  if (!subject || subject.kind !== "artifact" || typeof subject.title !== "string") {
+    line.hidden = true;
+    return;
+  }
+  let title = subject.title.trim() || "Untitled artifact";
+  if (title.length > SUBJECT_TITLE_MAX) title = title.slice(0, SUBJECT_TITLE_MAX - 1) + "\u2026";
+  link.textContent = title;
+  const url = typeof subject.url === "string" && /^https?:\/\//.test(subject.url) ? subject.url : "";
+  if (url) link.href = url;
+  else link.removeAttribute("href");
+  version.textContent = Number.isInteger(subject.version) ? `(v${subject.version})` : "";
+  line.hidden = false;
+}
+
+//: The first question a Discuss conversation is pre-filled with.
+const ARTIFACT_STARTER_PROMPT = "Summarize this artifact and its key numbers.";
+
+/** Pre-fill — never send — the composer of a conversation opened by
+ *  `/chat?artifact=`, and focus it. A GET never sends a message on the
+ *  reader's behalf; the reader decides. A composer already holding text (a
+ *  recovered draft) is left alone. */
+function _prefillArtifactStarter() {
+  const ta = $("chat-input");
+  if (!ta || ta.value.trim()) return;
+  _setComposerText(ta, ARTIFACT_STARTER_PROMPT);
+  autosizeComposer();
+  ta.focus();
 }
 
 // ---------- Mermaid diagrams ----------------------------------------------
@@ -2688,8 +2743,10 @@ function _makeSidebarItem(s) {
     li.appendChild(flag);
   }
 
-  // One "⋮" for all three row actions (Pin/Unpin · Rename · Delete), from the
+  // One "⋮" for all three row actions (Pin/Unpin · Rename · Archive), from the
   // shared component so this menu and rail_history.js's are the same menu.
+  // Archive, not Delete: the route is the soft-archive one, and permanent
+  // delete lives on /chats (see chat_row_menu.js's header).
   // Guarded: if the component didn't load the row still opens its conversation.
   if (window.chatRowMenu) {
     li.appendChild(
@@ -2697,7 +2754,7 @@ function _makeSidebarItem(s) {
         session: s,
         onPin: (pinned) => setSessionPinned(s.id, pinned),
         onRename: () => renameSessionPrompt(s),
-        onDelete: () => deleteSession(s.id),
+        onArchive: () => archiveSession(s.id),
       }),
     );
   }
@@ -2817,49 +2874,53 @@ async function renameSessionPrompt(s) {
   await loadSidebar();
 }
 
-/** Soft-archive a session via DELETE /api/chat/sessions/{id}. If the
- *  caller is currently viewing the session they're deleting, swap them
- *  out to the empty-state shell so the main panel doesn't keep
- *  showing a dead conversation.
+/** Archive a session via DELETE /api/chat/sessions/{id} — a SOFT delete: the
+ *  row leaves the history list and stays restorable from /chats → Archived
+ *  (permanent delete is `/permanent`, offered only there). If the caller is
+ *  currently viewing the session they're archiving, swap them out to the
+ *  empty-state shell so the main panel doesn't keep showing a conversation
+ *  that is no longer in the list.
  *
- *  Confirms first: Delete sits in the row menu one keystroke ("D") away
- *  from Pin and Rename, so an unconfirmed destructive action would be a
- *  slip away. Matches rail_history.js's copy of the same flow. */
-async function deleteSession(chatId) {
+ *  Confirms first, unlike /chats' Archive: there an Undo toast brings the row
+ *  back, here nothing lists archived rows, so a slip would send the user to
+ *  another page to recover it. The copy says where. Matches rail_history.js's
+ *  copy of the same flow. */
+async function archiveSession(chatId) {
   if (typeof window.confirmModal === "function") {
     const cached = _sessionsCache.find(s => s.id === chatId);
     const name = (cached && cached.title) || "this conversation";
     const ok = await window.confirmModal({
-      title: "Delete conversation?",
-      message: `"${name}" will be permanently deleted.`,
-      confirmText: "Delete",
-      danger: true,
+      title: "Archive conversation?",
+      message: `"${name}" moves out of your conversation list. You can restore it from Chats → Archived.`,
+      confirmText: "Archive",
+      danger: false, // reversible — confirmModal is destructive by default
     });
     if (!ok) return;
   }
   try {
     await api(`/api/chat/sessions/${chatId}`, { method: "DELETE" });
   } catch (err) {
-    showToast(`Could not delete: ${err.message}`, requestErrorTone(err.status, err.code || err.message));
+    showToast(`Could not archive: ${err.message}`, requestErrorTone(err.status, err.code || err.message));
     return;
   }
   await loadSidebar();
   if (currentChatId === chatId) {
     currentChatId = null;
+    _syncSubjectLine(null);
     ChatAttachments.setChatId(currentChatId);
     // No conversation is open any more — the status module must stop treating
-    // the deleted one as "on screen" (see openSession for the other half).
+    // the archived one as "on screen" (see openSession for the other half).
     window.agnesSessionStatus?.setCurrent(null);
     // The citation panel is pinned beside ONE answer in this conversation,
     // and the wipe below removes every answer in it. `openSession` closes it
-    // on a switch; deletion is the OTHER way an active session ends, and it
+    // on a switch; archiving is the OTHER way an active session ends, and it
     // used to leave the panel standing next to a new-chat empty state with
-    // every door still carrying the deleted chat's id — a Back link to a
-    // conversation that no longer exists. (Devin Review.)
+    // every door still carrying the archived chat's id — a Back link to a
+    // conversation no longer in the list. (Devin Review.)
     closeCitationPanel(false);
     setCitationReturn(null);
     // Same for the deck pane: its slides and Download link belong to the
-    // deleted conversation.
+    // archived conversation.
     document.dispatchEvent(new CustomEvent("agnes:deck-preview-close"));
     _syncSessionUrl(null);
     markActiveSidebar(null);
@@ -2870,7 +2931,7 @@ async function deleteSession(chatId) {
     setThreadTitle(null);
     showCapabilities();
   }
-  showToast("Conversation deleted", "ok");
+  showToast("Conversation archived", "ok");
 }
 
 /** Toggle the `.is-active` class on the sidebar item matching ``chatId``.
@@ -2913,6 +2974,26 @@ function _takeAgentSlugFromUrl() {
     url.searchParams.delete("agent");
     window.history.replaceState({}, "", url.toString());
     return slug;
+  } catch (_) {
+    return null;
+  }
+}
+
+/** `?artifact=<id>` on /chat — arriving from an artifact reader's "Discuss
+ * with Agnes" action. Read once and consumed the same way
+ * `_takeAgentSlugFromUrl` consumes `?agent=`: only the FIRST session created
+ * on this page load is seeded with the artifact context (the page-load block
+ * below guards on `!currentChatId && !_hadInitialSession`), and the param is
+ * always stripped from the URL so a later reload never re-creates a session
+ * for the same artifact. */
+function _takeArtifactIdFromUrl() {
+  try {
+    const url = new URL(window.location.href);
+    const id = url.searchParams.get("artifact");
+    if (!id) return null;
+    url.searchParams.delete("artifact");
+    window.history.replaceState({}, "", url.toString());
+    return id;
   } catch (_) {
     return null;
   }
@@ -3984,6 +4065,22 @@ function _agentStartMessage(err) {
   return "Could not start a chat with that agent.";
 }
 
+/** Same shape as `_agentStartMessage` — the cap and rate-limit sentences are
+ *  shared — but the `?artifact=` deep link's fallback names what was really
+ *  happening: a `/chat?artifact=` session most often fails to start because
+ *  the caller lost read access to that artifact between opening the reader
+ *  and following its "Discuss with Agnes" link, not a generic agent-start
+ *  failure the reader has no agent to blame for. */
+function _artifactStartMessage(err) {
+  const code = String((err && err.code) || "");
+  const msg = String((err && err.message) || "");
+  if (code === "concurrency_cap") return SAY.conversationCap;
+  if (code || msg.includes("429")) {
+    return chatErrorCopy(msg, code);
+  }
+  return "Could not open a conversation about this artifact — you may not have access to it.";
+}
+
 /** What the LANDING says when a send could not start a conversation, and what
  *  to list under it.
  *
@@ -4092,10 +4189,16 @@ async function _releaseEmptyCurrentSession() {
   }
 }
 
-async function newChat(agentSlug) {
+async function newChat(agentSlug, artifactId) {
   await _releaseEmptyCurrentSession();
   const body = { surface: "web" };
   if (agentSlug) body.agent_slug = agentSlug;
+  if (artifactId) {
+    // Seeds a normal, full-tool session that knows which artifact it is
+    // about — see `_takeArtifactIdFromUrl` and `app/chat/profile_context.py`.
+    body.profile = "artifact-discuss";
+    body.profile_context = { artifact_id: artifactId };
+  }
   const created = await api("/api/chat/sessions", {
     method: "POST",
     body: JSON.stringify(body),
@@ -4127,6 +4230,7 @@ async function newChat(agentSlug) {
     pinned_at: null,
     paused: false,
     status: null,
+    subject: created.subject || null,
   });
   openSession(created.id, created.ws_url);
   // …and show the landing NOW. The session has nothing in it by construction,
@@ -4147,7 +4251,16 @@ async function newChat(agentSlug) {
   await _agentsLoaded;
   const agent = _agentById(created.agent_id);
   if (!(agent && agent.greeting)) showCapabilities();
-  await loadSidebar();
+  // The session is already open at this point (claimed above by
+  // `openSession`) — a sidebar refresh failure here must not reject
+  // `newChat`, or a caller awaiting it (the `/chat?artifact=` deep link)
+  // takes the catch branch and shows a failed-start toast, skipping
+  // `_prefillArtifactStarter`, even though the conversation is live.
+  try {
+    await loadSidebar();
+  } catch (err) {
+    console.warn("chat: sidebar refresh failed after opening new session", err);
+  }
 }
 
 /** A chat_id for an upload that may fire before any session exists (paste,
@@ -4527,6 +4640,7 @@ function scrollToLatestMessage() {
 function _clearInaccessibleRestore() {
   if (ws) { ws.close(); ws = null; }
   currentChatId = null;
+  _syncSubjectLine(null);
   ChatAttachments.setChatId(currentChatId);
   window.agnesSessionStatus?.setCurrent(null);
   _syncSessionUrl(null);
@@ -4710,6 +4824,8 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // whose title never landed and a session created a moment ago by a starter
   // chip — so the chrome waits for `loadAndRenderHistory` to say which.
   setThreadTitle(meta && meta.title ? meta.title : null);
+  // What it is about ("Discussing: <title> (vN)"), from the same cached row.
+  _syncSubjectLine(meta && meta.subject);
   // Who this conversation runs as. Read from the sidebar row (agent_id is
   // projected by GET /api/chat/sessions) rather than a per-open round-trip;
   // newChat() puts the created row into that cache before calling us, so a
@@ -5705,7 +5821,28 @@ function renderMessage(m) {
     return article;
   };
 
-  if (!parts) {
+  // A user row that carries the server's grounded selection block (a
+  // companion's question, copied here by "Open in full chat"): the quote as
+  // a text-only chip and the reader's own words, the way the companion page
+  // shows it — never the raw fenced block, and never through the Markdown
+  // renderer (the quote is author-controlled document text).
+  const grounded =
+    m.role === "user" && !parts && window.GroundedSelection ? window.GroundedSelection.split(m.content || "") : null;
+  if (grounded) {
+    const article = createMessageShell({ role: m.role, createdAt: m.created_at });
+    const body = article.querySelector(".msg-body");
+    const quote = document.createElement("span");
+    quote.className = "msg-selection-quote";
+    quote.textContent = grounded.quote;
+    body.appendChild(quote);
+    const question = document.createElement("div");
+    question.className = "msg-selection-question";
+    question.textContent = grounded.question;
+    body.appendChild(question);
+    primary = article;
+    tailArticle = article;
+    nodes.push(article);
+  } else if (!parts) {
     pushTextBubble(m.content);
     for (const tc of (m.tool_calls && m.tool_calls.length ? m.tool_calls : [])) {
       // A row can carry no `tool` name at all — the cancelled/interrupted
@@ -10053,6 +10190,7 @@ async function startNewChatFromGesture() {
     // while the user believes they're starting fresh.
     if (ws) { ws.close(); ws = null; }
     currentChatId = null;
+    _syncSubjectLine(null);
     ChatAttachments.setChatId(currentChatId);
     window.agnesSessionStatus?.setCurrent(null);
     // "New chat" is an explicit ask for the default agent, so a pick from the
@@ -10586,7 +10724,7 @@ function closePalette() {
 })();
 
 // ---------------------------------------------------------------------------
-// §5.3 Co-presence surface — pill, avatar cluster, invite/fork affordances
+// §5.3 Co-presence surface — pill and avatar cluster
 // ---------------------------------------------------------------------------
 
 /** Full re-render of the co-presence host element.
@@ -10603,7 +10741,7 @@ function renderParticipants(participants) {
   renderCoPresence(host, participants);
 }
 
-/** Render the co-drive pill, avatar cluster, and invite/fork button into host. */
+/** Render the co-drive pill and avatar cluster into host. */
 function renderCoPresence(host, participants) {
   // Co-drive pill — styled via inline var(--ds-*) tokens so no raw hex is
   // introduced. chat.css is the canonical place for layout rules.
@@ -10638,25 +10776,12 @@ function renderCoPresence(host, participants) {
   }
   host.appendChild(cluster);
 
-  // Invite (owner) or Fork (collaborator) action button.
-  const isOwner = participants.some(
-    (p) => p.email === currentUserEmail && p.role === "owner",
-  );
-  const btn = document.createElement("button");
-  btn.className = "co-presence-action";
-  btn.style.cssText = (
-    "margin-left:6px;padding:2px 8px;border-radius:var(--ds-radius-sm,4px);" +
-    "border:1px solid var(--ds-border);background:var(--ds-surface);" +
-    "color:var(--ds-text-primary);cursor:pointer;font-size:var(--ds-text-xs,0.75rem);"
-  );
-  if (isOwner) {
-    btn.textContent = "Invite";
-    btn.dataset.action = "invite";
-  } else {
-    btn.textContent = "Fork";
-    btn.dataset.action = "fork";
-  }
-  host.appendChild(btn);
+  // No Invite/Fork control here. The strip only draws inside a co-session,
+  // but invite (POST /api/chat/{id}/invite) forks an owner's PERSONAL session
+  // into a new co-session, so an Invite drawn here would be on the wrong
+  // session; and a button with no click handler is a control that does
+  // nothing. Wire both where they belong when the co-drive web surface is
+  // finished — see tests/test_copresence_web_surface.py.
 }
 
 // ---------------------------------------------------------------------------
@@ -13254,25 +13379,39 @@ if (_recoveredDraftAttachments.length) {
   const _hadInitialSession = !!_initialSessionId;
   _maybeOpenInitialSession();
   // `/chat?agent=<slug>` — the Chat button on an agent card. Spawns a session
-  // running AS that agent. Skipped when a session deep-link already claimed
-  // the page, since that names a specific existing conversation.
+  // running AS that agent. `/chat?artifact=<id>` — the artifact reader's
+  // "Discuss with Agnes" action, seeding which artifact the conversation is
+  // about (`artifact-discuss` profile). Both params are consumed here in ONE
+  // `newChat` call — two separate calls would race to claim `currentChatId`
+  // and spawn two sessions. When both are present the artifact wins and the
+  // agent slug is dropped: the artifact-discuss profile would replace the
+  // named agent's persona while keeping its id and scope, an incoherent mix
+  // (a per-artifact agent is the phase-2 pin). Skipped when a session deep-link
+  // already claimed the page, since that names a specific existing
+  // conversation.
   const _agentSlug = _takeAgentSlugFromUrl();
-  if (_agentSlug && !currentChatId && !_hadInitialSession) {
+  const _artifactId = _takeArtifactIdFromUrl();
+  if ((_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession) {
     hideCapabilities();
-    newChat(_agentSlug).catch((err) => {
-      console.error("chat: could not start a session as agent", err);
-      if (!handleExpiredSession(err) && window.appToast) {
-        window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg: _agentStartMessage(err) });
-      }
-      // Put the page back. The dashboard was hidden one line up in anticipation
-      // of a conversation that never opened, and nothing else was going to
-      // restore it — so a stale link (a renamed or deleted agent, which answers
-      // 404, or the concurrency cap, which answers 429) left a BLANK chat page
-      // behind a toast that fades. Same posture as submitUserMessage's own
-      // failure path: nothing started, so hand back the state we came from.
-      showCapabilities();
-      _syncAgentIdentity();
-    });
+    newChat(_artifactId ? null : _agentSlug || null, _artifactId || null)
+      // The conversation is open and its "Discussing" line drawn (from the
+      // created row); offer the first question without sending it.
+      .then(() => { if (_artifactId && currentChatId) _prefillArtifactStarter(); })
+      .catch((err) => {
+        console.error("chat: could not start a session for this deep link", err);
+        if (!handleExpiredSession(err) && window.appToast) {
+          const msg = _artifactId ? _artifactStartMessage(err) : _agentStartMessage(err);
+          window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg });
+        }
+        // Put the page back. The dashboard was hidden one line up in anticipation
+        // of a conversation that never opened, and nothing else was going to
+        // restore it — so a stale link (a renamed or deleted agent, which answers
+        // 404, or the concurrency cap, which answers 429) left a BLANK chat page
+        // behind a toast that fades. Same posture as submitUserMessage's own
+        // failure path: nothing started, so hand back the state we came from.
+        showCapabilities();
+        _syncAgentIdentity();
+      });
   }
   // Chat-driven onboarding — render the journey panel and prime the greeting/
   // gap-resolver hooks. Best-effort: a failure here never blocks the chat.

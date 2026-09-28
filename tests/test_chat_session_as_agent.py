@@ -271,7 +271,9 @@ class TestAgentSlugDeepLinkDoesNotRaceASessionDeepLink:
     def test_agent_slug_spawn_is_gated_on_a_pending_session_deep_link(self):
         js = self._js()
         assert "_hadInitialSession" in js
-        marker = "if (_agentSlug && !currentChatId && !_hadInitialSession)"
+        # The agent-slug and artifact deep links share one spawn (a combined
+        # link must create ONE session), gated on the same pre-open flag.
+        marker = "if ((_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession)"
         assert marker in js, "the agent-slug spawn no longer checks the captured pre-open flag"
 
     def test_the_flag_is_captured_before_the_deep_link_is_consumed(self):

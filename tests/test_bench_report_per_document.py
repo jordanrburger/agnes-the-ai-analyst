@@ -179,3 +179,24 @@ def test_a_skipped_document_renders_as_crashed_not_a_legitimate_zero(tmp_path):
     ok_row = next(line for line in text.splitlines() if "document:bb" in line)
     assert "CRASHED" not in ok_row
     assert "0.000" in ok_row
+
+
+def test_no_gold_markdown_shows_per_document_rows_and_marks_a_crash(tmp_path):
+    """Devin review: the no-gold report carried per-document data in
+    bench.json but rendered aggregates only in bench.md -- so on a timing run
+    (the shape used for real documents) a crashed document was invisible to
+    every human reader, hidden inside a mean."""
+    from scripts.bench_extraction.__main__ import _write_no_gold_report
+    from scripts.bench_extraction.score import Scoreboard
+
+    ok = Scoreboard(docs=1, evidence_count=12, cost_usd=0.05, seconds=3.0)
+    crashed = Scoreboard(docs=1, skipped=True)
+    boards = {"haiku": Scoreboard(docs=2, evidence_count=12, cost_usd=0.05, seconds=3.0)}
+    per_doc = {"haiku": {"document:aaa": ok, "document:bbb": crashed}}
+
+    path = _write_no_gold_report(boards, per_doc, {"tier": "t"}, tmp_path)
+    text = path.read_text(encoding="utf-8")
+
+    assert "## Per document" in text
+    assert "document:aaa" in text and "document:bbb" in text
+    assert "CRASHED" in text, "a crash must not render as a normal row of zeroes"

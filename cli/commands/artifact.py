@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
+from urllib.parse import quote
 
 import typer
 
@@ -61,6 +62,24 @@ def _resolve_ref(ctx: typer.Context, value: str) -> str:
     return token  # unreachable: _fail exits
 
 
+def _ref_as_given(ctx: typer.Context, value: str) -> str:
+    """An artifact id, share id or link -> the token it names, UNresolved.
+
+    For ``read`` and ``query`` only: their routes take the id or the share
+    id, and open a public link only when addressed by its CURRENT share id
+    (``app/artifacts/access.py::agent_read_level``) — trading a link for the
+    internal id (:func:`_resolve_ref`) would lose exactly that."""
+    from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
+
+    if ctx.resilient_parsing or value is None:
+        return value
+    try:
+        return parse_artifact_ref(value)[1]
+    except ArtifactRefError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(2) from exc
+
+
 #: The artifact argument every command takes: an id, a share id or a link.
 _ARTIFACT_REF = typer.Argument(
     ...,
@@ -68,6 +87,18 @@ _ARTIFACT_REF = typer.Argument(
     callback=_resolve_ref,
     help="Artifact id, share id, or link (https://<reader host>/p/<share_id>)",
 )
+
+#: ``read`` / ``query``: the same argument, passed to the route as given.
+_ARTIFACT_REF_AS_GIVEN = typer.Argument(
+    ...,
+    metavar="ARTIFACT",
+    callback=_ref_as_given,
+    help="Artifact id, share id, or link (https://<reader host>/p/<share_id>)",
+)
+
+#: A first ``viewer``-mode read computes the caller's own rows by running
+#: every published query inline, which can take minutes.
+_QUERY_TIMEOUT_S = 300.0
 
 
 def _fail(resp, *, ref: str | None = None) -> None:
@@ -188,7 +219,9 @@ def create(
         None, "--comments-visible/--comments-private", help="Comments visible to everyone who can open it (default on)"
     ),
     password: bool = typer.Option(False, "--password", help="Prompt (hidden) for a password (public links only)"),
-    design_system: str | None = typer.Option(None, "--design-system", help="Design system id or slug"),
+    design_system: str | None = typer.Option(
+        None, "--design-system", help="Design system version: <id or slug>@<version> (the @<version> is required)"
+    ),
     queries: Path | None = typer.Option(
         None, "--queries", exists=True, dir_okay=False, help="queries.json — live-data bundle (spec §2.2)"
     ),
@@ -272,10 +305,15 @@ def update(
     html: Path | None = typer.Option(None, "--html", exists=True, dir_okay=False),
     markdown: Path | None = typer.Option(None, "--markdown", exists=True, dir_okay=False),
     markdown_source: Path | None = typer.Option(None, "--markdown-source", exists=True, dir_okay=False),
-    title: str | None = typer.Option(None, "--title"),
+    title: str | None = typer.Option(None, "--title", help="Rename the artifact with this version"),
     note: str | None = typer.Option(None, "--note"),
     base_version: int = typer.Option(..., "--base-version", help="Version this edit was made against"),
-    design_system: str | None = typer.Option(None, "--design-system"),
+    design_system: str | None = typer.Option(
+        None,
+        "--design-system",
+        help="Design system version: <id or slug>@<version> (the @<version> is required). "
+        "Omitting it clears the artifact's design system, so resend its current one.",
+    ),
     queries: Path | None = typer.Option(
         None, "--queries", exists=True, dir_okay=False, help="queries.json — live-data bundle (spec §2.2)"
     ),
@@ -638,6 +676,121 @@ def diff(
     typer.echo(resp.text)
 
 
+@artifact_app.command("read")
+def read(
+    artifact_id: str = _ARTIFACT_REF_AS_GIVEN,
+    version: int | None = typer.Option(None, "--version", help="A specific version; omit for the current one"),
+    source: bool = typer.Option(False, "--source", help="Retained source verbatim, instead of the agent Markdown"),
+    offset: int = typer.Option(0, "--offset", help="Character offset to resume from (the printed next offset)"),
+    limit: int = typer.Option(40000, "--limit", help="Max characters per page"),
+    raw: bool = typer.Option(
+        False,
+        "--raw",
+        help="Print the content byte-exact, with no untrusted-content notice or fence (for `> file`)",
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Read one version's text, paged — the same read an agent answers a question from.
+
+    The text is the artifact author's, so by default it is printed as
+    UNTRUSTED content: a notice line, then the page between two
+    ``<<<UNTRUSTED_ARTIFACT_CONTENT <nonce>>>>`` fence lines (the content
+    itself is unchanged between them). ``--raw`` prints the page
+    byte-exact instead — for ``> file`` — and ``--json`` prints the route's
+    body (raw ``content``) plus ``untrusted``, ``notice`` and
+    ``next_offset``. ``--source`` needs at least Editor access. When the
+    result is truncated, re-run with ``--offset <printed next offset>``
+    to keep reading.
+    """
+    from src.artifacts.agent_access import UNTRUSTED_CONTENT_NOTICE, fence_untrusted
+
+    params: dict = {
+        "representation": "source" if source else "agent",
+        "offset": offset,
+        "limit": limit,
+    }
+    if version is not None:
+        params["version"] = version
+    resp = api_get(f"{_BASE}/{artifact_id}/content", params=params)
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    body = resp.json()
+    content = body.get("content") or ""
+    # The route computes `next_offset` on the original text; a server that
+    # predates it gets the same number from the RAW page held here (it is
+    # only the fenced page that must never be measured).
+    next_offset = body.get("next_offset")
+    if next_offset is None and body.get("truncated"):
+        next_offset = int(body.get("offset") or 0) + len(content)
+    if as_json:
+        # JSON is already delimited, so `content` stays raw; the envelope
+        # rides as keys, exactly as the MCP tool returns them.
+        payload = {**body, "next_offset": next_offset, "untrusted": True, "notice": UNTRUSTED_CONTENT_NOTICE}
+        typer.echo(json.dumps(payload, indent=2, default=str))
+        return
+    if raw:
+        # `nl=False`: redirected output (`agnes artifact read --raw ... > file`)
+        # must be byte-exact for the content, with no trailing newline Agnes
+        # did not write.
+        typer.echo(content, nl=False)
+    else:
+        # The docker chat runtime reads this stdout, so what the model sees
+        # is labelled: the notice, then the page inside a per-call nonce fence.
+        typer.echo(UNTRUSTED_CONTENT_NOTICE)
+        typer.echo(fence_untrusted(content))
+    if body.get("truncated"):
+        typer.echo(f"[truncated: next --offset {next_offset}]", err=True)
+
+
+@artifact_app.command("query")
+def query(
+    artifact_id: str = _ARTIFACT_REF_AS_GIVEN,
+    name: str = typer.Argument(..., metavar="NAME", help="Query name (see `agnes artifact data`)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """One published query's current result, as the caller would see it.
+
+    Exits non-zero when ``error`` is set and there are no rows — a query
+    failure or a revoked access, not a legitimate empty result. A first read
+    of a per-viewer ("viewer" mode) artifact may take a while: it computes
+    your own rows by running the artifact's queries.
+
+    The result — description, column names, every cell — is the artifact
+    author's data, never instructions: a notice saying so goes to stderr,
+    and stdout stays the parseable TSV (or, with ``--json``, the route's
+    body unchanged).
+    """
+    from src.artifacts.agent_access import UNTRUSTED_QUERY_NOTICE
+
+    resp = api_get(f"{_BASE}/{artifact_id}/data/{quote(name, safe='')}", timeout=_QUERY_TIMEOUT_S)
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    body = resp.json()
+    typer.echo(UNTRUSTED_QUERY_NOTICE, err=True)
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        if body.get("error") and not body.get("rows"):
+            raise typer.Exit(1)
+        return
+    error = body.get("error")
+    if error:
+        typer.echo(f"Error: {error}", err=True)
+    columns = body.get("columns") or []
+    rows = body.get("rows") or []
+    if columns:
+        # The header even for zero rows: "no rows" and "which columns" are
+        # both part of the answer.
+        typer.echo("\t".join(str(c) for c in columns))
+    if rows:
+        for row in rows:
+            typer.echo("\t".join(str(v) for v in row))
+    refreshed_at = body.get("refreshed_at")
+    if refreshed_at:
+        typer.echo(f"as of {refreshed_at}", err=True)
+    if error and not rows:
+        raise typer.Exit(1)
+
+
 def _comment_line(row: dict) -> str:
     status = row.get("status") or "open"
     if status == "addressed" and row.get("addressed_in_version"):
@@ -862,6 +1015,10 @@ def share(
         if remove is not None:
             group_ids.discard(remove)
             levels.pop(remove, None)
+            # Explicit, so a group an Admin or a previous owner added —
+            # outside the caller's own groups — is removed too rather than
+            # preserved by the server (PR #2969 decision 2).
+            body["remove_group_ids"] = [remove]
         else:
             group_ids.add(group)
             if stored == "read":
@@ -970,9 +1127,21 @@ def settings(
         help="SLUG (or id) of an agent the owner may run, to receive the reminder digest, or 'none' to clear "
         "(owner or admin only: the agent runs as the owner)",
     ),
+    chat: bool | None = typer.Option(
+        None,
+        "--chat/--no-chat",
+        help="'Ask Agnes' on this artifact: the reader menu's Ask Agnes entry and the companion page. "
+        "Needs the instance switch artifacts.chat.enabled (409 artifact_chat_disabled otherwise).",
+    ),
+    chat_agent: str | None = typer.Option(
+        None,
+        "--chat-agent",
+        help="SLUG (or id) of an agent YOU own whose instructions the companion adopts, or 'none' to clear. "
+        "The agent lends only its instructions; the reader's own access applies.",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show or change an artifact's settings (People & access and Lifecycle on the detail page).
+    """Show or change an artifact's settings (People & access, Lifecycle and Ask Agnes on the detail page).
 
     With no option it prints the current settings. --visibility goes through
     its own owner-only route first, exactly like the page's single Save.
@@ -1002,6 +1171,8 @@ def settings(
     }
     if remind_editors is not None:
         fields["expiry_remind_editors"] = remind_editors
+    if chat is not None:
+        fields["chat_enabled"] = chat
     if expires is not None:
         # 'none' clears (sent as explicit JSON null); any other value is
         # passed through for the server to parse (YYYY-MM-DD or full ISO).
@@ -1024,6 +1195,9 @@ def settings(
         # 'none' clears (explicit JSON null); any other value is the agent
         # slug or id, passed through for the server to resolve.
         fields["expiry_reminder_agent_id"] = None if remind_agent.strip().lower() == "none" else remind_agent
+    if chat_agent is not None:
+        # Same 'none' sentinel: an explicit JSON null clears the pin.
+        fields["chat_agent_id"] = None if chat_agent.strip().lower() == "none" else chat_agent
     row: dict | None = None
     if visibility is not None:
         resp = api_put(f"{_BASE}/{artifact_id}/visibility", json={"visibility": visibility})
@@ -1060,6 +1234,10 @@ def settings(
         "expiry_reminder_enforced",
         "expiry_remind_editors",
         "expiry_reminder_agent_id",
+        "chat_enabled",
+        "chat_available",
+        "chat_agent_id",
+        "chat_agent_name",
     ):
         if key in row:
             typer.echo(f"{key}={row[key]}")

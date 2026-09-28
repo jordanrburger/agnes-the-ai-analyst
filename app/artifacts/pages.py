@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import html
 import re
+from urllib.parse import quote
 
 #: The design system, as one inline block. Colours are declared as custom
 #: properties (never as a raw hex in a ``background:``), so the dark block only
@@ -677,6 +678,8 @@ def reader_menu_script_tag(
     presentation: str = "available",
     status: str | None = None,
     expires_at: str | None = None,
+    discuss_url: str | None = None,
+    ask_url: str | None = None,
 ) -> str:
     """The one tag spec §8.5 appends to a streamed head document.
 
@@ -711,6 +714,19 @@ def reader_menu_script_tag(
     window, so a reader can always find it, not only inside the last 14
     days. Both are omitted from the tag (and the row says nothing extra)
     when there is no expiry to report.
+
+    ``discuss_url`` (Task 6) is the ``<main origin>/chat?artifact=<id>`` link
+    the menu's "Discuss in Agnes" item opens in a new tab, passed only for a
+    signed-in, non-view-as reader (``_menu_tail`` in
+    ``app/api/artifacts_reader.py``) — an anonymous or view-as reader has no
+    Agnes session to open a chat under. Omitted entirely (no attribute) when
+    there is no URL to offer.
+
+    ``ask_url`` (Ask Agnes phase 2, spec §5.7) is the main-origin companion
+    page (:func:`ask_page_path`) the menu's "Ask Agnes" item opens — in the
+    SAME tab, like Discuss — passed under Discuss's guard plus the two chat
+    gates (the instance switch and the artifact's ``chat_enabled``), again
+    by ``_menu_tail``. Omitted entirely when there is nothing to offer.
     """
     attrs = (
         '<script src="/_static/reader-menu.js"'
@@ -725,7 +741,26 @@ def reader_menu_script_tag(
         attrs += f' data-status="{html.escape(status, quote=True)}"'
     if expires_at:
         attrs += f' data-expires-at="{html.escape(expires_at, quote=True)}"'
+    if discuss_url:
+        attrs += f' data-discuss="{html.escape(discuss_url, quote=True)}"'
+    if ask_url:
+        attrs += f' data-ask="{html.escape(ask_url, quote=True)}"'
     return attrs + "></script>"
+
+
+def ask_page_path(ref: str) -> str:
+    """The main-origin path of the "Ask Agnes" companion page for the
+    artifact addressed as ``ref`` — ``/artifacts/<ref>/ask``.
+
+    The ONE builder of that shape: the reader menu (prefixed with the main
+    origin) and the artifact detail page (same-origin href) both call it, so
+    the page route that serves it has a single URL to match. ``ref`` is
+    whatever the caller addresses the artifact by — from the reader host
+    the CURRENT share id, exactly as "Discuss in Agnes" does, so a rotated
+    link cuts the companion off with the link — percent-encoded so no ref
+    can add a path segment.
+    """
+    return f"/artifacts/{quote(str(ref), safe='')}/ask"
 
 
 def _html_attr(name: str, value: str) -> str:
@@ -813,6 +848,18 @@ def present_script_tag(share_id: str, *, presentation: str = "available") -> str
     )
 
 
+def ask_helper_script_tag(origin: str) -> str:
+    """The selection helper the companion page's frame carries
+    (``/v/{n}/embed?ask=1`` with a code minted for ``ask``), appended like
+    the menu above.
+
+    ``origin`` is the MAIN Agnes origin, the only parent the helper posts
+    selections to — an empty origin (no public URL) leaves the helper silent
+    rather than broadcasting, the same rule as ``review-helper.js``.
+    """
+    return f'<script src="/_static/ask-helper.js"{_html_attr("data-origin", origin)}></script>'
+
+
 def read_notice_script_tag() -> str:
     """The readership disclosure alone, for a document with the menu off.
 
@@ -824,7 +871,7 @@ def read_notice_script_tag() -> str:
     return '<script src="/_static/read-notice.js"></script>'
 
 
-def live_data_script_tag(share_id: str, token: str, *, public_snapshot: bool = False) -> str:
+def live_data_script_tag(share_id: str, token: str, *, public_snapshot: bool = False, ttl_s: int | None = None) -> str:
     """The live-data helper tag (wave 2 §2.3), appended like the menu above.
 
     The token rides on the ELEMENT, not in a cookie and not in the URL: it is
@@ -835,11 +882,17 @@ def live_data_script_tag(share_id: str, token: str, *, public_snapshot: bool = F
     ``public_snapshot`` marks an anonymous reader of an artifact that
     publishes its stored snapshot: no token, and the helper reads without
     one (the read routes answer it; refresh stays refused).
+
+    ``ttl_s`` is how many seconds the token has left, relative rather than an
+    absolute time so the helper's renewal schedule does not depend on the
+    reader's clock agreeing with the server's.
     """
+    ttl_text = str(int(ttl_s)) if ttl_s else ""
     return (
         '<script src="/_static/agnes-artifact.js"'
         f' data-share="{html.escape(share_id, quote=True)}"'
         f' data-token="{html.escape(token, quote=True)}"'
+        + (f' data-token-ttl="{html.escape(ttl_text, quote=True)}"' if ttl_s else "")
         + (' data-public-snapshot="1"' if public_snapshot else "")
         + "></script>"
     )

@@ -496,6 +496,19 @@
       });
     });
 
+    // Sticky title bar: visible (and focusable) only while the header's
+    // name/actions row is scrolled out of view.
+    (function stickyBar() {
+      const bar = $("pd-stickybar");
+      const heroBar = document.querySelector(".detail-hero__bar");
+      if (!bar || !heroBar || !("IntersectionObserver" in window)) return;
+      new IntersectionObserver(function (entries) {
+        const hidden = !entries[0].isIntersecting;
+        bar.classList.toggle("is-visible", hidden);
+        bar.inert = !hidden;
+      }).observe(heroBar);
+    })();
+
     // ── Compare versions modal ───────────────────────────────────────────
     const compare = (function comparePanel() {
       const modal = $("pd-compare-modal");
@@ -876,6 +889,35 @@
       }
     });
 
+    // Ask Agnes (spec §5.2) — the opt-in and the pinned agent, saved through
+    // the same PATCH, each ONLY when it changed: re-sending another editor's
+    // pin would be refused (403 chat_agent_not_owned), and the block is
+    // rendered only while the instance switch is on, so nothing here runs
+    // on a dark instance.
+    const saveChatBtn = $("pd-save-chat");
+    const chatEnabledBox = $("pd-chat-enabled");
+    const chatAgentSelect = $("pd-chat-agent");
+    const chatEnabledInitial = chatEnabledBox ? chatEnabledBox.checked : false;
+    const chatAgentInitial = chatAgentSelect ? chatAgentSelect.value : "";
+    if (saveChatBtn) saveChatBtn.addEventListener("click", async function () {
+      setBusy(saveChatBtn, true, "Saving…");
+      try {
+        const body = {};
+        if (chatEnabledBox && chatEnabledBox.checked !== chatEnabledInitial) body.chat_enabled = chatEnabledBox.checked;
+        if (chatAgentSelect && chatAgentSelect.value !== chatAgentInitial) {
+          // "" is the None option: an explicit null clears the pin.
+          body.chat_agent_id = chatAgentSelect.value === "" ? null : chatAgentSelect.value;
+        }
+        if (Object.keys(body).length === 0) { toast("success", "Nothing to save"); return; }
+        const res = await patchJSON(base, body);
+        if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not save")); return; }
+        toast("success", "Saved");
+        await reload();
+      } finally {
+        setBusy(saveChatBtn, false, "Save");
+      }
+    });
+
     // "Coming soon: add a Final artifact to the Library" — a teaser with no
     // backend. Its link opens "Report a problem" with a prefilled title when
     // that dialog exists on this instance; otherwise the link stays hidden.
@@ -935,6 +977,10 @@
       const LEVEL_LABELS = { read: "Reader", contribute: "Commenter", manage: "Editor" };
       let groupsDirty = false;
       let targets = [];
+      // Foreign groups (outside the caller's own) the owner removed in this
+      // session — sent as `remove_group_ids`, since an omitted foreign group
+      // is preserved server-side.
+      const removedForeign = new Set();
       let peopleDirty = false;
       let peopleResults = [];  // last `/api/artifacts/people` response
 
@@ -957,7 +1003,11 @@
         const sel = tr.querySelector("[data-access-level]");
         if (sel) sel.addEventListener("change", onGroupsChanged);
         const rm = tr.querySelector("[data-access-remove]");
-        if (rm) rm.addEventListener("click", function () { tr.remove(); onGroupsChanged(); });
+        if (rm) rm.addEventListener("click", function () {
+          if (tr.dataset.accessLocked === "true") removedForeign.add(tr.dataset.accessGroup);
+          tr.remove();
+          onGroupsChanged();
+        });
       }
       groupRows().forEach(wireRow);
 
@@ -973,23 +1023,33 @@
         });
       }
 
-      // A group the caller cannot share into (an admin shared it) is kept
-      // as it is — the sharing API preserves it — so its row is read-only.
-      function lockForeignRows(shareable) {
+      // A group the caller cannot share into (an admin or a previous owner
+      // shared it): its role is fixed — only an admin can change it — but
+      // the owner may always remove it (PR #2969 decision 2), so its Remove
+      // button stays live and the save sends `remove_group_ids`. The router
+      // computes this server-side (`g.foreign`, templated as `data-foreign`
+      // on the row) so it is known the moment the row exists — locking used
+      // to wait on the `/api/sharing/groups` fetch, and a Remove click that
+      // landed before that fetch resolved (or after it failed) silently
+      // treated a foreign row as an ordinary one and dropped the removal.
+      function lockForeignRows() {
         groupRows().forEach(function (tr) {
-          if (shareable.has(tr.dataset.accessGroup)) return;
+          if (tr.dataset.foreign !== "true") return;
           tr.dataset.accessLocked = "true";
-          tr.querySelectorAll("select, button").forEach(function (c) { c.disabled = true; });
-          tr.cells[0].appendChild(el("span", "pd-access__locked", "Shared by an admin — only an admin can change it."));
+          tr.querySelectorAll("select").forEach(function (c) { c.disabled = true; });
+          tr.cells[0].appendChild(el("span", "pd-access__locked",
+            "Shared by an admin or a previous owner — you can remove it; only an admin can change its role."));
         });
       }
+      lockForeignRows();
 
       if (editGroups) {
+        // Only feeds the "add a group" picker now — foreign rows are
+        // already locked from server-rendered `data-foreign`, above.
         fetch("/api/sharing/groups", { credentials: "same-origin" })
           .then(function (r) { return r.ok ? r.json() : []; })
           .then(function (list) {
             targets = Array.isArray(list) ? list : [];
-            lockForeignRows(new Set(targets.map(function (t) { return t.id; })));
             refreshOptions();
           })
           .catch(function () { /* the picker stays empty; saving still works */ });
@@ -1075,13 +1135,18 @@
         const detail = body && body.detail;
         const code = typeof detail === "string" ? detail : (detail && detail.error) || "";
         if (code === "audience_exceeded") {
-          const uncovered = detail && typeof detail === "object" ? detail.uncovered_people : null;
-          const names = Array.isArray(uncovered)
-            ? uncovered.map(function (p) { return p && (p.name || p.user_id); }).filter(Boolean)
-            : [];
-          return "The technical account that fetches this artifact's live data may not serve everyone this change "
-            + "would let in" + (names.length ? " — not covered: " + names.join(", ") : "") + "."
-            + " Keep the narrower setting, or ask an admin to widen that account's artifact audience.";
+          // The server names who is not covered and the three ways out
+          // (`hint`, PR #2969 decision 1) — shown as it is, not a generic
+          // "Request failed".
+          const d = detail && typeof detail === "object" ? detail : {};
+          const lead = d.message ? d.message.charAt(0).toUpperCase() + d.message.slice(1) + "." : "";
+          if (d.hint) return (lead ? lead + " " : "") + d.hint;
+          const who = [];
+          (Array.isArray(d.uncovered_groups) ? d.uncovered_groups : []).forEach(function (g) { if (g && g.name) who.push(g.name); });
+          (Array.isArray(d.uncovered_people) ? d.uncovered_people : []).forEach(function (p) { if (p) who.push(p.name || p.user_id); });
+          return (lead ? lead + " " : "") + "The technical account that fetches this artifact's live data may not serve "
+            + (who.length ? who.join(", ") : "everyone it reaches") + ". Remove those grants, ask an admin to widen "
+            + "that account's artifact audience, or switch live data to per-reader (viewer) mode.";
         }
         if (code === "group_not_shareable") {
           return "You can only share with groups you belong to. Remove that group, or ask an admin to share it.";
@@ -1106,7 +1171,9 @@
           const sel = tr.querySelector("[data-access-level]");
           if (sel && sel.value !== "read") levels[id] = sel.value;
         });
-        return { group_ids: ids, levels: levels };
+        const payload = { group_ids: ids, levels: levels };
+        if (removedForeign.size) payload.remove_group_ids = Array.from(removedForeign);
+        return payload;
       }
 
       // -- people (Task 8: direct, per-person grants) --------------------
@@ -1268,17 +1335,20 @@
             if (!res.ok) { fail("the comment settings", await refusal(res, "Request failed")); return; }
             saved.push("the comment settings");
           }
-          if (editGroups && groupsDirty) {
-            const res = await putJSON("/api/sharing/artifact/" + encodeURIComponent(pubId), sharePayload());
-            if (!res.ok) { fail("the groups", await refusal(res, "Request failed")); return; }
-            saved.push("the groups");
-          }
-          if (editGroups && peopleDirty) {
-            // Its own PUT, `users` only — a people change never touches
-            // `group_ids`, exactly as a group change never sends `users`.
-            const res = await putJSON("/api/sharing/artifact/" + encodeURIComponent(pubId), peoplePayload());
-            if (!res.ok) { fail("the people", await refusal(res, "Request failed")); return; }
-            saved.push("the people");
+          if (editGroups && (groupsDirty || peopleDirty)) {
+            // One PUT carrying only the sides that actually changed, so the
+            // API writes groups and people in a single transaction — a
+            // failed request never leaves one side saved and the other not.
+            const payload = {};
+            if (groupsDirty) Object.assign(payload, sharePayload());
+            if (peopleDirty) Object.assign(payload, peoplePayload());
+            const res = await putJSON("/api/sharing/artifact/" + encodeURIComponent(pubId), payload);
+            if (!res.ok) {
+              const what = groupsDirty && peopleDirty ? "the groups and people" : groupsDirty ? "the groups" : "the people";
+              fail(what, await refusal(res, "Request failed"));
+              return;
+            }
+            saved.push(groupsDirty && peopleDirty ? "the groups and people" : groupsDirty ? "the groups" : "the people");
           }
           const reach = currentReach();
           if (editGroups && reach !== initial.reach) {
@@ -1379,12 +1449,14 @@
         function () { return del(base); }
       );
     });
-    const restoreBtn = $("pd-restore");
-    if (restoreBtn) restoreBtn.addEventListener("click", function () {
-      withConfirmedAction(
-        { title: "Restore this Artifact?", message: "It becomes reachable at its link again.", confirmText: "Restore", danger: false, successMsg: "Restored" },
-        function () { return postJSON(base + "/restore", {}); }
-      );
+    // The header's Restore and its copy in the sticky title bar.
+    document.querySelectorAll("[data-pd-restore]").forEach(function (restoreBtn) {
+      restoreBtn.addEventListener("click", function () {
+        withConfirmedAction(
+          { title: "Restore this Artifact?", message: "It becomes reachable at its link again.", confirmText: "Restore", danger: false, successMsg: "Restored" },
+          function () { return postJSON(base + "/restore", {}); }
+        );
+      });
     });
     const purgeBtn = $("pd-purge");
     if (purgeBtn) purgeBtn.addEventListener("click", function () {

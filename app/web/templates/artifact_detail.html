@@ -53,13 +53,34 @@
      a link somebody is about to paste into an email. */
   .pd-links { display: flex; flex-direction: column; gap: 8px; }
   .pd-link { display: flex; align-items: center; gap: 10px; min-width: 0; }
-  .pd-link__label { flex: 0 0 auto; width: 74px; font-size: 12px; font-weight: var(--font-semibold); color: var(--ds-text-muted); text-transform: uppercase; letter-spacing: .03em; }
+  .pd-link__label { flex: 0 0 auto; width: 104px; font-size: 12px; font-weight: var(--font-semibold); color: var(--ds-text-muted); text-transform: uppercase; letter-spacing: .03em; }
   .pd-link__url {
     flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     font-family: var(--ds-font-mono); font-size: 12.5px;
     color: var(--ds-text-primary); background: var(--ds-surface-sunken);
     border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); padding: 6px 10px;
   }
+  /* Sticky title bar. The header scrolls away with the settings sections;
+     once it is out of view this bar keeps the name and the Open / Copy
+     link / Share actions pinned to the top. `height: 0` on the sticky
+     wrapper means showing it never shifts the page underneath. */
+  .pd-stickybar { position: sticky; top: 0; height: 0; z-index: 30; }
+  .pd-stickybar__inner {
+    display: flex; align-items: center; gap: 12px; min-width: 0;
+    padding: 10px 16px; background: var(--ds-surface);
+    border: 1px solid var(--ds-border); border-top: 0;
+    border-radius: 0 0 var(--ds-radius-btn) var(--ds-radius-btn);
+    box-shadow: var(--ds-shadow-md);
+    opacity: 0; transform: translateY(-8px); pointer-events: none;
+    transition: opacity var(--ds-motion-fast) var(--ds-ease-standard), transform var(--ds-motion-fast) var(--ds-ease-standard);
+  }
+  .pd-stickybar.is-visible .pd-stickybar__inner { opacity: 1; transform: none; pointer-events: auto; }
+  .pd-stickybar__title {
+    flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-weight: var(--font-semibold); color: var(--ds-text-primary);
+  }
+  .pd-stickybar__actions { flex: 0 0 auto; display: flex; gap: 8px; }
+  @media (max-width: 640px) { .pd-stickybar__actions .pd-copy { display: none; } }
   /* A settings strip: every control labelled above itself and the same
      width, so the row reads as one form rather than as loose widgets of
      assorted sizes. */
@@ -425,8 +446,13 @@
   <a class="btn btn-primary" id="pd-open" href="{{ pub.url }}" target="_blank" rel="noopener">Open ↗</a>
   <button type="button" class="btn btn-secondary pd-copy" id="pd-copy-link" data-copy="{{ pub.url }}">Copy link</button>
   {% endif %}
+  {# "Ask Agnes" (spec §5.7): the companion page, the same link the reader
+     menu offers, under the same guard (router: `ask_url`). Same tab. #}
+  {% if ask_url %}
+  <a class="btn btn-secondary" id="pd-ask" href="{{ ask_url }}">Ask {{ instance_brand_short or 'Agnes' }}</a>
+  {% endif %}
   {% if can_manage and pub.status == 'trashed' %}
-  <button type="button" class="btn btn-primary" id="pd-restore">Restore from trash</button>
+  <button type="button" class="btn btn-primary" id="pd-restore" data-pd-restore>Restore from trash</button>
   {% endif %}
   {% if can_owner and pub.status != 'trashed' %}
   {# A shortcut, not a second editing path: sharing is edited in the People
@@ -434,6 +460,30 @@
   <a class="btn btn-secondary" href="#pd-access" data-access-jump>Share</a>
   {% endif %}
 {% endcall %}
+
+{# Compact copy of the header's name + actions, shown only while the header
+   itself is scrolled out of view (js/artifacts.js). `inert` keeps its
+   buttons out of the tab order while it is hidden. #}
+<div class="pd-stickybar" id="pd-stickybar" inert>
+  <div class="pd-stickybar__inner">
+    <span class="pd-stickybar__title">{{ pub.title }}</span>
+    <span class="pd-stickybar__actions">
+      {% if pub.url %}
+      <a class="btn btn-primary btn-sm" href="{{ pub.url }}" target="_blank" rel="noopener">Open ↗</a>
+      <button type="button" class="btn btn-secondary btn-sm pd-copy" data-copy="{{ pub.url }}">Copy link</button>
+      {% endif %}
+      {% if ask_url %}
+      <a class="btn btn-secondary btn-sm" href="{{ ask_url }}">Ask {{ instance_brand_short or 'Agnes' }}</a>
+      {% endif %}
+      {% if can_manage and pub.status == 'trashed' %}
+      <button type="button" class="btn btn-primary btn-sm" data-pd-restore>Restore from trash</button>
+      {% endif %}
+      {% if can_owner and pub.status != 'trashed' %}
+      <a class="btn btn-secondary btn-sm" href="#pd-access" data-access-jump>Share</a>
+      {% endif %}
+    </span>
+  </div>
+</div>
 
 <div class="artifact-detail-page" data-pub-id="{{ pub.id }}" data-pub-level="{{ level }}"
      data-reader-url="{{ pub.url or '' }}" data-head-version="{{ pub.head_version or '' }}">
@@ -477,7 +527,7 @@
         <thead><tr><th>Group</th><th class="num pd-access__members">Members</th><th>Role</th>{% if _edit_groups %}<th aria-label="Actions"></th>{% endif %}</tr></thead>
         <tbody id="pd-access-tbody">
           {% for g in shared_with %}
-          <tr data-access-group="{{ g.id }}" data-access-name="{{ g.name }}"{% if g.is_everyone %} data-access-everyone{% endif %}>
+          <tr data-access-group="{{ g.id }}" data-access-name="{{ g.name }}"{% if g.is_everyone %} data-access-everyone{% endif %}{% if _edit_groups and g.foreign %} data-foreign="true"{% endif %}>
             <td>{{ g.name }}{% if g.is_everyone %}<span class="pd-sub">everyone signed in</span>{% endif %}</td>
             <td class="num pd-access__members">{{ g.members if (g.members is defined and g.members is not none) else '—' }}</td>
             <td>
@@ -767,7 +817,7 @@
 {{ detail.section_close() }}
 
 {% if pub.url %}
-{{ detail.section_open('Other links', icon='link', id='pd-links', collapse='artifact-links', status='raw and review links', collapsed=True) }}
+{{ detail.section_open('Other links', icon='link', id='pd-links', collapse='artifact-links', status='raw, review and presentation links', collapsed=True) }}
   <div class="pd-links">
     <div class="pd-link">
       <span class="pd-link__label">Raw</span>
@@ -778,6 +828,15 @@
       <span class="pd-link__label">Review</span>
       <span class="pd-link__url">{{ pub.review_url }}</span>
       <button type="button" class="btn btn-secondary btn-sm pd-copy" data-copy="{{ pub.review_url }}">Copy</button>
+    </div>
+    {# Opens straight into presentation mode (`#present`), whatever the
+       Presentation setting in For readers says — even `off` only hides the
+       reader-menu item, the fragment still enters. #}
+    <div class="pd-link">
+      <span class="pd-link__label">Presentation</span>
+      <span class="pd-link__url">{{ pub.url }}#present</span>
+      <a class="btn btn-secondary btn-sm" href="{{ pub.url }}#present" target="_blank" rel="noopener">Open ↗</a>
+      <button type="button" class="btn btn-secondary btn-sm pd-copy" data-copy="{{ pub.url }}#present">Copy</button>
     </div>
   </div>
 {{ detail.section_close() }}
@@ -845,10 +904,22 @@
    Save through the same `PATCH /api/artifacts/{id}` Lifecycle already
    uses — `presentation` and `reader_menu` are just two more fields on it. #}
 {% if can_manage and pub.status != 'trashed' %}
+{% set _pres_label = {'off': 'Presentation off', 'available': 'Present from the menu',
+                      'start': 'Opens as a presentation'}[pub.presentation or 'available'] %}
 {{ detail.section_open('For readers', icon='play', id='pd-readers', collapse='artifact-readers',
-     status=(pub.presentation or 'available') | capitalize) }}
+     status=_pres_label ~ (" · author's slides" if author_slides else '')) }}
   <p class="pd-note">What a reader sees when they open this document — whether it plays as a
     slide presentation, and whether the small reader menu (comment, versions, copy-link) shows.</p>
+  {# Where the slides come from (router: `author_slides`, None = unknown). #}
+  {% if author_slides %}
+  <p class="pd-note" id="pd-slides-source"><strong>Slides by the author.</strong> This document marks
+    {{ author_slides }} slides of its own; presentation mode plays them exactly as written.
+    {%- if pub.presentation != 'start' %} Choose “Open as a presentation” so readers start in it.{% endif %}</p>
+  {% elif author_slides == 0 %}
+  <p class="pd-note" id="pd-slides-source"><strong>Not built as slides.</strong> Presentation mode cuts
+    this document into slides itself, at its horizontal rules or main headings. A deck published with
+    each slide marked (<code>&lt;section class="slide"&gt;</code>) plays as its author laid it out.</p>
+  {% endif %}
   <div class="pd-form-row">
     {# Presentation mode (fix round 2, spec §3 Entry): whether the reader
        menu offers "Present" and whether the reader head opens straight into
@@ -861,6 +932,31 @@
     {{ ds.drawer_checkbox(id='pd-reader-menu', label='Reader menu', checked=pub.reader_menu,
          hint='A small menu on the document with comment, versions and copy-link actions.') }}
     {{ ds.button('Save', variant='primary', size='sm', id='pd-save-readers') }}
+  </div>
+{{ detail.section_close() }}
+{% endif %}
+
+{# ── Ask Agnes (phase 2, spec §5.2) ───────────────────────────────────────
+   Manage-only, like For readers, and rendered ONLY while the instance
+   switch `artifacts.chat.enabled` is on (router: `artifact_chat_switch`) —
+   absent from the markup, never hidden with CSS, so a dark instance shows
+   no control that would only answer `artifact_chat_disabled`. The agent
+   picker lists the viewer's OWN agents (a pin must be one the setting user
+   owns) plus the current pin by name when it is another editor's. Saved
+   through the same `PATCH /api/artifacts/{id}`, each field only when it
+   changed (js/artifacts.js). #}
+{% if can_manage and pub.status != 'trashed' and artifact_chat_switch %}
+{{ detail.section_open('Ask ' ~ (instance_brand_short or 'Agnes'), icon='chat', id='pd-chat', collapse='artifact-chat',
+     status=('On' if pub.chat_enabled else 'Off')) }}
+  <p class="pd-note">A companion chat beside the document, grounded in what the reader sees. Turning it on
+    adds “Ask {{ instance_brand_short or 'Agnes' }}” to the reader menu and to this page.</p>
+  <div class="pd-form-row">
+    {{ ds.drawer_checkbox(id='pd-chat-enabled', label='Ask ' ~ (instance_brand_short or 'Agnes') ~ ' on this document',
+         checked=pub.chat_enabled,
+         hint='Readers can ask questions about the document, side by side with it.') }}
+    {{ ds.drawer_select(id='pd-chat-agent', label='Agent', selected=(pub.chat_agent_id or ''), options=chat_agent_options,
+         hint='Optional. A pinned agent lends only its instructions — each reader chats with their own access, never the agent owner’s. Only agents you own are listed.') }}
+    {{ ds.button('Save', variant='primary', size='sm', id='pd-save-chat') }}
   </div>
 {{ detail.section_close() }}
 {% endif %}

@@ -243,3 +243,87 @@ def require_audience(artifact: dict, *, status_code: int = 409) -> None:
             hint="narrow the sharing, or ask an admin to widen the account's artifact audience "
             "(it must also cover the artifact's owner)",
         )
+
+
+def audience_gap(
+    artifact: dict,
+    grant_group_ids: Iterable[str] | None = None,
+    *,
+    grant_user_ids: Iterable[str] | None = None,
+    identity_user_id: str | None = None,
+    visibility: str | None = None,
+    instance_audience: str | None = None,
+    owner_user_id: str | None = None,
+    name_people: bool = True,
+) -> dict:
+    """WHO the backing account does not cover — the body an
+    ``audience_exceeded`` refusal carries, so the person refused can act.
+
+    ``uncovered_groups`` is ``[{group_id, name}]`` (``Everyone`` when a
+    public or instance-wide link is what reaches past the account);
+    ``uncovered_people`` is ``[{user_id, name}]`` — named only when
+    ``name_people`` (the owner or an Admin asks, same rule as the detail
+    page's People list), otherwise ``uncovered_people_count``;
+    ``owner_uncovered`` says the owner themself is outside it. Same
+    overrides as :func:`audience_covers`. Never an email.
+    """
+    from src.repositories import user_groups_repo, users_repo
+
+    identity = identity_user_id or artifact.get("data_identity_user_id")
+    audience = (users_repo().artifact_audience(str(identity)) if identity else None) or []
+    subject = {**artifact, "owner_user_id": owner_user_id} if owner_user_id else artifact
+    group_ids = uncovered_groups(
+        subject, audience, grant_group_ids, visibility=visibility, instance_audience=instance_audience
+    )
+    everyone = everyone_group_id()
+    names = {str(g["id"]): g["name"] for g in user_groups_repo().list_all()} if group_ids else {}
+    groups = sorted(
+        ({"group_id": g, "name": "Everyone" if g == everyone else names.get(g, g)} for g in group_ids),
+        key=lambda g: str(g["name"]).lower(),
+    )
+    user_ids = uncovered_users(subject, audience, grant_user_ids)
+    out: dict = {"uncovered_groups": groups, "owner_uncovered": not owner_covered(subject, audience)}
+    if name_people:
+        info = users_repo().get_info_by_ids(user_ids) if user_ids else {}
+        out["uncovered_people"] = [{"user_id": uid, "name": (info.get(uid) or {}).get("name")} for uid in user_ids]
+    else:
+        out["uncovered_people_count"] = len(user_ids)
+    return out
+
+
+def audience_hint(gap: dict, *, first_option: str | None = None) -> str:
+    """The three ways out of an ``audience_exceeded``, naming who is not
+    covered: take their access away, have an admin widen the account, or
+    stop borrowing the account (per-reader data)."""
+    who = [str(g["name"]) for g in gap.get("uncovered_groups") or []]
+    people = gap.get("uncovered_people")
+    if people:
+        who += [str(p.get("name") or "a person") for p in people]
+    elif gap.get("uncovered_people_count"):
+        n = int(gap["uncovered_people_count"])
+        who.append(f"{n} {'person' if n == 1 else 'people'} shared with directly")
+    if gap.get("owner_uncovered"):
+        who.append("the owner")
+    lead = (
+        "The service account that fetches this artifact's live data may not serve "
+        + (", ".join(who) if who else "everyone it is shared with")
+        + ". "
+    )
+    first = first_option or "remove those grants (Share → Remove)"
+    return (
+        lead + f"To fix it: {first}; or ask an admin to widen the service account's artifact audience "
+        "(Admin → Service accounts); or switch live data to per-reader (viewer) mode, "
+        "where each reader sees only their own data."
+    )
+
+
+def audience_exceeded(message: str, gap: dict, *, first_option: str | None = None, status_code: int = 409):
+    """An ``audience_exceeded`` :class:`ArtifactError` that explains itself —
+    ``gap`` from :func:`audience_gap` rides in the body."""
+    return ArtifactError(
+        "audience_exceeded",
+        status_code,
+        message,
+        hint=audience_hint(gap, first_option=first_option),
+        extra=gap,
+    )

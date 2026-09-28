@@ -203,6 +203,23 @@ html.agnes-presenting .pubmenu { display: none; }
   var presentationOff = script.getAttribute("data-presentation") === "off";
   var pubStatus = script.getAttribute("data-status") || "";
   var expiresAt = script.getAttribute("data-expires-at") || "";
+  /* Task 6: opens `<main origin>/chat?artifact=<id>` in a new tab, offered
+     only when the server decided this reader may have it (signed in, not a
+     view-as session) -- see `_menu_tail` in app/api/artifacts_reader.py.
+     Defence in depth even so: only an http(s) URL from the attribute is
+     ever used, and it is set via `a.href`, never innerHTML. */
+  var discussUrl = script.getAttribute("data-discuss") || "";
+  if (discussUrl.indexOf("https:") !== 0 && discussUrl.indexOf("http:") !== 0) {
+    discussUrl = "";
+  }
+  /* Ask Agnes (phase 2): the main-origin companion page, offered only when
+     the server decided this reader may have it (the Discuss guard plus the
+     instance switch and the artifact's own opt-in) -- same http(s)-only
+     rule, same `a.href` assignment. */
+  var askUrl = script.getAttribute("data-ask") || "";
+  if (askUrl.indexOf("https:") !== 0 && askUrl.indexOf("http:") !== 0) {
+    askUrl = "";
+  }
   if (!share) { return; }
 
   /* "Valid until {date}" (status bars design 2026-09-25 §2): the ONE place
@@ -314,6 +331,16 @@ html.agnes-presenting .pubmenu { display: none; }
 
   function renderFreshness() {
     var info = state();
+    if (info && info.disconnected) {
+      /* The data token could not be renewed: nothing more will load. The
+         status bar (always present, unlike this menu) carries the "reload"
+         instruction; the menu only stops claiming the data is current. */
+      freshRow.hidden = false;
+      freshLine.textContent = "Live data disconnected";
+      freshNote.textContent = "";
+      refreshBtn.hidden = true;
+      return;
+    }
     if (!info || info.mode === "none") { freshRow.hidden = true; return; }
     freshRow.hidden = false;
     if (info.held) {
@@ -356,6 +383,7 @@ html.agnes-presenting .pubmenu { display: none; }
   /* The helper's tag is appended AFTER this one, so `window.Agnes` does not
      exist yet; its first manifest arrives as this event. */
   document.addEventListener("agnes:data", renderFreshness);
+  document.addEventListener("agnes:data-disconnected", renderFreshness);
 
   if (mayComment) {
     item(
@@ -438,6 +466,31 @@ html.agnes-presenting .pubmenu { display: none; }
      (or signed in while an admin was viewing as someone) cannot read a
      public link as an anonymous visitor again. */
   if (signedIn) {
+    if (askUrl) {
+      // Same-tab on purpose, like Discuss below: a tab opened from this
+      // sandboxed document inherits the sandbox (origin null) and the
+      // companion page would load nothing.
+      var askLink = link(askUrl, "Ask Agnes");
+      item(
+        askLink,
+        "Ask questions about this document, side by side with it. Answers " +
+          "are grounded in what you are reading."
+      );
+    }
+    if (discussUrl) {
+      // Deliberately no target="_blank": a new tab opened from this
+      // sandboxed artifact document (CSP `sandbox allow-scripts
+      // allow-popups` without `allow-popups-to-escape-sandbox`) inherits
+      // the sandbox — origin null — and the Agnes chat it points at loads
+      // nothing. Same-tab navigation gives the new document its own
+      // headers, so it navigates the top-level document instead.
+      var discussLink = link(discussUrl, "Discuss in Agnes");
+      item(
+        discussLink,
+        "Opens this document in an Agnes chat, so you can ask about it or " +
+          "have Agnes act on it."
+      );
+    }
     item(
       link("/_signout?next=" + encodeURIComponent(base), "Sign out of the reader host"),
       viewAs

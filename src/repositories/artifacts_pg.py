@@ -39,7 +39,7 @@ _PUB_COLS = (
     "comments_visible, reader_menu, design_system_ref, data_mode, data_identity_user_id, refresh_min_interval_s, "
     "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, expires_at, "
     "presentation, expiry_reminder_days, expiry_remind_editors, expiry_reminder_agent_id, expiry_revision, "
-    "created_at, updated_at"
+    "chat_enabled, chat_agent_id, created_at, updated_at"
 )
 
 #: The data settings that decide WHICH authority produces an artifact's live
@@ -97,6 +97,12 @@ _SETTINGS_WHITELIST = frozenset(
         "expiry_reminder_days",
         "expiry_remind_editors",
         "expiry_reminder_agent_id",
+        # "Ask Agnes" chat settings (migration 0170, spec §5.2). Validated
+        # by ``ArtifactsService.update_settings`` (instance switch, agent
+        # ownership); the service strips both from every returned artifact
+        # until the reader-side surfaces ship.
+        "chat_enabled",
+        "chat_agent_id",
     }
 )
 
@@ -482,6 +488,9 @@ class ArtifactsPgRepository:
                    EXISTS (
                      SELECT 1 FROM artifact_user_grants ug WHERE ug.artifact_id = p.id
                    ) AS has_user_grants,
+                   ARRAY(
+                     SELECT ag.group_id FROM artifact_grants ag WHERE ag.artifact_id = p.id
+                   ) AS role_group_ids,
                    (SELECT COUNT(*) FROM artifact_comment_threads t
                      WHERE t.artifact_id = p.id AND t.status = 'open'
                        AND (p.comments_visible OR t.author_user_id = :uid OR {_EDITS})) AS open_comments,
@@ -527,6 +536,7 @@ class ArtifactsPgRepository:
                 if row[key] is not None:
                     row[key] = int(row[key])
             row["via_group_ids"] = list(row["via_group_ids"] or [])
+            row["role_group_ids"] = list(row.get("role_group_ids") or [])
             row["my_tags"] = list(row["my_tags"] or [])
             row["head_keywords"] = _keywords(row["head_keywords"])
             out.append(row)
@@ -666,6 +676,14 @@ class ArtifactsPgRepository:
                 where += " OR (p.owner_user_id = :uid AND p.created_by_agent_id = :principal_agent_id)"
                 params["principal_agent_id"] = principal_agent_id
             where += ")"
+        # A trashed artifact is listed for its owner and Admins only — the
+        # same rule `app.artifacts.access.effective_level` applies to every
+        # read (PR #2969 decision 4). For a restricted principal "owner"
+        # means an artifact that very agent published.
+        trash_owner = "FALSE" if principal_ids is not None else own
+        if principal_ids is not None and principal_agent_id:
+            trash_owner = f"({own} AND p.created_by_agent_id = :principal_agent_id)"
+        where += f" AND (p.status <> 'trashed' OR :is_admin OR {trash_owner})"
         if status:
             where += " AND p.status = :status"
             params["status"] = status
@@ -723,6 +741,25 @@ class ArtifactsPgRepository:
             return
         statement, params = _settings_update(fields)
         conn.execute(statement, {**params, "__id": artifact_id})
+
+    def clear_chat_agent(self, agent_id: str) -> int:
+        """Unpin ``agent_id`` from every artifact whose ``chat_agent_id`` names
+        it; returns how many rows moved.
+
+        The agent-delete cascade's half of "cleared automatically if the
+        agent is deleted" (spec §5.2): the column is FK-less and agents are
+        soft-deleted, so no constraint ever does this. Exact match on the
+        stored id only — the service stores ids, never slugs.
+        """
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE artifacts SET chat_agent_id = NULL, updated_at = current_timestamp "
+                    "WHERE chat_agent_id = :agent_id"
+                ),
+                {"agent_id": agent_id},
+            )
+        return int(result.rowcount or 0)
 
     def rotate_share_id(self, artifact_id: str) -> str:
         """Burn the public URL and mint a new one. Returns the new share id."""
@@ -1656,6 +1693,24 @@ class ArtifactsPgRepository:
                 {"s": scope, "k": key, "b": bucket},
             ).scalar()
         return int(value or 0)
+
+    def delete_expired_counters(self, *, hour_before: str, day_before: str) -> int:
+        """Delete the counter rows whose time bucket has closed for good:
+        an hour bucket (``YYYY-MM-DDTHH``) older than ``hour_before``, a day
+        bucket (``YYYY-MM-DD``) older than ``day_before`` — both compared in
+        the bucket's own fixed-width, lexicographically ordered format. A
+        bucket of any other shape is left alone: this pass knows only the two
+        formats the quota writers use. Returns the number deleted."""
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "DELETE FROM artifact_counters WHERE "
+                    "(bucket ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}$' AND bucket < :h) "
+                    "OR (bucket ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' AND bucket < :d)"
+                ),
+                {"h": hour_before, "d": day_before},
+            )
+        return int(result.rowcount or 0)
 
     # -- blob-deletion outbox ------------------------------------------
     def enqueue_blob_deletions(self, conn: Connection, artifact_id: str | None, keys: list[str]) -> None:
