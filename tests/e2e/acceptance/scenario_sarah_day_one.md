@@ -42,7 +42,7 @@ She visits `https://agnes.acme.test/chat`, gets redirected to SSO, logs in, land
 
 **Visible behavior:** chat page renders, sidebar is empty, no console errors.
 
-**Assertion 1 (UI integrity):** `chat.html` loads with all vendored assets (`marked.min.js`, `highlight.min.js`, `highlight.min.css`, `chat.css`, `admin.css`) HTTP-200 — no 404 in browser DevTools network panel.
+**Assertion 1 (UI integrity):** `chat.html` loads with all vendored assets (`marked.min.js`, `highlight.min.js`, `highlight.min.css`, `chat.css`) HTTP-200 — no 404 in browser DevTools network panel.
 
 ### Step 1.2 — First message: "Hi! What data do we have access to?"
 

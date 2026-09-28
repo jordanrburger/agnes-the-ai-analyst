@@ -10079,6 +10079,38 @@
         "title": "CuratedPlugin",
         "type": "object"
       },
+      "DataPackagesOverview": {
+        "properties": {
+          "domains": {
+            "items": {
+              "$ref": "#/components/schemas/InventoryDomain"
+            },
+            "title": "Domains",
+            "type": "array"
+          },
+          "packages": {
+            "items": {
+              "$ref": "#/components/schemas/InventoryPackage"
+            },
+            "title": "Packages",
+            "type": "array"
+          },
+          "unpackaged_tables": {
+            "items": {
+              "$ref": "#/components/schemas/InventoryTable"
+            },
+            "title": "Unpackaged Tables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "packages",
+          "domains",
+          "unpackaged_tables"
+        ],
+        "title": "DataPackagesOverview",
+        "type": "object"
+      },
       "DataSettingsUpdate": {
         "properties": {
           "data_identity_user_id": {
@@ -13349,6 +13381,162 @@
           "installed"
         ],
         "title": "InstallResponse",
+        "type": "object"
+      },
+      "InventoryDomain": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "drilldown_url": {
+            "title": "Drilldown Url",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "items_count": {
+            "title": "Items Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "required_count": {
+            "title": "Required Count",
+            "type": "integer"
+          },
+          "sharing": {
+            "items": {
+              "$ref": "#/components/schemas/InventoryShare"
+            },
+            "title": "Sharing",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "items_count",
+          "required_count",
+          "drilldown_url",
+          "sharing"
+        ],
+        "title": "InventoryDomain",
+        "type": "object"
+      },
+      "InventoryPackage": {
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "drilldown_url": {
+            "title": "Drilldown Url",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sharing": {
+            "items": {
+              "$ref": "#/components/schemas/InventoryShare"
+            },
+            "title": "Sharing",
+            "type": "array"
+          },
+          "source_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Types",
+            "type": "array"
+          },
+          "table_count": {
+            "title": "Table Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "table_count",
+          "source_types",
+          "drilldown_url",
+          "sharing"
+        ],
+        "title": "InventoryPackage",
+        "type": "object"
+      },
+      "InventoryShare": {
+        "properties": {
+          "grant_id": {
+            "title": "Grant Id",
+            "type": "string"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "group_name": {
+            "title": "Group Name",
+            "type": "string"
+          },
+          "requirement": {
+            "enum": [
+              "required",
+              "available"
+            ],
+            "title": "Requirement",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grant_id",
+          "group_id",
+          "group_name",
+          "requirement"
+        ],
+        "title": "InventoryShare",
+        "type": "object"
+      },
+      "InventoryTable": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "InventoryTable",
         "type": "object"
       },
       "InviteBody": {
@@ -32867,6 +33055,62 @@
         "summary": "Package Builder Turn",
         "tags": [
           "admin"
+        ]
+      }
+    },
+    "/api/admin/data-packages/overview": {
+      "get": {
+        "description": "Typed read model for the admin index \u2014 every Data Package and Memory\nDomain with its sharing, plus the distributable tables no package carries.\nThe exact computation /admin/data-packages renders, as JSON.\n\nDeclared ahead of ``GET /{pkg_id}`` so the literal segment is never read\nas a package id.",
+        "operationId": "get_data_packages_overview_api_admin_data_packages_overview_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataPackagesOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Data Packages Overview",
+        "tags": [
+          "data-packages"
         ]
       }
     },
