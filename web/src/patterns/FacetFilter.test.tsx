@@ -91,6 +91,16 @@ describe('FacetFilter', () => {
     expect(document.activeElement).toBe(menu.querySelector('.fbar-cat.is-single input'))
   })
 
+  it('keeps a selected value its rows no longer carry, so the chip still edits it', () => {
+    render(<Harness initial={{ cat: ['Gone'] }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit filter — Category: Gone' }))
+    const menu = screen.getByRole('menu')
+    expect(menu.querySelector('.fbar-cat.is-single')?.getAttribute('data-cat')).toBe('cat')
+    const stale = screen.getByRole('checkbox', { name: 'Gone' })
+    fireEvent.click(stale)
+    expect(screen.queryByText('Category:')).toBeNull()
+  })
+
   it('drops single mode on close, so the Filter button opens the full menu', () => {
     render(<Harness initial={{ shared: ['Shared'] }} />)
     fireEvent.click(screen.getByRole('button', { name: 'Edit filter — Sharing: Shared' }))

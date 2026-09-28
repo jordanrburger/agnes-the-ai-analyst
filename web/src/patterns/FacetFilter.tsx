@@ -315,9 +315,9 @@ export function FacetFilter<T>({
           ref={menuEl}
         >
           {facets.map((f) => {
-            const options = facetOptions(rows, f)
-            if (options.length === 0) return null
             const picked = selection[f.key] ?? []
+            const options = facetOptions(rows, f, picked)
+            if (options.length === 0) return null
             const catOpen = openCat === f.key
             return (
               <div

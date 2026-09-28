@@ -33,6 +33,10 @@ describe('facetOptions', () => {
     expect(facetOptions(rows, cat)).toEqual(['Finance', 'Sales'])
     expect(facetOptions(rows, tier)).toEqual(['Automatic', 'Optional'])
   })
+
+  it('keeps a selected value the rows no longer carry', () => {
+    expect(facetOptions(rows, cat, ['Legal', 'Sales'])).toEqual(['Finance', 'Legal', 'Sales'])
+  })
 })
 
 describe('applyFacets', () => {

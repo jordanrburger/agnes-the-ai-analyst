@@ -93,7 +93,8 @@ head always renders; when the query returns no rows, `empty` replaces the
 toolbar and table, as the legacy `{% if … %}{% else %}<div class="empty-state">`
 does. Facets follow `filter_toolbar.js`: AND across facets, OR within one,
 chips collapse past three values, and a facet with no values is left out of
-the menu. A chip's edit button opens the menu in single-category mode
+the menu. A selected value the rows no longer carry (the query refreshed) stays
+among its facet's options, so its chip still opens an editor. A chip's edit button opens the menu in single-category mode
 (`.fbar-menu--single`, `data-single-cat`, the category `is-single`, focus on
 its first option), as `openCategory(key, true)` does; closing drops the mode,
 so the Filter button always opens the full menu. A category with more than

@@ -21,8 +21,17 @@ export type FacetSelection = Readonly<Record<string, readonly string[]>>
 
 const CHIP_MAX_VALUES = 3
 
-export function facetOptions<T>(rows: T[], facet: Facet<T>): string[] {
-  const seen = new Set<string>()
+/**
+ * A facet's options: every value its rows carry, plus `keep` — the values
+ * already selected — so a selection that outlived its rows (the query
+ * refreshed) stays in the menu, where it can be unticked.
+ */
+export function facetOptions<T>(
+  rows: T[],
+  facet: Facet<T>,
+  keep: readonly string[] = [],
+): string[] {
+  const seen = new Set<string>(keep)
   for (const row of rows) for (const v of facet.values(row)) if (v !== '') seen.add(v)
   return [...seen].sort((a, b) => a.localeCompare(b))
 }
