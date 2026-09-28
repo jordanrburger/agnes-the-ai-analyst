@@ -77,7 +77,7 @@ const toolbar = new El('div'); toolbar.className = 'ask-toolbar'; page.appendChi
 const frame = el('ask-frame', 'iframe'); const POSTED = [];
 frame.contentWindow = { postMessage(m) { POSTED.push(m); } };
 ['ask-frame-status', 'ask-transcript', 'ask-error', 'ask-selection', 'ask-selection-text', 'ask-selection-clear',
- 'ask-form', 'ask-composer', 'ask-send', 'ask-mode', 'ask-open-full', 'ask-open-full-btn'].forEach((id) => el(id));
+ 'ask-form', 'ask-composer', 'ask-send', 'ask-mode', 'ask-open-full', 'ask-open-full-btn', 'ask-new-conversation'].forEach((id) => el(id));
 /* As the template ships them: the chip and the full-chat slot start hidden. */
 IDS['ask-selection'].hidden = true; IDS['ask-open-full'].hidden = true;
 global.document = {
@@ -759,3 +759,45 @@ global.AgnesIssueMarkdown = { render: (t) => { if (t.indexOf('BOOM') >= 0) throw
     assert out["afterAnswer"]["controls"] == {"composer": False, "send": False, "openFull": False, "slotHidden": False}
     assert out["transcript"] == "earlier question|earlier answer|Why did it grow?|BOOM <table>"
     assert "later failure" in out["errBox"] and out["errHidden"] is False
+
+
+def test_new_conversation_drops_the_adoption_and_the_next_send_starts_a_fresh_session():
+    """The page restores the reader's latest conversation for the version
+    by design; "New conversation" is the way to start over without the
+    server refusing the old one. Enabled once a conversation is adopted or
+    started and no turn is in flight; it drops the adoption exactly as the
+    refusal's "Start a new conversation" does — the old session is neither
+    archived nor deleted — and the next Send creates a fresh companion."""
+    out = _run_real(
+        r"""
+(async () => {
+  await settle();
+  const ws = SOCKETS[0]; ws.open(); await settle();
+  ws.frame({ type: 'ready', turn_in_flight: false }); await settle();
+  const btn = IDS['ask-new-conversation'];
+  const adopted = { disabled: btn.disabled, transcript: transcriptText() };
+  btn.click(); await settle();
+  const afterNew = { disabled: btn.disabled, transcript: transcriptText(), session: STATE().session, openFullHidden: IDS['ask-open-full'].hidden,
+    socketClosed: ws.readyState === 3 };
+  IDS['ask-composer'].value = 'Start again';
+  IDS['ask-form'].listeners.submit[0]({ preventDefault() {} });
+  await settle();
+  const ws2 = SOCKETS[SOCKETS.length - 1]; ws2.open(); await settle();
+  const duringTurn = { disabled: btn.disabled };
+  ws2.frame({ type: 'assistant_message', content: 'Fresh answer' }); ws2.frame({ type: 'done' }); await settle();
+  console.log(JSON.stringify({ adopted, afterNew, created: FETCHES.filter((f) => f.url === '/api/chat/sessions' && f.method === 'POST').length,
+    deletes: FETCHES.filter((f) => f.method === 'DELETE' || f.url.indexOf('archived') >= 0).length,
+    sent: ws2.sent.map((f) => f.text), transcript: transcriptText(), duringTurn, after: { disabled: btn.disabled, session: STATE().session && STATE().session.id } }));
+})();
+""",
+        before=_SVC_BEFORE,
+    )
+    assert out["adopted"] == {"disabled": False, "transcript": "earlier question|earlier answer"}
+    assert out["afterNew"]["disabled"] is True and out["afterNew"]["session"] is None
+    assert out["afterNew"]["openFullHidden"] is True and out["afterNew"]["socketClosed"] is True
+    assert "Ask about what you see" in out["afterNew"]["transcript"] and "earlier" not in out["afterNew"]["transcript"]
+    assert out["created"] == 1 and out["deletes"] == 0
+    assert out["sent"] == ["Start again"]
+    assert out["duringTurn"]["disabled"] is True
+    assert out["transcript"] == "Start again|Fresh answer"
+    assert out["after"] == {"disabled": False, "session": "fresh1"}

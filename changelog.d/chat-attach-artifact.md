@@ -44,6 +44,12 @@
   raw kind in parentheses.
 
 ### Changed
+- **"New conversation" on the artifact companion page.** The page restores
+  your latest conversation for the version you are viewing; the new toolbar
+  button (beside "Open in full chat") starts a fresh one without waiting for
+  the server to refuse the old one, which stays as it is. A reload restores
+  the conversation that has messages — an empty fresh session never hides
+  the previous one.
 - **The artifact companion selects text by default.** The *Select* toggle
   on the "Ask Agnes" page starts at *Text*, so highlighting a passage in
   the document stages it as a chip for the next question at once; *Off*

@@ -87,6 +87,7 @@
   var modeBox = $("ask-mode");
   var openFullSlot = $("ask-open-full");
   var openFullBtn = $("ask-open-full-btn");
+  var newConversationBtn = $("ask-new-conversation");
 
   /* The same caps the helper applies (ask-helper.js) and the server verifies
      against; a message over them is dropped, never trimmed — a forged
@@ -483,6 +484,12 @@
   }
 
   if (openFullBtn) openFullBtn.addEventListener("click", openInFullChat);
+  if (newConversationBtn) {
+    newConversationBtn.addEventListener("click", function () {
+      if (preview.state.busy || !(preview.state.session && preview.state.session.id)) return;
+      startOver();
+    });
+  }
 
   /* The server's grounded selection block, as persisted ahead of the
      reader's question (app/chat/artifact_selection.py), parsed by the one
@@ -504,6 +511,11 @@
     return !!st.err && /companion_access/.test(String(st.errKind || ""));
   }
 
+  /* Drop the adoption: the old session stays as it is server-side (neither
+     archived nor deleted — a reload finds it again until the new one has a
+     message), and the next Send creates a fresh companion bound to whatever
+     is pinned now. Shared by the refusal's "Start a new conversation" and
+     the toolbar's "New conversation". */
   function startOver() {
     preview.reset();
     restored = [];
@@ -533,7 +545,7 @@
     if (!restored.length && !st.msgs.length && !st.stream && !st.busy) {
       var empty = document.createElement("p");
       empty.className = "ask-empty";
-      empty.textContent = "Ask about what you see. Turn on Select: Text, highlight a passage in the document, and it rides along with your next question.";
+      empty.textContent = "Ask about what you see. Highlight a passage in the document and it rides along with your next question (Select: Off turns that off).";
       transcript.appendChild(empty);
     }
     restored.concat(st.msgs).forEach(function (m, i) { transcript.appendChild(safeBubble(m, i)); });
@@ -556,6 +568,8 @@
     /* Offered once there is a conversation to carry over. */
     if (openFullSlot) openFullSlot.hidden = !(st.session && st.session.id);
     if (openFullBtn) openFullBtn.disabled = !!st.busy;
+    /* Starting over needs a conversation to leave and no answer in flight. */
+    if (newConversationBtn) newConversationBtn.disabled = !(st.session && st.session.id) || !!st.busy;
     if (atBottom) transcript.scrollTop = transcript.scrollHeight;
   }
 

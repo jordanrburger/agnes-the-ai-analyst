@@ -2082,7 +2082,15 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   until that answer lands) and the server replays a pending approval or
   question card to the new seat, so a reload mid-answer loses neither. A
   companion session is pinned to one version, and *Switch to latest*
-  (`?v=<head>`) starts a new one.
+  (`?v=<head>`) starts a new one. **New conversation** (toolbar, enabled
+  once a conversation is adopted or started and no answer is in flight)
+  drops the adoption exactly as the refusal's *Start a new conversation*
+  does — the old session is neither archived nor deleted — and the next
+  Send creates a fresh companion bound to whatever is pinned now. The
+  finder orders a row WITH a message ahead of a newer EMPTY one, so a
+  reload after "New conversation" restores the conversation the reader was
+  having until the fresh one has a message, and a fresh session the server
+  refused before its first message never hides it.
 - *Headers.* The page sends its own Content-Security-Policy — the site
   default's three clauses restated (`frame-ancestors 'none'; object-src
   'none'; base-uri 'self'`) plus `img-src 'self' data:` (an assistant answer

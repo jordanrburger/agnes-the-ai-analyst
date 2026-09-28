@@ -334,6 +334,11 @@ def test_the_finder_takes_a_version_so_an_older_versions_session_is_found_again(
     # ordinary rule for every profile and not what this test is about.
     api["repo"].append_message(session_id=v2, role="user", content="about v2", sender_email=READER["email"])
     v3 = _post(api, {"artifact_id": "shr_cur", "version": 3}).json()["id"]
+    # Without a version: the newest conversation WITH a message (v2 — the
+    # empty v3 does not hide it, see `test_the_finder_prefers_…`); once v3
+    # has one it is the newest.
+    assert [r["id"] for r in _find(api, "shr_cur").json()] == [v2]
+    api["repo"].append_message(session_id=v3, role="user", content="about v3", sender_email=READER["email"])
     assert [r["id"] for r in _find(api, "shr_cur").json()] == [v3]
     assert [r["id"] for r in _find(api, "shr_cur", 3).json()] == [v3]
     assert [r["id"] for r in _find(api, "shr_cur", 2).json()] == [v2]
@@ -581,3 +586,27 @@ def test_open_in_full_chat_retries_once_and_answers_429_when_the_release_did_not
     assert resp.json()["detail"]["kind"] == "concurrency_cap"
     assert kills == [(companion_id, "open_in_full_chat")]
     assert api["repo"].get_session(companion_id).archived is False
+
+
+def test_the_finder_prefers_the_newest_conversation_that_has_a_message(api):
+    """"New conversation" on the companion page drops the adoption and the
+    next Send creates a fresh session; a fresh session the server refused
+    before its first message (or one still being created) is EMPTY and
+    newer. On reload the page must get the conversation the reader was
+    actually having back, not an empty newer row — so the finder orders
+    rows with a message first, then newest; an only-empty row is still
+    found (there is nothing else to continue)."""
+    first = _post(api, {"artifact_id": "shr_cur", "version": 3}).json()["id"]
+    assert [r["id"] for r in _find(api, "shr_cur", 3).json()] == [first], "an only-empty row is still found"
+    api["repo"].append_message(session_id=first, role="user", content="q1", sender_email=READER["email"])
+    api["repo"].append_message(session_id=first, role="assistant", content="a1")
+    fresh = _post(api, {"artifact_id": "shr_cur", "version": 3}).json()["id"]
+    assert fresh != first
+    # Newer but empty: the conversation with messages wins.
+    assert [r["id"] for r in _find(api, "shr_cur", 3).json()] == [first]
+    assert api["repo"].find_profile_session(READER["email"], "artifact-companion", "shr_cur", version=3).id == first
+    # Once the fresh one has a message it is the newest conversation.
+    api["repo"].append_message(session_id=fresh, role="user", content="q2", sender_email=READER["email"])
+    assert [r["id"] for r in _find(api, "shr_cur", 3).json()] == [fresh]
+    # Neither row was archived or deleted by any of this.
+    assert api["repo"].get_session(first).archived is False and api["repo"].get_session(fresh).archived is False

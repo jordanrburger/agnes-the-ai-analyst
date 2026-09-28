@@ -358,6 +358,10 @@ def test_the_toolbar_carries_the_open_in_full_chat_button(web_client, owner_head
     text = web_client.get(f"/artifacts/{pub['share_id']}/ask", headers=owner_headers).text
     assert 'id="ask-open-full-btn"' in text
     assert "Open in full chat" in text
+    # "New conversation" sits beside it: disabled until a conversation is
+    # adopted or started (the page script enables it).
+    assert 'id="ask-new-conversation"' in text and "New conversation" in text
+    assert text.index('id="ask-new-conversation"') > text.index('id="ask-open-full-btn"')
     # Hidden until the page has a conversation to carry over.
     assert 'id="ask-open-full" class="ask-toolbar__slot" hidden' in text
 

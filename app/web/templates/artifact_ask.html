@@ -127,6 +127,13 @@
     <span id="ask-open-full" class="ask-toolbar__slot" hidden>
       <button type="button" id="ask-open-full-btn" class="btn btn-sm btn-secondary">Open in full chat</button>
     </span>
+    {# The page restores the reader's latest conversation for this version;
+       this is the way to start over. Enabled by the page script once a
+       conversation is adopted or started and no turn is in flight; it drops
+       the adoption (the old session is neither archived nor deleted — it is
+       the one a reload finds again until the new one has a message) and the
+       next Send creates a fresh companion session. #}
+    <button type="button" id="ask-new-conversation" class="btn btn-sm btn-secondary" disabled>New conversation</button>
   </div>
 
   <div class="ask-layout">
