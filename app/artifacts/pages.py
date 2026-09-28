@@ -684,6 +684,7 @@ def reader_menu_script_tag(
     version: int | None = None,
     hidden: Sequence[str] = (),
     manage_url: str | None = None,
+    brand: str | None = None,
 ) -> str:
     """The one tag spec §8.5 appends to a streamed head document.
 
@@ -755,6 +756,11 @@ def reader_menu_script_tag(
     hideable via ``hidden``, since an author cannot hide their own manage
     entry point from themselves. Omitted entirely when there is nothing to
     offer.
+
+    ``brand`` is the instance's short brand (``get_instance_brand_short``),
+    so the chat row ("Ask {brand}" / "Open in {brand} chat") and the text
+    "Copy for an AI assistant" hands over name the product the reader uses.
+    Omitted when empty; the script then falls back to "Agnes".
     """
     attrs = (
         '<script src="/_static/reader-menu.js"'
@@ -781,6 +787,8 @@ def reader_menu_script_tag(
         attrs += f' data-hide="{html.escape(hidden_str, quote=True)}"'
     if manage_url:
         attrs += f' data-manage="{html.escape(manage_url, quote=True)}"'
+    if brand:
+        attrs += f' data-brand="{html.escape(brand, quote=True)}"'
     return attrs + "></script>"
 
 

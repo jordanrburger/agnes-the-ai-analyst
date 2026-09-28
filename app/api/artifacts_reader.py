@@ -1531,7 +1531,7 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
     reading it off ``ctx`` alone would show the head version even on a
     numbered ``/v/{n}`` route.
     """
-    from app.instance_config import artifact_chat_enabled
+    from app.instance_config import artifact_chat_enabled, get_instance_brand_short
 
     pub = ctx.artifact
     if not pub.get("reader_menu"):
@@ -1595,6 +1595,7 @@ def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) 
         version=number if number is not None else pub.get("head_version"),
         hidden=hidden,
         manage_url=manage_url,
+        brand=get_instance_brand_short(),
     )
     return ("\n" + tag).encode("utf-8")
 

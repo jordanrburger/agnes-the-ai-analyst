@@ -297,7 +297,7 @@ def test_menu_js_offers_open_in_agnes_chat_only_when_the_discuss_attribute_is_pr
     ``data-ask``), its label is "Open in Agnes chat" -- the old "Discuss in
     Agnes" wording is gone."""
     js = _code(STATIC / "reader-menu.js")
-    assert "Open in Agnes chat" in js
+    assert '"Open in " + brand + " chat"' in js
     assert "Discuss in Agnes" not in js
     assert "data-discuss" in js
     # Defence in depth: only an http(s) URL from the attribute is ever used.
@@ -313,7 +313,7 @@ def test_menu_js_discuss_link_has_no_target_blank():
     and no inherited sandbox, so "Open in Agnes chat" must navigate the top
     document instead of opening a new tab."""
     js = _code(STATIC / "reader-menu.js")
-    discuss_section = js[js.index('"Open in Agnes chat"') :]
+    discuss_section = js[js.index('"Open in " + brand + " chat"') :]
     end = discuss_section.index("groupRow(aiGroup, discussLink")
     discuss_section = discuss_section[:end]
     assert "_blank" not in discuss_section
@@ -322,13 +322,13 @@ def test_menu_js_discuss_link_has_no_target_blank():
 
 def test_menu_js_offers_ask_agnes_only_when_the_attribute_is_present():
     js = _code(STATIC / "reader-menu.js")
-    assert "Ask Agnes" in js
+    assert '"Ask " + brand' in js
     assert "data-ask" in js
     # Same defence in depth as the discuss link: only an http(s) URL is used.
     assert 'askUrl.indexOf("https:") !== 0 && askUrl.indexOf("http:") !== 0' in js
     # Ask wins over Discuss (one chat row, never two): the branch that builds
     # "Ask Agnes" is the `if`, "Open in Agnes chat" is its `else if`.
-    assert js.index('"Ask Agnes"') < js.index('"Open in Agnes chat"')
+    assert js.index('"Ask " + brand') < js.index('"Open in " + brand + " chat"')
     assert "if (askUrl) {" in js
     assert "} else if (discussUrl) {" in js
 
@@ -338,7 +338,7 @@ def test_menu_js_ask_link_has_no_target_blank():
     tab opened from the sandboxed document inherits origin null, so "Ask
     Agnes" navigates the top document (spec §5.7, PM decision)."""
     js = _code(STATIC / "reader-menu.js")
-    ask_section = js[js.index('"Ask Agnes"') :]
+    ask_section = js[js.index('"Ask " + brand') :]
     ask_section = ask_section[: ask_section.index("groupRow(aiGroup, askLink")]
     assert "_blank" not in ask_section
     assert ".target" not in ask_section
@@ -1739,3 +1739,35 @@ def test_ask_helper_script_tag_escapes_the_origin():
         '<script src="/_static/ask-helper.js" data-origin="https://agnes.example.com&quot;&gt;&lt;script&gt;"></script>'
     )
     assert pages.ask_helper_script_tag("") == '<script src="/_static/ask-helper.js" data-origin=""></script>'
+
+
+def test_reader_menu_tag_carries_the_instance_brand():
+    """Devin review on #3022: the chat row and the AI hand-off text used to
+    say "Agnes" on a branded instance. The tag now carries the short brand
+    (escaped, omitted when empty) and the script reads it for both."""
+    tag = pages.reader_menu_script_tag("sharE1", brand='Acme "Data"')
+    assert 'data-brand="Acme &quot;Data&quot;"' in tag
+    assert "data-brand" not in pages.reader_menu_script_tag("sharE1")
+    js = _code(STATIC / "reader-menu.js")
+    assert 'script.getAttribute("data-brand")' in js
+    assert '" artifact. Read "' in js and "brand + \" artifact" in js
+    assert '"Ask " + brand' in js
+    assert '"Open in " + brand + " chat"' in js
+
+
+def test_menu_focus_loop_skips_controls_that_are_not_rendered():
+    """Devin review on #3022: a control kept in the DOM with ``hidden``
+    (Refresh data, the copy fallbacks) must not be a Tab-loop stop, and
+    Shift-Tab from the panel itself (where focus starts) must wrap."""
+    js = _code(STATIC / "reader-menu.js")
+    focusable = js[js.index("function focusable()") :]
+    focusable = focusable[: focusable.index("function setOpen")]
+    assert "getClientRects().length > 0" in focusable
+    assert "document.activeElement === panel" in js
+
+
+def test_menu_live_data_line_keeps_the_exact_refresh_time():
+    """Devin review on #3022: ``stale_seconds`` is as of the last manifest,
+    so the status line also shows the exact ``refreshed_at``."""
+    js = _code(STATIC / "reader-menu.js")
+    assert "info.refreshed_at" in js

@@ -330,6 +330,10 @@ html.agnes-presenting .pubmenu { display: none; }
      the `#present` URL fragment still works, this is only the menu offer. */
   var presentationOff = script.getAttribute("data-presentation") === "off";
   var pubStatus = script.getAttribute("data-status") || "";
+  /* The instance's short brand ("Agnes" unless configured otherwise), so
+     the chat row and the AI hand-off text name the product the reader
+     actually uses. Text only -- always set via textContent. */
+  var brand = String(script.getAttribute("data-brand") || "").trim() || "Agnes";
   var expiresAt = script.getAttribute("data-expires-at") || "";
   /* The version number shown in the status block (never hideable) --
      `_menu_tail` passes the version being read, or the head version. */
@@ -533,7 +537,11 @@ html.agnes-presenting .pubmenu { display: none; }
       return;
     }
     freshLine.hidden = false;
+    /* `stale_seconds` is as of the last manifest, so on a document left
+       open the relative age can lag; the exact refresh time next to it
+       never does. */
     freshLine.textContent = "Data updated " + ago(info.stale_seconds) +
+      (info.refreshed_at ? " (" + info.refreshed_at + ")" : "") +
       (info.mode === "viewer" ? " — computed for you" : "");
     var notes = [];
     if (info.last_error) { notes.push("Last refresh reported: " + info.last_error); }
@@ -677,14 +685,14 @@ html.agnes-presenting .pubmenu { display: none; }
 
   if (!isHidden("chat")) {
     if (askUrl) {
-      var askLink = el("a", "pubmenu-row-title", "Ask Agnes");
+      var askLink = el("a", "pubmenu-row-title", "Ask " + brand);
       askLink.href = askUrl;
       groupRow(aiGroup, askLink, "Chat alongside this document");
       aiRows += 1;
     } else if (discussUrl) {
-      var discussLink = el("a", "pubmenu-row-title", "Open in Agnes chat");
+      var discussLink = el("a", "pubmenu-row-title", "Open in " + brand + " chat");
       discussLink.href = discussUrl;
-      groupRow(aiGroup, discussLink, "Ask about it or have Agnes act on it");
+      groupRow(aiGroup, discussLink, "Ask about it or have " + brand + " act on it");
       aiRows += 1;
     }
   }
@@ -704,7 +712,7 @@ html.agnes-presenting .pubmenu { display: none; }
       var docTitle = document.title || "";
       var url = window.location.origin + base;
       var text = (docTitle ? docTitle + "\n" : "") + url + "\n\n" +
-        "This is an Agnes artifact. Read " + origin + "/context first to learn how to read it and " +
+        "This is " + (/^[aeiou]/i.test(brand) ? "an " : "a ") + brand + " artifact. Read " + origin + "/context first to learn how to read it and " +
         "leave comments; " + origin + "/llms.txt is a plain-language orientation.";
       function fallback() {
         /* Clipboard denied (or absent): reveal the text to copy by hand. */
@@ -753,10 +761,14 @@ html.agnes-presenting .pubmenu { display: none; }
   root.appendChild(btn);
 
   function focusable() {
-    var nodes = panel.querySelectorAll(
-      'a[href], button:not([disabled]), input:not([hidden]):not([disabled]), textarea:not([hidden]):not([disabled])'
-    );
-    return Array.prototype.slice.call(nodes);
+    var nodes = panel.querySelectorAll('a[href], button:not([disabled]), input:not([disabled]), textarea:not([disabled])');
+    /* Only what is actually rendered: a control kept in the DOM with
+       `hidden` (Refresh data before a refresh is allowed, the copy
+       fallbacks) has no client rects, and treating it as the first/last
+       stop would let Tab leave the dialog. */
+    return Array.prototype.slice.call(nodes).filter(function (node) {
+      return node.getClientRects().length > 0;
+    });
   }
 
   function setOpen(open) {
@@ -789,7 +801,9 @@ html.agnes-presenting .pubmenu { display: none; }
     if (!nodes.length) { return; }
     var first = nodes[0];
     var last = nodes[nodes.length - 1];
-    if (ev.shiftKey && document.activeElement === first) {
+    /* Focus starts on the panel itself (tabIndex -1), so Shift-Tab from
+       there wraps to the last control as well. */
+    if (ev.shiftKey && (document.activeElement === first || document.activeElement === panel)) {
       ev.preventDefault();
       last.focus();
     } else if (!ev.shiftKey && document.activeElement === last) {
