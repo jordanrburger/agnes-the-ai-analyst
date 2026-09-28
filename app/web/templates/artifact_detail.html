@@ -956,6 +956,15 @@
          hint='Readers can ask questions about the document, side by side with it.') }}
     {{ ds.drawer_select(id='pd-chat-agent', label='Agent', selected=(pub.chat_agent_id or ''), options=chat_agent_options,
          hint='Optional. A pinned agent lends only its instructions — each reader chats with their own access, never the agent owner’s. Only agents you own are listed.') }}
+    {#- Suggested questions (issue #2983): one per line, offered to readers
+        as one-click chips on the Ask page and in a Discuss conversation.
+        Author text: the value is autoescaped here and rendered with
+        textContent on the reader side; the server validates the list. -#}
+    {{ ds.drawer_field(id='pd-chat-questions', type='textarea', label='Suggested questions', optional=True,
+         value=(pub.chat_suggested_questions or []) | join('\n'),
+         placeholder='What changed since last quarter?',
+         attrs='rows="4" data-max="' ~ chat_questions_limits.max ~ '" data-max-chars="' ~ chat_questions_limits.max_chars ~ '"',
+         hint='One question per line, up to ' ~ chat_questions_limits.max ~ ' — short, concrete questions a reader would ask, at most ' ~ chat_questions_limits.max_chars ~ ' characters each. Readers get them as one-click chips until the conversation starts.') }}
     {{ ds.button('Save', variant='primary', size='sm', id='pd-save-chat') }}
   </div>
 {{ detail.section_close() }}

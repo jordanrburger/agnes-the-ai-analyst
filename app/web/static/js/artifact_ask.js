@@ -87,6 +87,24 @@
   var modeBox = $("ask-mode");
   var openFullSlot = $("ask-open-full");
   var openFullBtn = $("ask-open-full-btn");
+  /* Suggested questions (issue #2983): the Editor's chips, from the JSON
+     on #ask-page, shown above the composer only while the conversation is
+     empty (see render). A click puts the question into the composer and
+     submits it as the reader's own message — no other treatment. */
+  var suggestedBox = $("ask-suggested");
+  var suggested = [];
+  try { suggested = JSON.parse(page.dataset.suggestedQuestions || "[]"); } catch (_) { suggested = []; }
+  if (!Array.isArray(suggested)) suggested = [];
+  function pickSuggested(text) {
+    if (!composer || !form || preview.state.busy) return;
+    composer.value = text;
+    form.requestSubmit();
+  }
+  function syncSuggested(conversationEmpty) {
+    if (!suggestedBox || !window.AgnesSuggestedQuestions) return;
+    if (conversationEmpty && suggested.length) window.AgnesSuggestedQuestions.render(suggestedBox, suggested, pickSuggested);
+    else window.AgnesSuggestedQuestions.clear(suggestedBox);
+  }
 
   /* The same caps the helper applies (ask-helper.js) and the server verifies
      against; a message over them is dropped, never trimmed — a forged
@@ -483,7 +501,9 @@
     if (!transcript) return;
     var atBottom = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 40;
     transcript.replaceChildren();
-    if (!restored.length && !st.msgs.length && !st.stream && !st.busy) {
+    var conversationEmpty = !restored.length && !st.msgs.length && !st.stream && !st.busy;
+    syncSuggested(conversationEmpty);
+    if (conversationEmpty) {
       var empty = document.createElement("p");
       empty.className = "ask-empty";
       empty.textContent = "Ask about what you see. Turn on Select: Text, highlight a passage in the document, and it rides along with your next question.";

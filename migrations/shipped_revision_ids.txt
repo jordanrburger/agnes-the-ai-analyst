@@ -225,3 +225,4 @@
 0169_usage_telemetry_state
 0170_artifact_chat
 0171_chat_profile_context
+0172_artifact_chat_questions

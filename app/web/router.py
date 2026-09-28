@@ -15343,6 +15343,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             "pub": decorated,
             "artifact_chat_switch": chat_switch,
             "chat_agent_options": chat_agent_options,
+            "chat_questions_limits": _chat_questions_limits(),
             "ask_url": ask_url,
             "author_slides": author_slides,
             "level": level,
@@ -15415,6 +15416,14 @@ _ASK_PAGE_CSP_BASE = "frame-ancestors 'none'; object-src 'none'; base-uri 'self'
 def _ask_page_csp(reader_origin: str) -> str:
     frame_src = reader_origin or "'none'"
     return f"{_ASK_PAGE_CSP_BASE}; frame-src {frame_src}"
+
+
+def _chat_questions_limits() -> dict[str, int]:
+    """The suggested-questions caps the Ask Agnes panel states in its hint
+    (issue #2983) — read from the service so the words and the 422 agree."""
+    from src.artifacts.service import CHAT_QUESTION_MAX_CHARS, CHAT_QUESTIONS_MAX
+
+    return {"max": CHAT_QUESTIONS_MAX, "max_chars": CHAT_QUESTION_MAX_CHARS}
 
 
 @router.get("/artifacts/{artifact_id}/ask", response_class=HTMLResponse)

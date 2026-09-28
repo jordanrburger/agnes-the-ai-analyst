@@ -405,11 +405,18 @@ def profile_subject_summary(
         title = str(pub.get("title") or "")
         if len(title) > SUBJECT_TITLE_MAX:
             title = title[: SUBJECT_TITLE_MAX - 1] + "\u2026"
+        # The Editor's suggested questions (issue #2983), offered as chips
+        # by the web chat until the conversation has a message. Author
+        # text, like the title: the client renders it as text only, and a
+        # chip the reader clicks is sent as the reader's own message.
+        raw = pub.get("chat_suggested_questions")
+        questions = [q for q in raw if isinstance(q, str) and q.strip()] if isinstance(raw, list) else []
         return {
             "kind": "artifact",
             "title": title,
             "version": version if version is not None else pub.get("head_version"),
             "url": reader_urls_for(pub, artifacts_config()).get("url"),
+            "suggested_questions": questions,
         }
     except Exception:
         logger.warning("chat: could not summarise the subject %s of a %s session", subject, profile, exc_info=True)

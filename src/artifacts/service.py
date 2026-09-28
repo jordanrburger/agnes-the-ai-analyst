@@ -183,8 +183,67 @@ _SETTINGS_FIELDS = frozenset(
         # per-artifact opt-in and the optional pinned agent.
         "chat_enabled",
         "chat_agent_id",
+        # Suggested questions for the companion chat (migration 0172,
+        # issue #2983): a short list an Editor writes for readers.
+        "chat_suggested_questions",
     }
 )
+
+#: Suggested questions (issue #2983): how many an artifact may carry and how
+#: long each may be, after trimming. Small on purpose — they are rendered
+#: as one-click chips above a composer, not as a FAQ.
+CHAT_QUESTIONS_MAX = 5
+CHAT_QUESTION_MAX_CHARS = 200
+
+
+def normalize_chat_questions(value: Any) -> list[str] | None:
+    """The stored form of a ``chat_suggested_questions`` write, or ``None``
+    when the write clears the list.
+
+    ``None`` and an empty list both clear. Otherwise the value must be a
+    list of strings; each is trimmed, a blank line is dropped (a textarea
+    with one question per line produces them), a duplicate (compared
+    case-insensitively, first spelling kept) is dropped, and what remains
+    must be at most :data:`CHAT_QUESTIONS_MAX` items of at most
+    :data:`CHAT_QUESTION_MAX_CHARS` characters with no line break — a chip
+    is one line. Anything else is ``422 invalid_chat_questions``. The text
+    is author-controlled and shown to readers: it is stored as text and
+    rendered as text (``textContent``), never as HTML, and a chip a reader
+    clicks is sent as the reader's own message with no special treatment.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, list | tuple):
+        raise ArtifactError("invalid_chat_questions", 422, "chat_suggested_questions must be a list of strings")
+    seen: set[str] = set()
+    questions: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            raise ArtifactError("invalid_chat_questions", 422, "chat_suggested_questions must be a list of strings")
+        text = item.strip()
+        if not text:
+            continue
+        if "\n" in text or "\r" in text:
+            raise ArtifactError(
+                "invalid_chat_questions", 422, "a suggested question is one line", hint="one question per item"
+            )
+        if len(text) > CHAT_QUESTION_MAX_CHARS:
+            raise ArtifactError(
+                "invalid_chat_questions",
+                422,
+                f"a suggested question may have at most {CHAT_QUESTION_MAX_CHARS} characters",
+            )
+        key = text.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        questions.append(text)
+    if len(questions) > CHAT_QUESTIONS_MAX:
+        raise ArtifactError(
+            "invalid_chat_questions", 422, f"at most {CHAT_QUESTIONS_MAX} suggested questions per artifact"
+        )
+    return questions or None
+
 
 #: Days an explicit ``expiry_reminder_days`` may hold; ``0`` is "off",
 #: ``None`` is "use the instance default" and is not in this range check.
@@ -943,6 +1002,11 @@ class ArtifactsService:
                         hint="ask the owner to set it; the agent runs under the owner's identity",
                     )
                 patch["expiry_reminder_agent_id"] = agent_id
+            elif name == "chat_suggested_questions":
+                # Same gate as the other Ask Agnes settings: nothing moves while
+                # the instance switch is off. Editor level, like the opt-in.
+                self._require_chat_switch()
+                patch["chat_suggested_questions"] = normalize_chat_questions(value)
             elif name in ("chat_enabled", "chat_agent_id"):
                 # "Ask Agnes" (spec §5.2). The instance switch gates the
                 # whole feature and is read on every call: while it is off
@@ -2471,6 +2535,12 @@ class ArtifactsService:
         # page's Ask button) never has to know about the switch.
         row["chat_enabled"] = bool(row.get("chat_enabled"))
         row["chat_available"] = row["chat_enabled"] and artifact_chat_enabled()
+        # The Editor's suggested questions, for EVERY reader (they are what
+        # the reader is offered): always a list, empty when none are set.
+        questions = row.get("chat_suggested_questions")
+        row["chat_suggested_questions"] = (
+            [q for q in questions if isinstance(q, str)] if isinstance(questions, list) else []
+        )
         # The pin is a manager-only field: the list route drops it from a
         # Reader's row BEFORE decorating, and a dropped pin must stay
         # dropped — never re-added as ``None``, which would read as "unset".

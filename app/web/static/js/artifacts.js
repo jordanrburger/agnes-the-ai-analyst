@@ -899,6 +899,13 @@
     const chatAgentSelect = $("pd-chat-agent");
     const chatEnabledInitial = chatEnabledBox ? chatEnabledBox.checked : false;
     const chatAgentInitial = chatAgentSelect ? chatAgentSelect.value : "";
+    // Suggested questions (issue #2983): one per line in the textarea; blank
+    // lines are dropped, the server trims, dedupes and bounds the rest. Sent
+    // only when the list changed (an empty list clears it).
+    const chatQuestionsBox = $("pd-chat-questions");
+    const readChatQuestions = () => (chatQuestionsBox ? chatQuestionsBox.value : "")
+      .split(/\r?\n/).map((q) => q.trim()).filter(Boolean);
+    const chatQuestionsInitial = readChatQuestions().join("\n");
     if (saveChatBtn) saveChatBtn.addEventListener("click", async function () {
       setBusy(saveChatBtn, true, "Saving…");
       try {
@@ -907,6 +914,10 @@
         if (chatAgentSelect && chatAgentSelect.value !== chatAgentInitial) {
           // "" is the None option: an explicit null clears the pin.
           body.chat_agent_id = chatAgentSelect.value === "" ? null : chatAgentSelect.value;
+        }
+        if (chatQuestionsBox) {
+          const questions = readChatQuestions();
+          if (questions.join("\n") !== chatQuestionsInitial) body.chat_suggested_questions = questions;
         }
         if (Object.keys(body).length === 0) { toast("success", "Nothing to save"); return; }
         const res = await patchJSON(base, body);

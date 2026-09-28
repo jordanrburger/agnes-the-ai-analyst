@@ -1869,3 +1869,99 @@ def test_a_share_and_a_data_settings_change_cannot_both_pass_against_the_old_sta
     assert outcomes == {first: "ok", second: "audience_exceeded"}
     stored = svc.repo.get(pub["id"])
     assert audience_covers(stored, [r["group_id"] for r in grants.rows])
+
+
+# -- Suggested questions (migration 0172, issue #2983) ---------------------
+
+
+def test_chat_questions_normalise_trim_blank_and_duplicates():
+    """Trimmed, blank items dropped (a textarea produces them), duplicates
+    dropped case-insensitively with the first spelling kept, order kept."""
+    from src.artifacts.service import normalize_chat_questions
+
+    out = normalize_chat_questions(["  What changed? ", "", "   ", "what changed?", "Why?", "Why?"])
+    assert out == ["What changed?", "Why?"]
+
+
+@pytest.mark.parametrize("value", [None, [], ["", "  "]])
+def test_chat_questions_empty_clears(value):
+    from src.artifacts.service import normalize_chat_questions
+
+    assert normalize_chat_questions(value) is None
+
+
+@pytest.mark.parametrize(
+    "value",
+    [
+        "not a list",
+        {"q": "x"},
+        ["ok", 3],
+        ["ok", None],
+        ["one\ntwo"],
+        ["one\rtwo"],
+        ["x" * 201],
+        ["q1", "q2", "q3", "q4", "q5", "q6"],
+    ],
+)
+def test_chat_questions_refuse_bad_input(value):
+    from src.artifacts.service import normalize_chat_questions
+
+    with pytest.raises(ArtifactError) as exc:
+        normalize_chat_questions(value)
+    assert exc.value.code == "invalid_chat_questions" and exc.value.status == 422
+
+
+def test_chat_questions_limits_are_inclusive():
+    from src.artifacts.service import CHAT_QUESTION_MAX_CHARS, CHAT_QUESTIONS_MAX, normalize_chat_questions
+
+    five = [f"q{i}" for i in range(CHAT_QUESTIONS_MAX)]
+    assert normalize_chat_questions(five) == five
+    longest = "x" * CHAT_QUESTION_MAX_CHARS
+    assert normalize_chat_questions([longest]) == [longest]
+    # Six after dedupe is refused, six before dedupe that collapse to five is not.
+    assert normalize_chat_questions([*five, "Q0"]) == five
+
+
+def test_chat_questions_are_refused_while_the_instance_switch_is_off(svc, monkeypatch):
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], chat_suggested_questions=["Why?"])
+    assert exc.value.code == "artifact_chat_disabled" and exc.value.status == 409
+    assert svc.repo.get(pub["id"])["chat_suggested_questions"] is None
+
+
+def test_chat_questions_round_trip_on_postgres(svc, chat_switch_on):
+    """An Editor writes the list; it comes back as a list from the repo and as
+    a (possibly empty) list on every decorated row; `[]` and `null` clear."""
+    pub = _create(svc)
+    assert svc._decorated(svc.repo.get(pub["id"]))["chat_suggested_questions"] == []
+
+    out = svc.update_settings(
+        actor=U2_EDITOR,
+        artifact_id=pub["id"],
+        chat_suggested_questions=[" Which region drove the drop? ", "How is churn defined?", ""],
+    )
+    assert out["chat_suggested_questions"] == ["Which region drove the drop?", "How is churn defined?"]
+    stored = svc.repo.get(pub["id"])["chat_suggested_questions"]
+    assert stored == ["Which region drove the drop?", "How is churn defined?"]
+    assert isinstance(stored, list)
+
+    # Unicode and quotes survive the jsonb round trip untouched.
+    svc.update_settings(actor=U1, artifact_id=pub["id"], chat_suggested_questions=['Proč "to" kleslo? <b>'])
+    assert svc.repo.get(pub["id"])["chat_suggested_questions"] == ['Proč "to" kleslo? <b>']
+
+    out = svc.update_settings(actor=U1, artifact_id=pub["id"], chat_suggested_questions=[])
+    assert out["chat_suggested_questions"] == [] and svc.repo.get(pub["id"])["chat_suggested_questions"] is None
+    svc.update_settings(actor=U1, artifact_id=pub["id"], chat_suggested_questions=["Again?"])
+    out = svc.update_settings(actor=U1, artifact_id=pub["id"], chat_suggested_questions=None)
+    assert out["chat_suggested_questions"] == [] and svc.repo.get(pub["id"])["chat_suggested_questions"] is None
+
+
+def test_chat_questions_invalid_write_leaves_the_row_alone(svc, chat_switch_on):
+    pub = _create(svc)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], chat_suggested_questions=["Kept?"])
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], chat_suggested_questions=["a\nb"])
+    assert exc.value.code == "invalid_chat_questions"
+    assert svc.repo.get(pub["id"])["chat_suggested_questions"] == ["Kept?"]

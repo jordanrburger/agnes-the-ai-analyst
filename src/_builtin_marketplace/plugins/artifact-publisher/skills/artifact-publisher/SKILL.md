@@ -269,6 +269,14 @@ cap a publish is refused (`retention_full`) until an old version is deleted.
   that way opens as a presentation; for an existing one set
   `artifact_settings(id, presentation="start")` (`off` | `available` |
   `start`).
+- **Ask Agnes.** When the artifact has readers who will chat about it
+  (`chat_enabled`), give them a head start: `artifact_settings(id,
+  chat_suggested_questions=[...])` with 2-4 short, concrete questions a
+  reader would actually ask about THIS document ("Which region drove the
+  Q3 drop?", "How is churn defined here?"), one line each, at most 200
+  characters, up to five. Readers get them as one-click chips on the Ask
+  Agnes page and in a Discuss conversation until the conversation starts;
+  `[]` clears them.
 - **Organise.** `artifact_tag(id, add=["project-x"])` adds your private
   tags; `artifact_list(tag="project-x")` finds them again.
 - **Trash, restore, purge.** `artifact_trash` (reversible, link stops

@@ -914,8 +914,40 @@ function _syncSubjectLine(subject) {
   line.hidden = false;
 }
 
-//: The first question a Discuss conversation is pre-filled with.
+//: The first question a Discuss conversation is pre-filled with — when the
+//: artifact's Editor wrote no suggested questions of their own.
 const ARTIFACT_STARTER_PROMPT = "Summarize this artifact and its key numbers.";
+
+/** The Editor's suggested questions (issue #2983) as chips under the
+ *  "Discussing" line, from the session's `subject.suggested_questions`,
+ *  for a conversation that has not started (an untitled session — a titled
+ *  one necessarily has turns, see openSession). Rendered by the shared
+ *  js/suggested_questions.js component (textContent only — author text).
+ *  A click sends the question as the reader's own message; the chips go
+ *  the moment the conversation has a turn (`_markConversationStarted`).
+ *  Returns how many chips are showing, 0 when none. */
+function _syncArtifactStarterChips(meta) {
+  const box = $("chat-suggested");
+  const chips = window.AgnesSuggestedQuestions;
+  if (!box || !chips) return 0;
+  const subject = meta && meta.subject;
+  const questions = subject && subject.kind === "artifact" ? subject.suggested_questions : null;
+  if (!Array.isArray(questions) || !questions.length || (meta && meta.title) || _sessionHasTurns) {
+    chips.clear(box);
+    return 0;
+  }
+  return chips.render(box, questions, (text) => {
+    chips.clear(box);
+    const ta = $("chat-input");
+    if (ta) { _setComposerText(ta, text); autosizeComposer(); }
+    submitUserMessage(text);
+  });
+}
+
+function _artifactStarterChipsShown() {
+  const box = $("chat-suggested");
+  return !!box && !box.hidden;
+}
 
 /** Pre-fill — never send — the composer of a conversation opened by
  *  `/chat?artifact=`, and focus it. A GET never sends a message on the
@@ -3134,6 +3166,8 @@ function _noteIncomingActivity() {
 function _markConversationStarted() {
   _sessionHasTurns = true;
   _sessionEmptyConfirmed = false;
+  // A started conversation offers no starter chips (issue #2983).
+  _syncArtifactStarterChips(null);
   _syncAgentIdentity();
   const meta = _sessionsCache.find(s => s.id === currentChatId);
   setThreadTitle(meta && meta.title ? meta.title : "Untitled chat");
@@ -4835,6 +4869,10 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // Only a genuinely different conversation starts out "no turns yet";
   // loadAndRenderHistory raises the flag again if this one has messages.
   if (_switchingSession) _sessionHasTurns = false;
+  // The Editor's suggested questions (issue #2983), for a conversation with
+  // no turns yet — judged after the flag above is settled for a switch;
+  // `_markConversationStarted` clears them the moment a turn exists.
+  _syncArtifactStarterChips(meta);
   // ...and nothing is known about the new conversation's emptiness until its
   // history request answers. Cleared on EVERY open, switch or not: a
   // `full_refresh` re-opens the same conversation and its fetch can fail too.
@@ -13539,9 +13577,11 @@ if (_recoveredDraftAttachments.length) {
   if ((_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession) {
     hideCapabilities();
     newChat(_artifactId ? null : _agentSlug || null, _artifactId || null)
-      // The conversation is open and its "Discussing" line drawn (from the
-      // created row); offer the first question without sending it.
-      .then(() => { if (_artifactId && currentChatId) _prefillArtifactStarter(); })
+      // The conversation is open, its "Discussing" line drawn and the
+      // Editor's suggested questions offered as chips (from the created
+      // row, openSession). Without any, offer the fixed first question in
+      // the composer without sending it.
+      .then(() => { if (_artifactId && currentChatId && !_artifactStarterChipsShown()) _prefillArtifactStarter(); })
       .catch((err) => {
         console.error("chat: could not start a session for this deep link", err);
         if (!handleExpiredSession(err) && window.appToast) {

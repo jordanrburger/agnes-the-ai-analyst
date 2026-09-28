@@ -39,7 +39,7 @@ _PUB_COLS = (
     "comments_visible, reader_menu, design_system_ref, data_mode, data_identity_user_id, refresh_min_interval_s, "
     "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, expires_at, "
     "presentation, expiry_reminder_days, expiry_remind_editors, expiry_reminder_agent_id, expiry_revision, "
-    "chat_enabled, chat_agent_id, created_at, updated_at"
+    "chat_enabled, chat_agent_id, chat_suggested_questions, created_at, updated_at"
 )
 
 #: The data settings that decide WHICH authority produces an artifact's live
@@ -103,6 +103,9 @@ _SETTINGS_WHITELIST = frozenset(
         # until the reader-side surfaces ship.
         "chat_enabled",
         "chat_agent_id",
+        # Suggested questions (migration 0172): a JSON list the service has
+        # already normalised (bounded, trimmed, deduped) or ``None`` to clear.
+        "chat_suggested_questions",
     }
 )
 
@@ -165,6 +168,11 @@ _LEVEL_RANK = {"contribute": 1, "manage": 2}
 _USER_LEVEL_RANK = {"read": 1, "contribute": 2, "manage": 3}
 
 
+#: Settings columns stored as jsonb: written through ``CAST(... AS jsonb)``
+#: and decoded on read (the driver may hand jsonb back as text).
+_JSON_SETTINGS = ("chat_suggested_questions",)
+
+
 def _settings_update(fields: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
     """Compile a settings patch into ``(statement, params)``.
 
@@ -178,7 +186,14 @@ def _settings_update(fields: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
     unknown = set(fields) - _SETTINGS_WHITELIST
     if unknown:
         raise ValueError(f"not a settings field: {sorted(unknown)}")
-    assignments = [f"{name} = :{name}" for name in fields]
+    params = dict(fields)
+    assignments = [f"{name} = :{name}" for name in fields if name not in _JSON_SETTINGS]
+    # A jsonb column takes its value through a CAST of the serialised text,
+    # the way every other jsonb write in this module does.
+    for name in _JSON_SETTINGS:
+        if name in fields:
+            assignments.append(f"{name} = CAST(:{name} AS jsonb)")
+            params[name] = _json(fields[name])
     # Setting AND clearing a password must invalidate every unlock cookie
     # already issued, so the epoch moves on both.
     if "password_hash" in fields:
@@ -186,7 +201,7 @@ def _settings_update(fields: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
     statement = sa.text(
         f"UPDATE artifacts SET {', '.join(assignments)}, updated_at = current_timestamp WHERE id = :__id"
     )
-    return statement, dict(fields)
+    return statement, params
 
 
 #: The head version of ``p`` — where the list reads the summary it shows and
@@ -223,6 +238,9 @@ def _row(mapping: Any) -> dict[str, Any] | None:
     ctx = row.get("created_by_context")
     if isinstance(ctx, str):
         row["created_by_context"] = json.loads(ctx)
+    questions = row.get("chat_suggested_questions")
+    if isinstance(questions, str):
+        row["chat_suggested_questions"] = json.loads(questions)
     return row
 
 

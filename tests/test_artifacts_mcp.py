@@ -1352,6 +1352,17 @@ def test_settings_chat_agent_none_clears():
     assert client.patch.call_args[1]["json"] == {"chat_agent_id": None}
 
 
+def test_settings_chat_suggested_questions_ride_the_patch():
+    """Issue #2983: the list is passed through as-is (the server validates
+    it); an empty list clears."""
+    _result, client = _call(
+        "artifact_settings", REF, chat_suggested_questions=["Why?", "How?"], responses={"patch": {"id": "P1"}}
+    )
+    assert client.patch.call_args[1]["json"] == {"chat_suggested_questions": ["Why?", "How?"]}
+    _result, client = _call("artifact_settings", REF, chat_suggested_questions=[], responses={"patch": {"id": "P1"}})
+    assert client.patch.call_args[1]["json"] == {"chat_suggested_questions": []}
+
+
 def test_share_get_resolves_group_names():
     state = {"visibility": "shared", "group_ids": ["g1"], "levels": {"g1": "manage"}}
     groups = [{"id": "g1", "name": "Finance", "is_everyone": False}]

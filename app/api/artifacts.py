@@ -234,6 +234,11 @@ class SettingsUpdate(BaseModel):
     # `422 invalid_chat_agent`.
     chat_enabled: bool | None = None
     chat_agent_id: str | None = None
+    # Suggested questions (issue #2983): up to five one-line questions a
+    # reader is offered as chips. An empty list or an explicit `null` clears
+    # them; an omitted key leaves them. `422 invalid_chat_questions` on a
+    # bad list, `409 artifact_chat_disabled` while the switch is off.
+    chat_suggested_questions: list[str] | None = None
 
     def fields(self) -> dict:
         result = {k: v for k, v in self.model_dump().items() if v is not None}
@@ -245,6 +250,8 @@ class SettingsUpdate(BaseModel):
             result["expiry_reminder_agent_id"] = None
         if "chat_agent_id" in self.model_fields_set and self.chat_agent_id is None:
             result["chat_agent_id"] = None
+        if "chat_suggested_questions" in self.model_fields_set and self.chat_suggested_questions is None:
+            result["chat_suggested_questions"] = None
         return result
 
 

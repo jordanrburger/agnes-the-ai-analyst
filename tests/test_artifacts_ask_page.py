@@ -452,3 +452,29 @@ def test_page_js_goes_back_to_the_pages_own_back_url():
     js = _code(PAGE_JS)
     assert "page.dataset.backUrl" in js
     assert 'back.href = "/artifacts/" + encodeURIComponent(artifactId)' not in js
+
+
+# ---------------------------------------------------------------------------
+# Suggested questions (issue #2983): the page carries the Editor's list as
+# JSON for js/artifact_ask.js, plus the chips container and the component
+# ---------------------------------------------------------------------------
+
+
+def test_the_ask_page_carries_the_suggested_questions_as_json(web_client, viewer_headers, fake_service, chat_on):
+    pub = _ask_pub(fake_service, "Questions doc")
+    fake_service.repo.update_settings(pub["id"], chat_suggested_questions=["Why <b>this</b>?", "How much?"])
+    r = web_client.get(f"/artifacts/{pub['id']}/ask", headers=viewer_headers)
+    assert r.status_code == 200, r.text
+    page = r.text.split('id="ask-page"', 1)[1].split(">", 1)[0]
+    assert "data-suggested-questions=" in page
+    # Jinja's tojson escapes for an HTML attribute: no raw tag survives.
+    assert "<b>" not in page and "How much?" in page
+    assert 'id="ask-suggested"' in r.text and "sq-chips" in r.text
+    assert "js/suggested_questions.js" in r.text and "css/suggested_questions.css" in r.text
+
+
+def test_the_ask_page_carries_an_empty_list_without_questions(web_client, viewer_headers, fake_service, chat_on):
+    pub = _ask_pub(fake_service, "Plain doc")
+    r = web_client.get(f"/artifacts/{pub['id']}/ask", headers=viewer_headers)
+    page = r.text.split('id="ask-page"', 1)[1].split(">", 1)[0]
+    assert 'data-suggested-questions="[]"' in page
