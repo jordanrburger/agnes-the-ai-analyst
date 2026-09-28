@@ -1,0 +1,44 @@
+/* web/src/patterns/patterns.css — layout the legacy per-page stylesheets do
+   not already provide. Everything else (`.page-header`, `.data-table`,
+   `.modal-backdrop`/`.modal-card`/`.modal-actions`, `.state-panel`) is the
+   app's existing design-system vocabulary, loaded globally by
+   app/web/templates/base_ds.html for every page including the SPA shell —
+   see the ADR-FE-6 amendment (Deviation 1) in the frontend contracts spec.
+   Colors and radii are `--ds-*` tokens only; there are no `--ds-space-*`
+   tokens yet, so gaps/padding below are literal pixels, matching the rest
+   of the codebase. */
+
+.index-toolbar {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0;
+}
+
+.index-toolbar__search {
+  flex: 1 1 auto;
+  max-width: 360px;
+  padding: 8px 12px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-btn);
+  background: var(--ds-surface);
+  color: var(--ds-text-primary);
+  font-size: 13.5px;
+}
+
+.index-toolbar__search::placeholder {
+  color: var(--ds-text-muted);
+}
+
+.page-header__back {
+  display: inline-block;
+  margin-bottom: 6px;
+  font-size: 13px;
+  color: var(--ds-text-secondary);
+  text-decoration: none;
+}
+
+.page-header__back:hover {
+  color: var(--ds-primary);
+  text-decoration: underline;
+}
