@@ -156,8 +156,11 @@ def collect_inventory(conn, user: dict) -> Inventory:
     except Exception as e:  # noqa: BLE001
         logger.warning("admin data-packages: could not read the table registry: %s", e)
 
+    # Every read below takes `browse_admin`'s own 100000-row limit: the rows
+    # are joined to its entries by id, so a smaller default here (`list()`
+    # caps at 200) silently rendered every later package as empty.
     try:
-        for pkg in pkg_repo.list():
+        for pkg in pkg_repo.list(limit=100000):
             tables = pkg_repo.list_tables(pkg["id"])
             source_types = sorted({registry_types.get(t["id"], "") for t in tables} - {""})
             inv.pkg_meta[pkg["id"]] = {
@@ -173,11 +176,14 @@ def collect_inventory(conn, user: dict) -> Inventory:
     )
 
     try:
-        for d in domains_repo.list(limit=10000):
-            summaries = domains_repo.list_items_of_domain(d["id"], limit=10000)
+        # One grouped query for the two numbers — `list_items_of_domain` loads
+        # every item's body, which scaled the page with the knowledge base.
+        counts = domains_repo.count_items_by_domain()
+        for d in domains_repo.list(limit=100000):
+            items, required = counts.get(d["id"], (0, 0))
             inv.dom_meta[d["id"]] = {
-                "items_count": len(summaries),
-                "required_count": sum(1 for s in summaries if s.get("is_required")),
+                "items_count": items,
+                "required_count": required,
                 "slug": d["slug"],
             }
     except Exception as e:  # noqa: BLE001

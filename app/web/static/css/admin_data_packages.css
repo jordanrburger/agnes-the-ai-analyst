@@ -7,7 +7,7 @@
   .adp-section + .adp-section { margin-top: 28px; }
 
   /* ── Rows ─────────────────────────────────────────────────────────────
-     `.data-table` (css/admin.css) carries the frame, the header rule and the
+     `.data-table` (style-custom.css) carries the frame, the header rule and the
      zebra; everything here is the two cells it has no opinion about — the
      name cell and the status chips. Nothing below restyles the shared table
      itself, per the admin-page shell's contract. */

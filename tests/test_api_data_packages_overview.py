@@ -124,6 +124,61 @@ class TestContract:
         names = [p["name"] for p in _overview(seeded_app)["packages"]]
         assert names == sorted(names)
 
+    def test_domain_counts_come_from_the_grouped_query(self, seeded_app, monkeypatch):
+        """Counts only: one grouped query, never a per-domain item-body load
+        (which scaled the page with the knowledge base). A domain the grouped
+        query omits has no items and reads 0 / 0."""
+        import src.repositories as repos
+
+        make = repos.memory_domains_repo
+        dom_id = make().create(
+            name="Counted",
+            slug=f"dom-{uuid.uuid4().hex[:8]}",
+            description=None,
+            icon=None,
+            color=None,
+            created_by="test",
+        )
+        empty_id = make().create(
+            name="Uncounted",
+            slug=f"dom-{uuid.uuid4().hex[:8]}",
+            description=None,
+            icon=None,
+            color=None,
+            created_by="test",
+        )
+
+        def _no_body_load(*_a, **_kw):
+            raise AssertionError("the index must not load item bodies to count them")
+
+        def _repo():
+            r = make()
+            monkeypatch.setattr(r, "count_items_by_domain", lambda: {dom_id: (3, 1)})
+            monkeypatch.setattr(r, "list_items_of_domain", _no_body_load)
+            return r
+
+        monkeypatch.setattr(repos, "memory_domains_repo", _repo)
+        domains = {d["id"]: d for d in _overview(seeded_app)["domains"]}
+        assert (domains[dom_id]["items_count"], domains[dom_id]["required_count"]) == (3, 1)
+        assert (domains[empty_id]["items_count"], domains[empty_id]["required_count"]) == (0, 0)
+
+    def test_packages_past_the_default_page_keep_their_facts(self, seeded_app, monkeypatch):
+        """`list()` defaults to 200 rows; the inventory joins its facts to
+        `browse_admin`'s entries by id, so it must read as far as that does."""
+        from src.repositories import data_packages_repo
+
+        seen: dict = {}
+        cls = type(data_packages_repo())
+        real = cls.list
+
+        def _spy(self, *a, **kw):
+            seen.setdefault("limit", kw.get("limit"))
+            return real(self, *a, **kw)
+
+        monkeypatch.setattr(cls, "list", _spy)
+        _overview(seeded_app)
+        assert (seen["limit"] or 0) >= 100000
+
     def test_unpackaged_tray_applies_the_distributable_fold(self, seeded_app):
         local = _register_table("loose_local")
         remote = _register_table("loose_remote", query_mode="remote")
