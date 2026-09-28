@@ -24,6 +24,9 @@
   section sitting directly in the main column, so it rendered unboxed while
   every card around it had one. The loader now swaps the placeholder for the
   section instead of filling it.
+- **The collection page's Facts section is a compact list instead of a card
+  per fact**, one hairline-separated row each, in the same type scale as the
+  file page's card.
 - **The collection page's Facts section names things instead of showing graph
   ids.** `client:northwind-trading` reads "Northwind Trading", type counts
   pluralize properly ("2 people", not "2 persons"), and attribute and edge
