@@ -1280,6 +1280,52 @@ def test_settings_remind_agent_none_clears(runner, api):
     assert patch_call[2]["json"] == {"expiry_reminder_agent_id": None}
 
 
+def test_settings_chat_flags_and_agent(runner, api):
+    """Ask Agnes (spec §5.2): `--chat/--no-chat` and `--chat-agent SLUG|id`
+    ride the same PATCH; the agent lands as `chat_agent_id`."""
+    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1"}))
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--chat", "--chat-agent", "companion-bot"])
+    assert result.exit_code == 0, result.output
+    patch_call = next(c for c in api.calls if c[0] == "PATCH")
+    assert patch_call[2]["json"] == {"chat_enabled": True, "chat_agent_id": "companion-bot"}
+
+    api.calls.clear()
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--no-chat"])
+    assert result.exit_code == 0, result.output
+    patch_call = next(c for c in api.calls if c[0] == "PATCH")
+    assert patch_call[2]["json"] == {"chat_enabled": False}
+
+
+def test_settings_chat_agent_none_clears(runner, api):
+    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1"}))
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--chat-agent", "none"])
+    assert result.exit_code == 0, result.output
+    patch_call = next(c for c in api.calls if c[0] == "PATCH")
+    assert patch_call[2]["json"] == {"chat_agent_id": None}
+
+
+def test_settings_readout_names_the_chat_fields(runner, api):
+    api.route(
+        "GET",
+        "/api/artifacts/p1",
+        httpx.Response(
+            200,
+            json={
+                "id": "p1",
+                "title": "Q3",
+                "chat_enabled": True,
+                "chat_available": False,
+                "chat_agent_id": "agt_1",
+                "chat_agent_name": "Companion",
+            },
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "settings", "p1"])
+    assert result.exit_code == 0, result.output
+    for line in ("chat_enabled=True", "chat_available=False", "chat_agent_id=agt_1", "chat_agent_name=Companion"):
+        assert line in result.output
+
+
 def test_links_prints_every_reader_url(runner, api):
     api.route(
         "GET",

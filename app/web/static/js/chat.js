@@ -5821,7 +5821,28 @@ function renderMessage(m) {
     return article;
   };
 
-  if (!parts) {
+  // A user row that carries the server's grounded selection block (a
+  // companion's question, copied here by "Open in full chat"): the quote as
+  // a text-only chip and the reader's own words, the way the companion page
+  // shows it — never the raw fenced block, and never through the Markdown
+  // renderer (the quote is author-controlled document text).
+  const grounded =
+    m.role === "user" && !parts && window.GroundedSelection ? window.GroundedSelection.split(m.content || "") : null;
+  if (grounded) {
+    const article = createMessageShell({ role: m.role, createdAt: m.created_at });
+    const body = article.querySelector(".msg-body");
+    const quote = document.createElement("span");
+    quote.className = "msg-selection-quote";
+    quote.textContent = grounded.quote;
+    body.appendChild(quote);
+    const question = document.createElement("div");
+    question.className = "msg-selection-question";
+    question.textContent = grounded.question;
+    body.appendChild(question);
+    primary = article;
+    tailArticle = article;
+    nodes.push(article);
+  } else if (!parts) {
     pushTextBubble(m.content);
     for (const tc of (m.tool_calls && m.tool_calls.length ? m.tool_calls : [])) {
       // A row can carry no `tool` name at all — the cancelled/interrupted

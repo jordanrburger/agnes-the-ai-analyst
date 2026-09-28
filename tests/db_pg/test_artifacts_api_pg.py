@@ -641,34 +641,87 @@ def test_routes_no_other_test_reaches_answer_through_their_response_models(state
 # -- Ask Agnes phase 2 groundwork: chat settings (migration 0170, spec §5.2) --
 
 
-def test_api_chat_settings_are_ignored_by_patch_and_absent_from_responses(state_backend, seeded_app_both, monkeypatch):
-    """Nothing per-artifact is user-visible before the reader-side surfaces
-    ship: PATCH drops the two keys (even with the instance switch on), and
-    neither the detail nor the list carries them once the service has
-    written them in-process."""
+def test_api_chat_settings_round_trip_with_the_agent_name_and_manager_only_pin(
+    state_backend, seeded_app_both, monkeypatch
+):
+    """The surfaces release (spec §5.2): PATCH writes both settings, the
+    response resolves the pinned agent's name server-side, ``chat_available``
+    joins the switch and the opt-in, and a plain Reader sees the opt-in and
+    availability but never whose agent is pinned."""
     _skip_unless_pg(state_backend)
-    from src.artifacts.service import service
     from src.repositories import agents_repo, artifacts_repo
 
     monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
     agents_repo().create(id="agt_chat", owner_user_id="analyst1", name="Chat Bot", slug="chat-bot")
     c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
-    pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
+    viewer = _auth(_other_user(state_backend))
+    pub = c.post(
+        "/api/artifacts", json={"markdown": "# X", "visibility": "instance", "instance_audience": "everyone"}, headers=tok
+    ).json()
     base = f"/api/artifacts/{pub['id']}"
 
     r = c.patch(base, json={"title": "T2", "chat_enabled": True, "chat_agent_id": "chat-bot"}, headers=tok)
     assert r.status_code == 200, r.text
-    assert r.json()["title"] == "T2"
-    row = artifacts_repo().get(pub["id"])
-    assert row["chat_enabled"] is False and row["chat_agent_id"] is None
-
-    service().update_settings(actor={"id": "analyst1"}, artifact_id=pub["id"], chat_enabled=True, chat_agent_id="chat-bot")
+    body = r.json()
+    assert body["title"] == "T2" and body["chat_enabled"] is True and body["chat_available"] is True
+    assert body["chat_agent_id"] == "agt_chat" and body["chat_agent_name"] == "Chat Bot"
     row = artifacts_repo().get(pub["id"])
     assert row["chat_enabled"] is True and row["chat_agent_id"] == "agt_chat"
+
     detail = c.get(base, headers=tok).json()
     (listed,) = c.get("/api/artifacts", headers=tok).json()["data"]
-    for body in (detail, listed, r.json()):
-        assert "chat_enabled" not in body and "chat_agent_id" not in body
+    for body in (detail, listed):
+        assert body["chat_agent_id"] == "agt_chat" and body["chat_agent_name"] == "Chat Bot"
+        assert body["chat_enabled"] is True and body["chat_available"] is True
+
+    reader_detail = c.get(base, headers=viewer).json()
+    (reader_listed,) = c.get("/api/artifacts", headers=viewer).json()["data"]
+    for body in (reader_detail, reader_listed):
+        assert body["chat_enabled"] is True and body["chat_available"] is True
+        assert "chat_agent_id" not in body and "chat_agent_name" not in body
+
+    # A Reader cannot change them (manage level, like every setting).
+    assert c.patch(base, json={"chat_enabled": False}, headers=viewer).status_code in (403, 404)
+
+    # Explicit null clears the pin; an omitted key leaves it alone.
+    r = c.patch(base, json={"chat_enabled": True}, headers=tok)
+    assert r.status_code == 200 and r.json()["chat_agent_id"] == "agt_chat"
+    r = c.patch(base, json={"chat_agent_id": None}, headers=tok)
+    assert r.status_code == 200, r.text
+    assert r.json()["chat_agent_id"] is None and r.json()["chat_agent_name"] is None
+    assert artifacts_repo().get(pub["id"])["chat_agent_id"] is None
+
+
+@pytest.mark.parametrize(
+    ("body", "status", "error"),
+    [
+        ({"chat_agent_id": "nobody"}, 422, "invalid_chat_agent"),
+        ({"chat_agent_id": "agt_other"}, 403, "chat_agent_not_owned"),
+    ],
+)
+def test_api_chat_agent_errors_are_typed(state_backend, seeded_app_both, monkeypatch, body, status, error):
+    _skip_unless_pg(state_backend)
+    from src.repositories import agents_repo
+
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    agents_repo().create(id="agt_other", owner_user_id="other1", name="Theirs", slug="theirs")
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
+    r = c.patch(f"/api/artifacts/{pub['id']}", json=body, headers=tok)
+    assert r.status_code == status, r.text
+    assert r.json()["detail"]["error"] == error
+
+
+def test_api_chat_settings_are_refused_while_the_switch_is_off(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    c, tok = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    pub = c.post("/api/artifacts", json={"markdown": "# X"}, headers=tok).json()
+    r = c.patch(f"/api/artifacts/{pub['id']}", json={"chat_enabled": True}, headers=tok)
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["error"] == "artifact_chat_disabled"
+    body = c.get(f"/api/artifacts/{pub['id']}", headers=tok).json()
+    assert body["chat_enabled"] is False and body["chat_available"] is False
 
 
 def test_deleting_an_agent_clears_every_artifact_pinned_to_it(state_backend, seeded_app_both, monkeypatch):

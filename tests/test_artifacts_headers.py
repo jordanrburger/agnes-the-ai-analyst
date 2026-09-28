@@ -482,3 +482,68 @@ def test_embed_diff_script_is_allowlisted(reader_client):
     response = reader_client.get("/_static/embed-diff.js")
     assert response.status_code == 200
     assert "agnes-embed-diff" in response.text
+
+
+# ---------------------------------------------------------------------------
+# ask mode (``?ask=1`` with a code minted for it) — the CSP half
+# ---------------------------------------------------------------------------
+#
+# The full redemption flow (a code minted on the main origin with
+# ``purpose="ask"``) is in ``tests/test_artifacts_embed_codes.py``; what is
+# pinned here is the policy itself and that the plain embed did not move.
+
+
+def test_embed_csp_ask_mode_keeps_the_reader_host_channel_and_the_parent():
+    from app.artifacts.headers import embed_csp
+
+    origin = "https://hub.localhost:8010"
+    plain = embed_csp(origin, _fx.MAIN_URL)
+    ask = embed_csp(origin, _fx.MAIN_URL, ask=True)
+    assert "connect-src 'none'" in plain
+    assert f"connect-src {origin}" in ask
+    assert "connect-src 'none'" not in ask
+    # Ask mode differs from the plain embed in that ONE directive: the
+    # sandbox, the parent and everything else are the same policy.
+    assert ask.replace(f"connect-src {origin}", "connect-src 'none'") == plain
+    assert _frame_ancestors(ask) == f"frame-ancestors {_fx.MAIN_URL}"
+    assert ask.startswith("sandbox allow-scripts")
+    assert "allow-same-origin" not in ask
+    # ...and it is exactly the reading page's policy with the parent named.
+    from app.artifacts.headers import content_csp
+
+    assert ask == content_csp(origin).replace("frame-ancestors 'none'", f"frame-ancestors {_fx.MAIN_URL}")
+
+
+def test_embed_csp_default_is_the_plain_embed():
+    from app.artifacts.headers import embed_csp
+
+    origin = "https://hub.localhost:8010"
+    assert embed_csp(origin, _fx.MAIN_URL) == embed_csp(origin, _fx.MAIN_URL, ask=False)
+
+
+def test_embed_csp_ask_mode_without_a_public_url_is_still_unframable():
+    from app.artifacts.headers import embed_csp
+
+    assert _frame_ancestors(embed_csp("https://hub.localhost:8010", "", ask=True)) == "frame-ancestors 'none'"
+
+
+def test_plain_embed_is_unchanged_by_the_ask_flag(reader_client, reader_state):
+    """Without a code minted for ask mode, ``?ask=1`` changes nothing: the
+    response is byte-for-byte the plain embed, headers included."""
+    plain = reader_client.get(f"/p/{SHARE}/v/1/embed")
+    flagged = reader_client.get(f"/p/{SHARE}/v/1/embed?ask=1")
+    assert plain.status_code == flagged.status_code == 200
+    assert plain.content == flagged.content
+    assert plain.headers["content-security-policy"] == flagged.headers["content-security-policy"]
+    assert "connect-src 'none'" in plain.headers["content-security-policy"]
+    assert b"ask-helper.js" not in flagged.content
+    assert b"data-token" not in flagged.content
+    for name in ("x-frame-options", "referrer-policy", "cache-control", "permissions-policy", "x-robots-tag"):
+        assert plain.headers.get(name) == flagged.headers.get(name), name
+
+
+def test_ask_helper_script_is_allowlisted(reader_client):
+    response = reader_client.get("/_static/ask-helper.js")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("application/javascript")
+    assert "ask-select" in response.text

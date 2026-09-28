@@ -8192,8 +8192,10 @@ def register_foundation_tools(
         expiry_reminder_days: int | str | None = None,
         expiry_remind_editors: bool | None = None,
         expiry_reminder_agent_id: str | None = None,
+        chat_enabled: bool | None = None,
+        chat_agent: str | None = None,
     ) -> dict:
-        """Change an artifact's settings — People & access and Lifecycle on the detail page; Editors.
+        """Change an artifact's settings — People & access, Lifecycle and Ask Agnes on the detail page; Editors.
 
         Only the fields you pass change; with none, this just reads the
         artifact (``artifact_get``). ``visibility`` is owner-only and is its
@@ -8238,9 +8240,24 @@ def register_foundation_tools(
                                    ``"none"`` to clear it. Owner or admin only
                                    (it runs as the owner): an Editor gets
                                    ``403 agent_owner_only``.
+            chat_enabled:         "Ask Agnes" on this artifact — the reader
+                                   menu's "Ask Agnes" entry and the companion
+                                   page. Needs the instance switch
+                                   ``artifacts.chat.enabled`` (``409
+                                   artifact_chat_disabled`` otherwise).
+            chat_agent:           Slug (or id) of an agent YOU own whose
+                                   instructions the companion adopts, or
+                                   ``"none"`` to clear it. The agent lends
+                                   only its instructions — the reader's own
+                                   access applies. ``403 chat_agent_not_owned``
+                                   for someone else's agent, ``422
+                                   invalid_chat_agent`` for none of yours.
 
-        Returns the updated artifact row. Mirrors ``PATCH /api/artifacts/{id}``
-        (+ ``PUT .../visibility``) and ``agnes artifact settings``.
+        Returns the updated artifact row (with ``chat_enabled``,
+        ``chat_available`` — the switch AND the opt-in — and, for managers,
+        ``chat_agent_id`` / ``chat_agent_name``). Mirrors
+        ``PATCH /api/artifacts/{id}`` (+ ``PUT .../visibility``) and
+        ``agnes artifact settings``.
         """
         artifact_id = await _artifact_id(artifact_id)
         fields: dict[str, Any] = {
@@ -8255,6 +8272,7 @@ def register_foundation_tools(
                 "readership_enabled": readership_enabled,
                 "presentation": presentation,
                 "expiry_remind_editors": expiry_remind_editors,
+                "chat_enabled": chat_enabled,
             }.items()
             if v is not None
         }
@@ -8283,6 +8301,9 @@ def register_foundation_tools(
             fields["expiry_reminder_agent_id"] = (
                 None if expiry_reminder_agent_id.strip().lower() == "none" else expiry_reminder_agent_id
             )
+        if chat_agent is not None:
+            # Same "none" sentinel: an explicit JSON null clears the pin.
+            fields["chat_agent_id"] = None if chat_agent.strip().lower() == "none" else chat_agent
         result: dict | None = None
         if visibility is not None:
             result = await _artifact_call(

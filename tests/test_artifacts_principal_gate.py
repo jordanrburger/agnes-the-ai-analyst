@@ -269,7 +269,17 @@ def test_a_principal_cannot_filter_by_the_humans_private_tags(api, make):
     assert api.repo.list_calls == []
 
 
-_REMINDER_FIELDS = {"expiry_reminder_agent_id": "agt-r", "expiry_remind_editors": True}
+_REMINDER_FIELDS = {
+    "expiry_reminder_agent_id": "agt-r",
+    "expiry_remind_editors": True,
+    # Ask Agnes (spec §5.2): whose agent is pinned is a manager's detail;
+    # the opt-in and its availability stay reader-visible.
+    "chat_agent_id": "agt-c",
+    "chat_agent_name": "Companion",
+    "chat_enabled": True,
+    "chat_available": True,
+}
+_MANAGER_ONLY = ("expiry_reminder_agent_id", "expiry_remind_editors", "chat_agent_id", "chat_agent_name")
 
 
 @pytest.mark.parametrize(
@@ -296,8 +306,9 @@ def test_reminder_fields_follow_the_principals_own_level_on_list_and_detail(api,
     assert detail.status_code == 200, detail.text
     (listed,) = client.get("/api/artifacts").json()["data"]
     for body in (detail.json(), listed):
-        assert ("expiry_reminder_agent_id" in body) is sees
-        assert ("expiry_remind_editors" in body) is sees
+        for key in _MANAGER_ONLY:
+            assert (key in body) is sees, key
+        assert body["chat_enabled"] is True and body["chat_available"] is True
 
 
 def test_list_row_without_caller_edits_fails_closed(api, monkeypatch):
@@ -306,7 +317,14 @@ def test_list_row_without_caller_edits_fails_closed(api, monkeypatch):
     row = {**api.repo.rows["art-private"], **_REMINDER_FIELDS}
     monkeypatch.setattr(api.repo, "list_view", lambda uid, **kw: ([dict(row)], 1))
     (listed,) = api.as_({"id": "u-reader", "email": "r@example.com"}).get("/api/artifacts").json()["data"]
-    assert "expiry_reminder_agent_id" not in listed and "expiry_remind_editors" not in listed
+    assert not any(key in listed for key in _MANAGER_ONLY)
+    assert listed["chat_enabled"] is True and listed["chat_available"] is True
+
+
+def test_manager_only_fields_are_exactly_the_pinned_set():
+    from app.api.artifacts import _MANAGER_ONLY_FIELDS
+
+    assert tuple(_MANAGER_ONLY_FIELDS) == _MANAGER_ONLY
 
 
 def test_a_person_lists_unrestricted(api):

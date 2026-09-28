@@ -2367,6 +2367,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         # per-SECTION statement and stays as it is — conservative, never
         # under-claiming — so the honest per-KEY answer lives in the hint the
         # operator reads next to the input.
+        "companion_copy_stale_after_seconds": {
+            "kind": "int",
+            "default": 1800,
+            "hint": (
+                "Ask Agnes in artifacts: when a companion conversation is copied into "
+                "a full chat and no session status was ever published for it, an "
+                "unanswered question younger than this many seconds counts as an "
+                "answer still being written (the copy is refused with companion_busy); "
+                "older, it is taken as abandoned and copied. Read per call."
+            ),
+        },
         "concurrency_per_user": {
             "kind": "int",
             "default": _chat_config_default("concurrency_per_user"),
