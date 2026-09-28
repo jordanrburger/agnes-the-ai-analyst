@@ -7061,10 +7061,14 @@ const _FENCE_LINE_RE = /^ {0,3}(`{3,}|~{3,})/;
  *  reads one: a bullet or a `1.`/`1)` ordinal, then a space or the line end. */
 const _LIST_MARKER_RE = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:\s|$)/;
 /** A line that CONTINUES the block above a blank line whatever that block
- *  is: four spaces or a tab (indented code, or content of a nested item). */
-const _INDENTED_RE = /^(?: {4}|\t)/;
+ *  is: indented to column four (indented code, or content of a nested item).
+ *  A tab reaches the next multiple of four, so up to three spaces then a tab
+ *  is as deep as four spaces — marked expands it that way. */
+const _INDENTED_RE = /^(?: {4}| {0,3}\t)/;
 /** A line that continues a LIST above a blank line: one to three spaces, or
- *  another marker.
+ *  another marker. Only non-blank lines reach this test, so "one to three
+ *  spaces" is enough: whatever follows them — text, a tab, a marker — the
+ *  line sits inside the item.
  *
  *  A list item's next paragraph continues at the item's content column —
  *  two spaces under `- `, three under `1. ` — so what counts as "indented
@@ -7081,7 +7085,7 @@ const _INDENTED_RE = /^(?: {4}|\t)/;
  *  prose is a fresh paragraph, and reading it as a continuation would hold
  *  the whole answer open — an answer written entirely as indented paragraphs
  *  would never seal at all (review on #2999). */
-const _CONTINUES_LIST_RE = /^(?: {1,3}\S|(?:[-*+]|\d{1,9}[.)])(?:\s|$))/;
+const _CONTINUES_LIST_RE = /^(?: {1,3}|(?:[-*+]|\d{1,9}[.)])(?:\s|$))/;
 
 /** The furthest offset in `text` at or after `from` where every block before
  *  it is closed: the end of a blank line outside a fence whose next non-blank

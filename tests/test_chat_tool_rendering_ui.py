@@ -791,6 +791,8 @@ def test_last_sealable_boundary_keeps_a_list_item_paragraph_in_its_list():
         "indented_prose": "  One.\n\n  Two.\n\n  Three\n",
         "list_then_prose_then_indented": "- a\n\n  b\n\nOutside\n\n  Indented\n",
         "marker_after_prose": "Prose.\n\n- first item\n\n  its paragraph\n",
+        "space_tab_in_list": "- a\n\n  \tcode\n",
+        "space_tab_under_prose": "Prose.\n\n  \tcode\n",
     }
     script = (
         fn
@@ -816,6 +818,8 @@ def test_last_sealable_boundary_keeps_a_list_item_paragraph_in_its_list():
     assert res["marker_after_prose"] == c["marker_after_prose"].index("- first"), (
         "a marker under prose opens a fresh list; the paragraph under it stays in the item"
     )
+    assert res["space_tab_in_list"] == 0, "spaces then a tab reach column four the way marked expands them"
+    assert res["space_tab_under_prose"] == 0, "under prose too: column four is indented code, which continues"
 
 
 def test_streaming_safe_text_executable():
