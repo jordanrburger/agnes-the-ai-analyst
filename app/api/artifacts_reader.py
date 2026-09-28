@@ -1507,7 +1507,13 @@ def _agent_may_read(ctx: ReaderContext) -> bool:
     return at_least(agent_read_level(ctx.user, ctx.artifact, str(ctx.artifact.get("share_id") or "")), "read")
 
 
-def _menu_tail(ctx: ReaderContext) -> bytes | None:
+def _reader_may_chat(ctx: ReaderContext, request: Request) -> bool:
+    from app.api.chat import user_may_start_chat
+
+    return user_may_start_chat(request.app, ctx.user)
+
+
+def _menu_tail(ctx: ReaderContext, request: Request) -> bytes | None:
     """The reader-menu tag, when this artifact has the menu on.
 
     Appended to the RESPONSE, after the last byte. Browsers execute a trailing
@@ -1529,7 +1535,11 @@ def _menu_tail(ctx: ReaderContext) -> bytes | None:
     # the same ``agent_read_level`` the discuss context and the agent read
     # routes resolve through (a password-protected public link without a
     # grant would otherwise show a dead link).
-    if ctx.actor is not None and not ctx.read_only and _agent_may_read(ctx):
+    #
+    # ...and only to a reader who could start that chat at all (chat on for
+    # the instance, the `chat` grant through the same check the chat API
+    # gates on) — otherwise the link lands on a no-access page.
+    if ctx.actor is not None and not ctx.read_only and _agent_may_read(ctx) and _reader_may_chat(ctx, request):
         origin = main_origin()
         if origin:
             # The share id, never the internal id: only the share id opens a
@@ -1831,7 +1841,7 @@ def _status_tail(ctx: ReaderContext, number: int | None) -> bytes:
     return ("\n" + tag).encode("utf-8")
 
 
-def _tail(ctx: ReaderContext, number: int | None = None, *, head: bool = False) -> bytes | None:
+def _tail(ctx: ReaderContext, request: Request, number: int | None = None, *, head: bool = False) -> bytes | None:
     """Everything appended to a document response, in one place.
 
     ``head`` marks the head route ``/p/{s}``, the only one where
@@ -1840,7 +1850,7 @@ def _tail(ctx: ReaderContext, number: int | None = None, *, head: bool = False) 
     parts = [
         part
         for part in (
-            _menu_tail(ctx),
+            _menu_tail(ctx, request),
             _present_tail(ctx, head=head),
             _status_tail(ctx, number),
             _data_tail(ctx, number),
@@ -1861,7 +1871,7 @@ def head_document(request: Request, ctx: ReaderContext = _READ) -> Response:
     return _document_response(
         stream,
         request=request,
-        tail=_tail(ctx, pub["head_version"], head=True),
+        tail=_tail(ctx, request, pub["head_version"], head=True),
         head=_ai_snippet(ctx, pub["head_version"]),
     )
 
@@ -1904,7 +1914,7 @@ def one_version(request: Request, number: int, raw: int = 0, ctx: ReaderContext 
     stream = _open_document(ctx, number, source="raw" if raw else "page")
     if raw:
         return _document_response(stream, request=request)
-    return _document_response(stream, request=request, tail=_tail(ctx, number), head=_ai_snippet(ctx, number))
+    return _document_response(stream, request=request, tail=_tail(ctx, request, number), head=_ai_snippet(ctx, number))
 
 
 @router.get("/p/{share_id}/v/{number}/embed", dependencies=[Depends(_require_host_scope)])

@@ -100,6 +100,44 @@ _DELIVERY_FAILED_AFTER_PERSIST_MESSAGE = "Your message was saved, but the agent 
 require_chat_access = require_resource_access(ResourceType.CHAT, "chat")
 
 
+def chat_is_available(app: Any) -> bool:
+    """Whether a chat session could be started on this instance right now.
+
+    "Enabled" is not "running": startup can leave ``chat_config.enabled``
+    true while ``chat_manager`` is None after a provider/secret/runtime
+    failure, and every chat call then answers 503 ``chat_disabled``
+    (:func:`_get_manager`). But the manager is only expected in a process
+    holding the gateway role: in a role-split deployment the api replicas
+    serve pages (and the artifact reader host) while the proxy sends
+    ``/api/chat/*`` to the gateway, so an absent local manager there means
+    "chat lives elsewhere", not "chat is down"."""
+    from app.roles import Role, role_enabled
+
+    cfg = getattr(app.state, "chat_config", None)
+    if not (cfg and cfg.enabled):
+        return False
+    return getattr(app.state, "chat_manager", None) is not None or not role_enabled(Role.GATEWAY)
+
+
+def user_may_start_chat(app: Any, user: Any) -> bool:
+    """Whether ``user`` could create a chat session: chat is available
+    (:func:`chat_is_available`) and they pass the SAME resource check
+    :data:`require_chat_access` gates every chat route on (``can_access`` on
+    the ``chat`` singleton — god-mode included). A restricted principal is
+    refused a session outright (:func:`_reject_restricted_principal`), so it
+    never qualifies. For surfaces that offer a way INTO chat (the artifact
+    reader's "Discuss in Agnes") and must not offer a dead end."""
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict) or not user.get("id"):
+        return False
+    if not chat_is_available(app):
+        return False
+    from app.auth.access import can_access
+
+    return bool(can_access(user["id"], ResourceType.CHAT.value, "chat"))
+
+
 def _reject_restricted_principal(user: object, what: str) -> None:
     """403 a co-session / agent-session caller before the handler subscripts ``user``.
 
