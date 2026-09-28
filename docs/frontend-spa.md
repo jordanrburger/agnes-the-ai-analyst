@@ -72,6 +72,51 @@ entry is still `spa: false` and React ships unflipped.
    the Jinja twin already gives); and a `seed` plus a template `path` entry in
    `web/gates/pages.json` so the gates have a concrete id to render against.
 
+## `IndexPage`: sections and facets
+
+`IndexPage` has two modes, chosen by its props (a discriminated union):
+
+- **Single list** — `query`, `search?`, `primaryAction?`, `body`. One table
+  under the page header; the pilot `/admin/knowledge-digests` is the example.
+- **Sections** — `sections`, a fragment of `<IndexSection>` elements, and no
+  `query`/`body`. Use it when one index inventories **more than one kind of
+  row** (packages and memory domains on one page). Elements rather than an
+  array of props, so each section keeps its own row type.
+
+Both modes take `notice?`, a page-level strip (a `Note` warning) rendered
+under the header, above the list(s).
+
+An `IndexSection` is one titled list: an `.apg-sechead` head (`title`,
+`meta`, `actions`), then an `.fbar` toolbar — search, the `FacetFilter` menu
+and a "V of N <noun>" count — the `FacetChips` row, and an `IndexBody`. The
+head always renders; when the query returns no rows, `empty` replaces the
+toolbar and table, as the legacy `{% if … %}{% else %}<div class="empty-state">`
+does. Facets follow `filter_toolbar.js`: AND across facets, OR within one,
+chips collapse past three values, and a facet with no values is left out of
+the menu. The pure logic lives in `web/src/patterns/facets.ts`.
+
+```tsx
+<IndexPage
+  header={{ title: 'Data Packages & Memory Domains' }}
+  notice={orphans > 0 && <Note tone="warn">…</Note>}
+  sections={
+    <>
+      <IndexSection<Pkg>
+        title="Data Packages"
+        actions={<a href="/admin/data-packages/new">+ New package</a>}
+        query={packages}
+        search={{ label: 'Search data packages', value, onChange, matches }}
+        facets={{ label: 'Filter data packages', list: PACKAGE_FACETS, selection, onChange: setSelection }}
+        count={{ noun: 'package' }}
+        empty={<div className="empty-state">…</div>}
+        body={{ columns, rowKey: (p) => p.id, messages }}
+      />
+      <IndexSection<Domain> title="Memory Domains" … />
+    </>
+  }
+/>
+```
+
 ## Dev loop
 
 ```bash

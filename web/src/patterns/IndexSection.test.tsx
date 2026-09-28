@@ -4,7 +4,11 @@ import { describe, expect, it } from 'vitest'
 import { IndexSection } from './IndexSection'
 import type { FacetSelection } from './facets'
 
-interface Row { id: string; name: string; shared: string }
+interface Row {
+  id: string
+  name: string
+  shared: string
+}
 const ok = (data: Row[]) => ({ data, isPending: false, isError: false })
 const rows: Row[] = [
   { id: '1', name: 'Revenue', shared: 'Shared' },
@@ -20,14 +24,33 @@ function Harness({ data = rows }: { data?: Row[] }) {
       actions={<a href="/admin/data-packages/new?from=admin">+ New package</a>}
       query={ok(data)}
       toolbarLabel="Search and filter data packages"
-      search={{ label: 'Search data packages', placeholder: 'Search packages…', value: term, onChange: setTerm, matches: (r, t) => r.name.toLowerCase().includes(t.toLowerCase()) }}
-      facets={{ label: 'Filter data packages', list: [{ key: 'shared', label: 'Sharing', values: (r) => [r.shared] }], selection: sel, onChange: setSel }}
+      search={{
+        label: 'Search data packages',
+        placeholder: 'Search packages…',
+        value: term,
+        onChange: setTerm,
+        matches: (r, t) => r.name.toLowerCase().includes(t.toLowerCase()),
+      }}
+      facets={{
+        label: 'Filter data packages',
+        list: [{ key: 'shared', label: 'Sharing', values: (r) => [r.shared] }],
+        selection: sel,
+        onChange: setSel,
+      }}
       count={{ noun: 'package' }}
-      empty={<div className="empty-state"><h3>No Data Packages yet</h3></div>}
+      empty={
+        <div className="empty-state">
+          <h3>No Data Packages yet</h3>
+        </div>
+      }
       body={{
         columns: [{ id: 'name', header: 'Package', cell: (r) => r.name }],
         rowKey: (r) => r.id,
-        messages: { loading: 'Loading…', empty: 'None', nothingFound: 'No packages match these filters.' },
+        messages: {
+          loading: 'Loading…',
+          empty: 'None',
+          nothingFound: 'No packages match these filters.',
+        },
       }}
     />
   )

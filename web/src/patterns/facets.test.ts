@@ -1,14 +1,31 @@
 import { describe, expect, it } from 'vitest'
-import { applyFacets, appliedCount, chipValues, countText, facetOptions, type Facet } from './facets'
+import {
+  applyFacets,
+  appliedCount,
+  chipValues,
+  countText,
+  facetOptions,
+  type Facet,
+} from './facets'
 
-interface Row { name: string; shared: string; tier: string[]; cat: string }
+interface Row {
+  name: string
+  shared: string
+  tier: string[]
+  cat: string
+}
 const rows: Row[] = [
   { name: 'a', shared: 'Shared', tier: ['Automatic'], cat: 'Finance' },
   { name: 'b', shared: 'Shared', tier: ['Automatic', 'Optional'], cat: '' },
   { name: 'c', shared: 'Not shared', tier: [], cat: 'Sales' },
 ]
 const shared: Facet<Row> = { key: 'shared', label: 'Sharing', values: (r) => [r.shared] }
-const tier: Facet<Row> = { key: 'tier', label: 'Access for any group', values: (r) => r.tier, multi: true }
+const tier: Facet<Row> = {
+  key: 'tier',
+  label: 'Access for any group',
+  values: (r) => r.tier,
+  multi: true,
+}
 const cat: Facet<Row> = { key: 'cat', label: 'Category', values: (r) => (r.cat ? [r.cat] : []) }
 
 describe('facetOptions', () => {
@@ -33,7 +50,10 @@ describe('applyFacets', () => {
     expect(applyFacets(rows, [tier], { tier: ['Optional'] }).map((r) => r.name)).toEqual(['b'])
   })
   it('drops a row with no value for a selected facet', () => {
-    expect(applyFacets(rows, [tier], { tier: ['Automatic'] }).map((r) => r.name)).toEqual(['a', 'b'])
+    expect(applyFacets(rows, [tier], { tier: ['Automatic'] }).map((r) => r.name)).toEqual([
+      'a',
+      'b',
+    ])
   })
 })
 

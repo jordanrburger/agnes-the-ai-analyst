@@ -20,15 +20,33 @@ export interface IndexSearch<T> {
 
 export type PrimaryAction = { label: string } & ({ onClick: () => void } | { href: string })
 
-export interface IndexPageProps<T> {
+interface IndexPageBase {
   header: PageHeaderProps
   intro?: ReactNode
+  /** A page-level strip above the list(s) — e.g. a `Note` warning. */
+  notice?: ReactNode
+  children?: ReactNode // dialogs (ConfirmAction, the page's edit dialog) and toasts
+}
+
+export interface IndexPageSingle<T> {
   query: QueryLike<T[]>
   search?: IndexSearch<T>
   primaryAction?: PrimaryAction
   body: Omit<IndexBodyProps<T>, 'rows' | 'state'>
-  children?: ReactNode // dialogs (ConfirmAction, the page's edit dialog) and toasts
+  sections?: never
 }
+
+export interface IndexPageSections {
+  /** One or more `<IndexSection>`s — elements, not an array of props, so each
+      section keeps its own row type. */
+  sections: ReactNode
+  query?: never
+  search?: never
+  primaryAction?: never
+  body?: never
+}
+
+export type IndexPageProps<T> = IndexPageBase & (IndexPageSingle<T> | IndexPageSections)
 
 function deriveState<T>(query: QueryLike<T[]>, rows: T[], term: string): ViewState | 'ready' {
   if (query.isPending) return 'loading'
@@ -53,47 +71,54 @@ function PrimaryActionButton({ action }: { action: PrimaryAction }) {
   )
 }
 
-/** The index/list archetype: a page header, an optional search-plus-primary-
-    action toolbar, and a table body that renders one of the six view states
-    or the ready rows — the pilot (`/admin/knowledge-digests`) recomposed. */
-export function IndexPage<T>({
-  header,
-  intro,
-  query,
-  search,
-  primaryAction,
-  body,
-  children,
-}: IndexPageProps<T>) {
-  const all = query.data ?? []
-  const term = search?.value ?? ''
-  const rows = search && term.trim() !== '' ? all.filter((row) => search.matches(row, term)) : all
-  const state = deriveState(query, rows, term)
-
+/** The index/list archetype. Single-list mode (the pilot,
+    `/admin/knowledge-digests`) is a header, an optional search-plus-primary-
+    action toolbar and one table body that renders one of the six view states
+    or the ready rows. Sections mode stacks titled `IndexSection`s under one
+    header, for pages that inventory more than one kind of thing. */
+export function IndexPage<T>(props: IndexPageProps<T>) {
+  const { header, intro, notice, children } = props
   return (
     <>
       <div className="index-page">
         <PageHeader {...header} />
         {intro}
-        {(search || primaryAction) && (
-          <div className="index-toolbar">
-            {search && (
-              <input
-                type="search"
-                className="index-toolbar__search"
-                placeholder={search.placeholder}
-                aria-label={search.label}
-                autoComplete="off"
-                value={search.value}
-                onChange={(e) => search.onChange(e.target.value)}
-              />
-            )}
-            {primaryAction && <PrimaryActionButton action={primaryAction} />}
-          </div>
+        {notice}
+        {props.sections !== undefined ? (
+          props.sections
+        ) : (
+          <SingleList {...(props as IndexPageSingle<T>)} />
         )}
-        <IndexBody {...body} rows={rows} state={state} />
       </div>
       {children}
+    </>
+  )
+}
+
+function SingleList<T>({ query, search, primaryAction, body }: IndexPageSingle<T>) {
+  const all = query.data ?? []
+  const term = search?.value ?? ''
+  const rows = search && term.trim() !== '' ? all.filter((row) => search.matches(row, term)) : all
+  const state = deriveState(query, rows, term)
+  return (
+    <>
+      {(search || primaryAction) && (
+        <div className="index-toolbar">
+          {search && (
+            <input
+              type="search"
+              className="index-toolbar__search"
+              placeholder={search.placeholder}
+              aria-label={search.label}
+              autoComplete="off"
+              value={search.value}
+              onChange={(e) => search.onChange(e.target.value)}
+            />
+          )}
+          {primaryAction && <PrimaryActionButton action={primaryAction} />}
+        </div>
+      )}
+      <IndexBody {...body} rows={rows} state={state} />
     </>
   )
 }
