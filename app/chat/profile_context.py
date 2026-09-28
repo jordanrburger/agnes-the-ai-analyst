@@ -18,9 +18,26 @@ lazily, so this module never drags an API router into the chat package.
 
 from __future__ import annotations
 
+import dataclasses
+import json
+import logging
 from typing import Any
 
-from app.chat.profiles import AGENT_BUILDER_SLUG, ARTIFACT_DISCUSS_SLUG
+from app.chat.profiles import AGENT_BUILDER_SLUG, ARTIFACT_DISCUSS_SLUG, ChatProfile, get_profile
+
+logger = logging.getLogger(__name__)
+
+#: Where ``ChatManager.create_session`` shares a profiled session's slug and
+#: its create-time context (``{"profile", "context"}``, JSON) with every other
+#: process: a second gateway attaching the session, and the api process that
+#: packs the ``kai-agent`` workspace (``GET /api/kai/workspace``). Spawn-time
+#: only, expires with the manager's TTL.
+PROFILE_KV_PREFIX = "chat:profile:"
+
+#: Longest artifact title the chat's "Discussing: <title> (vN)" line carries
+#: (:func:`profile_subject_summary`). Author-written and unbounded at the
+#: source; the line is one compact row, not a heading.
+SUBJECT_TITLE_MAX = 120
 
 
 def profile_takes_context(profile: str) -> bool:
@@ -136,3 +153,157 @@ def _artifact_discuss_context(context: dict[str, Any], user: dict[str, Any]) -> 
         f"(head version {pub.get('head_version')}). Start by reading it with "
         "artifact_read."
     )
+
+
+# ---------------------------------------------------------------------------
+# Which profile a session runs under — ONE answer for every provider
+# ---------------------------------------------------------------------------
+
+
+def recall_shared_profile(chat_id: str) -> tuple[str | None, str | None]:
+    """``(slug, context)`` another process shared for ``chat_id`` under
+    :data:`PROFILE_KV_PREFIX`, or ``(None, None)``. Never raises: an
+    unreachable coordination backend degrades to the row alone."""
+    from app.coordination.base import CoordinationUnavailable
+    from app.coordination.factory import coordination
+
+    try:
+        raw = coordination().kv_get(PROFILE_KV_PREFIX + chat_id)
+    except CoordinationUnavailable:
+        return None, None
+    if not raw:
+        return None, None
+    try:
+        data = json.loads(raw)
+    except ValueError:
+        return None, None
+    if not isinstance(data, dict):
+        return None, None
+    slug = data.get("profile")
+    ctx = data.get("context")
+    return (
+        slug if isinstance(slug, str) and slug else None,
+        ctx if isinstance(ctx, str) and ctx else None,
+    )
+
+
+def rebuild_profile_context(session: Any, profile: str, owner: dict[str, Any] | None = None) -> str | None:
+    """Re-render a profiled session's context from the row that names it.
+
+    A context is DERIVED state — the agent being built, the artifact being
+    discussed — so a respawn rebuilds it instead of restoring a copy, and gets
+    a fresher one than the session was created with. That is also why no
+    column stores it: ``profile_subject_id`` plus the owner is the whole
+    input. Rendered as the session's OWN user (``owner`` is used only when it
+    is that user), under the same access rule the create route applied.
+
+    Never raises. Without a context the session keeps the persona alone.
+    """
+    subject = getattr(session, "profile_subject_id", None)
+    if not subject or not profile_takes_context(profile):
+        return None
+    try:
+        user_email = getattr(session, "user_email", None)
+        if not (isinstance(owner, dict) and owner.get("email") and owner.get("email") == user_email):
+            from src.repositories import users_repo
+
+            owner = users_repo().get_by_email(user_email) if user_email else None
+        if not owner:
+            return None
+        return render_profile_context(profile, profile_context_from_subject(profile, subject), owner)
+    except Exception:
+        logger.warning(
+            "chat: could not rebuild the profile context of session %s — it runs with the persona alone",
+            getattr(session, "id", "?"),
+            exc_info=True,
+        )
+        return None
+
+
+def resolve_session_profile(
+    session: Any,
+    *,
+    slug: str | None = None,
+    context: str | None = None,
+    owner: dict[str, Any] | None = None,
+) -> ChatProfile | None:
+    """The static profile ``session`` runs under — its persona with the
+    session's own context appended — or ``None`` for an unprofiled session.
+
+    The single resolution BOTH delivery paths use: the native providers'
+    spawn (``ChatManager._spawn_live``, which materializes the result into the
+    session directory) and the ``kai-agent`` workspace tarball
+    (``app/api/kai.py::_build_workspace_archive``), which that engine reads
+    instead of any directory. They used to disagree — the tarball never
+    consulted the profile at all, so every Studio, builder and Discuss session
+    ran as a plain chat there.
+
+    Sources, first hit wins: the caller's in-process hints (``slug`` /
+    ``context`` — the creating gateway's own dictionaries), then the shared
+    KV entry (:func:`recall_shared_profile`), then the session ROW
+    (``profile``, with the context rebuilt from ``profile_subject_id``). The
+    row outlives both others, and it is what an api process that shares no
+    filesystem with the gateway can always read. Best-effort on the context:
+    a render failure keeps the persona alone.
+    """
+    chat_id = getattr(session, "id", None)
+    if not slug and chat_id:
+        slug, shared_ctx = recall_shared_profile(str(chat_id))
+        context = context or shared_ctx
+    if not slug:
+        slug = getattr(session, "profile", None)
+    profile = get_profile(slug) if slug else None
+    if profile is None:
+        return None
+    if not context:
+        context = rebuild_profile_context(session, slug, owner)
+    if context:
+        # A copy, not a mutation: profiles are shared module constants.
+        profile = dataclasses.replace(profile, claude_md=profile.claude_md.rstrip() + "\n\n" + context.strip() + "\n")
+    return profile
+
+
+# ---------------------------------------------------------------------------
+# What a client shows about a session's subject
+# ---------------------------------------------------------------------------
+
+
+def profile_subject_summary(profile: str | None, subject: str | None, user: Any) -> dict[str, Any] | None:
+    """What the web chat shows above a profiled conversation — today only an
+    ``artifact-discuss`` session's "Discussing: <title> (vN)" line:
+    ``{"kind": "artifact", "title", "version", "url"}``, or ``None``.
+
+    Resolved as ``user`` under the SAME rule the discuss context and the agent
+    read routes use (``resolve_agent_artifact`` + ``agent_read_level``), so a
+    grant holder and a grantless public-link reader addressing by the current
+    share id both get it, and a caller who has lost access gets nothing. The
+    title is untrusted author text: it goes to the client (which renders it as
+    text only), truncated to :data:`SUBJECT_TITLE_MAX`, and never into a
+    prompt. Cosmetic, so it never raises.
+    """
+    if profile != ARTIFACT_DISCUSS_SLUG or not subject:
+        return None
+    try:
+        from app.artifacts.access import agent_read_level, at_least, resolve_agent_artifact
+        from app.auth.session_principal import PRINCIPAL_TYPES
+
+        if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict):
+            return None
+        pub = resolve_agent_artifact(subject)
+        if pub is None or not at_least(agent_read_level(user, pub, subject), "read"):
+            return None
+        from app.instance_config import artifacts_config
+        from src.artifacts.service import reader_urls_for
+
+        title = str(pub.get("title") or "")
+        if len(title) > SUBJECT_TITLE_MAX:
+            title = title[: SUBJECT_TITLE_MAX - 1] + "\u2026"
+        return {
+            "kind": "artifact",
+            "title": title,
+            "version": pub.get("head_version"),
+            "url": reader_urls_for(pub, artifacts_config()).get("url"),
+        }
+    except Exception:
+        logger.warning("chat: could not summarise the subject %s of a %s session", subject, profile, exc_info=True)
+        return None

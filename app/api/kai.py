@@ -1180,6 +1180,8 @@ def _workspace_source() -> tuple[Path, bool]:
 #: `WorkdirManager` writes on a native sandbox (`app/chat/workdir.py`), which
 #: is what the Claude Agent SDK reads as the project's instructions.
 _WORKSPACE_PROMPT_ARCNAME = "CLAUDE.md"
+#: Where an agent's active memories land — kept for a profiled session too.
+_AGENT_MEMORY_ARCNAME = ".claude/agent-memory.md"
 
 
 def _editor_prompt_overrides_a_git_template() -> bool:
@@ -1343,10 +1345,42 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
             members[f".claude/skills/{profile.skill_name}/SKILL.md"] = profile.skill_body.encode("utf-8")
         memories = agent_profile.render_memories(agent)
         if memories:
-            members[".claude/agent-memory.md"] = memories.encode("utf-8")
+            members[_AGENT_MEMORY_ARCNAME] = memories.encode("utf-8")
         return members
     except Exception:
         logger.warning("kai workspace: agent overlay unavailable, shipping without it", exc_info=True)
+        return {}
+
+
+def _profile_workspace_members(session: Any, owner: dict[str, Any] | None = None) -> dict[str, bytes]:
+    """The static chat profile's overlay for this session's tarball — its
+    persona (plus the session's own context) as ``CLAUDE.md`` and its skill at
+    ``.claude/skills/<skill_name>/SKILL.md`` — or empty for an unprofiled
+    session, a co-session, or on any failure.
+
+    The native providers materialize the profile into the session directory
+    (``WorkdirManager._materialize_profile``); this provider reads no
+    directory, so without this every profile was silently dropped here and a
+    Discuss in Agnes session answered "there's no artifact attached to this
+    conversation". Resolved from the session row and the shared KV by
+    ``app.chat.profile_context.resolve_session_profile`` — the SAME helper the
+    manager's spawn uses — never from the gateway's filesystem, which the api
+    process serving this route may not share.
+    """
+    if session is None or getattr(session, "is_co_session", False):
+        return {}
+    try:
+        from app.chat import profile_context
+
+        profile = profile_context.resolve_session_profile(session, owner=owner)
+        if profile is None:
+            return {}
+        return {
+            _WORKSPACE_PROMPT_ARCNAME: profile.claude_md.encode("utf-8"),
+            f".claude/skills/{profile.skill_name}/SKILL.md": profile.skill_body.encode("utf-8"),
+        }
+    except Exception:
+        logger.warning("kai workspace: chat profile unavailable, shipping without it", exc_info=True)
         return {}
 
 
@@ -1741,6 +1775,15 @@ def _build_workspace_archive(
     # CLAUDE.md over whatever the workspace carries, override mode included),
     # so the render is skipped outright rather than computed and discarded.
     agent_members = {} if session is None else _agent_workspace_members(session)
+    # A static chat profile (Discuss in Agnes, the agent/data-package
+    # builders, the Studio authors) outranks both: it REPLACES the agent's
+    # persona and identity skill — memories stay, as they do natively — and
+    # the Workspace Prompt, exactly as `ChatManager._spawn_live` decides on
+    # the native providers. Resolved through the one helper both paths share.
+    profile_members = _profile_workspace_members(session, owner)
+    if profile_members:
+        agent_members = {k: v for k, v in agent_members.items() if k == _AGENT_MEMORY_ARCNAME}
+        agent_members.update(profile_members)
     claude_md = None
     if session is not None and _WORKSPACE_PROMPT_ARCNAME not in agent_members:
         claude_md = _workspace_prompt_for(session, override_active=override_active)
@@ -1757,6 +1800,14 @@ def _build_workspace_archive(
     # Resolved for the session's effective identity: a narrowing agent gets
     # the intersection-filtered set, not its caller's whole stack.
     overlay, hooks, mcp_servers = _marketplace_components(conn, _marketplace_identity(session, owner))
+    if profile_members:
+        # A profiled session carries exactly ONE skill, its own — the
+        # workspace's bundled and marketplace skills are written for a chat
+        # user and out-shout the persona (`WorkdirManager._materialize_
+        # profile` leaves them behind natively for the same reason).
+        # Settings, hooks, MCP servers and rules are configuration and stay.
+        paths = {k: v for k, v in paths.items() if not k.startswith(".claude/skills/")}
+        overlay = {k: v for k, v in overlay.items() if not k.startswith(".claude/skills/")}
     if overlay:
         # Shadow whole SKILL directories, not individual files: a bundled skill
         # the marketplace overrides must contribute nothing to the winner (a
