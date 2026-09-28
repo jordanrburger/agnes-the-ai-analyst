@@ -1,6 +1,6 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   FacetChips,
   FacetFilter,
@@ -180,6 +180,33 @@ describe('FacetFilter', () => {
     expect(document.activeElement).toBe(
       screen.getByRole('searchbox', { name: 'Search Category options' }),
     )
+  })
+
+  it('re-measures the CSS cap on resize rather than reading back its own clamp', () => {
+    const style = document.createElement('style')
+    style.textContent = '.fbar-menu { max-height: 300px; }'
+    document.head.append(style)
+    const rect = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockReturnValue({ top: 300, left: 0, right: 0, bottom: 0 } as DOMRect)
+    const setHeight = (h: number) => {
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: h })
+      fireEvent(window, new Event('resize'))
+    }
+    try {
+      setHeight(500)
+      render(<Harness />)
+      fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+      const menu = screen.getByRole('menu')
+      expect(menu.style.maxHeight).toBe('192px')
+      // 252px of room is still under the 300px cap, not the earlier 192px clamp.
+      setHeight(560)
+      expect(menu.style.maxHeight).toBe('252px')
+    } finally {
+      rect.mockRestore()
+      style.remove()
+      setHeight(768)
+    }
   })
 
   it('closes on Escape and on a click outside', () => {

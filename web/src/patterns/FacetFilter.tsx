@@ -119,6 +119,7 @@ function clampMenu(menu: HTMLElement | null, cssMax: { current: number | null })
   // Read the stylesheet's cap once, while no inline value is set: clearing
   // it to re-measure would drop the menu's scrollTop on every scroll tick.
   if (cssMax.current === null) {
+    menu.style.maxHeight = '' // an earlier clamp would read back as the cap
     const declared = parseFloat(getComputedStyle(menu).maxHeight)
     cssMax.current = Number.isFinite(declared) ? declared : Infinity
   }
@@ -236,6 +237,7 @@ export function FacetFilter<T>({
   useLayoutEffect(() => {
     if (!open) return
     const node = menuEl.current
+    cssMax.current = null // the viewport may have changed while it was closed
     clampMenu(node, cssMax)
     place()
     const onResize = () => {
