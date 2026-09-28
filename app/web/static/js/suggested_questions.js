@@ -8,9 +8,10 @@
  * `render` fills `container` with one <button> per question and un-hides it;
  * with nothing to show it empties and hides the container instead (and
  * returns 0), so a caller never has to special-case the empty list. Clicking
- * a chip calls `onPick(text)` — the page owns what "pick" means (put it in
- * the composer and send it). The chips are meant for an EMPTY conversation:
- * the page clears them once the first message exists.
+ * a chip calls `onPick(text)` — the page owns what "pick" means (both
+ * pages put it in the composer for the reader to send; a click never sends).
+ * The chips are meant for an EMPTY conversation: the page clears them once
+ * the first message exists.
  *
  * The text is author-written and untrusted: every chip is built with
  * createElement + textContent, never innerHTML. Classic script, no module,

@@ -1828,11 +1828,16 @@ reader's artifact row carries the list (`chat_suggested_questions`, possibly
 empty): the companion page and a "Discuss in Agnes" conversation
 (`/chat?artifact=…`, through the session's `subject.suggested_questions`)
 offer them as one-click chips above the composer while the conversation is
-empty — a click puts the question into the composer and sends it as the
-reader's own message, with no special treatment by the agent — and hide them
-once the conversation has a message. With none defined the Ask page shows no
-chips and `/chat` keeps pre-filling its fixed starter question. The text is
+empty — a click puts the question in the box, focused, for the reader to edit
+and send as their own message (never sent on the click, and no special
+treatment by the agent) — and hide them once the conversation has a message
+or the conversation is reset. With none defined the Ask page shows no chips
+and `/chat` keeps pre-filling its fixed starter question. The text is
 author-controlled and rendered as text only (`textContent`), never as HTML.
+The list is returned to every reader regardless of the instance switch and
+the artifact's `chat_enabled` (unlike `chat_available`): the switch gates the
+writes and the companion page, and a Discuss conversation uses the questions
+without the opt-in.
 
 Two entry points open the companion page, `<main origin>/artifacts/<share
 id>/ask` (`app.artifacts.pages.ask_page_path` — one builder, so the reader

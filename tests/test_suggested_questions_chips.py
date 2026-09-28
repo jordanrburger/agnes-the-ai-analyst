@@ -156,18 +156,46 @@ def test_the_ask_page_reads_the_json_and_shows_chips_only_while_empty():
     assert "window.AgnesSuggestedQuestions.clear(suggestedBox)" in sync
 
 
-def test_an_ask_page_chip_puts_the_question_in_the_composer_and_sends_it():
+def _run_ask_pick(*, busy: bool = False) -> dict:
+    """`pickSuggested` from js/artifact_ask.js, executed against stubs."""
     src = ASK_JS.read_text(encoding="utf-8")
-    pick = _slice(src, "function pickSuggested(", "\n  }\n")
-    assert "composer.value = text;" in pick
-    assert "form.requestSubmit();" in pick
-    assert "preview.state.busy" in pick  # never while a turn is in flight
-    assert "innerHTML" not in pick
+    pick = _slice(src, "  function pickSuggested(", "\n  }\n") + "\n  }\n"
+    return _run(
+        f"""
+        const composer = new El("textarea"); composer.value = "";
+        composer.focus = function () {{ this.focused = true; }};
+        composer.setSelectionRange = function (a, b) {{ this.sel = [a, b]; }};
+        let submits = 0;
+        const form = {{ requestSubmit() {{ submits += 1; }} }};
+        const preview = {{ state: {{ busy: {json.dumps(busy)} }} }};
+        const sends = [];
+        {pick}
+        pickSuggested("Why did it drop?");
+        process.stdout.write(JSON.stringify({{ value: composer.value, focused: !!composer.focused, sel: composer.sel || null, submits }}));
+        """
+    )
+
+
+def test_an_ask_page_chip_prefills_the_composer_and_never_sends():
+    """Review round: a chip PUTS the question in the box — the reader sees
+    and edits it before it costs a turn, and presses Send themselves."""
+    got = _run_ask_pick()
+    assert got["value"] == "Why did it drop?"
+    assert got["focused"] is True
+    assert got["sel"] == [len("Why did it drop?")] * 2  # caret at the end, nothing selected
+    assert got["submits"] == 0
+
+
+def test_an_ask_page_chip_is_inert_while_a_turn_is_in_flight():
+    got = _run_ask_pick(busy=True)
+    assert got["value"] == "" and got["submits"] == 0
 
 
 def test_the_ask_template_carries_the_container_component_and_styles():
     html = ASK_HTML.read_text(encoding="utf-8")
-    assert 'data-suggested-questions="{{ (pub.chat_suggested_questions or []) | tojson }}"' in html
+    # SINGLE-quoted: `tojson` escapes ' but not " (tests/test_artifacts_ask_page.py).
+    assert "data-suggested-questions='{{ (pub.chat_suggested_questions or []) | tojson }}'" in html
+    assert 'data-suggested-questions="' not in html
     container = _slice(html, 'id="ask-suggested"', ">")
     assert "sq-chips" in container and "hidden" in container
     # Above the composer: the container precedes the form in the markup.
@@ -201,11 +229,120 @@ def test_chat_renders_the_subjects_questions_for_an_unstarted_session():
     assert "innerHTML" not in body
 
 
-def test_a_chat_chip_puts_the_question_in_the_composer_and_sends_it():
-    body = _fn("_syncArtifactStarterChips")
-    assert "_setComposerText(ta, text)" in body
-    assert "submitUserMessage(text);" in body
-    assert "chips.clear(box);" in body
+_CHAT_STUBS = """
+const els = {};
+for (const id of ["chat-suggested", "chat-input", "chat-subject", "chat-subject-link", "chat-subject-version"]) els[id] = new El(id);
+els["chat-suggested"].hidden = true;
+els["chat-input"].value = "";
+els["chat-subject-link"].removeAttribute = function () {};
+const $ = (id) => els[id] || null;
+let _sessionHasTurns = false;
+let _composerSeed = { text: "stale dashboard chip", turnId: "t1" };
+const fills = [];
+const sends = [];
+function fillComposer(text) { fills.push(text); els["chat-input"].value = text; }
+async function submitUserMessage(text) { sends.push(text); }
+function _setComposerText(ta, value) { ta.value = value; _composerSeed = null; }
+function autosizeComposer() {}
+const SUBJECT_TITLE_MAX = 120;
+"""
+
+
+def _run_chat(script: str) -> dict:
+    fns = "\n".join(
+        _fn(name) + "\n}\n" for name in ("_syncArtifactStarterChips", "_artifactStarterChipsShown", "_syncSubjectLine")
+    )
+    return _run(_CHAT_STUBS + fns + "\n" + script)
+
+
+_META = {
+    "id": "c1",
+    "title": None,
+    "subject": {"kind": "artifact", "title": "Q3", "suggested_questions": ["Why?", "How much?"]},
+}
+
+
+def test_a_chat_chip_prefills_the_composer_and_never_sends():
+    """Review round: same rule as `fillComposer`'s — externally supplied
+    composer text is prefilled, the reader presses Send. The chips stay
+    (another one can be picked) until the conversation has a turn, and a
+    stale suggestion seed never survives the prefill."""
+    got = _run_chat(
+        f"""
+        const n = _syncArtifactStarterChips({json.dumps(_META)});
+        els["chat-suggested"].children[1].click();
+        process.stdout.write(JSON.stringify({{
+          n, fills, sends, value: els["chat-input"].value, shown: _artifactStarterChipsShown(),
+          count: els["chat-suggested"].children.length, seed: _composerSeed,
+        }}));
+        """
+    )
+    assert got["n"] == 2
+    assert got["fills"] == ["How much?"] and got["value"] == "How much?"
+    assert got["sends"] == []
+    assert got["shown"] is True and got["count"] == 2
+    assert got["seed"] is None
+
+
+@pytest.mark.parametrize(
+    "meta",
+    [
+        None,
+        {
+            "id": "c1",
+            "title": "Started thread",
+            "subject": {"kind": "artifact", "title": "Q3", "suggested_questions": ["Why?"]},
+        },
+        {"id": "c1", "title": None, "subject": {"kind": "artifact", "title": "Q3", "suggested_questions": []}},
+        {"id": "c1", "title": None, "subject": None},
+    ],
+)
+def test_chat_shows_no_chips_for_a_started_titled_or_question_less_session(meta):
+    got = _run_chat(
+        f"""
+        _syncArtifactStarterChips({json.dumps(_META)});  // showing first
+        const n = _syncArtifactStarterChips({json.dumps(meta)});
+        process.stdout.write(JSON.stringify({{ n, shown: _artifactStarterChipsShown(), count: els["chat-suggested"].children.length }}));
+        """
+    )
+    assert got == {"n": 0, "shown": False, "count": 0}
+
+
+def test_chat_clears_the_chips_once_the_session_has_turns():
+    got = _run_chat(
+        f"""
+        _syncArtifactStarterChips({json.dumps(_META)});
+        _sessionHasTurns = true;
+        const n = _syncArtifactStarterChips({json.dumps(_META)});
+        process.stdout.write(JSON.stringify({{ n, shown: _artifactStarterChipsShown() }}));
+        """
+    )
+    assert got == {"n": 0, "shown": False}
+
+
+def test_resetting_the_subject_clears_the_chips_and_their_callbacks():
+    """Review round: a failed `startNewChatFromGesture` or a
+    `_clearInaccessibleRestore` resets the subject line with
+    `_syncSubjectLine(null)`; the chips must go with it, or a click would
+    put an artifact question into a context-less chat."""
+    got = _run_chat(
+        f"""
+        _syncArtifactStarterChips({json.dumps(_META)});
+        const before = _artifactStarterChipsShown();
+        _syncSubjectLine(null);
+        process.stdout.write(JSON.stringify({{ before, shown: _artifactStarterChipsShown(), count: els["chat-suggested"].children.length, line: els["chat-subject"].hidden }}));
+        """
+    )
+    assert got == {"before": True, "shown": False, "count": 0, "line": True}
+
+
+def test_every_session_reset_path_resets_the_subject():
+    src = _chat()
+    for fn in ("_clearInaccessibleRestore", "startNewChatFromGesture"):
+        body = _slice(src, f"function {fn}(", "\n}\n")
+        assert "_syncSubjectLine(null);" in body, fn
+    # ...and the subject reset is what clears the chips (test above).
+    assert "_syncArtifactStarterChips(null);" in _fn("_syncSubjectLine")
 
 
 def test_chat_draws_chips_on_open_and_clears_them_once_started():

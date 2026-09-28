@@ -902,6 +902,11 @@ function _syncSubjectLine(subject) {
   if (!line || !link || !version) return;
   if (!subject || subject.kind !== "artifact" || typeof subject.title !== "string") {
     line.hidden = true;
+    // No subject, no starter chips (issue #2983): every reset path — a
+    // failed create, an inaccessible restore, an archive — comes through
+    // here with `null`, and a chip left behind would prefill an artifact
+    // question into a conversation that is no longer about it.
+    _syncArtifactStarterChips(null);
     return;
   }
   let title = subject.title.trim() || "Untitled artifact";
@@ -923,9 +928,14 @@ const ARTIFACT_STARTER_PROMPT = "Summarize this artifact and its key numbers.";
  *  for a conversation that has not started (an untitled session — a titled
  *  one necessarily has turns, see openSession). Rendered by the shared
  *  js/suggested_questions.js component (textContent only — author text).
- *  A click sends the question as the reader's own message; the chips go
- *  the moment the conversation has a turn (`_markConversationStarted`).
- *  Returns how many chips are showing, 0 when none. */
+ *  A click PREFILLS the composer (`fillComposer`: the reader sees and edits
+ *  the question before it costs a turn, and presses Send) — never sends.
+ *  The chips stay, so another can be picked, until the conversation has a
+ *  turn (`_markConversationStarted`) or the subject is reset
+ *  (`_syncSubjectLine(null)` — a failed create, an inaccessible restore, a
+ *  session archived or switched), so a click can never put an artifact
+ *  question into a context-less chat. Returns how many chips are showing,
+ *  0 when none. */
 function _syncArtifactStarterChips(meta) {
   const box = $("chat-suggested");
   const chips = window.AgnesSuggestedQuestions;
@@ -937,10 +947,10 @@ function _syncArtifactStarterChips(meta) {
     return 0;
   }
   return chips.render(box, questions, (text) => {
-    chips.clear(box);
-    const ta = $("chat-input");
-    if (ta) { _setComposerText(ta, text); autosizeComposer(); }
-    submitUserMessage(text);
+    fillComposer(text);
+    // Not a dashboard suggestion chip: a seed one of those left behind must
+    // not be recorded as accepted when this question is sent.
+    _composerSeed = null;
   });
 }
 

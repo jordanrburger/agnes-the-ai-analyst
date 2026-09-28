@@ -169,9 +169,10 @@
     {# Suggested questions (issue #2983) — the artifact Editor's chips under
        the "Discussing" line of an EMPTY Discuss conversation, from the
        session's `subject.suggested_questions`. Built by
-       js/suggested_questions.js (textContent only); a click sends the
-       question as the reader's own message; cleared once the conversation
-       has a turn (chat.js _syncArtifactStarterChips). #}
+       js/suggested_questions.js (textContent only); a click puts the
+       question in the composer for the reader to send; cleared once the
+       conversation has a turn or the subject is reset (chat.js
+       _syncArtifactStarterChips). #}
     <div id="chat-suggested" class="sq-chips cloud-chat-suggested" hidden aria-label="Questions to start with"></div>
 
     {# Empty-state capability panel. JS hides this as soon as the first

@@ -1142,8 +1142,9 @@ def settings(
     chat_question: list[str] | None = typer.Option(
         None,
         "--chat-question",
-        help="A suggested question readers are offered as a one-click chip on the Ask Agnes page and in a "
-        "Discuss conversation. Repeatable, up to 5; one line, at most 200 characters each. Replaces the list.",
+        help="A suggested question readers are offered as a chip on the Ask Agnes page and in a Discuss "
+        "conversation (a click puts it in the composer for them to send). Repeatable, up to 5; one line, "
+        "at most 200 characters each. Replaces the list.",
     ),
     no_chat_questions: bool = typer.Option(False, "--no-chat-questions", help="Clear the suggested questions."),
     as_json: bool = typer.Option(False, "--json"),

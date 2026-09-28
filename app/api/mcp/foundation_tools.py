@@ -8255,10 +8255,11 @@ def register_foundation_tools(
                                    invalid_chat_agent`` for none of yours.
             chat_suggested_questions: Up to 5 short, concrete questions a
                                    reader would ask about this artifact,
-                                   offered as one-click chips on the Ask
-                                   Agnes page and in a Discuss conversation
-                                   (one line each, at most 200 characters).
-                                   ``[]`` clears them.
+                                   offered as chips on the Ask Agnes page
+                                   and in a Discuss conversation — a click
+                                   puts the question in the composer for the
+                                   reader to send (one line each, at most
+                                   200 characters). ``[]`` clears them.
 
         Returns the updated artifact row (with ``chat_enabled``,
         ``chat_available`` — the switch AND the opt-in — and, for managers,

@@ -89,16 +89,20 @@
   var openFullBtn = $("ask-open-full-btn");
   /* Suggested questions (issue #2983): the Editor's chips, from the JSON
      on #ask-page, shown above the composer only while the conversation is
-     empty (see render). A click puts the question into the composer and
-     submits it as the reader's own message — no other treatment. */
+     empty (see render). A click PUTS the question into the composer and
+     focuses it, caret at the end — never sends: the reader sees and edits
+     it before it costs a turn, and presses Send themselves (the same rule
+     the web chat's `fillComposer` states). The chips stay until the
+     conversation has a message, so another one can be picked instead. */
   var suggestedBox = $("ask-suggested");
   var suggested = [];
   try { suggested = JSON.parse(page.dataset.suggestedQuestions || "[]"); } catch (_) { suggested = []; }
   if (!Array.isArray(suggested)) suggested = [];
   function pickSuggested(text) {
-    if (!composer || !form || preview.state.busy) return;
+    if (!composer || preview.state.busy) return;
     composer.value = text;
-    form.requestSubmit();
+    composer.focus();
+    try { composer.setSelectionRange(text.length, text.length); } catch (_) { /* focus is enough */ }
   }
   function syncSuggested(conversationEmpty) {
     if (!suggestedBox || !window.AgnesSuggestedQuestions) return;

@@ -5,7 +5,7 @@
   --chat-question "…" / --no-chat-questions`, and a one-per-line field in the
   detail page's Ask Agnes panel). Readers get them as one-click chips above the
   composer on the Ask Agnes page and in a "Discuss in Agnes" conversation
-  (`/chat?artifact=…`) while the conversation is empty; a click sends the
-  question as the reader's own message. With none defined nothing changes: no
+  (`/chat?artifact=…`) while the conversation is empty; a click puts the
+  question in the box for the reader to edit and send. With none defined nothing changes: no
   chips on the Ask page, and `/chat` keeps its fixed pre-filled starter.
   Postgres-only (migration `0172`); see `docs/artifacts.md` → *Companion chat*.

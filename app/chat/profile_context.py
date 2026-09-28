@@ -408,7 +408,9 @@ def profile_subject_summary(
         # The Editor's suggested questions (issue #2983), offered as chips
         # by the web chat until the conversation has a message. Author
         # text, like the title: the client renders it as text only, and a
-        # chip the reader clicks is sent as the reader's own message.
+        # chip the reader clicks only prefills the composer — the reader
+        # sends it as their own message. Not gated on `chat_enabled`: a
+        # Discuss conversation needs no opt-in.
         raw = pub.get("chat_suggested_questions")
         questions = [q for q in raw if isinstance(q, str) and q.strip()] if isinstance(raw, list) else []
         return {

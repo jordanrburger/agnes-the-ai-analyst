@@ -235,7 +235,7 @@ class SettingsUpdate(BaseModel):
     chat_enabled: bool | None = None
     chat_agent_id: str | None = None
     # Suggested questions (issue #2983): up to five one-line questions a
-    # reader is offered as chips. An empty list or an explicit `null` clears
+    # reader is offered as chips (a click prefills the composer). An empty list or an explicit `null` clears
     # them; an omitted key leaves them. `422 invalid_chat_questions` on a
     # bad list, `409 artifact_chat_disabled` while the switch is off.
     chat_suggested_questions: list[str] | None = None
