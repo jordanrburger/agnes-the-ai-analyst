@@ -394,6 +394,14 @@ async def create_session(
         resource=f"session:{s.id}",
         params={"surface": body.surface},
     )
+    # What the conversation is ABOUT, for the chat's "Discussing: <title>
+    # (vN)" line — resolved here, as the caller, under the same rule the
+    # profile context was (`profile_subject_summary`). None for any session
+    # with no subject to show. Off the event loop: the lookup does a
+    # synchronous artifact read + grant check.
+    subject = await asyncio.to_thread(
+        profile_subject_summary, body.profile, profile_subject_id(body.profile or "", body.profile_context), user
+    )
     return {
         "id": s.id,
         "surface": s.surface.value,
@@ -405,13 +413,7 @@ async def create_session(
         # The composer's agent picker needs this to label a session it did not
         # itself create.
         "agent_id": s.agent_id,
-        # What the conversation is ABOUT, for the chat's "Discussing: <title>
-        # (vN)" line — resolved here, as the caller, under the same rule the
-        # profile context was (`profile_subject_summary`). None for any
-        # session with no subject to show.
-        "subject": profile_subject_summary(
-            body.profile, profile_subject_id(body.profile or "", body.profile_context), user
-        ),
+        "subject": subject,
         "ws_ticket": ticket,
         "ws_url": f"/api/chat/sessions/{s.id}/stream?ticket={ticket}",
     }
@@ -455,22 +457,45 @@ def _agent_label(agent_id: str | None, cache: dict[str, str]) -> str:
     return label
 
 
-def _subject_resolver(user: dict) -> Callable[[Any], dict | None]:
-    """``_session_row``'s ``subject`` lookup for one listing, memoized per
-    ``(profile, subject)`` — a caller's history often holds several
-    conversations about the same artifact, and each would otherwise repeat
-    the artifact read and its access check."""
-    cache: dict[tuple[str, str], dict | None] = {}
+#: How many DISTINCT artifact-discuss subjects one session listing resolves.
+#: `profile_subject_summary` does a synchronous artifact read + grant check
+#: per distinct subject, so an unbounded listing could do unbounded sync DB
+#: work inside the single `asyncio.to_thread` call below. Beyond the cap a
+#: row simply has no `subject` — the UI already tolerates its absence.
+SESSION_SUBJECT_RESOLUTION_CAP = 50
+
+
+def _resolve_session_subjects(sessions: list[Any], user: dict) -> dict[tuple[str, str], dict | None]:
+    """The synchronous half of a listing's subject projection: resolves every
+    DISTINCT ``(profile, profile_subject_id)`` pair in ``sessions`` — up to
+    :data:`SESSION_SUBJECT_RESOLUTION_CAP` — via `profile_subject_summary`,
+    which does an artifact read and a grant check. Meant to run inside ONE
+    `asyncio.to_thread` call per listing, never one thread hop per session,
+    so the event loop is blocked for the whole projection exactly once."""
+    resolved: dict[tuple[str, str], dict | None] = {}
+    for s in sessions:
+        profile = getattr(s, "profile", None)
+        subject = getattr(s, "profile_subject_id", None)
+        if not profile or not subject:
+            continue
+        key = (profile, subject)
+        if key in resolved or len(resolved) >= SESSION_SUBJECT_RESOLUTION_CAP:
+            continue
+        resolved[key] = profile_subject_summary(profile, subject, user)
+    return resolved
+
+
+def _subject_resolver(subject_map: dict[tuple[str, str], dict | None]) -> Callable[[Any], dict | None]:
+    """``_session_row``'s ``subject`` lookup for one listing — a pure dict
+    lookup into ``subject_map``, already resolved off the event loop by
+    :func:`_resolve_session_subjects`."""
 
     def _subject_of(s: Any) -> dict | None:
         profile = getattr(s, "profile", None)
         subject = getattr(s, "profile_subject_id", None)
         if not profile or not subject:
             return None
-        key = (profile, subject)
-        if key not in cache:
-            cache[key] = profile_subject_summary(profile, subject, user)
-        return cache[key]
+        return subject_map.get((profile, subject))
 
     return _subject_of
 
@@ -636,12 +661,17 @@ async def list_sessions(
                 },
             )
         found = repo.find_profile_session(user["email"], profile, subject)
-        return [_session_row(found, {}, _subject_resolver(user))] if found is not None else []
+        if found is None:
+            return []
+        subject_map = await asyncio.to_thread(_resolve_session_subjects, [found], user)
+        return [_session_row(found, {}, _subject_resolver(subject_map))]
     agent_label_cache: dict[str, str] = {}
-    subject_of = _subject_resolver(user)
     paged = archived or all_ or limit is not None or cursor is not None
     if not paged:
-        return [_session_row(s, agent_label_cache, subject_of) for s in repo.list_sessions(user["email"])]
+        sessions = repo.list_sessions(user["email"])
+        subject_map = await asyncio.to_thread(_resolve_session_subjects, sessions, user)
+        subject_of = _subject_resolver(subject_map)
+        return [_session_row(s, agent_label_cache, subject_of) for s in sessions]
 
     mode = _sessions_filter_mode(archived, all_)
     try:
@@ -677,6 +707,8 @@ async def list_sessions(
     window = rows[:size]
     # Project only the page (task-5-review Important 4): `_session_row` does
     # an agent-label lookup per distinct agent id.
+    subject_map = await asyncio.to_thread(_resolve_session_subjects, window, user)
+    subject_of = _subject_resolver(subject_map)
     page = [_session_row(s, agent_label_cache, subject_of) for s in window]
     next_cursor = encode_key_cursor((mode, *_session_sort_key(window[-1]))) if more and window else None
     return {"sessions": page, "next_cursor": next_cursor}

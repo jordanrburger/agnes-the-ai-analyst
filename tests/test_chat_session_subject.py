@@ -236,3 +236,95 @@ def test_session_list_reports_the_subject_of_a_reopened_discussion(monkeypatch, 
     assert got["c3"] is None
     # Memoized per request: two rows about one artifact cost one lookup.
     assert repo.calls == 1
+
+
+def test_session_list_resolves_subjects_off_the_event_loop(monkeypatch, artifacts_host):
+    """The synchronous artifact read + grant check must not run inline on the
+    event loop — the whole per-listing projection goes through one
+    ``asyncio.to_thread`` call, not one thread hop per session."""
+    import app.api.chat as chat_mod
+    from app.chat.types import ChatSession, Surface
+
+    repo = _Repo(_pub())
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read")
+
+    calls: list[tuple] = []
+    real_to_thread = chat_mod.asyncio.to_thread
+
+    async def _spy_to_thread(func, *args, **kwargs):
+        calls.append((func, args, kwargs))
+        return await real_to_thread(func, *args, **kwargs)
+
+    monkeypatch.setattr(chat_mod.asyncio, "to_thread", _spy_to_thread)
+    app = _make_app(chat_enabled=True)
+
+    def _row(sid, profile=None, subject=None):
+        return ChatSession(
+            id=sid,
+            user_email=TEST_USER["email"],
+            surface=Surface.WEB,
+            slack_channel_id=None,
+            slack_thread_ts=None,
+            title="t",
+            started_at=datetime.now(UTC),
+            last_message_at=None,
+            message_count=2,
+            archived=False,
+            profile=profile,
+            profile_subject_id=subject,
+        )
+
+    rows = [_row("c1", "artifact-discuss", "art1"), _row("c2", "artifact-discuss", "art1"), _row("c3")]
+    app.state.chat_repo.list_sessions = lambda *a, **k: rows
+    got = {s["id"]: s["subject"] for s in TestClient(app).get("/api/chat/sessions").json()}
+
+    assert got["c1"]["title"] == "Q3 revenue"
+    # One thread hop for the whole listing, not one per session.
+    subject_calls = [c for c in calls if c[0] is chat_mod._resolve_session_subjects]
+    assert len(subject_calls) == 1
+
+
+def test_session_list_caps_subject_resolution_at_fifty_distinct(monkeypatch, artifacts_host):
+    """Beyond the cap, later distinct subjects are silently dropped — the
+    row simply has no ``subject``, which the UI already tolerates."""
+    from app.chat.types import ChatSession, Surface
+
+    class _MultiRepo:
+        def __init__(self, pubs):
+            self.pubs = pubs
+
+        def get(self, ref):
+            return self.pubs.get(ref)
+
+        def get_by_share_id(self, ref):
+            return None
+
+    pubs = {f"art{i}": _pub(id=f"art{i}", share_id=f"shr{i}", title=f"T{i}") for i in range(51)}
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _MultiRepo(pubs))
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read")
+    app = _make_app(chat_enabled=True)
+
+    def _row(sid, i):
+        return ChatSession(
+            id=sid,
+            user_email=TEST_USER["email"],
+            surface=Surface.WEB,
+            slack_channel_id=None,
+            slack_thread_ts=None,
+            title="t",
+            started_at=datetime.now(UTC),
+            last_message_at=None,
+            message_count=1,
+            archived=False,
+            profile="artifact-discuss",
+            profile_subject_id=f"art{i}",
+        )
+
+    rows = [_row(f"c{i}", i) for i in range(51)]
+    app.state.chat_repo.list_sessions = lambda *a, **k: rows
+    got = {s["id"]: s["subject"] for s in TestClient(app).get("/api/chat/sessions").json()}
+
+    resolved = [v for v in got.values() if v is not None]
+    assert len(resolved) == 50
+    assert got["c50"] is None
