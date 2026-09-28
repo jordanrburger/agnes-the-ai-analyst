@@ -85,6 +85,10 @@ fi
 # the project env, which need not contain dev tools: "Failed to spawn: ruff").
 # --frozen: run against the lock as committed, never rewrite it (a lock behind
 # pyproject.toml is CI's `lock-check` finding, not a hook side effect).
+# The uv probe is NOT side-effect free: `uv run` syncs the whole project into
+# the checkout's own .venv (~500 MB), and a worktree holding a real .venv is
+# never linked to the main checkout's afterwards. It is reached only when
+# neither venv nor PATH has the tool -- the SessionStart link runs first.
 find_tool() {
     local name="$1" dir
     TOOL=()
@@ -174,7 +178,10 @@ if ! "${RUFF[@]}" check --fix --quiet "$FILE_PATH"; then
     echo "post-edit: ruff found unresolved issues in $FILE_PATH" >&2
     FAILED=1
 fi
-"${RUFF[@]}" format --quiet "$FILE_PATH" || true
+if ! "${RUFF[@]}" format --quiet "$FILE_PATH"; then
+    echo "post-edit: ruff format failed for $FILE_PATH" >&2
+    FAILED=1
+fi
 
 # mypy: advisory only. Never blocks. Skipped if not installed.
 if find_tool mypy; then

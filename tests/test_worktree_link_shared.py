@@ -139,10 +139,21 @@ def test_session_start_hook_links_a_worktree_without_venv(repo):
     assert (worktree / ".venv").is_symlink()
 
 
+def test_session_start_hook_links_rest_when_worktree_has_own_venv(repo):
+    # A worktree with its own (or a stub) .venv must still get .env/user/data.
+    _, worktree = repo
+    (worktree / ".venv").mkdir()
+    result = _run_session_start(worktree)
+    assert result.returncode == 0, result.stderr
+    assert not (worktree / ".venv").is_symlink()
+    for name in (".env", "user", "data"):
+        assert (worktree / name).is_symlink(), name
+
+
 def test_session_start_hook_noops_in_main_checkout(repo):
     main, _ = repo
-    # Take away the main checkout's .venv so the hook's fast path does not
-    # short-circuit: the script itself must refuse to link the checkout to itself.
+    # With missing targets in the main checkout, the script itself must refuse
+    # to link the checkout to itself.
     (main / ".venv" / "bin").rmdir()
     (main / ".venv").rmdir()
     before = sorted(p.name for p in main.iterdir())

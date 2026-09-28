@@ -131,10 +131,14 @@ def _sealed_env(tmp_path: pathlib.Path, project_dir: pathlib.Path) -> dict[str, 
     }
 
 
-def _fake_ruff(path: pathlib.Path, log: pathlib.Path, check_exit: int = 0) -> None:
+def _fake_ruff(path: pathlib.Path, log: pathlib.Path, check_exit: int = 0, format_exit: int = 0) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(
-        f'#!/bin/sh\necho "$@" >> "{log}"\nif [ "$1" = check ]; then exit {check_exit}; fi\nexit 0\n',
+        "#!/bin/sh\n"
+        f'echo "$@" >> "{log}"\n'
+        f'if [ "$1" = check ]; then exit {check_exit}; fi\n'
+        f'if [ "$1" = format ]; then exit {format_exit}; fi\n'
+        "exit 0\n",
         encoding="utf-8",
     )
     path.chmod(0o755)
@@ -196,3 +200,14 @@ def test_ruff_reporting_issues_blocks(tmp_path, repo_with_worktree):
     result = run_hook_for(str(target), _sealed_env(tmp_path, worktree), cwd=worktree)
     assert result.returncode == 2
     assert "ruff found unresolved issues" in result.stderr
+
+
+def test_ruff_format_failure_blocks(tmp_path, repo_with_worktree):
+    _, worktree = repo_with_worktree
+    log = tmp_path / "ruff.log"
+    _fake_ruff(worktree / ".venv" / "bin" / "ruff", log, format_exit=2)
+    target = worktree / "mod.py"
+    target.write_text("x = 1\n", encoding="utf-8")
+    result = run_hook_for(str(target), _sealed_env(tmp_path, worktree), cwd=worktree)
+    assert result.returncode == 2
+    assert "ruff format failed" in result.stderr
