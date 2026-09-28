@@ -1134,6 +1134,12 @@ export interface paths {
         /**
          * Admin Mcp Source Detail Page
          * @description Detail page for a single MCP source — config, introspect, curation.
+         *
+         *     ``?connect_error=``/``?connected=`` land here (instead of the usual
+         *     ``/me/connections``) after the admin's own "Connect your account" card
+         *     round-trips through an authorization server — same fixed-message
+         *     mapping ``me_connections_page`` uses, same reason: neither the caller's
+         *     words nor a crafted link ever becomes free text in the banner.
          */
         get: operations["admin_mcp_source_detail_page_admin_mcp_sources__source_id__get"];
         put?: never;
@@ -4092,6 +4098,36 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/mcp-catalog": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Mcp Catalog
+         * @description The one-click catalog (#2828) merged with live connection state.
+         *
+         *     Read-only, admin-gated like every other route in this module. Each
+         *     catalog entry comes back with ``connected`` / ``connected_source_id`` /
+         *     ``connected_enabled`` — computed by matching the entry's endpoint
+         *     against every registered source's ``url`` (see
+         *     ``src.mcp_catalog.normalize_endpoint`` for why this is a URL match
+         *     rather than a stored foreign key). A catalog entry already connected
+         *     must never be offered "Connect" again — that is what makes this
+         *     endpoint also the thing that stops a future duplicate, not just a
+         *     display nicety.
+         */
+        get: operations["list_mcp_catalog_api_admin_mcp_catalog_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/mcp-sources": {
         parameters: {
             query?: never;
@@ -4518,7 +4554,18 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List Mcp Tool Grants
+         * @description Which groups already hold a grant on this tool.
+         *
+         *     Read-only counterpart of the POST/DELETE below; the grants page
+         *     (admin_mcp_tool_grants.html) fetches this to check the boxes for groups
+         *     already granted. Its own error handling treats a 404 here as "no grants
+         *     yet" (a real state on a fresh tool) — this route existing at all is
+         *     what keeps that read from silently meaning the same thing for every
+         *     tool regardless of its actual grants (#2828 follow-up).
+         */
+        get: operations["list_mcp_tool_grants_api_admin_mcp_tools__tool_id__grants_get"];
         put?: never;
         /**
          * Add Mcp Tool Grant
@@ -17419,10 +17466,14 @@ export interface paths {
          *     browser here after they authorize (or decline).
          *
          *     A browser landing page, not a JSON API: every failure mode redirects
-         *     back to ``/me/connections?connect_error=…`` with a short, redacted
-         *     message rather than raising a raw 4xx/5xx (spec §3). ``deny_principal``
-         *     still applies — this route requires the caller's normal authenticated
-         *     web session (cookie or bearer), never a restricted principal.
+         *     back to ``?connect_error=…`` with a short, redacted message rather than
+         *     raising a raw 4xx/5xx (spec §3) — ``/me/connections`` for a normal
+         *     per-user connect, or the admin's own source Detail page when that's
+         *     where the flow was launched from (the signed ``state``'s ``origin``,
+         *     recovered even on a decline/error — RFC 6749 §4.1.2.1 has the AS echo
+         *     ``state`` back either way). ``deny_principal`` still applies — this
+         *     route requires the caller's normal authenticated web session (cookie or
+         *     bearer), never a restricted principal.
          */
         get: operations["oauth_connect_callback_api_mcp_oauth_client_callback_get"];
         put?: never;
@@ -17610,6 +17661,13 @@ export interface paths {
          *     able to park a token for a source they cannot use. Responds ``302`` to
          *     the upstream authorization endpoint built from the stored
          *     ``mcp_source_oauth_clients`` row (never from request data).
+         *
+         *     ``origin`` says where to land the browser on success/error —
+         *     ``"admin"`` (the source's own Detail page) or the default
+         *     ``"connections"`` (``/me/connections``, every caller before this
+         *     existed). Not an arbitrary return URL — a closed, validated pair,
+         *     carried through the round-trip in the signed ``state`` rather than
+         *     trusted again at the callback (see ``oauth_connect_state.py``).
          */
         get: operations["authorize_oauth_connect_api_mcp_sources__source_id__oauth_authorize_get"];
         put?: never;
@@ -30347,6 +30405,42 @@ export interface components {
             /** Content */
             content: string;
         };
+        /**
+         * MCPCatalogEntryResponse
+         * @description One catalog entry (``src/mcp_catalog_data.json``) merged with live
+         *     connection state — the shape ``GET /mcp-catalog`` returns per entry.
+         */
+        MCPCatalogEntryResponse: {
+            /** Auth Type */
+            auth_type: string;
+            /** Category */
+            category: string;
+            /** Connected */
+            connected: boolean;
+            /** Connected Enabled */
+            connected_enabled?: boolean | null;
+            /** Connected Source Id */
+            connected_source_id?: string | null;
+            /** Description */
+            description: string;
+            /** Docs Url */
+            docs_url: string;
+            /** Endpoint */
+            endpoint: string;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+            /** Transport */
+            transport: string;
+            /** Verified Note */
+            verified_note?: string | null;
+        };
+        /** MCPCatalogResponse */
+        MCPCatalogResponse: {
+            /** Entries */
+            entries: components["schemas"]["MCPCatalogEntryResponse"][];
+        };
         /** MagicLinkRequest */
         MagicLinkRequest: {
             /** Email */
@@ -33312,6 +33406,18 @@ export interface components {
             approvals: string[];
             /** Available */
             available: components["schemas"]["ToolApprovalAvailable"][];
+        };
+        /** ToolGrantResponse */
+        ToolGrantResponse: {
+            /** Allow Mutating */
+            allow_mutating: boolean;
+            /** Group Id */
+            group_id: string;
+        };
+        /** ToolGrantsListResponse */
+        ToolGrantsListResponse: {
+            /** Grants */
+            grants: components["schemas"]["ToolGrantResponse"][];
         };
         /** TransferOwnershipBody */
         TransferOwnershipBody: {
@@ -41554,6 +41660,51 @@ export interface operations {
             };
         };
     };
+    list_mcp_catalog_api_admin_mcp_catalog_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MCPCatalogResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_mcp_sources_api_admin_mcp_sources_get: {
         parameters: {
             query?: {
@@ -42589,6 +42740,53 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_mcp_tool_grants_api_admin_mcp_tools__tool_id__grants_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                tool_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolGrantsListResponse"];
+                };
             };
             /** @description Not authenticated */
             401: {
@@ -66175,7 +66373,9 @@ export interface operations {
     };
     authorize_oauth_connect_api_mcp_sources__source_id__oauth_authorize_get: {
         parameters: {
-            query?: never;
+            query?: {
+                origin?: string;
+            };
             header?: {
                 authorization?: string | null;
             };
