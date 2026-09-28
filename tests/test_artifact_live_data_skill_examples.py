@@ -60,4 +60,24 @@ def test_the_plugin_version_moved_with_the_fix():
     manifest = json.loads(
         Path("src/_builtin_marketplace/plugins/artifact-publisher/.claude-plugin/plugin.json").read_text()
     )
-    assert tuple(int(p) for p in manifest["version"].split(".")) >= (1, 2, 1)
+    assert tuple(int(p) for p in manifest["version"].split(".")) >= (1, 2, 2)
+
+
+def test_the_load_handler_only_reads_never_refreshes():
+    """`Agnes.refresh()` runs a warehouse query per call and counts against
+    the author's daily refresh cap — an example that calls it unconditionally
+    from DOMContentLoaded runs one on every page load, for every reader, which
+    is exactly what a copied example must not teach. Only `Agnes.data` /
+    `Agnes.onData` may run directly in the load handler; `Agnes.refresh()`
+    belongs behind an explicit user action (a button click)."""
+    text = (PLUGIN / "artifact-live-data" / "SKILL.md").read_text(encoding="utf-8")
+    block = next(b for b in _FENCE.findall(text) if "Agnes.live(300)" in b)
+    load_handler = block[block.index('document.addEventListener("DOMContentLoaded"') : block.rindex("});")]
+    # The refresh call exists, but only inside a nested click handler.
+    assert "await Agnes.refresh()" in load_handler
+    click_handler = load_handler[load_handler.index('.addEventListener("click"') :]
+    assert "await Agnes.refresh()" in click_handler
+    outside_click = load_handler[: load_handler.index('.addEventListener("click"')]
+    assert "await Agnes.refresh()" not in outside_click
+    # And the doc says why.
+    assert "daily refresh cap" in text or "warehouse quer" in text

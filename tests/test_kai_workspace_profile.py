@@ -103,7 +103,9 @@ def test_artifact_discuss_reaches_the_engine_over_the_agent_persona(seeded_app, 
     assert ".claude/skills/agnes-agent-context/SKILL.md" not in members
 
 
-def test_a_profiled_workspace_keeps_the_callers_marketplace_skills(seeded_app, readable_artifact, monkeypatch, tmp_path):
+def test_a_profiled_workspace_keeps_the_callers_marketplace_skills(
+    seeded_app, readable_artifact, monkeypatch, tmp_path
+):
     """Only the workspace's BUNDLED skills yield to the profile. The caller's
     marketplace skills stay — natively `.claude/agnes-marketplace` is still
     copied into a profiled session — and a Discuss session needs
@@ -184,9 +186,38 @@ def test_resolve_session_profile_prefers_the_callers_hints_then_kv_then_row(seed
     prof = resolve_session_profile(session)
     assert prof is not None and "artifact with id art1" in prof.claude_md
 
-    # An in-process hint wins (the creating gateway's own dictionaries).
+    # A cached in-process hint does NOT win for artifact-discuss: its
+    # rendered text is the result of an access check performed once, at
+    # spawn, so it is always rebuilt fresh instead of reused verbatim (see
+    # test_a_cached_artifact_discuss_context_is_revalidated_not_reused below).
     hinted = resolve_session_profile(session, slug=ARTIFACT_DISCUSS_SLUG, context="ctx from memory")
-    assert hinted.claude_md.rstrip().endswith("ctx from memory")
+    assert "ctx from memory" not in hinted.claude_md
+    assert "artifact with id art1" in hinted.claude_md
 
     # No profile anywhere → None.
     assert resolve_session_profile(dataclasses.replace(session, profile=None, profile_subject_id=None)) is None
+
+
+def test_a_cached_artifact_discuss_context_is_revalidated_not_reused(seeded_app, readable_artifact, monkeypatch):
+    """A cached/KV context for `artifact-discuss` is a spawn-time snapshot of
+    an access check. If a reader loses access after that spawn, a respawn
+    (a second gateway attach, a reconnect) must not reuse the stale, still
+    naming the artifact id/version — it must re-check access as of NOW and,
+    on refusal, fall back to the persona alone."""
+    from app.chat.profile_context import resolve_session_profile
+
+    session = _session(profile=ARTIFACT_DISCUSS_SLUG, subject="art1")
+
+    # Access still held: the cached string is ignored but re-rendered fresh.
+    prof = resolve_session_profile(session, slug=ARTIFACT_DISCUSS_SLUG, context="stale cached context")
+    assert "artifact with id art1" in prof.claude_md
+    assert "stale cached context" not in prof.claude_md
+
+    # Access revoked since spawn: the rebuild's access check now fails, and
+    # the cached string must NOT be shipped as a fallback either.
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, p: None)
+    revoked = resolve_session_profile(session, slug=ARTIFACT_DISCUSS_SLUG, context="stale cached context")
+    assert revoked is not None
+    assert "artifact with id art1" not in revoked.claude_md
+    assert "stale cached context" not in revoked.claude_md
+    assert revoked.claude_md == get_profile(ARTIFACT_DISCUSS_SLUG).claude_md

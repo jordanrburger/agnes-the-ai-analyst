@@ -387,6 +387,26 @@ def test_combined_agent_and_artifact_deep_link_makes_a_single_new_chat_call():
     assert body.count("_agentSlug || _artifactId") == 1
 
 
+def test_new_chat_sidebar_refresh_failure_does_not_reject():
+    """The session is already open (claimed by `openSession`, above) by the
+    time `loadSidebar()` runs here. If that refresh rejects and `newChat`
+    propagates it, the `/chat?artifact=` deep link's `.catch()` fires even
+    though the conversation is live — it skips `_prefillArtifactStarter` and
+    shows a failed-start toast for a session that actually opened. The
+    sidebar call is wrapped so a refresh failure is swallowed (logged), not
+    thrown."""
+    body = _new_chat_body()
+    opened = body.index("openSession(created.id, created.ws_url);")
+    tail = body[opened:]
+    assert "try {" in tail
+    try_start = tail.index("try {")
+    sidebar_call = tail.index("await loadSidebar();")
+    catch_clause = tail.index("} catch (err) {", sidebar_call)
+    assert try_start < sidebar_call < catch_clause
+    assert "await loadSidebar();" not in tail[:try_start]
+    assert "await loadSidebar();" not in tail[catch_clause:]
+
+
 def test_combined_deep_link_drops_the_agent_slug_in_favour_of_the_artifact():
     """With both params, the artifact-discuss profile would replace the named
     agent's persona while keeping its id and scope — an incoherent session.

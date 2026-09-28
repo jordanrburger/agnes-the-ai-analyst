@@ -146,16 +146,12 @@ Refresh control on `can_refresh`.
 document.addEventListener("DOMContentLoaded", async () => {
   if (!window.Agnes) return;   // no helper: a local preview, or no live data here
 
-  // One query's result: { columns, rows, row_count, refreshed_at, stale_seconds,
-  // truncated, generation, last_error }. A successful call does NOT mean the query
-  // succeeded: check last_error and whether rows is present (see below).
-  // In viewer mode a reader's first read runs the queries for them first.
+  // Read only on load. One query's result: { columns, rows, row_count,
+  // refreshed_at, stale_seconds, truncated, generation, last_error }. A
+  // successful call does NOT mean the query succeeded: check last_error and
+  // whether rows is present (see below). In viewer mode a reader's first
+  // read runs the queries for them first.
   const rev = await Agnes.data("revenue_by_region");
-
-  // Re-run the queries (within the author's cadence; an early call returns the
-  // existing data). Resolves with { status: "done" | "failed" | "pending" |
-  // "not_refreshed" | "unknown", error, ... }; rejects on a network or HTTP failure.
-  const result = await Agnes.refresh();
 
   // Freshness for the "Data as of" line and the Refresh button:
   // { refreshed_at, stale_seconds, mode, can_refresh, next_allowed_at, last_error,
@@ -170,6 +166,16 @@ document.addEventListener("DOMContentLoaded", async () => {
   // every N seconds — never faster than the author's cadence; pauses in
   // background tabs. Not needed for this page's own refreshes. Agnes.live(0) stops it.
   Agnes.live(300);
+
+  // Wire the Refresh button — do NOT call Agnes.refresh() on load. Every
+  // refresh re-runs the queries against the warehouse and counts against the
+  // author's daily refresh cap, so only a reader's explicit click should
+  // trigger one.
+  document.getElementById("refresh-btn")?.addEventListener("click", async () => {
+    // Resolves with { status: "done" | "failed" | "pending" | "not_refreshed"
+    // | "unknown", error, ... }; rejects on a network or HTTP failure.
+    const result = await Agnes.refresh();
+  });
 });
 
 // Alternatively, react to the helper's own signal that the data is ready:

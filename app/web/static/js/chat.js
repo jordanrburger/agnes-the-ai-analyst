@@ -4242,7 +4242,16 @@ async function newChat(agentSlug, artifactId) {
   await _agentsLoaded;
   const agent = _agentById(created.agent_id);
   if (!(agent && agent.greeting)) showCapabilities();
-  await loadSidebar();
+  // The session is already open at this point (claimed above by
+  // `openSession`) — a sidebar refresh failure here must not reject
+  // `newChat`, or a caller awaiting it (the `/chat?artifact=` deep link)
+  // takes the catch branch and shows a failed-start toast, skipping
+  // `_prefillArtifactStarter`, even though the conversation is live.
+  try {
+    await loadSidebar();
+  } catch (err) {
+    console.warn("chat: sidebar refresh failed after opening new session", err);
+  }
 }
 
 /** A chat_id for an upload that may fire before any session exists (paste,

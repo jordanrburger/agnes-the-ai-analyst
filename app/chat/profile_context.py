@@ -44,6 +44,22 @@ def profile_takes_context(profile: str) -> bool:
     return profile in (AGENT_BUILDER_SLUG, ARTIFACT_DISCUSS_SLUG)
 
 
+def profile_context_revalidates_access(profile: str) -> bool:
+    """Whether this profile's rendered context is the RESULT of an access
+    check rather than plain derived text — so a cached copy (the caller's
+    in-process hint, or the shared KV entry another gateway wrote at spawn
+    time) can go stale the moment access is revoked. ``artifact-discuss``
+    renders "This conversation is about artifact X" only after confirming
+    the CURRENT user can still read it; reusing yesterday's rendered string
+    on a respawn would ship that artifact id/version to a reader who has
+    since lost access, without ever re-checking. A profile answering True
+    here is always re-rendered at resolve time via the rebuild path (which
+    re-checks access as the owner), never served from a cache — on a failed
+    re-check (404 no access) the session falls back to the persona alone,
+    same as any other unrenderable context."""
+    return profile == ARTIFACT_DISCUSS_SLUG
+
+
 def profile_subject_is_exclusive(profile: str) -> bool:
     """Whether ``profile_subject_id`` names a subject only ONE conversation
     may ever be current about — the agent builder's draft, which has one
@@ -245,6 +261,14 @@ def resolve_session_profile(
     row outlives both others, and it is what an api process that shares no
     filesystem with the gateway can always read. Best-effort on the context:
     a render failure keeps the persona alone.
+
+    Exception to "first hit wins": a profile answering True on
+    :func:`profile_context_revalidates_access` never uses a cached ``context``
+    — the hint or the KV entry, both spawn-time snapshots — because that
+    text IS the result of an access check performed once, at spawn. Every
+    resolve instead rebuilds it fresh (re-checking access as of NOW), so a
+    respawn after the caller has lost access never ships stale, still-scoped
+    instructions.
     """
     chat_id = getattr(session, "id", None)
     if not slug and chat_id:
@@ -255,7 +279,7 @@ def resolve_session_profile(
     profile = get_profile(slug) if slug else None
     if profile is None:
         return None
-    if not context:
+    if profile_context_revalidates_access(slug) or not context:
         context = rebuild_profile_context(session, slug, owner)
     if context:
         # A copy, not a mutation: profiles are shared module constants.
