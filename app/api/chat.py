@@ -1016,8 +1016,9 @@ async def open_in_full_chat(
     # `create_session` makes for a "Discuss in Agnes" session.
     context_text = await asyncio.to_thread(render_profile_context, ARTIFACT_DISCUSS_SLUG, {"artifact_id": ref}, user)
     mgr = _get_manager(request)
-    try:
-        s = await mgr.create_session(
+
+    async def _create_discuss():
+        return await mgr.create_session(
             user_email=user["email"],
             surface=Surface.WEB,
             title=source.title,
@@ -1026,8 +1027,29 @@ async def open_in_full_chat(
             agent_id=_default_agent_id(user["id"]),
             profile_context=context_text,
         )
+
+    try:
+        s = await _create_discuss()
     except ConcurrencyCapHit as exc:
-        raise _concurrency_cap_http(exc) from exc
+        # The reader is LEAVING the companion, and its live runner may be
+        # the very slot the new conversation needs (found live: a reader
+        # with several conversations open was refused the copy for the
+        # conversation they were closing). When the cap counted the
+        # companion — or could not say which sessions it counted (the
+        # producer-side path names none) — its runner is released the way
+        # the idle reaper and archive release one (the ROW stays, never
+        # archived, so the page can resume it) and the create is retried
+        # once. A cap held by OTHER conversations leaves the companion as
+        # it was: releasing it would free nothing.
+        if exc.session_ids and chat_id not in exc.session_ids:
+            raise _concurrency_cap_http(exc) from exc
+        torn_down, _why = await _kill_quietly(request, chat_id, reason="open_in_full_chat")
+        if not torn_down:
+            raise _concurrency_cap_http(exc) from exc
+        try:
+            s = await _create_discuss()
+        except ConcurrencyCapHit as again:
+            raise _concurrency_cap_http(again) from again
 
     def _copy() -> int:
         rows = _all_messages(repo, chat_id)

@@ -365,6 +365,44 @@ ROUTES.sessions = [{ id: 'old1', profile_context: { version: 2 } }];
     assert out["slotHidden"] is False
 
 
+def test_open_in_full_chat_refusals_read_as_plain_copy_never_the_raw_kind():
+    """Found live: "Could not open this conversation in full chat
+    (concurrency_cap)." A known kind gets a sentence the reader can act on;
+    the raw kind in parentheses is kept only for an unknown one."""
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  const seen = [];
+  for (const [status, body] of [
+    [429, { detail: { kind: 'concurrency_cap', hint: 'user x has 3 active sessions; cap = 3', open: 3, cap: 3 } }],
+    [409, { detail: { error: 'companion_busy' } }],
+    [409, { detail: { error: 'artifact_chat_disabled' } }],
+    [500, { detail: { error: 'something_else' } }],
+  ]) {
+    ROUTES.openFull = { status, body };
+    IDS['ask-open-full-btn'].click();
+    await settle();
+    seen.push({ text: IDS['ask-error'].text(), hidden: IDS['ask-error'].hidden, btn: IDS['ask-open-full-btn'].disabled });
+  }
+  console.log(JSON.stringify({ seen, nav: NAV }));
+})();
+""",
+        before=_SVC_BEFORE
+        + r"""
+ROUTES.sessions = [{ id: 'old1', profile_context: { version: 2 } }];
+""",
+    )
+    assert out["nav"] == []
+    texts = [s["text"] for s in out["seen"]]
+    assert texts[0] == "You have too many conversations running at once. Close one (or wait a minute) and try again."
+    assert "concurrency_cap" not in texts[0]
+    assert "still being written" in texts[1] and "companion_busy" not in texts[1]
+    assert texts[2].startswith("This conversation is closed")
+    assert "(something_else)" in texts[3]
+    assert all(not s["hidden"] and not s["btn"] for s in out["seen"])
+
+
 # ---------------------------------------------------------------------------
 # ask-helper.js: a selection across table cells still gets its context
 # ---------------------------------------------------------------------------

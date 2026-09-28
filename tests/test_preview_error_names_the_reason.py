@@ -143,8 +143,10 @@ class TestEachLimitGetsItsOwnSentence:
         copy = _copy("", "sender_limit")
         assert "limit" in copy.lower() and "could not answer" not in copy
 
-    def test_a_busy_instance_says_to_wait(self):
-        assert "in a moment" in _copy("concurrency_cap", "")
+    def test_the_conversation_cap_says_to_close_one(self):
+        copy = _copy("user x has 3 active sessions; cap = 3", "concurrency_cap")
+        assert copy == "You have too many conversations running at once. Close one (or wait a minute) and try again."
+        assert _copy("concurrency_cap", "") == copy
 
     def test_a_broker_connectivity_failure_reads_as_a_restart(self):
         """Same family as chat.js's chatErrorCopy: the sandbox's own client

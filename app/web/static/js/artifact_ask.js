@@ -432,6 +432,27 @@
 
   /* ---- open in full chat ------------------------------------------- */
 
+  /* A known refusal reads as a sentence the reader can act on; the raw
+     kind in parentheses is kept only for one nothing here recognises
+     (found live: "Could not open this conversation in full chat
+     (concurrency_cap)."). The server releases the companion's own runner
+     before creating the full chat, so the cap here is other conversations'. */
+  function openInFullChatCopy(code) {
+    if (code === "artifact_chat_disabled" || code === "artifact_not_found") {
+      return "This conversation is closed — you no longer have access, or chat was turned off.";
+    }
+    if (code === "concurrency_cap") {
+      return "You have too many conversations running at once. Close one (or wait a minute) and try again.";
+    }
+    if (code === "companion_busy") {
+      return "An answer is still being written — wait for it to finish, then try again.";
+    }
+    if (code === "copy_failed") {
+      return "The conversation could not be copied. Try again in a moment.";
+    }
+    return "Could not open this conversation in full chat (" + code + ").";
+  }
+
   function openInFullChat() {
     var session = preview.state.session;
     if (!session || !session.id || preview.state.busy) return;
@@ -447,9 +468,7 @@
           var detail = body && body.detail;
           var code = (detail && (detail.error || detail.kind)) || body.error || ("HTTP " + res.status);
           if (errorBox) {
-            errorBox.textContent = code === "artifact_chat_disabled" || code === "artifact_not_found"
-              ? "This conversation is closed — you no longer have access, or chat was turned off."
-              : "Could not open this conversation in full chat (" + code + ").";
+            errorBox.textContent = openInFullChatCopy(code);
             errorBox.hidden = false;
           }
           if (openFullBtn) openFullBtn.disabled = false;

@@ -2123,8 +2123,15 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   The companion session is never upgraded in place: it stays a companion,
   bound to its version, and the page can keep using it. Audit:
   `chat.session.open_in_full_chat` on the new session, naming the source.
-  Postgres-only, like the companion (`501 requires_postgres_backend` on the
-  frozen DuckDB app-state backend).
+  The reader is leaving the companion, so when the per-user concurrency cap
+  refuses the new session and the companion's own live runner is among the
+  conversations it counted (or the cap could not say which), that runner is
+  released first — the way the idle reaper releases one; the row stays,
+  never archived, so the page can resume it — and the create is retried
+  once; a cap held by other conversations answers the structured `429
+  concurrency_cap` and leaves the companion as it was. Postgres-only, like
+  the companion (`501 requires_postgres_backend` on the frozen DuckDB
+  app-state backend).
 
 ### `artifact-publisher` skill
 

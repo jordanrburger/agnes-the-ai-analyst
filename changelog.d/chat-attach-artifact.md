@@ -33,6 +33,16 @@
   restored, and the error box says which limit refused it. The companion and
   builder previews now send a per-message `client_msg_id`, so the server's
   refusal names the message it answers.
+- **"Open in full chat" no longer fails on the conversation you are
+  leaving.** With several conversations open, the copy into a full chat hit
+  the per-user concurrency cap although the companion being left held one
+  of the slots. The companion's runner is released first (the conversation
+  stays resumable) and the copy is retried; a cap held by other
+  conversations still answers `429 concurrency_cap`, now shown as "You have
+  too many conversations running at once. Close one (or wait a minute) and
+  try again." on the companion page and the builder previews — never the
+  raw kind in parentheses.
+
 ### Changed
 - **The artifact companion selects text by default.** The *Select* toggle
   on the "Ask Agnes" page starts at *Text*, so highlighting a passage in

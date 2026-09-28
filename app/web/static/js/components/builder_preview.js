@@ -143,7 +143,7 @@
         'an admin sets one up. Your work is saved either way.';
     }
     if (/concurrency_cap/i.test(both)) {
-      return 'Too many sessions are running right now. Try ' + again + ' again in a moment.';
+      return 'You have too many conversations running at once. Close one (or wait a minute) and try again.';
     }
     /* Agnes's OWN sender limits (enforce_sender_limits in app/chat/manager.py):
        the frame KIND names which one — `daily_budget` (the sender's daily

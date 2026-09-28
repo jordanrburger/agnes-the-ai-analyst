@@ -499,3 +499,85 @@ def test_a_copy_that_fails_midway_leaves_no_partial_conversation(api, monkeypatc
     after = {s.id for s in api["repo"].list_sessions(READER["email"])}
     assert after == before  # no half-copied discuss session left behind
     assert _open_full(api, companion_id).status_code == 201  # a retry starts clean
+
+
+# ---------------------------------------------------------------------------
+# The reader is leaving the companion: its runner is released to make room
+# ---------------------------------------------------------------------------
+
+
+def _cap_stub(monkeypatch, mgr, *, counted: tuple[str, ...], fits_after_release: bool):
+    """`create_session` refuses at the cap while nothing has been released,
+    naming `counted` as the sessions holding the slots; after a release it
+    goes through (or keeps refusing, when OTHER sessions hold the cap)."""
+    from app.chat.manager import ConcurrencyCapHit
+
+    real_create = mgr.create_session
+    kills: list[tuple[str, str]] = []
+
+    async def _kill(chat_id, *, reason):
+        kills.append((chat_id, reason))
+
+    async def _create(*args, **kwargs):
+        if not kills or not fits_after_release:
+            raise ConcurrencyCapHit("user has 1 active sessions; cap = 1", active=1, cap=1, session_ids=counted)
+        return await real_create(*args, **kwargs)
+
+    monkeypatch.setattr(mgr, "kill", _kill)
+    monkeypatch.setattr(mgr, "create_session", _create)
+    return kills
+
+
+def test_open_in_full_chat_releases_the_companions_runner_when_it_holds_the_last_slot(api, monkeypatch):
+    """Found live: a reader with several conversations open hit the per-user
+    cap on the discuss session the copy creates — refused with
+    `concurrency_cap` although the one conversation they were leaving was
+    holding a slot. The companion's runner is released first (the row stays,
+    never archived, so the page can resume it) and the create is retried.
+    The companion carries a transcript, as one the page offers the button
+    on does — an EMPTY released conversation is the empty-session GC's to
+    archive on the next create, like any other."""
+    companion_id = _post(api, {"artifact_id": "shr_cur", "version": "latest"}).json()["id"]
+    rows = _seed_transcript(api, companion_id)
+    mgr = api["client"].app.state.chat_manager
+    kills = _cap_stub(monkeypatch, mgr, counted=(companion_id,), fits_after_release=True)
+    resp = _open_full(api, companion_id)
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["messages_copied"] == len(rows)
+    assert kills == [(companion_id, "open_in_full_chat")]
+    row = api["repo"].get_session(companion_id)
+    assert row is not None and row.archived is False
+    assert resp.json()["id"] != companion_id
+    assert [a for a in api["state"]["audits"] if a["action"] == "chat.session.open_in_full_chat"]
+
+
+def test_open_in_full_chat_leaves_the_companion_alone_when_other_sessions_hold_the_cap(api, monkeypatch):
+    """The cap named OTHER conversations: releasing the companion would free
+    nothing, so it is left exactly as it was and the structured 429 is the
+    answer."""
+    companion_id = _post(api, {"artifact_id": "shr_cur", "version": "latest"}).json()["id"]
+    _seed_transcript(api, companion_id)
+    mgr = api["client"].app.state.chat_manager
+    kills = _cap_stub(monkeypatch, mgr, counted=("chat_other_1",), fits_after_release=True)
+    before = {s.id for s in api["repo"].list_sessions(READER["email"], include_profiled=True)}
+    resp = _open_full(api, companion_id)
+    assert resp.status_code == 429, resp.text
+    detail = resp.json()["detail"]
+    assert detail["kind"] == "concurrency_cap" and detail["open"] == 1 and detail["cap"] == 1
+    assert kills == []
+    assert {s.id for s in api["repo"].list_sessions(READER["email"], include_profiled=True)} == before
+
+
+def test_open_in_full_chat_retries_once_and_answers_429_when_the_release_did_not_make_room(api, monkeypatch):
+    """The companion held a slot (or the cap could not say — an empty
+    `session_ids` from the producer-side path), it was released, and the
+    retry still hit the cap: one release, one retry, the structured 429."""
+    companion_id = _post(api, {"artifact_id": "shr_cur", "version": "latest"}).json()["id"]
+    _seed_transcript(api, companion_id)
+    mgr = api["client"].app.state.chat_manager
+    kills = _cap_stub(monkeypatch, mgr, counted=(), fits_after_release=False)
+    resp = _open_full(api, companion_id)
+    assert resp.status_code == 429, resp.text
+    assert resp.json()["detail"]["kind"] == "concurrency_cap"
+    assert kills == [(companion_id, "open_in_full_chat")]
+    assert api["repo"].get_session(companion_id).archived is False
