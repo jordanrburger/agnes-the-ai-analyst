@@ -57,8 +57,11 @@
   owner-only, the companion's binding must still validate, `201 {id, url,
   messages_copied}`) and opens it in the same tab; the companion session
   itself is left as it is (`409 companion_busy` while an answer is still
-  being written). Token counts are not copied, so the copy does not count
-  against the new conversation's budget twice.
+  being written — decided across gateways from the published session
+  status, or from the persisted tail under the new
+  `chat.companion_copy_stale_after_seconds`, default 1800, in
+  `/admin/server-config`). Token counts are not copied, so the copy does
+  not count against the new conversation's budget twice.
 - **Continue the conversation.** `GET /api/chat/sessions?profile=
   artifact-companion&subject=<ref>&version=<n>` finds the conversation
   bound to the version the page shows (not merely the newest on the
@@ -73,7 +76,11 @@
   shows the quote as a chip in both the companion page and `/chat`, and the
   conversation's title comes from the reader's question, not from the
   selection block. Question cards honour multi-select questions. A
-  selection across table cells now arrives with its context.
+  selection across table cells now arrives with its context. A long
+  companion transcript is restored whole through the paged messages route,
+  and a question whose session failed to start stays in the composer with
+  its chip. The quote and its context ride inside the fence as one JSON
+  object, so a passage that contains a line like `after: …` is never cut.
 - **Ask page for public-link readers.** Every way back from the companion
   page (header, refusal state) points at the reader host for a reader who
   came by the public link and has no access of their own — the detail page
@@ -87,4 +94,6 @@
   signed-in reader who reaches a public artifact by its CURRENT share id
   with no grant of their own may mint — so the frame opens for the same
   reader the page admits; by the internal id, or by a rotated link, it is
-  the same 404 as before. Plain `embed` codes keep their narrower rule.
+  the same 404 as before. Plain `embed` codes keep their narrower rule. An
+  ask code minted before chat was turned off (the switch or the artifact's
+  opt-in) now opens the plain read-only preview when redeemed, not ask mode.

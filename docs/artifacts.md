@@ -1947,7 +1947,11 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   the iframe to `<reader url>/v/<n>/embed?c=<code>&ask=1`, the way the
   compare modal builds its frames; a reload mints afresh, and a `409
   artifact_chat_disabled` from the mint turns the page into the refusal in
-  place. The frame is `sandbox="allow-scripts"` (no `allow-same-origin`), so
+  place. The reader host re-checks both chat gates when the code is
+  redeemed: a code minted before the instance switch or the artifact's
+  `chat_enabled` went off renders the plain read-only preview (no data
+  tail, no selection helper), exactly as a request that never asked for
+  ask mode. The frame is `sandbox="allow-scripts"` (no `allow-same-origin`), so
   the author's document runs in an opaque origin.
 - *Selection.* The toolbar's *Select* mode is Off (default) or Text (pick
   and region are phase 3). The page tells the frame the mode with a
@@ -1993,9 +1997,11 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   must not refuse the turn. What is persisted as the user message is ONE
   server-rendered block ahead of the reader's own text: a verdict line built
   from bounded values only (the version number, the count), then the quote
-  and its context inside the same nonce-fenced untrusted envelope
-  `artifact_read` uses (`fence_untrusted`) — the persona already treats
-  fenced content as data — then the question. The transcript, a restore and
+  and its context as ONE JSON object (`{"before"?, "quote", "after"?}`)
+  inside the same nonce-fenced untrusted envelope `artifact_read` uses
+  (`fence_untrusted`) — the persona already treats fenced content as data,
+  and JSON keeps a quote that itself contains a line like `after: …` intact
+  — then the question. The transcript, a restore and
   "Open in full chat" all carry that block; both transcripts — the
   companion page and `/chat` — show such a row as the quote chip plus the
   question through one shared parser (`js/grounded_selection.js`, mirrored
@@ -2023,7 +2029,11 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   projects; never the pin or the stored reference) and the server has not
   flagged it `profile_context.refused` (the finder re-runs the companion
   validator on the row it found and names the reason; a refused row would
-  trap the page in a conversation every send is refused on). An adopted
+  trap the page in a conversation every send is refused on). The transcript
+  is fetched through the paged messages route (`limit=500` + `next_cursor`,
+  up to 20 pages; a longer conversation keeps its newest pages and says so
+  at the top). The draft and its staged chip stay in the composer until the
+  turn is on the socket, so a session that fails to start loses neither. An adopted
   session is reconnected right away without sending a turn
   (`BuilderPreview.connect()`): the seat's `ready` frame says whether an
   answer is still being written (`turn_in_flight` → the pane shows it busy
@@ -2048,7 +2058,13 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   answers; `409 not_a_companion_session` for any other conversation; `409
   companion_busy` while an answer is still being written — the copy would
   carry the question without it, and the page disables the button while
-  busy), then
+  busy. "Being written" is decided across gateways: the local manager's
+  `turn_in_flight` if this gateway hosts the session, else the session
+  status the owning gateway published to the coordination KV
+  (`running` / `awaiting_approval` / `awaiting_answer`), and with no
+  snapshot at all the persisted tail — a user turn with no answer after it
+  younger than `chat.companion_copy_stale_after_seconds`, default 1800,
+  editable in `/admin/server-config`), then
   creates a NEW `artifact-discuss` session on the same artifact reference
   exactly as "Discuss in Agnes" would — the discuss context rendered as the
   caller, the reader's default agent, full policy — and copies the whole
