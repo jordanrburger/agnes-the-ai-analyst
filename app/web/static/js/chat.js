@@ -7057,21 +7057,31 @@ function _streamSealingEnabled() {
  *  wire trailers and errs towards withholding; this one must match marked,
  *  or a blank line inside a code block would seal half of it. */
 const _FENCE_LINE_RE = /^ {0,3}(`{3,}|~{3,})/;
-/** A line that CONTINUES the block above a blank line rather than opening a
- *  new one: ANY indentation, or a list marker at column 0.
+/** A list-item marker at up to three spaces of indentation, as marked
+ *  reads one: a bullet or a `1.`/`1)` ordinal, then a space or the line end. */
+const _LIST_MARKER_RE = /^ {0,3}(?:[-*+]|\d{1,9}[.)])(?:\s|$)/;
+/** A line that CONTINUES the block above a blank line whatever that block
+ *  is: four spaces or a tab (indented code, or content of a nested item). */
+const _INDENTED_RE = /^(?: {4}|\t)/;
+/** A line that continues a LIST above a blank line: one to three spaces, or
+ *  another marker.
  *
  *  A list item's next paragraph continues at the item's content column —
- *  two spaces under `- `, three under `1. `, more under a nested item — so
- *  what counts as "indented enough" depends on the open list, which this
- *  splitter does not track. It does not have to: the two errors are not
- *  symmetric. Reading an indented line as a continuation when it was a fresh
- *  paragraph only DEFERS the seal to the next boundary (the sealed chunk is
- *  parsed whole, as the full render parses it). Reading a continuation as a
- *  fresh block seals the list without it and paints the item's paragraph
- *  OUTSIDE its list for the rest of the stream (review on #2951). Indented
- *  code continues too. A column-0 marker is the next item of a loose list —
- *  splitting there would restart the numbering and drop the `loose` spacing. */
-const _CONTINUES_BLOCK_RE = /^(?:[ \t]|(?:[-*+]|\d{1,9}[.)])(?:\s|$))/;
+ *  two spaces under `- `, three under `1. ` — so what counts as "indented
+ *  enough" depends on the open list, which this splitter does not track. It
+ *  does not have to: the two errors are not symmetric. Reading an indented
+ *  line as a continuation when it was a fresh paragraph only DEFERS the seal
+ *  to the next boundary (the sealed chunk is parsed whole, as the full render
+ *  parses it). Reading a continuation as a fresh block seals the list without
+ *  it and paints the item's paragraph OUTSIDE its list for the rest of the
+ *  stream (review on #2951). A marker is the next item of a loose list —
+ *  splitting there would restart the numbering and drop the `loose` spacing.
+ *
+ *  Only while a list IS open, though: a one-to-three-space line under plain
+ *  prose is a fresh paragraph, and reading it as a continuation would hold
+ *  the whole answer open — an answer written entirely as indented paragraphs
+ *  would never seal at all (review on #2999). */
+const _CONTINUES_LIST_RE = /^(?: {1,3}\S|(?:[-*+]|\d{1,9}[.)])(?:\s|$))/;
 
 /** The furthest offset in `text` at or after `from` where every block before
  *  it is closed: the end of a blank line outside a fence whose next non-blank
@@ -7082,6 +7092,7 @@ function _lastSealableBoundary(text, from) {
   let pos = from;
   let fence = null; // the opener's delimiter run while inside a fence
   let pendingBlank = -1; // end offset of the latest blank line, awaiting its next line
+  let listOpen = false; // a marker line has been seen since the last cut
   while (pos < text.length) {
     const nl = text.indexOf("\n", pos);
     if (nl === -1) break;
@@ -7097,13 +7108,20 @@ function _lastSealableBoundary(text, from) {
     const opener = _FENCE_LINE_RE.exec(line);
     if (opener) {
       fence = opener[1];
-      if (pendingBlank !== -1) cut = pendingBlank; // a fence opens a new block
+      if (pendingBlank !== -1) {
+        cut = pendingBlank; // a fence opens a new block
+        listOpen = false;
+      }
       pendingBlank = -1;
     } else if (!line.trim()) {
       pendingBlank = pos; // consecutive blanks: the cut moves to after the last
     } else {
-      if (pendingBlank !== -1 && !_CONTINUES_BLOCK_RE.test(line)) cut = pendingBlank;
+      if (pendingBlank !== -1 && !_INDENTED_RE.test(line) && !(listOpen && _CONTINUES_LIST_RE.test(line))) {
+        cut = pendingBlank;
+        listOpen = false;
+      }
       pendingBlank = -1;
+      if (_LIST_MARKER_RE.test(line)) listOpen = true;
     }
   }
   return cut;

@@ -30,10 +30,10 @@ import { gotoSettled } from './lib/render'
  *  set before chat.js (an ES module) evaluated — an init script here, nothing in production. */
 
 // ── Ratchet bounds — only ever lower these ─────────────────────────────────────────
-// Measured with block sealing on: 4.8× (parse) / 0.8× (churn) at 100-char chunks, 209 ticks
-// over a 20.8 KB answer, ~125 ms wall-clock on a laptop — the parse share above 1× is the open
+// Measured with block sealing on: 5.0× (parse) / 0.8× (churn) at 100-char chunks, 221 ticks
+// over a 22.0 KB answer, ~110 ms wall-clock on a laptop — the parse share above 1× is the open
 // tail of the wide table and the long paragraphs being re-parsed as they grow. With the switch
-// off (the pre-sealing painter), same corpus: 105× / 22×, ~1 000 ms.
+// off (the pre-sealing painter), same corpus: 112× / 25×, ~860 ms.
 const PARSE_AMPLIFICATION_MAX = 6
 const NODE_CHURN_MAX = 1.5
 // ────────────────────────────────────────────────────────────────────────────────────
@@ -96,6 +96,15 @@ function corpus(): string {
       `1. Segment ${s} opened one new region.\n\n` +
         '   Three spaces this time, the width of the ordered marker.\n\n' +
         '2. It closed none.\n\n',
+    )
+    // Plain prose written with one to three leading spaces, which Markdown allows on an
+    // ordinary paragraph. No list is open here, so each one is a fresh block: read as a
+    // continuation (review on #2999) the seal would not advance past them until the table
+    // below. Two paragraphs barely move this ratchet; the rule itself is pinned by the
+    // boundary unit test in tests/test_chat_tool_rendering_ui.py.
+    parts.push(
+      `  Segment ${s} also renegotiated two mid-size contracts at flat pricing.\n\n` +
+        '   Neither changed the quarter; both are indented prose, not list content.\n\n',
     )
     parts.push('| Month | Segment | MRR (USD) | Net new | Churn |\n|---|---|---:|---:|---:|\n')
     for (let r = 1; r <= 12; r++) {

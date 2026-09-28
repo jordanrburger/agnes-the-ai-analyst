@@ -771,9 +771,11 @@ def test_last_sealable_boundary_keeps_a_list_item_paragraph_in_its_list():
     """A loose list item's next paragraph is indented to the item's content
     column — two spaces under `- `, three under `1. ` — not to four. Sealing
     at the blank line before it parses the paragraph on its own and paints it
-    OUTSIDE its list for the rest of the stream (review on #2951). The
-    splitter treats ANY indentation as a continuation: the cost of the other
-    misread is only a later seal. The inputs end right after the continuation
+    OUTSIDE its list for the rest of the stream (review on #2951). While a
+    list is open the splitter treats one-to-three spaces as a continuation:
+    the cost of the other misread is only a later seal. Under plain prose it
+    does not — an answer written as indented paragraphs would otherwise never
+    seal at all (review on #2999). The inputs end right after the continuation
     line, as the stream does mid-answer — once a column-0 line follows, every
     rule agrees on the final cut and the misread is invisible."""
     js = _read(CHAT_JS)
@@ -786,6 +788,9 @@ def test_last_sealable_boundary_keeps_a_list_item_paragraph_in_its_list():
         "column_zero_after_list": "- a\n\n  b\n\nOutside\n",
         "plain_paragraphs": "One.\n\nTwo.\n\nThree\n",
         "blank_inside_fence": "```sql\nSELECT 1\n\nFROM t\n```\n\nAfter\n",
+        "indented_prose": "  One.\n\n  Two.\n\n  Three\n",
+        "list_then_prose_then_indented": "- a\n\n  b\n\nOutside\n\n  Indented\n",
+        "marker_after_prose": "Prose.\n\n- first item\n\n  its paragraph\n",
     }
     script = (
         fn
@@ -802,6 +807,15 @@ def test_last_sealable_boundary_keeps_a_list_item_paragraph_in_its_list():
     )
     assert res["plain_paragraphs"] == c["plain_paragraphs"].index("Three"), "consecutive paragraphs seal one by one"
     assert res["blank_inside_fence"] == c["blank_inside_fence"].index("After"), "a blank line inside a fence is not a boundary"
+    assert res["indented_prose"] == c["indented_prose"].index("  Three"), (
+        "one-to-three-space paragraphs under plain prose are fresh blocks: they seal one by one"
+    )
+    assert res["list_then_prose_then_indented"] == c["list_then_prose_then_indented"].index("  Indented"), (
+        "once a column-0 line closes the list, an indented line is prose again"
+    )
+    assert res["marker_after_prose"] == c["marker_after_prose"].index("- first"), (
+        "a marker under prose opens a fresh list; the paragraph under it stays in the item"
+    )
 
 
 def test_streaming_safe_text_executable():
