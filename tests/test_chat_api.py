@@ -737,7 +737,10 @@ def test_ws_stream_nacks_a_refused_submit_by_its_client_msg_id(fake_provider_cli
     created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
     chat_id = created["id"]
     ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
-    reason = min(SENDER_LIMIT_REASONS)
+    # A BUDGET reason, picked by name: the set also carries the companion
+    # refusal, which the route names differently (see the next test).
+    reason = "daily_budget_exhausted"
+    assert reason in SENDER_LIMIT_REASONS
 
     async def _refused(*args, **kwargs):
         raise RuntimeError(reason)
@@ -752,6 +755,34 @@ def test_ws_stream_nacks_a_refused_submit_by_its_client_msg_id(fake_provider_cli
             frame = ws.receive_json()
         assert frame["client_msg_id"] == "submit-abc"
         assert frame["reason"] == "sender_limit"
+
+
+def test_ws_stream_nacks_a_companion_refusal_as_companion_access(fake_provider_client: TestClient, monkeypatch):
+    """An `artifact-companion` refusal (Ask Agnes phase 2, B5a) rides the
+    sender-limit path — the socket stays attached, the submit is nacked —
+    but is named for what it is, so a companion page can say "closed" rather
+    than "try again tomorrow"."""
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+
+    async def _refused(*args, **kwargs):
+        from app.chat.manager import CompanionTurnRefused
+
+        raise CompanionTurnRefused("artifact_chat_disabled")
+
+    monkeypatch.setattr(mgr, "send_user_message", _refused)
+
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": "submit-cmp"})
+        frame = ws.receive_json()
+        while frame["type"] != "user_message_nack":
+            frame = ws.receive_json()
+        assert frame["client_msg_id"] == "submit-cmp"
+        assert frame["reason"] == "companion_access"
 
 
 def test_ws_stream_treats_a_marked_publish_failure_as_persisted(fake_provider_client: TestClient, monkeypatch):

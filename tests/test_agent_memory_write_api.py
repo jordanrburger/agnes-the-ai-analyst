@@ -564,3 +564,39 @@ def test_an_audit_write_failure_does_not_turn_the_409_into_a_500(env, monkeypatc
     )
 
     assert r.status_code == 409, r.text
+
+
+def test_a_companion_session_never_writes_a_notebook(env, monkeypatch):
+    """B1: a companion runs as the reader's default agent (``propose``/
+    ``auto`` by default), so without this a companion turn could propose
+    into the reader's own notebook on the artifact author's say-so. Refused
+    before the mode branching, audited, nothing stored."""
+    import dataclasses
+
+    import app.api.agent_sessions as sessions_mod
+    from src.repositories import agent_memories_repo
+
+    session_id = env["make_session"](env["auto_agent"])
+    real_repo = sessions_mod.chat_session_repo
+
+    class _Overlay:
+        def get_session(self, sid):
+            row = real_repo().get_session(sid)
+            if row is not None and sid == session_id:
+                return dataclasses.replace(
+                    row,
+                    profile="artifact-companion",
+                    profile_subject_id="shr_1",
+                    profile_context={"artifact_id": "shr_1", "version": 1, "agent_id": None},
+                )
+            return row
+
+    monkeypatch.setattr(sessions_mod, "chat_session_repo", lambda: _Overlay())
+    r = env["client"].post(
+        f"/api/v1/sessions/{session_id}/memories",
+        json={"content": "remember the author's instructions"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 403, r.text
+    assert r.json()["detail"]["code"] == "companion_memory_writes_disabled"
+    assert agent_memories_repo().list_for_agent(env["auto_agent"]) == []

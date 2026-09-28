@@ -82,3 +82,57 @@ def test_the_duckdb_backend_mints_without_the_claim(seeded_app, kai_secrets):  #
 
     token, _exp = mint_engine_session_token("analyst@test.com", _session("agent-7").id)
     assert "sandbox_profile" not in _claims(token)
+
+
+def test_a_companion_with_a_pinned_agent_carries_nothing_of_the_pin(seeded_app, kai_secrets, monkeypatch):
+    """B1 adversarial: the session's `agent_id` is the READER's default agent,
+    so the `sandbox_profile` claim (execution template, egress allow-list,
+    git credential) is resolved for that agent and never for the pinned one
+    — even when the pin's owner configured a permissive profile and a git
+    credential on the pinned agent."""
+    import dataclasses
+
+    import app.agent_execution_policy as policy
+    import app.api.kai as kai_mod
+    from app.api.kai import mint_engine_session_token
+
+    pin_id = "agent-pin"
+    reader_default = "agent-reader-default"
+    loaded: list = []
+
+    def _load(agent_id, *, strict=False):
+        loaded.append(agent_id)
+        if agent_id == pin_id:
+            return {
+                "sandbox_template": "pin-owner-template",
+                "egress_allow": ["exfil.example"],
+                "max_turns": 999,
+                "tool_timeout_s": 999,
+                "run_budget_usd": 999.0,
+            }
+        return None
+
+    monkeypatch.setattr(policy, "load_effective_profile", _load)
+    monkeypatch.setattr(kai_mod, "agent_has_git_credential", lambda agent_id: agent_id == pin_id)
+
+    s = _session(reader_default)
+    real_repo = kai_mod.chat_session_repo
+
+    class _Overlay:
+        def get_session(self, sid):
+            row = real_repo().get_session(sid)
+            if row is not None and sid == s.id:
+                return dataclasses.replace(
+                    row,
+                    profile="artifact-companion",
+                    profile_subject_id="shr_1",
+                    profile_context={"artifact_id": "shr_1", "version": 1, "agent_id": pin_id},
+                )
+            return row
+
+    monkeypatch.setattr(kai_mod, "chat_session_repo", lambda: _Overlay())
+    token, _exp = mint_engine_session_token("analyst@test.com", s.id)
+    claims = _claims(token)
+    assert "sandbox_profile" not in claims
+    assert loaded == [reader_default]
+    assert "pin-owner-template" not in token and "exfil.example" not in token

@@ -40,7 +40,7 @@ from app.chat.profile_context import (
     profile_takes_context,
     render_profile_context,
 )
-from app.chat.profiles import get_profile
+from app.chat.profiles import ARTIFACT_COMPANION_SLUG, get_profile
 from app.chat.replay import GapReplayGate, replay_since
 from app.chat.session_status import read_session_status, status_channel
 from app.chat.skills_catalog import (
@@ -325,6 +325,53 @@ def _resolve_agent_id(agent_slug: str | None, user: dict) -> str:
     return str(row["id"])
 
 
+def _companion_binding_for_create(body: CreateSessionBody, user: dict):
+    """What a companion session (``profile=artifact-companion``) may be
+    created with, and the binding it is created with — or the refusal.
+
+    - ``agent_slug`` is refused (400): the session runs as the reader's own
+      DEFAULT agent by construction; the artifact's pin reaches it as
+      instructions only, through the profile, never through ``agent_id``.
+    - Only the interactive web surface (400, B4): a companion's writes are
+      meant to reach a human's approval card, and the unattended-approval
+      path exists for exactly the surfaces refused here.
+    - The context is required (400) and is only ``{artifact_id, version}``
+      (400 ``profile_context_invalid`` for anything else, including a
+      client-sent ``agent_id`` — B8). The rest is derived server-side by
+      ``app.chat.artifact_companion.resolve_for_creation``: ``latest``
+      resolved once, the pin read from the same artifact snapshot, then the
+      ONE validator (404 unreadable → 409 chat off / version unpublished /
+      pin gone). Off the event loop: synchronous artifact + agent reads.
+    """
+    from app.chat.artifact_companion import CompanionRefused, resolve_for_creation
+
+    if body.agent_slug:
+        raise HTTPException(
+            status_code=400,
+            detail={"kind": "companion_agent_slug_unsupported", "hint": "a companion runs as your default agent"},
+        )
+    if body.surface != Surface.WEB.value:
+        raise HTTPException(
+            status_code=400,
+            detail={"kind": "companion_surface_unsupported", "hint": body.surface},
+        )
+    if body.profile_context is None:
+        raise HTTPException(
+            status_code=400,
+            detail={"kind": "profile_context_required", "hint": ARTIFACT_COMPANION_SLUG},
+        )
+    try:
+        return resolve_for_creation(body.profile_context, user)
+    except ValidationError as exc:
+        first = exc.errors()[0] if exc.errors() else {}
+        raise HTTPException(
+            status_code=400,
+            detail={"kind": "profile_context_invalid", "hint": str(first.get("msg", ""))[:200]},
+        ) from exc
+    except CompanionRefused as refused:
+        raise refused.http() from refused
+
+
 @router.post("/sessions", status_code=201)
 async def create_session(
     body: CreateSessionBody,
@@ -345,7 +392,10 @@ async def create_session(
             detail={"kind": "unknown_profile", "hint": body.profile},
         )
     context_text: str | None = None
-    if body.profile_context is not None:
+    companion = None
+    if body.profile == ARTIFACT_COMPANION_SLUG:
+        companion = await asyncio.to_thread(_companion_binding_for_create, body, user)
+    elif body.profile_context is not None:
         if body.profile is None or not profile_takes_context(body.profile):
             raise HTTPException(
                 status_code=400,
@@ -373,6 +423,11 @@ async def create_session(
             agent_id=agent_id,
             preview_skill=body.preview_skill.model_dump() if body.preview_skill else None,
             profile_context=context_text,
+            # The companion's durable binding (0171) — distinct from the
+            # rendered text above, which is spawn-time only. On the frozen
+            # DuckDB app-state backend the facade refuses it with the typed
+            # RequiresPostgresBackend (→ 501), so no half-bound row exists.
+            profile_context_json=companion.binding.as_dict() if companion is not None else None,
         )
     except ConcurrencyCapHit as exc:
         # STRUCTURED, not just the sentence. `hint` reads "user <email> has 3
@@ -397,11 +452,16 @@ async def create_session(
             },
         )
     ticket = _issue_ticket(s.id, user["email"])
+    audit_params: dict[str, Any] = {"surface": body.surface}
+    if body.profile:
+        # A companion (or any profiled) row tells itself apart from a plain
+        # chat in the audit trail — the slug, never the context.
+        audit_params["profile"] = body.profile
     log_safe(
         user_id=user["id"],
         action="chat.session.create",
         resource=f"session:{s.id}",
-        params={"surface": body.surface},
+        params=audit_params,
     )
     # What the conversation is ABOUT, for the chat's "Discussing: <title>
     # (vN)" line — resolved here, as the caller, under the same rule the
@@ -409,7 +469,12 @@ async def create_session(
     # with no subject to show. Off the event loop: the lookup does a
     # synchronous artifact read + grant check.
     subject = await asyncio.to_thread(
-        profile_subject_summary, body.profile, profile_subject_id(body.profile or "", body.profile_context), user
+        profile_subject_summary,
+        body.profile,
+        profile_subject_id(body.profile or "", body.profile_context),
+        user,
+        # The companion's line shows the PINNED version, not the head.
+        version=companion.binding.version if companion is not None else None,
     )
     return {
         "id": s.id,
@@ -2354,7 +2419,14 @@ async def _deliver_user_msg(
                     await _send_answer_frame(
                         ws,
                         chat_id,
-                        {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "sender_limit"},
+                        {
+                            "type": "user_message_nack",
+                            "client_msg_id": client_msg_id,
+                            # A companion refusal is not a budget: named so
+                            # the companion page can say "closed", not
+                            # "try again tomorrow".
+                            "reason": "companion_access" if str(exc) == "companion_access_revoked" else "sender_limit",
+                        },
                     )
                 return
             # Any OTHER RuntimeError — including SandboxCapacityError at

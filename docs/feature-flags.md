@@ -284,7 +284,9 @@ a save applies without a restart. Default `false`. The instance switch for
 menu, grounded in the artifact. Today it gates the per-artifact opt-in
 (`chat_enabled`) and pinned agent (`chat_agent_id`) that
 `ArtifactsService.update_settings` stores (`409 artifact_chat_disabled` while
-off); the reader-side surfaces that make those settings visible ship
+off) and the `artifact-companion` chat profile itself (a companion session
+cannot be created, spawned, resumed or continued while it is off — every turn
+re-reads it); the reader-side surfaces that make those settings visible ship
 separately. Full context: [`docs/artifacts.md`](artifacts.md) → *Companion
 chat (in progress)*.
 

@@ -183,6 +183,7 @@ class ChatRepository:
         session_id: Optional[str] = None,
         profile: Optional[str] = None,
         profile_subject_id: Optional[str] = None,
+        profile_context: Optional[dict] = None,
     ) -> ChatSession:
         """``session_id`` lets a caller own the id instead of taking a
         generated ``chat_<hex>`` one. Needed when an external turn engine
@@ -190,6 +191,9 @@ class ChatRepository:
         ``kai-agent`` engine stores the chat id in a Postgres ``uuid`` column,
         so ``chat_<hex>`` is rejected outright and the two sides could not key
         off one value (``app/api/kai.py``). Omitted ⇒ generated, as before.
+
+        ``profile_context`` (0171) is the companion binding; see the Postgres
+        repository. On the frozen DuckDB backend it is REFUSED, not dropped.
         """
         if self._sessions_pg is not None:
             return self._sessions_pg.create_session(
@@ -202,7 +206,18 @@ class ChatRepository:
                 session_id=session_id,
                 profile=profile,
                 profile_subject_id=profile_subject_id,
+                profile_context=profile_context,
             )
+        if profile_context is not None:
+            # A3: no `profile_context` column here and none coming. Unlike
+            # the 0145 marker below, this one cannot be dropped: a companion
+            # session (Ask Agnes in Artifacts) exists only through its
+            # binding — without it the row would spawn as an ordinary
+            # full-tool chat wearing the companion's name. Typed refusal,
+            # translated to a clean 501 by app/main.py; no row is written.
+            from src.repositories import RequiresPostgresBackend
+
+            raise RequiresPostgresBackend("artifact companion chat (chat_sessions.profile_context)")
         # DuckDB app-state is frozen (A3): `chat_sessions` there has no
         # `profile` column and gains none, so the marker is accepted and
         # dropped. Everything it drives — the rail's exclusion, the builder

@@ -23,6 +23,13 @@ import uuid
 import pytest
 
 from app.chat.profiles import AGENT_BUILDER_SLUG, ARTIFACT_DISCUSS_SLUG, get_profile
+from tests.test_artifacts_companion_context import (
+    PIN_ID,
+    PIN_PROMPT,
+    _agent,
+    _ArtifactsRepo,
+    _pub,
+)
 
 
 def _members(archive: bytes) -> dict[str, bytes]:
@@ -231,3 +238,168 @@ def test_a_cached_artifact_discuss_context_is_revalidated_not_reused(seeded_app,
     monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, p: None)
     revoked = resolve_session_profile(session, slug=ARTIFACT_DISCUSS_SLUG, context="stale cached context")
     assert revoked is None
+
+
+# ---------------------------------------------------------------------------
+# artifact-companion (Ask Agnes phase 2, B1/B6/B7 on the kai-agent provider)
+# ---------------------------------------------------------------------------
+
+COMPANION_BINDING = {"artifact_id": "shr_cur", "version": 3, "agent_id": PIN_ID}
+
+
+@pytest.fixture
+def companion_world(seeded_app, monkeypatch):
+    """Readable artifact, switch on, chat on, live pin; the reader's default
+    agent is POPULATED (a persona and a memory) so the test can prove none of
+    it ships (B1)."""
+    from app.chat.profiles import ARTIFACT_COMPANION_SLUG
+
+    state = {
+        "artifacts": _ArtifactsRepo(_pub()),
+        "switch": True,
+        "level": "read",
+    }
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: state["artifacts"])
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: state["level"])
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: state["switch"])
+    monkeypatch.setattr("src.initial_workspace.resolve_agent_prompt", lambda row: None)
+
+    # The pinned agent lives in the real agents table beside the reader's
+    # default agent, so `_agent_workspace_members` reads a real row for the
+    # default agent and the validator a real row for the pin.
+    from src.repositories import agent_memories_repo, agents_repo
+
+    pin = _agent()
+    agents_repo().create(
+        id=pin["id"], owner_user_id="pin-owner", name=pin["name"], slug=pin["slug"], system_prompt=pin["system_prompt"]
+    )
+    session = _session(profile=ARTIFACT_COMPANION_SLUG, subject="shr_cur", persona="DEFAULT AGENT PERSONA")
+    agent_memories_repo().create(
+        id=str(uuid.uuid4()),
+        agent_id=session.agent_id,
+        owner_user_id="analyst1",
+        content="READER DEFAULT AGENT MEMORY",
+        source_session_id=None,
+        status="active",
+    )
+    state["session"] = dataclasses.replace(session, profile_context=COMPANION_BINDING)
+    state["client"] = seeded_app["client"]
+    return state
+
+
+def test_the_companion_persona_reaches_the_engine_without_memories_or_the_identity_skill(companion_world):
+    from app.chat.artifact_companion import COMPANION_FIXED_RULES_HEADING, PIN_BLOCK_OPEN
+    from app.chat.profiles import ARTIFACT_COMPANION_SLUG, get_profile
+
+    members = _build(companion_world["session"])
+    prof = get_profile(ARTIFACT_COMPANION_SLUG)
+
+    claude_md = members["CLAUDE.md"].decode("utf-8")
+    assert claude_md.startswith(prof.claude_md.rstrip())
+    assert PIN_PROMPT in claude_md and PIN_BLOCK_OPEN in claude_md
+    assert claude_md.index(PIN_BLOCK_OPEN) < claude_md.index(COMPANION_FIXED_RULES_HEADING)
+    assert "DEFAULT AGENT PERSONA" not in claude_md
+    assert ".claude/agent-memory.md" not in members, "no notebook: neither the pin owner's nor the default agent's"
+    assert ".claude/skills/agnes-agent-context/SKILL.md" not in members
+    skills = {n.split("/")[2] for n in members if n.startswith(".claude/skills/")}
+    assert skills == {prof.skill_name}
+    assert b"READER DEFAULT AGENT MEMORY" not in b"".join(members.values())
+
+
+@pytest.mark.parametrize("flip", ["level", "switch", "binding_missing"])
+def test_a_companion_whose_binding_no_longer_holds_is_refused_never_an_empty_overlay(companion_world, flip):
+    """The kai twin of "never fall back to plain chat": `_profile_workspace_
+    members` must not swallow the refusal into `{}` (which would ship the
+    default agent's persona), and the archive builder must raise."""
+    from app.api.kai import _build_workspace_archive, _profile_workspace_members
+    from app.chat.artifact_companion import CompanionRefused
+
+    session = companion_world["session"]
+    if flip == "level":
+        companion_world["level"] = None
+    elif flip == "switch":
+        companion_world["switch"] = False
+    else:
+        session = dataclasses.replace(session, profile_context=None)
+
+    with pytest.raises(CompanionRefused):
+        _profile_workspace_members(session)
+    with pytest.raises(CompanionRefused):
+        _build_workspace_archive(session)
+
+
+def test_a_companion_is_refused_before_the_missing_root_early_return(companion_world, monkeypatch, tmp_path):
+    """B6: validation runs BEFORE the `root.is_dir()` early return — a
+    companion never resolves to "no workspace" (204 → plain engine defaults),
+    neither when refused nor when the template tree is missing."""
+    import app.api.kai as kai_mod
+    from app.chat.artifact_companion import CompanionRefused
+
+    monkeypatch.setattr(kai_mod, "_workspace_source", lambda: (tmp_path / "does-not-exist", False))
+    companion_world["switch"] = False
+    with pytest.raises(CompanionRefused) as refused:
+        kai_mod._build_workspace_archive(companion_world["session"])
+    assert refused.value.reason == "artifact_chat_disabled"
+
+    companion_world["switch"] = True
+    with pytest.raises(CompanionRefused) as missing:
+        kai_mod._build_workspace_archive(companion_world["session"])
+    assert missing.value.reason == "companion_workspace_unavailable"
+
+
+def test_the_workspace_route_answers_non_200_non_204_for_a_refused_companion(companion_world, monkeypatch):
+    """The engine treats anything but 200/204 as fatal for the turn — which
+    is exactly what a refused companion must be."""
+    import app.api.kai as kai_mod
+    from app.api.kai import mint_engine_session_token
+    from src.db import SYSTEM_EVERYONE_GROUP
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+    from tests.test_kai_host import KAI_SECRET, _claims
+
+    monkeypatch.setenv("KAI_HOST_JWT_SECRET", KAI_SECRET)
+    monkeypatch.setenv("KAI_HOST_JWT_ISSUER", "agnes-test")
+    monkeypatch.setenv("KAI_HOST_JWT_AUDIENCE", "kai-agent-test")
+    monkeypatch.setenv("KAI_TENANT_ID", "tenant-test")
+    everyone = user_groups_repo().get_by_name(SYSTEM_EVERYONE_GROUP)
+    user_group_members_repo().add_member("analyst1", everyone["id"], source="system_seed")
+    resource_grants_repo().create(everyone["id"], "chat", "chat")
+
+    session = companion_world["session"]
+    real_repo = kai_mod.chat_session_repo
+
+    class _Overlay:
+        """The PG-only columns overlaid on the DuckDB harness's rows."""
+
+        def get_session(self, sid):
+            row = real_repo().get_session(sid)
+            if row is not None and sid == session.id:
+                return dataclasses.replace(
+                    row, profile=session.profile, profile_subject_id="shr_cur", profile_context=COMPANION_BINDING
+                )
+            return row
+
+    monkeypatch.setattr(kai_mod, "chat_session_repo", lambda: _Overlay())
+    token, _ = mint_engine_session_token("analyst@test.com", session.id)
+    headers = {"Authorization": f"Bearer {_claims(token)['downstream_credential']}"}
+    client = companion_world["client"]
+
+    ok = client.get("/api/kai/workspace", headers=headers)
+    assert ok.status_code == 200, ok.text
+    assert PIN_PROMPT.encode("utf-8") in _members(ok.content)["CLAUDE.md"]
+
+    companion_world["artifacts"] = _ArtifactsRepo(_pub(chat_agent_id=None))  # pin cleared
+    refused = client.get("/api/kai/workspace", headers=headers)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["detail"] == {"error": "companion_pin_changed"}
+
+
+def test_a_pin_prompt_edit_renders_into_the_next_workspace_fetch(companion_world):
+    """B7 on this provider: the tarball the engine fetches for a fresh SDK
+    process always carries the pin's CURRENT instructions."""
+    from src.repositories import agents_repo
+
+    before = _build(companion_world["session"])["CLAUDE.md"].decode("utf-8")
+    assert PIN_PROMPT in before
+    agents_repo().update(PIN_ID, system_prompt="NEW INSTRUCTIONS v2")
+    after = _build(companion_world["session"])["CLAUDE.md"].decode("utf-8")
+    assert "NEW INSTRUCTIONS v2" in after and PIN_PROMPT not in after

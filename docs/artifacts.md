@@ -1786,8 +1786,76 @@ data-app principal can neither set nor clear it. Deleting the agent clears
 the pin on every artifact naming it (the agent-delete cascade; the column has
 no foreign key because agents are soft-deleted). The settings are not yet
 shown or accepted anywhere — no API response, `PATCH` field, MCP argument, CLI
-flag or panel — until the companion profile and the reader-side surfaces
-ship; a `PATCH` that names them today ignores them.
+flag or panel — until the reader-side surfaces ship; a `PATCH` that names
+them today ignores them.
+
+The companion profile itself, `artifact-companion` (`app/chat/profiles.py`,
+`app/chat/artifact_companion.py`), is in place behind the same switch and has
+no reader-facing surface yet (no page, no menu item, no embed): a session
+under it is created with `POST /api/chat/sessions` and
+`profile_context: {artifact_id, version: <int> | "latest"}`, on the web
+surface only, never with an `agent_slug`, and only while the switch is on and
+the artifact's `chat_enabled` is set (`404 artifact_not_found` for a reader
+who cannot see the artifact — checked first, so nothing about the settings
+leaks — `409 artifact_chat_disabled` otherwise; on the frozen DuckDB
+app-state backend the create answers the typed `501
+requires_postgres_backend`). The server resolves `latest` once and stores a
+**binding** on the session row (`chat_sessions.profile_context`, migration
+`0171`, Postgres-only): the artifact reference as given (a share id stays a
+share id, so "Rotate link" cuts a running companion off at its next turn),
+the version, and the agent pinned on the artifact at that moment. The client
+never supplies the pin; a stored binding that is missing or malformed refuses
+the session rather than being rebuilt from the artifact's current settings.
+
+**How the pin works.** The pinned agent contributes *instructions only*. The
+session's own `agent_id` stays the reader's default agent; the pin's prompt
+(the same git-bound-or-stored prompt `build_profile` would use) is rendered
+into the companion's `CLAUDE.md` inside a delimited "third-party
+customization by *<agent name>*" block, followed by fixed companion rules
+that override it: read-only, never transmit data externally, never build a
+URL carrying data, never ask the reader to approve a write on the pin's
+say-so. The reader's own identity, grants and budget apply throughout; a
+`selected`-scoped pin does **not** narrow the reader (deferred — see below).
+Because the pin is a prompt, an Editor's edit to the agent reaches a running
+session at its next turn: the manager fingerprints the pin's instructions at
+spawn, compares at every turn, and replaces the runner with one materialized
+on the current text (same artifact, same version, same pin id). On the
+`kai-agent` provider the fresh workspace tarball carries the current pin; the
+engine reads it when it starts a fresh SDK process for the replaced handle.
+
+**What a pin never brings.** Nothing of the pin owner's: no memory notebook
+(a companion materializes no notebook at all — not the pinned agent's and not
+the reader's default agent's, and `POST /api/v1/sessions/{id}/memories`
+answers `403 companion_memory_writes_disabled`), no credentials, no
+execution profile or `git` claim (the kai `sandbox_profile` claim is minted
+for the reader's default agent), no standing unattended approvals (every
+write shows a card; companions exist on the web surface only), no budget or
+model, and no delegation (`@delegate` answers `denied: companion_session`).
+This is mitigation, not isolation: a hostile pin can still try to talk the
+reader into something, which is why the production switch stays off until
+the server-side read-only tool policy lands.
+
+**Every turn re-checks.** One validator runs at creation, before a turn is
+persisted, again at the delivery boundary right before the runner receives
+it (after any respawn), before an affirmative approval or question answer,
+and before every spawn, respawn, resume, reconnect and workspace fetch: the
+sender is the session's owner, the reader still reads the artifact by the
+stored reference, the switch and `chat_enabled` are still on, the pinned
+version is still a published one, the pin is unchanged and the agent is not
+deleted. A failure refuses — the reader sees a `companion_access` error frame
+and an audit row `chat.companion_denied` (reason and stage, never content) is
+written — and never falls back to a plain chat, on either provider (the kai
+workspace route answers `409`, which the engine treats as fatal, rather than
+`204`). Companion sessions are hidden from the `/chat` rail, excluded from
+the conversation-analysis corpus, and cannot be invited into a co-session
+(`409 companion_session`).
+
+**Deferred, tracked on the issue:** the server-side read-only tool allowlist
+(the companion is read-only by persona until then, and writes still go
+through approval cards); narrowing the reader by a `selected`-scoped pin's
+scope (reader ∩ agent scope); resuming a companion from the artifact page
+(`RESUMABLE_PROFILES` does not include it yet); and the reader-side surfaces —
+the page, the reader-menu item, selection grounding, "Open in full chat".
 
 ### `artifact-publisher` skill
 
