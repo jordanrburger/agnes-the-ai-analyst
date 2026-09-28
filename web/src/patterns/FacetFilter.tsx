@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { appliedCount, chipValues, facetOptions, type Facet, type FacetSelection } from './facets'
 
 export interface FacetMenu {
@@ -37,6 +37,58 @@ export interface FacetFilterProps<T> {
   menu?: FacetMenu
 }
 
+interface Box {
+  top: number
+  left: number
+  right: number
+}
+
+const SUBMENU_GAP = 6
+const SUBMENU_EDGE = 8
+
+/** Where a category's options go — `filter_toolbar.js`'s `placeSubmenu`.
+    `.fbar-cat__pop` is `position: fixed` at 0,0 in the shared stylesheet,
+    so it is placed from live rects: right of the menu panel (flipped left,
+    then clamped, on collision) and level with its own row, pulled back
+    inside the viewport. */
+export function submenuPosition(
+  host: Box,
+  row: Box,
+  size: { w: number; h: number },
+  viewport: { w: number; h: number },
+): { left: number; top: number } {
+  let left = host.right + SUBMENU_GAP
+  if (left + size.w > viewport.w - SUBMENU_EDGE) {
+    const flipped = host.left - SUBMENU_GAP - size.w
+    left =
+      flipped >= SUBMENU_EDGE ? flipped : Math.max(SUBMENU_EDGE, viewport.w - SUBMENU_EDGE - size.w)
+  }
+  let top = row.top - 6
+  if (top + size.h > viewport.h - SUBMENU_EDGE) top = viewport.h - SUBMENU_EDGE - size.h
+  if (top < SUBMENU_EDGE) top = SUBMENU_EDGE
+  return { left: Math.round(left), top: Math.round(top) }
+}
+
+function placeSubmenu(menu: HTMLElement | null, pop: HTMLElement | null) {
+  if (!menu || !pop) return
+  const cat = pop.parentElement
+  // On a phone the stylesheet makes the options `position: static`, stacked
+  // under their row — nothing to place.
+  if (!cat || getComputedStyle(pop).position !== 'fixed') {
+    pop.style.top = ''
+    pop.style.left = ''
+    return
+  }
+  const { left, top } = submenuPosition(
+    menu.getBoundingClientRect(),
+    cat.getBoundingClientRect(),
+    { w: pop.offsetWidth, h: pop.offsetHeight },
+    { w: window.innerWidth, h: window.innerHeight },
+  )
+  pop.style.left = `${left}px`
+  pop.style.top = `${top}px`
+}
+
 function toggle(sel: FacetSelection, key: string, value: string): FacetSelection {
   const cur = sel[key] ?? []
   const next = cur.includes(value) ? cur.filter((v) => v !== value) : [...cur, value]
@@ -64,7 +116,23 @@ export function FacetFilter<T>({
   const own = useFacetMenu()
   const { open, setOpen, openCat, setOpenCat } = menu ?? own
   const root = useRef<HTMLDivElement>(null)
+  const menuEl = useRef<HTMLDivElement>(null)
+  const popEl = useRef<HTMLDivElement>(null)
   const n = appliedCount(selection)
+
+  // Place the open category's options before paint, and again whenever the
+  // page scrolls or resizes under them (capture phase, as the legacy script).
+  useLayoutEffect(() => {
+    if (!open || openCat === null) return
+    const place = () => placeSubmenu(menuEl.current, popEl.current)
+    place()
+    window.addEventListener('resize', place)
+    window.addEventListener('scroll', place, true)
+    return () => {
+      window.removeEventListener('resize', place)
+      window.removeEventListener('scroll', place, true)
+    }
+  }, [open, openCat])
 
   useEffect(() => {
     if (!open) return
@@ -108,7 +176,7 @@ export function FacetFilter<T>({
         </span>
       </button>
       {open && (
-        <div className="fbar-menu fbar-menu--cats" role="menu" aria-label={label}>
+        <div className="fbar-menu fbar-menu--cats" role="menu" aria-label={label} ref={menuEl}>
           {facets.map((f) => {
             const options = facetOptions(rows, f)
             if (options.length === 0) return null
@@ -145,7 +213,7 @@ export function FacetFilter<T>({
                   </span>
                 </button>
                 {catOpen && (
-                  <div className="fbar-cat__pop">
+                  <div className="fbar-cat__pop" ref={popEl}>
                     {options.map((v) => (
                       <label className="fbar-menu__opt" key={v}>
                         <input

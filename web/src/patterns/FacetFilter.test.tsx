@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { describe, expect, it } from 'vitest'
-import { FacetChips, FacetFilter, useFacetMenu } from './FacetFilter'
+import { FacetChips, FacetFilter, submenuPosition, useFacetMenu } from './FacetFilter'
 import type { Facet, FacetSelection } from './facets'
 
 interface Row {
@@ -101,5 +101,40 @@ describe('FacetFilter', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
     fireEvent.mouseDown(document.body)
     expect(screen.queryByRole('menu')).toBeNull()
+  })
+})
+
+describe('submenuPosition', () => {
+  const viewport = { w: 1000, h: 800 }
+  const size = { w: 232, h: 200 }
+
+  it('sits right of the menu, level with its row', () => {
+    const pos = submenuPosition(
+      { top: 100, left: 300, right: 500 },
+      { top: 150, left: 300, right: 500 },
+      size,
+      viewport,
+    )
+    expect(pos).toEqual({ left: 506, top: 144 })
+  })
+
+  it('flips left when the right side cannot hold it', () => {
+    const pos = submenuPosition(
+      { top: 100, left: 600, right: 900 },
+      { top: 150, left: 600, right: 900 },
+      size,
+      viewport,
+    )
+    expect(pos.left).toBe(600 - 6 - 232)
+  })
+
+  it('clamps to the edge when neither side fits, and pulls up from the bottom', () => {
+    const pos = submenuPosition(
+      { top: 0, left: 100, right: 900 },
+      { top: 750, left: 100, right: 900 },
+      size,
+      viewport,
+    )
+    expect(pos).toEqual({ left: 1000 - 8 - 232, top: 800 - 8 - 200 })
   })
 })
