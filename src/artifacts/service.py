@@ -213,6 +213,28 @@ def _utc_hour() -> str:
     return datetime.now(UTC).strftime("%Y-%m-%dT%H")
 
 
+def reader_urls_for(artifact: dict, config: dict) -> dict:
+    """The five reader-host URLs for one artifact, from the ``artifacts:``
+    config alone — callable without building the service (and its object
+    store), e.g. by the chat's "Discussing" line.
+
+    Empty when ``artifacts.host`` is unset: a URL built on a blank host would
+    be a broken link that looks like a working one, and the startup guard
+    already refuses that configuration when the feature is enabled.
+    """
+    host = (config.get("host") or "").strip()
+    if not host or not artifact.get("share_id"):
+        return {}
+    base = f"https://{host}/p/{artifact['share_id']}"
+    return {
+        "url": base,
+        "raw_url": f"{base}/raw",
+        "meta_url": f"{base}/meta",
+        "versions_url": f"{base}/versions",
+        "review_url": f"{base}/review",
+    }
+
+
 def _md5(data: bytes) -> str:
     """Content md5 for the object store's own integrity metadata (not a
     security digest — ``html_sha256`` is the one that attests content)."""
@@ -1804,24 +1826,9 @@ class ArtifactsService:
         )
 
     def reader_urls(self, artifact: dict) -> dict:
-        """The five reader-host URLs for one artifact.
-
-        Empty when ``artifacts.host`` is unset: a URL built on a blank
-        host would be a broken link that looks like a working one, and the
-        startup guard already refuses that configuration when the feature is
-        enabled.
-        """
-        host = (self.config.get("host") or "").strip()
-        if not host or not artifact.get("share_id"):
-            return {}
-        base = f"https://{host}/p/{artifact['share_id']}"
-        return {
-            "url": base,
-            "raw_url": f"{base}/raw",
-            "meta_url": f"{base}/meta",
-            "versions_url": f"{base}/versions",
-            "review_url": f"{base}/review",
-        }
+        """The five reader-host URLs for one artifact — see
+        :func:`reader_urls_for`."""
+        return reader_urls_for(artifact, self.config)
 
     # ------------------------------------------------------------------
     # readership (wave 2 Task 5, spec §3)

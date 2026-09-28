@@ -1669,6 +1669,24 @@ class ArtifactsPgRepository:
             ).scalar()
         return int(value or 0)
 
+    def delete_expired_counters(self, *, hour_before: str, day_before: str) -> int:
+        """Delete the counter rows whose time bucket has closed for good:
+        an hour bucket (``YYYY-MM-DDTHH``) older than ``hour_before``, a day
+        bucket (``YYYY-MM-DD``) older than ``day_before`` — both compared in
+        the bucket's own fixed-width, lexicographically ordered format. A
+        bucket of any other shape is left alone: this pass knows only the two
+        formats the quota writers use. Returns the number deleted."""
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "DELETE FROM artifact_counters WHERE "
+                    "(bucket ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}$' AND bucket < :h) "
+                    "OR (bucket ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}$' AND bucket < :d)"
+                ),
+                {"h": hour_before, "d": day_before},
+            )
+        return int(result.rowcount or 0)
+
     # -- blob-deletion outbox ------------------------------------------
     def enqueue_blob_deletions(self, conn: Connection, artifact_id: str | None, keys: list[str]) -> None:
         """Queue object keys for deletion in the caller's transaction.

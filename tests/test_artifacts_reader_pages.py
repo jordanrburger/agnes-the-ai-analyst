@@ -1182,10 +1182,92 @@ def test_menu_tail_offers_discuss_only_where_the_agent_can_read(monkeypatch, pas
         level="read",
         user={"id": "reader1", "email": "r@test.com"},
     )
-    tag = artifacts_reader._menu_tail(ctx).decode()
+    monkeypatch.setattr("app.auth.access.can_access", lambda *a, **k: True)
+    tag = artifacts_reader._menu_tail(ctx, _chat_request()).decode()
     assert ("data-discuss" in tag) is offered
     if offered:
         # The share id, never the internal id: only the share id opens a
         # public link, and a rotation must cut the chat off with the link.
         assert f"/chat?artifact={SHARE}" in tag
         assert "pub_1" not in tag
+
+
+def _chat_request(*, enabled: bool = True, started: bool = True):
+    """A request whose app has chat on (or off) — what `_menu_tail` reads the
+    chat-enabled check from."""
+    from types import SimpleNamespace
+
+    state = SimpleNamespace(
+        chat_config=SimpleNamespace(enabled=enabled),
+        chat_manager=object() if started else None,
+    )
+    return SimpleNamespace(app=SimpleNamespace(state=state))
+
+
+def _granted_reader_ctx():
+    from app.artifacts.reader_auth import ReaderContext
+
+    pub = {
+        "id": "pub_1",
+        "share_id": SHARE,
+        "owner_user_id": "owner",
+        "visibility": "instance",
+        "status": "live",
+        "reader_menu": True,
+    }
+    return ReaderContext(
+        artifact=pub,
+        actor={"id": "reader1", "level": "read"},
+        level="read",
+        user={"id": "reader1", "email": "r@test.com"},
+    )
+
+
+@pytest.mark.parametrize(
+    ("chat_grant", "enabled", "started", "offered"),
+    [
+        (True, True, True, True),
+        # No `chat` grant: the link would land on a no-access page.
+        (False, True, True, False),
+        # Chat is off on this instance.
+        (True, False, True, False),
+    ],
+)
+def test_menu_tail_offers_discuss_only_to_a_reader_who_can_chat(monkeypatch, chat_grant, enabled, started, offered):
+    """"Discuss in Agnes" is offered only where the reader could actually
+    start the chat it opens: chat on for the instance, and the reader holding
+    the `chat` grant through the SAME `can_access` predicate the chat API's
+    `require_chat_access` gates on."""
+    from app.api import artifacts_reader
+    from app.artifacts import access
+
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: "read")
+    monkeypatch.setattr(artifacts_reader, "main_origin", lambda: "https://agnes.example.com")
+    seen = []
+
+    def _can_access(user_id, resource_type, resource_id, *a, **k):
+        seen.append((user_id, resource_type, resource_id))
+        return chat_grant
+
+    monkeypatch.setattr("app.auth.access.can_access", _can_access)
+
+    tag = artifacts_reader._menu_tail(_granted_reader_ctx(), _chat_request(enabled=enabled, started=started)).decode()
+
+    assert ("data-discuss" in tag) is offered
+    if enabled:
+        assert seen == [("reader1", "chat", "chat")]
+
+
+def test_menu_tail_offers_discuss_when_chat_runs_on_another_role(monkeypatch):
+    """A role-split deployment: this process has no chat manager because the
+    gateway role runs chat elsewhere — chat is still available."""
+    from app.api import artifacts_reader
+    from app.artifacts import access
+
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: "read")
+    monkeypatch.setattr(artifacts_reader, "main_origin", lambda: "https://agnes.example.com")
+    monkeypatch.setattr("app.auth.access.can_access", lambda *a, **k: True)
+    monkeypatch.setattr("app.roles.role_enabled", lambda role: False)
+
+    tag = artifacts_reader._menu_tail(_granted_reader_ctx(), _chat_request(started=False)).decode()
+    assert "data-discuss" in tag

@@ -1,6 +1,6 @@
 """Artifacts garbage collection (Task 8, spec §6 "Reconcile", §18).
 
-Three independent passes, each a plain, injectable, synchronous function so
+Four independent passes, each a plain, injectable, synchronous function so
 they are unit-testable against a real Postgres-backed
 :class:`~src.repositories.artifacts_pg.ArtifactsPgRepository` and a
 :class:`~tests.artifacts.fakes.FakeObjectStore` double without any worker
@@ -17,13 +17,16 @@ plumbing:
   upload grace window means the upload that was supposed to finalize it
   never landed (a crashed request, a client that gave up mid-upload). The
   version row and any blob it managed to write are both cleaned up.
+- :func:`prune_counters` — deletes quota-counter rows whose time bucket
+  closed long ago (``artifact_counters`` rolls a window over by writing a new
+  row, so the old ones otherwise accumulate forever).
 - :func:`reconcile` — the belt-and-braces sweep: list every object actually
   IN the bucket and diff it against what the metadata database says should
   be there. A key nothing references any more is deleted; a key the
   database references but the bucket doesn't have is a real problem
   (``artifact.blob_missing``), not something this pass can fix.
 
-None of the three call :mod:`app.worker.kinds` or FastAPI — that layer
+None of them call :mod:`app.worker.kinds` or FastAPI — that layer
 (Task 8's other half) just wraps each of these in a job handler, decides the
 grace/limit values from config, and records the summary.
 """
@@ -175,6 +178,33 @@ def expire_reserved(*, repo: Any, store: ObjectStore, grace_seconds: int) -> dic
             except Exception as exc:  # noqa: BLE001 - the outbox row retries it
                 logger.warning("artifacts-reserved-expire: could not delete %s now; the outbox will: %s", key, exc)
     return {"expired": len(claimed)}
+
+
+#: How long a closed quota bucket in ``artifact_counters`` is kept. Every
+#: counter is keyed by its time bucket (``%Y-%m-%dT%H`` or ``%Y-%m-%d``, see
+#: ``src/artifacts/service.py::_utc_hour``/``_utc_day``), so a window rolls
+#: over by writing a NEW row and nothing ever deleted the old ones. No check
+#: reads a bucket once its window has passed, so these are safety margins
+#: against clock skew between processes, not a policy anyone tunes — which is
+#: why they are constants and not instance configuration.
+COUNTER_HOUR_BUCKET_RETENTION = timedelta(hours=48)
+COUNTER_DAY_BUCKET_RETENTION = timedelta(days=3)
+
+
+def prune_counters(*, repo: Any, now: datetime | None = None) -> dict:
+    """Delete ``artifact_counters`` rows whose bucket is past its margin —
+    hour buckets older than :data:`COUNTER_HOUR_BUCKET_RETENTION`, day
+    buckets older than :data:`COUNTER_DAY_BUCKET_RETENTION`. The current
+    window's rows are never touched, so a prune cannot reset a live quota.
+
+    Returns ``{"counters_deleted": n}``.
+    """
+    now = now or datetime.now(UTC)
+    deleted = repo.delete_expired_counters(
+        hour_before=(now - COUNTER_HOUR_BUCKET_RETENTION).strftime("%Y-%m-%dT%H"),
+        day_before=(now - COUNTER_DAY_BUCKET_RETENTION).strftime("%Y-%m-%d"),
+    )
+    return {"counters_deleted": deleted}
 
 
 def _design_system_referenced_keys(ds_repo: Any) -> set[str]:

@@ -7,6 +7,7 @@ import hashlib
 import json
 import logging
 import secrets
+from collections.abc import Callable
 from typing import Any, Literal
 
 import duckdb
@@ -33,7 +34,12 @@ from app.chat.manager import (
 from app.chat.message_parts import extend_tool_history, parts_to_tool_results, tool_history_at_or_before
 from app.chat.next_actions_memory import follow_ups_for_turn
 from app.chat.persistence import ChatRepository
-from app.chat.profile_context import profile_subject_id, profile_takes_context, render_profile_context
+from app.chat.profile_context import (
+    profile_subject_id,
+    profile_subject_summary,
+    profile_takes_context,
+    render_profile_context,
+)
 from app.chat.profiles import get_profile
 from app.chat.replay import GapReplayGate, replay_since
 from app.chat.session_status import read_session_status, status_channel
@@ -92,6 +98,44 @@ _DELIVERY_FAILED_AFTER_PERSIST_MESSAGE = "Your message was saved, but the agent 
 # gated create/reissue endpoints). Admins short-circuit via god-mode. The
 # resource is a singleton, so the path template is the fixed id "chat".
 require_chat_access = require_resource_access(ResourceType.CHAT, "chat")
+
+
+def chat_is_available(app: Any) -> bool:
+    """Whether a chat session could be started on this instance right now.
+
+    "Enabled" is not "running": startup can leave ``chat_config.enabled``
+    true while ``chat_manager`` is None after a provider/secret/runtime
+    failure, and every chat call then answers 503 ``chat_disabled``
+    (:func:`_get_manager`). But the manager is only expected in a process
+    holding the gateway role: in a role-split deployment the api replicas
+    serve pages (and the artifact reader host) while the proxy sends
+    ``/api/chat/*`` to the gateway, so an absent local manager there means
+    "chat lives elsewhere", not "chat is down"."""
+    from app.roles import Role, role_enabled
+
+    cfg = getattr(app.state, "chat_config", None)
+    if not (cfg and cfg.enabled):
+        return False
+    return getattr(app.state, "chat_manager", None) is not None or not role_enabled(Role.GATEWAY)
+
+
+def user_may_start_chat(app: Any, user: Any) -> bool:
+    """Whether ``user`` could create a chat session: chat is available
+    (:func:`chat_is_available`) and they pass the SAME resource check
+    :data:`require_chat_access` gates every chat route on (``can_access`` on
+    the ``chat`` singleton — god-mode included). A restricted principal is
+    refused a session outright (:func:`_reject_restricted_principal`), so it
+    never qualifies. For surfaces that offer a way INTO chat (the artifact
+    reader's "Discuss in Agnes") and must not offer a dead end."""
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict) or not user.get("id"):
+        return False
+    if not chat_is_available(app):
+        return False
+    from app.auth.access import can_access
+
+    return bool(can_access(user["id"], ResourceType.CHAT.value, "chat"))
 
 
 def _reject_restricted_principal(user: object, what: str) -> None:
@@ -350,6 +394,14 @@ async def create_session(
         resource=f"session:{s.id}",
         params={"surface": body.surface},
     )
+    # What the conversation is ABOUT, for the chat's "Discussing: <title>
+    # (vN)" line — resolved here, as the caller, under the same rule the
+    # profile context was (`profile_subject_summary`). None for any session
+    # with no subject to show. Off the event loop: the lookup does a
+    # synchronous artifact read + grant check.
+    subject = await asyncio.to_thread(
+        profile_subject_summary, body.profile, profile_subject_id(body.profile or "", body.profile_context), user
+    )
     return {
         "id": s.id,
         "surface": s.surface.value,
@@ -361,6 +413,7 @@ async def create_session(
         # The composer's agent picker needs this to label a session it did not
         # itself create.
         "agent_id": s.agent_id,
+        "subject": subject,
         "ws_ticket": ticket,
         "ws_url": f"/api/chat/sessions/{s.id}/stream?ticket={ticket}",
     }
@@ -404,7 +457,54 @@ def _agent_label(agent_id: str | None, cache: dict[str, str]) -> str:
     return label
 
 
-def _session_row(s: Any, agent_label_cache: dict[str, str]) -> dict:
+#: How many DISTINCT artifact-discuss subjects one session listing resolves.
+#: `profile_subject_summary` does a synchronous artifact read + grant check
+#: per distinct subject, so an unbounded listing could do unbounded sync DB
+#: work inside the single `asyncio.to_thread` call below. Beyond the cap a
+#: row simply has no `subject` — the UI already tolerates its absence.
+SESSION_SUBJECT_RESOLUTION_CAP = 50
+
+
+def _resolve_session_subjects(sessions: list[Any], user: dict) -> dict[tuple[str, str], dict | None]:
+    """The synchronous half of a listing's subject projection: resolves every
+    DISTINCT ``(profile, profile_subject_id)`` pair in ``sessions`` — up to
+    :data:`SESSION_SUBJECT_RESOLUTION_CAP` — via `profile_subject_summary`,
+    which does an artifact read and a grant check. Meant to run inside ONE
+    `asyncio.to_thread` call per listing, never one thread hop per session,
+    so the event loop is blocked for the whole projection exactly once."""
+    resolved: dict[tuple[str, str], dict | None] = {}
+    for s in sessions:
+        profile = getattr(s, "profile", None)
+        subject = getattr(s, "profile_subject_id", None)
+        if not profile or not subject:
+            continue
+        key = (profile, subject)
+        if key in resolved or len(resolved) >= SESSION_SUBJECT_RESOLUTION_CAP:
+            continue
+        resolved[key] = profile_subject_summary(profile, subject, user)
+    return resolved
+
+
+def _subject_resolver(subject_map: dict[tuple[str, str], dict | None]) -> Callable[[Any], dict | None]:
+    """``_session_row``'s ``subject`` lookup for one listing — a pure dict
+    lookup into ``subject_map``, already resolved off the event loop by
+    :func:`_resolve_session_subjects`."""
+
+    def _subject_of(s: Any) -> dict | None:
+        profile = getattr(s, "profile", None)
+        subject = getattr(s, "profile_subject_id", None)
+        if not profile or not subject:
+            return None
+        return subject_map.get((profile, subject))
+
+    return _subject_of
+
+
+def _session_row(
+    s: Any,
+    agent_label_cache: dict[str, str],
+    subject_of: Callable[[Any], dict | None] | None = None,
+) -> dict:
     """One conversation row, the shape both the legacy bare-array listing and
     the paged envelope project (spec §5.3)."""
     return {
@@ -443,6 +543,9 @@ def _session_row(s: Any, agent_label_cache: dict[str, str]) -> dict:
         # coordination ABC has no multi-get, and the row count here is
         # the rail's own page of conversations, not the whole history.
         "status": read_session_status(s.id),
+        # See create_session: lets a REOPENED artifact-discuss conversation
+        # show the same "Discussing" line it opened with. None otherwise.
+        "subject": subject_of(s) if subject_of is not None else None,
     }
 
 
@@ -558,11 +661,17 @@ async def list_sessions(
                 },
             )
         found = repo.find_profile_session(user["email"], profile, subject)
-        return [_session_row(found, {})] if found is not None else []
+        if found is None:
+            return []
+        subject_map = await asyncio.to_thread(_resolve_session_subjects, [found], user)
+        return [_session_row(found, {}, _subject_resolver(subject_map))]
     agent_label_cache: dict[str, str] = {}
     paged = archived or all_ or limit is not None or cursor is not None
     if not paged:
-        return [_session_row(s, agent_label_cache) for s in repo.list_sessions(user["email"])]
+        sessions = repo.list_sessions(user["email"])
+        subject_map = await asyncio.to_thread(_resolve_session_subjects, sessions, user)
+        subject_of = _subject_resolver(subject_map)
+        return [_session_row(s, agent_label_cache, subject_of) for s in sessions]
 
     mode = _sessions_filter_mode(archived, all_)
     try:
@@ -598,7 +707,9 @@ async def list_sessions(
     window = rows[:size]
     # Project only the page (task-5-review Important 4): `_session_row` does
     # an agent-label lookup per distinct agent id.
-    page = [_session_row(s, agent_label_cache) for s in window]
+    subject_map = await asyncio.to_thread(_resolve_session_subjects, window, user)
+    subject_of = _subject_resolver(subject_map)
+    page = [_session_row(s, agent_label_cache, subject_of) for s in window]
     next_cursor = encode_key_cursor((mode, *_session_sort_key(window[-1]))) if more and window else None
     return {"sessions": page, "next_cursor": next_cursor}
 

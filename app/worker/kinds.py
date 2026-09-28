@@ -1543,17 +1543,25 @@ def _run_artifacts_blob_delete(payload: dict) -> dict:
 
 def _run_artifacts_reserved_expire(payload: dict) -> dict:
     """``artifacts-reserved-expire`` — drop ``'reserved'`` versions whose
-    upload never landed (Task 8, spec §6). See
-    ``src.artifacts.gc.expire_reserved``."""
-    from src.artifacts.gc import expire_reserved
+    upload never landed (Task 8, spec §6), then delete quota-counter rows
+    whose bucket closed long ago. The two database-only sweeps of the daily
+    artifacts GC. See ``src.artifacts.gc.expire_reserved`` and
+    ``.prune_counters``."""
+    from src.artifacts.gc import expire_reserved, prune_counters
     from src.artifacts.store import artifacts_object_store
     from src.repositories import artifacts_repo
 
+    repo = artifacts_repo()
     result = expire_reserved(
-        repo=artifacts_repo(),
+        repo=repo,
         store=artifacts_object_store(),
         grace_seconds=_artifacts_grace_seconds(payload),
     )
+    try:
+        result.update(prune_counters(repo=repo))
+    except Exception:  # noqa: BLE001 - the expiry above already committed; record it regardless
+        logger.warning("artifacts-reserved-expire: counter prune failed; retrying on the next run", exc_info=True)
+        result["counters_error"] = True
     log_safe(
         user_id=None,
         action="artifact.gc",

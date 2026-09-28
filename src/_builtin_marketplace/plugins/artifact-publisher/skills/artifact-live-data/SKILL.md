@@ -122,8 +122,13 @@ Editor can also read each query's `name`, `sql`, `description` and
 The reader host appends a helper script and a short-lived, artifact-bound
 data token to the page; the document does not authenticate itself. The
 helper defines one global, `Agnes`, and runs AFTER your own inline scripts
-— so touch `Agnes` only from a `DOMContentLoaded` handler at the top level
-of your script (never one added inside another handler; it would not fire).
+— the reader host appends it after your HTML, so at the top level of your
+script `window.Agnes` does not exist yet and a call there fails with
+`ReferenceError: Agnes is not defined`. Touch `Agnes` only from a
+`DOMContentLoaded` handler registered at the top level of your script (never
+one added inside another handler; it would not fire), or from a listener for
+the `agnes:data` event, which the helper dispatches on `document` once its
+data manifest has loaded.
 
 The helper renews its token (valid 15 minutes) before it expires, so a page
 left open keeps working, and it retries a renewal that fails for a
@@ -136,30 +141,47 @@ this beyond keeping the last good data on a failed read and disabling your
 Refresh control on `can_refresh`.
 
 ```js
-// One query's result: { columns, rows, row_count, refreshed_at, stale_seconds,
-// truncated, generation, last_error }. A successful call does NOT mean the query
-// succeeded: check last_error and whether rows is present (see below).
-// In viewer mode a reader's first read runs the queries for them first.
-const rev = await Agnes.data("revenue_by_region");
+// Everything below runs inside a DOMContentLoaded handler: the helper is
+// appended after your HTML, so window.Agnes does not exist at the top level.
+document.addEventListener("DOMContentLoaded", async () => {
+  if (!window.Agnes) return;   // no helper: a local preview, or no live data here
 
-// Re-run the queries (within the author's cadence; an early call returns the
-// existing data). Resolves with { status: "done" | "failed" | "pending" |
-// "not_refreshed" | "unknown", error, ... }; rejects on a network or HTTP failure.
-const result = await Agnes.refresh();
+  // Read only on load. One query's result: { columns, rows, row_count,
+  // refreshed_at, stale_seconds, truncated, generation, last_error }. A
+  // successful call does NOT mean the query succeeded: check last_error and
+  // whether rows is present (see below). In viewer mode a reader's first
+  // read runs the queries for them first.
+  const rev = await Agnes.data("revenue_by_region");
 
-// Freshness for the "Data as of" line and the Refresh button:
-// { refreshed_at, stale_seconds, mode, can_refresh, next_allowed_at, last_error,
-//   truncated, held, disconnected, queries }
-const f = Agnes.freshness();
+  // Freshness for the "Data as of" line and the Refresh button:
+  // { refreshed_at, stale_seconds, mode, can_refresh, next_allowed_at, last_error,
+  //   truncated, held, disconnected, queries }
+  const f = Agnes.freshness();
 
-// Register a render function: called once the data manifest has loaded, after
-// every refresh (including one whose job finishes later), and after every poll.
-Agnes.onData(renderDashboard);
+  // Register a render function: called once the data manifest has loaded, after
+  // every refresh (including one whose job finishes later), and after every poll.
+  Agnes.onData(renderDashboard);
 
-// Optional: pick up refreshes triggered elsewhere (another reader, an Editor)
-// every N seconds — never faster than the author's cadence; pauses in
-// background tabs. Not needed for this page's own refreshes. Agnes.live(0) stops it.
-Agnes.live(300);
+  // Optional: pick up refreshes triggered elsewhere (another reader, an Editor)
+  // every N seconds — never faster than the author's cadence; pauses in
+  // background tabs. Not needed for this page's own refreshes. Agnes.live(0) stops it.
+  Agnes.live(300);
+
+  // Wire the Refresh button — do NOT call Agnes.refresh() on load. Every
+  // refresh re-runs the queries against the warehouse and counts against the
+  // author's daily refresh cap, so only a reader's explicit click should
+  // trigger one.
+  document.getElementById("refresh-btn")?.addEventListener("click", async () => {
+    // Resolves with { status: "done" | "failed" | "pending" | "not_refreshed"
+    // | "unknown", error, ... }; rejects on a network or HTTP failure.
+    const result = await Agnes.refresh();
+  });
+});
+
+// Alternatively, react to the helper's own signal that the data is ready:
+document.addEventListener("agnes:data", (event) => {
+  // event.detail is Agnes.freshness() at that moment.
+});
 ```
 
 Several panels reading at once is fine: concurrent refreshes share one

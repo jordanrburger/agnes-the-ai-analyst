@@ -3488,12 +3488,9 @@ async def agents_page(
     # (deploy/caddy/Caddyfile.mtier), so an absent local manager there means
     # "chat lives elsewhere", not "chat is down". Same split `app/main.py`
     # applies when it decides whether to start the manager at all.
-    from app.roles import Role, role_enabled
+    from app.api.chat import chat_is_available
 
-    chat_cfg = getattr(request.app.state, "chat_config", None)
-    chat_runs_here = role_enabled(Role.GATEWAY)
-    chat_started = getattr(request.app.state, "chat_manager", None) is not None
-    chat_enabled = bool(chat_cfg and chat_cfg.enabled) and (chat_started or not chat_runs_here)
+    chat_enabled = chat_is_available(request.app)
     can_chat_here = chat_enabled and can_access(user["id"], ResourceType.CHAT.value, "chat")
 
     # The builder's Triggers section warns when the public fire route is off:

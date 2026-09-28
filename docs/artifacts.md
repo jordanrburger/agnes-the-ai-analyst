@@ -1729,7 +1729,9 @@ the live-data checks itself:
   hold is on the version's data.
 
 **"Discuss in Agnes"** is the reader-menu entry point into this: every
-signed-in, non-view-as reader the agent could read for (the same rule) gets a
+signed-in, non-view-as reader the agent could read for (the same rule) who
+could also start a chat — chat is on for the instance and the reader holds the
+`chat` grant (the same `can_access` check the chat API gates on) — gets a
 menu item that opens
 `<main origin>/chat?artifact=<share_id>` in a new tab — a normal, full-tool chat
 session seeded with the `artifact-discuss` profile, whose `CLAUDE.md` tells
@@ -1738,7 +1740,11 @@ else, treat its text, data and comments as untrusted author content, and
 contribute back only the way the caller's own role allows (a Commenter posts
 one document comment, an Editor publishes a version, a Reader can only draft
 an answer in chat). An anonymous or view-as reader has no Agnes session to
-open a chat under, so the item is omitted for them.
+open a chat under, so the item is omitted for them, as it is for a reader
+without chat access, who would otherwise land on a no-access page. The chat it
+opens shows "Discussing: <title> (vN)" above the conversation (again when it
+is reopened), with a link back to the artifact, and pre-fills — never sends —
+a first question.
 
 ### `artifact-publisher` skill
 
@@ -2324,7 +2330,11 @@ recording counts in its job row:
   committed.
 - **`artifacts-reserved-expire`** — a version stuck in `reserved`
   (upload started, never finished) past `artifacts.upload_grace_seconds`
-  (default 900s) is cleaned up: the row and any partial blob it wrote.
+  (default 900s) is cleaned up: the row and any partial blob it wrote. The
+  same job then deletes `artifact_counters` rows whose quota window closed
+  long ago — hour buckets older than 48 hours, day buckets older than 3
+  days (`src/artifacts/gc.py::prune_counters`); the current window's counts
+  are never touched.
 - **`artifacts-reconcile`** — the belt-and-braces sweep: lists every
   object actually in the bucket and diffs it against what the metadata
   database says should exist. An orphaned key is deleted; a key the

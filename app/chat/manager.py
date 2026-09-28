@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
-import dataclasses
 import inspect
 import json
 import logging
@@ -36,7 +35,7 @@ from app.chat.message_parts import (
     parts_to_tool_results,
 )
 from app.chat.persistence import ChatRepository
-from app.chat.profiles import get_profile
+from app.chat.profile_context import PROFILE_KV_PREFIX
 from app.chat.provider import SandboxCapacityError, SandboxHandle, SandboxProvider
 from app.chat.replay import append_frame
 from app.chat.session_status import build_status, derive_state, publish_session_status
@@ -1920,7 +1919,7 @@ class ChatManager:
     #: plain workspace instead of the profile (a builder session without its
     #: draft, candidates or patch contract). Not a schema change: the value
     #: is spawn-time only, like the dictionaries, and expires with the TTL.
-    _PROFILE_KV_PREFIX = "chat:profile:"
+    _PROFILE_KV_PREFIX = PROFILE_KV_PREFIX
     _PROFILE_KV_TTL_SEC = 24 * 3600
 
     def _share_profile(self, chat_id: str, profile: str, context: str | None) -> None:
@@ -1936,64 +1935,12 @@ class ChatManager:
             # degrades to the plain workspace, which is what it did before.
             logger.warning("chat: could not share the profile of session %s across gateways", chat_id)
 
-    def _recall_profile(self, chat_id: str) -> str | None:
-        """The profile another gateway created ``chat_id`` with, cached into
-        this process's dictionaries so the spawn reads them as usual."""
-        try:
-            raw = coordination().kv_get(self._PROFILE_KV_PREFIX + chat_id)
-        except CoordinationUnavailable:
-            return None
-        if not raw:
-            return None
-        try:
-            data = json.loads(raw)
-        except ValueError:
-            return None
-        slug = data.get("profile") if isinstance(data, dict) else None
-        if not isinstance(slug, str) or not slug:
-            return None
-        self._session_profiles[chat_id] = slug
-        ctx = data.get("context")
-        if isinstance(ctx, str) and ctx:
-            self._session_profile_contexts[chat_id] = ctx
-        return slug
-
     def _rebuild_profile_context(self, session: ChatSession, profile: str) -> str | None:
-        """Re-render a profiled session's context from the row that names it.
+        """See :func:`app.chat.profile_context.rebuild_profile_context` —
+        the shared implementation the kai-agent workspace uses too."""
+        from app.chat.profile_context import rebuild_profile_context
 
-        A context is DERIVED state — the agent being built, its saved
-        configuration, the knowledge sources its owner can reach — so a
-        respawn rebuilds it instead of restoring a copy, and gets a fresher
-        one than the session was created with. That is also why no column
-        stores it: ``profile_subject_id`` plus the owner is the whole input.
-
-        Never raises. Without a context the session keeps the persona alone,
-        which is exactly what it had before this existed.
-        """
-        subject = getattr(session, "profile_subject_id", None)
-        if not subject:
-            return None
-        try:
-            from app.chat.profile_context import (
-                profile_context_from_subject,
-                profile_takes_context,
-                render_profile_context,
-            )
-            from src.repositories import users_repo
-
-            if not profile_takes_context(profile):
-                return None
-            owner = users_repo().get_by_email(session.user_email)
-            if not owner:
-                return None
-            return render_profile_context(profile, profile_context_from_subject(profile, subject), owner)
-        except Exception:
-            logger.warning(
-                "chat: could not rebuild the profile context of session %s — it respawns with the persona alone",
-                session.id,
-                exc_info=True,
-            )
-            return None
+        return rebuild_profile_context(session, profile)
 
     def _forget_profile(self, chat_id: str) -> None:
         try:
@@ -2865,29 +2812,23 @@ class ChatManager:
         else:
             emails = []  # participant_emails is empty for single-user sessions
             self._workdir_mgr.ensure_user_workdir(session.user_email)
-            prof_slug = self._session_profiles.get(session.id)
-            if prof_slug is None:
-                # Created on another gateway: the profile lives in the shared
-                # KV, not in this process's dictionaries.
-                prof_slug = self._recall_profile(session.id)
-            if prof_slug is None:
-                # ...and the ROW outlives both. The shared entry has a 24h TTL
-                # and teardown deletes it, while a builder conversation is now
-                # resumable for as long as it exists (0145) — so a respawn
-                # after either came back as a plain analyst chat wearing the
-                # builder's name, with no persona and no draft to configure
-                # (Devin Review, #2736).
-                prof_slug = getattr(session, "profile", None)
-            prof = get_profile(prof_slug) if prof_slug else None
-            ctx = self._session_profile_contexts.get(session.id)
-            if prof is not None and not ctx and prof_slug:
-                ctx = self._rebuild_profile_context(session, prof_slug)
-            if prof is not None and ctx:
-                # The session's own context rides under the persona. A copy,
-                # not a mutation: profiles are shared module constants.
-                prof = dataclasses.replace(prof, claude_md=prof.claude_md.rstrip() + "\n\n" + ctx.strip() + "\n")
+            # ONE resolution for every provider (`resolve_session_profile`):
+            # this process's own dictionaries first (the creating gateway),
+            # then the shared KV (created on another gateway), then the ROW,
+            # which outlives both — the shared entry has a 24h TTL and
+            # teardown deletes it, while a builder conversation is resumable
+            # for as long as it exists (0145; Devin Review, #2736). The
+            # kai-agent workspace tarball resolves through the same helper,
+            # so the two delivery paths cannot disagree about the persona.
+            from app.chat.profile_context import resolve_session_profile
+
+            prof = resolve_session_profile(
+                session,
+                slug=self._session_profiles.get(session.id),
+                context=self._session_profile_contexts.get(session.id),
+            )
             dynamic_prof = None
-            if agent_row and not prof_slug:
+            if agent_row and prof is None:
                 # An explicitly requested profile wins. Web sessions open on
                 # the caller's DEFAULT agent, and a default agent its owner
                 # gave instructions to would otherwise hijack every Studio
