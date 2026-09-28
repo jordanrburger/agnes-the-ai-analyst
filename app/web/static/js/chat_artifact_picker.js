@@ -70,6 +70,16 @@
     });
   }
 
+  /* The rows the dialog shows: rows the server answered FOR a query
+     (`loadedQuery` non-empty) are the answer — it searches summary, keywords
+     and tags too, and a title/owner re-filter here hid those hits. Only the
+     unqueried initial page is narrowed client-side, while the server's
+     answer to what is being typed is on its way. Pure. */
+  function rowsToShow(rows, loadedQuery, query) {
+    if (String(loadedQuery == null ? "" : loadedQuery).trim()) return Array.isArray(rows) ? rows.slice() : [];
+    return filterRows(rows, query);
+  }
+
   /* One staged item from a list row: the internal id is the reference a
      grant opens (a row is listed only for a reader with one). */
   function itemFromRow(row) {
@@ -227,6 +237,7 @@
     MAX: MAX,
     parseRef: parseRef,
     filterRows: filterRows,
+    rowsToShow: rowsToShow,
     itemFromRow: itemFromRow,
     itemFromRef: itemFromRef,
     chipLabel: chipLabel,

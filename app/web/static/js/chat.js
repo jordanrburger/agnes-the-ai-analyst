@@ -236,6 +236,7 @@ let _initialSessionId = (document.body.dataset.initialSession || "").trim() || n
 // nothing to recover: no deep link, no stashed draft, or a composer the
 // page has already put something else into.
 let _recoveredDraftAttachments = [];
+let _recoveredDraftArtifacts = [];
 if (_initialSessionId) {
   let _recoveredDraft = null;
   try {
@@ -246,11 +247,15 @@ if (_initialSessionId) {
     /* storage unavailable (private browsing, quota) — nothing to recover */
   }
   if (_recoveredDraft) {
-    let _draft = { text: _recoveredDraft, attachments: [] };
+    let _draft = { text: _recoveredDraft, attachments: [], artifacts: [] };
     try {
       const parsed = JSON.parse(_recoveredDraft);
       if (parsed && typeof parsed === "object") {
-        _draft = { text: String(parsed.text || ""), attachments: Array.isArray(parsed.attachments) ? parsed.attachments : [] };
+        _draft = {
+          text: String(parsed.text || ""),
+          attachments: Array.isArray(parsed.attachments) ? parsed.attachments : [],
+          artifacts: Array.isArray(parsed.artifacts) ? parsed.artifacts : [],
+        };
       }
     } catch (_) {
       /* a plain-text stash from an older build — the text is all there is */
@@ -263,6 +268,8 @@ if (_initialSessionId) {
     // The chips are rebuilt once `ChatAttachments` exists — it is defined
     // further down this module, after this boot-time block has run.
     _recoveredDraftAttachments = _draft.attachments;
+    // ...and the artifact chips once the picker strip is bound (same reason).
+    _recoveredDraftArtifacts = _draft.artifacts;
   }
 }
 
@@ -6610,16 +6617,20 @@ function _rehydratePendingSubmits(chatId) {
  *  `attachments` adds the ones that finished uploading. Silent when storage
  *  is unavailable (private browsing, quota) — the draft is simply not
  *  recovered after sign-in; nothing else depends on it. */
-function _stashDraftForSignIn(chatId, { lost = [], typed = "", attachments = [] } = {}) {
+function _stashDraftForSignIn(chatId, { lost = [], typed = "", attachments = [], artifacts = [] } = {}) {
   const key = `agnes-chat-draft:${chatId}`;
   try {
-    let prior = { text: "", attachments: [] };
+    let prior = { text: "", attachments: [], artifacts: [] };
     const raw = sessionStorage.getItem(key);
     if (raw) {
       try {
         const parsed = JSON.parse(raw);
         if (parsed && typeof parsed === "object") {
-          prior = { text: String(parsed.text || ""), attachments: Array.isArray(parsed.attachments) ? parsed.attachments : [] };
+          prior = {
+            text: String(parsed.text || ""),
+            attachments: Array.isArray(parsed.attachments) ? parsed.attachments : [],
+            artifacts: Array.isArray(parsed.artifacts) ? parsed.artifacts : [],
+          };
         } else if (typeof parsed === "string") {
           prior.text = parsed;
         }
@@ -6628,7 +6639,13 @@ function _stashDraftForSignIn(chatId, { lost = [], typed = "", attachments = [] 
       }
     }
     const text = [...lost, prior.text, typed].filter(Boolean).join("\n\n");
-    sessionStorage.setItem(key, JSON.stringify({ text, attachments: [...prior.attachments, ...attachments] }));
+    // The staged artifact chips ride too (Devin on #3021): they are refs,
+    // not bytes, so they survive the navigation like the uploaded files do.
+    // Written only when there are any, so the stash keeps its old shape.
+    const stash = { text, attachments: [...prior.attachments, ...attachments] };
+    const arts = [...prior.artifacts, ...artifacts];
+    if (arts.length) stash.artifacts = arts;
+    sessionStorage.setItem(key, JSON.stringify(stash));
   } catch (_) {
     /* storage unavailable — see above */
   }
@@ -6647,7 +6664,9 @@ function _pendingSubmitsFor(chatId) {
  *  died with the transcript) has nothing left to resend and is dropped. */
 function _markUnsent(id, p) {
   if (!(p.el && p.el.isConnected)) {
-    if (!p.text) {
+    // Nothing to show and nothing to resend — unless the submit carried
+    // artifact chips, which are a message on their own ("read this").
+    if (!p.text && !(Array.isArray(p.artifacts) && p.artifacts.length)) {
       _pendingUndeliveredSubmits.delete(id);
       _persistPendingSubmits(p.chatId);
       return;
@@ -10049,7 +10068,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
       const readyFiles = (pendingAttachments || [])
         .filter((a) => a.status === "ready" && a.path)
         .map((a) => ({ uploadName: a.uploadName, path: a.path, kind: a.kind }));
-      _stashDraftForSignIn(currentChatId, { typed: text, attachments: readyFiles });
+      _stashDraftForSignIn(currentChatId, { typed: text, attachments: readyFiles, artifacts: pendingArtifacts });
     }
     // For every OTHER failure, no status pill. It is the thread's error
     // surface — a pill at the top-right of the chat area — and this catch
@@ -11891,6 +11910,12 @@ ChatAttachments.setChatIdResolver(_ensureUploadChatId);
 // own strip beside the attachments; the classic script owns the list, this
 // module lends it the inline-icon factory.
 if (window.ChatArtifactPicker) window.ChatArtifactPicker.bindStrip($("chat-artifact-chips"), (name) => iconEl(name));
+// Gap C (TEAG-126) for the chips: a 401 mid-submit stashed them with the
+// draft; re-staged here, after the strip exists.
+if (_recoveredDraftArtifacts.length && window.ChatArtifactPicker) {
+  window.ChatArtifactPicker.restore(_recoveredDraftArtifacts);
+  _recoveredDraftArtifacts = [];
+}
 
 // Gap C (TEAG-126): a 401 mid-submit stashed the draft's already-uploaded
 // attachments with the text; the files still sit in the workspace, only the
@@ -12861,6 +12886,8 @@ if (_recoveredDraftAttachments.length) {
   const artifactPasteBtn = $("chat-artifact-paste-submit");
   const ARTIFACT_PAGE = 50;
   let _artifactRows = [];
+  // The query `_artifactRows` answers ("" = the unqueried initial page).
+  let _artifactRowsQuery = "";
   let _artifactLoadSeq = 0;
 
   /** Stage one item and tell the reader what happened; closes the dialog on
@@ -12938,7 +12965,9 @@ if (_recoveredDraftAttachments.length) {
     // A pasted link (or id) is offered as its own action rather than matched
     // against titles — it names something the list may not hold.
     if (artifactPasteBtn) artifactPasteBtn.hidden = !pastedRef;
-    const rows = picker ? picker.filterRows(_artifactRows, pastedRef ? "" : query) : _artifactRows;
+    // Rows loaded for a query are the server's answer (it also matches
+    // summary, keywords and tags); only the unqueried list is narrowed here.
+    const rows = picker ? picker.rowsToShow(_artifactRows, _artifactRowsQuery, pastedRef ? "" : query) : _artifactRows;
     artifactListEl.replaceChildren(...rows.map(_renderArtifactRow));
     artifactEmptyEl.hidden = rows.length > 0 || !!pastedRef;
   }
@@ -12960,6 +12989,7 @@ if (_recoveredDraftAttachments.length) {
       const body = await res.json();
       if (seq !== _artifactLoadSeq) return;
       _artifactRows = Array.isArray(body && body.data) ? body.data : [];
+      _artifactRowsQuery = q ? q.trim() : "";
       _paintArtifactRows();
     } catch (err) {
       if (seq !== _artifactLoadSeq) return;

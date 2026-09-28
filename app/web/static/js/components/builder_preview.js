@@ -454,7 +454,7 @@
                    answer and the question stays. */
                 var names = state.pending && frame.client_msg_id && frame.client_msg_id === state.pending.id;
                 if ((names && frame.persisted === false) || PRE_PERSIST_KINDS.test(String(frame.kind || ''))) {
-                  takeBack();
+                  takeBack(frame.client_msg_id);
                 }
                 onUpdate();
               } else if (frame.type === 'user_message_nack') {
@@ -473,7 +473,7 @@
                   state.errKind = reason;
                 }
                 state.stream = ''; state.busy = false;
-                takeBack();
+                takeBack(frame.client_msg_id);
                 onUpdate();
               } else if (frame.type === 'user_message_ack') {
                 /* Persisted: from here on a failure is the answer's, and the
@@ -484,10 +484,14 @@
             /* The row pushed at send time stood for a message the server has
                now said it never persisted: out of the transcript, back into
                the draft, and the page told (text + extra) so its composer and
-               staged chip can be restored. Once per submit. */
-            function takeBack() {
+               staged chip can be restored. Once per submit. A frame that
+               NAMES a submit takes back only that one: a late nack for an
+               earlier submit must not retract the one in flight now; a frame
+               with no id (an older server) answers the pending submit. */
+            function takeBack(submitId) {
               var pending = state.pending;
               if (!pending) return;
+              if (submitId && submitId !== pending.id) return;
               state.pending = null;
               var row = state.msgs[pending.index];
               if (row && row.role === 'user' && row.text === pending.text) state.msgs.splice(pending.index, 1);

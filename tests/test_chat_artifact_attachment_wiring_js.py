@@ -33,7 +33,9 @@ _HARNESS = r"""
 "use strict";
 class El {
   constructor(tag) { this.tagName = tag.toUpperCase(); this.children = []; this.className = ''; this.textContent = ''; this.listeners = {}; this.attrs = {}; this.isConnected = true; this.parentNode = null; }
+  get classList() { const self = this; return { add(c) { if (!self.className.split(/\s+/).includes(c)) self.className = (self.className + ' ' + c).trim(); }, remove(c) { self.className = self.className.split(/\s+/).filter((x) => x && x !== c).join(' '); }, contains(c) { return self.className.split(/\s+/).includes(c); } }; }
   appendChild(c) { c.parentNode = this; this.children.push(c); return c; }
+  append(...cs) { cs.forEach((c) => this.appendChild(c)); }
   insertBefore(c, ref) { c.parentNode = this; const i = this.children.indexOf(ref); if (i < 0) this.children.push(c); else this.children.splice(i, 0, c); return c; }
   get firstChild() { return this.children[0] || null; }
   remove() { this.isConnected = false; if (this.parentNode) this.parentNode.children = this.parentNode.children.filter((c) => c !== this); }
@@ -51,7 +53,10 @@ const sessionStorage = { getItem: (k) => (k in store ? store[k] : null), setItem
 const notes = [];
 function renderSystemNote(text, tone, opts) { notes.push({ text, tone, action: opts && opts.action ? opts.action.label : null, onClick: opts && opts.action ? opts.action.onClick : null }); }
 const _composer = { value: '' };
-const $ = (id) => (id === 'chat-input' ? _composer : null);
+const messages = new El('div');
+messages.querySelectorAll = (sel) => messages.children.filter((c) => c.className.split(/\s+/).includes('msg-user'));
+const $ = (id) => (id === 'chat-input' ? _composer : id === 'chat-messages' ? messages : null);
+const drawn = [];
 function autosizeComposer() {}
 function _setComposerText(ta, value) { ta.value = value; }
 let currentChatId = 'c1';
@@ -59,7 +64,7 @@ const currentUserEmail = 'me@example.com';
 const lastSeenSeqByChat = new Map();
 const console = { error: () => {}, warn: () => {}, log: (s) => process.stdout.write(String(s) + "\n") };
 const SAY = { undeliveredSubmit: 'UNDELIVERED' };
-function renderMessage() {}
+function renderMessage(m) { drawn.push(m); const b = new El('article'); b.className = 'msg msg-user'; messages.appendChild(b); }
 const api = async () => [];
 function _stashDraftForSignIn() {}
 function handleExpiredSession() { return false; }
@@ -170,3 +175,42 @@ console.log(JSON.stringify({ chipClass: chips.className, labels: chips.children.
         "summary": "Show original text",
         "body": "Attached artifacts — raw block <script>",
     }
+
+
+def test_an_artifact_only_submit_survives_a_reload_as_not_sent_with_its_chips():
+    """Devin (red): `_markUnsent` dropped a pending entry whose text is empty,
+    so an artifact-only message vanished after a reconnect/reload with no
+    Resend. An entry that carries artifacts is kept and drawn with its
+    chips; one with neither text nor artifacts is still dropped."""
+    out = _run(
+        f"""
+_pendingUndeliveredSubmits.set('s1', {{ chatId: 'c1', text: '', el: null, afterMessageId: null, artifacts: {json.dumps(ARTS)} }});
+_pendingUndeliveredSubmits.set('s2', {{ chatId: 'c1', text: '', el: null, afterMessageId: null }});
+_markUnsent('s1', _pendingUndeliveredSubmits.get('s1'));
+_markUnsent('s2', _pendingUndeliveredSubmits.get('s2'));
+const p = _pendingUndeliveredSubmits.get('s1');
+console.log(JSON.stringify({{ kept: [..._pendingUndeliveredSubmits.keys()], unsent: p && p.unsent, drawn: drawn.map((m) => [m.content, m.attached_artifacts]),
+  bubble: !!(p && p.el), marked: !!(p && p.el && p.el.querySelector('msg-unsent')), persisted: JSON.parse(Object.values(store)[0]).map((r) => [r.id, r.unsent, r.artifacts || null]) }}));
+"""
+    )
+    assert out["kept"] == ["s1"] and out["unsent"] is True
+    assert out["drawn"] == [["", ARTS]]
+    assert out["bubble"] is True and out["marked"] is True
+    assert out["persisted"] == [["s1", True, ARTS]]
+
+
+def test_the_sign_in_stash_carries_the_staged_artifacts():
+    """Devin: a 401 mid-submit stashed the text and the uploaded files but
+    not the artifact chips. They ride in the stash and merge with an
+    earlier one."""
+    out = _run(
+        f"""
+_stashDraftForSignIn('c1', {{ typed: 'first', artifacts: {json.dumps(ARTS)} }});
+_stashDraftForSignIn('c1', {{ lost: ['lost one'], artifacts: [{{ ref: 'art2', id: 'art2', title: 'Two', version: 1 }}] }});
+_stashDraftForSignIn('c2', {{ typed: 'plain' }});
+console.log(JSON.stringify({{ c1: JSON.parse(store['agnes-chat-draft:c1']), c2: JSON.parse(store['agnes-chat-draft:c2']) }}));
+"""
+    )
+    assert out["c1"]["text"] == "lost one\n\nfirst"
+    assert [a["ref"] for a in out["c1"]["artifacts"]] == ["art1", "art2"]
+    assert out["c2"] == {"text": "plain", "attachments": []}, "no artifacts: the stash keeps its old shape"

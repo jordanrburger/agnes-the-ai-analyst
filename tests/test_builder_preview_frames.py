@@ -546,3 +546,34 @@ def test_a_refusal_names_its_kind_beside_the_copy():
 """
     )
     assert out == {"nack": "companion_access", "cleared": None, "error": "runner_not_ready"}
+
+
+def test_a_late_nack_for_an_earlier_submit_does_not_retract_the_current_one():
+    """Devin: `takeBack` ignored the nack's `client_msg_id`, so a nack for
+    submit A arriving after B was sent retracted B. A nack naming another
+    submit is ignored; one naming the pending submit — or carrying no id
+    (an older server) — takes it back."""
+    out = _run(
+        r"""
+(async () => {
+  const REFUSED = [];
+  const p = BuilderPreview({ resolveSlug: () => '', onRefused: (t) => REFUSED.push(t) });
+  const sent = p.send('first'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  const idA = ws.sent[0].client_msg_id;
+  ws.frame({ type: 'assistant_message', content: 'ok' }); await tick();
+  const sent2 = p.send('second'); await sent2; await tick();
+  const idB = ws.sent[1].client_msg_id;
+  ws.frame({ type: 'user_message_nack', client_msg_id: idA, reason: 'sender_limit' });
+  const afterStale = { shown: p.state.msgs.map((m) => m.text), refused: REFUSED.slice(), pending: !!p.state.pending };
+  ws.frame({ type: 'user_message_nack', client_msg_id: idB, reason: 'sender_limit' });
+  const afterOwn = { shown: p.state.msgs.map((m) => m.text), refused: REFUSED.slice() };
+  const sent3 = p.send('third'); await sent3; await tick();
+  ws.frame({ type: 'user_message_nack', reason: 'companion_access' });
+  console.log(JSON.stringify({ afterStale, afterOwn, noId: { shown: p.state.msgs.map((m) => m.text), refused: REFUSED } }));
+})();
+"""
+    )
+    assert out["afterStale"] == {"shown": ["first", "ok", "second"], "refused": [], "pending": True}
+    assert out["afterOwn"] == {"shown": ["first", "ok"], "refused": ["second"]}
+    assert out["noId"] == {"shown": ["first", "ok"], "refused": ["second", "third"]}

@@ -80,6 +80,29 @@ def test_chip_label_is_title_and_version_never_markup():
     assert got[3] == "x" * 59 + "… · v1"
 
 
+def test_rows_from_a_server_query_are_shown_as_is_and_only_the_initial_list_is_filtered_client_side():
+    """Devin: the server searches summary, keywords and tags too; re-filtering
+    its answer by title/owner hid valid hits. Rows loaded FOR a query are the
+    answer; the unqueried initial page is narrowed client-side while the
+    server's answer is on its way."""
+    rows = [
+        {"id": "a", "title": "Quarterly Report", "owner_name": "Ann"},
+        {"id": "b", "title": "Churn deep-dive", "owner_name": "Bob"},  # matched server-side on a keyword
+    ]
+    got = _run(
+        f"const rows = {json.dumps(rows)};"
+        "console.log(JSON.stringify(["
+        "P.rowsToShow(rows, 'revenue', 'revenue').map((r) => r.id),"
+        "P.rowsToShow(rows, '', 'quarter').map((r) => r.id),"
+        "P.rowsToShow(rows, '', '').map((r) => r.id),"
+        "P.rowsToShow(rows, 'quarter', 'quarterly rep').map((r) => r.id),"
+        "]));"
+    )
+    assert got == [["a", "b"], ["a"], ["a", "b"], ["a", "b"]]
+    js = CHAT_JS.read_text()
+    assert "picker.rowsToShow(_artifactRows, _artifactRowsQuery, pastedRef ? \"\" : query)" in js
+
+
 def test_items_come_from_rows_by_internal_id_and_from_refs_with_the_list_lending_the_title():
     rows = [{"id": "art1", "share_id": "shr1", "title": "One", "head_version": 4}]
     got = _run(
