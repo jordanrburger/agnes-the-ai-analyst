@@ -929,3 +929,21 @@ def test_chat_suggested_questions_are_refused_while_the_switch_is_off(
         f"/api/artifacts/{created_pub['id']}", json={"chat_suggested_questions": ["Why?"]}, headers=auth_headers
     )
     assert r.status_code == 409 and r.json()["detail"]["error"] == "artifact_chat_disabled"
+
+
+def test_chat_suggested_questions_are_read_regardless_of_the_switch(
+    client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch
+):
+    """Review round (documented rule): the instance switch gates the Ask
+    Agnes WRITES and `chat_available`; the stored questions are plain reader
+    text and stay on every artifact row — a Discuss conversation offers them
+    even without the artifact's opt-in — so a GET while the switch is off
+    still returns them."""
+    fake_repo._pubs[created_pub["id"]]["chat_suggested_questions"] = ["Why?", "How much?"]
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    body = client.get(f"/api/artifacts/{created_pub['id']}", headers=auth_headers).json()
+    assert body["chat_suggested_questions"] == ["Why?", "How much?"]
+    assert body["chat_available"] is False
+    rows = client.get("/api/artifacts", headers=auth_headers).json()["data"]
+    mine = next(r for r in rows if r["id"] == created_pub["id"])
+    assert mine["chat_suggested_questions"] == ["Why?", "How much?"]

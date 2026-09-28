@@ -1911,6 +1911,17 @@ def test_chat_questions_refuse_bad_input(value):
     assert exc.value.code == "invalid_chat_questions" and exc.value.status == 422
 
 
+@pytest.mark.parametrize("sep", ["\n", "\r", "\r\n", "\x0b", "\x0c", "\x85", "\u2028", "\u2029"])
+def test_chat_questions_refuse_every_line_separator(sep):
+    """Review round: a chip is ONE line — not only \\n and \\r, but every
+    separator `str.splitlines` knows (U+2028/2029, NEL, VT, FF)."""
+    from src.artifacts.service import normalize_chat_questions
+
+    with pytest.raises(ArtifactError) as exc:
+        normalize_chat_questions([f"one{sep}two"])
+    assert exc.value.code == "invalid_chat_questions"
+
+
 def test_chat_questions_limits_are_inclusive():
     from src.artifacts.service import CHAT_QUESTION_MAX_CHARS, CHAT_QUESTIONS_MAX, normalize_chat_questions
 

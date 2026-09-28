@@ -208,8 +208,9 @@ def normalize_chat_questions(value: Any) -> list[str] | None:
     :data:`CHAT_QUESTION_MAX_CHARS` characters with no line break — a chip
     is one line. Anything else is ``422 invalid_chat_questions``. The text
     is author-controlled and shown to readers: it is stored as text and
-    rendered as text (``textContent``), never as HTML, and a chip a reader
-    clicks is sent as the reader's own message with no special treatment.
+    rendered as text (``textContent``), never as HTML; a chip a reader
+    clicks only prefills the composer — the reader sends it as their own
+    message, with no special treatment by the agent.
     """
     if value is None:
         return None
@@ -223,7 +224,10 @@ def normalize_chat_questions(value: Any) -> list[str] | None:
         text = item.strip()
         if not text:
             continue
-        if "\n" in text or "\r" in text:
+        # One line means one line to ``str.splitlines`` — not only LF/CR but
+        # NEL, VT, FF, U+2028/U+2029 and the C0 separators too — so a chip
+        # can never carry a break the composer would render as two lines.
+        if len(text.splitlines()) != 1:
             raise ArtifactError(
                 "invalid_chat_questions", 422, "a suggested question is one line", hint="one question per item"
             )
@@ -2537,6 +2541,11 @@ class ArtifactsService:
         row["chat_available"] = row["chat_enabled"] and artifact_chat_enabled()
         # The Editor's suggested questions, for EVERY reader (they are what
         # the reader is offered): always a list, empty when none are set.
+        # Deliberately NOT gated on the instance switch or `chat_enabled`,
+        # unlike `chat_available`: the switch gates the Ask Agnes WRITES
+        # (`_require_chat_switch`) and the companion page, while the list is
+        # plain reader text that "Discuss in Agnes" offers even without the
+        # artifact's opt-in (`profile_subject_summary`).
         questions = row.get("chat_suggested_questions")
         row["chat_suggested_questions"] = (
             [q for q in questions if isinstance(q, str)] if isinstance(questions, list) else []
