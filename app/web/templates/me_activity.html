@@ -364,7 +364,7 @@
 {# `.activity-page` is the JS root; `data-days` / `data-view` are what the
    scripts below read, so the page and its fetches always agree on the period
    and the open view. #}
-<div class="activity-page" data-days="{{ period_days }}" data-view="{{ activity_view }}">
+<div class="activity-page" data-days="{{ period_days }}" data-view="{{ activity_view }}" data-end-day="{{ activity_strip.daily[-1].day }}">
 
   {# ── 1. Your activity ─────────────────────────────────────────────── #}
   <div class="act-sec-head">
@@ -826,9 +826,16 @@
         return d.innerHTML;
     }
 
-    async function fetchJSON(url) {
+    async function fetchJSON(url, expectedDay) {
         const r = await fetch(url, { credentials: 'same-origin' });
         if (!r.ok) throw new Error('HTTP ' + r.status);
+        // Use the server's HTTP date, not the browser clock. A midnight
+        // between the page and this read moves every token total's window.
+        const responseDate = expectedDay && r.headers.get('Date');
+        if (responseDate && new Date(responseDate).toISOString().slice(0, 10) !== expectedDay) {
+            window.location.reload();
+            throw new Error('The date range changed. Reload the page.');
+        }
         return r.json();
     }
 
@@ -1031,7 +1038,7 @@
     async function loadTokens() {
         const panel = document.getElementById('panel-tokens');
         try {
-            const data = await fetchJSON(`/api/me/stats/tokens?days=${DAYS}`);
+            const data = await fetchJSON(`/api/me/stats/tokens?days=${DAYS}`, root.dataset.endDay);
             fillTokenSummary(data);
             fillTokenRhythm(data);
             for (const key of ['input', 'output', 'cache_read', 'cache_creation']) {

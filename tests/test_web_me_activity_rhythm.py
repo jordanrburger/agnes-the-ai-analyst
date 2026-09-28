@@ -330,3 +330,31 @@ def test_team_labels_match_the_leaderboard_without_merging_identities(seeded_app
         "grp_workspace_tax@example.com",
         "grp_finance_tax@example.org",
     }
+
+
+@pytest.mark.parametrize("days", [7, 30, 90])
+@pytest.mark.parametrize("empty", [False, True])
+def test_utc_midnight_refreshes_before_showing_tokens_for_a_different_window(activity_page, days, empty):
+    page = activity_page(days, query="&rhythm=prompts&view=tokens")
+    tomorrow = datetime.now(UTC).date() + timedelta(days=1)
+    response_date = datetime.combine(tomorrow, datetime.min.time(), UTC).strftime("%a, %d %b %Y %H:%M:%S GMT")
+    data = token_data(tomorrow.isoformat(), total=0 if empty else 1600)
+    if empty:
+        data["daily"] = []
+    states = run_page(page, [["resolve", data, response_date]], query="&rhythm=prompts&view=tokens")
+    assert states[-1]["reloads"] == 1
+    assert states[-1]["url"] == states[0]["url"]
+    assert states[-1]["metric"] == "prompts" and states[-1]["view"] == "tokens"
+    assert not states[-1]["ready"]
+    assert states[-1]["total"] == states[0]["total"]
+    assert states[-1]["kpi"] == "—"
+
+
+def test_same_utc_day_response_keeps_token_data_visible(activity_page):
+    today = datetime.now(UTC)
+    state = run_page(
+        activity_page(),
+        [["resolve", token_data(today.date().isoformat()), today.strftime("%a, %d %b %Y %H:%M:%S GMT")]],
+    )[-1]
+    assert state["reloads"] == 0
+    assert state["ready"] and state["kpi"] == "1.6k"

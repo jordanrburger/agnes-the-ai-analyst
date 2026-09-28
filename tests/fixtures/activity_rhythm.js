@@ -22,6 +22,8 @@ Object.defineProperty(El.prototype, 'innerHTML', {
     set(v) { this.markup = v; originalHTML.set.call(this, v); },
 });
 win.location = new URL(input.url);
+let reloads = 0;
+win.location.reload = () => { reloads++; };
 win.scrollTo = () => {};
 let history = [win.location.href], position = 0;
 const browserHistory = { pushState(_state, _title, url) {
@@ -44,6 +46,7 @@ function event(el, type, extra = {}) {
 }
 function state() {
     return {
+        reloads,
         metric: doc.querySelectorAll('[name="activity-rhythm"]').find(el => el.checked).value,
         visible: ['sessions', 'tokens', 'prompts'].filter(m => !q('#act-rhythm-' + m).hidden),
         view: q('.act-views .is-active').dataset.view,
@@ -72,7 +75,7 @@ function state() {
 }
 (async () => {
     const out = [state()];
-    for (const [action, value] of input.steps) {
+    for (const [action, value, responseDate] of input.steps) {
         if (action === 'metric') {
             const el = q('[name="activity-rhythm"][value="' + value + '"]');
             doc.querySelectorAll('[name="activity-rhythm"]').forEach(radio => radio.checked = radio === el);
@@ -85,7 +88,7 @@ function state() {
         } else if (action === 'url') {
             win.location = new URL(value, win.location); event(win, 'popstate');
         } else if (action === 'resolve') {
-            finish({ ok: true, json: async () => value });
+            finish({ ok: true, headers: { get: () => responseDate || null }, json: async () => value });
         } else if (action === 'reject') finish({ ok: false, status: 503 });
         else if (action === 'hover') {
             const panel = q('#act-rhythm-' + value);
