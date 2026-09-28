@@ -6,3 +6,7 @@
   retry.
 - **Discuss in Agnes now opens in the same tab**, because a new tab opened
   from an artifact inherits its sandbox and cannot load Agnes.
+- A Discuss session profiled before its stale-persona cleanup existed also
+  falls back correctly now: its session directory carries a real `CLAUDE.md`
+  with no ownership marker, and that is now recognized and re-linked to the
+  default when access is revoked.

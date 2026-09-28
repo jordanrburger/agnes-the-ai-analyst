@@ -2843,7 +2843,15 @@ class ChatManager:
                     )
                     dynamic_prof = None
             prof = dynamic_prof or prof
-            session_dir = self._workdir_mgr.prepare_session_dir(session.user_email, chat_id, profile=prof)
+            # The row still names a profile but resolution just returned
+            # None (access revoked mid-conversation): the session dir may
+            # predate the ownership marker and hold a stale real CLAUDE.md
+            # from that earlier profiled spawn (see
+            # WorkdirManager._clear_profile_materialization).
+            previously_profiled = prof is None and bool(getattr(session, "profile", None))
+            session_dir = self._workdir_mgr.prepare_session_dir(
+                session.user_email, chat_id, profile=prof, previously_profiled=previously_profiled
+            )
             # A draft skill being previewed. Written into THIS session's own
             # .claude (forced to a copy, never the shared workspace) so the
             # skills catalog reports it and the agent can actually load it —

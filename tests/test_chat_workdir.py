@@ -182,6 +182,47 @@ def test_prepare_session_dir_respawn_never_profiled_unchanged(workdir_mgr: Workd
     assert (sdir / "CLAUDE.md").read_text(encoding="utf-8") == "own"
 
 
+def test_prepare_session_dir_previously_profiled_relinks_claude_md(workdir_mgr: WorkdirManager):
+    """A legacy session dir profiled BEFORE the ownership marker existed has a
+    real CLAUDE.md (the persona) and a real .claude copy but no marker. With
+    ``previously_profiled=True`` (access revoked, row still names a profile),
+    the stale CLAUDE.md must be dropped so the symlink loop re-links the
+    workspace default — but .claude is left alone, since it may hold a
+    scoped agent's narrowed rules or a preview skill."""
+    workdir_mgr.ensure_user_workdir("u@x")
+    ws = workdir_mgr.user_workspace("u@x")
+    sdir = workdir_mgr.prepare_session_dir("u@x", "chat_legacy")
+    assert (sdir / "CLAUDE.md").is_symlink()
+    (sdir / "CLAUDE.md").unlink()
+    (sdir / "CLAUDE.md").write_text("stale persona", encoding="utf-8")
+    (sdir / ".claude").unlink()
+    (sdir / ".claude").mkdir()
+    (sdir / ".claude" / "scoped_marker.txt").write_text("keep me", encoding="utf-8")
+
+    workdir_mgr.prepare_session_dir("u@x", "chat_legacy", profile=None, previously_profiled=True)
+
+    assert (sdir / "CLAUDE.md").is_symlink()
+    assert (sdir / "CLAUDE.md").read_text(encoding="utf-8") == (ws / "CLAUDE.md").read_text(encoding="utf-8")
+    assert not (sdir / ".claude").is_symlink()
+    assert (sdir / ".claude" / "scoped_marker.txt").read_text(encoding="utf-8") == "keep me"
+
+
+def test_prepare_session_dir_previously_profiled_false_leaves_legacy_dir_untouched(
+    workdir_mgr: WorkdirManager,
+):
+    """Same legacy dir shape, but ``previously_profiled=False`` (the default):
+    nothing is touched."""
+    workdir_mgr.ensure_user_workdir("u@x")
+    sdir = workdir_mgr.prepare_session_dir("u@x", "chat_legacy2")
+    (sdir / "CLAUDE.md").unlink()
+    (sdir / "CLAUDE.md").write_text("stale persona", encoding="utf-8")
+
+    workdir_mgr.prepare_session_dir("u@x", "chat_legacy2", profile=None)
+
+    assert not (sdir / "CLAUDE.md").is_symlink()
+    assert (sdir / "CLAUDE.md").read_text(encoding="utf-8") == "stale persona"
+
+
 def test_prepare_session_dir_without_profile_symlinks_claude_md(workdir_mgr: WorkdirManager):
     """Regression: with no profile the session still symlinks the workspace
     CLAUDE.md (unchanged behaviour)."""

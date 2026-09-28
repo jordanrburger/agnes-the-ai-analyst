@@ -566,6 +566,7 @@ class WorkdirManager:
         *,
         include_personal_override: bool = True,
         profile: ChatProfile | None = None,
+        previously_profiled: bool = False,
     ) -> Path:
         """Prepare a regular per-user session directory.
 
@@ -613,7 +614,7 @@ class WorkdirManager:
             # exist — so without this the old persona and its knowledge
             # skill would keep answering after access was revoked. No-op on
             # a session that was never profiled (nothing to remove).
-            self._clear_profile_materialization(sdir)
+            self._clear_profile_materialization(sdir, previously_profiled=previously_profiled)
         for entry in entries:
             if entry in profile_owned:
                 continue
@@ -652,28 +653,43 @@ class WorkdirManager:
     PROFILE_MARKER = ".agnes-profile"
 
     @classmethod
-    def _clear_profile_materialization(cls, sdir: Path) -> None:
+    def _clear_profile_materialization(cls, sdir: Path, *, previously_profiled: bool = False) -> None:
         """Undo ``_materialize_profile`` on a session that is now unprofiled.
 
-        Acts ONLY when the profile's ownership marker is present. A preview
-        chat's draft skill and a scoped agent's NARROWED memory rules also
-        live in a real ``.claude`` copy, and a reconnect re-prepares those
-        sessions with ``profile=None`` too: removing their copy would lose the
-        draft and — worse — re-link a scoped agent to its caller's full rules.
-        With the marker, both profile-owned entries (the ``.claude`` copy and
-        the persona ``CLAUDE.md``) are removed so the symlink loop re-links
-        the shared defaults; the caller re-applies any preview/scope overlay
-        afterwards, as it does on every spawn. No marker: no-op.
+        With the ownership marker present, both profile-owned entries (the
+        ``.claude`` copy and the persona ``CLAUDE.md``) are removed so the
+        symlink loop re-links the shared defaults; the caller re-applies any
+        preview/scope overlay afterwards, as it does on every spawn. A
+        preview chat's draft skill and a scoped agent's NARROWED memory rules
+        also live in a real ``.claude`` copy, and a reconnect re-prepares
+        those sessions with ``profile=None`` too: removing their copy would
+        lose the draft and — worse — re-link a scoped agent to its caller's
+        full rules. That's what the marker guards against.
+
+        Sessions profiled BEFORE the marker existed have no marker to find,
+        but still left a real (non-symlink) ``CLAUDE.md`` carrying the stale
+        persona and any subject context (e.g. an artifact id/version) — the
+        session dir is reused, not recreated. ``previously_profiled`` (the
+        caller knows the session ROW still names a profile even though
+        resolution just returned ``None``) covers that legacy case: only the
+        real ``CLAUDE.md`` is dropped so the symlink loop re-links the
+        workspace default. ``.claude`` is left alone even then — it may hold
+        a scoped agent's narrowed rules or a preview skill's draft, and there
+        is no marker to tell that apart from a stale profile copy here.
         """
         import shutil
 
         claude_dir = sdir / ".claude"
-        if claude_dir.is_symlink() or not (claude_dir / cls.PROFILE_MARKER).is_file():
+        if not claude_dir.is_symlink() and (claude_dir / cls.PROFILE_MARKER).is_file():
+            shutil.rmtree(claude_dir)
+            claude_md = sdir / "CLAUDE.md"
+            if claude_md.exists() and not claude_md.is_symlink():
+                claude_md.unlink()
             return
-        shutil.rmtree(claude_dir)
-        claude_md = sdir / "CLAUDE.md"
-        if claude_md.exists() and not claude_md.is_symlink():
-            claude_md.unlink()
+        if previously_profiled:
+            claude_md = sdir / "CLAUDE.md"
+            if claude_md.exists() and not claude_md.is_symlink():
+                claude_md.unlink()
 
     @staticmethod
     def _sync_visible_uploads(sdir: Path, ws: Path, user_email: str, chat_id: str) -> None:

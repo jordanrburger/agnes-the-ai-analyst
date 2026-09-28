@@ -3404,6 +3404,51 @@ def test_spawn_live_happy_path_does_not_kill_sandbox(manager: ChatManager):
     asyncio.run(_run())
 
 
+def test_spawn_live_passes_previously_profiled_when_row_profile_resolves_to_none(
+    manager: ChatManager,
+):
+    """A session whose ROW still names a profile (e.g. artifact-discuss) but
+    whose ``resolve_session_profile`` now returns ``None`` (access revoked
+    mid-conversation) must tell ``prepare_session_dir`` so it drops a stale
+    real CLAUDE.md left by an earlier profiled spawn that predates the
+    ownership marker."""
+
+    async def _run():
+        from unittest import mock
+
+        handle = FakeHandle()
+        manager._provider.spawn = AsyncMock(return_value=handle)
+        s = await manager.create_session(
+            user_email="u@x",
+            surface=Surface.WEB,
+            profile="artifact-discuss",
+            profile_subject_id="art_1",
+        )
+        # `profile` is Postgres-only (0145) and reads back None on the
+        # DuckDB app-state backend this test suite runs on — simulate the
+        # PG-backed row the finding is about.
+        s.profile = "artifact-discuss"
+
+        with mock.patch("app.chat.profile_context.resolve_session_profile", return_value=None):
+            captured = {}
+            real_prepare = manager._workdir_mgr.prepare_session_dir
+
+            def _spy(*args, **kwargs):
+                captured.update(kwargs)
+                return real_prepare(*args, **kwargs)
+
+            manager._workdir_mgr.prepare_session_dir = _spy
+            live = await manager._spawn_live(s)
+            try:
+                assert captured.get("profile") is None
+                assert captured.get("previously_profiled") is True
+            finally:
+                await manager.kill(s.id, reason="test_done")
+                handle.emit_eof()
+
+    asyncio.run(_run())
+
+
 # ---------------------------------------------------------------------------
 # Wave-2C task 3: paused-sandbox sweep leader lease
 # ---------------------------------------------------------------------------
