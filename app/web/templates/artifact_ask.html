@@ -82,7 +82,7 @@
 {% endblock %}
 {% block content %}
 <div class="ask-head">
-  <a class="ask-back" href="/artifacts/{{ pub.id }}">← Back to the artifact</a>
+  <a class="ask-back" href="{{ back_url }}">← Back to the artifact</a>
   <h1 class="page-title">Ask {{ instance_brand_short or 'Agnes' }}</h1>
   <span class="ask-head__doc">{{ pub.title }}</span>
 </div>
@@ -94,7 +94,7 @@
   <p>Ask {{ instance_brand_short or 'Agnes' }} is not enabled for this artifact.</p>
   <p class="ask-empty">An Editor turns it on in the artifact's <em>Ask {{ instance_brand_short or 'Agnes' }}</em> panel once the instance offers it.</p>
   <div class="ask-refusal__acts">
-    <a class="btn btn-secondary" href="/artifacts/{{ pub.id }}">Back to the artifact</a>
+    <a class="btn btn-secondary" href="{{ back_url }}">Back to the artifact</a>
     {% if discuss_url %}
     <a class="btn btn-secondary" href="{{ discuss_url }}">Discuss in {{ instance_brand_short or 'Agnes' }}</a>
     {% endif %}
@@ -102,7 +102,7 @@
 </div>
 {% else %}
 <div id="ask-page" class="ask-page"
-     data-artifact-id="{{ pub.id }}" data-ref="{{ ref }}" data-share-id="{{ pub.share_id }}"
+     data-artifact-id="{{ pub.id }}" data-ref="{{ ref }}" data-share-id="{{ pub.share_id }}" data-back-url="{{ back_url }}"
      data-version="{{ version }}" data-head-version="{{ head_version or '' }}"
      data-reader-url="{{ reader_url }}" data-reader-origin="{{ reader_origin }}"
      data-brand="{{ instance_brand_short or 'Agnes' }}">
@@ -153,6 +153,7 @@
 {% block scripts %}
 {% if ask_available %}
 <script src="{{ static_url('js/issue_markdown.js') }}" defer></script>
+<script src="{{ static_url('js/grounded_selection.js') }}" defer></script>
 <script src="{{ static_url('js/components/builder_preview.js') }}" defer></script>
 <script src="{{ static_url('js/artifact_ask.js') }}" defer></script>
 {% endif %}

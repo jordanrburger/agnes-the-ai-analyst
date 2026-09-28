@@ -344,8 +344,10 @@ def test_page_js_opens_the_full_chat_in_the_same_tab_and_restores_grounded_rows(
     assert "window.open(" not in js and 'target="_blank"' not in js
     # A restored user row that carries the server's grounded block shows the
     # quote as the chip it was sent with; the parse keys on the fence nonce.
-    assert "function splitGrounded(text)" in js
-    assert 'FENCE_END + nonce + ">>>"' in js
+    # ... through the parser both transcripts share (grounded_selection.js),
+    # keyed on the fence nonce.
+    assert "var splitGrounded = window.GroundedSelection.split;" in js
+    assert 'FENCE_END + nonce + ">>>"' in _code(PAGE_JS.parent / "grounded_selection.js")
     assert "selection: { exact: grounded.quote }" in js
 
 
@@ -363,3 +365,88 @@ def test_builder_preview_keeps_the_plain_send_frame_and_accepts_extras():
     assert "function send(text, extra)" in js
     assert "Object.assign({ type: 'user_msg', text: text }, extra || {})" in js
     assert "companion_access" in js
+
+
+# ---------------------------------------------------------------------------
+# Review round: manager-only fields never reach a reader's page; a
+# public-link reader's way back is the reader host
+# ---------------------------------------------------------------------------
+
+
+@pytest.fixture
+def captured_contexts(monkeypatch):
+    """Every Jinja context the web router renders during the test — the
+    template's INPUT, so a value the markup happens not to print is still
+    caught (RBAC review: `_decorated(pub)` reached the template undropped)."""
+    from app.web import router as web_router
+
+    seen: list[dict] = []
+    original = web_router.templates.TemplateResponse
+
+    def _capture(request, name, context, *args, **kwargs):
+        seen.append({"template": name, **context})
+        return original(request, name, context, *args, **kwargs)
+
+    monkeypatch.setattr(web_router.templates, "TemplateResponse", _capture)
+    return seen
+
+
+def _pinned_pub(fake_service, *, visibility="instance", audience="everyone"):
+    pub = _ask_pub(fake_service, "Pinned doc", visibility=visibility, audience=audience)
+    # Another editor's agent is pinned: its name is resolved server-side
+    # for managers, and is exactly what a plain reader must never see.
+    fake_service.repo.update_settings(pub["id"], chat_agent_id="agt_theirs")
+    return fake_service.repo.get(pub["id"])
+
+
+@pytest.mark.parametrize("path", ["/artifacts/{ref}/ask", "/artifacts/{ref}"])
+def test_a_readers_page_context_and_markup_carry_no_manager_only_field(
+    web_client, viewer_headers, owner_headers, fake_service, chat_on, captured_contexts, path
+):
+    pub = _pinned_pub(fake_service)
+    from app.api.artifacts import _MANAGER_ONLY_FIELDS
+
+    r = web_client.get(path.format(ref=pub["id"]), headers=viewer_headers)
+    assert r.status_code == 200, r.text
+    assert "agt_theirs" not in r.text and "Their Companion" not in r.text
+    ctx = captured_contexts[-1]
+    assert ctx["template"] in ("artifact_ask.html", "artifact_detail.html")
+    for key in _MANAGER_ONLY_FIELDS:
+        assert key not in ctx["pub"], key
+    # What every reader keeps: the opt-in flags the reader-side surfaces read.
+    assert ctx["pub"]["chat_enabled"] is True and "chat_available" in ctx["pub"]
+
+    # The owner (a manager) still gets the pin, by id and name.
+    r = web_client.get(path.format(ref=pub["id"]), headers=owner_headers)
+    assert r.status_code == 200
+    ctx = captured_contexts[-1]
+    assert ctx["pub"]["chat_agent_id"] == "agt_theirs" and ctx["pub"]["chat_agent_name"] == "Their Companion"
+
+
+def test_a_public_link_readers_way_back_is_the_reader_host(web_client, viewer_headers, owner_headers, fake_service, chat_on):
+    """`/artifacts/{id}` answers a grantless public-link reader 404, so every
+    back link on their page — the header, the refusal state, the script's
+    own `refused()` — points at the reader-host URL instead."""
+    pub = _ask_pub(fake_service, visibility="public")
+    r = web_client.get(f"/artifacts/{pub['share_id']}/ask", headers=viewer_headers)
+    assert r.status_code == 200, r.text
+    reader_url = fake_service._decorated(pub)["url"]
+    assert reader_url.startswith("https://") and f'href="{reader_url}"' in r.text
+    assert f'href="/artifacts/{pub["id"]}"' not in r.text
+    assert f'data-back-url="{reader_url}"' in r.text
+    # The refusal state (chat off) links the same way for that reader.
+    fake_service.repo.update_settings(pub["id"], chat_enabled=False)
+    r = web_client.get(f"/artifacts/{pub['share_id']}/ask", headers=viewer_headers)
+    assert r.status_code == 200 and 'id="ask-frame"' not in r.text
+    assert f'href="{reader_url}"' in r.text and f'href="/artifacts/{pub["id"]}"' not in r.text
+    # A reader with access of their own keeps the main-origin detail page.
+    fake_service.repo.update_settings(pub["id"], chat_enabled=True)
+    r = web_client.get(f"/artifacts/{pub['share_id']}/ask", headers=owner_headers)
+    assert f'href="/artifacts/{pub["id"]}"' in r.text
+    assert f'data-back-url="/artifacts/{pub["id"]}"' in r.text
+
+
+def test_page_js_goes_back_to_the_pages_own_back_url():
+    js = _code(PAGE_JS)
+    assert "page.dataset.backUrl" in js
+    assert 'back.href = "/artifacts/" + encodeURIComponent(artifactId)' not in js

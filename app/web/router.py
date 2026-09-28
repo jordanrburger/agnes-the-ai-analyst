@@ -15503,11 +15503,17 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
     # and the viewer able to start a chat (`user_may_start_chat`, the same
     # predicate `_menu_tail` uses; it also refuses restricted principals).
     # Both are read per call — the switch is editable at runtime.
+    from app.api.artifacts import _drop_manager_only
     from app.api.chat import user_may_start_chat
     from app.artifacts import pages as artifact_pages
     from app.instance_config import artifact_chat_enabled
 
     decorated = svc._decorated(pub)
+    if not at_least(level, "manage"):
+        # Same rule as the REST layer: the pin (id + resolved name) and the
+        # reminder recipient are manager-only and never reach a reader's
+        # template context, whatever the markup happens to print.
+        _drop_manager_only(decorated)
     chat_switch = artifact_chat_enabled()
     chat_agent_options: list[dict] = []
     if chat_switch and at_least(level, "manage"):
@@ -15724,10 +15730,10 @@ async def artifact_ask_page(
     if not cfg.get("enabled"):
         return RedirectResponse(url="/", status_code=302)
 
-    from app.api.artifacts import _service
+    from app.api.artifacts import _drop_manager_only, _service
     from app.api.chat import user_may_start_chat
     from app.artifacts import pages as artifact_pages
-    from app.artifacts.access import agent_read_level, at_least, resolve_agent_artifact
+    from app.artifacts.access import agent_read_level, at_least, effective_level, resolve_agent_artifact
     from app.instance_config import artifact_chat_enabled
 
     pub = resolve_agent_artifact(artifact_id)
@@ -15755,6 +15761,14 @@ async def artifact_ask_page(
     host = (cfg.get("host") or "").strip().lower().rstrip(".")
     reader_origin = f"https://{host}" if host else ""
     decorated = svc._decorated(pub)
+    if not at_least(level, "manage"):
+        _drop_manager_only(decorated)
+    # The way back. A reader admitted only through the public link (no
+    # level of their own — `effective_level` is None) gets 404 from
+    # `/artifacts/{id}`, so their back links point at the reader host.
+    back_url = (
+        f"/artifacts/{pub['id']}" if effective_level(user, pub) is not None else (decorated.get("url") or "/artifacts")
+    )
     may_chat = user_may_start_chat(request.app, user)
     ask_available = bool(artifact_chat_enabled() and pub.get("chat_enabled") and may_chat and number is not None)
 
@@ -15772,6 +15786,7 @@ async def artifact_ask_page(
             "avatar_initials_only": True,
             "pub": decorated,
             "ref": artifact_id,
+            "back_url": back_url,
             "level": level,
             "version": number,
             "head_version": head,
