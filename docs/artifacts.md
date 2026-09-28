@@ -1768,21 +1768,35 @@ the agent to cite the document as `[title](url)` with the version, never as
 a bare id. The title is the author's: the untrusted-content notices cover it.
 
 The chat does not rely on the model doing that. `app/chat/artifact_sources.py`
-derives, from the turn's own SUCCESSFUL artifact tool calls (MCP
-`artifact_read` / `artifact_query` / `artifact_get` / `artifact_data` under
-any `mcp__<server>__` prefix, or the docker runtime's `agnes artifact …` in
-a `Bash` call), which artifacts an answer was built from — a failed call, a
-denied call or one the model merely talked about is not a source — resolves
-each for the CALLER under the agent read rule (`resolve_agent_artifact` +
-`agent_read_level`, so a transcript reader who cannot open the artifact
-never learns its title from a chip), and appends a claim of kind `artifact`
-to the same `sources` verdict the chips are drawn from: title, reader link,
-the version read, and for live data the query's name and its `refreshed_at`
-("data as of"). A model-written `artifact:` line in the ```` ```sources ````
-block is parsed and checked too, and folded into the derived claim when it
-names the same artifact. The verdict stays derived, never stored — computed
-on the live `assistant_message` frame and again by `GET
-/api/chat/sessions/{id}/messages`, so a reload agrees with the live turn. In
+derives, from the turn's own SUCCESSFUL artifact tool calls, which artifacts
+an answer was built from — MCP `artifact_read` / `artifact_query` /
+`artifact_get` / `artifact_data` under the Agnes server (`mcp__agnes__…`,
+the native runner) or the kai engine's host server (`mcp__host__…`) only,
+never a bare or foreign-server name (a workspace MCP server can register a
+tool called `artifact_read`), or the docker runtime's `agnes artifact …` in
+a `Bash` call when that is the ONLY thing on the line (at command position,
+after at most a leading `cd <dir> &&`, with no other operator, redirection,
+comment or second invocation). A failed call, a denied call or one the model
+merely talked about is not a source. What a CLI call reports comes from the
+CLI's own output only: a read's version from `--version` or the `Artifact:
+<title> (vN)` header (the `--json` body), a query's `as of` line; a write
+through the CLI is a role alone, never a number or comment id off stdout.
+Each ref is resolved for the reader under the agent read rule
+(`resolve_agent_artifact` + `agent_read_level`, so a transcript reader who
+cannot open the artifact never learns its title from a chip), and a claim of
+kind `artifact` is appended to the same `sources` verdict the chips are
+drawn from: title, reader link, the version read, and for live data the
+query's name and its `refreshed_at` ("data as of"). A model-written
+`artifact:` line in the ```` ```sources ```` block is parsed too, verified
+only against the ids the turn's artifact tool calls were GIVEN (never a
+result — a listing names everything the caller can see), and folded into the
+derived claim when it names the same artifact. The verdict stays derived,
+never stored — computed on the live `assistant_message` frame and again by
+`GET /api/chat/sessions/{id}/messages`, so a reload agrees with the live
+turn. The live frame goes to every sink and into the replay stream, so a
+co-drive session resolves for the participants' grant intersection
+(`content_principal`), never the owner alone; a reload resolves for the
+caller, and one resolver cache serves the whole request. In
 `/chat` the chip shows the title (text, never markup) linked to the reader
 host, and a bare artifact id the model wrote in inline code is turned into
 the same titled link when — and only when — it is one of that turn's
@@ -1800,8 +1814,9 @@ title link, latest version touched, and what happened: `new version vN`
 reader host's review page), `discussed`, `read` — writes ranked first. It
 rides the `assistant_message` frame as `artifacts` and the conversation's
 last assistant row on the unpaged messages route (see
-[`docs/api-reference.md`](api-reference.md)), so it updates as turns complete
-and is correct after a reload with no new store; `/chat` draws it as a strip
+[`docs/api-reference.md`](api-reference.md)) — both aggregated over the
+newest 500 messages — so it updates as turns complete and is the same after
+a reload with no new store; `/chat` draws it as a strip
 under the subject line, folded behind "N artifacts" past two. The companion
 page has a fixed subject and shows an answer's own sources instead.
 

@@ -190,9 +190,10 @@ class TestTheManagerFeedsTheVerdictRealToolCalls:
         # stamp fails the invariant it breaks and not this slice. Bumped from
         # 6000 for the prior-session tool history fold (TEAG-216), which
         # reads `self._repo.list_messages` before the verdict is computed.
-        # Bumped again to 9000 for the artifact sources + conversation strip
-        # stamp (#2983), which sits between the verdict and the fan-out.
-        return src[i : i + 9000]
+        # Bumped again to 11000 for the artifact sources + conversation strip
+        # stamp (#2983) and its co-session identity note, which sit between
+        # the verdict and the fan-out.
+        return src[i : i + 11000]
 
     def test_the_verdict_is_fed_from_the_turn_buffer(self):
         block = self._stamp_block()
@@ -282,10 +283,15 @@ class TestTheManagerFeedsTheVerdictRealToolCalls:
         i = src.index('frame["sources"] = sources_verdict(')
         j = src.index("await self._broadcast(live, frame)", i)
         block = src[i:j]
-        assert 'attach_artifact_sources(frame["sources"], turn_parts, owner)' in block
+        assert 'attach_artifact_sources(frame["sources"], turn_parts, identity, cache=cache)' in block
         assert 'frame["artifacts"] = conversation_artifacts(' in block
         assert "prior_parts" in block, "the strip is the whole conversation, not this turn alone"
         assert "profile_subject_id" in block, "the session's own subject is listed as discussed"
+        # Review on PR E: one frame reaches every sink, so a co-session's
+        # artifacts resolve for the participants' intersection, never the
+        # owner alone — and an unresolvable identity delivers nothing.
+        assert "content_principal(session_row, owner)" in block and "is_co_session" in block
+        assert "if identity is not None:" in block
 
 
 class TestPushSinksDoNotShowTheRawFence:
@@ -1023,8 +1029,28 @@ class TestAnArtifactIsAClaimKind:
         v = verdict(_answer("artifact: shr_1"), self.READ_CALLS, self.READ_RESULTS)
         assert [(c.kind, c.verified) for c in v.claims] == [("artifact", True)]
 
-    def test_an_artifact_cited_by_its_title_verifies_against_the_result(self):
+    def test_an_artifact_cited_by_its_title_is_not_verified_by_a_result(self):
+        """Review on PR E: substring containment over every tool RESULT let
+        an `artifact_list` result verify any listed title (and `artifact:
+        a` verify against anything). A declared line is checked against
+        the ARGUMENTS of artifact tool calls only — the ids and share ids
+        the agent actually passed — with a floor on the ref's length."""
         v = verdict(_answer("artifact: Infra cost, last 6 months"), self.READ_CALLS, self.READ_RESULTS)
+        assert v.claims[0].verified is False
+
+    def test_a_tiny_ref_never_verifies(self):
+        calls = [{"tool": "mcp__agnes__artifact_read", "args": {"artifact_id": "a"}}]
+        v = verdict(_answer("artifact: a"), calls, ['{"data": [{"title": "a"}]}'])
+        assert v.claims[0].verified is False
+
+    def test_a_listing_result_verifies_nothing(self):
+        calls = [{"tool": "mcp__agnes__artifact_list", "args": {"q": "shr_1"}}]
+        v = verdict(_answer("artifact: shr_1"), calls, ['{"data": [{"share_id": "shr_1"}]}'])
+        assert v.claims[0].verified is False
+
+    def test_a_cli_read_verifies_the_ref_it_was_given(self):
+        calls = [{"tool": "Bash", "args": {"command": "agnes artifact read shr_1 --version 2"}}]
+        v = verdict(_answer("artifact: shr_1"), calls, [])
         assert v.claims[0].verified is True
 
     def test_an_artifact_nothing_read_is_unverified(self):

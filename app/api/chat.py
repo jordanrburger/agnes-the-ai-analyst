@@ -8,7 +8,7 @@ import json
 import logging
 import secrets
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 import duckdb
@@ -20,7 +20,7 @@ from app.auth.access import require_resource_access
 from app.auth.dependencies import _get_db
 from app.chat import inbound
 from app.chat.artifact_companion import CompanionRefused
-from app.chat.artifact_sources import attach_artifact_sources, conversation_artifacts
+from app.chat.artifact_sources import ArtifactResolver, attach_artifact_sources, conversation_artifacts
 from app.chat.audit import write_audit
 from app.chat.document_links import attach_document_urls
 from app.chat.frame_seq import stamp_frame
@@ -658,7 +658,7 @@ def _companion_refusal(s: Any, user: dict) -> str | None:
         validate_binding(user, CompanionBinding.from_stored(getattr(s, "profile_context", None)))
     except CompanionRefused as refused:
         return refused.reason
-    except Exception:  # noqa: BLE001 - a listing must not 500 on a validator blip; the turn gate decides
+    except Exception:
         logger.warning("companion: could not validate row %s for the listing", getattr(s, "id", "?"), exc_info=True)
         return "companion_validation_failed"
     return None
@@ -914,8 +914,8 @@ def _companion_turn_in_flight(mgr: Any, repo: ChatRepository, chat_id: str) -> b
     if at is None:
         return False
     if at.tzinfo is None:
-        at = at.replace(tzinfo=timezone.utc)
-    return (datetime.now(timezone.utc) - at).total_seconds() <= stale_after
+        at = at.replace(tzinfo=UTC)
+    return (datetime.now(UTC) - at).total_seconds() <= stale_after
 
 
 def _older_than(stamp: Any, seconds: int) -> bool:
@@ -928,8 +928,8 @@ def _older_than(stamp: Any, seconds: int) -> bool:
     except ValueError:
         return False
     if at.tzinfo is None:
-        at = at.replace(tzinfo=timezone.utc)
-    return (datetime.now(timezone.utc) - at).total_seconds() > seconds
+        at = at.replace(tzinfo=UTC)
+    return (datetime.now(UTC) - at).total_seconds() > seconds
 
 
 class OpenInFullChatResponse(BaseModel):
@@ -2224,6 +2224,7 @@ def _message_sources(
     user: dict,
     prior_tool_calls: list[Any] | None = None,
     prior_tool_results: list[Any] | None = None,
+    artifact_cache: ArtifactResolver | None = None,
 ) -> dict:
     """The verdict for one assistant message, with a `document:` claim's
     ``url`` resolved for THIS reader (see app/chat/document_links.py) — the
@@ -2247,8 +2248,10 @@ def _message_sources(
         attach_document_urls(sources, user)
     # The artifacts this answer was built from (#2983) — from the row's own
     # tool record, resolved for THIS reader under the agent read rule; a
-    # no-op (no lookup) for a turn that read no artifact.
-    attach_artifact_sources(sources, getattr(m, "parts", None), user)
+    # no-op (no lookup) for a turn that read no artifact. `artifact_cache`
+    # is the request's one resolver, so a conversation that reads the same
+    # artifact on every turn resolves it once.
+    attach_artifact_sources(sources, getattr(m, "parts", None), user, cache=artifact_cache)
     return sources
 
 
@@ -2281,6 +2284,7 @@ def _message_row(
     user: dict,
     prior_tool_calls: list[Any] | None = None,
     prior_tool_results: list[Any] | None = None,
+    artifact_cache: ArtifactResolver | None = None,
 ) -> dict:
     return {
         "id": m.id,
@@ -2321,7 +2325,7 @@ def _message_row(
         # migration step and no DuckDB/Postgres parity surface — and a
         # better matcher improves history instead of only new answers.
         **(
-            {"sources": _message_sources(m, user, prior_tool_calls, prior_tool_results)}
+            {"sources": _message_sources(m, user, prior_tool_calls, prior_tool_results, artifact_cache)}
             if m.role == "assistant"
             else {}
         ),
@@ -2352,20 +2356,29 @@ def _message_rows(
     for exactly the messages it returns.
 
     ``history_rows`` (oldest first; ``rows`` itself when omitted) is the
-    whole conversation the "Artifacts in this conversation" strip is
-    aggregated over (#2983, ``conversation_artifacts``): the aggregate is
-    stamped as ``artifacts`` on the LAST assistant row of ``rows``, which
-    is where the live path puts it too (the `assistant_message` frame),
-    so a reload and a live turn draw the same strip. ``subject_ref`` is the
-    session's own artifact subject, listed as ``discussed``.
-    ``stamp_artifacts=False`` skips the aggregate — the paged transcript
-    branch, whose page is not the conversation and whose callers (the
-    companion page, `agnes chat transcript`) draw no strip."""
+    window the "Artifacts in this conversation" strip is aggregated over
+    (#2983, ``conversation_artifacts``) — the newest
+    :data:`ARTIFACTS_WINDOW` messages, the same slice the live path folds
+    (see ``_artifact_history``): the aggregate is stamped as ``artifacts``
+    on the LAST assistant row of ``rows``, which is where the live path
+    puts it too (the `assistant_message` frame), so a reload and a live
+    turn draw the same strip. ``subject_ref`` is the session's own artifact
+    subject, listed as ``discussed``. ``stamp_artifacts=False`` skips the
+    aggregate — the paged transcript branch, whose page is not the
+    conversation and whose callers (the companion page, `agnes chat
+    transcript`) draw no strip.
+
+    Synchronous and repository-bound (a verdict pass plus artifact
+    lookups per assistant row): the route runs it through
+    ``asyncio.to_thread``. One :class:`ArtifactResolver` serves every row
+    AND the aggregate, so each distinct artifact is resolved once per
+    request."""
     prior_tool_calls: list[Any] = list(seed_tool_calls or [])
     prior_tool_results: list[Any] = list(seed_tool_results or [])
+    artifact_cache = ArtifactResolver(user)
     out: list[dict] = []
     for m in rows:
-        out.append(_message_row(m, user, prior_tool_calls, prior_tool_results))
+        out.append(_message_row(m, user, prior_tool_calls, prior_tool_results, artifact_cache))
         extend_tool_history(m, prior_tool_calls, prior_tool_results)
     last_assistant = next((row for row in reversed(out) if row.get("role") == "assistant"), None)
     if stamp_artifacts and last_assistant is not None:
@@ -2374,8 +2387,28 @@ def _message_rows(
             [getattr(m, "parts", None) for m in history if getattr(m, "role", None) == "assistant"],
             user,
             subject_ref=subject_ref,
+            cache=artifact_cache,
         )
     return out
+
+
+#: The window the artifact strip is aggregated over — the repository's
+#: default slice (``list_messages`` / ``list_recent_messages`` both stop at
+#: 500 rows), and the same newest-first window the live path folds before
+#: stamping the frame (``app/chat/manager.py``). Named here so the reload
+#: and the live path can be pinned to one number.
+ARTIFACTS_WINDOW = 500
+
+
+def _artifact_history(repo: Any, chat_id: str, rows: list[Any]) -> list[Any]:
+    """The rows the strip aggregates over, oldest first: ``rows`` itself
+    while the conversation fits inside :data:`ARTIFACTS_WINDOW` (it IS the
+    whole conversation, no second read), else the NEWEST window — the
+    slice the live path uses — rather than the oldest slice the bounded
+    transcript reload happens to show (review on PR E)."""
+    if len(rows) < ARTIFACTS_WINDOW:
+        return rows
+    return list(reversed(repo.list_recent_messages(chat_id, limit=ARTIFACTS_WINDOW)))
 
 
 def _artifact_subject_ref(session: Any) -> str | None:
@@ -2450,10 +2483,12 @@ async def list_messages(
             # one's context, in order, same as the plain and live paths.
             recent = repo.list_recent_messages(chat_id)
             seed_tool_calls, seed_tool_results = tool_history_at_or_before(after_id, recent)
-            # The artifact strip is aggregated over the WHOLE conversation,
-            # not the delta — `recent` is newest-first, the aggregate wants
-            # oldest-first.
-            return _message_rows(
+            # The artifact strip is aggregated over the newest
+            # ARTIFACTS_WINDOW messages (the live path's window), not the
+            # delta — `recent` is newest-first, the aggregate wants
+            # oldest-first. Off the event loop: see _message_rows.
+            return await asyncio.to_thread(
+                _message_rows,
                 repo.list_messages(chat_id, after_id=after_id),
                 user,
                 seed_tool_calls,
@@ -2461,7 +2496,14 @@ async def list_messages(
                 history_rows=list(reversed(recent)),
                 subject_ref=_artifact_subject_ref(s),
             )
-        return _message_rows(repo.list_messages(chat_id), user, subject_ref=_artifact_subject_ref(s))
+        rows = repo.list_messages(chat_id)
+        return await asyncio.to_thread(
+            _message_rows,
+            rows,
+            user,
+            history_rows=_artifact_history(repo, chat_id, rows),
+            subject_ref=_artifact_subject_ref(s),
+        )
     try:
         # KEYSET, not offset (Devin Review on #2529, round 3): the cursor
         # names the LAST message of the previous page, so each request reads
@@ -2498,7 +2540,7 @@ async def list_messages(
     # can still show unverified here; the unpaged branch above (the web
     # reload's own payload) sees the whole bounded history in one call and
     # does not have this gap.
-    page = _message_rows(rows, user, stamp_artifacts=False)
+    page = await asyncio.to_thread(_message_rows, rows, user, stamp_artifacts=False)
     return {
         "messages": page,
         "next_cursor": encode_id_cursor(rows[-1].id, scope=chat_id) if more and rows else None,
@@ -2621,7 +2663,7 @@ async def _send_companion_refusal(ws: WebSocket, chat_id: str, refused: Companio
 async def _close_companion_refused(ws: WebSocket, chat_id: str, refused: CompanionRefused) -> None:
     try:
         await _send_companion_refusal(ws, chat_id, refused)
-    except Exception:  # noqa: BLE001 - the close is what matters; a dead socket cannot take the frame
+    except Exception:
         logger.debug("companion refusal frame not delivered before close for %s", chat_id, exc_info=True)
     await ws.close(code=WS_CLOSE_COMPANION_REFUSED, reason="companion_access_revoked")
 

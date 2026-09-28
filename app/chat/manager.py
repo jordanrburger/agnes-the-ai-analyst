@@ -31,7 +31,12 @@ from app.chat.artifact_companion import (
     is_companion_session,
 )
 from app.chat.artifact_companion import validate_session as validate_companion_session
-from app.chat.artifact_sources import attach_artifact_sources, conversation_artifacts, has_artifact_uses
+from app.chat.artifact_sources import (
+    ArtifactResolver,
+    attach_artifact_sources,
+    conversation_artifacts,
+    has_artifact_uses,
+)
 from app.chat.audit import hash_args, write_audit
 from app.chat.config import ChatConfig, concurrency_cap, sandbox_rails_url
 from app.chat.document_links import attach_document_urls
@@ -47,6 +52,7 @@ from app.chat.profile_context import PROFILE_KV_PREFIX
 from app.chat.profiles import ARTIFACT_DISCUSS_SLUG
 from app.chat.provider import SandboxCapacityError, SandboxHandle, SandboxProvider
 from app.chat.replay import append_frame
+from app.chat.session_identity import content_principal
 from app.chat.session_status import build_status, derive_state, publish_session_status
 from app.chat.sources import verdict as sources_verdict
 from app.chat.turn_context import TurnRecord, publish_turn, read_turn, workload_for_surface
@@ -4763,25 +4769,43 @@ class ChatManager:
                 # The artifacts this answer was BUILT from, and what the whole
                 # conversation has done to which artifact (#2983) — both
                 # derived from the tool record, never from the model's text
-                # (see app/chat/artifact_sources.py), and both resolved for
-                # the session's owner under the agent read rule, the same
-                # scope the document links above use. `has_artifact_uses` is
+                # (see app/chat/artifact_sources.py). `has_artifact_uses` is
                 # pure, so a turn (and a conversation) that never touched an
                 # artifact pays no lookup. `artifacts` is the aggregate AS OF
                 # this message; `GET /sessions/{id}/messages` stamps the same
                 # list on the conversation's last assistant row so a reload
                 # draws the identical strip.
+                #
+                # Resolved for WHOEVER THIS FRAME REACHES, not for the owner
+                # (review on PR E): one stamped frame goes to every sink and
+                # into the replay stream, so a co-drive session resolves for
+                # the participants' grant INTERSECTION — the same identity
+                # every other content-delivery seam uses
+                # (`app.chat.session_identity.content_principal`) — and a
+                # participant who cannot read artifact X never learns its
+                # title from the owner's frame. An unresolvable identity is
+                # the fail-closed `None`: nothing is stamped, and each
+                # reader's own reload (per caller) fills the chips in. A
+                # solo session's only recipients are the owner's own sinks.
                 turn_parts = frame.get("parts")
                 subject_ref = None
+                session_row = None
                 if live.profile in (ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG):
-                    subject_ref = getattr(self._repo.get_session(live.chat_id), "profile_subject_id", None)
+                    session_row = self._repo.get_session(live.chat_id)
+                    subject_ref = getattr(session_row, "profile_subject_id", None)
                 if subject_ref or has_artifact_uses(turn_parts) or any(has_artifact_uses(p) for p in prior_parts):
                     if owner is None:
                         owner = users_repo().get_by_email(live.user_email)
-                    if owner:
-                        attach_artifact_sources(frame["sources"], turn_parts, owner)
+                    if session_row is None:
+                        session_row = self._repo.get_session(live.chat_id)
+                    identity: Any = owner
+                    if owner and getattr(session_row, "is_co_session", False):
+                        identity = content_principal(session_row, owner)
+                    if identity is not None:
+                        cache = ArtifactResolver(identity)
+                        attach_artifact_sources(frame["sources"], turn_parts, identity, cache=cache)
                         frame["artifacts"] = conversation_artifacts(
-                            [*prior_parts, turn_parts], owner, subject_ref=subject_ref
+                            [*prior_parts, turn_parts], identity, subject_ref=subject_ref, cache=cache
                         )
             # REGISTER BEFORE PUBLISH (Devin review round 3). A card becomes
             # answerable the instant the fan-out below hands it to a sink, and

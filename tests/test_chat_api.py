@@ -2390,3 +2390,65 @@ def test_the_sessions_own_subject_is_listed_as_discussed(monkeypatch):
     )
     (row,) = _message_rows([m], TEST_USER, subject_ref="shr_1")
     assert [(a["artifact_id"], a["roles"], a["version"]) for a in row["artifacts"]] == [("art1", ["discussed"], 2)]
+
+
+def test_a_reload_resolves_each_artifact_once_per_request(api_client: TestClient, logged_in_user, monkeypatch):
+    """Review on PR E (perf): a fresh resolver cache per row was ~one lookup
+    per assistant row per artifact on the event loop. One cache per request."""
+    calls: list[str] = []
+
+    def counting(ref, user):
+        calls.append(ref)
+        return _fake_resolve(ref, user)
+
+    monkeypatch.setattr("app.chat.artifact_sources.resolve_artifact", counting)
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    repo = api_client.app.state.chat_repo
+    for i in range(4):
+        repo.append_message(session_id=c["id"], role="assistant", content=f"Read {i}.", parts=[_read_part("shr_1", 2)])
+    repo.append_message(session_id=c["id"], role="assistant", content="By id.", parts=[_read_part("art1", 2)])
+
+    rows = api_client.get(f"/api/chat/sessions/{c['id']}/messages").json()
+
+    assert all(row["sources"]["claims"][0]["title"] == "Infra cost" for row in rows)
+    assert sorted(calls) == ["art1", "shr_1"], "each distinct ref resolved once for the whole request"
+
+
+def test_the_reload_projection_runs_off_the_event_loop():
+    """`_message_rows` runs a verdict pass plus repository lookups per row."""
+    import pathlib
+
+    src = (pathlib.Path(__file__).resolve().parents[1] / "app" / "api" / "chat.py").read_text(encoding="utf-8")
+    body = src[src.index("async def list_messages(") : src.index("async def archive_session(")]
+    assert body.count("await asyncio.to_thread(") >= 3 and "_message_rows(" not in body.replace(
+        "asyncio.to_thread(\n            _message_rows,", ""
+    ).replace("asyncio.to_thread(_message_rows,", ""), "every _message_rows call in the route goes through to_thread"
+
+
+def test_the_strip_window_is_the_newest_slice_like_the_live_path():
+    """Review on PR E: the reload aggregated the OLDEST 500 rows while the
+    live path folds the NEWEST 500. Both use the newest window now; a
+    conversation inside the bound needs no second read."""
+    from types import SimpleNamespace
+
+    from app.api.chat import ARTIFACTS_WINDOW, _artifact_history
+
+    class Repo:
+        def __init__(self, newest_first):
+            self.calls = 0
+            self._newest = newest_first
+
+        def list_recent_messages(self, chat_id, *, limit=500):
+            self.calls += 1
+            return list(self._newest)
+
+    short = [SimpleNamespace(id=str(i)) for i in range(3)]
+    repo = Repo([])
+    assert _artifact_history(repo, "c", short) is short and repo.calls == 0
+
+    full = [SimpleNamespace(id=str(i)) for i in range(ARTIFACTS_WINDOW)]
+    newest = [SimpleNamespace(id=str(i)) for i in range(900, 900 - ARTIFACTS_WINDOW, -1)]
+    repo = Repo(newest)
+    history = _artifact_history(repo, "c", full)
+    assert repo.calls == 1
+    assert [m.id for m in history] == [m.id for m in reversed(newest)], "oldest-first, newest window"
