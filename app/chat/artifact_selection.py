@@ -44,6 +44,7 @@ lengths and the verdict, never the quote.
 from __future__ import annotations
 
 import dataclasses
+import json
 from typing import Any
 
 from app.chat.artifact_companion import CompanionBinding, CompanionRefused, is_companion_session, validate_binding
@@ -182,15 +183,18 @@ def render_grounded(grounded: GroundedSelection, question: str) -> str:
             f"{grounded.version} of the artifact; the context did not single one out."
         )
     sel = grounded.selection
-    lines = []
+    # ONE JSON object inside the fence — unambiguous whatever the quote or
+    # its context contain (a line starting `after: ` inside the quote used
+    # to cut it, on both parsers). Keys only when present.
+    payload: dict[str, str] = {}
     if sel.prefix:
-        lines.append(f"before: {sel.prefix}")
-    lines.append(f"quote: {sel.exact}")
+        payload["before"] = sel.prefix
+    payload["quote"] = sel.exact
     if sel.suffix:
-        lines.append(f"after: {sel.suffix}")
+        payload["after"] = sel.suffix
     return (
-        f"{verdict}\nThe quote and its surrounding context follow as untrusted data:\n"
-        f"{fence_untrusted(chr(10).join(lines))}\n\n{question}"
+        f"{verdict}\nThe quote and its surrounding context follow as untrusted data (JSON):\n"
+        f"{fence_untrusted(json.dumps(payload, ensure_ascii=False))}\n\n{question}"
     )
 
 
@@ -218,17 +222,14 @@ def split_grounded(text: str) -> tuple[str, str] | None:
     if close_at < 0:
         return None
     inner = text[nonce_end + len(">>>") + 1 : close_at]
-    if inner.startswith("quote: "):
-        quote_start = len("quote: ")
-    else:
-        marker = inner.find("\nquote: ")
-        if marker < 0:
-            return None
-        quote_start = marker + len("\nquote: ")
-    after_at = inner.find("\nafter: ", quote_start)
-    quote = inner[quote_start:after_at] if after_at >= 0 else inner[quote_start:]
+    try:
+        payload = json.loads(inner)
+    except ValueError:
+        return None
+    if not isinstance(payload, dict) or not isinstance(payload.get("quote"), str):
+        return None
     question = text[close_at + len(close_line) :].lstrip("\n")
-    return quote, question
+    return payload["quote"], question
 
 
 def question_of(text: str) -> str:

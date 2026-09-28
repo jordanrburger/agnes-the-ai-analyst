@@ -201,10 +201,13 @@ def _open_full(api, chat_id: str):
 
 
 def _seed_transcript(api, chat_id: str) -> list[tuple[str, str]]:
+    # Ends on an answer: a trailing unanswered user row is a turn in flight
+    # to the persisted-tail rule (see the busy tests below).
     rows = [
         ("user", "Selection from the document — verified …\nquote: grew 12 %\n\nWhy did it grow?"),
         ("assistant", "Because enterprise deals closed in Q3."),
         ("user", "And the EU?"),
+        ("assistant", "Flat."),
     ]
     for role, content in rows:
         api["repo"].append_message(session_id=chat_id, role=role, content=content, sender_email=READER["email"])
@@ -223,7 +226,7 @@ def test_open_in_full_chat_copies_the_whole_transcript_into_a_new_discuss_sessio
     new_id = body["id"]
     assert new_id != companion_id
     assert body["url"] == f"/chat?session={new_id}"
-    assert body["messages_copied"] == 3
+    assert body["messages_copied"] == 4
 
     new_row = api["repo"].get_session(new_id)
     assert new_row is not None and new_row.user_email == READER["email"]
@@ -237,7 +240,7 @@ def test_open_in_full_chat_copies_the_whole_transcript_into_a_new_discuss_sessio
     copied = api["repo"].list_messages(new_id)
     assert [(m.role, m.content) for m in copied] == rows
     assert all(m.sender_email == READER["email"] for m in copied)
-    assert new_row.message_count == 3
+    assert new_row.message_count == 4
     # The companion is never upgraded in place: untouched, still a companion.
     old_row = api["repo"].get_session(companion_id)
     assert old_row.profile == "artifact-companion" and old_row.archived is False
@@ -253,7 +256,7 @@ def test_open_in_full_chat_copies_the_whole_transcript_into_a_new_discuss_sessio
     audits = [a for a in api["state"]["audits"] if a["action"] == "chat.session.open_in_full_chat"]
     assert len(audits) == 1
     assert audits[0]["resource"] == f"session:{new_id}"
-    assert audits[0]["params"] == {"source_session_id": companion_id, "messages": 3}
+    assert audits[0]["params"] == {"source_session_id": companion_id, "messages": 4}
 
 
 def test_open_in_full_chat_copies_an_empty_transcript_too(api):
@@ -371,3 +374,68 @@ def test_open_in_full_chat_refuses_while_a_turn_is_in_flight(api, monkeypatch):
     assert not [a for a in api["state"]["audits"] if a["action"] == "chat.session.open_in_full_chat"]
     monkeypatch.setattr(mgr, "is_turn_in_flight", lambda chat_id: False)
     assert _open_full(api, companion_id).status_code == 201
+
+
+# ---------------------------------------------------------------------------
+# Devin round: "busy" is decided across gateways, not by the local manager
+# ---------------------------------------------------------------------------
+
+
+def test_open_in_full_chat_trusts_the_published_session_status_over_the_local_manager(api, monkeypatch):
+    """`is_turn_in_flight` knows only the sessions THIS gateway hosts. The
+    owning gateway publishes every turn flip to the coordination KV
+    (`app/chat/session_status.py`); that snapshot is the cross-gateway
+    answer, and it wins over a local "idle" for a session hosted elsewhere."""
+    import app.api.chat as chat_mod
+
+    companion_id = _post(api, {"artifact_id": "shr_cur", "version": "latest"}).json()["id"]
+    mgr = api["client"].app.state.chat_manager
+    monkeypatch.setattr(mgr, "is_turn_in_flight", lambda chat_id: False)
+    for state in ("running", "awaiting_approval", "awaiting_answer"):
+        monkeypatch.setattr(
+            chat_mod, "read_session_status", lambda chat_id, _s=state: {"chat_id": chat_id, "state": _s}
+        )
+        resp = _open_full(api, companion_id)
+        assert resp.status_code == 409, (state, resp.text)
+        assert resp.json()["detail"] == {"error": "companion_busy"}
+    monkeypatch.setattr(chat_mod, "read_session_status", lambda chat_id: {"chat_id": chat_id, "state": "idle"})
+    assert _open_full(api, companion_id).status_code == 201
+
+
+def test_open_in_full_chat_falls_back_to_the_persisted_tail_when_no_status_was_published(api, monkeypatch):
+    """No snapshot (never published, expired, coordination down): the
+    persisted transcript decides. A user turn with no answer after it is a
+    turn in flight — unless it is older than `chat.companion_copy_stale_
+    after_seconds`, after which it is taken as abandoned and copied."""
+    from datetime import datetime, timedelta, timezone
+
+    import app.api.chat as chat_mod
+
+    companion_id = _post(api, {"artifact_id": "shr_cur", "version": "latest"}).json()["id"]
+    mgr = api["client"].app.state.chat_manager
+    monkeypatch.setattr(mgr, "is_turn_in_flight", lambda chat_id: False)
+    monkeypatch.setattr(chat_mod, "read_session_status", lambda chat_id: None)
+    monkeypatch.setattr(
+        "app.instance_config.get_value",
+        lambda *keys, default=None: 600 if keys == ("chat", "companion_copy_stale_after_seconds") else default,
+    )
+    # Empty transcript: nothing in flight.
+    assert _open_full(api, companion_id).status_code == 201
+    # A fresh, unanswered question: in flight.
+    api["repo"].append_message(session_id=companion_id, role="user", content="q1", sender_email=READER["email"])
+    resp = _open_full(api, companion_id)
+    assert resp.status_code == 409 and resp.json()["detail"] == {"error": "companion_busy"}
+    # Answered: idle.
+    api["repo"].append_message(session_id=companion_id, role="assistant", content="a1")
+    assert _open_full(api, companion_id).status_code == 201
+    # Unanswered but older than the window: abandoned, copied.
+    stale = api["repo"].append_message(session_id=companion_id, role="user", content="q2", sender_email=READER["email"])
+    import sqlalchemy as sa
+
+    with api["repo"]._messages_pg._engine.begin() as conn:
+        conn.execute(
+            sa.text("UPDATE chat_messages SET created_at = :at WHERE id = :id"),
+            {"at": datetime.now(timezone.utc) - timedelta(seconds=601), "id": stale.id},
+        )
+    assert _open_full(api, companion_id).status_code == 201
+    assert _open_full(api, companion_id).json()["messages_copied"] == 3

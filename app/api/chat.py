@@ -8,6 +8,7 @@ import json
 import logging
 import secrets
 from collections.abc import Callable
+from datetime import datetime, timezone
 from typing import Any, Literal
 
 import duckdb
@@ -859,6 +860,55 @@ async def list_sessions(
     return {"sessions": page, "next_cursor": next_cursor}
 
 
+#: Session states the owning gateway publishes while a turn is not at rest
+#: (`app/chat/session_status.py::derive_state`): an answer being written, or
+#: a card the turn is parked on.
+_BUSY_SESSION_STATES = frozenset({"running", "awaiting_approval", "awaiting_answer"})
+
+
+def _companion_copy_stale_after_seconds() -> int:
+    """`chat.companion_copy_stale_after_seconds` — how long an unanswered
+    user turn counts as "in flight" when no session status was ever
+    published for the conversation. Read per call (`/admin/server-config`)."""
+    from app.instance_config import get_value
+
+    try:
+        return max(0, int(get_value("chat", "companion_copy_stale_after_seconds", default=1800)))
+    except (TypeError, ValueError):
+        return 1800
+
+
+def _companion_turn_in_flight(mgr: Any, repo: ChatRepository, chat_id: str) -> bool:
+    """Whether ``chat_id`` has an answer being written RIGHT NOW, decided
+    across gateways (Devin on #3005).
+
+    ``ChatManager.is_turn_in_flight`` knows only the sessions this gateway
+    hosts, so on a role-split deployment a turn owned by another gateway
+    looked idle here. The owning gateway publishes every turn flip to the
+    coordination KV (``publish_session_status``); that snapshot answers for
+    a session hosted anywhere. With no snapshot at all (never published,
+    expired, the backend down) the persisted transcript decides: its last
+    row a user turn with no answer after it is a turn in flight — unless it
+    is older than ``chat.companion_copy_stale_after_seconds``, after which
+    it is taken as abandoned (a runner that died writes an interrupted
+    assistant row; one that never started leaves nothing). Synchronous.
+    """
+    if mgr is not None and mgr.is_turn_in_flight(chat_id):
+        return True
+    status = read_session_status(chat_id)
+    if isinstance(status, dict) and status.get("state"):
+        return status.get("state") in _BUSY_SESSION_STATES
+    tail = repo.list_recent_messages(chat_id, limit=1)
+    if not tail or tail[0].role != "user":
+        return False
+    at = tail[0].created_at
+    if at is None:
+        return False
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - at).total_seconds() <= _companion_copy_stale_after_seconds()
+
+
 class OpenInFullChatResponse(BaseModel):
     """``POST /api/chat/sessions/{chat_id}/open-in-full-chat``: the NEW
     session's id and the web page that opens it."""
@@ -926,7 +976,7 @@ async def open_in_full_chat(
         raise RequiresPostgresBackend("artifact companion chat (chat_sessions.profile_context)")
     if not is_companion_session(source):
         raise HTTPException(status_code=409, detail={"error": "not_a_companion_session"})
-    if _get_manager(request).is_turn_in_flight(chat_id):
+    if await asyncio.to_thread(_companion_turn_in_flight, _get_manager(request), repo, chat_id):
         # The answer being written is not persisted until the turn ends: a
         # copy taken now would carry the question without its answer. The
         # page disables the button while busy; this is the server's half.

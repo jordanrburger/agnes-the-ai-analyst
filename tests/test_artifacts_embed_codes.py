@@ -714,3 +714,26 @@ def test_a_granted_reader_keeps_minting_ask_codes_by_either_ref(hosts, instance_
     ``ask``, as the internal id always did."""
     assert _mint_by(hosts["main"], PUB, "ask").status_code == 200
     assert _mint_by(hosts["main"], SHARE, "ask").status_code == 200
+
+
+# -- an outstanding ask code after chat was turned off (Devin, security) ----
+
+
+def test_an_ask_code_minted_before_chat_was_turned_off_opens_a_plain_embed(hosts, live_artifact, chat_switch):
+    """A code lives 120 s and is checked at redemption: the switch and the
+    artifact's opt-in are re-read then, and either off renders the plain
+    read-only preview — no data tail, no selection helper — exactly as a
+    request that never asked for ask mode."""
+    code = _ask_code(hosts["main"])
+    live_artifact["chat_enabled"] = False
+    _assert_plain_embed(_ask(hosts["reader"], code))
+
+    live_artifact["chat_enabled"] = True
+    code = _ask_code(hosts["main"])
+    chat_switch["on"] = False
+    _assert_plain_embed(_ask(hosts["reader"], code))
+
+    chat_switch["on"] = True
+    code = _ask_code(hosts["main"])
+    response = _ask(hosts["reader"], code)
+    assert response.status_code == 200 and b"ask-helper.js" in response.content
