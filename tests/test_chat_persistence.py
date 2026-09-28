@@ -468,7 +468,7 @@ def test_a_companion_binding_is_refused_on_the_duckdb_backend(repo: ChatReposito
             surface=Surface.WEB,
             profile="artifact-companion",
             profile_subject_id="shr_1",
-            profile_context={"artifact_id": "shr_1", "version": 1, "agent_id": None},
+            profile_context={"artifact_id": "shr_1", "version": 1, "agent_id": None, "pin_fingerprint": None},
         )
     assert "companion" in exc.value.feature
     assert {s.id for s in repo.list_sessions("u@x", include_profiled=True)} == before

@@ -2947,14 +2947,22 @@ class ChatManager:
         return resolution
 
     def _companion_persona_stale_on_engine(self, live: LiveSession, resolution: CompanionResolution) -> bool:
-        """Whether ``live``'s runner was spawned on a pin fingerprint that has
-        since moved AND the provider cannot be given a fresh persona
-        (``provides_own_credentials`` — the embedded kai-agent engine)."""
-        if live.profile != ARTIFACT_COMPANION_SLUG or live.companion_fingerprint is None:
+        """Whether the pin's instructions moved since the session was CREATED
+        AND the provider cannot be given a fresh persona
+        (``provides_own_credentials`` — the embedded kai-agent engine).
+
+        Compared against the fingerprint STORED in the binding at creation,
+        not ``live.companion_fingerprint``: on this provider a persona is
+        never refreshed, so "as of creation" is exactly what the engine's
+        process runs on — and a post-restart resume, which cannot know that
+        and leaves the live value at ``""``, must not read as an edit that
+        refuses every pinned companion for good. The native providers keep
+        their live-fingerprint respawn (``_enforce_companion_turn``)."""
+        if live.profile != ARTIFACT_COMPANION_SLUG:
             return False
         if getattr(self._provider, "provides_own_credentials", False) is not True:
             return False
-        return resolution.pin_fingerprint != live.companion_fingerprint
+        return resolution.pin_fingerprint != (resolution.binding.pin_fingerprint or "")
 
     async def _spawn_live(self, session: ChatSession) -> LiveSession:
         """Spawn a fresh sandbox, register refs, start pump/wait tasks.

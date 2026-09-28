@@ -126,7 +126,7 @@ def test_a_companion_with_a_pinned_agent_carries_nothing_of_the_pin(seeded_app, 
                     row,
                     profile="artifact-companion",
                     profile_subject_id="shr_1",
-                    profile_context={"artifact_id": "shr_1", "version": 1, "agent_id": pin_id},
+                    profile_context={"artifact_id": "shr_1", "version": 1, "agent_id": pin_id, "pin_fingerprint": "f" * 64},
                 )
             return row
 

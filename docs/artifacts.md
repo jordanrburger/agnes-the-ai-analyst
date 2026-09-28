@@ -1803,7 +1803,9 @@ requires_postgres_backend`). The server resolves `latest` once and stores a
 **binding** on the session row (`chat_sessions.profile_context`, migration
 `0171`, Postgres-only): the artifact reference as given (a share id stays a
 share id, so "Rotate link" cuts a running companion off at its next turn),
-the version, and the agent pinned on the artifact at that moment. The client
+the version, the agent pinned on the artifact at that moment, and a
+fingerprint (a hash, never the text) of that agent's instructions as of
+creation. The client
 never supplies the pin; a stored binding that is missing or malformed refuses
 the session rather than being rebuilt from the artifact's current settings.
 
@@ -1824,10 +1826,13 @@ spawn, compares at every turn, and replaces the runner with one materialized
 on the current text (same artifact, same version, same pin id) — on the
 native providers. The `kai-agent` engine keeps its own SDK process and reads
 the workspace tarball only when it starts a fresh one; nothing Agnes can call
-forces that, so there a moved pin refuses the next turn instead
+forces that, so there a pin whose current instructions differ from the
+fingerprint stored in the binding refuses the next turn instead
 (`companion_persona_changed`: "the instructions for this artifact's chat
 changed — start a new conversation"), and the new conversation spawns on the
-current instructions. Refusing beats pretending: a "refreshed" handle over the
+current instructions. The stored fingerprint, not the runner's in-memory
+one, is what kai compares, so a gateway restart (after which nothing knows
+what persona the engine's process runs on) is not mistaken for an edit. Refusing beats pretending: a "refreshed" handle over the
 same engine process would still carry the old prompt.
 
 **What a pin never brings.** Nothing of the pin owner's: no memory notebook

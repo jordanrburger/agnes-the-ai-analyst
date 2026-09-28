@@ -2820,7 +2820,7 @@ def _mark_companion(monkeypatch, session_id: str) -> None:
                     row,
                     profile="artifact-companion",
                     profile_subject_id="shr_1",
-                    profile_context={"artifact_id": "shr_1", "version": 1, "agent_id": None},
+                    profile_context={"artifact_id": "shr_1", "version": 1, "agent_id": None, "pin_fingerprint": None},
                 )
             return row
 

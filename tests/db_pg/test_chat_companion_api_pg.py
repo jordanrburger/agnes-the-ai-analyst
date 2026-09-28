@@ -14,7 +14,7 @@ from unittest.mock import AsyncMock, MagicMock
 
 import pytest
 
-from tests.test_artifacts_companion_context import PIN_ID, _agent, _AgentsRepo, _ArtifactsRepo, _pub
+from tests.test_artifacts_companion_context import PIN_FP, PIN_ID, _agent, _AgentsRepo, _ArtifactsRepo, _pub
 
 READER = {"id": "pgreader1", "email": "pg-reader@test.com", "is_admin": False}
 
@@ -107,7 +107,12 @@ def test_a_companion_session_stores_the_server_owned_binding(api):
     row = api["repo"].get_session(body["id"])
     assert row.profile == "artifact-companion"
     assert row.profile_subject_id == "shr_cur"
-    assert row.profile_context == {"artifact_id": "shr_cur", "version": 3, "agent_id": PIN_ID}
+    assert row.profile_context == {
+        "artifact_id": "shr_cur",
+        "version": 3,
+        "agent_id": PIN_ID,
+        "pin_fingerprint": PIN_FP,
+    }
     # The reader's own default agent, never the pin (B1).
     assert body["agent_id"] == "reader-default-agent" == row.agent_id
     # The subject line shows the PINNED version, not the head.
@@ -120,7 +125,7 @@ def test_an_explicit_version_is_stored_as_given_and_shown(api):
     resp = _post(api, {"artifact_id": "art1", "version": 2})
     assert resp.status_code == 201, resp.text
     row = api["repo"].get_session(resp.json()["id"])
-    assert row.profile_context == {"artifact_id": "art1", "version": 2, "agent_id": PIN_ID}
+    assert row.profile_context == {"artifact_id": "art1", "version": 2, "agent_id": PIN_ID, "pin_fingerprint": PIN_FP}
     assert resp.json()["subject"]["version"] == 2
 
 
@@ -132,6 +137,7 @@ def test_an_unpinned_artifact_stores_an_explicit_null(api):
         "artifact_id": "shr_cur",
         "version": 1,
         "agent_id": None,
+        "pin_fingerprint": None,
     }
 
 

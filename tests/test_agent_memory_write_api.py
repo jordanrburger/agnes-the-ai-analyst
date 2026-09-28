@@ -587,7 +587,7 @@ def test_a_companion_session_never_writes_a_notebook(env, monkeypatch):
                     row,
                     profile="artifact-companion",
                     profile_subject_id="shr_1",
-                    profile_context={"artifact_id": "shr_1", "version": 1, "agent_id": None},
+                    profile_context={"artifact_id": "shr_1", "version": 1, "agent_id": None, "pin_fingerprint": None},
                 )
             return row
 

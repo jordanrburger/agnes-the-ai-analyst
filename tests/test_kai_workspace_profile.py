@@ -24,6 +24,7 @@ import pytest
 
 from app.chat.profiles import AGENT_BUILDER_SLUG, ARTIFACT_DISCUSS_SLUG, get_profile
 from tests.test_artifacts_companion_context import (
+    PIN_FP,
     PIN_ID,
     PIN_PROMPT,
     _agent,
@@ -244,7 +245,7 @@ def test_a_cached_artifact_discuss_context_is_revalidated_not_reused(seeded_app,
 # artifact-companion (Ask Agnes phase 2, B1/B6/B7 on the kai-agent provider)
 # ---------------------------------------------------------------------------
 
-COMPANION_BINDING = {"artifact_id": "shr_cur", "version": 3, "agent_id": PIN_ID}
+COMPANION_BINDING = {"artifact_id": "shr_cur", "version": 3, "agent_id": PIN_ID, "pin_fingerprint": PIN_FP}
 
 
 @pytest.fixture

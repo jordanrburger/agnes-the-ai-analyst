@@ -185,8 +185,11 @@ def test_the_corpus_export_skips_every_builder_resumable_or_not(repo):
     conversation about the owner's data, whoever can reach it afterwards."""
     now = datetime.now(UTC)
     other = repo.create_session(
-        user_email="owner@x", surface=Surface.WEB, title="Skill author · Untitled",
-        profile="skill-author", profile_subject_id=None,
+        user_email="owner@x",
+        surface=Surface.WEB,
+        title="Skill author · Untitled",
+        profile="skill-author",
+        profile_subject_id=None,
     )
     plain = _plain(repo)
     with repo._engine.begin() as conn:
@@ -279,7 +282,7 @@ def test_deleting_the_draft_hands_its_conversation_back(repo):
 # ---------------------------------------------------------------------------
 
 COMPANION = "artifact-companion"
-_BINDING = {"artifact_id": "shr_abc", "version": 3, "agent_id": "agent-pin"}
+_BINDING = {"artifact_id": "shr_abc", "version": 3, "agent_id": "agent-pin", "pin_fingerprint": "a" * 64}
 
 
 def _companion(repo, *, user="reader@x", subject="shr_abc", binding=_BINDING):
@@ -307,12 +310,17 @@ def test_the_companion_binding_survives_the_round_trip(repo):
 def test_a_null_pin_is_stored_as_an_explicit_null(repo):
     """Explicit ``null`` (no agent pinned at creation) is distinguishable from
     a missing key: the validator treats a missing key as malformed."""
-    s = _companion(repo, binding={"artifact_id": "shr_abc", "version": 1, "agent_id": None})
+    s = _companion(repo, binding={"artifact_id": "shr_abc", "version": 1, "agent_id": None, "pin_fingerprint": None})
 
     fetched = repo.get_session(s.id)
 
     assert fetched is not None
-    assert fetched.profile_context == {"artifact_id": "shr_abc", "version": 1, "agent_id": None}
+    assert fetched.profile_context == {
+        "artifact_id": "shr_abc",
+        "version": 1,
+        "agent_id": None,
+        "pin_fingerprint": None,
+    }
     assert "agent_id" in fetched.profile_context
 
 

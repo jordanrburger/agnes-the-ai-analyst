@@ -55,11 +55,11 @@ __all__ = [
     "COMPANION_FIXED_RULES_HEADING",
     "PIN_BLOCK_CLOSE",
     "PIN_BLOCK_OPEN",
-    "pin_block_bounds",
     "CompanionBinding",
     "CompanionRefused",
     "CompanionResolution",
     "is_companion_session",
+    "pin_block_bounds",
     "pin_fingerprint",
     "render_companion_claude_md",
     "resolve_companion",
@@ -67,6 +67,10 @@ __all__ = [
     "validate_binding",
     "validate_session",
 ]
+
+#: Placeholder a creation-time probe carries before the pin's fingerprint is
+#: known (it is computed by the validation itself); never stored.
+_UNSET_FINGERPRINT = "<unset>"
 
 #: Longest artifact reference accepted — the same bound the discuss context
 #: applies (``app/chat/profile_context.py::_ArtifactDiscussContext``).
@@ -139,32 +143,57 @@ class CompanionBinding:
     artifact_id: str
     version: int
     agent_id: str | None
+    #: :func:`pin_fingerprint` of the pin AS OF CREATION (``None`` when
+    #: unpinned) — a hash of the pin's name + instructions, never the text.
+    #: The kai-agent provider, which can never refresh a running persona,
+    #: compares the CURRENT fingerprint against this stored one: a gateway
+    #: restart (which forgets what persona the engine's process runs on)
+    #: is then not mistaken for an edit, while a real edit still refuses.
+    pin_fingerprint: str | None
 
     def as_dict(self) -> dict[str, Any]:
-        return {"artifact_id": self.artifact_id, "version": self.version, "agent_id": self.agent_id}
+        return {
+            "artifact_id": self.artifact_id,
+            "version": self.version,
+            "agent_id": self.agent_id,
+            "pin_fingerprint": self.pin_fingerprint,
+        }
 
     @classmethod
     def from_stored(cls, raw: Any) -> CompanionBinding:
         """The persisted binding, or :class:`CompanionRefused`.
 
-        Strict on purpose (B8): exactly the three keys, ``version`` a
+        Strict on purpose (B8): exactly the four keys, ``version`` a
         positive int (never ``"latest"`` — that is resolved once, at
         creation, and a stored literal is a defect, not a request to
         re-resolve), ``agent_id`` present even when ``None`` so an unpinned
-        session is told apart from a row missing its pin metadata.
+        session is told apart from a row missing its pin metadata, and
+        ``pin_fingerprint`` a non-empty string exactly when pinned (a pinned
+        row without it cannot be compared on kai and is refused, never
+        back-filled from the pin's current text).
         """
         if raw is None:
             raise CompanionRefused("companion_context_missing")
-        if not isinstance(raw, dict) or set(raw) != {"artifact_id", "version", "agent_id"}:
+        if not isinstance(raw, dict) or set(raw) != {"artifact_id", "version", "agent_id", "pin_fingerprint"}:
             raise CompanionRefused("companion_context_malformed")
-        ref, version, agent_id = raw["artifact_id"], raw["version"], raw["agent_id"]
+        ref, version, agent_id, fingerprint = (
+            raw["artifact_id"],
+            raw["version"],
+            raw["agent_id"],
+            raw["pin_fingerprint"],
+        )
         if not isinstance(ref, str) or not ref or len(ref) > _REF_MAX:
             raise CompanionRefused("companion_context_malformed")
         if isinstance(version, bool) or not isinstance(version, int) or version < 1:
             raise CompanionRefused("companion_context_malformed")
         if agent_id is not None and (not isinstance(agent_id, str) or not agent_id):
             raise CompanionRefused("companion_context_malformed")
-        return cls(artifact_id=ref, version=version, agent_id=agent_id)
+        if agent_id is None:
+            if fingerprint is not None:
+                raise CompanionRefused("companion_context_malformed")
+        elif not isinstance(fingerprint, str) or not fingerprint:
+            raise CompanionRefused("companion_context_malformed")
+        return cls(artifact_id=ref, version=version, agent_id=agent_id, pin_fingerprint=fingerprint)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -314,8 +343,19 @@ def resolve_for_creation(context: dict[str, Any], user: Any) -> CompanionResolut
     version = int(pub.get("head_version") or 0) if ctx.version == "latest" else int(ctx.version)
     if version < 1:
         raise CompanionRefused("companion_version_unavailable", 409)
-    binding = CompanionBinding(artifact_id=ctx.artifact_id, version=version, agent_id=pub.get("chat_agent_id") or None)
-    return validate_binding(user, binding)
+    # The pin AND its fingerprint come from the same snapshot: the agent row
+    # `_check_pin` will read for this binding is the one hashed here.
+    pinned_id = pub.get("chat_agent_id") or None
+    probe = validate_binding(
+        user,
+        CompanionBinding(artifact_id=ctx.artifact_id, version=version, agent_id=pinned_id, pin_fingerprint=None)
+        if pinned_id is None
+        else CompanionBinding(
+            artifact_id=ctx.artifact_id, version=version, agent_id=pinned_id, pin_fingerprint=_UNSET_FINGERPRINT
+        ),
+    )
+    binding = dataclasses.replace(probe.binding, pin_fingerprint=probe.pin_fingerprint or None)
+    return dataclasses.replace(probe, binding=binding)
 
 
 def is_companion_session(session: Any) -> bool:

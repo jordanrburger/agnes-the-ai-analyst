@@ -28,6 +28,7 @@ from app.coordination.factory import reset_coordination_for_tests
 from tests._system_db import migrated_system_db
 from tests.chat_fakes import FakeHandle, FakeWS, _wait_until
 from tests.test_artifacts_companion_context import (
+    PIN_FP,
     PIN_ID,
     PIN_PROMPT,
     _agent,
@@ -39,7 +40,8 @@ from tests.test_chat_manager import _make_workdir_mgr, _ws_seated
 
 COMPANION = "artifact-companion"
 OWNER = {"id": "u1", "email": "u@x", "is_admin": False}
-BINDING = {"artifact_id": "shr_cur", "version": 3, "agent_id": PIN_ID}
+BINDING = {"artifact_id": "shr_cur", "version": 3, "agent_id": PIN_ID, "pin_fingerprint": PIN_FP}
+UNPINNED_BINDING = {"artifact_id": "shr_cur", "version": 3, "agent_id": None, "pin_fingerprint": None}
 DEFAULT_AGENT = {
     "id": "reader-default",
     "owner_user_id": "u1",
@@ -769,7 +771,8 @@ def test_a_forwarded_question_answer_is_gated_at_the_owning_consumer(manager, wo
 def test_on_the_kai_provider_a_pin_edit_refuses_the_turn_instead_of_pretending_to_refresh(manager, world):
     """The kai-agent engine keeps its own SDK process; killing the local
     handle restarts nothing upstream and the workspace tarball is only read
-    by a fresh process. So on that provider a moved pin fingerprint is a
+    by a fresh process. So on that provider a pin whose instructions moved
+    since the session was created (the binding's stored fingerprint) is a
     typed refusal — before persist — never a "refreshed" runner that still
     carries the old instructions."""
     manager._provider.provides_own_credentials = True
@@ -778,7 +781,7 @@ def test_on_the_kai_provider_a_pin_edit_refuses_the_turn_instead_of_pretending_t
         s = await _companion_session(manager)
         ws = FakeWS()
         live = _fake_live(manager, s.id, ws)
-        live.companion_fingerprint = "fingerprint-of-the-old-instructions"
+        world["agents"] = _AgentsRepo([_agent(system_prompt="edited after creation"), DEFAULT_AGENT])
         with pytest.raises(RuntimeError, match="companion_access_revoked"):
             await manager.send_user_message(s.id, "hello", sender_email=OWNER["email"])
         assert manager._repo.list_messages(s.id) == []
@@ -787,8 +790,8 @@ def test_on_the_kai_provider_a_pin_edit_refuses_the_turn_instead_of_pretending_t
         frames = [f for f in ws.sent if f.get("kind") == "companion_access"]
         assert frames and "start a new conversation" in frames[0]["message"]
         assert _denials(world)[-1]["params"]["reason"] == "companion_persona_changed"
-        # The stale fingerprint is NOT overwritten: the refusal repeats.
-        assert live.companion_fingerprint == "fingerprint-of-the-old-instructions"
+        # The stored binding is never rewritten to the new text: the refusal repeats.
+        assert manager._repo.get_session(s.id).profile_context == BINDING
 
     asyncio.run(_run())
 
@@ -815,7 +818,7 @@ def test_resume_from_row_materializes_the_companion_persona(manager, world, pinn
     pinned or not."""
 
     async def _run():
-        binding = BINDING if pinned else {"artifact_id": "shr_cur", "version": 3, "agent_id": None}
+        binding = BINDING if pinned else UNPINNED_BINDING
         if not pinned:
             world["artifacts"] = _ArtifactsRepo(_pub(chat_agent_id=None))
         s = await _companion_session(manager, binding)
@@ -835,6 +838,85 @@ def test_resume_from_row_materializes_the_companion_persona(manager, world, pinn
                 assert live.companion_fingerprint == "", "a pinned session still respawns on its first turn"
             else:
                 assert live.companion_fingerprint == ""
+        finally:
+            await manager.kill(s.id, reason="test_done")
+
+    asyncio.run(_run())
+
+
+# ---------------------------------------------------------------------------
+# kai: the STORED pin fingerprint decides, so a gateway restart is not an edit
+# ---------------------------------------------------------------------------
+
+
+async def _restart_resume(manager, s):
+    manager._repo.set_sandbox_ref(s.id, sandbox_id="sbx-1", runner_pid=42)
+    manager._known_protocol_sessions.add(s.id)
+    manager._provider.resume = AsyncMock(return_value=FakeHandle())
+    return await manager._resume_from_row(manager._repo.get_session(s.id))
+
+
+def test_on_the_kai_provider_an_unchanged_pin_survives_a_gateway_restart(manager, world):
+    """`_resume_from_row` knows nothing of the persona the engine's process
+    runs on (the live fingerprint is ``""``); comparing THAT would refuse
+    every pinned companion forever after a restart. The binding stores the
+    fingerprint of the pin as of creation, and that is what kai compares."""
+    manager._provider.provides_own_credentials = True
+
+    async def _run():
+        s = await _companion_session(manager)
+        live = await _restart_resume(manager, s)
+        try:
+            assert live is not None and live.companion_fingerprint == ""
+            live.sinks.append(SinkEntry(participant_email=OWNER["email"], sink=FakeWS()))
+            await manager.send_user_message(s.id, "after restart", sender_email=OWNER["email"])
+            assert _user_msgs(live.handle) == ["after restart"]
+            assert _denials(world) == []
+        finally:
+            await manager.kill(s.id, reason="test_done")
+
+    asyncio.run(_run())
+
+
+def test_on_the_kai_provider_a_pin_edited_before_the_restart_is_refused(manager, world):
+    manager._provider.provides_own_credentials = True
+
+    async def _run():
+        s = await _companion_session(manager)
+        world["agents"] = _AgentsRepo([_agent(system_prompt="edited while the gateway was down"), DEFAULT_AGENT])
+        live = await _restart_resume(manager, s)
+        try:
+            assert live is not None
+            ws = FakeWS()
+            live.sinks.append(SinkEntry(participant_email=OWNER["email"], sink=ws))
+            with pytest.raises(RuntimeError, match="companion_access_revoked"):
+                await manager.send_user_message(s.id, "after restart", sender_email=OWNER["email"])
+            assert _user_msgs(live.handle) == []
+            assert _denials(world)[-1]["params"]["reason"] == "companion_persona_changed"
+            assert any(f.get("kind") == "companion_access" for f in ws.sent)
+        finally:
+            await manager.kill(s.id, reason="test_done")
+
+    asyncio.run(_run())
+
+
+def test_on_the_native_provider_the_live_fingerprint_still_drives_the_respawn(manager, world):
+    """Unchanged: native compares the runner's own fingerprint, so a pin
+    edited while the gateway was down respawns on the first turn (the
+    stored fingerprint plays no part there)."""
+
+    async def _run():
+        handles = [FakeHandle()]
+        manager._provider.spawn = AsyncMock(side_effect=handles)
+        s = await _companion_session(manager)
+        world["agents"] = _AgentsRepo([_agent(system_prompt="edited while down"), DEFAULT_AGENT])
+        live = await _restart_resume(manager, s)
+        try:
+            live.sinks.append(SinkEntry(participant_email=OWNER["email"], sink=FakeWS()))
+            await manager.send_user_message(s.id, "after restart", sender_email=OWNER["email"])
+            assert manager._provider.spawn.await_count == 1
+            assert _user_msgs(handles[0]) == ["after restart"]
+            assert _denials(world) == []
         finally:
             await manager.kill(s.id, reason="test_done")
 
