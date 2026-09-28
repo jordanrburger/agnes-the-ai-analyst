@@ -17,6 +17,8 @@ Spawn `agnes-decomposer` (`subagent_type=agnes-decomposer`) with the plan/descri
 
 If the decomposer returns a single task (work didn't parallelize), just run it
 inline via `agnes-builder` and skip the team — don't pay orchestration overhead.
+With no integrator, that builder writes its own `changelog.d/` fragment and
+applies its own doc note, as in a standalone run.
 
 ## 2. Build in parallel worktrees
 
@@ -44,8 +46,9 @@ worktrees and must be integrated (next step).
 ## 3. Integrate
 
 When all builders finish, spawn `agnes-integrator`
-(`subagent_type=agnes-integrator`) with the task graph + each worktree's
-path/branch/commit. It applies tasks in dependency order, lands the migration task
+(`subagent_type=agnes-integrator`) with the task graph, each worktree's
+path/branch/commit, and each builder's final report (its changelog bullet and
+doc note). It applies tasks in dependency order, lands the migration task
 LAST, writes the `changelog.d/` fragment from the builders' reported bullets,
 applies the doc note from each builder report to its target home (root
 `CLAUDE.md` only when routing changes), and STOPS on any non-merge-magnet

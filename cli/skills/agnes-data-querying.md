@@ -88,7 +88,7 @@ agnes query "SELECT event_date, COUNT(*) FROM cz_recent GROUP BY 1 ORDER BY 1"
 |-------------|-----|
 | **Always `--select` specific columns** | Avoid implicit `SELECT *` on remote (expensive) |
 | **Always `--where` for remote tables** | Otherwise add `--limit` to keep result bounded |
-| **Always `--estimate` first if unsure** | Also when `agnes schema` shows `partition_by`/`clustered_by`, or the fetch could exceed ~1 GB locally; dry runs are free |
+| **Always `--estimate` first if unsure** | Also when `agnes schema` shows `partition_by`/`clustered_by`, or the fetch could exceed ~1 GB locally. BigQuery estimates are free dry runs; Databricks has no dry run, so its estimate shows no scan bytes — filter explicitly |
 | **Reuse snapshots across questions** | `agnes snapshot list` before fetching — existing snapshot? Skip the fetch |
 
 ## BigQuery SQL flavor for `--where`

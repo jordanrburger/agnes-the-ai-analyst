@@ -24,7 +24,7 @@ commit per task), passed by the parent.
    branch). A clean apply -> continue.
 3. **Merge magnets.** Implementers did NOT edit `CHANGELOG.md`, the root
    `CLAUDE.md`, `changelog.d/`, or any file named as a `doc_note` target. Collect
-   the changelog bullet from each builder report (the decomposer's
+   the changelog bullet from each builder report (passed to you by `/agnes-build`) (the decomposer's
    `changelog_bullet_hint` is the seed) into one fragment
    `changelog.d/<plan-slug>.md` (`### <Group>` + bullets, see
    `changelog.d/README.md`); never write into `CHANGELOG.md`'s `[Unreleased]`.

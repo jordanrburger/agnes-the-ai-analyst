@@ -47,8 +47,8 @@ messages, and CHANGELOG stay English.
    it also lists the SEVEN places a new `/api/*` route must touch.
 5. **CHANGELOG.** Add a fragment `changelog.d/<slug>.md` (`### <Group>` +
    bullets, see `changelog.d/README.md`) for any user-visible behavior. Never
-   edit `CHANGELOG.md` itself. When running under `/agnes-build`, the
-   integrator writes the fragment: report the bullet instead of writing it, and
+   edit `CHANGELOG.md` itself. When running as one of several parallel tasks
+   under `/agnes-build`, the integrator writes the fragment: report the bullet instead of writing it, and
    report any doc note (target file + change) instead of editing its target.
 6. **No customer-specific content in what ships.** No customer names, project
    IDs, hostnames, service-account emails, instance slugs or secrets in code,

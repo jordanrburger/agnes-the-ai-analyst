@@ -62,7 +62,11 @@ table) in `_remote_attach` with `alias`, `extension`, `url`, `token_env`. See th
 1. Create `connectors/<name>/extractor.py` that emits `extract.duckdb` (+
    `data/*.parquet` if local) into `/data/extracts/<name>/`.
 2. Populate `_meta` with one row per table.
-3. If any table is `query_mode='remote'`, populate `_remote_attach`.
+3. If a `query_mode='remote'` table is served through a DuckDB ATTACH view,
+   populate `_remote_attach`. An engine that instead ships each statement to
+   the upstream (Databricks, `connectors/databricks/remote.py`, dispatched by
+   `src/remote_engines.py`) needs a `_remote_attach` row only for an optional
+   ATTACH.
 4. Register the connector type in the catalog (search for existing
    `source_type` values to follow the pattern).
 5. Add a fixture-based test that runs the extractor against a fixture
