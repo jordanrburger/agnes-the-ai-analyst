@@ -578,6 +578,7 @@ ROUTES.create = { status: 409, body: { detail: { error: 'artifact_chat_disabled'
     assert out["failed"]["chip"] == "grew 12 %" and out["failed"]["chipHidden"] is False
     assert out["failed"]["busy"] is False and out["failed"]["err"] and out["failed"]["sockets"] == 0
     # Once the creation works, the same draft and chip go out, and are cleared.
+    assert len(out["sent"]) == 1 and isinstance(out["sent"][0].pop("client_msg_id"), str)
     assert out["sent"] == [
         {
             "type": "user_msg",
@@ -586,3 +587,45 @@ ROUTES.create = { status: 409, body: { detail: { error: 'artifact_chat_disabled'
         }
     ]
     assert out["composer"] == "" and out["chipHidden"] is True
+
+
+def test_a_refusal_after_a_reload_shows_the_limit_and_gives_the_draft_and_chip_back():
+    """Found live: after a reload that adopted the companion session, a send
+    the server refused before persisting it (a sender limit) left the
+    composer cleared with nothing to show for it. Real service, scripted
+    socket: restore → connect → send → the manager's `error` (daily_budget)
+    and the route's nack (sender_limit, naming the submit). The error box
+    reads the specific limit, the bubble that stood for the undelivered
+    message is gone, the draft and the staged chip are back, and the
+    composer is usable."""
+    out = _run_real(
+        r"""
+(async () => {
+  await settle();
+  const ws = SOCKETS[0]; ws.open(); await settle();
+  ws.frame({ type: 'ready', turn_in_flight: false }); await settle();
+  setMode('text');
+  message({ type: 'ask-select', exact: 'grew 12 %' });
+  IDS['ask-composer'].value = 'Why did it grow?';
+  IDS['ask-form'].listeners.submit[0]({ preventDefault() {} });
+  await settle();
+  const afterSend = { composer: IDS['ask-composer'].value, chipHidden: IDS['ask-selection'].hidden, transcript: transcriptText() };
+  ws.frame({ type: 'error', kind: 'daily_budget', message: 'Daily spend cap of $10.00 reached. Try again tomorrow.' });
+  ws.frame({ type: 'user_message_nack', client_msg_id: ws.sent[0].client_msg_id, reason: 'sender_limit' });
+  await settle();
+  console.log(JSON.stringify({ afterSend, sent: ws.sent.length, composer: IDS['ask-composer'].value,
+    chip: IDS['ask-selection-text'].textContent, chipHidden: IDS['ask-selection'].hidden,
+    transcript: transcriptText(), errBox: IDS['ask-error'].text(), errHidden: IDS['ask-error'].hidden,
+    controls: controls() }));
+})();
+""",
+        before=_SVC_BEFORE,
+    )
+    assert out["afterSend"]["composer"] == "" and out["afterSend"]["chipHidden"] is True
+    assert "Why did it grow?" in out["afterSend"]["transcript"]
+    assert out["sent"] == 1
+    assert "Today's chat spending limit" in out["errBox"] and out["errHidden"] is False
+    assert "earlier question" in out["transcript"] and "Why did it grow?" not in out["transcript"]
+    assert out["composer"] == "Why did it grow?"
+    assert out["chip"] == "grew 12 %" and out["chipHidden"] is False
+    assert out["controls"] == {"composer": False, "send": False, "openFull": False, "slotHidden": False}

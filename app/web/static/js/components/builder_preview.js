@@ -57,8 +57,30 @@
                 (`user_message_nack.reason`, `error.kind`) — what lets a page
                 tell a companion's terminal refusal (`companion_access`) from
                 a retryable failure. Cleared with `err`. */
-             errKind: null };
+             errKind: null,
+             /* The submit in flight: `{id, text, extra, index}` — its
+                `client_msg_id`, what it sent, and where its user row sits
+                in `msgs`. A refusal BEFORE the server persisted it (a nack,
+                or an `error` naming this id with `persisted: false`, or a
+                sender-limit kind) takes that row back out of the transcript
+                and hands text + extra to the page (`opts.onRefused`), so
+                the composer and a staged chip can be restored. Cleared by
+                the ack, the answer, or the next send. */
+             pending: null };
   }
+
+  /* Opaque per-submit id, the same role as the web chat's `client_msg_id`:
+     the server records it on the row and NAMES it in its refusal, which is
+     what tells "never persisted, take it back" from "the answer failed". */
+  function newSubmitId() {
+    return 'bp-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
+  }
+
+  /* Frame kinds the manager raises BEFORE persisting the message
+     (enforce_sender_limits) — an older server, or one whose nack went to
+     another seat, sends the `error` alone, and it still means the message
+     never landed. */
+  var PRE_PERSIST_KINDS = /^(daily_budget|max_session_tokens|rate_limit)$/i;
 
   /* Engine errors arrive as internal kinds (`kai_integration_not_configured`,
      `concurrency_cap`, `runner_not_ready`). Pasted verbatim they read as a
@@ -109,6 +131,12 @@
        this kind when either is gone. Nothing to retry: say what changed. */
     if (/companion_access/i.test(both)) {
       return 'This conversation is closed — you no longer have access, or chat was turned off.';
+    }
+    /* A message refused for the artifacts attached to it (app/api/chat.py
+       `_ARTIFACT_ATTACH_MESSAGES`): authored copy that already says what to
+       do and names no artifact — shown verbatim, as chat.js does. */
+    if (/^artifact/i.test(k) && msg) {
+      return msg;
     }
     if (/not_configured|no_provider|provider_unavailable|integration/i.test(both)) {
       return who + ' needs a chat engine, and none is configured on this instance — ' +
@@ -419,19 +447,55 @@
                 console.error(label + ': preview engine error', frame);
                 state.err = errorCopy(frame.message, frame.kind, opts.noun);
                 state.errKind = String(frame.kind || '');
-                state.stream = ''; state.busy = false; onUpdate();
+                state.stream = ''; state.busy = false;
+                /* Named for THIS submit and never persisted, or a sender
+                   limit (raised before the persist): the question never
+                   landed — take it back. Any other error is about the
+                   answer and the question stays. */
+                var names = state.pending && frame.client_msg_id && frame.client_msg_id === state.pending.id;
+                if ((names && frame.persisted === false) || PRE_PERSIST_KINDS.test(String(frame.kind || ''))) {
+                  takeBack();
+                }
+                onUpdate();
               } else if (frame.type === 'user_message_nack') {
                 /* The server refused the turn before it ran (a companion
                    session's access gate, a sender limit): the message the
                    pane shows was never delivered, so unlock the composer and
                    say why. `reason` is the nack's kind; `kind`/`message` are
-                   read too so a richer nack reads the same way an error does. */
+                   read too so a richer nack reads the same way an error does.
+                   A nack that only says `sender_limit` after an `error`
+                   frame already named WHICH limit keeps that sentence. */
                 console.error(label + ': message refused', frame);
-                state.err = errorCopy(frame.message, frame.reason || frame.kind, opts.noun);
-                state.errKind = String(frame.reason || frame.kind || '');
-                state.stream = ''; state.busy = false; onUpdate();
+                var reason = String(frame.reason || frame.kind || '');
+                var keep = /^sender_limit/i.test(reason) && state.err && PRE_PERSIST_KINDS.test(String(state.errKind || ''));
+                if (!keep) {
+                  state.err = errorCopy(frame.message, reason, opts.noun);
+                  state.errKind = reason;
+                }
+                state.stream = ''; state.busy = false;
+                takeBack();
+                onUpdate();
+              } else if (frame.type === 'user_message_ack') {
+                /* Persisted: from here on a failure is the answer's, and the
+                   question stays in the transcript. */
+                if (state.pending && frame.client_msg_id === state.pending.id) state.pending = null;
               }
             };
+            /* The row pushed at send time stood for a message the server has
+               now said it never persisted: out of the transcript, back into
+               the draft, and the page told (text + extra) so its composer and
+               staged chip can be restored. Once per submit. */
+            function takeBack() {
+              var pending = state.pending;
+              if (!pending) return;
+              state.pending = null;
+              var row = state.msgs[pending.index];
+              if (row && row.role === 'user' && row.text === pending.text) state.msgs.splice(pending.index, 1);
+              if (!state.draft) state.draft = pending.text;
+              if (opts.onRefused) {
+                try { opts.onRefused(pending.text, pending.extra); } catch (e) { console.error(label + ': onRefused failed', e); }
+              }
+            }
             /* A socket that dies BEFORE it opens has to fail the open, not
                just paint an error: the pending `send` would otherwise never
                settle (no fallback, no retry), and the dead socket would sit
@@ -511,7 +575,12 @@
           }
           // Frame shape is the web-chat protocol's, not this module's — see
           // app/api/notifications_ws.py and the chat page's own sender.
-          state.socket.send(JSON.stringify(Object.assign({ type: 'user_msg', text: text }, extra || {})));
+          // `client_msg_id` is what the server names its refusal of THIS
+          // submit with (a sender-limit nack is sent only for a frame that
+          // carries one); `pending` is what a refusal takes back.
+          var submitId = newSubmitId();
+          state.socket.send(JSON.stringify(Object.assign({ type: 'user_msg', text: text }, extra || {}, { client_msg_id: submitId })));
+          state.pending = { id: submitId, text: text, extra: extra || null, index: state.msgs.length };
           state.msgs.push({ role: 'user', text: text });
           state.draft = ''; state.busy = true; state.err = null; state.errKind = null; state.stream = '';
           onUpdate();

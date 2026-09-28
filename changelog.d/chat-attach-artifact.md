@@ -15,3 +15,21 @@
   conversation's title comes from the question. Audit action
   `chat.artifact_attached` (ids and a count only). See `docs/artifacts.md` →
   *Attaching an artifact to the conversation you are in*.
+
+### Fixed
+- **The Preview pane and the artifact companion name the limit that
+  actually refused a message.** Every budget-like refusal used to read as
+  "this agent has used its budget for the month" — including the sender's
+  daily spend cap (`chat.daily_anthropic_spend_usd`), which resets at
+  midnight UTC. The daily cap, the per-conversation token budget, the hourly
+  message rate, the agent's monthly budget and an upstream provider rate
+  limit now each get their own sentence, matched on the server's frame kind
+  first.
+- **A companion message the server refuses before persisting it (a sending
+  limit, a refused attachment) comes back to the composer** — also after a
+  page reload that re-adopted the conversation, where the composer was
+  cleared with nothing to show for it. The bubble that stood for the
+  undelivered message is removed, the question and its staged quote are
+  restored, and the error box says which limit refused it. The companion and
+  builder previews now send a per-message `client_msg_id`, so the server's
+  refusal names the message it answers.

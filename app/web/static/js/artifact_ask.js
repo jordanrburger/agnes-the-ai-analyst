@@ -270,6 +270,17 @@
     },
     sessionKey: function () { return ref + "|" + version; },
     onUpdate: render,
+    /* A send the server refused BEFORE persisting it (a sender limit, a
+       refused attachment): the service has already taken the bubble back;
+       the question returns to the composer and the quote it carried is
+       staged again, exactly as a send that could not start a session
+       leaves them. Found live after a reload that adopted the session —
+       the composer was cleared with nothing to show for it. */
+    onRefused: function (text, extra) {
+      if (composer && !composer.value.trim()) composer.value = text || "";
+      var sel = extra && extra.selection;
+      if (sel && sel.exact && !staged) stage(sel);
+    },
   });
 
   function revealLinks(root) {

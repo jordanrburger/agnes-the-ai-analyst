@@ -363,7 +363,9 @@ def test_the_toolbar_carries_the_open_in_full_chat_button(web_client, owner_head
 def test_builder_preview_keeps_the_plain_send_frame_and_accepts_extras():
     js = PREVIEW_JS.read_text()
     assert "function send(text, extra)" in js
-    assert "Object.assign({ type: 'user_msg', text: text }, extra || {})" in js
+    # The extras ride beside `text`; the per-submit id the server names its
+    # refusal with is added last (tests/test_builder_preview_frames.py).
+    assert "Object.assign({ type: 'user_msg', text: text }, extra || {}, { client_msg_id: submitId })" in js
     assert "companion_access" in js
 
 
