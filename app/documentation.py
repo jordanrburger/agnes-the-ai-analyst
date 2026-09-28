@@ -347,17 +347,22 @@ _STOP_WORDS = frozenset(
 _MD_LINK_RE = re.compile(r"\[([^\[\]]*)\]\([^)]*\)")
 
 
-def _snippet(prose: str, terms: list[str], width: int = 200) -> str:
-    """The prose line matching the most terms, with its Markdown stripped."""
+def _snippet(prose: str, terms: list[str], *, brand: str, width: int = 200) -> str:
+    """The prose line matching the most terms, with its Markdown stripped.
+
+    Lines are MATCHED as the instance shows them (brand substituted) but
+    CLEANED before substitution, so Markdown stripping never eats characters
+    that belong to the brand itself (an ``Acme_AI`` stays ``Acme_AI``)."""
     best, best_hits = "", 0
     for line in prose.splitlines():
         text = line.strip()
         if not text or text.startswith("#") or set(text) <= set("|-: "):
             continue
-        hits = sum(t in text.lower() for t in terms)
+        hits = sum(t in substitute(text, brand=brand, server_url="").lower() for t in terms)
         if hits > best_hits:
             best, best_hits = text, hits
     clean = re.sub(r"[`*_]", "", _MD_LINK_RE.sub(r"\1", best)).strip(" -|>")
+    clean = substitute(clean, brand=brand, server_url="")
     return clean[:width] + ("…" if len(clean) > width else "")
 
 
@@ -411,7 +416,7 @@ def search(query: str, *, brand: str, limit: int = 10) -> list[tuple[DocPage, in
         if phrase and any(phrase in field for field in (title, summary, heads, body)):
             score += 8
         if score:
-            ranked.append((page, score, _snippet(_FENCE_RE.sub("", shown_body), terms)))
+            ranked.append((page, score, _snippet(page.prose(), terms, brand=brand)))
     ranked.sort(key=lambda r: -r[1])
     return ranked[:limit]
 

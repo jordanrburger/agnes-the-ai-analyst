@@ -199,6 +199,8 @@ def test_search_finds_the_brand_the_instance_shows(docs_dir):
     assert [p.slug for p, _s, _snip in results] == ["getting-started"]
     assert results[0][2] == "Welcome to Acme."
     assert documentation.search("brand", brand="Acme") == []
+    # Markdown cleanup runs before substitution: it must not eat the brand's own characters.
+    assert documentation.search("acme", brand="Acme_AI")[0][2] == "Welcome to Acme_AI."
 
 
 def test_api_page_urls_use_the_public_origin(seeded_app, two_pages, monkeypatch):
