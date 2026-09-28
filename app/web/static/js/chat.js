@@ -7026,6 +7026,127 @@ function _withholdOpenTableHead(text) {
   return t;
 }
 
+// ---------- Block sealing ------------------------------------------------------
+// Re-rendering the WHOLE accumulated text every tick made a long answer cost
+// O(n²) parse work and rebuilt every node of the bubble ~7×/s for its entire
+// stream (#2951). A markdown block that has closed cannot change any more —
+// block structure ends at a blank line outside a fence — so closed blocks are
+// parsed and painted ONCE and kept; each tick re-parses only the open tail
+// and replaces only the tail's nodes. web/gates/chat-stream.spec.ts is the
+// ratchet on both counts. Finalize still repaints the whole answer from the
+// server's content, so a boundary this splitter gets wrong (a reference-style
+// link defined below the block that uses it, a raw <pre> spanning blank
+// lines) shows for the stream only, never in the finished bubble.
+//
+// The cache is keyed on the body ELEMENT: every path that opens a fresh
+// bubble makes a new one, so a stale entry can never describe the wrong
+// bubble; the full repaints (flush, finalize) drop the key explicitly.
+let _sealBody = null; // the .msg-body the two counters below describe
+let _sealedLen = 0; // chars of the visible text painted as sealed blocks
+let _sealedNodes = 0; // leading childNodes of _sealBody that ARE those blocks
+
+/** Server-stamped kill switch (`features.chat_stream_block_sealing`), read
+ *  per paint so the page needs no reload to honour a flip on next stream. */
+function _streamSealingEnabled() {
+  return document.body.dataset.streamBlockSealing !== "0";
+}
+
+/** A fence delimiter line as marked reads it: up to three spaces, then a run
+ *  of three or more backticks or tildes at the START of the line. Not the
+ *  anywhere-in-text ``` that _streamingSafeText pairs — that one guards the
+ *  wire trailers and errs towards withholding; this one must match marked,
+ *  or a blank line inside a code block would seal half of it. */
+const _FENCE_LINE_RE = /^ {0,3}(`{3,}|~{3,})/;
+/** A line that CONTINUES the block above a blank line rather than opening a
+ *  new one: indented (a list item's lazy paragraph, indented code) or a list
+ *  marker (the next item of a loose list — splitting there would restart the
+ *  numbering and drop the list's `loose` spacing). */
+const _CONTINUES_BLOCK_RE = /^(?: {4}|\t| {0,3}(?:[-*+]|\d{1,9}[.)])(?:\s|$))/;
+
+/** The furthest offset in `text` at or after `from` where every block before
+ *  it is closed: the end of a blank line outside a fence whose next non-blank
+ *  line opens a fresh block. `from` is always a line start (a previous cut
+ *  or 0). The last line is never classified — it is still streaming. */
+function _lastSealableBoundary(text, from) {
+  let cut = from;
+  let pos = from;
+  let fence = null; // the opener's delimiter run while inside a fence
+  let pendingBlank = -1; // end offset of the latest blank line, awaiting its next line
+  while (pos < text.length) {
+    const nl = text.indexOf("\n", pos);
+    if (nl === -1) break;
+    const line = text.slice(pos, nl);
+    pos = nl + 1;
+    if (fence) {
+      const m = _FENCE_LINE_RE.exec(line);
+      if (m && m[1][0] === fence[0] && m[1].length >= fence.length && !line.slice(m[0].length).trim()) {
+        fence = null;
+      }
+      continue;
+    }
+    const opener = _FENCE_LINE_RE.exec(line);
+    if (opener) {
+      fence = opener[1];
+      if (pendingBlank !== -1) cut = pendingBlank; // a fence opens a new block
+      pendingBlank = -1;
+    } else if (!line.trim()) {
+      pendingBlank = pos; // consecutive blanks: the cut moves to after the last
+    } else {
+      if (pendingBlank !== -1 && !_CONTINUES_BLOCK_RE.test(line)) cut = pendingBlank;
+      pendingBlank = -1;
+    }
+  }
+  return cut;
+}
+
+/** Render `markdown` through the one sanitizing path and append its nodes.
+ *  A detached <div> rather than a <template>: enhanceTables wraps each table
+ *  in a scroll container via parentElement, which a fragment's children lack. */
+function _appendRenderedBlocks(body, markdown) {
+  if (!markdown) return;
+  const box = document.createElement("div");
+  box.innerHTML = renderAnswerMarkdown(markdown);
+  // Tables are part of the answer's SHAPE, not a finishing touch: marked's
+  // bare <table> has no border, no padding and a centered bold header, so
+  // until finalize a streamed table looked like a different widget from
+  // the one the turn ends with (TCRD-288). The pass is cheap — a wrap, a
+  // class, a click handler per header cell — and idempotent; the heavy
+  // passes (highlight.js, mermaid) still wait for the final content. A sort
+  // or a horizontal scroll made while a table is still growing lasts until
+  // the next tick — the table settles at finalize, which is when those are
+  // worth doing anyway.
+  enhanceTables(box);
+  body.append(...box.childNodes);
+}
+
+/** Paint `visible` into `body`: sealed blocks stay, the open tail is redrawn. */
+function _paintStreamingBody(body, visible) {
+  if (!_streamSealingEnabled()) {
+    _sealBody = null;
+    body.innerHTML = renderAnswerMarkdown(visible);
+    enhanceTables(body);
+    return;
+  }
+  // `visible` is a prefix of the append-only accumulated text, so a sealed
+  // prefix is stable — unless the safe-text guard withheld MORE than last tick
+  // (it withholds at most the trailing partial block, which is never sealed;
+  // the check is a belt for a future guard that holds back more).
+  if (_sealBody !== body || visible.length < _sealedLen) {
+    _sealBody = body;
+    _sealedLen = 0;
+    _sealedNodes = 0;
+    body.replaceChildren();
+  }
+  while (body.childNodes.length > _sealedNodes) body.lastChild.remove();
+  const cut = _lastSealableBoundary(visible, _sealedLen);
+  if (cut > _sealedLen) {
+    _appendRenderedBlocks(body, visible.slice(_sealedLen, cut));
+    _sealedLen = cut;
+    _sealedNodes = body.childNodes.length;
+  }
+  _appendRenderedBlocks(body, visible.slice(_sealedLen));
+}
+
 function _scheduleStreamRender() {
   const now = performance.now();
   const since = now - _streamLastRender;
@@ -7049,19 +7170,9 @@ function _renderStreamingMarkdown() {
     currentAssistantArticle.classList.toggle("is-trailing", _inWithheldTrailer(currentAssistantText));
   }
   try {
-    currentAssistantBody.innerHTML = renderAnswerMarkdown(visible);
-    // Tables are part of the answer's SHAPE, not a finishing touch: marked's
-    // bare <table> has no border, no padding and a centered bold header, so
-    // until finalize a streamed table looked like a different widget from
-    // the one the turn ends with (TCRD-288). The pass is cheap — a wrap, a
-    // class, a click handler per header cell — and idempotent, so running
-    // it on every repaint costs nothing the reader can measure; the heavy
-    // passes (highlight.js, mermaid) still wait for the final content. The
-    // repaint replaces the DOM, so a sort or a horizontal scroll made while
-    // the table is still growing lasts until the next tick — the table
-    // settles at finalize, which is when those are worth doing anyway.
-    enhanceTables(currentAssistantBody);
+    _paintStreamingBody(currentAssistantBody, visible);
   } catch (_e) {
+    _sealBody = null;
     currentAssistantBody.textContent = visible;
   }
   // The chips do not have to wait for the turn to end. The trailer streams
@@ -7103,6 +7214,7 @@ function _flushStreamingTail() {
     _streamRenderTimer = null;
   }
   if (!currentAssistantBody) return;
+  _sealBody = null; // a full repaint below; the sealed-node count no longer holds
   try {
     currentAssistantBody.innerHTML = renderAnswerMarkdown(currentAssistantText);
     // Same light table pass as the live painter: this repaint replaces the
@@ -7265,6 +7377,7 @@ function finalizeAssistantMessage(frame) {
   _turnSealedArticles = [];
   if (currentAssistantArticle && currentAssistantBody) {
     currentAssistantArticle.classList.remove("is-streaming", "is-trailing");
+    _sealBody = null;
     currentAssistantBody.innerHTML = renderAnswerMarkdown(tail);
     enhanceCodeBlocks(currentAssistantBody);
     enhanceTables(currentAssistantBody);
@@ -13417,3 +13530,21 @@ if (_recoveredDraftAttachments.length) {
     revealConversation: () => hideCapabilities(),
   }).catch(() => {});
 })();
+
+// ---------- Streaming render benchmark hook (opt-in, test only) --------------
+// web/gates/chat-stream.spec.ts replays a fixed long answer through the live
+// painter and counts what marked.parse and the DOM see (#2951). chat.js is an
+// ES module, so nothing here is reachable from the page without an explicit
+// export — and this one exists only when the flag was set BEFORE the module
+// evaluated (Playwright's addInitScript); a production page never sets it, so
+// a production page never carries the hook.
+if (window.__AGNES_STREAM_BENCH__ === true) {
+  window.__agnesStreamBench = Object.freeze({
+    appendToken,
+    renderNow: _renderStreamingMarkdown,
+    reset: _resetStreamingState,
+    currentBody: () => currentAssistantBody,
+    renderAnswerMarkdown,
+    enhanceTables,
+  });
+}

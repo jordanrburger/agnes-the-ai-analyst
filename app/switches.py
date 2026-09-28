@@ -228,6 +228,32 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_stream_block_sealing",
+        config_keys=("features", "chat_stream_block_sealing"),
+        env_var="AGNES_CHAT_STREAM_BLOCK_SEALING",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "How the web chat paints a streaming answer. ON (the default): a "
+            "markdown block that has closed — block structure ends at a blank "
+            "line outside a code fence — is rendered once and kept, and each "
+            "tick re-renders only the open tail, so a long answer costs linear "
+            "parse work and the finished part of the bubble is never rebuilt. "
+            "OFF: the pre-existing painter, which hands the whole accumulated "
+            "answer to the markdown renderer on every tick and replaces every "
+            "node of the bubble — quadratic in the answer's length, kept as a "
+            "kill switch in case a streamed answer renders wrongly under "
+            "sealing. Both paths go through the same sanitizing renderer and "
+            "the finished bubble is always repainted whole at the end of the "
+            "turn, so the switch changes WHEN a block is painted, never what. "
+            "Read per render, so a flip reaches the next streamed answer "
+            "without a reload. The gate is web/gates/chat-stream.spec.ts."
+        ),
+    ),
+    Switch(
         name="guardrails",
         config_keys=("guardrails", "enabled"),
         env_var="AGNES_GUARDRAILS_ENABLED",

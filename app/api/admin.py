@@ -3063,6 +3063,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "a silent publish."
             ),
         },
+        "chat_stream_block_sealing": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_stream_block_sealing", True),
+            "hint": (
+                "How the web chat paints a streaming answer. ON (default): a "
+                "closed markdown block is rendered once and kept; each tick "
+                "re-renders only the open tail, so a long answer costs linear "
+                "work and the finished part of the bubble is never rebuilt. OFF: "
+                "the pre-existing painter, which re-renders the whole answer on "
+                "every tick — a kill switch in case a streamed answer renders "
+                "wrongly under sealing. Same sanitizing renderer either way, and "
+                "the finished bubble is always repainted whole at the end of the "
+                "turn. Read per render: a flip reaches the next streamed answer "
+                "without a reload."
+            ),
+        },
         "onboarding_enabled": {
             "kind": "bool",
             "default": _flag_default("features", "onboarding_enabled", True),

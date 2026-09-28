@@ -588,19 +588,32 @@ def test_streaming_renders_markdown_not_textcontent():
     assert "_scheduleStreamRender()" in body
     # The PER-PAINT path only: _flushStreamingTail/_resetStreamingState run
     # once at close-out and legitimately finish the bubble — the throttled
-    # painter is what must stay light.
-    stream = js[js.index("function _renderStreamingMarkdown") : js.index("function _flushStreamingTail")]
+    # painter is what must stay light. Since #2951 the painter is the block
+    # sealer (_paintStreamingBody and its helpers, declared just above
+    # _scheduleStreamRender) plus _renderStreamingMarkdown itself.
+    stream = js[js.index("// ---------- Block sealing") : js.index("function _flushStreamingTail")]
+    assert "function _paintStreamingBody" in stream
     assert "renderAnswerMarkdown(" in stream, "streaming and finalize must share the pipeline"
+    assert "marked.parse" not in stream, "every markdown→HTML step goes through renderMarkdownSafe"
     assert "renderMermaidBlocks" not in stream, "no mermaid on partial content"
     assert "enhanceCodeBlocks" not in stream, "heavy enhancement waits for finalize"
     # The LIGHT table pass is the exception (TCRD-288): marked's bare <table>
     # has no border, no padding and a centered bold header, so without it a
-    # streamed table looked like a different widget until finalize.
-    assert "enhanceTables(currentAssistantBody)" in stream, "a streamed table is styled while it grows"
+    # streamed table looked like a different widget until finalize. Both the
+    # sealing path (each rendered chunk) and the kill-switch path (the whole
+    # body) must run it.
+    assert "enhanceTables(box)" in stream, "a streamed block is styled as it is sealed"
+    assert "enhanceTables(body)" in stream, "the kill-switch path styles the table while it grows"
+    # The sealed prefix survives a paint only because the full repaints
+    # invalidate the cache; a full repaint that forgot would leave stale
+    # sealed-node counts describing a bubble that was rebuilt under them.
     flush = js[js.index("function _flushStreamingTail") : js.index("function _resetStreamingState")]
     assert "enhanceTables(currentAssistantBody)" in flush, (
         "the full-text flush replaces the DOM — a cancelled/error frame must not un-style the table"
     )
+    assert "_sealBody = null" in flush, "the flush repaint must drop the seal cache"
+    fin = js[js.index("function finalizeAssistantMessage") : js.index("// ---------- Inline tool-call blocks")]
+    assert "_sealBody = null" in fin, "finalize repaints the whole bubble and must drop the seal cache"
 
 
 def test_finalize_clears_the_stream_timer():

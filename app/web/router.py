@@ -13062,6 +13062,12 @@ async def chat_page(
 
     ctx["upload_accept"] = picker_accept("image", "document")
     ctx["upload_hint"] = picker_hint("image", "document")
+    # The streaming painter's kill switch (`features.chat_stream_block_sealing`),
+    # stamped on <body> for chat.js. Resolved per request, not at import, so an
+    # admin's flip in /admin/server-config reaches the next page load.
+    from app.switches import switch_value
+
+    ctx["chat_stream_block_sealing"] = bool(switch_value("chat_stream_block_sealing"))
     return templates.TemplateResponse(request, "chat.html", ctx)
 
 
