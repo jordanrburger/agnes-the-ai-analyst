@@ -1,0 +1,90 @@
+---
+title: Metrics, definitions and the glossary
+summary: Find your organization's agreed definitions of metrics and business terms, make sure answers use them, and report an answer that looks wrong.
+section: Working with data
+order: 20
+---
+
+Ask three people to calculate "monthly recurring revenue" and you can get three different numbers. One excludes trials, one counts refunds, one uses a different date. {{ brand }} avoids this by keeping **canonical definitions**: the metrics and business terms your organization has agreed on. When a registered definition exists, the agent is instructed to use it rather than invent its own calculation.
+
+## Where to find definitions
+
+Open [Definitions](/semantic-layer). The page has three tabs:
+
+| Tab | What it lists |
+|---|---|
+| **Semantic models** | Structured descriptions of your data: which tables exist, how they relate, and which metrics are defined on them. Open a model to browse its contents. |
+| **All metrics** | Every registered metric you can see, whichever model it came from. |
+| **All glossary** | Business terms and what they mean here, such as "active customer" or "churned account". |
+
+To go straight to a list, open [All metrics](/semantic-layer?tab=all_metrics) or [All glossary](/semantic-layer?tab=all_glossary). When a search finds nothing on the tab you are on, the page tells you which of the other tabs has matches.
+
+### Reading a metric
+
+Click a metric to expand it. Depending on how it was defined, you'll see:
+
+- a description of what it measures
+- its type, unit and **grain** (the level it's calculated at, such as per customer per month)
+- the tables it uses and the **dimensions** you can break it down by
+- **synonyms**, other names people use for it
+- the SQL that calculates it and, sometimes, **Variants** (ready-made breakdowns)
+- **Notes** with caveats, such as "excludes internal test accounts"
+
+If a metric belongs to a semantic model, **Open in the model** takes you to the full context.
+
+### Glossary terms
+
+A glossary term is a short, authoritative definition of a business word. When your question uses such a word, the agent looks it up before writing a query, so "active customer" means the same thing in your answer as it does in everyone else's.
+
+## Getting answers that use the definitions
+
+The agent checks for registered metrics and glossary terms on its own. You still get the most reliable answers by being explicit:
+
+- **Name the metric.** *"What was MRR last quarter, using our registered MRR definition?"*
+- **Ask what the definition is first** when you're unsure: *"How do we define net revenue retention? Show me the definition before calculating."*
+- **Ask for the breakdown by name** when a metric has variants: *"Use the by-region variant of gross margin."*
+- **Say when you want something different.** If you need a custom version, such as revenue including trials, say so. The agent should then tell you where it departed from the standard definition.
+
+If a term isn't defined anywhere, the agent should tell you so or ask what you mean, not guess. If you agree on a definition during the conversation, the agent can offer to submit it so it's recorded for everyone. An admin's submission takes effect straight away. Anyone else's goes to an admin for review.
+
+### Check the sources on an answer
+
+In the web chat, an answer that contains figures shows a **Sources** row listing the tables, metrics, glossary terms and documents it relied on. Click a source to see its details. A source that nothing in the answer actually ran on is marked as unverified. If the row says **none declared**, the answer named no source for its figures.
+
+Some answers also show an **Assumptions** row with the choices made along the way, such as treating "this year" as "up to today". An assumption marked **on own judgment** is one that nothing in your question, the definitions or the data decided. Read these before sharing a number.
+
+## When an answer looks wrong
+
+You're usually the first person to notice when a number doesn't make sense, so it's worth telling someone. Flagging it is how definitions get fixed.
+
+- **In chat, ask the agent to flag it.** For example: *"This churn number looks too high. Please flag it as a semantic-layer issue."* The agent files a report with your question, the SQL and the metric it used, and your comment. The agent may also offer to flag an answer it couldn't fully back up. It asks you first and never files silently.
+- **From the command line**, file the same report yourself:
+
+  ```bash
+  agnes semantic-model feedback submit "What was churn in March?" \
+      --metric churn/monthly_churn --comment "Counts paused accounts as churned"
+  ```
+
+This kind of reporting isn't available on every instance. If it's missing on yours, the agent or the CLI will tell you. Admins review these reports and fix the definition, the data or the documentation. Only the question is required, so report it even if you can't say exactly what's wrong. A concept that has no definition at all is exactly the kind of gap admins want to hear about.
+
+For problems that aren't about definitions, such as a query that fails or a feature that doesn't work, see [Troubleshooting and getting help](/documentation/troubleshooting).
+
+## Best practices
+
+- **Look before you calculate.** Check [All metrics](/semantic-layer?tab=all_metrics) before building a KPI from scratch. It probably already exists.
+- **Use the agreed words.** If the glossary calls it an "active account", use that phrase. Synonyms are matched, but exact terms are clearest.
+- **Keep the period explicit.** "Q2 2026" is better than "last quarter". For an open period like "this year", the agent counts up to today unless you say otherwise.
+- **Read the Notes.** Caveats in a metric's notes, such as excluded segments or late-arriving data, often explain a surprising number.
+- **Don't paste a definition into every chat.** If you keep repeating a rule, it belongs in the definitions or in shared knowledge. Ask your admin, or ask the agent to submit it. See [Knowledge and memory](/documentation/corporate-memory).
+- **Flag, don't work around.** If a definition is wrong, report it rather than quietly using your own version. Everyone else is still getting the wrong number.
+
+## From the command line
+
+With the {{ brand }} CLI (see [The {{ brand }} CLI and Claude Code](/documentation/cli-and-claude-code)):
+
+```bash
+agnes catalog --metrics                      # list registered metrics and categories
+agnes catalog --metrics --show revenue/mrr   # one metric's SQL, rules and notes
+agnes glossary search "active customer"      # what a business term means here
+agnes search "retention"                     # search metrics, glossary, tables and documents together
+```

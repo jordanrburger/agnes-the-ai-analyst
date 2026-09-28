@@ -5020,6 +5020,20 @@ declaration whose app row is gone. Caps (`tables_max_tables_per_app`,
 
 - /api/debug/throw
 
+### `/api/documentation` — The user guide shipped with the instance (user-facing)
+
+The pages in `app/user_docs/` (the same ones `/documentation` renders), with
+the instance's brand and URL substituted. A page whose feature is switched off
+on this instance is neither listed nor served (404). Any authenticated user.
+
+- /api/documentation — list in index order; `?q=` ranks by match and adds
+  `score` + `snippet`; `?limit=` (1–100, default 50).
+- /api/documentation/{slug} — one page: `markdown`, `headings`, `url`, plus
+  the list fields.
+
+CLI: `agnes docs list [TERM…] [--limit N] [--json]` and `agnes docs show
+<slug> [--raw] [--json]`. MCP: `documentation_search` and `documentation_get`.
+
 ### `/api/glossary` — Keboola-imported business-term glossary (user-facing)
 
 Read/search over `glossary_terms`, populated by the Keboola semantic-layer

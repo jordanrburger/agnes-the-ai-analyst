@@ -339,6 +339,11 @@
       "seed": "library-connected"
     },
     {
+      "path": "/documentation",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
       "path": "/documentation/api",
       "maxDiffRatio": 0.001,
       "masks": [],

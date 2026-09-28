@@ -1,0 +1,163 @@
+---
+title: Artifacts
+summary: Publish a report, dashboard or write-up as a document with a stable link, share it with the right people, and collect comments on it.
+section: Building with Agnes
+order: 30
+requires: artifacts
+---
+
+## What an artifact is
+
+An artifact is a self-contained HTML or Markdown document — a report, a
+one-pager, a dashboard, a diagram — published at a **stable link**. You keep
+improving it and publishing new versions; the link stays the same, so
+everyone you sent it to always sees the current version.
+
+Artifacts are served from their own address, separate from the rest of
+{{ brand }}. Each one has:
+
+- **Versions.** Every publish is a new numbered version; older versions stay
+  available.
+- **Sharing.** Groups and individual people get a role; the link can be
+  limited to them, open to everyone signed in, or public.
+- **Comments.** Readers can comment on a passage or on the whole document.
+- **Optional live data.** An artifact can carry queries that refresh, so a
+  dashboard shows current numbers rather than a pasted snapshot.
+
+All your artifacts, and the ones shared with you, are listed at
+[Artifacts](/artifacts).
+
+## Creating one
+
+There are three ways in:
+
+- **From a chat.** Ask {{ brand }} to write the result as an HTML or
+  Markdown file ("put this analysis in a one-page HTML report"). An `.html`
+  or `.md` file in the chat has a **Publish** action: give it a title, pick
+  who can open the link and, optionally, a design system.
+- **From your Library.** An HTML or Markdown file in your [Library](/library)
+  has the same **Publish** action.
+- **Directly.** At [Artifacts](/artifacts), choose **New artifact** and
+  upload an HTML or Markdown file, or paste Markdown.
+
+A **design system** gives an artifact your organization's colours, fonts and
+components. Browse the available ones at
+[Design systems](/artifacts/design-systems).
+
+## Sharing
+
+Open the artifact from [Artifacts](/artifacts) and use **Share** (the
+**People & access** section). Give groups — or, as the owner, individual
+people — one of three roles:
+
+| Role | Can |
+|---|---|
+| **Reader** | Read it, and comment while commenting is open to everyone who can open it |
+| **Commenter** | Read and comment, always |
+| **Editor** | Publish new versions, change settings and handle comments |
+
+Then choose **who can open the link**:
+
+- **Only the people and groups above**
+- **Everyone signed in** to {{ brand }}
+- **Public link** — anyone who has the link, including people outside your
+  organization. As the owner you can protect a public link with a
+  **password**. Your admins may have turned public links off for the whole
+  instance.
+
+People outside {{ brand }} can read a public link but cannot comment.
+Only the owner can share, make the link public, set a password or
+**rotate the link** (issue a new address and retire the old one). People you
+add directly can be notified — by email, or in their linked Slack or
+Telegram — when your instance has those set up.
+
+Two more switches control comments: whether anyone who can open the
+artifact may comment, and whether everyone sees all comments or each person
+sees only their own.
+
+## Comments and versions
+
+The idea is simple: **the author publishes versions, everyone else
+comments.**
+
+- **Passage comment** — select text on the document and comment on it.
+- **Document comment** — a longer note about the whole version, for example
+  a full suggested rewrite. This is also what a reader's own AI assistant
+  posts.
+
+As the author, read the open comments, publish a new version that takes
+them into account, and mark each comment **addressed** in that version (or
+dismiss it with a note). An Editor can **pin** a specific version as the one
+the link shows, go back to the latest, and **compare** any version with the
+current one.
+
+When the document is agreed, set its lifecycle to **Final**: readers see a
+Final badge and new comments are no longer accepted. **Draft** is for work
+in progress.
+
+## Live data
+
+An artifact can include named queries that run against the data in
+{{ brand }} and fill charts and tables inside the document. There are two
+ways they can run:
+
+- **Shared** — the queries run once for everyone, under an account your
+  admin manages, and every reader sees the same numbers. Good for a team
+  dashboard.
+- **Per reader** — each query runs as the person reading, so everyone sees
+  only the rows they are allowed to see. Good for a "my accounts" report.
+  Publishing per-reader data needs an admin to approve you as a live-data
+  author, and each version is security-checked before its data is shown.
+
+Live data is easiest to set up with an assistant: ask it to add live
+queries to your artifact, or use the `agnes artifact data-settings` command.
+
+## Following and presenting
+
+- **Watch** an artifact someone shared with you — the *Watch* toggle on its
+  row at [Artifacts](/artifacts) — to be told about new versions and
+  comments. Manage what you watch and where the updates go at
+  [Artifact watches](/me/artifact-watches).
+- **Present** shows an artifact as slides — choose *Present* in the
+  document's reader menu (authors can switch the reader menu and the
+  Present option off).
+- The reader menu can also open the document **in a {{ brand }} chat**, so
+  you can ask questions about it or have {{ brand }} work with its data.
+
+## Best practices
+
+- **Summarise at the top.** Lead with the answer, then the detail. Many
+  readers only read the first screen.
+- **Publish early, share narrowly.** Start with the people and groups who
+  need it; widen to everyone signed in, or a public link, only when needed.
+- **Never put secrets or personal data in a public artifact.** A public
+  link can be forwarded; a password helps, but treat a public artifact as
+  public.
+- **Keep one link per topic.** Publish a new version rather than a new
+  artifact, so bookmarks and shared links keep working.
+- **Say which version you mean.** When you ask for feedback, point people at
+  the version number, and close the loop by marking comments addressed.
+- **Mark it Final** once agreed, so nobody keeps commenting on a closed
+  discussion.
+- **Prefer live data over pasted numbers** for anything people will check
+  again next week, and say in the document when the data was refreshed.
+
+## For technical users: CLI
+
+```bash
+agnes artifact create --html report.html --title "Q3 review"
+agnes artifact create --markdown notes.md
+agnes artifact update <id> --html report.html --base-version 3 \
+    --summary "Q3 revenue by region." --keywords revenue,q3
+agnes artifact list --status draft
+agnes artifact share <id> --group <group-id> --level commenter
+agnes artifact share <id> --user someone@example.com --level reader
+agnes artifact comments <id> --status open
+agnes artifact comment-status <id> <thread_id> --addressed-in 4
+agnes artifact settings <id> --status final
+agnes artifact links <id>          # the reader link and friends
+```
+
+Wherever a command takes `<id>`, the reader link works too. In Claude Code,
+the bundled artifact publishing skills let your assistant create, update and
+comment on artifacts for you.
