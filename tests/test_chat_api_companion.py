@@ -168,3 +168,38 @@ def test_the_duckdb_backend_answers_a_typed_501_and_stores_nothing(api):
     assert "companion" in body["feature"]
     assert _sessions_of(api, ANALYST["email"]) == []
     assert not [a for a in api["state"]["audits"] if a["action"] == "chat.session.create"]
+
+
+def test_a_reopened_companion_subject_shows_its_pinned_version_not_head(monkeypatch):
+    """The listing's "Discussing" line for a companion comes from the version
+    the session is BOUND to, and two companions on one artifact pinned to
+    different versions resolve separately — a later publication never moves
+    an existing conversation's subject to the new head."""
+    from types import SimpleNamespace
+
+    from app.api import chat as chat_mod
+    from app.chat.profiles import ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG
+
+    calls: list[tuple] = []
+
+    def fake_summary(profile, subject, user, *, version=None):
+        calls.append((profile, subject, version))
+        return {"kind": "artifact", "title": "T", "version": version if version is not None else 9, "url": "/x"}
+
+    monkeypatch.setattr(chat_mod, "profile_subject_summary", fake_summary)
+
+    def companion(version):
+        return SimpleNamespace(
+            profile=ARTIFACT_COMPANION_SLUG,
+            profile_subject_id="art-1",
+            profile_context={"artifact_id": "art-1", "version": version, "agent_id": None, "pin_fingerprint": None},
+        )
+
+    v2, v3 = companion(2), companion(3)
+    discuss = SimpleNamespace(profile=ARTIFACT_DISCUSS_SLUG, profile_subject_id="art-1", profile_context=None)
+    subject_map = chat_mod._resolve_session_subjects([v2, v3, discuss], {"id": "u1"})
+    subject_of = chat_mod._subject_resolver(subject_map)
+    assert subject_of(v2)["version"] == 2
+    assert subject_of(v3)["version"] == 3
+    assert subject_of(discuss)["version"] == 9  # discuss shows the head
+    assert (ARTIFACT_DISCUSS_SLUG, "art-1", None) in calls

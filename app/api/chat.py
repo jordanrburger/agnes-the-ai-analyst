@@ -547,30 +547,42 @@ def _resolve_session_subjects(sessions: list[Any], user: dict) -> dict[tuple[str
     which does an artifact read and a grant check. Meant to run inside ONE
     `asyncio.to_thread` call per listing, never one thread hop per session,
     so the event loop is blocked for the whole projection exactly once."""
-    resolved: dict[tuple[str, str], dict | None] = {}
+    resolved: dict[tuple[str, str, int | None], dict | None] = {}
     for s in sessions:
-        profile = getattr(s, "profile", None)
-        subject = getattr(s, "profile_subject_id", None)
-        if not profile or not subject:
+        key = _subject_key(s)
+        if key is None or key in resolved or len(resolved) >= SESSION_SUBJECT_RESOLUTION_CAP:
             continue
-        key = (profile, subject)
-        if key in resolved or len(resolved) >= SESSION_SUBJECT_RESOLUTION_CAP:
-            continue
-        resolved[key] = profile_subject_summary(profile, subject, user)
+        profile, subject, version = key
+        resolved[key] = profile_subject_summary(profile, subject, user, version=version)
     return resolved
 
 
-def _subject_resolver(subject_map: dict[tuple[str, str], dict | None]) -> Callable[[Any], dict | None]:
+def _subject_key(s: Any) -> tuple[str, str, int | None] | None:
+    """``(profile, subject, pinned version)`` for a profiled session, else
+    ``None``. A companion is bound to ONE version (its stored binding), so
+    its "Discussing" line names that version and two companions on the same
+    artifact pinned to different versions resolve separately; every other
+    profile keys on ``None`` and shows the head."""
+    profile = getattr(s, "profile", None)
+    subject = getattr(s, "profile_subject_id", None)
+    if not profile or not subject:
+        return None
+    version = None
+    if profile == ARTIFACT_COMPANION_SLUG:
+        stored = getattr(s, "profile_context", None)
+        raw = stored.get("version") if isinstance(stored, dict) else None
+        version = raw if isinstance(raw, int) and not isinstance(raw, bool) else None
+    return (profile, subject, version)
+
+
+def _subject_resolver(subject_map: dict[tuple[str, str, int | None], dict | None]) -> Callable[[Any], dict | None]:
     """``_session_row``'s ``subject`` lookup for one listing — a pure dict
     lookup into ``subject_map``, already resolved off the event loop by
     :func:`_resolve_session_subjects`."""
 
     def _subject_of(s: Any) -> dict | None:
-        profile = getattr(s, "profile", None)
-        subject = getattr(s, "profile_subject_id", None)
-        if not profile or not subject:
-            return None
-        return subject_map.get((profile, subject))
+        key = _subject_key(s)
+        return None if key is None else subject_map.get(key)
 
     return _subject_of
 
