@@ -88,9 +88,10 @@ talked into setting. With both set the shell loads the bundle from Vite (HMR);
 with the dev server unset it serves the last `pnpm build`.
 
 Only a `spa: true` entry gets a shell handler — a `spa: false` path is still the
-Jinja page. `/admin/data-packages/{package_id}` is the first `spa: true` entry. To see a React
-page at its own URL locally, flip its entry in your working copy and restart
-uvicorn; `web/spa-routes.json` is read once at import.
+Jinja page. `/admin/data-packages/{package_id}` is the first `spa: true` entry,
+so it renders in React at its own URL with no extra step. To preview a page whose
+entry is still `spa: false`, flip it in your working copy and restart uvicorn;
+`web/spa-routes.json` is read once at import.
 
 ## Pilot scorecard
 
