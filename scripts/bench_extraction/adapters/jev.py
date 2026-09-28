@@ -94,9 +94,13 @@ class JevAdapter:
         if "gate" not in self._stages:
             return result
         t0 = time.perf_counter()
-        # A claim with no document text cannot be judged against its evidence;
-        # leave it un-asked, and apply_gate keeps what it was never asked about.
-        claims = [c for c in J.edge_claims(result, [doc]) if c["document"]]
+        # Two kinds of claim are never sent, and apply_gate keeps both unasked:
+        # one with no document text cannot be judged against its evidence, and a
+        # META edge (evidenced_by, possible_duplicate_of) is kept whatever Jev
+        # says. Asking about a meta edge was a wasted call -- and, since any
+        # failed call now fails the document, a failure there would have thrown
+        # away the document's real facts for a verdict nothing reads.
+        claims = [c for c in J.edge_claims(result, [doc]) if c["document"] and not c["meta"]]
         verdicts = self._judge(
             claims,
             questions=J.gate_questions,

@@ -249,3 +249,40 @@ def test_the_same_edge_from_two_documents_is_gated_per_citation():
     per_doc = [arm.run(doc_a), arm.run(doc_b)]
     assert [len(r.edges) for r in per_doc] == [0, 1], "A's citation dropped, B's kept"
     assert {J.edge_key(e) for e in merge(per_doc).edges} == {"|".join(same_edge)}
+
+
+def test_meta_edges_are_never_sent_so_their_failure_cannot_crash_a_document():
+    """Review finding: apply_gate keeps a meta edge whatever Jev says, yet the
+    gate still asked about it -- and once any failed call fails the document, a
+    failure on that unread verdict threw away the document's real facts."""
+    doc = _doc("d1", "Acme is owned by Redwater.")
+    base = _FakeBase(
+        {
+            "d1": ArmResult(
+                nodes=[_node("c:acme", "Acme", "d1"), _node("s:redwater", "Redwater", "d1", "sponsor")],
+                edges=[
+                    _edge("c:acme", "owned_by", "s:redwater", "d1"),
+                    _edge("c:acme", "evidenced_by", "d:1", "d1"),
+                    _edge("c:acme", "possible_duplicate_of", "c:acme-inc", "d1"),
+                ],
+            )
+        }
+    )
+
+    class _MetaFails(_FakeClient):
+        async def system_one(self, state, questions, model=None):
+            self.calls.append(state["claim"])
+            if "evidenced" in state["claim"] or "duplicate" in state["claim"]:
+                raise ConnectionError("would crash the document if asked")
+            return _Res(
+                {
+                    "model": model,
+                    "usage": {},
+                    "answers": {"supported": {"noul": 0.95}, "status": {"choice": "asserted"}},
+                }
+            )
+
+    client = _MetaFails()
+    out = _adapter(base, client, stages=["gate"]).run(doc)
+    assert client.calls == ["Acme is owned by Redwater"], "only the content edge is asked"
+    assert sorted(e["type"] for e in out.edges) == ["evidenced_by", "owned_by", "possible_duplicate_of"]
