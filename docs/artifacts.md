@@ -1757,6 +1757,54 @@ the live-data checks itself:
   cadence and daily cap a manual refresh is, and refuses while a security
   hold is on the version's data.
 
+#### What the chat shows about artifacts (sources and roles)
+
+Both reads name the artifact they answer for: `artifact_read` and
+`artifact_query` (REST, MCP and `agnes artifact read` / `query`, which print
+`Artifact: <title> (vN)` and `Link: <url>` — on stdout for `read`, on
+stderr with the notice for `query`) carry `title`, `share_id` and `url`, and
+the two artifact personas (`artifact-discuss`, `artifact-companion`) tell
+the agent to cite the document as `[title](url)` with the version, never as
+a bare id. The title is the author's: the untrusted-content notices cover it.
+
+The chat does not rely on the model doing that. `app/chat/artifact_sources.py`
+derives, from the turn's own SUCCESSFUL artifact tool calls (MCP
+`artifact_read` / `artifact_query` / `artifact_get` / `artifact_data` under
+any `mcp__<server>__` prefix, or the docker runtime's `agnes artifact …` in
+a `Bash` call), which artifacts an answer was built from — a failed call, a
+denied call or one the model merely talked about is not a source — resolves
+each for the CALLER under the agent read rule (`resolve_agent_artifact` +
+`agent_read_level`, so a transcript reader who cannot open the artifact
+never learns its title from a chip), and appends a claim of kind `artifact`
+to the same `sources` verdict the chips are drawn from: title, reader link,
+the version read, and for live data the query's name and its `refreshed_at`
+("data as of"). A model-written `artifact:` line in the ```` ```sources ````
+block is parsed and checked too, and folded into the derived claim when it
+names the same artifact. The verdict stays derived, never stored — computed
+on the live `assistant_message` frame and again by `GET
+/api/chat/sessions/{id}/messages`, so a reload agrees with the live turn. In
+`/chat` the chip shows the title (text, never markup) linked to the reader
+host, and a bare artifact id the model wrote in inline code is turned into
+the same titled link when — and only when — it is one of that turn's
+artifact sources. The companion page (`/artifacts/{ref}/ask`) draws the same
+provenance as a "Sources:" line under the answer and no longer shows the raw
+fence.
+
+**Artifacts in this conversation.** The "Discussing: <title> (vN)" header
+names only the artifact a conversation was started from; a session that
+read one dashboard and commented on a second document showed nothing about
+the second. The same derivation, aggregated over every turn of the session
+(plus the session's own subject as `discussed`), gives one row per artifact —
+title link, latest version touched, and what happened: `new version vN`
+(`artifact_update`), `commented` (`artifact_comment` / reply, linked to the
+reader host's review page), `discussed`, `read` — writes ranked first. It
+rides the `assistant_message` frame as `artifacts` and the conversation's
+last assistant row on the unpaged messages route (see
+[`docs/api-reference.md`](api-reference.md)), so it updates as turns complete
+and is correct after a reload with no new store; `/chat` draws it as a strip
+under the subject line, folded behind "N artifacts" past two. The companion
+page has a fixed subject and shows an answer's own sources instead.
+
 **"Discuss in Agnes"** is the reader-menu entry point into this: every
 signed-in, non-view-as reader the agent could read for (the same rule) who
 could also start a chat — chat is on for the instance and the reader holds the

@@ -31,6 +31,7 @@ from app.chat.artifact_companion import (
     is_companion_session,
 )
 from app.chat.artifact_companion import validate_session as validate_companion_session
+from app.chat.artifact_sources import attach_artifact_sources, conversation_artifacts, has_artifact_uses
 from app.chat.audit import hash_args, write_audit
 from app.chat.config import ChatConfig, concurrency_cap, sandbox_rails_url
 from app.chat.document_links import attach_document_urls
@@ -43,6 +44,7 @@ from app.chat.message_parts import (
 )
 from app.chat.persistence import ChatRepository
 from app.chat.profile_context import PROFILE_KV_PREFIX
+from app.chat.profiles import ARTIFACT_DISCUSS_SLUG
 from app.chat.provider import SandboxCapacityError, SandboxHandle, SandboxProvider
 from app.chat.replay import append_frame
 from app.chat.session_status import build_status, derive_state, publish_session_status
@@ -4732,8 +4734,14 @@ class ChatManager:
                 # about presence, not position.
                 prior_tool_calls: list[Any] = []
                 prior_tool_results: list[Any] = []
+                # Every earlier assistant turn's ordered `parts` too, for the
+                # conversation-level artifact roles below (#2983) — the same
+                # walk, one more list, no second repository read.
+                prior_parts: list[Any] = []
                 for earlier_message in reversed(self._repo.list_recent_messages(live.chat_id)):
                     extend_tool_history(earlier_message, prior_tool_calls, prior_tool_results)
+                    if getattr(earlier_message, "role", None) == "assistant":
+                        prior_parts.append(getattr(earlier_message, "parts", None))
                 frame["sources"] = sources_verdict(
                     frame.get("content", "") or "",
                     prior_tool_calls + (frame.get("tool_calls") or []),
@@ -4747,10 +4755,34 @@ class ChatManager:
                 # Skipped entirely when there is no document claim to resolve
                 # (`attach_document_urls`'s own guard) and again here when the
                 # owner row is gone (a deleted account mid-session).
+                owner: dict | None = None
                 if any(c.get("kind") == "document" for c in frame["sources"].get("claims", [])):
                     owner = users_repo().get_by_email(live.user_email)
                     if owner:
                         attach_document_urls(frame["sources"], owner)
+                # The artifacts this answer was BUILT from, and what the whole
+                # conversation has done to which artifact (#2983) — both
+                # derived from the tool record, never from the model's text
+                # (see app/chat/artifact_sources.py), and both resolved for
+                # the session's owner under the agent read rule, the same
+                # scope the document links above use. `has_artifact_uses` is
+                # pure, so a turn (and a conversation) that never touched an
+                # artifact pays no lookup. `artifacts` is the aggregate AS OF
+                # this message; `GET /sessions/{id}/messages` stamps the same
+                # list on the conversation's last assistant row so a reload
+                # draws the identical strip.
+                turn_parts = frame.get("parts")
+                subject_ref = None
+                if live.profile in (ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG):
+                    subject_ref = getattr(self._repo.get_session(live.chat_id), "profile_subject_id", None)
+                if subject_ref or has_artifact_uses(turn_parts) or any(has_artifact_uses(p) for p in prior_parts):
+                    if owner is None:
+                        owner = users_repo().get_by_email(live.user_email)
+                    if owner:
+                        attach_artifact_sources(frame["sources"], turn_parts, owner)
+                        frame["artifacts"] = conversation_artifacts(
+                            [*prior_parts, turn_parts], owner, subject_ref=subject_ref
+                        )
             # REGISTER BEFORE PUBLISH (Devin review round 3). A card becomes
             # answerable the instant the fan-out below hands it to a sink, and
             # the answer routes refuse an id this registry does not hold — so

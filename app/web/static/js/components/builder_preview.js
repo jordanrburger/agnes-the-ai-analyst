@@ -301,6 +301,9 @@
                the new one — a stale `done` would unlock a turn that is not
                its own. */
             function stale() { return own !== state || own.socket !== ws; }
+            /* A message keeps the frame's provenance only when there is one:
+               a frame without it leaves the message exactly as before. */
+            function withSources(msg, sources) { if (sources) msg.sources = sources; return msg; }
             ws.onmessage = function (ev) {
               if (stale()) return;
               var frame;
@@ -331,19 +334,24 @@
                      next session and unlock a turn that is not its own. */
                   var st = state;
                   st.processing = true;
+                  /* The server's provenance for this answer rides the frame
+                     (`sources`, see app/chat/sources.py + artifact_sources.py);
+                     it is kept beside the text so a pane that draws sources
+                     (the artifact companion) has them without a refetch. */
+                  var sources = frame.sources || null;
                   Promise.resolve(onAssistant(raw)).then(function (shown) {
                     if (st !== state) return;
-                    st.msgs.push({ role: 'assistant', text: shown == null ? raw : shown });
+                    st.msgs.push(withSources({ role: 'assistant', text: shown == null ? raw : shown }, sources));
                   }, function (e) {
                     if (st !== state) return;
                     console.error(label + ': reply processing failed', e);
-                    st.msgs.push({ role: 'assistant', text: raw });
+                    st.msgs.push(withSources({ role: 'assistant', text: raw }, sources));
                   }).then(function () {
                     if (st !== state) return;
                     st.processing = false; st.busy = false; onUpdate();
                   });
                 } else {
-                  state.msgs.push({ role: 'assistant', text: raw });
+                  state.msgs.push(withSources({ role: 'assistant', text: raw }, frame.sources || null));
                   state.busy = false; onUpdate();
                 }
               } else if (frame.type === 'done') {

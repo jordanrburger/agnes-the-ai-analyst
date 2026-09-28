@@ -7540,9 +7540,12 @@ def register_foundation_tools(
                              continue.
             limit:          Max characters per page (default 40000).
 
-        Returns ``{"artifact_id", "version", "representation", "sha256",
-        "total_chars", "offset", "truncated", "next_offset", "content",
-        "untrusted", "notice"}``. When ``truncated`` is true, call again with
+        Returns ``{"artifact_id", "title", "share_id", "url", "version",
+        "representation", "sha256", "total_chars", "offset", "truncated",
+        "next_offset", "content", "untrusted", "notice"}``. Cite the
+        artifact as ``[title](url)`` with the version — ``title`` is the
+        author's (untrusted text), ``url`` the reader link (``null`` without
+        a reader host). When ``truncated`` is true, call again with
         ``offset=next_offset`` to keep reading — never with the length of
         ``content``, which the fence lines make longer than the text it
         carries; ``next_offset`` is ``null`` on the last page. ``sha256``
@@ -7597,10 +7600,11 @@ def register_foundation_tools(
             artifact_id: The artifact's id, share id, or reader link.
             name:           The query's name (from ``artifact_data``).
 
-        Returns ``{"name", "mode", "columns", "rows", "row_count",
-        "truncated", "refreshed_at", "description", "error",
-        "stale_seconds"?, "untrusted", "notice"}`` — cite ``refreshed_at``
-        alongside any number you quote from ``rows``. Mirrors
+        Returns ``{"artifact_id", "title", "share_id", "url", "name", "mode",
+        "columns", "rows", "row_count", "truncated", "refreshed_at",
+        "description", "error", "stale_seconds"?, "untrusted", "notice"}`` —
+        cite the artifact as ``[title](url)`` and ``refreshed_at`` alongside
+        any number you quote from ``rows``. Mirrors
         ``GET /api/artifacts/{id}/data/{name}``. A first read in
         ``"viewer"`` mode may take a while (up to minutes): it runs the
         artifact's queries to compute the caller's own rows.

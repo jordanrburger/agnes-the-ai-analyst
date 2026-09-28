@@ -586,3 +586,93 @@ ROUTES.create = { status: 409, body: { detail: { error: 'artifact_chat_disabled'
         }
     ]
     assert out["composer"] == "" and out["chipHidden"] is True
+
+
+# ---------------------------------------------------------------------------
+# provenance under an answer (#2983)
+# ---------------------------------------------------------------------------
+# The companion drew the raw ```sources fence as a code block and showed
+# nothing about which artifact an answer was built from. The server's
+# `sources` (per row on /messages, per frame live) now draws a "Sources:"
+# line — the artifact's TITLE linked to the reader host, its version, and
+# for live data the query and its "data as of" — and a bare id in the text
+# that is one of those sources becomes the same titled link. The title is
+# author text and is set as text only.
+
+_ARTIFACT_CLAIM = {
+    "kind": "artifact",
+    "ref": "PuPZvpKxgXUJ6EZCa7TnM3O5",
+    "verified": True,
+    "title": '<img src=x onerror=alert(1)> "Infra cost"',
+    "url": "https://hub.example.com/p/shr_cur",
+    "share_id": "shr_cur",
+    "version": 2,
+    "query": None,
+    "refreshed_at": None,
+}
+
+
+def test_a_restored_answer_shows_its_artifact_sources_and_hides_the_fence():
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  const rows = IDS['ask-transcript'].children.map((c) => ({
+    text: c.text(),
+    sources: c.querySelectorAll('.ask-msg__source').map((s) => {
+      const l = s.querySelector('.ask-msg__source-title');
+      return { text: s.text(), link: l ? { tagName: l.tagName, href: l.href, textContent: l.textContent } : null };
+    }),
+    imgs: c.all().filter((e) => e.tagName === 'IMG').length,
+  }));
+  console.log(JSON.stringify(rows));
+})();
+""",
+        before=r"""
+ROUTES.sessions = [{ id: 'old1', profile_context: { version: 2 } }];
+ROUTES.messages = [
+  { role: 'user', content: 'What does it show?' },
+  { role: 'assistant', content: 'Costs rose (`PuPZvpKxgXUJ6EZCa7TnM3O5`, version 2).\n\n```sources\nartifact: PuPZvpKxgXUJ6EZCa7TnM3O5\n```\n',
+    sources: { declared: true, claims: [ """
+        + json.dumps(_ARTIFACT_CLAIM)
+        + r""", Object.assign({}, """
+        + json.dumps(_ARTIFACT_CLAIM)
+        + r""", { query: 'infra_cost', refreshed_at: '2026-09-28T10:00:00Z' }) ] } },
+];
+""",
+    )
+    answer = out[1]
+    assert "```sources" not in answer["text"] and "artifact: PuPZ" not in answer["text"], "the fence is chrome"
+    assert "Costs rose" in answer["text"]
+    assert len(answer["sources"]) == 2
+    doc, query = answer["sources"]
+    assert doc["link"]["tagName"] == "A" and doc["link"]["href"] == "https://hub.example.com/p/shr_cur"
+    assert doc["link"]["textContent"] == '<img src=x onerror=alert(1)> "Infra cost"', "the title is text"
+    assert answer["imgs"] == 0
+    assert "v2" in doc["text"]
+    assert "infra_cost" in query["text"] and "data as of" in query["text"]
+
+
+def test_an_answer_without_artifact_sources_draws_no_sources_line():
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  console.log(JSON.stringify(IDS['ask-transcript'].children.map((c) => c.querySelectorAll('.ask-msg__sources').length)));
+})();
+""",
+        before=r"""
+ROUTES.sessions = [{ id: 'old1', profile_context: { version: 2 } }];
+ROUTES.messages = [{ role: 'assistant', content: 'Hello.', sources: { declared: false, claims: [] } }, { role: 'assistant', content: 'Hi.' }];
+""",
+    )
+    assert out == [0, 0]
+
+
+def test_the_live_frame_keeps_its_sources_beside_the_text():
+    """`BuilderPreview` is stubbed in this harness; the contract it must keep
+    is that an `assistant_message` frame's `sources` land on the message
+    the page renders, on both of its push paths."""
+    src = (ROOT / "app" / "web" / "static" / "js" / "components" / "builder_preview.js").read_text()
+    assert src.count("withSources({ role: 'assistant'") == 3, "every assistant push keeps the frame's sources"
+    assert "if (sources) msg.sources = sources" in src, "a frame without sources leaves the message as before"

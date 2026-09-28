@@ -102,7 +102,8 @@ _NEXT_ACTIONS_OPEN_RE = re.compile(r"```next_actions[ \t]*\r?\n", re.IGNORECASE)
 #: with real claims parsed as `declared=True, claims=[]` — on the wire and in
 #: the UI, indistinguishable from an answer that named nothing at all (#2495).
 _CLAIM_RE = re.compile(
-    r"^\s*(?:[-*+•]\s+|\d+[.)]\s+)?(table|metric|glossary|document|assumption)\s*:\s*(.+?)\s*$", re.IGNORECASE
+    r"^\s*(?:[-*+•]\s+|\d+[.)]\s+)?(table|metric|glossary|document|artifact|assumption)\s*:\s*(.+?)\s*$",
+    re.IGNORECASE,
 )
 
 #: Claim kinds that name something the agent should have touched, and can
@@ -138,6 +139,24 @@ _CLAIM_RE = re.compile(
 #: (a glossary chip opens the glossary tab, never the filtered metrics one;
 #: see ``_claimHref`` in ``chat.js``).
 VERIFIABLE_KINDS = frozenset({"table", "metric", "glossary", "document"})
+
+#: Claim kinds the SERVER derives from the turn's tool record rather than
+#: parses out of the model's block (#2983): an ``artifact`` claim is built by
+#: ``app/chat/artifact_sources.py`` from the turn's successful
+#: ``artifact_read`` / ``artifact_query`` calls, resolved for the caller, and
+#: carries a title, a reader link, the version read and — for live data — the
+#: query name and its "data as of" time. A model MAY also write
+#: ``artifact: <id or share id or title>``; that line is checked here like a
+#: ``document:`` (the title only ever appears in a tool's RESULT) and is then
+#: folded into the derived claim when one names the same artifact. Kept out
+#: of :data:`VERIFIABLE_KINDS` on purpose: that set is the vocabulary the
+#: citation panel answers for (``CITATION_KINDS``) and the next-actions
+#: memory keys on, and an artifact chip is a plain link to the document, not
+#: a panel. The client's label vocabulary is pinned to :data:`CLAIM_KINDS`.
+DERIVED_KINDS = frozenset({"artifact"})
+
+#: Every ``kind`` a serialized verdict can carry on the wire.
+CLAIM_KINDS = VERIFIABLE_KINDS | DERIVED_KINDS | frozenset({"assumption"})
 
 #: Floor on a needle this module DERIVES from a claim (a document's basename,
 #: its extensionless stem) rather than one the answer wrote. Peeling is meant
@@ -281,7 +300,7 @@ def _split_assumption(ref: str) -> tuple[str, str | None, str | None]:
 
 @dataclass(frozen=True)
 class SourceClaim:
-    kind: str  # "table" | "metric" | "glossary" | "document" | "assumption"
+    kind: str  # one of CLAIM_KINDS
     ref: str
     #: None for kinds that carry nothing to check (see VERIFIABLE_KINDS).
     verified: bool | None = None
@@ -544,7 +563,7 @@ def verify(
     document_haystack: tuple[str, str] | None = None
     out: list[SourceClaim] = []
     for c in claims:
-        if c.kind not in VERIFIABLE_KINDS:
+        if c.kind not in VERIFIABLE_KINDS and c.kind not in DERIVED_KINDS:
             out.append(c)
             continue
         ref = c.ref.lower()
@@ -563,7 +582,17 @@ def verify(
         # needle the answer never wrote and verify the citation against a
         # turn that looked up something else.
         hay = haystack
-        if c.kind == "document":
+        if c.kind == "artifact":
+            # An id or share id is in the call's ARGUMENTS; a title only in
+            # its RESULT (`artifact_get`/`artifact_read` return it), so the
+            # widened haystack, like a document — but no peeling: an id has
+            # no structure, and a title is prose.
+            if document_haystack is None:
+                widened = "\n".join(p for p in (haystack, _tool_call_haystack(tool_results)) if p)
+                document_haystack = (widened, _normalize(widened))
+            hay, _normalized_hay = document_haystack
+            verified = ref in hay
+        elif c.kind == "document":
             needles = _document_needles(ref)
             if document_haystack is None:
                 widened = "\n".join(p for p in (haystack, _tool_call_haystack(tool_results)) if p)
