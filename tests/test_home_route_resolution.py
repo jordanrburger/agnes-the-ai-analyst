@@ -226,7 +226,7 @@ def test_gws_body_describes_both_branches(fresh_db, monkeypatch):
     page = _html.unescape(resp.text)
     assert "GOCSPX-secret-xyz" not in page
     assert "~/.config/gws/client_secret.json" not in page
-    assert "agnes connectors show connector-gws" not in page
+    assert "agnes tools show connector-gws" not in page
 
 
 def test_home_automode_default_show(fresh_db, monkeypatch):

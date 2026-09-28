@@ -49,13 +49,16 @@ Share control on ``/agents`` is the natural next step.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+import logging
+from collections.abc import Callable, Collection
 from dataclasses import dataclass
 from typing import Any
 
 from app.resource_types import ResourceType
 from src.grant_scopes import EVERYONE as SCOPE_EVERYONE
 from src.grant_scopes import EVERYONE_TARGET_ID, EVERYONE_TARGET_LABEL, carrier_group_id
+
+logger = logging.getLogger(__name__)
 
 #: What this module is, to `resource_grants.source` (src/grant_sources.py).
 GRANT_SOURCE = "library_share"
@@ -138,11 +141,27 @@ def _data_app_owner(resource_id: str) -> str | None:
     return row.get("owner_user_id") if row else None
 
 
+def _artifact_owner(resource_id: str) -> str | None:
+    from src.repositories import artifacts_repo
+
+    row = artifacts_repo().get(resource_id)
+    return row.get("owner_user_id") if row else None
+
+
+def _design_system_owner(resource_id: str) -> str | None:
+    from src.repositories import design_systems_repo
+
+    row = design_systems_repo().get(resource_id)
+    return row.get("owner_user_id") if row else None
+
+
 _OWNER_RESOLVERS[ResourceType.COLLECTION.value] = _collection_owner
 _OWNER_RESOLVERS[ResourceType.AGENT.value] = _agent_owner
 _OWNER_RESOLVERS[ResourceType.CORPUS_FILE.value] = _corpus_file_owner
 _OWNER_RESOLVERS[ResourceType.DATA_APP.value] = _data_app_owner
 _OWNER_RESOLVERS[ResourceType.STORE_ENTITY.value] = _store_entity_owner
+_OWNER_RESOLVERS[ResourceType.ARTIFACT.value] = _artifact_owner
+_OWNER_RESOLVERS[ResourceType.DESIGN_SYSTEM.value] = _design_system_owner
 
 #: Human labels for the shareable types, used in error messages.
 SHAREABLE_TYPES: dict[str, str] = {
@@ -151,6 +170,8 @@ SHAREABLE_TYPES: dict[str, str] = {
     ResourceType.CORPUS_FILE.value: "file",
     ResourceType.DATA_APP.value: "app",
     ResourceType.STORE_ENTITY.value: "item",
+    ResourceType.ARTIFACT.value: "artifact",
+    ResourceType.DESIGN_SYSTEM.value: "design system",
 }
 
 
@@ -234,6 +255,30 @@ def shareable_group_ids(user_id: str, *, is_admin: bool = False) -> set[str]:
     return {t.id for t in share_targets(user_id, is_admin=is_admin)}
 
 
+def share_group_ids_by_resource(resource_type: str) -> dict[str, set[str]]:
+    """Every granted resource of *resource_type*, mapped to its audience ids.
+
+    The BATCHED sibling of :func:`current_share_group_ids`, which is what a
+    list page wants: the underlying read lists every grant of the type
+    anyway, so asking it once per row turned a page of 100 artifacts into
+    100 identical full reads. Same sentinel collapse, same failure posture
+    (an unreadable grants table means "nothing is shared", never a 500).
+    """
+    from src.grant_scopes import carrier_group_id, reaches_everyone
+    from src.repositories import resource_grants_repo
+
+    try:
+        carrier = carrier_group_id()
+        out: dict[str, set[str]] = {}
+        for g in resource_grants_repo().list_all(resource_type=resource_type):
+            out.setdefault(g["resource_id"], set()).add(
+                EVERYONE_TARGET_ID if reaches_everyone(g, carrier) else g["group_id"]
+            )
+        return out
+    except Exception:
+        return {}
+
+
 def current_share_group_ids(resource_type: str, resource_id: str) -> set[str]:
     """Audience ids currently granted this resource (any writer).
 
@@ -243,19 +288,19 @@ def current_share_group_ids(resource_type: str, resource_id: str) -> set[str]:
     never shows up in the dialog as a group that happens to grant
     everything.
     """
-    from src.grant_scopes import carrier_group_id, reaches_everyone
-    from src.repositories import resource_grants_repo
+    return share_group_ids_by_resource(resource_type).get(resource_id, set())
 
-    try:
-        carrier = carrier_group_id()
-        out: set[str] = set()
-        for g in resource_grants_repo().list_all(resource_type=resource_type):
-            if g["resource_id"] != resource_id:
-                continue
-            out.add(EVERYONE_TARGET_ID if reaches_everyone(g, carrier) else g["group_id"])
-        return out
-    except Exception:
-        return set()
+
+def visibility_from_group_ids(granted: set[str] | frozenset[str]) -> str:
+    """``private`` | ``shared`` | ``workspace`` from an already-read audience
+    set — so a caller that batched the read through
+    :func:`share_group_ids_by_resource` does not have to re-derive the rule.
+    """
+    if not granted:
+        return "private"
+    if EVERYONE_TARGET_ID in granted:
+        return "workspace"
+    return "shared"
 
 
 def visibility_for(resource_type: str, resource_id: str) -> str:
@@ -266,13 +311,40 @@ def visibility_for(resource_type: str, resource_id: str) -> str:
     with a specific group, no grant at all means private. One set membership
     test now, because :func:`current_share_group_ids` has already collapsed
     the two spellings of "everyone" into the sentinel.
+
+    Artifact-aware (spec §1 Access): an artifact with no group grant at all
+    but at least one direct (per-user) grant is "shared", never "private" —
+    a person shared with directly, and nobody else, still means it IS
+    shared. Direct grants are group-less by construction, so they can never
+    make an artifact "workspace"; only an everyone-scoped group grant does.
+    The same holds for a group whose only access is a Commenter/Editor
+    role in ``artifact_grants`` with no plain read row in
+    ``resource_grants``: its members can open the artifact, so it is
+    "shared". A role is keyed by a real group, never the everyone scope,
+    so it can never make an artifact "workspace" either.
+    Degrades to the group-only answer on a backend without the direct-grant
+    table (DuckDB app-state) rather than raising through a caller that has
+    nothing to do with the A3 ratchet.
     """
-    granted = current_share_group_ids(resource_type, resource_id)
-    if not granted:
-        return "private"
-    if EVERYONE_TARGET_ID in granted:
-        return "workspace"
-    return "shared"
+    visibility = visibility_from_group_ids(current_share_group_ids(resource_type, resource_id))
+    if visibility == "private" and resource_type == "artifact":
+        try:
+            from src.repositories import artifacts_repo
+            from src.repository_errors import RequiresPostgresBackend
+
+            repo = artifacts_repo()
+            if repo.share_user_ids(resource_id) or repo.grants_for(resource_id):
+                return "shared"
+        except RequiresPostgresBackend:
+            # Direct grants are a PG-only surface (A3 ratchet) — a
+            # DuckDB-backed instance has none to check; the group-only
+            # answer above is already correct for it. Expected, not logged.
+            pass
+        except Exception:
+            logger.warning(
+                "visibility_for: could not check direct grants for %s/%s", resource_type, resource_id, exc_info=True
+            )
+    return visibility
 
 
 #: Resource types whose sharing widens through an admin approval queue
@@ -313,8 +385,18 @@ def set_shares(
     group_ids: list[str],
     actor_id: str,
     is_admin: bool = False,
+    conn: Any = None,
+    also_manage: Collection[str] = (),
 ) -> dict[str, Any]:
     """Replace the caller-controllable grants on a resource.
+
+    ``also_manage`` widens the caller-controllable set by groups OUTSIDE
+    the shareable set that already hold a grant here — the artifact owner's
+    right to keep or remove a group an Admin or a previous owner added
+    (PR #2969 decision 2). Such a group left out of ``group_ids`` is then
+    removed. The CALLER guarantees each is already granted on some layer
+    (the artifact sharing PUT checks both), so this never lets a group in
+    that had no access. Empty for every other resource type.
 
     ``group_ids`` is the desired end state *within the caller's shareable
     set*. Grants to groups outside that set (e.g. one an admin made) are left
@@ -350,17 +432,25 @@ def set_shares(
     signal the endpoint uses to answer 202 instead of 200. Raises
     ``ValueError`` with a stable machine token when a requested group isn't
     shareable by this caller.
+
+    ``conn`` (Postgres only) writes every grant in the CALLER's transaction
+    instead of one transaction per row — the artifact sharing PUT commits
+    group grants, levels, direct grants and the share-generation bump
+    together (spec §1 Atomicity). The returned ``visibility`` / ``group_ids``
+    are then the end state this call computed, not a re-read: another
+    connection cannot see the uncommitted rows yet. Not combinable with the
+    approval queue (``share_requests`` has no connection-taking write), which
+    no connection-passing caller needs — only ``agent`` is gated.
     """
     from src.repositories import RequiresPostgresBackend, resource_grants_repo
 
-    allowed = shareable_group_ids(actor_id, is_admin=is_admin)
+    grants_repo = resource_grants_repo()
+    existing = current_share_group_ids(resource_type, resource_id)
+    allowed = shareable_group_ids(actor_id, is_admin=is_admin) | set(also_manage)
     requested = {g for g in group_ids if g}
     forbidden = requested - allowed
     if forbidden:
         raise ValueError("group_not_shareable")
-
-    grants_repo = resource_grants_repo()
-    existing = current_share_group_ids(resource_type, resource_id)
 
     # Only touch the intersection with `allowed`; everything else is preserved.
     to_add = requested - existing
@@ -379,6 +469,9 @@ def set_shares(
             # gated type at all.
             gate_approval = False
 
+    if conn is not None and gate_approval:
+        raise ValueError("approval_queue_not_transactional")
+
     queued: set[str] = set()
     if gate_approval and to_add:
         for gid in sorted(to_add):
@@ -391,7 +484,11 @@ def set_shares(
         queued = set(to_add)
         to_add = set()  # nothing granted yet — queued for admin decision
 
+    # Only forwarded when set: a connection-less call keeps the exact
+    # repository call it always made.
+    tx: dict[str, Any] = {"conn": conn} if conn is not None else {}
     carrier = carrier_group_id()
+    written: set[str] = set()
     for gid in sorted(to_add):
         if gid == EVERYONE_TARGET_ID:
             # The scope needs a row to live on, and `group_id` is NOT NULL.
@@ -407,9 +504,12 @@ def set_shares(
                 assigned_by=actor_id,
                 source=GRANT_SOURCE,
                 scope=SCOPE_EVERYONE,
+                **tx,
             )
+            written.add(gid)
             continue
-        grants_repo.ensure_grant(gid, resource_type, resource_id, assigned_by=actor_id, source=GRANT_SOURCE)
+        grants_repo.ensure_grant(gid, resource_type, resource_id, assigned_by=actor_id, source=GRANT_SOURCE, **tx)
+        written.add(gid)
     for gid in sorted(to_remove):
         # Un-sharing from everyone deletes the row the scope lives on, which
         # is the carrier's. `list_all(group_id=...)` is still the lookup —
@@ -419,7 +519,18 @@ def set_shares(
             continue
         for g in grants_repo.list_all(resource_type=resource_type, group_id=lookup_gid):
             if g["resource_id"] == resource_id:
-                grants_repo.delete(g["id"])
+                grants_repo.delete(g["id"], **tx)
+
+    if conn is not None:
+        end_state = (existing - to_remove) | written
+        return {
+            "visibility": visibility_from_group_ids(end_state),
+            "group_ids": sorted(end_state),
+            "added": sorted(to_add),
+            "removed": sorted(to_remove),
+            "pending_group_ids": [],
+            "queued_group_ids": [],
+        }
 
     return {
         "visibility": visibility_for(resource_type, resource_id),

@@ -1,4 +1,4 @@
-"""Tests for `agnes admin usage` CLI subcommands.
+"""Tests for `agnes admin telemetry` CLI subcommands.
 
 Pattern mirrors tests/test_cli_admin_activity.py: patch cli.client helpers
 to route through a FastAPI TestClient with a seeded DB, then invoke the
@@ -25,7 +25,8 @@ from pathlib import Path
 from unittest.mock import MagicMock
 
 import pytest
-from typer.testing import CliRunner
+
+from tests._cli import CliRunner
 
 _ANSI_RE = __import__("re").compile(r"\x1b\[[0-9;]*m")
 

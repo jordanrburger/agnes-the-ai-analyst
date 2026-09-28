@@ -49,6 +49,7 @@ from app.api.chat import router as chat_router
 from app.auth.dependencies import get_current_user
 from app.chat.persistence import ChatRepository
 from app.chat.types import ChatSession, Surface
+from tests._system_db import migrated_system_db
 
 
 _TEST_SIGNING_SECRET = "f10-signing-secret-aaa"
@@ -192,8 +193,7 @@ def _shared_e2e_db(monkeypatch):
     """Slack binding now reads/writes through the repo factory; point
     get_system_db() and the factory at one shared in-memory DuckDB so the
     bind persists where this test inspects it."""
-    shared = duckdb.connect(":memory:")
-    _ensure_schema(shared)
+    shared = migrated_system_db()
     # This module imported get_system_db at module load, so patch that binding
     # (not just src.db's) plus the repo factory's.
     monkeypatch.setattr("tests.e2e.test_slack_roundtrip.get_system_db", lambda: shared, raising=False)

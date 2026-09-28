@@ -244,6 +244,8 @@ button.ds-drawer__step:not([disabled]):hover { background: var(--ds-surface-sunk
 }
 .ds-drawer__field input[type="text"],
 .ds-drawer__field input[type="email"],
+.ds-drawer__field input[type="date"],
+.ds-drawer__field input[type="number"],
 .ds-drawer__field textarea {
   width: 100%;
   box-sizing: border-box;
@@ -294,6 +296,12 @@ button.ds-drawer__step:not([disabled]):hover { background: var(--ds-surface-sunk
    select rather than a chevron-less box pretending to be ours. */
 .ds-drawer__select { display: flex; }
 .ds-drawer__select select { width: 100%; }
+/* `ds.drawer_select` wraps its control in `.fbar-select` (the chevron
+   wrapper this note asks for). That wrapper is `inline-flex` and `flex: 0 0
+   auto` in its own sheet, sized for a toolbar slot; inside a form field it
+   is the field that decides the width, so it stretches. */
+.ds-drawer__select > .fbar-select { flex: 1 1 auto; min-width: 0; }
+.ds-drawer__select > .fbar-select > select { width: 100%; }
 
 /* Sized like a swatch, not like a text field: it is the escape hatch beside a
    palette, and a full-width colour bar reads as the answer rather than as the

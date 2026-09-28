@@ -5,9 +5,10 @@ Independent things live under one `chat` verb:
   - `agnes chat skills [--json]` — mirrors `GET /api/chat/skills`, the
     server-normalized skills + commands catalog that backs the web chat
     composer's slash menu (see `app/chat/skills_catalog.py`).
-  - `agnes chat upload <file> [--kind data|image|document]
+  - `agnes chat upload <file> --chat-id <id> [--kind data|image|document]
       [--as-table NAME] [--json]` — upload a local file into your chat
-    workspace via `POST /api/chat/uploads`.
+    workspace via `POST /api/chat/uploads`. Visible only in `--chat-id`
+    (TEAG-212) — there is no "next session" pool to fall back on anymore.
 
   - `agnes chat <slug> [--once "<prompt>" [--json]]` — the V1c terminal thin
     client: an interactive, streaming REPL over one composed agent's V1b
@@ -247,7 +248,7 @@ def chat_cost(
     """What one of YOUR OWN conversations has cost so far (TEAG-28).
 
     Mirrors ``GET /api/chat/sessions/<chat_id>/cost`` — the self-service
-    counterpart of the admin-only ``agnes admin usage chat-cost``, scoped to
+    counterpart of the admin-only ``agnes admin telemetry chat-cost``, scoped to
     one conversation you own. 404 if the conversation isn't yours (or
     doesn't exist); 501 if this instance's app-state backend is still
     DuckDB, since the prompt-cache figures behind this measurement are
@@ -255,7 +256,7 @@ def chat_cost(
 
     Priced by the model each turn actually ran on, cached vs uncached reads
     reported separately (a cached prefix re-read costs a fraction of the
-    same volume of fresh input) — see `agnes admin usage chat-cost --help`
+    same volume of fresh input) — see `agnes admin telemetry chat-cost --help`
     for the full explanation of why that split matters.
     """
     if window not in ("1d", "7d", "30d", "all"):
@@ -324,6 +325,13 @@ def chat_cost(
 @chat_app.command("upload")
 def chat_upload(
     file: Path = typer.Argument(..., help="Local file to upload into your chat workspace."),
+    chat_id: str = typer.Option(
+        ...,
+        "--chat-id",
+        help="Conversation id, e.g. from the /chats page URL. The upload is only visible in "
+        "this conversation (TEAG-212) — reuse it in another one with the composer's "
+        "'Previous upload' picker or POST /api/chat/uploads/{upload_id}/attach.",
+    ),
     kind: str = typer.Option(
         "data",
         "--kind",
@@ -339,7 +347,8 @@ def chat_upload(
     """Upload a local file into your chat workspace (POST /api/chat/uploads).
 
     The file lands in your per-user workspace ``uploads/`` folder and is
-    available to Claude in your next chat sandbox session.
+    available to Claude in the ``--chat-id`` conversation's next sandbox
+    session — and only there (see ``--chat-id``'s help).
 
     For data files (CSV, parquet, XLSX) pass ``--as-table NAME`` to register
     the file as a workspace-local queryable table so ``agnes query`` can reach
@@ -347,9 +356,9 @@ def chat_upload(
 
     Examples::
 
-        agnes chat upload data.csv --kind data --as-table my_data
-        agnes chat upload report.pdf --kind document
-        agnes chat upload chart.png --kind image --json
+        agnes chat upload data.csv --chat-id <id> --kind data --as-table my_data
+        agnes chat upload report.pdf --chat-id <id> --kind document
+        agnes chat upload chart.png --chat-id <id> --kind image --json
     """
     if not file.exists():
         typer.echo(
@@ -366,7 +375,7 @@ def chat_upload(
         )
         raise typer.Exit(1)
 
-    data: dict[str, str] = {"kind": kind}
+    data: dict[str, str] = {"kind": kind, "chat_id": chat_id}
     if as_table is not None:
         data["register_as_table"] = "true"
         data["table_name"] = as_table
@@ -2498,8 +2507,17 @@ _TOOL_LABELS: dict[str, str] = {
     "TodoWrite": "Planning steps",
     "EnterPlanMode": "Entering plan mode",
     "ExitPlanMode": "Presenting a plan",
+    "graph_search": "Searched the knowledge graph",
+    "graph_neighbors": "Walked related nodes",
+    "graph_edges": "Listed relationships",
+    "graph_claims": "Read the evidence",
+    # TRANSCRIPT COMPATIBILITY -- not missed migration sites. The `fact_*`
+    # names the 2026-09-22 vocabulary alignment retired, kept deliberately: a
+    # transcript REPLAYED FROM HISTORY carries whichever name was recorded at
+    # the time, which outlives the one-release alias window. Twin of chat.js's
+    # `_TOOL_LABELS`; a drift guard pins the two equal.
     "fact_search": "Searched the knowledge graph",
-    "fact_neighbors": "Walked related facts",
+    "fact_neighbors": "Walked related nodes",
     "fact_edges": "Listed relationships",
     "fact_claims": "Read the evidence",
     "delegate_to_agent": "Delegating to another agent",

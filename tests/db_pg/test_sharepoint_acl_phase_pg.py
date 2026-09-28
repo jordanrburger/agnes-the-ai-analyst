@@ -7,18 +7,18 @@ SharePoint-only sharing set into a reachable ``resource_grants`` row (via
 its S7 (revocation) and C9 (permission-only change) tests need no Postgres
 at all. THIS file proves the claim actually behind that grant is answerable
 end to end — a real seeded claim, read back through a real
-``facts_repo().search()``/``.claims()`` call — which needs the PG-only
+``graph_repo().search()``/``.claims()`` call — which needs the PG-only
 ``facts`` repo (A3 ratchet, no DuckDB sibling; see ``src/repositories/
 __init__.py``'s ``_REGISTRY["facts"]``), hence the split (same pattern as
-``tests/test_api_facts.py`` / ``tests/db_pg/test_facts_read_pg.py``).
+``tests/test_api_graph.py`` / ``tests/db_pg/test_graph_read_pg.py``).
 
-``pg_env`` mirrors ``tests/db_pg/test_facts_audience.py``'s own fixture
+``pg_env`` mirrors ``tests/db_pg/test_graph_audience.py``'s own fixture
 (Alembic upgrade to head + seeded system groups) plus the ACL-sync env
 knobs from ``tests/test_sharepoint_acl_sync.py``'s ``acl_env`` fixture —
 this test needs both halves live in the same process: ``run_acl_sync``
 writes through the PG-backed RBAC repos (``source_connections``,
 ``user_groups``, ``user_group_members``, ``resource_grants`` — all frozen
-pre-A3 dual-backend pairs), and ``facts_repo()`` reads the resulting grant
+pre-A3 dual-backend pairs), and ``graph_repo()`` reads the resulting grant
 back through a real claim.
 
 Graph is mocked exactly as ``tests/test_sharepoint_acl_sync.py`` does:
@@ -34,6 +34,7 @@ from pathlib import Path
 import pytest
 
 from connectors.sharepoint import acl_sync, graph_client
+from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -41,15 +42,14 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 @pytest.fixture
 def pg_env(tmp_path, monkeypatch, pg_engine):
     """Alembic-upgraded Postgres wired as the active backend, the
-    ``sharepoint`` switch on (mirrors ``test_facts_audience.py``'s own
+    ``sharepoint`` switch on (mirrors ``test_graph_audience.py``'s own
     ``pg_env`` + ``test_sharepoint_acl_sync.py``'s ``acl_env`` knobs)."""
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
@@ -69,11 +69,11 @@ def pg_env(tmp_path, monkeypatch, pg_engine):
 
 @pytest.fixture
 def facts(pg_env):
-    from src.repositories.facts_pg import FactsPgRepository
+    from src.repositories.graph_pg import GraphPgRepository
 
     import src.db_pg as db_pg
 
-    return FactsPgRepository(db_pg.get_engine())
+    return GraphPgRepository(db_pg.get_engine())
 
 
 def _make_connection(connection_id: str = "conn-s1-pg") -> str:
@@ -172,7 +172,7 @@ def test_sharepoint_only_sharing_set_makes_a_seeded_claim_answerable(pg_env, fac
         storage_path=None,
     )
 
-    fact_id = facts.create_fact(type="engagement")
+    fact_id = facts.create_node(type="engagement")
     facts.add_alias(fact_id=fact_id, type="engagement", natural_key="engagement:s1-target")
     facts.add_claim(
         fact_id=fact_id,

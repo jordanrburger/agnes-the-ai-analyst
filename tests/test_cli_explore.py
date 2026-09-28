@@ -4,7 +4,7 @@ import json
 import pytest
 from unittest.mock import patch, MagicMock
 
-from typer.testing import CliRunner
+from tests._cli import CliRunner
 from cli.main import app
 
 runner = CliRunner()

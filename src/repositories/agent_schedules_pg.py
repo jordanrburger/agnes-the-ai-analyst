@@ -3,17 +3,43 @@
 Mirrors ``src/repositories/agent_schedules.py`` (the DuckDB impl) on the
 ``AgentSchedulesRepository`` public surface. Cross-engine parity is covered
 by ``tests/db_pg/test_agent_schedules_contract.py``.
+
+``response_format`` (``migrations/versions/0164_sched_response_format.py``)
+is the one column this side has and the DuckDB sibling does
+not — a genuine schema change on an existing pre-A3 pair is still
+Postgres-only under the A3 ratchet (``CLAUDE.md`` -> "Dual-backend
+discipline"). Written with ``json.dumps``/read with ``json.loads`` rather
+than handed to SQLAlchemy's JSON type directly, matching
+``src/repositories/agent_runs_pg.py``'s ``outcome_json`` handling — both
+repos read via raw ``sa.text(...)`` + ``mappings()`` rather than the ORM.
 """
 
 from __future__ import annotations
 
+import json
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Engine
 
-_UPDATABLE = frozenset({"name", "schedule", "prompt", "enabled"})
+_UPDATABLE = frozenset({"name", "schedule", "prompt", "enabled", "response_format"})
+
+
+def _decode(row: Any) -> Optional[Dict[str, Any]]:
+    if row is None:
+        return None
+    d = dict(row)
+    fmt = d.get("response_format")
+    if isinstance(fmt, str):
+        # Normally round-trips as a dict already (PG JSON column); decode
+        # defensively in case a hand-written backfill left it as text — same
+        # rationale as agent_runs_pg.py's _decode for outcome_json.
+        try:
+            d["response_format"] = json.loads(fmt)
+        except (TypeError, ValueError):
+            d["response_format"] = None
+    return d
 
 
 class AgentSchedulesPgRepository:
@@ -30,6 +56,7 @@ class AgentSchedulesPgRepository:
         schedule: str,
         prompt: str,
         enabled: bool = True,
+        response_format: Optional[Dict[str, Any]] = None,
     ) -> None:
         # last_run_at stamped at creation — cadence anchors here, no
         # immediate catch-up fire for a brand-new row. Mirrors the DuckDB
@@ -40,9 +67,11 @@ class AgentSchedulesPgRepository:
                 sa.text(
                     """
                     INSERT INTO agent_schedules
-                      (id, agent_id, name, schedule, prompt, enabled, last_run_at, created_at, updated_at)
+                      (id, agent_id, name, schedule, prompt, enabled, response_format,
+                       last_run_at, created_at, updated_at)
                     VALUES
-                      (:id, :agent_id, :name, :schedule, :prompt, :enabled, :last_run_at, :created_at, :updated_at)
+                      (:id, :agent_id, :name, :schedule, :prompt, :enabled,
+                       CAST(:response_format AS JSON), :last_run_at, :created_at, :updated_at)
                     """
                 ),
                 {
@@ -52,6 +81,7 @@ class AgentSchedulesPgRepository:
                     "schedule": schedule,
                     "prompt": prompt,
                     "enabled": enabled,
+                    "response_format": json.dumps(response_format) if response_format is not None else None,
                     "last_run_at": now,
                     "created_at": now,
                     "updated_at": now,
@@ -61,7 +91,7 @@ class AgentSchedulesPgRepository:
     def get(self, id: str) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:
             row = conn.execute(sa.text("SELECT * FROM agent_schedules WHERE id = :id"), {"id": id}).mappings().first()
-        return dict(row) if row else None
+        return _decode(row)
 
     def get_by_name(self, agent_id: str, name: str) -> Optional[Dict[str, Any]]:
         with self._engine.connect() as conn:
@@ -73,7 +103,7 @@ class AgentSchedulesPgRepository:
                 .mappings()
                 .first()
             )
-        return dict(row) if row else None
+        return _decode(row)
 
     def list_for_agent(self, agent_id: str) -> List[Dict[str, Any]]:
         with self._engine.connect() as conn:
@@ -85,7 +115,7 @@ class AgentSchedulesPgRepository:
                 .mappings()
                 .all()
             )
-        return [dict(r) for r in rows]
+        return [d for d in (_decode(r) for r in rows) if d is not None]
 
     def count_for_agent(self, agent_id: str) -> int:
         with self._engine.connect() as conn:
@@ -103,7 +133,7 @@ class AgentSchedulesPgRepository:
                 .mappings()
                 .all()
             )
-        return [dict(r) for r in rows]
+        return [d for d in (_decode(r) for r in rows) if d is not None]
 
     def update(self, id: str, **fields: Any) -> None:
         bad = set(fields) - _UPDATABLE
@@ -111,8 +141,20 @@ class AgentSchedulesPgRepository:
             raise ValueError(f"cannot update non-whitelisted field(s): {sorted(bad)}")
         if not fields:
             return
-        set_clauses = [f"{col} = :{col}" for col in fields]
         params: Dict[str, Any] = dict(fields)
+        set_clauses = []
+        for col in fields:
+            if col == "response_format":
+                # Explicit CAST, same as create() — the generic `col =
+                # :col` shape below would bind the JSON-encoded string as
+                # plain text with nothing telling Postgres which column
+                # type to coerce it to.
+                set_clauses.append("response_format = CAST(:response_format AS JSON)")
+                params["response_format"] = (
+                    json.dumps(params["response_format"]) if params["response_format"] is not None else None
+                )
+            else:
+                set_clauses.append(f"{col} = :{col}")
         set_clauses.append("updated_at = :updated_at")
         params["updated_at"] = datetime.now(timezone.utc)
         params["id"] = id

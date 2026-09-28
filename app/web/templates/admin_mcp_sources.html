@@ -250,7 +250,8 @@
   {% set page_hero_eyebrow = "Agent Experience" %}
   {% set page_hero_title = "MCP sources" %}
   {% set page_hero_plain = True %}
-  {% set page_hero_subtitle = "Inbound Model Context Protocol servers " ~ (instance_brand or 'Agnes') ~ " connects to. Connect a popular service from the catalog in a couple of clicks, or add a custom one." %}
+  {# Block form: `_page_hero.html` renders the subtitle with `| safe`, so the brand must be escaped by the block. #}
+  {% set page_hero_subtitle %}Inbound Model Context Protocol servers {{ instance_brand or 'Agnes' }} connects to. Connect a popular service from the catalog in a couple of clicks, or add a custom one.{% endset %}
   {% include "_page_hero.html" %}
 
   <!-- Two stacked sections (Connected sources always first, Catalog always

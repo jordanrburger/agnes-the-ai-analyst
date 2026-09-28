@@ -25,7 +25,6 @@ corruption:
 
 from __future__ import annotations
 
-import time
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -391,7 +390,11 @@ def test_comments_still_run_when_reports_use_their_whole_slice(state_backend, se
     clock = _Clock()
     monkeypatch.setattr(worker, "time", clock)
 
+    refusals = 0
+
     def _slow_refusal(row):
+        nonlocal refusals
+        refusals += 1
         clock.now += 0.05  # one whole report slice, to the microsecond
         return sender.SendResult()
 
@@ -407,8 +410,13 @@ def test_comments_still_run_when_reports_use_their_whole_slice(state_backend, se
     result = _run()
 
     assert sent == [reply["id"]], "comments were starved by the report phase"
-    # The report phase really did exhaust its slice — without this the
-    # assertion above could pass on a tick that never filled the window.
+    # The report phase really did exhaust its slice: three reports were
+    # pending and the first refusal spent the whole slice, so the second was
+    # never attempted. Without this the assertion above passes on a tick that
+    # never filled the window. `deadline_reached` cannot stand in for it —
+    # the attachment phase sets it whenever less than one send timeout is
+    # left, which on a 0.1 s budget is always, slice spent or not.
+    assert refusals == 1, f"the report phase did not stop at its slice ({refusals} refusals)"
     assert result["deadline_reached"] is True
 
 

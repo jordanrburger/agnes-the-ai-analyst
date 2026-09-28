@@ -1,9 +1,10 @@
 """Tests for cli/lib/hooks.py:install_claude_hooks.
 
-Current layout: SessionStart has ONE Agnes entry — the detached
+Current layout: SessionStart has TWO Agnes entries — the detached
 ``agnes update --quiet`` (the unified convergence: CLI self-upgrade +
 workspace template + Agnes-owned hooks/statusLine/commands + marketplace +
-data pull). SessionEnd has one — the detached ``agnes push``. There is no
+data pull) and the synchronous ``agnes statusline --session-start``, which
+hands problems from the last update report to the model. SessionEnd has one — the detached ``agnes push``. There is no
 ``agnes capture-session`` entry (push scans the session folder directly now);
 the capture markers survive only so old capture entries get stripped on the
 next install/refresh. Old SessionStart forms (the ``self-upgrade; pull``
@@ -16,6 +17,7 @@ from pathlib import Path
 
 
 from cli.lib.hooks import (
+    SESSION_START_CONTEXT_HOOK_CMD,
     install_claude_hooks,
     maybe_refresh_claude_hooks,
     workspace_has_agnes_hooks,
@@ -39,9 +41,11 @@ def test_install_creates_settings_file(tmp_path):
     install_claude_hooks(tmp_path)
     cfg = _read_settings(tmp_path)
     starts = _commands_for(cfg, "SessionStart")
-    # ONE entry: the detached unified `agnes update` convergence (self-upgrade
-    # + workspace + Agnes-owned + marketplace + pull all happen inside it).
-    assert len(starts) == 1
+    # The detached unified `agnes update` convergence (self-upgrade +
+    # workspace + Agnes-owned + marketplace + pull all happen inside it),
+    # then the synchronous context hook.
+    assert len(starts) == 2
+    assert starts[1] == SESSION_START_CONTEXT_HOOK_CMD
     entry = starts[0]
     assert "agnes update --quiet" in entry
     assert entry.startswith("bash -c "), entry
@@ -80,7 +84,7 @@ def test_install_idempotent(tmp_path):
     install_claude_hooks(tmp_path)
     install_claude_hooks(tmp_path)
     cfg = _read_settings(tmp_path)
-    assert len(cfg["hooks"]["SessionStart"]) == 1
+    assert len(cfg["hooks"]["SessionStart"]) == 2
     assert len(cfg["hooks"]["SessionEnd"]) == 1
 
 
@@ -96,7 +100,7 @@ def test_install_replaces_old_da_sync_entries(tmp_path):
     install_claude_hooks(tmp_path)
     cfg = _read_settings(tmp_path)
     starts = _commands_for(cfg, "SessionStart")
-    assert len(starts) == 1
+    assert len(starts) == 2
     assert any("agnes update" in c for c in starts)
     assert not any("agnes push" in c for c in starts)
     assert not any("da sync" in c for c in starts)
@@ -131,7 +135,7 @@ def test_install_removes_legacy_capture_session_entries(tmp_path):
     cfg = _read_settings(tmp_path)
     starts = _commands_for(cfg, "SessionStart")
     ends = _commands_for(cfg, "SessionEnd")
-    assert len(starts) == 1, starts
+    assert len(starts) == 2, starts
     assert not any("capture-session" in c for c in starts), starts
     assert any("agnes update" in c for c in starts), starts
     assert len(ends) == 1
@@ -152,7 +156,7 @@ def test_install_replaces_prior_single_pull_entry(tmp_path):
     install_claude_hooks(tmp_path)
     cfg = _read_settings(tmp_path)
     starts = _commands_for(cfg, "SessionStart")
-    assert len(starts) == 1
+    assert len(starts) == 2
     assert any("agnes update" in c for c in starts)
     assert not any("agnes push" in c for c in starts)
 
@@ -180,7 +184,7 @@ def test_install_migrates_old_entries_to_single_update(tmp_path):
     install_claude_hooks(tmp_path)
     cfg = _read_settings(tmp_path)
     starts = _commands_for(cfg, "SessionStart")
-    assert len(starts) == 1, starts
+    assert len(starts) == 2, starts
     assert "agnes update --quiet" in starts[0]
     # No standalone self-upgrade / pull / refresh-marketplace entries remain.
     assert not any(
@@ -201,8 +205,8 @@ def test_install_preserves_third_party_hooks(tmp_path):
     install_claude_hooks(tmp_path)
     cfg = _read_settings(tmp_path)
     starts = _commands_for(cfg, "SessionStart")
-    # Third-party entry stays + the single agnes update entry is added.
-    assert len(starts) == 2
+    # Third-party entry stays + the agnes update and context entries are added.
+    assert len(starts) == 3
     assert any("echo hi from another tool" in c for c in starts)
     assert any("agnes update" in c for c in starts)
     assert not any("agnes push" in c for c in starts)
@@ -227,13 +231,48 @@ def test_install_session_start_is_single_detached_update(tmp_path):
     install_claude_hooks(tmp_path)
     cfg = _read_settings(tmp_path)
     starts = _commands_for(cfg, "SessionStart")
-    assert len(starts) == 1, starts
-    entry = starts[0]
+    updates = [c for c in starts if "agnes update" in c]
+    assert len(updates) == 1, starts
+    entry = updates[0]
     assert "agnes update --quiet" in entry
     assert entry.startswith("bash -c "), entry
     # Detached + non-blocking, mirroring the SessionEnd push pattern.
     assert "nohup" in entry and "&" in entry
     assert "</dev/null" in entry and ">/dev/null 2>&1" in entry
+
+
+def test_session_start_context_hook_is_synchronous_and_keeps_stdout(tmp_path):
+    """The context hook's stdout IS its output — Claude Code reads the hook
+    JSON from it — and its stdin carries the SessionStart payload. Detaching
+    it or redirecting either (the pattern every other entry uses) would make
+    it silently useless."""
+    install_claude_hooks(tmp_path)
+    starts = _commands_for(_read_settings(tmp_path), "SessionStart")
+    assert starts.count(SESSION_START_CONTEXT_HOOK_CMD) == 1, starts
+    cmd = SESSION_START_CONTEXT_HOOK_CMD
+    assert cmd.startswith("bash -c "), cmd
+    assert "agnes statusline --session-start" in cmd
+    assert "nohup" not in cmd and "&" not in cmd
+    assert "</dev/null" not in cmd
+    assert ">/dev/null" not in cmd.replace("2>/dev/null", ""), "stdout must reach Claude Code"
+
+
+def test_session_start_context_hook_replaced_not_duplicated(tmp_path):
+    """An older spelling of the context entry is ours (the `agnes statusline`
+    marker) and is replaced on the next install rather than piling up."""
+    settings_path = tmp_path / ".claude" / "settings.json"
+    settings_path.parent.mkdir(parents=True)
+    settings_path.write_text(json.dumps({
+        "hooks": {
+            "SessionStart": [
+                {"hooks": [{"type": "command", "command": "agnes statusline --session-start"}]},
+            ],
+        }
+    }))
+    install_claude_hooks(tmp_path)
+    starts = _commands_for(_read_settings(tmp_path), "SessionStart")
+    assert starts == [starts[0], SESSION_START_CONTEXT_HOOK_CMD], starts
+    assert "agnes update --quiet" in starts[0]
 
 
 def test_session_end_push_is_detached(tmp_path):

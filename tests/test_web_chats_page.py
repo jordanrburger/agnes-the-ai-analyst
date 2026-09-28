@@ -1519,12 +1519,59 @@ class TestChatsPageScript:
         assert 'if (archived && row.dataset.pinned === "1") setRowPinned(row, false);' in page
 
     def test_menu_offers_archive_only_where_a_caller_supplies_it(self):
-        """The rail and the chat page pass no archive handler and must keep the
-        three-action menu: neither lists archived rows, so archiving there would
-        put a conversation somewhere the caller cannot see it again."""
+        """Delete in the shared menu means PERMANENT delete, so the component
+        offers it only to a caller that passes a real delete handler. The rail
+        and the chat page's action is the soft-archive `DELETE /sessions/{id}`,
+        so they wire it as Archive and pass no `onDelete`: a "Delete" item on
+        them was a destructive label on a reversible action."""
+        menu = MENU_JS.read_text(encoding="utf-8")
+        assert "if (opts.onDelete) {" in menu, "Delete must be offered only where a caller wires it"
         for path in (RAIL_JS, CHAT_JS):
             js = path.read_text(encoding="utf-8")
-            assert "onArchive" not in js, f"{path.name} must not offer Archive"
+            assert "onArchive: () => archiveSession(" in js, f"{path.name} must offer its soft delete as Archive"
+            assert "onDelete" not in js, f"{path.name} has no permanent delete to offer"
+
+    @staticmethod
+    def _body(js: str, signature: str) -> str:
+        """The source of one function, from its signature to the next function
+        at the same (or lower) indentation — enough to see the confirmation
+        copy and the request it guards side by side."""
+        start = js.index(signature)
+        line = js[js.rindex("\n", 0, start) + 1 : start]
+        indent = line[: len(line) - len(line.lstrip())]
+        end = js.find("\n" + indent + "}\n", start)
+        assert end > start, f"could not find the end of {signature!r}"
+        return js[start:end]
+
+    def test_confirmation_copy_matches_the_route_it_guards(self):
+        """Each "are you sure" dialog must promise what its request does.
+
+        The rail and chat-page menus used to say `"<name>" will be permanently
+        deleted.` over `DELETE /api/chat/sessions/{id}` — which archives. Pin
+        each dialog to its route: the soft route's copy says Archive and names
+        where to restore it; only copy guarding `/permanent` may say
+        "permanently deleted"."""
+        for path in (RAIL_JS, CHAT_JS):
+            body = self._body(path.read_text(encoding="utf-8"), "function archiveSession(")
+            assert "/api/chat/sessions/${" in body and '{ method: "DELETE" }' in body
+            assert "/permanent" not in body, f"{path.name}: archive must call the soft route"
+            assert 'title: "Archive conversation?"' in body
+            assert 'confirmText: "Archive"' in body
+            assert "danger: false" in body, f"{path.name}: a reversible action must not look destructive"
+            assert "Chats → Archived" in body, f"{path.name}: the copy must say where to restore it"
+            assert "permanent" not in body.lower().replace("/permanent", ""), (
+                f"{path.name}: archive copy must not promise a permanent delete"
+            )
+        page = PAGE_JS.read_text(encoding="utf-8")
+        destroy = self._body(page, "function destroy(")
+        assert '"/permanent"' in destroy, "/chats Delete must call the hard-delete route"
+        confirm = self._body(page, "function confirmDelete(")
+        assert "will be permanently deleted" in confirm
+        assert "Archive it instead" in confirm, "/chats Delete copy must offer Archive as the alternative"
+        # And the /chats row menu's Delete runs exactly that pair.
+        on_delete = page[page.index("onDelete: function ()") :]
+        on_delete = on_delete[: on_delete.index("});")]
+        assert "confirmDelete(1" in on_delete and "destroy(row)" in on_delete
 
     def test_segments_multi_is_documented_in_the_shared_engine(self):
         """The non-exclusive segment mode is a shared-engine feature, not a

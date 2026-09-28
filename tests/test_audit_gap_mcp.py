@@ -10,11 +10,11 @@ Covers the four MCP-adjacent gaps this task closes:
 * ``mcp.passthrough_call`` / ``mcp.passthrough_denied`` —
   ``app/api/mcp_passthrough.py``.
 * ``query.table_scoped`` — ``app/api/mcp_per_table.py``.
-* ``facts.search`` / ``facts.neighbors`` / ``facts.claims`` /
-  ``facts.ingest`` — ``app/api/facts.py``, with ``facts_repo()`` /
-  ``facts_ingest_runs_repo()`` mocked so these run on the DuckDB test
-  backend without needing a live Postgres (``facts_pg.py`` is PG-only, A3
-  ratchet — see ``tests/test_api_facts.py`` for the un-mocked fail-clean
+* ``graph.search`` / ``graph.neighbors`` / ``graph.claims`` /
+  ``graph.ingest`` — ``app/api/graph.py``, with ``graph_repo()`` /
+  ``graph_ingest_runs_repo()`` mocked so these run on the DuckDB test
+  backend without needing a live Postgres (``graph_pg.py`` is PG-only, A3
+  ratchet — see ``tests/test_api_graph.py`` for the un-mocked fail-clean
   501 behavior this deliberately bypasses).
 """
 
@@ -310,7 +310,7 @@ def test_query_table_scoped_logs_audit_row(seeded_app):
 
 
 # ---------------------------------------------------------------------------
-# facts.search / facts.neighbors / facts.claims / facts.ingest
+# graph.search / facts.neighbors / facts.claims / facts.ingest
 # ---------------------------------------------------------------------------
 
 
@@ -318,52 +318,52 @@ def _facts_headers(app):
     return {"Authorization": f"Bearer {app['admin_token']}"}
 
 
-def test_facts_search_logs_audit_row(seeded_app, monkeypatch):
-    monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
-    import app.api.facts as facts_mod
+def test_graph_search_logs_audit_row(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
+    import app.api.graph as facts_mod
 
     class _FakeRepo:
         def search(self, user, type=None, filters=None, limit=20, **kwargs):
             return {"subjects": [{"id": "f1"}], "limit_applied": False}
 
-    monkeypatch.setattr(facts_mod, "facts_repo", lambda: _FakeRepo())
+    monkeypatch.setattr(facts_mod, "graph_repo", lambda: _FakeRepo())
 
-    r = seeded_app["client"].post("/api/facts/search", json={}, headers=_facts_headers(seeded_app))
+    r = seeded_app["client"].post("/api/graph/search", json={}, headers=_facts_headers(seeded_app))
     assert r.status_code == 200, r.text
 
     from src.repositories import audit_repo
 
-    rows, _ = audit_repo().query(action="facts.search", limit=5)
+    rows, _ = audit_repo().query(action="graph.search", limit=5)
     assert rows
     assert _as_dict(rows[0]["params"])["result_count"] == 1
 
 
-def test_facts_neighbors_logs_audit_row(seeded_app, monkeypatch):
-    monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
-    import app.api.facts as facts_mod
+def test_graph_neighbors_logs_audit_row(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
+    import app.api.graph as facts_mod
 
     class _FakeRepo:
         def neighbors(self, user, subject_id, edge_types=None, depth=1, fanout=100, limit=500, include_claims=0):
             return {"nodes": [{"id": subject_id}], "edges": [], "truncated": {}}
 
-    monkeypatch.setattr(facts_mod, "facts_repo", lambda: _FakeRepo())
+    monkeypatch.setattr(facts_mod, "graph_repo", lambda: _FakeRepo())
 
-    r = seeded_app["client"].post("/api/facts/neighbors", json={"subject_id": "f1"}, headers=_facts_headers(seeded_app))
+    r = seeded_app["client"].post("/api/graph/neighbors", json={"subject_id": "f1"}, headers=_facts_headers(seeded_app))
     assert r.status_code == 200, r.text
 
     from src.repositories import audit_repo
 
-    rows, _ = audit_repo().query(action="facts.neighbors", limit=5)
+    rows, _ = audit_repo().query(action="graph.neighbors", limit=5)
     assert rows
     assert rows[0]["resource"] == "fact:f1"
     assert _as_dict(rows[0]["params"])["node_count"] == 1
 
 
-def test_facts_edges_logs_audit_row(seeded_app, monkeypatch):
+def test_graph_edges_logs_audit_row(seeded_app, monkeypatch):
     """TCRD-295: the relationship-shaped read logs like its siblings —
     cataloged action, the requested type and the counts, never a quote."""
-    monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
-    import app.api.facts as facts_mod
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
+    import app.api.graph as facts_mod
 
     class _FakeRepo:
         def edges(self, user, *, edge_type, **kwargs):
@@ -373,16 +373,16 @@ def test_facts_edges_logs_audit_row(seeded_app, monkeypatch):
                 "truncated": {"result": False, "extension": False, "claims": False},
             }
 
-    monkeypatch.setattr(facts_mod, "facts_repo", lambda: _FakeRepo())
+    monkeypatch.setattr(facts_mod, "graph_repo", lambda: _FakeRepo())
 
     r = seeded_app["client"].post(
-        "/api/facts/edges", json={"edge_type": "knows", "include_claims": 1}, headers=_facts_headers(seeded_app)
+        "/api/graph/edges", json={"edge_type": "knows", "include_claims": 1}, headers=_facts_headers(seeded_app)
     )
     assert r.status_code == 200, r.text
 
     from src.repositories import audit_repo
 
-    rows, _ = audit_repo().query(action="facts.edges", limit=5)
+    rows, _ = audit_repo().query(action="graph.edges", limit=5)
     assert rows
     params = _as_dict(rows[0]["params"])
     assert params["edge_type"] == "knows"
@@ -390,30 +390,30 @@ def test_facts_edges_logs_audit_row(seeded_app, monkeypatch):
     assert params["include_claims"] == 1
 
 
-def test_facts_claims_logs_audit_row(seeded_app, monkeypatch):
-    monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
-    import app.api.facts as facts_mod
+def test_graph_claims_logs_audit_row(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
+    import app.api.graph as facts_mod
 
     class _FakeRepo:
         def claims(self, user, subject_id, limit=25):
             return {"claims": [{"id": "c1"}], "revealed": False, "limit_applied": False}
 
-    monkeypatch.setattr(facts_mod, "facts_repo", lambda: _FakeRepo())
+    monkeypatch.setattr(facts_mod, "graph_repo", lambda: _FakeRepo())
 
-    r = seeded_app["client"].get("/api/facts/f1/claims", headers=_facts_headers(seeded_app))
+    r = seeded_app["client"].get("/api/graph/f1/claims", headers=_facts_headers(seeded_app))
     assert r.status_code == 200, r.text
 
     from src.repositories import audit_repo
 
-    rows, _ = audit_repo().query(action="facts.claims", limit=5)
+    rows, _ = audit_repo().query(action="graph.claims", limit=5)
     assert rows
     assert rows[0]["resource"] == "fact:f1"
     assert _as_dict(rows[0]["params"])["claim_count"] == 1
 
 
-def test_facts_ingest_logs_audit_row(seeded_app, monkeypatch):
-    monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
-    import app.api.facts as facts_mod
+def test_graph_ingest_logs_audit_row(seeded_app, monkeypatch):
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
+    import app.api.graph as facts_mod
 
     class _FakeRepo:
         def ingest_batch(self, documents, full_documents, nodes, edges, run_orphan_sweep=True):
@@ -430,11 +430,11 @@ def test_facts_ingest_logs_audit_row(seeded_app, monkeypatch):
         def create(self, **kwargs):
             return {"id": "run1"}
 
-    monkeypatch.setattr(facts_mod, "facts_repo", lambda: _FakeRepo())
-    monkeypatch.setattr(facts_mod, "facts_ingest_runs_repo", lambda: _FakeRunsRepo())
+    monkeypatch.setattr(facts_mod, "graph_repo", lambda: _FakeRepo())
+    monkeypatch.setattr(facts_mod, "graph_ingest_runs_repo", lambda: _FakeRunsRepo())
 
     r = seeded_app["client"].post(
-        "/api/facts/ingest",
+        "/api/graph/ingest",
         json={"documents": [{"doc_id": "d1", "corpus_id": "c1"}]},
         headers=_facts_headers(seeded_app),
     )
@@ -442,7 +442,7 @@ def test_facts_ingest_logs_audit_row(seeded_app, monkeypatch):
 
     from src.repositories import audit_repo
 
-    rows, _ = audit_repo().query(action="facts.ingest", limit=5)
+    rows, _ = audit_repo().query(action="graph.ingest", limit=5)
     assert rows
     assert _as_dict(rows[0]["params"])["claims_written"] == 3
 

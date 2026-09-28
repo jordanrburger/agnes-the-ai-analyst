@@ -3,7 +3,9 @@
 
 {% set page_hero_eyebrow = "MCP" %}
 {% set page_hero_title = "Connect your editor" %}
-{% set page_hero_subtitle = "Connect Cursor, VS Code / Copilot, Claude Code or any MCP editor to " ~ (instance_brand or 'Agnes') ~ " — no browser sign-in." %}
+{# Block form, not `"…" ~ instance_brand ~ "…"`: `_page_hero.html` renders the subtitle with `| safe`, so a
+   plain string concat would carry the operator's brand through unescaped. #}
+{% set page_hero_subtitle %}Connect Cursor, VS Code / Copilot, Claude Code or any MCP editor to {{ instance_brand or 'Agnes' }} — no browser sign-in.{% endset %}
 {# Plain head, not the hero card. `_page_hero.html`'s own rule: the hero is
    for a DESTINATION that has to introduce itself, plain is for a page the
    reader came to in order to DO something — and "on a page whose body is

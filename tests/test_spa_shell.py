@@ -1,0 +1,616 @@
+"""app/web/spa.py — route list, asset tags, bootstrap, shell rendering."""
+
+from __future__ import annotations
+
+import json
+import logging
+from pathlib import Path
+from types import SimpleNamespace
+
+import pytest
+from fastapi import APIRouter, FastAPI
+from fastapi.templating import Jinja2Templates
+from fastapi.testclient import TestClient
+
+from app.branding import DEFAULT_BRAND_PATH
+from app.web import spa
+from app.web.spa import (
+    ENTITIES,
+    EntityLookup,
+    SpaRoute,
+    anchor_param_routes,
+    build_spa_router,
+    load_spa_routes,
+)
+
+
+def _brand(path: Path) -> SimpleNamespace:
+    """A stand-in carrying the one field `is_operator_brand` reads."""
+    return SimpleNamespace(path=path)
+
+
+# Captured before any fixture stubs it out, so a test can put the real one back.
+REAL_READ_MANIFEST = spa.read_manifest
+
+ADMIN_USER = {"id": 7, "email": "admin@example.com", "name": "Ada", "is_admin": True}
+PLAIN_USER = {"id": 8, "email": "user@example.com", "name": None, "is_admin": False}
+
+ROUTES = (
+    spa.SpaRoute(path="/admin/widgets", spa=True, title="Widgets", stylesheets=("css/icon_btn.css",)),
+    spa.SpaRoute(path="/admin/gated", spa=True, title="Gated", guard="always_off"),
+    spa.SpaRoute(path="/me", spa=True, title="Me", chrome="app", admin=False),
+    spa.SpaRoute(path="/admin/still-jinja", spa=False, title="Jinja"),
+    spa.SpaRoute(path="/admin/things/{thing_id}", spa=True, title="Thing", entity="always_exists"),
+    spa.SpaRoute(path="/admin/other-things/{thing_id}", spa=True, title="Other thing", entity="never_exists"),
+)
+
+
+# ---------------------------------------------------------------- pure functions
+
+
+def test_load_spa_routes_missing_file_is_empty(tmp_path: Path) -> None:
+    assert spa.load_spa_routes(tmp_path / "nope.json") == []
+
+
+def test_load_spa_routes_parses_and_defaults(tmp_path: Path) -> None:
+    p = tmp_path / "r.json"
+    p.write_text(json.dumps({"routes": [{"path": "/x", "spa": True}]}))
+    (route,) = spa.load_spa_routes(p)
+    assert route == spa.SpaRoute(path="/x", spa=True)
+
+
+@pytest.mark.parametrize(
+    "entry, needle",
+    [
+        ({"path": "x", "spa": True}, "must start with"),
+        ({"path": "/x", "spa": True, "chrome": "sidebar"}, "unknown chrome"),
+        ({"path": "/x", "spa": True, "guard": "nope"}, "unknown guard"),
+        ({"spa": True}, "missing 'path'"),
+        ("/x", "must be an object"),
+        ({"path": "/x", "spa": "yes"}, "spa must be bool"),
+        ({"path": "/x", "spa": 1}, "spa must be bool"),
+        ({"path": "/x", "spa": True, "admin": "no"}, "admin must be bool"),
+        ({"path": "/x", "spa": True, "title": 7}, "title must be str"),
+        ({"path": "/x", "spa": True, "guard": 7}, "guard must be str or null"),
+        ({"path": "/x", "spa": True, "stylesheets": "a.css"}, "stylesheets must be list"),
+        ({"path": "/x", "spa": True, "stylesheets": [7]}, "stylesheets must be a list of str"),
+        ({"path": "/x", "spa": True, "stylesheet": "a.css"}, r"unknown field\(s\) \['stylesheet'\]"),
+        # The field the frontend plan discusses but nothing implements: a React page that keeps
+        # no Jinja twin at /_legacy<path>. Accepting the key silently would leave the twin
+        # registered and both legacy gates comparing against it, with the route list saying
+        # otherwise -- so the contract says no, in the one place that can.
+        ({"path": "/x", "spa": True, "legacy": False}, r"unknown field\(s\) \['legacy'\]"),
+    ],
+)
+def test_load_spa_routes_rejects_bad_entries(tmp_path: Path, entry: object, needle: str) -> None:
+    p = tmp_path / "r.json"
+    p.write_text(json.dumps({"routes": [entry]}))
+    with pytest.raises(ValueError, match=needle):
+        spa.load_spa_routes(p)
+
+
+def test_load_spa_routes_rejects_duplicate_paths(tmp_path: Path) -> None:
+    p = tmp_path / "r.json"
+    p.write_text(json.dumps({"routes": [{"path": "/x", "spa": True}, {"path": "/x", "spa": False}]}))
+    with pytest.raises(ValueError, match="duplicate path"):
+        spa.load_spa_routes(p)
+
+
+# ---------------------------------------------------------------- path parameters
+
+
+def test_param_route_requires_entity(tmp_path: Path) -> None:
+    p = tmp_path / "routes.json"
+    p.write_text(json.dumps({"routes": [{"path": "/admin/things/{thing_id}", "spa": True}]}))
+    with pytest.raises(ValueError, match="entity"):
+        load_spa_routes(p)
+
+
+def test_param_route_allows_one_parameter_only(tmp_path: Path) -> None:
+    p = tmp_path / "routes.json"
+    p.write_text(json.dumps({"routes": [{"path": "/a/{x}/b/{y}", "spa": True, "entity": "data_package"}]}))
+    with pytest.raises(ValueError, match="one path parameter"):
+        load_spa_routes(p)
+
+
+def test_unknown_entity_is_rejected(tmp_path: Path) -> None:
+    p = tmp_path / "routes.json"
+    p.write_text(json.dumps({"routes": [{"path": "/a/{x}", "spa": True, "entity": "nope"}]}))
+    with pytest.raises(ValueError, match="entity"):
+        load_spa_routes(p)
+
+
+def test_param_handler_name_is_an_identifier() -> None:
+    route = SpaRoute(path="/admin/data-packages/{package_id}", spa=True, entity="data_package")
+    (api_route,) = build_spa_router([route]).routes
+    assert api_route.endpoint.__name__.isidentifier()
+
+
+def test_anchor_puts_param_route_after_literal_siblings() -> None:
+    from fastapi.responses import PlainTextResponse
+
+    web = APIRouter()
+
+    @web.get("/admin/things/new", response_class=PlainTextResponse)
+    def new():
+        return "builder"
+
+    @web.get("/admin/things/{thing_id}", response_class=PlainTextResponse)
+    def detail(thing_id: str):
+        return "jinja"
+
+    route = SpaRoute(path="/admin/things/{thing_id}", spa=True, entity="always_exists")
+    app = FastAPI()
+    app.include_router(build_spa_router([route]))
+    app.include_router(web)
+    anchor_param_routes(app)
+    paths = [getattr(r, "path", None) for r in app.router.routes]
+    spa_at = next(i for i, r in enumerate(app.router.routes) if getattr(r, "name", "").startswith("spa:"))
+    # The spa route and its jinja twin share the identical `.path` string
+    # ("/admin/things/{thing_id}"), so `paths.index(...)` on that value alone
+    # cannot tell them apart — it always resolves to whichever comes first.
+    # Find the jinja twin by name instead to check both halves of the
+    # ordering: the literal sibling wins first (still reachable, never
+    # shadowed), and the spa route sits immediately before its own twin.
+    jinja_at = next(i for i, r in enumerate(app.router.routes) if getattr(r, "name", "") == "detail")
+    assert paths.index("/admin/things/new") < spa_at < jinja_at
+
+
+def test_missing_id_answers_the_same_404_as_jinja(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(ENTITIES, "always_exists", EntityLookup(lambda _id: True, "x_not_found"))
+    monkeypatch.setitem(ENTITIES, "never_exists", EntityLookup(lambda _id: False, "thing_not_found"))
+    r = shell_app.get("/admin/other-things/gone")
+    assert r.status_code == 404
+    assert r.json()["detail"] == "thing_not_found"
+
+
+def test_existing_id_renders_the_shell(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(ENTITIES, "always_exists", EntityLookup(lambda _id: True, "x_not_found"))
+    monkeypatch.setitem(ENTITIES, "never_exists", EntityLookup(lambda _id: False, "thing_not_found"))
+    r = shell_app.get("/admin/things/pkg_1")
+    assert r.status_code == 200
+
+
+# ---------------------------------------------------------------- brand tokens
+
+
+def test_brand_tokens_css_is_empty_without_an_operator_brand(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spa, "get_brand", lambda: _brand(DEFAULT_BRAND_PATH))
+    monkeypatch.setattr(spa, "brand_spa_tokens_css", lambda brand, selector=None: "#agnes-spa{--x:1}")
+    assert spa.brand_tokens_css() == ""
+
+
+def test_brand_tokens_css_emits_tokens_for_an_operator_brand(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spa, "get_brand", lambda: _brand(Path("/operator/brand.json")))
+    monkeypatch.setattr(spa, "brand_spa_tokens_css", lambda brand, selector=None: "#agnes-spa{--x:1}")
+    assert spa.brand_tokens_css() == "#agnes-spa{--x:1}"
+
+
+def test_brand_tokens_css_resolves_the_brand_exactly_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """The gate and the values must come from ONE resolution.
+
+    An operator can rewrite the brand file while the server runs, so two
+    resolutions can disagree: the gate sees the operator brand, the values see
+    the bundled fallback, and the shell emits the fallback's paper colours at
+    `#agnes-spa` specificity as if an operator had chosen them — painting the
+    React body paper inside chrome rendering blue, navy or dark.
+    """
+    resolved = [_brand(Path("/operator/brand.json")), _brand(DEFAULT_BRAND_PATH)]
+    monkeypatch.setattr(spa, "get_brand", lambda: resolved.pop(0))
+    monkeypatch.setattr(spa, "brand_spa_tokens_css", lambda brand, selector=None: f"#agnes-spa{{--from:{brand.path}}}")
+
+    assert spa.brand_tokens_css() == "#agnes-spa{--from:/operator/brand.json}"
+    assert resolved == [_brand(DEFAULT_BRAND_PATH)], "the second resolution must never be reached"
+
+
+def test_read_manifest_missing_file_is_no_bundle(tmp_path: Path) -> None:
+    assert spa.read_manifest(tmp_path / "nope.json") is None
+
+
+def test_read_manifest_half_written_file_is_no_bundle(tmp_path: Path, caplog: pytest.LogCaptureFixture) -> None:
+    """A build killed mid-write leaves truncated JSON. Every SPA page reads this
+    file, so raising here would 500 the lot of them instead of showing the notice."""
+    p = tmp_path / "manifest.json"
+    p.write_text('{"src/main.tsx": {"file": "assets/m')
+    with caplog.at_level(logging.WARNING):
+        assert spa.read_manifest(p) is None
+    assert str(p) in caplog.text
+
+
+def test_read_manifest_non_object_is_no_bundle(tmp_path: Path) -> None:
+    p = tmp_path / "manifest.json"
+    p.write_text("[]")
+    assert spa.read_manifest(p) is None
+
+
+def test_asset_tags_from_manifest() -> None:
+    manifest = {"src/main.tsx": {"file": "assets/main-abc.js", "css": ["assets/main-def.css"]}}
+    html = str(spa.asset_tags(manifest))
+    assert html == (
+        '<link rel="stylesheet" href="/static/spa/assets/main-def.css">'
+        '<script type="module" src="/static/spa/assets/main-abc.js"></script>'
+    )
+
+
+@pytest.mark.parametrize(
+    "entry",
+    [
+        pytest.param({"css": []}, id="no-file"),
+        pytest.param({"file": ""}, id="empty-file"),
+        pytest.param({"file": 3}, id="file-not-a-string"),
+        pytest.param("assets/main-abc.js", id="entry-not-an-object"),
+        pytest.param({"file": "assets/main-abc.js", "css": "assets/main-def.css"}, id="css-not-a-list"),
+        pytest.param({"file": "assets/main-abc.js", "css": [None]}, id="css-entry-not-a-string"),
+    ],
+)
+def test_asset_tags_malformed_entry_is_visible_alert(entry: object, caplog: pytest.LogCaptureFixture) -> None:
+    """A syntactically valid manifest can still be nonsense. Every SPA page builds
+    its tags from it, so a bad entry must take the same fail-soft path as no
+    build at all rather than raising on each request."""
+    with caplog.at_level(logging.WARNING):
+        html = str(spa.asset_tags({"src/main.tsx": entry}))
+    assert 'role="alert"' in html and "pnpm --dir web build" in html
+    assert caplog.text
+
+
+def test_asset_tags_dev_server_has_preamble_before_client() -> None:
+    html = str(spa.asset_tags(None, dev_server="http://localhost:5173/"))
+    assert html.index("@react-refresh") < html.index("@vite/client") < html.index("src/main.tsx")
+    assert "http://localhost:5173/static/spa/@vite/client" in html
+
+
+def test_asset_tags_dev_server_on_ipv6_loopback() -> None:
+    """Vite listening on ``::1`` is a bracketed host — a valid origin, and the
+    default one on a machine that resolves localhost to IPv6 first."""
+    html = str(spa.asset_tags(None, dev_server="http://[::1]:5173"))
+    assert "http://[::1]:5173/static/spa/@vite/client" in html
+
+
+def test_asset_tags_ignores_whitespace_around_the_dev_server() -> None:
+    """A value read from a file carries its newline. Trimming it loads the dev
+    server the developer asked for; leaving it in would put a raw newline inside
+    the quoted import URL of the inline preamble module."""
+    html = str(spa.asset_tags(None, dev_server=" http://localhost:5173/\n"))
+    assert "http://localhost:5173/static/spa/@vite/client" in html
+    assert "\n" not in html.split("@vite/client")[0].split("import")[-1]
+
+
+@pytest.mark.parametrize(
+    "dev_server",
+    [
+        pytest.param("http://x'-alert(1)-'", id="apostrophe"),
+        pytest.param("http://x</script><img src=x onerror=alert(1)>", id="script-close"),
+        pytest.param('http://x"onload="alert(1)', id="double-quote"),
+        pytest.param("javascript:alert(1)", id="not-http"),
+        pytest.param("http://localhost:5173\nalert(1)", id="embedded-newline"),
+        pytest.param("http://[:::1]:5173", id="malformed-ipv6"),
+    ],
+)
+def test_asset_tags_rejects_a_dev_server_that_is_not_a_plain_url(
+    dev_server: str, caplog: pytest.LogCaptureFixture
+) -> None:
+    """The base is interpolated into a single-quoted JS string in the refresh
+    preamble. Escaping already neutralises it, but a value that is not an
+    ordinary http(s) origin is a typo either way — refuse it and say so."""
+    with caplog.at_level(logging.WARNING):
+        html = str(spa.asset_tags(None, dev_server=dev_server))
+    assert spa.DEV_SERVER_ENV in caplog.text
+    assert "alert(1)" not in html
+    assert 'role="alert"' in html
+
+
+def test_asset_tags_missing_bundle_is_visible_alert() -> None:
+    html = str(spa.asset_tags(None))
+    assert 'role="alert"' in html and "pnpm --dir web build" in html
+
+
+def test_bootstrap_json_escapes_script_close() -> None:
+    out = str(spa.bootstrap_json({"x": "</script><b>"}))
+    assert "</script>" not in out and "\\u003c" in out
+
+
+def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme Analyst")
+    data = spa.build_bootstrap(PLAIN_USER, "tok", ROUTES[2], list(ROUTES))
+    assert data == {
+        "user": {"id": "8", "email": "user@example.com", "name": "user@example.com", "is_admin": False},
+        "csrf_token": "tok",
+        "instance": {"name": "Acme Analyst"},
+        "route": "/me",
+        "routes": [
+            {"path": "/admin/widgets", "spa": True},
+            {"path": "/admin/gated", "spa": True},
+            {"path": "/me", "spa": True},
+            {"path": "/admin/still-jinja", "spa": False},
+            {"path": "/admin/things/{thing_id}", "spa": True, "literal_siblings": []},
+            {"path": "/admin/other-things/{thing_id}", "spa": True, "literal_siblings": []},
+        ],
+    }
+
+
+def test_literal_siblings_lists_only_literal_get_paths_the_template_matches() -> None:
+    from fastapi.responses import PlainTextResponse
+
+    web = APIRouter()
+
+    @web.get("/admin/things/new", response_class=PlainTextResponse)
+    def new():
+        return "builder"
+
+    @web.post("/admin/things/bulk", response_class=PlainTextResponse)
+    def bulk():
+        return "post only"
+
+    @web.get("/admin/things/{thing_id}/edit", response_class=PlainTextResponse)
+    def edit(thing_id: str):
+        return "two segments"
+
+    @web.get("/admin/things/{thing_id}", response_class=PlainTextResponse)
+    def detail(thing_id: str):
+        return "jinja twin"
+
+    app = FastAPI()
+    app.include_router(web)
+    assert spa.literal_siblings(app.router.routes, "/admin/things/{thing_id}") == ["/admin/things/new"]
+
+
+def test_build_bootstrap_carries_literal_siblings_for_a_param_route(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme Analyst")
+    data = spa.build_bootstrap(
+        PLAIN_USER, "tok", ROUTES[2], list(ROUTES), {"/admin/things/{thing_id}": ["/admin/things/new"]}
+    )
+    by_path = {r["path"]: r for r in data["routes"]}
+    assert by_path["/admin/things/{thing_id}"]["literal_siblings"] == ["/admin/things/new"]
+    assert "literal_siblings" not in by_path["/me"]
+
+
+# ---------------------------------------------------------------- shell rendering
+
+
+@pytest.fixture
+def shell_app(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> TestClient:
+    tdir = tmp_path / "templates"
+    tdir.mkdir()
+    (tdir / "spa_shell_admin.html").write_text(
+        "ADMIN|{{ spa_title }}|{{ spa_bootstrap_json }}|{{ spa_asset_tags }}|{{ spa_tokens_css }}|"
+        "{% for s in spa_stylesheets %}{{ s }};{% endfor %}"
+    )
+    (tdir / "spa_shell.html").write_text("APP|{{ spa_title }}|{{ spa_bootstrap_json }}|{{ spa_asset_tags }}")
+    monkeypatch.setattr(spa, "templates", Jinja2Templates(directory=str(tdir)))
+    monkeypatch.setattr(spa, "_build_context", lambda request, user=None, **extra: {"user": user})
+    monkeypatch.setattr(spa, "read_manifest", lambda path=None: {"src/main.tsx": {"file": "assets/m.js", "css": []}})
+    monkeypatch.setattr(spa, "get_brand", lambda: _brand(Path("/operator/brand.json")))
+    monkeypatch.setattr(spa, "brand_spa_tokens_css", lambda brand, selector=None: "#agnes-spa{--x:1}")
+    monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme")
+    monkeypatch.setitem(spa.GUARDS, "always_off", lambda: False)
+    monkeypatch.delenv(spa.DEV_SERVER_ENV, raising=False)
+
+    app = FastAPI()
+    app.include_router(spa.build_spa_router(list(ROUTES)))
+    app.dependency_overrides[spa.require_admin] = lambda: ADMIN_USER
+    app.dependency_overrides[spa.get_current_user] = lambda: PLAIN_USER
+    return TestClient(app)
+
+
+def test_spa_true_route_renders_admin_shell(shell_app: TestClient) -> None:
+    r = shell_app.get("/admin/widgets")
+    assert r.status_code == 200
+    body = r.text
+    assert body.startswith("ADMIN|Widgets|")
+    assert '"route":"/admin/widgets"' in body
+    assert '"is_admin":true' in body
+    assert '<script type="module" src="/static/spa/assets/m.js"></script>' in body
+    assert "#agnes-spa{--x:1}" in body
+    assert body.endswith("css/icon_btn.css;")
+    assert "web_csrf=" in r.headers.get("set-cookie", "")
+
+
+def test_shell_omits_brand_tokens_without_an_operator_brand(
+    shell_app: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """No operator brand => no `#agnes-spa` override, so the instance theme wins."""
+    monkeypatch.setattr(spa, "get_brand", lambda: _brand(DEFAULT_BRAND_PATH))
+    body = shell_app.get("/admin/widgets").text
+    assert body.startswith("ADMIN|Widgets|")
+    assert "#agnes-spa{--x:1}" not in body
+
+
+def test_app_chrome_uses_plain_shell_and_plain_user(shell_app: TestClient) -> None:
+    r = shell_app.get("/me")
+    assert r.status_code == 200
+    assert r.text.startswith("APP|Me|")
+    assert '"name":"user@example.com"' in r.text
+
+
+def test_gated_off_route_redirects_home(shell_app: TestClient) -> None:
+    r = shell_app.get("/admin/gated", follow_redirects=False)
+    assert r.status_code == 302 and r.headers["location"] == "/"
+
+
+def test_spa_false_route_is_not_mounted(shell_app: TestClient) -> None:
+    assert shell_app.get("/admin/still-jinja").status_code == 404
+
+
+def test_dev_server_env_switches_tags(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LOCAL_DEV_MODE", "1")
+    monkeypatch.setenv(spa.DEV_SERVER_ENV, "http://localhost:5173")
+    r = shell_app.get("/admin/widgets")
+    assert "http://localhost:5173/static/spa/@vite/client" in r.text
+
+
+def test_unreadable_manifest_renders_the_alert_not_a_500(
+    shell_app: TestClient, monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    bad = tmp_path / "manifest.json"
+    bad.write_text("{")
+    monkeypatch.setattr(spa, "MANIFEST_PATH", bad)
+    monkeypatch.setattr(spa, "read_manifest", REAL_READ_MANIFEST)
+    r = shell_app.get("/admin/widgets")
+    assert r.status_code == 200
+    assert 'role="alert"' in r.text
+
+
+def test_dev_server_does_not_read_the_manifest(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setenv("LOCAL_DEV_MODE", "1")
+    monkeypatch.setenv(spa.DEV_SERVER_ENV, "http://localhost:5173")
+
+    def refuse(path: Path | None = None) -> None:
+        raise AssertionError("read the built manifest while the dev server was configured")
+
+    monkeypatch.setattr(spa, "read_manifest", refuse)
+    r = shell_app.get("/admin/widgets")
+    assert r.status_code == 200
+    assert "http://localhost:5173/static/spa/@vite/client" in r.text
+
+
+def test_an_unusable_dev_server_falls_back_to_the_built_bundle(
+    shell_app: TestClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """The manifest is skipped for the dev server's sake, so a value the shell
+    cannot use must not also hide a bundle that is sitting on disk."""
+    monkeypatch.setenv("LOCAL_DEV_MODE", "1")
+    monkeypatch.setenv(spa.DEV_SERVER_ENV, "not-a-url")
+    r = shell_app.get("/admin/widgets")
+    assert r.status_code == 200
+    assert "assets/m.js" in r.text
+    assert 'role="alert"' not in r.text
+
+
+def test_real_route_list_is_valid() -> None:
+    routes = spa.load_spa_routes()
+    assert any(r.path == "/admin/knowledge-digests" for r in routes)
+
+
+def test_real_app_keeps_every_literal_sibling_ahead_of_its_param_route(seeded_app) -> None:
+    """No new `create_app()`: reuses the session-shared app `seeded_app` already
+    built, and checks the anchoring `anchor_param_routes` does at startup — the
+    guard that keeps a path like `/admin/data-packages/new` reachable forever
+    once a sibling `spa: true` param route exists."""
+    routes = seeded_app["client"].app.router.routes
+    for i, route in enumerate(routes):
+        # `.name`/`.path` are present-but-None on some route types (e.g. a
+        # `Mount`), which a bare `getattr(..., default)` does not catch.
+        name = getattr(route, "name", "") or ""
+        path = getattr(route, "path", None)
+        if not (name.startswith("spa:") and path and "{" in path):
+            continue
+        # A LITERAL sibling the template would swallow (`/x/new` under `/x/{id}`).
+        # The Jinja twin shares the template itself, so it is not literal and sits
+        # after the SPA route by design: that is what the flip is.
+        for later in routes[i + 1 :]:
+            later_path = getattr(later, "path", None)
+            if not later_path or "{" in later_path or "GET" not in (getattr(later, "methods", None) or ()):
+                continue
+            assert not route.path_regex.fullmatch(later_path), (
+                f"literal route {later_path!r} comes after the spa: route {path!r} that would swallow it"
+            )
+
+
+def _real_package(name: str = "Shell Probe") -> str:
+    import uuid
+
+    from src.repositories import data_packages_repo
+
+    return data_packages_repo().create(
+        slug=f"shell-{uuid.uuid4().hex[:8]}",
+        name=name,
+        description="",
+        icon=None,
+        color=None,
+        created_by="test",
+    )
+
+
+class TestFlippedPackageDetailOnTheRealApp:
+    """`/admin/data-packages/{package_id}` is `spa: true`. The shell answers for an
+    id that exists and the Jinja 404 for one that does not, and the two literal
+    and deeper siblings under the same prefix keep their own handlers."""
+
+    def _get(self, seeded_app, path: str):
+        return seeded_app["client"].get(
+            path, headers={"Authorization": f"Bearer {seeded_app['admin_token']}"}, follow_redirects=False
+        )
+
+    def test_an_existing_id_serves_the_shell(self, seeded_app) -> None:
+        r = self._get(seeded_app, f"/admin/data-packages/{_real_package()}")
+        assert r.status_code == 200
+        assert '<div id="agnes-spa"></div>' in r.text
+
+    def test_a_missing_id_answers_404(self, seeded_app) -> None:
+        r = self._get(seeded_app, "/admin/data-packages/pkg_does_not_exist")
+        assert r.status_code == 404
+        assert '<div id="agnes-spa"></div>' not in r.text
+
+    def test_new_still_serves_the_builder(self, seeded_app) -> None:
+        r = self._get(seeded_app, "/admin/data-packages/new")
+        assert r.status_code == 200
+        assert '<div id="agnes-spa"></div>' not in r.text
+
+    def test_edit_still_serves_jinja(self, seeded_app) -> None:
+        r = self._get(seeded_app, f"/admin/data-packages/{_real_package()}/edit")
+        assert r.status_code == 200
+        assert '<div id="agnes-spa"></div>' not in r.text
+
+    def test_the_bootstrap_tells_the_client_new_is_not_a_package(self, seeded_app) -> None:
+        """The client router matches the template too. Without the server's literal
+        siblings in the bootstrap, a client-side transition to `/new` would render
+        package "new" instead of handing off to the builder."""
+        import json
+        import re
+
+        r = self._get(seeded_app, f"/admin/data-packages/{_real_package()}")
+        raw = re.search(r'<script id="agnes-bootstrap" type="application/json">(.*?)</script>', r.text, re.DOTALL)
+        assert raw is not None
+        routes = {e["path"]: e for e in json.loads(raw.group(1))["routes"]}
+        entry = routes["/admin/data-packages/{package_id}"]
+        assert entry["spa"] is True
+        assert "/admin/data-packages/new" in entry["literal_siblings"]
+
+
+def test_dev_server_is_ignored_outside_local_dev_mode(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    """The variable names the origin the page loads its scripts from. A deployed
+    instance has no Vite server to point at, so the value is not read there at
+    all — the built bundle answers, as if it had never been set."""
+    monkeypatch.delenv("LOCAL_DEV_MODE", raising=False)
+    monkeypatch.setenv(spa.DEV_SERVER_ENV, "http://localhost:5173")
+    r = shell_app.get("/admin/widgets")
+    assert r.status_code == 200
+    assert "localhost:5173" not in r.text
+    assert "assets/m.js" in r.text
+
+
+def test_a_route_cannot_go_react_before_the_image_can_serve_it() -> None:
+    """A `spa: true` route renders the shell, whose only content is the React
+    bundle's script tag. The bundle is gitignored and dockerignored, so unless
+    the image builds it, flipping a route ships a page whose script 404s. The
+    plan puts the ``node:22-alpine`` stage in the same task as the flip
+    (``docs/superpowers/plans/2026-09-23-frontend-spa-shell-and-pilot.md``).
+    """
+    repo_root = Path(__file__).resolve().parents[1]
+    flipped = [r.path for r in spa.load_spa_routes() if r.spa]
+    dockerfile = (repo_root / "Dockerfile").read_text()
+    builds_the_bundle = "node:" in dockerfile and "static/spa" in dockerfile
+    assert not flipped or builds_the_bundle, (
+        f"{', '.join(flipped)} render the React bundle, but the Dockerfile does not build it "
+        "and app/web/static/spa/ is in .gitignore and .dockerignore — the image would serve "
+        "a shell whose script 404s. Add the node:22-alpine build stage that copies the bundle "
+        "into the runtime image in this same change."
+    )
+
+
+def test_the_image_builds_the_bundle_the_islands_load() -> None:
+    """A widget island (``spa.ISLAND_ENTRIES``) is mounted by a live Jinja page
+    today, not after a flip, so the image must carry the bundle now. Without
+    it the island's script never loads and the page silently falls back to
+    its pre-island behaviour on every deployed instance. The bundle has to
+    land in the LAST stage, which is what a plain ``docker build .`` ships."""
+    repo_root = Path(__file__).resolve().parents[1]
+    assert spa.ISLAND_ENTRIES, "no islands left — drop this test with the last one"
+    for dockerfile in ("Dockerfile", "tests/e2e/Dockerfile.e2e"):
+        text = (repo_root / dockerfile).read_text()
+        assert "FROM node:22-alpine AS web" in text, f"{dockerfile} has no web build stage"
+        last_stage = text.rsplit("\nFROM ", 1)[-1]
+        assert "COPY --from=web /src/app/web/static/spa /app/app/web/static/spa" in last_stage, (
+            f"{dockerfile}: the final stage does not copy the built bundle, so the image "
+            "serves pages whose island script 404s"
+        )

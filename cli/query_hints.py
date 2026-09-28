@@ -2,7 +2,7 @@
 
 Used by `agnes query` (CLI) and the stdio MCP `query_local` tool so both
 surfaces explain query_mode='remote' / server_only tables the same way, and
-by `agnes facts neighbors|claims` for the fact-graph query surface (spec
+by `agnes graph neighbors|claims` for the fact-graph query surface (spec
 `docs/superpowers/specs/2026-08-27-fact-graph-over-collections-design.md`).
 
 ``column_not_found_hint``/``unregistered_table_hint`` are re-exported here
@@ -24,9 +24,10 @@ __all__ = [
     "chat_session_not_found_hint",
     "collection_name_conflict_hint",
     "column_not_found_hint",
-    "facts_not_found_hint",
+    "graph_not_found_hint",
     "library_not_found_hint",
     "missing_table",
+    "artifact_not_found_hint",
     "policied_auto_snapshot_skip_hint",
     "policied_table_snapshot_hint",
     "remote_table_hint",
@@ -114,6 +115,22 @@ def issue_not_found_hint() -> str:
     return "Not found. List your reports: agnes issue list   ·   admins: agnes admin issue list"
 
 
+def artifact_not_found_hint(ref: str) -> str:
+    """Hint for a `404 not_found` from `agnes artifact ...` (Task 9 CLI).
+
+    `require_artifact_level` answers `404`, never `403`, for a
+    artifact the caller cannot see at all (existence non-leak, same rule
+    as `app/api/sharing.py`) — so this hint deliberately never claims the id
+    itself is wrong; it names both plausible causes in one sentence, same
+    pattern as `facts_not_found_hint` above.
+    """
+    return (
+        f"No artifact {ref} that you can read. List yours with `agnes artifact list`; "
+        "an artifact id, its share id or the reader link all work — if it came from a "
+        "link, ask the owner to share it with you."
+    )
+
+
 def library_not_found_hint() -> str:
     """Hint for a `404 not_found` from `agnes library show|add|remove` (spec
     §5.2). One wording for both causes — the kind is wrong, or the id names
@@ -159,9 +176,9 @@ def sharepoint_connection_not_found_hint(connection_id: str) -> str:
     )
 
 
-def facts_not_found_hint(subject_id: str, *, surface: str = "cli") -> str:
-    """Hint for a `404` from `agnes facts neighbors|claims` (or the
-    `fact_neighbors`/`fact_claims` MCP tools).
+def graph_not_found_hint(subject_id: str, *, surface: str = "cli") -> str:
+    """Hint for a `404` from `agnes graph neighbors|claims` (or the
+    `graph_neighbors`/`graph_claims` MCP tools).
 
     Deliberately covers THREE causes in one honest sentence rather than
     branching on which applies: the id is wrong, it exists but you have no
@@ -172,13 +189,13 @@ def facts_not_found_hint(subject_id: str, *, surface: str = "cli") -> str:
     reopen the existence oracle the repository closes.
     """
     base = (
-        f"No readable fact/edge '{subject_id}'. This means one of: the id "
+        f"No readable node/edge '{subject_id}'. This means one of: the id "
         "is wrong, you don't have access to any of its evidence, or the "
-        "`facts` feature isn't enabled on this instance."
+        "`graph` feature isn't enabled on this instance."
     )
     if surface == "mcp":
-        return base + " Use the `fact_search` tool to find a valid id, or ask an admin about the `facts` feature flag."
-    return base + " Check the id with `agnes facts search <type>`, or ask an admin whether `facts` is enabled here."
+        return base + " Use the `graph_search` tool to find a valid id, or ask an admin about the `graph` feature flag."
+    return base + " Check the id with `agnes graph search <type>`, or ask an admin whether `graph` is enabled here."
 
 
 def policied_auto_snapshot_skip_hint(table_id: str, *, estimated_scan_bytes: int | None = None) -> str:

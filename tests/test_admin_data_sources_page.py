@@ -584,7 +584,8 @@ class TestAddDataConnectorPicker:
         """`csv` is an alias with no connector (docs/DATA_SOURCES.md); the
         card must send people to Library Collections, not fake a form."""
         body = self._page(seeded_app)
-        assert "collections-vs-data-packages" in body
+        assert 'href="/library"' in body
+        assert "who updates it here?" in " ".join(body.split())
 
     def test_existing_connection_shortcut_is_offered(self, seeded_app):
         """The wizard is also how MORE tables are added from a project that
@@ -1733,11 +1734,11 @@ function _registerErrorText(b) {{ return (b && b.detail) || "error"; }}
 class TestSharePointSourceCard:
     """The file-source source card (`_sharepoint_pipeline_cell`, spec §13.2
     "Source card") — DuckDB-side coverage: graceful degrade when
-    `facts_ingest_runs_repo()`/`facts_repo()` raise `RequiresPostgresBackend`
+    `graph_ingest_runs_repo()`/`graph_repo()` raise `RequiresPostgresBackend`
     (A3 ratchet — every fact-graph repo is PG-only), the certificate row
     (which needs no Postgres at all), and the "no connection yet" state.
     Counts/badges that genuinely need a live Postgres backend are covered in
-    `tests/db_pg/test_facts_source_card_pg.py`.
+    `tests/db_pg/test_graph_source_card_pg.py`.
     """
 
     def test_no_sharepoint_connection_means_no_file_source_cell(self, seeded_app):
@@ -2019,7 +2020,7 @@ class TestSharePointSourceCard:
             configured["extraction"] = {"facts": {"enabled": True}}
             g = _gate()
             assert g["facts_extraction_ready"] is False
-            assert g["facts_extraction_unready_switch"] == "facts.enabled"
+            assert g["facts_extraction_unready_switch"] == "graph.enabled"
 
             configured["facts"] = {"enabled": True}
             g = _gate()
@@ -3059,14 +3060,14 @@ console.log(JSON.stringify({{ html: _spAclSnapshotScopeRowHtml({json.dumps(scope
         assert 'data-facts-ready="0"' in html
         assert "extraction.facts.enabled" in html
         # The reason is a visible badge, not only a tooltip.
-        assert "Fact extraction is off" in html
+        assert "Node extraction is off" in html
 
     def test_extract_facts_now_is_disabled_with_the_surface_switch_named(self):
-        fs = self._in_agnes(facts_extraction_ready=False, facts_extraction_unready_switch="facts.enabled")
+        fs = self._in_agnes(facts_extraction_ready=False, facts_extraction_unready_switch="graph.enabled")
         html = self._run("console.log(JSON.stringify({ html: _sharepointFactsHtml(row) }));", file_source=fs)["html"]
         assert 'data-facts-ready="0"' in html
         assert "fact graph is off" in html.lower()
-        assert "facts.enabled" in html
+        assert "graph.enabled" in html
 
     def test_extract_facts_now_is_disabled_when_the_connector_is_off(self):
         fs = self._in_agnes(

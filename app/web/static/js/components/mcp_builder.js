@@ -328,15 +328,50 @@
      so a source that lists no apps never sees it. */
   var appsPanel = null;
 
+  /* The registry id a lister is read through, or '' when it has no row that a
+     read can go through.
+
+     A tool THIS builder registers carries `<source>__<name>` — `registerTool`
+     supplies it. Editing a source registered another way is different: the id
+     is whatever its registrar chose (the `agnes admin mcp` CLI writes
+     `<source>.<exposed name>`, the API mints one when none is given), so an
+     edit reads it off the row `openEdit` loaded. Rebuilding it from the name
+     answered `mcp_tool_not_found` for every such source, on a button labelled
+     "Read the app list".
+
+     '' is also the answer for a tool that has no row YET — one the edit is only
+     adding, or one switched on in Tools after Register, since the Tools section
+     stays editable and `draft.enabled` no longer says what Save registered —
+     and for a row that is disabled, which the materialize step skips (the read
+     would report an upstream with no apps). */
+  function listerToolId(name) {
+    if (editing) {
+      var row = editing.tools.filter(function (t) { return t.name === name; })[0];
+      return row && row.enabled ? row.tool_id : '';
+    }
+    return savedId && registeredNames[name] ? builderToolId(savedId, name) : '';
+  }
+
+  /* The registry id THIS builder gives a tool it registers. Defined once because
+     `registerTool` sends it and a create page's apps section reads through it. */
+  function builderToolId(sourceId, name) { return sourceId + '__' + name; }
+
   function listerTools() {
-    // Turned off in the Tools section means no tool row is registered, so
-    // there is nothing to materialize and nothing to catalogue.
+    // A tool switched off in the Tools section is the admin's choice not to
+    // use it, so it is not offered as the lister either.
     var on = (draft.tools || []).filter(function (t) {
       return draft.enabled[t.name] !== false;
     });
     // Ranked best-first, and a tool that writes is not in the list at all —
     // the panel owns that judgement so both hosts make the same one (#2154).
-    return window.LinkedAppsPanel.listerCandidates(on);
+    var found = window.LinkedAppsPanel.listerCandidates(on);
+    /* Once the source exists, only a lister with a row to read through is
+       offered; offering the section for one that has none would fail on the
+       first click. Before Register nothing is registered and the section shows
+       its "register first" prompt instead. */
+    return (editing || savedId)
+      ? found.filter(function (c) { return listerToolId(c.name); })
+      : found;
   }
   function hasLister() { return DATA_APPS_ENABLED && listerTools().length > 0; }
 
@@ -354,16 +389,17 @@
         },
       });
     }
-    // The lister's registry id is the one `registerTool` sent when it created
-    // the row (the builder supplies it rather than letting the server mint a
-    // uuid), so it is known here without a round trip.
-    var listers = listerTools();
-    var lister = listers[0];
-    if (savedId && lister && appsPanel.sourceId() !== savedId) {
-      appsPanel.setSource(savedId, savedId + '__' + lister.name,
-        listers.map(function (c) {
-          return { name: c.name, tool_id: savedId + '__' + c.name };
-        }));
+    /* Known here without a round trip: the id `registerTool` sent for a tool
+       this builder created, the loaded row's own id for an edit. Stated on
+       every call rather than once, because the Tools toggles and a fresh
+       connection check change which listers are eligible after the panel was
+       pointed — and a lister the admin switched off must not stay the one that
+       Read goes through. The panel keeps its tool, and what it read, while the
+       tool is still offered. */
+    if (savedId) {
+      appsPanel.sync(savedId, listerTools().map(function (c) {
+        return { name: c.name, tool_id: listerToolId(c.name) };
+      }));
     }
     return appsPanel;
   }
@@ -374,6 +410,13 @@
     if (checking) return;
     checking = true; checkErr = null;
     render();
+    // The connection this probe goes over — what the switches below are decided
+    // against. Whitespace is not part of it (fixing a trailing space in the URL is
+    // not a different server), and it holds only fields the draft already persists,
+    // never the secret value.
+    var probedOver = JSON.stringify(connectionPayload(), function (k, v) {
+      return typeof v === 'string' ? v.trim() : v;
+    });
     postJson(SOURCES_API + '/preview-introspect', connectionPayload())
       .then(function (body) {
         var tools = (body && body.tools) || [];
@@ -412,8 +455,40 @@
            an absent annotation. Off is where an unmarked tool belongs; being
            CALLED a write is a separate claim, and `toolMark` below does not
            make it. */
+        var before = draft.enabled || {};
         draft.enabled = {};
         draft.tools.forEach(function (t) { draft.enabled[t.name] = t.read_only === true; });
+        /* A re-probe says what the server offers, not what anyone decided, so a
+           tool keeps the switch it had. Rebuilding it from the probe turned every
+           registered tool Off on a server that sends no read-only hints and Save
+           then disabled them, and on any page it reverted the admin's own Off to
+           On before Register granted it. Two things decide whether a switch is
+           still theirs to keep:
+
+             * the tool is one the source already has a row for (an edit page) — the
+               switch is about that row, whichever connection is being probed;
+             * the connection is the one the switch was decided against. Another
+               server's tool of the same name was never marked read-only by THIS
+               one, so it starts from the default above instead.
+
+           Only a tool that is new gets the default. */
+        var same = draft.probedKey === probedOver;
+        var rowFor = function (name) {
+          return editing && editing.tools.filter(function (r) { return r.name === name; })[0];
+        };
+        var shown = {};
+        draft.tools.forEach(function (t) {
+          shown[t.name] = true;
+          var row = rowFor(t.name);
+          if (before[t.name] !== undefined && (same || row)) draft.enabled[t.name] = before[t.name];
+        });
+        // The choice about a tool this probe did not list is not forgotten: it is
+        // still there if a later probe lists the tool again. Nothing reads it while
+        // the tool is not in `draft.tools`.
+        Object.keys(before).forEach(function (name) {
+          if (!shown[name] && (same || rowFor(name))) draft.enabled[name] = before[name];
+        });
+        draft.probedKey = probedOver;
         draft.introspected = true;
         // Nothing to call it yet? The host is the honest first guess, and the
         // admin is standing right here to correct it.
@@ -446,6 +521,11 @@
      retry above unreachable even once the row was correct. */
 
   var savedId = null;
+  /* The tool names that have a registry row because Save POSTed them on this
+     page, recorded one by one as each registration succeeds. On a create page
+     they are the only listers the apps section can read through once the source
+     exists. */
+  var registeredNames = {};
   /* True once the row exists. The builder used to leave the page the instant
      it did; it now stays when there are apps to catalogue, because that work
      needs the registered source and used to be a second builder. */
@@ -497,7 +577,7 @@
      not ask for; the source's own page still offers it. */
   function registerTool(sourceId, tool) {
     return postJson(TOOLS_API, {
-      tool_id: sourceId + '__' + tool.name,
+      tool_id: builderToolId(sourceId, tool.name),
       source_id: sourceId,
       original_name: tool.name,
       exposed_name: tool.name,
@@ -533,6 +613,10 @@
     wanted.forEach(function (t) { wantedNames[t.name] = true; });
     var haveNames = {};
     editing.tools.forEach(function (t) { haveNames[t.name] = t.tool_id; });
+    // What the admin can see. A registered tool that a re-check no longer lists
+    // is not on screen, so nothing was decided about it and Save leaves it alone.
+    var shownNames = {};
+    (draft.tools || []).forEach(function (t) { shownNames[t.name] = true; });
 
     postJson(SOURCES_API + '/' + encodeURIComponent(id), {
       name: draft.name.trim(), scope: draft.scope,
@@ -564,7 +648,7 @@
            the description and the input schema, with no confirmation and no
            undo, for someone doing the cautious thing. Disabling takes the
            tool out of the callable set just as completely. */
-        var off = editing.tools.filter(function (t) { return t.enabled && !wantedNames[t.name]; });
+        var off = editing.tools.filter(function (t) { return t.enabled && shownNames[t.name] && !wantedNames[t.name]; });
         var on = editing.tools.filter(function (t) { return !t.enabled && wantedNames[t.name]; });
         if (!off.length && !on.length) return null;
         return Promise.all(off.map(function (t) {
@@ -651,10 +735,18 @@
         // tools has been given nothing.
         var wanted = enabledTools();
         if (!wanted.length) return null;
+        /* Every registration is waited for before a failure is reported. Promise.all
+           rejects on the first one, and the others keep running: a success that
+           landed after the failure repaint would not be drawn until something else
+           repainted, leaving a lister that has a row hidden. So each outcome is
+           captured, and the first failure is thrown once they have all settled. */
         return Promise.all(wanted.map(function (t) {
-          return registerTool(savedId, t);
-        })).catch(function (e) {
-          throw new Error('Registered, but adding the tools failed: ' + e.message);
+          return registerTool(savedId, t)
+            .then(function () { registeredNames[t.name] = true; return null; })
+            .catch(function (e) { return e || new Error('unknown error'); });
+        })).then(function (outcomes) {
+          var failure = outcomes.filter(Boolean)[0];
+          if (failure) throw new Error('Registered, but adding the tools failed: ' + failure.message);
         });
       })
       .then(function () {

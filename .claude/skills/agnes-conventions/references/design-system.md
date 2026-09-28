@@ -246,3 +246,22 @@ active.
    load it from BOTH bases (`base_ds.html`, `base.html`).
 4. Extend `tests/test_ui_layout_theme.py` with the new value.
 5. Document in `docs/CONFIGURATION.md` + `config/instance.yaml.example`.
+
+## SPA pages and the compiled design-system stylesheet
+
+React pages (`web/`) import `@keboola/design/styles/compiled` once in
+`web/src/styles.css`. Two rules keep the legacy pages pixel-identical:
+
+- **Tokens flow one way.** The shell emits the instance brand's `--ds-*` tokens
+  scoped to `#agnes-spa, [data-agnes-spa-portal]`
+  (`app/branding.py::brand_spa_tokens_css`). React components read tokens; they
+  never define colours. There is no lint rule for raw `#hex` under `web/src/`
+  yet — the Jinja-side contract test does not see TypeScript — so this one is
+  on review until there is.
+- **Preflight is scoped.** `.tailwindcss-preflight` sits on the Radix portal
+  container only. Do not add it to `#agnes-spa` or `<body>` — it would reset
+  the legacy chrome around the mount point.
+
+Theme switching (`data-theme`) and the rail layout (`data-ui-layout`) are
+unchanged: the shell inherits them from `base_ds.html`, so a React page renders
+in whatever theme the surrounding chrome uses.

@@ -1,0 +1,724 @@
+"""Response models for the Artifacts REST surface.
+
+Project: Agnes — self-hosted AI harness.
+Module: app/api/artifacts_models.py
+Tested: tests/test_api_response_typing_ratchet.py (every route typed),
+        tests/test_openapi_snapshot.py, and the artifact route tests, which
+        exercise these models on every response.
+
+Key responsibilities:
+- Give every ``/api/artifacts*``, ``/api/admin/artifacts*``,
+  ``/api/design-systems*`` and ``/api/me/artifact-watch*`` route a response
+  schema so clients can generate types from ``tests/snapshots/openapi.json``.
+
+Design constraints:
+- The models describe the payloads the routes ALREADY return; they must not
+  change them. Two things make that hold:
+  * every route that uses one of these models also sets
+    ``response_model_exclude_unset=True``, so a key the service did not put
+    in the dict is not added as ``null`` (a model's optional fields are
+    "may be absent", exactly like the dicts they describe);
+  * :data:`Stamp` serializes a ``datetime`` with ``isoformat()`` — what
+    FastAPI's ``jsonable_encoder`` produced for the raw dicts before — not
+    Pydantic's ``Z`` form, so a timestamp string does not change shape.
+- A model drops an undeclared key, so every column a repository row carries
+  (the SELECTs are ``*`` or a fixed column list — see
+  ``src/models/artifacts.py``) and every key a service adds is declared.
+  Secrets are the exception, on purpose: an artifact's ``password_hash``,
+  a webhook's or channel's ``signing_key`` are never declared, so a response
+  can not carry one even if a raw row reaches the edge.
+- Genuinely open-ended values (a code-review finding, a live-data row, a
+  comment's quote selector, an agent's ``created_by_context``) are typed as
+  ``dict[str, Any]`` / ``list[Any]`` INSIDE an explicit model; no model here
+  is itself ``extra="allow"``.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from typing import Annotated, Any
+
+from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, WithJsonSchema
+
+
+def _iso(value: datetime) -> str:
+    return value.isoformat()
+
+
+#: A timestamp as the routes have always emitted it: a ``datetime`` from the
+#: database rendered with ``isoformat()`` (``+00:00``, never ``Z``), or a
+#: string a service already rendered, passed through untouched.
+Stamp = (
+    Annotated[
+        datetime,
+        PlainSerializer(_iso, return_type=str, when_used="json"),
+        WithJsonSchema({"type": "string", "format": "date-time"}),
+    ]
+    | str
+)
+
+
+class _Out(BaseModel):
+    """Base for every response model here: read by alias (``from`` in the
+    diff), never validated strictly beyond the declared types."""
+
+    model_config = ConfigDict(populate_by_name=True)
+
+
+# ---------------------------------------------------------------------------
+# the artifact row
+# ---------------------------------------------------------------------------
+class ArtifactReaderUrls(_Out):
+    """The five reader-host URLs (``ArtifactsService.reader_urls``) — absent
+    when ``artifacts.host`` is unset."""
+
+    url: str | None = None
+    raw_url: str | None = None
+    meta_url: str | None = None
+    versions_url: str | None = None
+    review_url: str | None = None
+
+
+class ArtifactOut(ArtifactReaderUrls):
+    """One artifact as the service hands it out (``_decorated``): the stored
+    row without its password hash, plus ``password_active`` /
+    ``has_password`` and the reader URLs."""
+
+    id: str
+    share_id: str | None = None
+    owner_user_id: str | None = None
+    created_by_agent_id: str | None = None
+    created_by_context: dict[str, Any] | None = None
+    title: str | None = None
+    visibility: str | None = None
+    instance_audience: str | None = None
+    password_epoch: int | None = None
+    password_active: bool | None = None
+    has_password: bool | None = None
+    status: str | None = None
+    trashed_at: Stamp | None = None
+    expires_at: Stamp | None = None
+    presentation: str | None = None
+    # Expiry-reminder settings (migration 0168, spec §1 Settings).
+    # `expiry_reminder_days` NULL = the instance default, 0 = off, 1-365 an
+    # explicit lead time; `effective_expiry_reminder_days`/
+    # `expiry_reminder_enforced` are computed by `ArtifactsService._public`,
+    # never stored columns.
+    expiry_reminder_days: int | None = None
+    expiry_remind_editors: bool | None = None
+    expiry_reminder_agent_id: str | None = None
+    expiry_revision: int | None = None
+    effective_expiry_reminder_days: int | None = None
+    expiry_reminder_enforced: bool | None = None
+    # "Ask Agnes" (migration 0170, spec §5.2). `chat_enabled` is the
+    # artifact's own opt-in; `chat_available` is computed by
+    # `ArtifactsService._public` as the instance switch
+    # (`artifacts.chat.enabled`) AND that opt-in — the one flag a reader-side
+    # surface needs. `chat_agent_id` / `chat_agent_name` (the pinned agent,
+    # its name resolved server-side, null when unpinned or the agent is
+    # gone) are manager-only and omitted for a Reader.
+    chat_enabled: bool | None = None
+    chat_available: bool | None = None
+    chat_agent_id: str | None = None
+    chat_agent_name: str | None = None
+    head_mode: str | None = None
+    head_version: int | None = None
+    next_version: int | None = None
+    comments_open: bool | None = None
+    comments_visible: bool | None = None
+    reader_menu: bool | None = None
+    design_system_ref: str | None = None
+    data_mode: str | None = None
+    data_identity_user_id: str | None = None
+    refresh_min_interval_s: int | None = None
+    remote_allowed: bool | None = None
+    readership_enabled: bool | None = None
+    share_generation: int | None = None
+    data_generation: int | None = None
+    public_snapshot_allowed: bool | None = None
+    created_at: Stamp | None = None
+    updated_at: Stamp | None = None
+    source_type: str | None = Field(default=None, description="Set by some publish paths; absent otherwise.")
+
+
+class ArtifactHeadSummary(_Out):
+    head_summary: str | None = None
+    head_keywords: list[str] | None = None
+    head_summary_source: str | None = None
+
+
+class ArtifactDetail(ArtifactOut, ArtifactHeadSummary):
+    """``GET /api/artifacts/{id}`` — the artifact plus its head version's summary."""
+
+
+class ArtifactListItem(ArtifactDetail):
+    """One row of ``GET /api/artifacts`` — the artifact plus the caller's
+    per-row projections (``null``/empty where the caller may not see them)."""
+
+    owner_name: str | None = None
+    owner_email: str | None = None
+    via_group_ids: list[str] | None = None
+    open_comments: int | None = None
+    opens_total: int | None = None
+    opens_unique: int | None = None
+    my_tags: list[str] | None = None
+    i_watch: bool | None = None
+    webhook_count: int | None = None
+    shared_directly: bool | None = None
+    new_for_me: bool | None = None
+
+
+class ArtifactListResponse(_Out):
+    data: list[ArtifactListItem]
+    total: int
+    limit: int
+    offset: int
+    view: str
+
+
+class ArtifactTagCount(_Out):
+    tag: str
+    count: int
+
+
+class ArtifactTagsResponse(_Out):
+    data: list[ArtifactTagCount]
+
+
+class ArtifactTagsUpdateResponse(_Out):
+    artifact_id: str
+    tags: list[str]
+
+
+class ArtifactPersonMatch(_Out):
+    user_id: str
+    email: str
+    name: str | None = None
+
+
+class ArtifactPeopleSearchResponse(_Out):
+    data: list[ArtifactPersonMatch]
+
+
+class ArtifactByShareResponse(_Out):
+    id: str
+    share_id: str
+    title: str | None = None
+    status: str | None = None
+    head_version: int | None = None
+    url: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# versions
+# ---------------------------------------------------------------------------
+class ArtifactVersion(_Out):
+    """One ``artifact_versions`` row."""
+
+    artifact_id: str | None = None
+    number: int
+    state: str | None = None
+    author_user_id: str | None = None
+    author_agent_id: str | None = None
+    title: str | None = None
+    note: str | None = None
+    base_version: int | None = None
+    source_type: str | None = None
+    html_key: str | None = None
+    source_key: str | None = None
+    html_bytes: int | None = None
+    source_bytes: int | None = None
+    html_sha256: str | None = None
+    design_system_ref: str | None = None
+    queries_key: str | None = None
+    queries_hash: str | None = None
+    summary: str | None = None
+    keywords: list[str] | None = None
+    summary_source: str | None = None
+    code_review_state: str | None = None
+    code_review_findings: list[dict[str, Any]] | None = None
+    code_review_reviewer: str | None = None
+    code_review_note: str | None = None
+    code_review_binding: str | None = None
+    code_review_policy: str | None = None
+    code_review_run: str | None = None
+    code_review_requested_at: Stamp | None = None
+    code_review_reviewed_at: Stamp | None = None
+    reserved_at: Stamp | None = None
+    finalized_at: Stamp | None = None
+
+
+class ArtifactVersionPublished(ArtifactVersion, ArtifactReaderUrls):
+    """``POST /api/artifacts/{id}/versions`` — the new version plus the reader URLs."""
+
+
+class ArtifactVersionsResponse(_Out):
+    data: list[ArtifactVersion]
+    head_version: int | None = None
+    may_publish: bool
+
+
+class ArtifactSummarySuggestion(_Out):
+    summary: str | None = None
+    keywords: list[str]
+    suggestion_token: str
+
+
+class ArtifactEmbedCodesResponse(_Out):
+    codes: dict[str, str] = Field(description="version number -> one-time code")
+    expires_in: int
+
+
+class ArtifactDiffStats(_Out):
+    added: int
+    removed: int
+
+
+class ArtifactQueriesChange(_Out):
+    added: list[str]
+    removed: list[str]
+    changed: list[str]
+
+
+class ArtifactQueriesDiff(_Out):
+    changed: bool
+    queries: ArtifactQueriesChange
+    unified: str | None = Field(default=None, description="The SQL diff — Editors only.")
+
+
+class ArtifactDiffJson(_Out):
+    """``?fmt=json``; ``unified`` and ``html`` answer ``text/plain`` / ``text/html``."""
+
+    from_: int = Field(alias="from")
+    to: int
+    kind: str
+    stats: ArtifactDiffStats
+    unified: str
+    queries_diff: ArtifactQueriesDiff
+
+
+# ---------------------------------------------------------------------------
+# readership, webhooks
+# ---------------------------------------------------------------------------
+class ArtifactReadsSummary(_Out):
+    readers: int
+    unique_readers: int
+    anonymous: int
+    total: int
+    last_read_at: Stamp | None = None
+    by_version: dict[int, int]
+
+
+class ArtifactRead(_Out):
+    """One ``artifact_reads`` row."""
+
+    id: str | None = None
+    artifact_id: str | None = None
+    version_number: int | None = None
+    user_id: str | None = None
+    anonymous: bool | None = None
+    source: str | None = None
+    read_at: Stamp | None = None
+    window_bucket: Stamp | None = None
+
+
+class ArtifactReader(_Out):
+    user_id: str | None = None
+    anonymous: bool
+    opens: int
+    last_read_at: Stamp | None = None
+    version_number: int | None = None
+    kind: str
+    name: str | None = None
+    email: str | None = None
+
+
+class ArtifactReadsResponse(_Out):
+    summary: ArtifactReadsSummary
+    recent: list[ArtifactRead]
+    readers: list[ArtifactReader]
+
+
+class ArtifactWebhook(_Out):
+    """A webhook row without its signing key; ``secret`` only on create."""
+
+    id: str
+    artifact_id: str | None = None
+    url: str | None = None
+    events: list[str] | None = None
+    active: bool | None = None
+    created_by: str | None = None
+    created_at: Stamp | None = None
+    failures: int | None = None
+    secret: str | None = Field(default=None, description="The signing key — returned once, on create.")
+
+
+class ArtifactWebhooksResponse(_Out):
+    data: list[ArtifactWebhook]
+
+
+class DeliveryTestResult(_Out):
+    """A synchronous test delivery — the receiver's answer, not an API error.
+    An agent watch channel's test answers ``job_id`` / ``run_id`` instead of
+    ``status_code`` / ``duration_ms``."""
+
+    ok: bool
+    status_code: int | None = None
+    error: str | None = None
+    duration_ms: int | None = None
+    job_id: str | None = None
+    run_id: str | None = None
+
+
+# ---------------------------------------------------------------------------
+# live data, code review
+# ---------------------------------------------------------------------------
+class ArtifactDataSettings(_Out):
+    data_mode: str
+    data_identity_user_id: str | None = None
+    refresh_min_interval_s: int
+    remote_allowed: bool
+    public_snapshot_allowed: bool
+    share_generation: int
+
+
+class ArtifactDataQuery(_Out):
+    name: str
+    description: str | None = None
+    max_rows: int | None = None
+    refreshed_at: str | None = None
+    stale_seconds: int | None = None
+    row_count: int | None = None
+    truncated: bool | None = None
+    last_error: str | None = None
+    last_attempt_at: str | None = None
+    sql: str | None = Field(default=None, description="Editors only.")
+
+
+class ArtifactDataSnapshot(_Out):
+    columns: list[Any] | None = None
+    rows: list[Any] | None = None
+    row_count: int | None = None
+    truncated: bool | None = None
+    refreshed_at: str | None = None
+    stale_seconds: int | None = None
+    generation: int | None = None
+    last_error: str | None = None
+
+
+class ArtifactDataResponse(_Out):
+    mode: str
+    queries: list[ArtifactDataQuery]
+    generation: int
+    refresh_min_interval_s: int
+    can_refresh: bool
+    next_allowed_at: str | None = None
+    snapshots: dict[str, ArtifactDataSnapshot | None]
+
+
+class ArtifactRefreshQueued(_Out):
+    job_id: str
+
+
+class CodeReviewAuthor(_Out):
+    user_id: str | None = None
+    approved: bool
+    group: str
+
+
+class ArtifactCodeReview(_Out):
+    artifact_id: str
+    data_mode: str
+    applies: bool
+    version: int | None = None
+    state: str | None = None
+    data_released: bool
+    author: CodeReviewAuthor
+    author_message: str | None = None
+    findings: list[dict[str, Any]]
+    reviewer: str | None = None
+    reviewer_display: str | None = None
+    note: str | None = None
+    policy: str | None = None
+    current_policy: str
+    requested_at: str | None = None
+    reviewed_at: str | None = None
+    automatic: bool
+    message: str | None = None
+    previous_state: str | None = Field(default=None, description="On a re-run or an admin decision only.")
+
+
+# ---------------------------------------------------------------------------
+# Ask Agnes in Artifacts, phase 1 — agent read surface
+# ---------------------------------------------------------------------------
+class ArtifactContentResponse(_Out):
+    artifact_id: str
+    version: int | None = None
+    representation: str
+    sha256: str
+    total_chars: int
+    offset: int
+    truncated: bool
+    next_offset: int | None = Field(
+        default=None,
+        description=(
+            "Where the next page starts, on the original text; null once the page reaches the end. "
+            "Page with this, never with offset + len(content)."
+        ),
+    )
+    content: str
+
+
+class ArtifactQueryResult(_Out):
+    name: str
+    mode: str
+    columns: list[Any]
+    rows: list[Any]
+    row_count: int
+    truncated: bool
+    refreshed_at: str | None = None
+    description: str | None = None
+    error: str | None = None
+    stale_seconds: int | None = None
+
+
+# ---------------------------------------------------------------------------
+# comments
+# ---------------------------------------------------------------------------
+class ArtifactCommentReply(_Out):
+    id: str
+    thread_id: str | None = None
+    body: str
+    author_user_id: str | None = None
+    author_name: str | None = None
+    created_at: Stamp | None = None
+
+
+class ArtifactCommentThread(_Out):
+    id: str
+    artifact_id: str | None = None
+    version_number: int | None = None
+    selector: dict[str, Any] | None = None
+    title: str | None = None
+    body: str | None = None
+    author_user_id: str | None = None
+    author_name: str | None = None
+    status: str | None = None
+    addressed_in_version: int | None = None
+    status_note: str | None = None
+    status_by: str | None = None
+    status_at: Stamp | None = None
+    created_at: Stamp | None = None
+    kind: str | None = None
+    replies: list[ArtifactCommentReply] | None = None
+    mine: bool | None = None
+
+
+class ArtifactCommentCounts(_Out):
+    open: int
+    addressed: int
+    dismissed: int
+
+
+class ArtifactCommentsResponse(_Out):
+    data: list[ArtifactCommentThread]
+    scope: str
+    counts: ArtifactCommentCounts
+    may_comment: bool
+    may_moderate: bool
+
+
+# ---------------------------------------------------------------------------
+# watches
+# ---------------------------------------------------------------------------
+class WatchChannelLastRun(_Out):
+    id: str | None = None
+    status: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    session_id: str | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+
+
+class WatchChannel(_Out):
+    """A watch channel without its signing key; ``secret`` only on create."""
+
+    id: str
+    user_id: str | None = None
+    name: str | None = None
+    target_kind: str | None = None
+    url: str | None = None
+    agent_id: str | None = None
+    agent_slug: str | None = None
+    instruction: str | None = None
+    deliver_to: str | None = None
+    digest_minutes: int | None = None
+    active: bool | None = None
+    failure_count: int | None = None
+    last_delivery_at: Stamp | None = None
+    last_status: str | None = None
+    last_error: str | None = None
+    created_at: Stamp | None = None
+    is_default: bool | None = None
+    pending_count: int | None = None
+    watch_count: int | None = None
+    last_run: WatchChannelLastRun | None = None
+    secret: str | None = Field(default=None, description="A URL channel's signing key — returned once, on create.")
+
+
+class WatchSurfaces(_Out):
+    agnes: bool
+    telegram: bool
+    slack: bool
+
+
+class WatchSurfaceStatus(_Out):
+    agnes: str
+    telegram: str
+    slack: str
+
+
+class WatchChannelsResponse(_Out):
+    data: list[WatchChannel]
+    agent_runs_available: bool
+    default_channel_id: str | None = None
+    surfaces: WatchSurfaces
+    surface_status: WatchSurfaceStatus
+    max_channels: int
+
+
+class ArtifactWatch(_Out):
+    """One watch, joined with its channel's name, state and delivery status."""
+
+    id: str
+    artifact_id: str | None = None
+    artifact_title: str | None = Field(default=None, description="GET /api/me/artifact-watches only.")
+    user_id: str | None = None
+    channel_id: str | None = None
+    events: list[str] | None = None
+    last_status: str | None = None
+    last_error: str | None = None
+    last_event_at: Stamp | None = None
+    created_at: Stamp | None = None
+    channel_name: str | None = None
+    target_kind: str | None = None
+    channel_active: bool | None = None
+    digest_minutes: int | None = None
+    agent_slug: str | None = None
+    deliver_to: str | None = None
+    channel_is_default: bool | None = None
+    channel_last_status: str | None = None
+    channel_last_error: str | None = None
+    channel_last_delivery_at: Stamp | None = None
+
+
+class MyWatchesResponse(_Out):
+    data: list[ArtifactWatch]
+
+
+class ArtifactWatchesResponse(_Out):
+    data: list[ArtifactWatch]
+    scope: str
+
+
+# ---------------------------------------------------------------------------
+# admin
+# ---------------------------------------------------------------------------
+class ArtifactUsageTotals(_Out):
+    artifacts: int
+    versions: int
+    bytes: int
+
+
+class ArtifactOwnerUsage(ArtifactUsageTotals):
+    owner_user_id: str
+
+
+class ArtifactUsageResponse(_Out):
+    owners: list[ArtifactOwnerUsage]
+    instance: ArtifactUsageTotals
+    bucket: str | None = None
+
+
+class SummariesModelInfo(_Out):
+    configured: bool
+    provider: str | None = None
+    model: str | None = None
+    endpoint: str | None = None
+
+
+class SummariesSettingsResponse(_Out):
+    llm_enabled: bool
+    locked_by_env: str | None = None
+    model: SummariesModelInfo
+
+
+class CodeReviewModelOption(_Out):
+    id: str
+    label: str
+
+
+class CodeReviewModelsResponse(_Out):
+    provider: str | None = Field(default=None, description="anthropic | openai_compat | vertex; null = none configured")
+    default_model: str | None = Field(default=None, description="the model in the AI settings (used when empty)")
+    current_model: str = Field(description="the saved artifacts.code_review.model; empty = the default")
+    models: list[CodeReviewModelOption]
+    source: str = Field(description="provider (listed live) | curated (derived from the code)")
+
+
+class CodeReviewModelTestResponse(_Out):
+    ok: bool
+    provider: str | None = None
+    model: str | None = None
+    latency_ms: int | None = None
+    reason: str | None = Field(default=None, description="short failure code; null when ok")
+    detail: str
+
+
+class ArtifactsGcResponse(_Out):
+    status: str = Field(description="queued | skipped")
+    jobs: dict[str, str] | None = Field(default=None, description="job kind -> job id, when queued")
+    reason: str | None = Field(default=None, description="why it was skipped")
+
+
+# ---------------------------------------------------------------------------
+# design systems
+# ---------------------------------------------------------------------------
+class DesignSystemOut(_Out):
+    id: str
+    slug: str | None = None
+    name: str | None = None
+    description: str | None = None
+    owner_user_id: str | None = None
+    forked_from: dict[str, Any] | None = None
+    next_version: int | None = None
+    head_version: int | None = None
+    created_at: Stamp | None = None
+    updated_at: Stamp | None = None
+
+
+class DesignSystemsListResponse(_Out):
+    data: list[DesignSystemOut]
+
+
+class DesignSystemVersionSummary(_Out):
+    number: int
+    bundle_bytes: int | None = None
+    author_user_id: str | None = None
+    created_at: Stamp | None = None
+
+
+class DesignSystemDetail(DesignSystemOut):
+    versions: list[DesignSystemVersionSummary]
+
+
+class DesignSystemVersionCreated(_Out):
+    design_system_id: str | None = None
+    number: int
+    bundle_key: str | None = None
+    bundle_sha256: str | None = None
+    bundle_bytes: int | None = None
+    author_user_id: str | None = None
+    created_at: Stamp | None = None
+    warnings: list[dict[str, str]]

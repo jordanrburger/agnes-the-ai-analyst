@@ -1,0 +1,751 @@
+{% extends "base_page.html" %}
+{# Artifacts — the section index (plan Task 11, spec §19; list rebuild).
+
+   Server-rendered from `ArtifactsService` directly (never an internal
+   HTTP hop to `/api/artifacts`), one page of rows from
+   `ArtifactsPgRepository.list_view` per request — see
+   `app.web.router.artifacts_list_page`.
+
+   What the page is for: an author who publishes many artifacts a day for
+   many people has to find and keep order in them. So:
+
+   - Views — Mine / Shared with me / All I can see (+ All on instance for
+     admins), a `.fbar-seg` of real links; the last one is remembered per
+     browser (localStorage) and restored by the head snippet below before
+     first paint. "Shared with me" is grouped by the group it reached you
+     through, or by owner (switchable, also remembered).
+   - Search + filters — one GET form (`.fbar`), searched server-side over
+     the whole set; active filters echo as `.fbar-chip`s.
+   - My tags — private labels (only the caller sees them) as a folder list
+     and as chips on each row, edited in place by `js/artifacts_list.js`
+     against `PUT /api/artifacts/{id}/tags`.
+   - Columns — Title (the free width; status, live data and my tags on
+     one meta line under it), Owner, Reach (link axis + sharing in one
+     badge), Opens (readership, when on and visible to you), Updated
+     (relative; exact time and age in `title`) and one Activity cell
+     (head version, open comments — zero parts omitted).
+     Fixed-layout table that never scrolls sideways; the tag folders fold
+     into a strip above the table and the rows into cards as the page
+     narrows (container queries on `.art-list`).
+
+   The table is the LIBRARY's table, component for component: `.data-table`
+   inside `.data-table-wrap`, `ds.*` badges, and the sharing badge
+   (`detail.visibility_chip`) as the row's share control. The "New artifact"
+   dialog and its behavior are unchanged (`js/artifacts.js`). #}
+{% block title %}Artifacts — {{ config.INSTANCE_NAME }}{% endblock %}
+
+{% set page_hero_eyebrow = "Artifacts" %}
+{% set page_hero_title = "Artifacts" %}
+{% set page_hero_plain = True %}
+{% set page_hero_subtitle = "Self-contained HTML or Markdown documents published at a stable link" ~ (" on " ~ host if host else "") ~ ". Yours and everything shared with you, with search, your own tags, and who opened what." %}
+
+{% block head_extra %}
+{# Restore the remembered view (and the "Shared with me" grouping) BEFORE
+   first paint, so a returning author lands where they left off without a
+   flash of the default view. Only when the URL names no view itself: an
+   explicit link always wins. Storage can be unavailable (private mode,
+   policy) — then the page simply opens on its default. #}
+<script>
+(function () {
+  try {
+    var url = new URL(window.location.href);
+    var changed = false;
+    if (!url.searchParams.has("view")) {
+      var stored = window.localStorage.getItem("agnes.artifacts.view");
+      if (stored && stored !== "all" && ["mine", "shared", "instance"].indexOf(stored) !== -1) {
+        url.searchParams.set("view", stored);
+        changed = true;
+      }
+    }
+    if (url.searchParams.get("view") === "shared" && !url.searchParams.has("group")
+        && window.localStorage.getItem("agnes.artifacts.group") === "owner") {
+      url.searchParams.set("group", "owner");
+      changed = true;
+    }
+    if (changed) window.location.replace(url.toString());
+  } catch (_) { /* no storage — keep the default view */ }
+})();
+</script>
+{% import "macros/_detail.html" as detail with context %}
+{# The sharing badge is a shared component; it brings its own chrome
+   (`.detail-vis`) and the dialog behind it. One import, so this page can
+   never ship the badge without the dialog. #}
+{{ detail.styles() }}
+{{ detail.share_assets() }}
+{# filter_toolbar.css carries the toolbar vocabulary this page is built from:
+   `.fbar` / `.fbar__search` / `.fbar-seg` / `.fbar-toggle` / `.fbar-select`
+   / `.fbar-chip` / `.fbar-grouptoggle` — the same pieces the Library uses. #}
+<link rel="stylesheet" href="{{ static_url('css/filter_toolbar.css') }}">
+<link rel="stylesheet" href="{{ static_url('css/drawer.css') }}">
+<link rel="stylesheet" href="{{ static_url('css/artifact_watch.css') }}">
+<style>
+  .pub-toolbar { display: flex; align-items: center; justify-content: space-between; gap: 16px; flex-wrap: wrap; width: 100%; }
+  .pub-toolbar__tabs { flex: 1 1 auto; min-width: 0; }
+
+  /* ── Views row ── the view switch on the left, the grouping on the right. */
+  .art-views { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; margin: 0 0 12px; }
+  .art-views a.fbar-seg__btn { text-decoration: none; }
+  .art-groupby { display: inline-flex; align-items: center; gap: 8px; }
+  .art-groupby__label { font-size: 12px; font-weight: 600; color: var(--ds-text-muted); }
+  .art-groupby a.fbar-seg__btn { text-decoration: none; }
+  .art-bar { flex-wrap: wrap; }
+  .art-bar a.fbar-seg__btn, .art-bar a.fbar-toggle { text-decoration: none; }
+
+  /* ── Two columns: my tags as folders, then the results. */
+  .art-layout { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 20px; align-items: start; }
+  .art-tagnav { position: sticky; top: 16px; padding: 12px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card); background: var(--ds-surface); }
+  .art-tagnav__title { margin: 0 0 8px; font-size: 11px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--ds-text-muted); }
+  .art-tagnav__list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 2px; }
+  .art-tagnav__item { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 6px 8px; border-radius: var(--ds-radius-btn); font-size: 13px; color: var(--ds-text-primary); text-decoration: none; overflow-wrap: anywhere; }
+  .art-tagnav__item:hover { background: color-mix(in srgb, var(--ds-text-primary) 5%, transparent); }
+  .art-tagnav__item.is-active { background: color-mix(in srgb, var(--ds-primary) 12%, transparent); color: var(--ds-primary); font-weight: 600; }
+  .art-tagnav__n { flex: none; font-size: 11.5px; color: var(--ds-text-muted); font-variant-numeric: tabular-nums; }
+  .art-tagnav__hint { margin: 8px 0 0; font-size: 12px; color: var(--ds-text-muted); }
+
+  /* ── Rows ──
+     `table-layout: fixed` + one <colgroup> per table (every group band
+     draws the same columns): the metadata columns are sized for what they
+     render and the Title column takes whatever is left, so a long title
+     ellipsises on ONE line instead of squeezing to a three-line stack, and
+     nothing ever pushes the table wider than the page. */
+  .art-table { table-layout: fixed; width: 100%; }
+  .art-table thead th, .art-table tbody td { vertical-align: middle; }
+  /* Reach is sized for its longest pill, "Signed-in · Specific groups"
+     plus the caret; Activity wraps to a second line rather than widening. */
+  .art-col-owner    { width: 160px; }
+  .art-col-reach    { width: 226px; }
+  .art-col-opens    { width: 100px; }
+  .art-col-updated  { width: 96px; }
+  .art-col-activity { width: 130px; }
+  .art-title-cell { min-width: 0; }
+  .art-title { display: block; min-width: 0; font-weight: var(--font-semibold); color: var(--ds-text-primary); text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .art-title:hover, .art-title:focus-visible { color: var(--ds-primary); text-decoration: underline; text-underline-offset: 2px; }
+  /* The head version's summary (wave 3): one muted line, the full text on hover. */
+  .art-summary { margin: 2px 0 0; min-width: 0; font-size: 12.5px; line-height: 1.45; color: var(--ds-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  /* One compact meta line: status, live data, my tags, "+ tag" — inline,
+     wrapping only when the row genuinely runs out of room. */
+  .art-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin-top: 4px; min-width: 0; }
+  .art-meta .badge { height: 20px; padding: 0 7px; font-size: 11px; line-height: 20px; }
+  .art-tags { display: contents; }
+  .art-tag { display: inline-flex; align-items: center; gap: 2px; height: 20px; max-width: 16ch; padding: 0 3px 0 7px; font-size: 11px; font-weight: 600; color: var(--ds-primary); background: color-mix(in srgb, var(--ds-primary) 10%, transparent); border: 1px solid color-mix(in srgb, var(--ds-primary) 25%, transparent); border-radius: var(--ds-radius-pill); }
+  .art-tag__link { color: inherit; text-decoration: none; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+  .art-tag__link:hover { text-decoration: underline; }
+  .art-tag__x { display: inline-grid; place-items: center; flex: none; width: 15px; height: 15px; padding: 0; border: none; border-radius: 50%; background: none; color: inherit; font: inherit; font-size: 12px; line-height: 1; cursor: pointer; opacity: 0.55; }
+  .art-tag__x:hover, .art-tag__x:focus-visible { opacity: 1; background: color-mix(in srgb, var(--ds-primary) 18%, transparent); }
+  /* Subtle until the row is hovered or the control is focused. */
+  .art-tag-add { height: 20px; padding: 0 7px; font: inherit; font-size: 11px; font-weight: 600; color: var(--ds-text-muted); background: none; border: 1px dashed transparent; border-radius: var(--ds-radius-pill); cursor: pointer; opacity: 0.7; }
+  .art-table tr:hover .art-tag-add { border-color: var(--ds-border); opacity: 1; }
+  .art-tag-add:hover, .art-tag-add:focus-visible { color: var(--ds-primary); border-color: var(--ds-primary); opacity: 1; }
+  .art-tag-input { width: 140px; height: 22px; padding: 0 8px; font: inherit; font-size: 12px; color: var(--ds-text-primary); background: var(--ds-surface); border: 1px solid var(--ds-primary); border-radius: var(--ds-radius-pill); }
+  .art-tag-input:focus { outline: none; box-shadow: 0 0 0 3px color-mix(in srgb, var(--ds-primary) 20%, transparent); }
+  /* The owner's full name wraps onto a second line rather than being cut
+     to "Renat Ma…"; `anywhere` breaks an email-only label with no spaces. */
+  .art-owner { font-size: 13px; line-height: 1.35; color: var(--ds-text-secondary); overflow-wrap: anywhere; }
+  .art-owner--me { color: var(--ds-text-primary); font-weight: var(--font-medium); }
+  .art-owner__link { color: inherit; text-decoration: none; }
+  .art-owner__link:hover, .art-owner__link:focus-visible { color: var(--ds-primary); text-decoration: underline; }
+  /* Owner typeahead under the search box (js/artifacts_owner_suggest.js). */
+  .art-owner-suggest { position: absolute; top: calc(100% + 4px); left: 0; right: 0; z-index: 30; margin: 0; padding: 4px; list-style: none; max-height: 320px; overflow-y: auto; background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card); box-shadow: var(--ds-shadow-md); }
+  .art-owner-suggest[hidden] { display: none; }
+  .art-owner-suggest__opt { display: flex; flex-direction: column; gap: 1px; padding: 6px 10px; border-radius: var(--ds-radius-btn); cursor: pointer; }
+  .art-owner-suggest__opt.is-active, .art-owner-suggest__opt:hover { background: color-mix(in srgb, var(--ds-primary) 10%, transparent); }
+  .art-owner-suggest__name { font-size: 13.5px; color: var(--ds-text-primary); }
+  .art-owner-suggest__email { font-size: 12px; color: var(--ds-text-muted); overflow-wrap: anywhere; }
+  .art-owner-suggest__note { padding: 6px 10px; font-size: 12px; color: var(--ds-text-muted); }
+  /* No-JS fallback: a submitted search that also names owners. */
+  .art-owner-hint { display: flex; flex-wrap: wrap; gap: 4px 14px; margin: -6px 0 14px; font-size: 13px; color: var(--ds-text-secondary); }
+  .art-owner-hint a { color: var(--ds-primary); }
+  /* Reach: the link's own axis (public link / signed-in) and the sharing
+     badge, read as ONE pill. The sharing badge inside stays the shared
+     component — it is the share control and the share dialog re-renders it
+     after a save — so only its outer chrome is flattened here. */
+  .art-reach { display: inline-flex; align-items: center; max-width: 100%; height: 24px; padding-left: 8px; font-size: 11.5px; font-weight: 700; color: var(--ds-text-muted); background: var(--ds-surface-dim); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-pill); white-space: nowrap; overflow: hidden; }
+  .art-reach--public { color: var(--ds-accent-info-ink); }
+  .art-reach__sep { padding: 0 1px 0 5px; opacity: 0.6; }
+  .art-reach .detail-vis { height: 22px; min-width: 0; padding: 0 7px 0 3px; border: 0; background: transparent; border-radius: 0 var(--ds-radius-pill) var(--ds-radius-pill) 0; white-space: nowrap; }
+  .art-reach .detail-vis--editable { padding-right: 6px; }
+  .art-reach .detail-vis--editable:hover { background: color-mix(in srgb, var(--ds-primary) 8%, transparent); }
+  .art-time { font-size: 13px; color: var(--ds-text-secondary); white-space: nowrap; }
+  .art-opens { display: inline-flex; flex-direction: column; line-height: 1.25; font-size: 13px; }
+  .art-opens__n { font-weight: var(--font-medium); color: var(--ds-text-primary); white-space: nowrap; }
+  .art-opens small { font-size: 11.5px; color: var(--ds-text-muted); }
+  .art-activity { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 0 5px; font-size: 12.5px; color: var(--ds-text-secondary); }
+  .art-activity__sep { color: var(--ds-text-muted); }
+  .art-activity__has { color: var(--ds-text-primary); font-weight: var(--font-medium); }
+  .art-muted { color: var(--ds-text-muted); }
+  .art-sort { color: inherit; text-decoration: none; }
+  .art-sort:hover { color: var(--ds-primary); }
+  .art-sort.is-active { color: var(--ds-primary); }
+  .art-sort.is-active::after { content: " \2193"; }
+  th[aria-sort="ascending"] .art-sort.is-active::after { content: " \2191"; }
+
+  /* ── Narrow page ── sized by the list's own width, not the viewport, so
+     an open or collapsed navigation rail is accounted for. First the tag
+     folders fold into a strip above the results (the table keeps its room);
+     then, below a readable table, every row becomes a stacked card. */
+  .art-list { container: artlist / inline-size; }
+  @container artlist (max-width: 1180px) {
+    .art-layout { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+    .art-tagnav { position: static; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 12px; padding: 8px 12px; }
+    .art-tagnav__title { margin: 0; }
+    .art-tagnav__list { flex-direction: row; flex-wrap: wrap; gap: 4px; }
+    .art-tagnav__item { padding: 3px 10px; border-radius: var(--ds-radius-pill); }
+    .art-tagnav__hint { margin: 0; }
+  }
+  @container artlist (max-width: 760px) {
+    .art-views > .fbar-seg { max-width: 100%; overflow-x: auto; scrollbar-width: none; }
+    .art-table, .art-table tbody, .art-table tr, .art-table td { display: block; width: auto; }
+    .art-table colgroup, .art-table thead { display: none; }
+    .art-table tbody tr { padding: 12px 14px; border-bottom: 1px solid var(--ds-border); }
+    .art-table tbody tr:last-child { border-bottom: 0; }
+    .art-table tbody td { padding: 0; border: 0; }
+    .art-table tbody td.art-title-cell { margin-bottom: 8px; }
+    .art-table tbody td:not(.art-title-cell) { display: inline-flex; align-items: center; gap: 6px; max-width: 100%; margin: 0 14px 6px 0; vertical-align: middle; }
+    .art-table tbody td:not(.art-title-cell)::before { content: attr(data-label); font-size: 10.5px; font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; color: var(--ds-text-muted); }
+    .art-table tbody td.art-reach-cell::before { content: none; }
+    .art-opens { flex-direction: row; gap: 5px; align-items: baseline; }
+    .art-opens small::before { content: "\00B7  "; }
+  }
+
+  /* ── Groups ("Shared with me") ── the shared `.fbar-group` band. */
+  .art-group { margin: 0 0 14px; border: 1px solid var(--ds-border); border-radius: var(--ds-radius-card); overflow: hidden; }
+  .art-group .data-table-wrap { border: 0; border-radius: 0; margin: 0; }
+  .art-group.is-collapsed .art-group__body { display: none; }
+
+  .art-pager { display: flex; align-items: center; justify-content: flex-end; gap: 8px; margin: 12px 0 0; font-size: 13px; color: var(--ds-text-muted); }
+  .art-pager__count { margin-right: auto; }
+
+  /* ── New artifact dialog ──────────────────────────────────────────
+     Same `.modal-backdrop`/`.modal-card` shell every other dialog in the
+     app uses; the fields inside are the `ds.drawer_*` vocabulary, stacked
+     one per row (the select macro's default is a label/control ROW, which
+     is right inside a settings strip and wrong in a form). */
+  .pub-dialog .modal-card { width: min(540px, 94vw); }
+  .pub-dialog__err { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); border: 1px solid var(--ds-accent-danger-line); border-radius: var(--ds-radius-btn); padding: 8px 10px; margin: 0 0 12px; font-size: 13px; }
+  .pub-dialog .ds-drawer__field { margin-bottom: 14px; }
+  .pub-dialog .ds-drawer__select { display: block; }
+  .pub-dialog .ds-drawer__select > label { display: block; margin-bottom: 5px; }
+  .pub-dialog .ds-drawer__select > .fbar-select { display: flex; }
+  .pub-dialog .tab-strip { margin-bottom: 14px; }
+
+  /* File field — the Library collection page's drop zone (`.drop` in
+     library_detail.html). `.modal-card label` (style-custom.css) sets
+     `display: block` on every label inside a dialog, so the drop zone —
+     which IS a label, that is what makes the whole box clickable — has to
+     out-specify it rather than losing its flex column to the shared rule. */
+  .modal-card label.pub-drop {
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 6px;
+    padding: 22px 16px; margin-bottom: 14px; text-align: center; cursor: pointer;
+    background: color-mix(in srgb, var(--ds-primary) 4%, var(--ds-surface));
+    border: 1.5px dashed color-mix(in srgb, var(--ds-primary) 35%, var(--ds-border));
+    border-radius: var(--radius-xl);
+    transition: background var(--ds-motion-fast) var(--ds-ease-standard), border-color var(--ds-motion-fast) var(--ds-ease-standard);
+  }
+  .modal-card label.pub-drop:hover, .modal-card label.pub-drop.is-drag { background: color-mix(in srgb, var(--ds-primary) 10%, var(--ds-surface)); border-color: var(--ds-primary); }
+  .modal-card label.pub-drop:focus-within { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
+  .modal-card label.pub-drop svg { width: 26px; height: 26px; color: var(--ds-primary); }
+  .pub-drop__hint { font-size: 13px; color: var(--ds-text-secondary); }
+  .pub-drop__hint strong { color: var(--ds-text-primary); font-weight: var(--font-semibold); }
+  .pub-drop__sub { font-size: 12px; color: var(--ds-text-muted); }
+  .pub-drop__chosen { font-size: 12px; color: var(--ds-primary); font-weight: var(--font-semibold); }
+  .modal-card label.pub-drop input[type="file"] { position: absolute; width: 1px; height: 1px; opacity: 0; pointer-events: none; }
+  @media (prefers-reduced-motion: reduce) { .modal-card label.pub-drop { transition: none; } }
+
+  /* ── What can artifacts do? (_artifacts_landing.html) ──────────────────
+     Six life situations. Each card carries its own sticker colour from the
+     categorical --ds-kind-* palette (and the assistant accent for "watch"),
+     always as soft fill + ink so the pair reads the same under every theme. */
+  .al-card--research { --al-k: var(--ds-kind-library); --al-k-soft: var(--ds-kind-library-soft); }
+  .al-card--meeting  { --al-k: var(--ds-kind-memory);  --al-k-soft: var(--ds-kind-memory-soft); }
+  .al-card--product  { --al-k: var(--ds-kind-recipe);  --al-k-soft: var(--ds-kind-recipe-soft); }
+  .al-card--team     { --al-k: var(--ds-kind-agent);   --al-k-soft: var(--ds-kind-agent-soft); }
+  .al-card--live     { --al-k: var(--ds-kind-app);     --al-k-soft: var(--ds-kind-app-soft); }
+  .al-card--watch    { --al-k: var(--ds-assistant-dark); --al-k-soft: var(--ds-assistant-soft); }
+
+  .al-note { margin: 0 0 14px; font-size: 13px; color: var(--ds-text-muted); }
+  .al-hero {
+    display: grid; grid-template-columns: minmax(0, 1fr) 240px; gap: 28px; align-items: center;
+    padding: 28px 32px; margin: 0 0 20px;
+    background:
+      radial-gradient(120% 140% at 100% 0%, color-mix(in srgb, var(--ds-assistant) 14%, transparent) 0%, transparent 55%),
+      radial-gradient(120% 140% at 0% 100%, color-mix(in srgb, var(--ds-primary) 12%, transparent) 0%, transparent 60%),
+      var(--ds-surface);
+    border: 1px solid var(--ds-border); border-radius: var(--radius-2xl); box-shadow: var(--ds-shadow-sm);
+  }
+  .al-eyebrow { margin: 0 0 8px; font-size: 11.5px; font-weight: 700; letter-spacing: 0.06em; text-transform: uppercase; color: var(--ds-primary); }
+  .al-hero__title { margin: 0 0 10px; max-width: 30ch; font-size: 24px; line-height: 1.25; font-weight: 700; letter-spacing: -0.015em; color: var(--ds-text-primary); }
+  .al-hero__lede { margin: 0 0 18px; max-width: 60ch; font-size: 14.5px; line-height: 1.55; color: var(--ds-text-secondary); }
+  .al-hero__actions { display: flex; flex-wrap: wrap; gap: 10px; margin: 0 0 14px; }
+  .al-hero__hint { margin: 0; max-width: 64ch; font-size: 12.5px; line-height: 1.5; color: var(--ds-text-muted); }
+  .al-hero__hint a { color: var(--ds-primary); overflow-wrap: anywhere; }
+  .al-hero__art svg { display: block; width: 100%; height: auto; }
+  .al-art__sheet { fill: var(--ds-surface); stroke: var(--ds-border); stroke-width: 1.5; }
+  .al-art__sheet--2 { fill: var(--ds-surface-dim); }
+  .al-art__sheet--3 { fill: color-mix(in srgb, var(--ds-primary) 10%, var(--ds-surface)); }
+  .al-art__bar { fill: var(--ds-border); }
+  .al-art__bar--head { fill: var(--ds-text-secondary); }
+  .al-art__chart { fill: color-mix(in srgb, var(--ds-primary) 8%, var(--ds-surface)); }
+  .al-art__line { stroke: var(--ds-primary); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
+  .al-art__pill { fill: var(--ds-primary); }
+  .al-art__pilltext { fill: var(--ds-surface); font: 700 12px/1 inherit; }
+  .al-art__dot { fill: var(--ds-assistant-soft); stroke: var(--ds-assistant); stroke-width: 1.5; }
+  .al-art__chain { stroke: var(--ds-assistant-dark); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+
+  .al-grid { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 14px; }
+  .al-card {
+    position: relative; display: flex; flex-direction: column; gap: 8px; min-width: 0;
+    padding: 18px; background: var(--ds-surface); border: 1px solid var(--ds-border);
+    border-radius: var(--radius-2xl);
+    transition: box-shadow var(--ds-motion-fast) var(--ds-ease-standard), border-color var(--ds-motion-fast) var(--ds-ease-standard);
+  }
+  .al-card::before { content: ""; position: absolute; inset: 0 0 auto; height: 3px; border-radius: var(--radius-2xl) var(--radius-2xl) 0 0; background: var(--al-k); opacity: 0.85; }
+  .al-card:hover { box-shadow: var(--ds-shadow-md); border-color: color-mix(in srgb, var(--al-k) 35%, var(--ds-border)); }
+  .al-card__icon { display: inline-grid; place-items: center; flex: none; width: 40px; height: 40px; border-radius: 11px; color: var(--al-k); background: var(--al-k-soft); }
+  .al-card__icon svg { width: 22px; height: 22px; }
+  .al-card__title { margin: 4px 0 0; font-size: 15px; line-height: 1.35; font-weight: 650; color: var(--ds-text-primary); }
+  .al-card__story { margin: 0; font-size: 13px; line-height: 1.5; color: var(--ds-text-secondary); }
+  .al-card__foot { margin-top: auto; padding-top: 6px; }
+  @media (prefers-reduced-motion: reduce) { .al-card { transition: none; } }
+
+  /* The compact strip above a list with rows. */
+  .al--strip { margin: 0 0 16px; background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: var(--radius-2xl); }
+  .al-strip__summary { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; padding: 10px 14px; cursor: pointer; list-style: none; border-radius: var(--radius-2xl); }
+  .al-strip__summary::-webkit-details-marker { display: none; }
+  .al-strip__summary:hover { background: color-mix(in srgb, var(--ds-text-primary) 4%, transparent); }
+  .al-strip__summary:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
+  .al-strip__caret { align-self: center; width: 14px; height: 14px; color: var(--ds-text-muted); transition: transform var(--ds-motion-fast) var(--ds-ease-standard); }
+  .al--strip[open] .al-strip__caret { transform: rotate(90deg); }
+  .al-strip__title { font-size: 13.5px; font-weight: 650; color: var(--ds-text-primary); }
+  .al-strip__sub { font-size: 12.5px; color: var(--ds-text-muted); }
+  .al-grid--compact { gap: 8px; padding: 2px 12px 12px; }
+  .al-card--compact { flex-direction: row; align-items: center; gap: 10px; padding: 10px 12px; }
+  .al-card--compact::before { inset: 0 auto 0 0; width: 3px; height: auto; border-radius: var(--radius-2xl) 0 0 var(--radius-2xl); }
+  .al-card--compact .al-card__icon { width: 32px; height: 32px; border-radius: 9px; }
+  .al-card--compact .al-card__icon svg { width: 18px; height: 18px; }
+  .al-card__body { flex: 1 1 auto; min-width: 0; }
+  .al-card--compact .al-card__title { margin: 0; font-size: 13px; }
+  .al-card--compact .al-card__story { font-size: 12px; line-height: 1.4; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .al-card--compact .al-try { flex: none; }
+  @media (prefers-reduced-motion: reduce) { .al-strip__caret { transition: none; } }
+
+  /* Sized by the list's own width (the rail may be open or collapsed). */
+  @container artlist (max-width: 1000px) {
+    .al-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    .al-hero { grid-template-columns: minmax(0, 1fr) 180px; padding: 24px; }
+  }
+  @container artlist (max-width: 640px) {
+    .al-grid { grid-template-columns: minmax(0, 1fr); }
+    .al-hero { grid-template-columns: minmax(0, 1fr); padding: 20px 18px; }
+    .al-hero__art { display: none; }
+    .al-hero__title { font-size: 20px; }
+    .al-strip__sub { display: none; }
+  }
+
+  /* The "Try it" dialog. */
+  .al-dialog .modal-card { width: min(600px, 94vw); }
+  .al-dialog__label { margin: 14px 0 6px; font-size: 12.5px; font-weight: 600; color: var(--ds-text-secondary); }
+  .al-dialog__prompt {
+    margin: 0; padding: 12px 14px; max-height: 40vh; overflow: auto;
+    font: 13px/1.55 var(--ds-font-mono, ui-monospace, monospace); white-space: pre-wrap; overflow-wrap: anywhere;
+    color: var(--ds-text-primary); background: var(--ds-surface-dim); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn);
+  }
+  .al-dialog__links { margin: 12px 0 0; font-size: 13px; color: var(--ds-text-muted); }
+  .al-dialog__links a { color: var(--ds-primary); }
+  .fbar-link { align-self: center; margin-left: 4px; font-size: 13px; color: var(--ds-primary); text-decoration: none; white-space: nowrap; }
+  .fbar-link:hover { text-decoration: underline; }
+</style>
+{% endblock %}
+
+{% block toolbar %}
+<div class="pub-toolbar">
+  <div class="pub-toolbar__tabs">
+    {{ ds.tabs(items=[
+         {'label': 'Artifacts', 'href': '/artifacts', 'active': True},
+         {'label': 'Design systems (' ~ design_systems_count ~ ')', 'href': '/artifacts/design-systems', 'active': False},
+       ], aria_label='Artifacts sections') }}
+  </div>
+  {{ ds.button('New artifact', variant='primary', id='pub-new-btn') }}
+</div>
+{% endblock %}
+
+{% macro sort_th(key, label, klass='') -%}
+  {%- set _active = sort == key -%}
+  <th{% if klass %} class="{{ klass }}"{% endif %}{% if _active %} aria-sort="{{ 'ascending' if key == 'title' else 'descending' }}"{% endif %}>
+    <a class="art-sort{{ ' is-active' if _active }}" href="{{ list_url(sort=(key if key != 'updated' else None), offset=None) }}">{{ label }}</a>
+  </th>
+{%- endmacro %}
+
+{% macro tag_chips(p) -%}
+<span class="art-tags" data-tags-for="{{ p.id }}">
+  {%- for t in p.my_tags %}
+  <span class="art-tag" data-tag="{{ t }}"><a class="art-tag__link" href="{{ list_url(tag=t, offset=None) }}">{{ t }}</a><button type="button" class="art-tag__x" data-tag-remove="{{ t }}" aria-label="Remove tag {{ t }}">&times;</button></span>
+  {%- endfor %}
+  <button type="button" class="art-tag-add" data-tag-edit="{{ p.id }}" aria-label="Add a tag to {{ p.title }}">+ tag</button>
+</span>
+{%- endmacro %}
+
+{% macro artifacts_table(rows, table_id=None) -%}
+{% import "macros/_detail.html" as detail with context %}
+<div class="data-table-wrap">
+  <table class="data-table art-table"{% if table_id %} id="{{ table_id }}"{% endif %}>
+    <colgroup>
+      <col class="art-col-title">
+      <col class="art-col-owner">
+      <col class="art-col-reach">
+      <col class="art-col-opens">
+      <col class="art-col-updated">
+      <col class="art-col-activity">
+    </colgroup>
+    <thead>
+      <tr>
+        {{ sort_th('title', 'Title') }}
+        <th>Owner</th>
+        <th>Reach</th>
+        {{ sort_th('opens', 'Opens') }}
+        {{ sort_th('updated', 'Updated') }}
+        <th>Activity</th>
+      </tr>
+    </thead>
+    <tbody>
+      {% for p in rows %}
+      <tr data-artifact-id="{{ p.id }}">
+        <td class="art-title-cell">
+          <a class="art-title" href="/artifacts/{{ p.id }}" title="{{ p.title }}">{{ p.title }}</a>
+          {% if p.head_summary %}<p class="art-summary" title="{{ p.head_summary }}">{{ p.head_summary }}</p>{% endif %}
+          <div class="art-meta">
+            {% if p.status == 'final' %}<span class="badge badge--success">final</span>
+            {% elif p.status == 'trashed' %}<span class="badge badge--danger">trashed</span>
+            {% if p.can_restore %}<button type="button" class="btn btn-secondary btn-sm art-restore" data-restore-artifact="{{ p.id }}" data-restore-title="{{ p.title }}">Restore</button>{% endif %}
+            {% else %}<span class="badge">draft</span>{% endif %}
+            {% if p.data_mode and p.data_mode != 'none' %}<span class="badge badge--info" title="Refreshes its data from the warehouse">live data</span>{% endif %}
+            {#- Shared with this reader directly (spec §1); clears on the
+                first read of the artifact, never re-appears for the same
+                grant. -#}
+            {% if p.new_for_me %}<span class="badge badge--info" title="New — shared with you, not opened yet">New</span>{% endif %}
+            {#- Watching is for someone else's artifact — on your own you made the
+                change and know about it (its Webhooks section is the tool
+                there). js/artifact_watch.js drives the toggle. -#}
+            {#- Your own artifact: a read-out of its active webhooks (the tool
+                that tells a system or your agent), linking to the section. -#}
+            {% if p.is_mine and p.webhook_count %}
+            <a class="aw-toggle is-on" href="/artifacts/{{ p.id }}#pd-notifications"
+               title="Active webhooks tell a system or your agent when this changes">{{ p.webhook_count }} webhook{{ '' if p.webhook_count == 1 else 's' }} ✓</a>
+            {% endif %}
+            {% if not p.is_mine and p.status != 'trashed' %}
+            <button type="button" class="aw-toggle{{ ' is-on' if p.i_watch }}" data-watch-toggle="{{ p.id }}" data-watch-title="{{ p.title }}"
+                    aria-pressed="{{ 'true' if p.i_watch else 'false' }}"
+                    title="{{ 'You hear about new versions and comments — click to stop' if p.i_watch else 'Hear about new versions and comments' }}">{{ 'Watching ✓' if p.i_watch else 'Watch' }}</button>
+            {% endif %}
+            {{ tag_chips(p) }}
+          </div>
+        </td>
+        {#- The owner name (including "You") is a link to the exact-owner
+            filter: it sets `owner=<owner_user_id>` and clears `q` (an
+            owner-name substring match would otherwise pull in other
+            people's artifacts too), resetting paging while keeping every
+            other filter. #}
+        <td class="art-owner{{ ' art-owner--me' if p.is_mine }}" data-label="Owner">{% if p.is_mine %}<a class="art-owner__link" href="{{ list_url(owner=p.owner_user_id, q=None, offset=None) }}" title="{{ p.owner_email or 'You own this artifact' }} — show only artifacts you own">You</a>{% else %}<a class="art-owner__link" href="{{ list_url(owner=p.owner_user_id, q=None, offset=None) }}" title="{{ p.owner_label or '' }}{{ ' · ' ~ p.owner_email if p.owner_email and p.owner_email != p.owner_label }} — show only this owner's artifacts">{{ p.owner_label or '—' }}</a>{% endif %}</td>
+        {# "Reach" answers "who can open this": the link's own axis (a public
+           link anyone can open, or signed-in people only) and the groups
+           holding a grant, as ONE pill. The sharing half is the shared
+           sharing badge, which IS the share control for an owner/Admin and a
+           read-out for everyone else (same rule as the Library table). #}
+        {%- set _link = 'Public link' if p.visibility == 'public' else 'Signed-in' -%}
+        {%- set _link_hint = 'anyone with the URL can open it' if p.visibility == 'public' else 'only people signed in to this instance can open it' -%}
+        {#- An instance-visible artifact open to everyone signed in reaches the
+            whole instance whatever its group grants say, so the chip must not
+            read "Private" for it. -#}
+        {%- set _sv = 'workspace' if (p.visibility == 'instance' and p.instance_audience == 'everyone') else p.share_visibility -%}
+        {%- set _share_hint = {'private': 'not shared with any group', 'workspace': 'shared with everyone on this instance'}.get(_sv)
+              or ('shared with ' ~ p.share_group_count ~ (' group' if p.share_group_count == 1 else ' groups')) -%}
+        <td class="art-reach-cell" data-label="Reach">
+          <span class="art-reach{{ ' art-reach--public' if p.visibility == 'public' }}" title="{{ _link }}: {{ _link_hint }}; {{ _share_hint }}">
+            <span class="art-reach__link">{{ _link }}</span><span class="art-reach__sep" aria-hidden="true">·</span>
+            {{- detail.visibility_chip(_sv,
+                 share={'type': 'artifact', 'id': p.id, 'title': p.title,
+                        'note': 'Groups here are Readers of this Artifact; make one a Commenter or an Editor for more.'}
+                        if p.can_share else None) -}}
+          </span>
+        </td>
+        {# Opens counts every open, anonymous readers of a public link
+           included; people counts distinct signed-in readers — so
+           "1 open" with nobody identifiable reads "anonymous only", never
+           the old "1 / 0 people". #}
+        <td data-label="Opens">
+          {% if p.opens_total is not none %}
+          {%- set _n = p.opens_total or 0 -%}{%- set _u = p.opens_unique or 0 -%}
+          <span class="art-opens" title="{{ _n }} {{ 'open' if _n == 1 else 'opens' }} in total, anonymous readers of a public link included; {{ _u }} distinct signed-in {{ 'person' if _u == 1 else 'people' }}">
+            <span class="art-opens__n{{ ' art-muted' if not _n }}">{{ _n }} {{ 'open' if _n == 1 else 'opens' }}</span>
+            {%- if _u %}<small>{{ _u }} {{ 'person' if _u == 1 else 'people' }}</small>{% elif _n %}<small>anonymous only</small>{% endif %}
+          </span>
+          {% else %}<span class="art-muted" title="Readership is off for this artifact, or only its owner and managers can see it">—</span>{% endif %}
+        </td>
+        {# `data-hydrated` keeps the global time hydrator (js/datetime.js)
+           from overwriting the relative label with an absolute timestamp. #}
+        <td class="art-time" data-label="Updated">
+          {%- if p.updated_at -%}
+          <time datetime="{{ p.updated_at.isoformat() }}" data-hydrated="1" title="Updated {{ p.updated_at.isoformat()[:16] | replace('T', ' ') }} UTC{% if p.created_at %} · Created {{ p.age_label }} ({{ p.created_at.isoformat()[:16] | replace('T', ' ') }} UTC){% endif %}">{{ p.updated_label }}</time>
+          {%- else %}—{% endif -%}
+        </td>
+        {# Activity: head version and open comments — a zero part
+           is omitted rather than printed. #}
+        <td data-label="Activity">
+          {%- set _c = p.open_comments or 0 -%}
+          {%- if p.head_version or _c -%}
+          <span class="art-activity">
+            {%- if p.head_version %}<span title="Current version">v{{ p.head_version }}</span>{% endif -%}
+            {%- if _c %}{% if p.head_version %}<span class="art-activity__sep" aria-hidden="true">·</span>{% endif %}<span class="art-activity__has">{{ _c }} {{ 'comment' if _c == 1 else 'comments' }}</span>{% endif -%}
+          </span>
+          {%- else %}<span class="art-muted">—</span>{% endif -%}
+        </td>
+      </tr>
+      {% endfor %}
+    </tbody>
+  </table>
+</div>
+{%- endmacro %}
+
+{% block page %}
+<div class="artifacts-page art-list" data-art-view="{{ view }}" data-art-group="{{ group_by }}">
+  {# ── What can artifacts do? ── the life-situations strip above a list
+     that has rows; the full landing replaces an empty, unfiltered view
+     further down. See _artifacts_landing.html. #}
+  {% if landing_mode == 'strip' %}{% include "_artifacts_landing.html" %}{% endif %}
+  {# ── Views ── remembered per browser by js/artifacts_list.js (and the
+     head snippet above, which restores the last one before first paint). #}
+  <nav class="art-views" aria-label="Which artifacts">
+    <div class="fbar-seg" role="tablist">
+      {% for key, label in views %}
+      <a class="fbar-seg__btn{{ ' is-active' if key == view }}" role="tab" aria-selected="{{ 'true' if key == view else 'false' }}" data-view-link="{{ key }}" href="{{ list_url(view=key, offset=None, group=None) }}">{{ label }}</a>
+      {% endfor %}
+    </div>
+    {% if grouped %}
+    <div class="art-groupby">
+      <span class="art-groupby__label">Group by</span>
+      <div class="fbar-seg" role="tablist" aria-label="Group shared artifacts by">
+        <a class="fbar-seg__btn{{ ' is-active' if group_by == 'group' }}" role="tab" aria-selected="{{ 'true' if group_by == 'group' else 'false' }}" data-group-link="group" href="{{ list_url(group=None, offset=None) }}">Group</a>
+        <a class="fbar-seg__btn{{ ' is-active' if group_by == 'owner' }}" role="tab" aria-selected="{{ 'true' if group_by == 'owner' else 'false' }}" data-group-link="owner" href="{{ list_url(group='owner', offset=None) }}">Owner</a>
+      </div>
+    </div>
+    {% endif %}
+  </nav>
+
+  {% if landing_mode == 'full' %}
+  {%- set landing_note = {
+       'shared': 'Nothing shared with you yet. Artifacts someone shares with a group you belong to, or with everyone on this instance, show up here.',
+       'mine': 'You have not published any artifacts yet.',
+       'instance': 'No artifacts on this instance yet.',
+     }.get(view, '') -%}
+  {% include "_artifacts_landing.html" %}
+  {% else %}
+  {# ── Search + filters ── one GET form: the search runs server-side over
+     the whole set (title, head summary + keywords, owner, your tags), never
+     over the visible page. #}
+  <form class="fbar fbar--ranked art-bar" method="get" action="/artifacts" role="search">
+    <input type="hidden" name="view" value="{{ view }}">
+    {% if tag %}<input type="hidden" name="tag" value="{{ tag }}">{% endif %}
+    {% if keyword %}<input type="hidden" name="keyword" value="{{ keyword }}">{% endif %}
+    {% if owner %}<input type="hidden" name="owner" value="{{ owner }}">{% endif %}
+    {% if status %}<input type="hidden" name="status" value="{{ status }}">{% endif %}
+    {% if live %}<input type="hidden" name="live" value="1">{% endif %}
+    {% if watching %}<input type="hidden" name="watching" value="1">{% endif %}
+    {% if grouped and group_by == 'owner' %}<input type="hidden" name="group" value="owner">{% endif %}
+    {#- A div, not a label: the suggestion listbox below is not phrasing
+        content, and the input carries its own aria-label. #}
+    <div class="fbar__search">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      {#- A WAI-ARIA combobox: js/artifacts_owner_suggest.js offers owners
+          from the scoped owner set (`#art-owner-options`) as the person
+          types. Enter without an active suggestion still submits the
+          normal text search. #}
+      <input type="search" name="q" value="{{ q }}" placeholder="Search artifacts or owners" aria-label="Search artifacts or owners" title="Searches title, summary, keywords, owner or your tags" autocomplete="off"
+             role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="art-owner-suggest"
+             data-owner-suggest data-owner-url="{{ owner_url_template }}"{% if owner_options_truncated %} data-owner-truncated{% endif %}>
+      <ul id="art-owner-suggest" role="listbox" aria-label="Owners" class="art-owner-suggest" hidden></ul>
+    </div>
+    <div class="fbar-seg" role="group" aria-label="Status">
+      <a class="fbar-seg__btn{{ ' is-active' if not status }}" href="{{ list_url(status=None, offset=None) }}">Any status</a>
+      <a class="fbar-seg__btn{{ ' is-active' if status == 'draft' }}" href="{{ list_url(status='draft', offset=None) }}">Draft</a>
+      <a class="fbar-seg__btn{{ ' is-active' if status == 'final' }}" href="{{ list_url(status='final', offset=None) }}">Final</a>
+      <a class="fbar-seg__btn{{ ' is-active' if status == 'trashed' }}" href="{{ list_url(status='trashed', offset=None) }}">Trash</a>
+    </div>
+    <a class="fbar-toggle{{ ' is-active' if live }}" href="{{ list_url(live=(None if live else '1'), offset=None) }}" aria-pressed="{{ 'true' if live else 'false' }}">Has live data</a>
+    <a class="fbar-toggle{{ ' is-active' if watching }}" href="{{ list_url(watching=(None if watching else '1'), offset=None) }}" aria-pressed="{{ 'true' if watching else 'false' }}" data-watching-filter>Watching</a>
+    <a class="fbar-link" href="/me/artifact-watches" title="Where your watches deliver, and how their last runs went">My watches →</a>
+    <span class="fbar-select">
+      <select name="sort" aria-label="Sort artifacts" data-autosubmit>
+        {% for key, label in sorts %}<option value="{{ key }}"{{ ' selected' if key == sort }}>{{ label }}</option>{% endfor %}
+      </select>
+    </span>
+  </form>
+  {#- The owners of what this view could list (no `q`/`owner`/paging),
+      only names/emails the rows' owner tooltips already show. `tojson`
+      escapes `<`, `>`, `&` and `'`, so a name cannot close this element. #}
+  <script type="application/json" id="art-owner-options">{{ owner_options | tojson }}</script>
+
+  {% if filters_active %}
+  <div class="fbar-chips" aria-label="Active filters">
+    {% if q %}<span class="fbar-chip"><span class="fbar-chip__label">Search: {{ q }}</span><a class="fbar-chip__x" href="{{ list_url(q=None, offset=None) }}" aria-label="Clear search">&times;</a></span>{% endif %}
+    {% if tag %}<span class="fbar-chip"><span class="fbar-chip__label">Tag: {{ tag }}</span><a class="fbar-chip__x" href="{{ list_url(tag=None, offset=None) }}" aria-label="Clear tag filter">&times;</a></span>{% endif %}
+    {% if keyword %}<span class="fbar-chip"><span class="fbar-chip__label">Keyword: {{ keyword }}</span><a class="fbar-chip__x" href="{{ list_url(keyword=None, offset=None) }}" aria-label="Clear keyword filter">&times;</a></span>{% endif %}
+    {% if owner %}<span class="fbar-chip"><span class="fbar-chip__label">Owner: {{ owner_label or 'Owner filter' }}</span><a class="fbar-chip__x" href="{{ list_url(owner=None, offset=None) }}" aria-label="Clear owner filter">&times;</a></span>{% endif %}
+    {% if status %}<span class="fbar-chip"><span class="fbar-chip__label">Status: {{ status }}</span><a class="fbar-chip__x" href="{{ list_url(status=None, offset=None) }}" aria-label="Clear status filter">&times;</a></span>{% endif %}
+    {% if live %}<span class="fbar-chip"><span class="fbar-chip__label">Has live data</span><a class="fbar-chip__x" href="{{ list_url(live=None, offset=None) }}" aria-label="Clear live-data filter">&times;</a></span>{% endif %}
+    {% if watching %}<span class="fbar-chip"><span class="fbar-chip__label">Watching</span><a class="fbar-chip__x" href="{{ list_url(watching=None, offset=None) }}" aria-label="Clear watching filter">&times;</a></span>{% endif %}
+    <a class="fbar-chips__clear" href="{{ list_url(q=None, tag=None, keyword=None, owner=None, status=None, live=None, watching=None, offset=None) }}">Clear all</a>
+  </div>
+  {% endif %}
+  {#- No-JS fallback of the owner typeahead: explicit links, never a silent
+      reinterpretation of the search as an owner filter. #}
+  {% if owner_suggestions %}
+  <p class="art-owner-hint">{% for o in owner_suggestions %}<a href="{{ o.url }}" title="{{ o.email }}">Show only artifacts owned by {{ o.name }}</a>{% endfor %}</p>
+  {% endif %}
+
+  <div class="art-layout">
+    {# ── My tags ── private labels acting as folders. Rebuilt in place by
+       js/artifacts_list.js after a tag edit, from GET /api/artifacts/tags. #}
+    <aside class="art-tagnav" aria-label="My tags">
+      <h2 class="art-tagnav__title">My tags</h2>
+      <ul class="art-tagnav__list" id="art-tagnav-list">
+        <li><a class="art-tagnav__item{{ ' is-active' if not tag }}" href="{{ list_url(tag=None, offset=None) }}">All</a></li>
+        {% for t in my_tags %}
+        <li><a class="art-tagnav__item{{ ' is-active' if t.tag == tag }}" href="{{ list_url(tag=t.tag, offset=None) }}"><span>{{ t.tag }}</span><span class="art-tagnav__n">{{ t.count }}</span></a></li>
+        {% endfor %}
+      </ul>
+      {% if not my_tags %}<p class="art-tagnav__hint" id="art-tagnav-hint">Tag an artifact with <strong>+ tag</strong> to file it here. Only you see your tags.</p>{% endif %}
+      <datalist id="art-my-tags">{% for t in my_tags %}<option value="{{ t.tag }}"></option>{% endfor %}</datalist>
+    </aside>
+
+    <section class="art-results" aria-live="polite">
+      {% if not artifacts %}
+      <div class="empty-state">
+        {% if watching and not (q or tag or keyword or owner or status or live) %}
+        <p>You are not watching anything here.</p>
+        <p>Use <strong>Watch</strong> on an artifact someone shared with you — <a href="{{ list_url(view='shared', watching=None, offset=None, group=None) }}">Shared with me</a> — to hear about its new versions and comments.</p>
+        {% elif filters_active %}
+        <p>No artifacts match these filters.</p>
+        <p><a href="{{ list_url(q=None, tag=None, keyword=None, owner=None, status=None, live=None, watching=None, offset=None) }}">Clear the filters</a> to see everything in this view.</p>
+        {% elif view == 'shared' %}
+        <p>Nothing shared with you yet.</p>
+        <p>Artifacts someone shares with a group you belong to, or with everyone on this instance, show up here.</p>
+        {% elif view == 'mine' %}
+        <p>You have not published any artifacts yet.</p>
+        <p>Publish an HTML or Markdown document from here, from a chat's Files panel, from a Library file, or with an agent (MCP <code>artifact_*</code> tools).</p>
+        {% elif view == 'instance' %}
+        <p>No artifacts on this instance yet.</p>
+        {% else %}
+        <p>No Artifacts yet.</p>
+        <p>Publish an HTML or Markdown document from here, from a chat's Files panel, from a Library file, or with an agent (MCP <code>artifact_*</code> tools).</p>
+        {% endif %}
+      </div>
+      {% elif grouped %}
+      {% for g in groups %}
+      <section class="fbar-group art-group" data-art-group-key="{{ g.key }}">
+        <div class="fbar-groupband">
+          <button type="button" class="fbar-grouptoggle" aria-expanded="true" data-art-group-toggle>
+            <svg class="fbar-group__caret" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m6 9 6 6 6-6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+            <span class="fbar-group__title">{{ g.label }}</span>
+            <span class="fbar-group__n">{{ g.rows | length }}</span>
+          </button>
+        </div>
+        <div class="art-group__body">{{ artifacts_table(g.rows) }}</div>
+      </section>
+      {% endfor %}
+      {% else %}
+      {{ artifacts_table(artifacts, 'artifacts-table') }}
+      {% endif %}
+
+      {% if total %}
+      <nav class="art-pager" aria-label="Pages">
+        <span class="art-pager__count">{{ offset + 1 }}–{{ offset + artifacts | length }} of {{ total }}</span>
+        {% if prev_url %}{{ ds.button("Previous", variant="secondary", size="sm", href=prev_url) }}{% endif %}
+        {% if next_url %}{{ ds.button("Next", variant="secondary", size="sm", href=next_url) }}{% endif %}
+      </nav>
+      {% endif %}
+    </section>
+  </div>
+  {% endif %}
+</div>
+
+{# ── First watch: which channel? ─────────────────────────────────────────
+   Opened by a row's Watch toggle (js/artifact_watch.js) only when the
+   caller has no default channel yet; the channel picked or made here becomes
+   the default, so every later Watch is one click. Drawn once, for any view
+   that can show someone else's artifact. #}
+{% if view != 'mine' %}
+<div id="aw-list-dialog" class="modal-backdrop modal-overlay aw-dialog" role="dialog" aria-modal="true" aria-labelledby="aw-list-dialog-title">
+  <div class="modal-card">
+    <div class="aw-dialog__head">
+      <div>
+        <h3 id="aw-list-dialog-title">Watch this artifact</h3>
+        <p><span data-aw-dialog-artifact></span> — where should its changes go? Your choice is reused for the next
+          artifact you watch.</p>
+      </div>
+      {{ ds.button('Close', variant='secondary', size='sm', attrs='data-aw-dialog-close') }}
+    </div>
+    {% set aw_mode = 'watch' %}
+    {% include "_artifact_watch_form.html" %}
+  </div>
+</div>
+{% include "_webhook_guide.html" %}
+{% endif %}
+
+{# ── New artifact ───────────────────────────────────────────────────── #}
+<div id="pub-new-modal" class="modal-backdrop modal-overlay pub-dialog" role="dialog" aria-modal="true" aria-labelledby="pub-new-title">
+  <div class="modal-card" data-preserve-newlines="1">
+    <h3 id="pub-new-title">New artifact</h3>
+    <p class="sub">Upload an HTML or Markdown file, or paste Markdown directly.</p>
+    <p class="pub-dialog__err" id="pub-new-err" hidden></p>
+
+    {{ ds.tabs(kind='button', aria_label='Content source', items=[
+         {'label': 'Upload file', 'data_tab': 'upload', 'id': 'pub-new-mode-upload', 'active': True},
+         {'label': 'Paste Markdown', 'data_tab': 'paste', 'id': 'pub-new-mode-paste', 'active': False},
+       ]) }}
+
+    <label class="pub-drop" id="pub-new-drop">
+      <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 16V6M8 10l4-4 4 4"/><path d="M20 16v2a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2v-2"/></svg>
+      <span class="pub-drop__hint"><strong>Drop a file here</strong> or click to choose</span>
+      <span class="pub-drop__sub">.html, .htm, .md or .markdown</span>
+      <span class="pub-drop__chosen" id="pub-new-file-name"></span>
+      <input type="file" id="pub-new-file" accept=".html,.htm,.md,.markdown" aria-label="File to publish">
+    </label>
+
+    <div id="pub-new-paste-field" hidden>
+      {{ ds.drawer_field(id='pub-new-markdown', label='Markdown', type='textarea',
+                          placeholder='# Title\n\nContent…', attrs='rows="8"') }}
+    </div>
+
+    {{ ds.drawer_field(id='pub-new-title-input', label='Title', optional=True,
+                        placeholder='Derived from the content when left blank') }}
+    {{ ds.drawer_select(id='pub-new-visibility', label='Who can open the link', selected=default_visibility, options=[
+         {'value': 'instance', 'label': 'Instance — everyone signed in (per sharing)'},
+         {'value': 'public', 'label': 'Public — anyone with the link'},
+       ]) }}
+    {# Design system: the id@head reference the API stores, so an artifact
+       pins the version it was created against rather than drifting when the
+       system gets a new one. A system with no version yet has nothing to
+       render, so it is offered as unavailable rather than silently broken. #}
+    {% set _ds_options = [{'value': '', 'label': 'None — Agnes default styling'}] %}
+    {% for d in design_systems %}
+      {% if d.head_version %}
+        {% set _ = _ds_options.append({'value': d.id ~ '@' ~ d.head_version, 'label': d.name ~ ' (' ~ d.slug ~ ') · v' ~ d.head_version}) %}
+      {% endif %}
+    {% endfor %}
+    {{ ds.drawer_select(id='pub-new-design-system', label='Design system', selected='', options=_ds_options,
+                         hint='Manage them under <a href="/artifacts/design-systems">Design systems</a>.') }}
+
+    <div class="modal-actions">
+      {{ ds.button('Cancel', variant='secondary', id='pub-new-cancel') }}
+      {{ ds.button('Publish', variant='primary', id='pub-new-submit') }}
+    </div>
+  </div>
+</div>
+{% endblock %}
+
+{% block scripts %}
+<script src="{{ static_url('js/artifacts.js') }}" defer></script>
+<script src="{{ static_url('js/artifact_watch.js') }}" defer></script>
+<script src="{{ static_url('js/artifacts_list.js') }}" defer></script>
+<script src="{{ static_url('js/artifacts_owner_suggest.js') }}" defer></script>
+<script src="{{ static_url('js/artifacts_landing.js') }}" defer></script>
+{% endblock %}

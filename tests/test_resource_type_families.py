@@ -19,6 +19,7 @@ from app.resource_types import (
     ResourceType,
 )
 
+
 def _auth(token: str) -> dict:
     return {"Authorization": f"Bearer {token}"}
 
@@ -36,6 +37,8 @@ EXPECTED: dict[ResourceType, ResourceFamily] = {
     ResourceType.KNOWLEDGE_DIGEST: ResourceFamily.KNOWLEDGE,
     ResourceType.DATA_APP: ResourceFamily.KNOWLEDGE,
     ResourceType.CORPUS_FILE: ResourceFamily.KNOWLEDGE,
+    ResourceType.ARTIFACT: ResourceFamily.KNOWLEDGE,
+    ResourceType.DESIGN_SYSTEM: ResourceFamily.KNOWLEDGE,
     ResourceType.MARKETPLACE_PLUGIN: ResourceFamily.CAPABILITY,
     ResourceType.STORE_ENTITY: ResourceFamily.CAPABILITY,
     ResourceType.AGENT: ResourceFamily.CAPABILITY,
@@ -94,9 +97,7 @@ class TestAccessOverviewCarriesFamilies:
     """
 
     def test_every_resource_entry_names_its_family(self, seeded_app):
-        r = seeded_app["client"].get(
-            "/api/admin/access-overview", headers=_auth(seeded_app["admin_token"])
-        )
+        r = seeded_app["client"].get("/api/admin/access-overview", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200, r.text
 
         entries = r.json()["resources"]
@@ -106,9 +107,7 @@ class TestAccessOverviewCarriesFamilies:
             assert entry["family_display"].strip()
 
     def test_families_arrive_in_render_order(self, seeded_app):
-        r = seeded_app["client"].get(
-            "/api/admin/access-overview", headers=_auth(seeded_app["admin_token"])
-        )
+        r = seeded_app["client"].get("/api/admin/access-overview", headers=_auth(seeded_app["admin_token"]))
 
         seen: list[str] = []
         for entry in r.json()["resources"]:
@@ -120,9 +119,7 @@ class TestAccessOverviewCarriesFamilies:
     def test_snapshot_names_the_families_it_renders(self, seeded_app):
         """A section with no granted rows still needs its header and blurb,
         so an empty family reads as empty rather than missing."""
-        r = seeded_app["client"].get(
-            "/api/admin/access-overview", headers=_auth(seeded_app["admin_token"])
-        )
+        r = seeded_app["client"].get("/api/admin/access-overview", headers=_auth(seeded_app["admin_token"]))
 
         families = r.json()["families"]
         assert [f["key"] for f in families] == [f.value for f in RESOURCE_FAMILIES]
@@ -174,13 +171,20 @@ class TestPackagesSayWhichTablesTheyCarry:
         from src.repositories import data_packages_repo, table_registry_repo
 
         table_registry_repo().register(
-            id="tbl_orders", name="orders", source_type="local", bucket="in.c-crm",
+            id="tbl_orders",
+            name="orders",
+            source_type="local",
+            bucket="in.c-crm",
             source_table="orders",
         )
         repo = data_packages_repo()
         pkg_id = repo.create(
-            name="Revenue Core", description="revenue", created_by="admin@test.com",
-            slug="revenue-core", icon=None, color=None,
+            name="Revenue Core",
+            description="revenue",
+            created_by="admin@test.com",
+            slug="revenue-core",
+            icon=None,
+            color=None,
         )
         repo.add_table(pkg_id, "tbl_orders", added_by="admin@test.com")
 
@@ -196,8 +200,12 @@ class TestPackagesSayWhichTablesTheyCarry:
         from src.repositories import data_packages_repo
 
         pkg_id = data_packages_repo().create(
-            name="Empty", description="", created_by="admin@test.com",
-            slug="empty", icon=None, color=None,
+            name="Empty",
+            description="",
+            created_by="admin@test.com",
+            slug="empty",
+            icon=None,
+            color=None,
         )
         blocks = _data_package_blocks()
         items = [i for b in blocks for i in b["items"] if i["resource_id"] == pkg_id]

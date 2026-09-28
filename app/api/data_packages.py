@@ -46,6 +46,7 @@ def _validate_color(value: Optional[str]) -> Optional[str]:
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
+from app.services.package_overview import PackageOverview, build_package_overview
 from src.repositories import (
     audit_repo,
     data_packages_repo,
@@ -474,6 +475,33 @@ async def create_data_package(
         {"slug": payload.slug, "name": payload.name},
     )
     return {"id": pkg_id}
+
+
+@router.get("/{pkg_id}/overview", response_model=PackageOverview)
+def get_data_package_overview(
+    pkg_id: str,
+    from_: Optional[str] = Query(default=None, alias="from"),
+    user_: Optional[str] = Query(default=None, alias="user"),
+    group: Optional[str] = Query(default=None),
+    user: dict = Depends(require_admin),
+):
+    """Typed read model for ONE package — the exact computation
+    /admin/data-packages/{pkg_id} renders, as JSON.
+
+    Declared ahead of ``GET /{pkg_id}`` so the more specific path always
+    wins; FastAPI's own routing already only matches a single unslashed
+    segment against ``{pkg_id}``, but a suffix route stays above its
+    single-segment sibling as the readable, order-independent choice.
+    """
+    overview = build_package_overview(
+        pkg_id,
+        came_from=from_,
+        preview_user=user_ if from_ == "simulate" else None,
+        group_id=group if from_ == "access" else None,
+    )
+    if overview is None:
+        raise HTTPException(status_code=404, detail="data_package_not_found")
+    return overview
 
 
 @router.get("/{pkg_id}")

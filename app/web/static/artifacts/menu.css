@@ -1,0 +1,159 @@
+/* Reader-menu styles for the artifacts host (spec §8.5).
+ *
+ * This sheet has a twin: 'reader-menu.js' carries the exact same text in its
+ * 'CSS' constant and injects it as a '<style>' element. That duplication is
+ * deliberate and guarded (tests/test_artifacts_reader_pages.py asserts the
+ * two are byte-identical): the menu is injected into an AUTHOR's document,
+ * whose CSP is 'style-src 'unsafe-inline'' with no ''self'', so a
+ * '<link rel="stylesheet" href="/_static/menu.css">' inside that document is
+ * blocked by the browser. An inline '<style>' is the only channel. The file
+ * still exists so Agnes-owned chrome pages on the host can '<link>' the same
+ * look, and so the rules are reviewable as CSS rather than as a JS string.
+ *
+ * Every background is written 'var(--token, #hex)': the reader menu lands in a
+ * document that has none of Agnes's design tokens (a self-contained
+ * artifact, possibly with its own '--*' names), so a working fallback is
+ * mandatory — and the fallback form is also what keeps the raw-hex design
+ * guard satisfied. Dark values live under 'prefers-color-scheme', which is the
+ * only theme signal available inside somebody else's document.
+ *
+ * Class prefix 'pubmenu-' and a z-index just under the 32-bit ceiling: the
+ * document this is injected into is author-controlled and may itself stack
+ * things high.
+ */
+
+.pubmenu-btn {
+  position: fixed;
+  right: 1rem;
+  bottom: 1rem;
+  z-index: 2147483100;
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid var(--pubmenu-accent, #1442e0);
+  background: var(--pubmenu-accent, #1442e0);
+  color: var(--pubmenu-on-accent, #ffffff);
+  cursor: pointer;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 1.1rem;
+  line-height: 1;
+  font-weight: 600;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  box-shadow: 0 6px 22px rgba(13, 22, 34, .22);
+}
+.pubmenu-btn:hover { opacity: .9; }
+.pubmenu-btn:focus-visible { outline: 2px solid var(--pubmenu-ink, #0d1622); outline-offset: 2px; }
+
+/* Presenting (spec §3): the presenter toolbar's own controls (including its
+   Exit button) cover this corner, and the toolbar itself already offers a
+   "Present" exit path — so the reader-menu button (and its panel, in case
+   it was already open) simply hides while 'html.agnes-presenting' is set,
+   rather than being lifted above the toolbar. Pure CSS, so it returns on
+   exit with no JS bookkeeping. */
+html.agnes-presenting .pubmenu-btn { display: none; }
+html.agnes-presenting .pubmenu { display: none; }
+
+.pubmenu {
+  position: fixed;
+  right: 1rem;
+  bottom: 4.2rem;
+  z-index: 2147483099;
+  width: min(23rem, calc(100vw - 2rem));
+  max-height: min(32rem, calc(100vh - 6rem));
+  overflow: auto;
+  border: 1px solid var(--pubmenu-line, #d8e0ea);
+  border-radius: 10px;
+  background: var(--pubmenu-panel, #ffffff);
+  color: var(--pubmenu-ink, #0d1622);
+  box-shadow: 0 10px 34px rgba(13, 22, 34, .22);
+  font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  font-size: .82rem;
+  line-height: 1.45;
+  padding: .85rem .95rem 0;
+}
+.pubmenu[hidden] { display: none; }
+.pubmenu h2 {
+  margin: 0 0 .5rem;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .74rem;
+  font-weight: 600;
+  letter-spacing: .06em;
+  text-transform: uppercase;
+  color: var(--pubmenu-muted, #697687);
+}
+.pubmenu-item { padding: .5rem 0; border-top: 1px solid var(--pubmenu-grid, #e6ecf3); }
+.pubmenu-item:first-of-type { border-top: 0; }
+.pubmenu-item a { color: var(--pubmenu-accent-ink, #1442e0); font-weight: 600; text-decoration: none; }
+.pubmenu-item a:hover { text-decoration: underline; }
+.pubmenu-item p { margin: .2rem 0 0; color: var(--pubmenu-ink-2, #38455a); }
+.pubmenu-item code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .92em;
+  background: var(--pubmenu-accent-soft, #e7ecfd);
+  color: var(--pubmenu-accent-ink, #1442e0);
+  padding: .05rem .25rem;
+  border-radius: 4px;
+}
+.pubmenu-copy {
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  margin-top: .35rem;
+  padding: .25rem .55rem;
+  border-radius: 6px;
+  border: 1px solid var(--pubmenu-line, #d8e0ea);
+  background: var(--pubmenu-paper, #f6f8fb);
+  color: var(--pubmenu-ink, #0d1622);
+}
+.pubmenu-copy:hover { border-color: var(--pubmenu-accent, #1442e0); }
+.pubmenu-url {
+  display: block;
+  width: 100%;
+  margin-top: .35rem;
+  padding: .3rem .4rem;
+  border: 1px solid var(--pubmenu-line, #d8e0ea);
+  border-radius: 6px;
+  background: var(--pubmenu-paper, #f6f8fb);
+  color: var(--pubmenu-ink-2, #38455a);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: .72rem;
+  box-sizing: border-box;
+}
+.pubmenu-url[hidden] { display: none; }
+.pubmenu-foot {
+  margin: .2rem -.95rem 0;
+  padding: .55rem .95rem;
+  border-top: 1px solid var(--pubmenu-grid, #e6ecf3);
+  background: var(--pubmenu-paper, #f6f8fb);
+  color: var(--pubmenu-muted, #697687);
+  font-size: .72rem;
+  border-radius: 0 0 9px 9px;
+}
+
+@media (prefers-color-scheme: dark) {
+  .pubmenu-btn {
+    border-color: #7aa2ff;
+    background: #7aa2ff;
+    color: #0b1119;
+    box-shadow: 0 6px 22px rgba(0, 0, 0, .55);
+  }
+  .pubmenu-btn:focus-visible { outline-color: #e7edf5; }
+  .pubmenu {
+    border-color: #22303f;
+    background: #111a25;
+    color: #e7edf5;
+    box-shadow: 0 10px 34px rgba(0, 0, 0, .6);
+  }
+  .pubmenu h2 { color: #8e9cae; }
+  .pubmenu-item { border-top-color: #141e2b; }
+  .pubmenu-item a { color: #9dbaff; }
+  .pubmenu-item p { color: #b3c0d1; }
+  .pubmenu-item code { background: #16233d; color: #9dbaff; }
+  .pubmenu-copy { border-color: #22303f; background: #0b1119; color: #e7edf5; }
+  .pubmenu-copy:hover { border-color: #7aa2ff; }
+  .pubmenu-url { border-color: #22303f; background: #0b1119; color: #b3c0d1; }
+  .pubmenu-foot { border-top-color: #141e2b; background: #0b1119; color: #8e9cae; }
+}

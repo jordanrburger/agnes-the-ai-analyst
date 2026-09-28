@@ -25,7 +25,8 @@ from __future__ import annotations
 
 import logging
 import re
-from typing import Any, Dict, List, Optional
+from datetime import datetime
+from typing import Any, Dict, List, Optional, Union
 
 import duckdb
 from sqlalchemy import exc as sa_exc
@@ -134,6 +135,43 @@ class UpdateKnowledgeDigestRequest(BaseModel):
         return v
 
 
+class KnowledgeDigestDetail(BaseModel):
+    """One digest as ``_serialize`` returns it (full ``output_md``)."""
+
+    id: str
+    slug: str
+    title: str
+    instructions: str
+    source_corpus_ids: List[str] = []
+    output_md: Optional[str] = None
+    source_fingerprint: Optional[str] = None
+    generated_at: Optional[str] = None
+    model: Optional[str] = None
+    status: str = "pending"
+    status_reason: Optional[str] = None
+    created_by: Optional[str] = None
+    # Returned raw by _serialize — may be a datetime or an ISO string depending
+    # on the backend. Pydantic serializes both as ISO text on the wire.
+    created_at: Optional[Union[datetime, str]] = None
+    updated_at: Optional[Union[datetime, str]] = None
+
+
+class KnowledgeDigestPreview(KnowledgeDigestDetail):
+    """List-row shape: ``output_md`` truncated to ``_PREVIEW_CHARS``, plus its full length."""
+
+    output_chars: int = 0
+
+
+class KnowledgeDigestList(BaseModel):
+    items: List[KnowledgeDigestPreview]
+
+
+class KnowledgeDigestRef(BaseModel):
+    """PUT fallback when the row cannot be re-read after the update."""
+
+    id: str
+
+
 # ---------------------------------------------------------------------------
 # Helpers
 # ---------------------------------------------------------------------------
@@ -199,7 +237,7 @@ def _serialize_preview(d: Dict[str, Any]) -> Dict[str, Any]:
 # ---------------------------------------------------------------------------
 
 
-@router.get("")
+@router.get("", response_model=KnowledgeDigestList)
 async def list_knowledge_digests(
     user: dict = Depends(require_admin),
     conn: duckdb.DuckDBPyConnection = Depends(_get_db),
@@ -209,7 +247,7 @@ async def list_knowledge_digests(
     return {"items": [_serialize_preview(r) for r in rows]}
 
 
-@router.post("", status_code=201)
+@router.post("", status_code=201, response_model=KnowledgeDigestDetail)
 async def create_knowledge_digest(
     payload: CreateKnowledgeDigestRequest,
     user: dict = Depends(require_admin),
@@ -241,7 +279,7 @@ async def create_knowledge_digest(
     return _serialize(repo.get(digest_id))
 
 
-@router.get("/{digest_id}")
+@router.get("/{digest_id}", response_model=KnowledgeDigestDetail)
 async def get_knowledge_digest(
     digest_id: str,
     user: dict = Depends(require_admin),
@@ -254,7 +292,7 @@ async def get_knowledge_digest(
     return _serialize(d)
 
 
-@router.put("/{digest_id}")
+@router.put("/{digest_id}", response_model=Union[KnowledgeDigestDetail, KnowledgeDigestRef])
 async def update_knowledge_digest(
     digest_id: str,
     payload: UpdateKnowledgeDigestRequest,

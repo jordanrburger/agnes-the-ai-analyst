@@ -11,10 +11,10 @@ import re
 from types import SimpleNamespace
 
 import typer
-from typer.testing import CliRunner
 
 from cli.commands.my_stack import my_stack_app
 from cli.commands.store import store_app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")

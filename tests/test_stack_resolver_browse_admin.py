@@ -18,18 +18,16 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-import duckdb
 import pytest
 
 from app.resource_types import ResourceType
 from app.services.stack_resolver import StackResolver
-from src.db import _ensure_schema
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture
 def conn():
-    c = duckdb.connect(":memory:")
-    _ensure_schema(c)
+    c = migrated_system_db()
     # Admin user — created member of the Admin group so badge derivation
     # picks them up as a 'curated' source.
     c.execute(

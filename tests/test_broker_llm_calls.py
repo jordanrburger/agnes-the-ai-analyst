@@ -215,7 +215,38 @@ def test_upstream_error_is_an_error_row(otel_broker, otel_exporter, ledger):  # 
     assert r.status_code == 529
     usage_accumulator.flush()
     (row,) = ledger
-    assert row["status"] == "error" and row["http_status"] == 529 and row["error_type"] == "529"
+    assert row["status"] == "error" and row["http_status"] == 529
+    # The provider said WHY in the body it just sent us; repeating the status
+    # code into `error_type` threw that away and left every refusal looking
+    # alike in the ledger.
+    assert row["error_type"] == "overloaded_error"
+    assert row["cost_usd"] == 0.0
+
+
+def test_upstream_error_without_a_readable_type_falls_back_to_the_status(
+    otel_broker,  # noqa: F811
+    otel_exporter,  # noqa: F811
+    ledger,  # noqa: F811
+):
+    """Not every refusal arrives as a Messages-API error envelope — a gateway
+    or a proxy in front of the provider can answer with HTML or nothing at
+    all. That must still be a row, and still say what little is known."""
+    from app.api.broker_agent_policy import usage_accumulator
+
+    _FakeUpstream.status_code = 400
+    _FakeUpstream.body = b"<html><body>Bad Request</body></html>"
+    tok = ticket_repo().mint("chat_ledger_err_opaque", "main", ttl_seconds=60)
+    r = _post(
+        otel_broker,
+        tok,
+        "/api/broker/anthropic/v1/messages",
+        {"model": "claude-sonnet-5", "messages": [{"role": "user", "content": "hi"}]},
+    )
+    assert r.status_code == 400
+    usage_accumulator.flush()
+    (row,) = ledger
+    assert row["status"] == "error" and row["http_status"] == 400
+    assert row["error_type"] == "400"
     assert row["cost_usd"] == 0.0
 
 
@@ -231,6 +262,7 @@ def test_unreachable_upstream_is_an_error_row(otel_broker, otel_exporter, ledger
             raise httpx.ConnectError("upstream down")
 
     monkeypatch.setattr(broker_mod.httpx, "AsyncClient", _Unreachable)
+    monkeypatch.setattr(broker_mod, "_connect_retry_delay", lambda: 0.0)
     tok = ticket_repo().mint("chat_ledger_unreachable", "main", ttl_seconds=60)
     r = _post(
         otel_broker,
@@ -240,13 +272,18 @@ def test_unreachable_upstream_is_an_error_row(otel_broker, otel_exporter, ledger
     )
     assert r.status_code == 503
     usage_accumulator.flush()
-    (row,) = ledger
-    assert row["status"] == "error" and row["error_type"] == "ConnectError"
-    assert row["http_status"] is None and row["cost_usd"] == 0.0
+    # A failed connect is re-dialled once, and BOTH attempts are rows: the
+    # re-dial must not hide a flaky egress from the ledger. Only the final
+    # one carries the completion's span.
+    assert len(ledger) == 2, ledger
+    for row in ledger:
+        assert row["status"] == "error" and row["error_type"] == "ConnectError"
+        assert row["http_status"] is None and row["cost_usd"] == 0.0
 
     (span,) = otel_exporter.get_finished_spans()
     assert span.status.status_code.name == "ERROR"
-    assert row["trace_id"] == format(span.context.trace_id, "032x")
+    traced = [row for row in ledger if row["trace_id"]]
+    assert [row["trace_id"] for row in traced] == [format(span.context.trace_id, "032x")]
 
 
 def test_ledger_rows_are_written_even_when_export_is_off(e2e_env, shared_app, monkeypatch, ledger):
@@ -561,3 +598,115 @@ def test_the_negotiating_upstream_really_would_hide_usage_behind_brotli():
 
     assert parse_usage(_json_body(), "application/json") is not None
     assert parse_usage(_ContentNegotiatingUpstream.opaque_body, "application/json") is None
+
+
+def test_upstream_error_type_that_is_not_a_class_name_is_refused(otel_broker, otel_exporter, ledger):  # noqa: F811
+    """`error.type` is trusted only as far as its SHAPE. An upstream we do not
+    control could put anything there — including the request's own text —
+    and this row lands whether or not content export is on. Prose in the
+    slot is dropped and the status code stands, never a trimmed prefix."""
+    from app.api.broker_agent_policy import usage_accumulator
+
+    _FakeUpstream.status_code = 400
+    _FakeUpstream.body = json.dumps(
+        {"error": {"type": "The prompt 'quarterly revenue for ACME' is too long", "message": "..."}}
+    ).encode()
+    tok = ticket_repo().mint("chat_ledger_err_prose", "main", ttl_seconds=60)
+    r = _post(
+        otel_broker,
+        tok,
+        "/api/broker/anthropic/v1/messages",
+        {"model": "claude-sonnet-5", "messages": [{"role": "user", "content": "hi"}]},
+    )
+    assert r.status_code == 400
+    usage_accumulator.flush()
+    (row,) = ledger
+    assert row["error_type"] == "400"
+    (span,) = otel_exporter.get_finished_spans()
+    assert dict(span.attributes)["error.type"] == "400"
+
+
+@pytest.mark.parametrize(
+    "name, accepted",
+    [
+        ("overloaded_error", True),
+        ("invalid_request_error", True),
+        ("api_error", True),
+        ("  rate_limit_error ", True),
+        ("Overloaded_Error", False),  # not the API's spelling: refused, not lowercased
+        ("model claude-x not found", False),
+        ("error-type", False),
+        ("", False),
+        ("a" * 65, False),
+    ],
+)
+def test_upstream_error_type_shape(name, accepted):
+    from app.api.broker import _upstream_error_type
+
+    got = _upstream_error_type(json.dumps({"error": {"type": name, "message": "m"}}).encode())
+    assert (got == name.strip()) if accepted else (got is None)
+
+
+def test_upstream_error_type_is_read_from_the_envelope_only():
+    from app.api.broker import _upstream_error_type
+
+    assert _upstream_error_type(None) is None
+    assert _upstream_error_type(b"") is None
+    assert _upstream_error_type(b"<html>") is None
+    assert _upstream_error_type(b'["overloaded_error"]') is None
+    assert _upstream_error_type(b'{"error": "overloaded_error"}') is None
+    assert _upstream_error_type(b'{"error": {"type": 529}}') is None
+    assert _upstream_error_type(b'{"type": "overloaded_error"}') is None
+
+
+def test_span_and_ledger_label_a_refusal_the_same_way(otel_broker, otel_exporter, ledger):  # noqa: F811
+    """A joined observability view (trace ⋈ ledger on the span ids) must not
+    read `overloaded_error` on one side and `529` on the other."""
+    from app.api.broker_agent_policy import usage_accumulator
+
+    _FakeUpstream.status_code = 529
+    _FakeUpstream.body = b'{"error": {"type": "overloaded_error", "message": "busy"}}'
+    tok = ticket_repo().mint("chat_ledger_err_span", "main", ttl_seconds=60)
+    r = _post(
+        otel_broker,
+        tok,
+        "/api/broker/anthropic/v1/messages",
+        {"model": "claude-sonnet-5", "messages": [{"role": "user", "content": "hi"}]},
+    )
+    assert r.status_code == 529
+    usage_accumulator.flush()
+    (row,) = ledger
+    (span,) = otel_exporter.get_finished_spans()
+    attrs = dict(span.attributes)
+    assert row["error_type"] == "overloaded_error"
+    assert attrs["error.type"] == "overloaded_error"
+    assert attrs["http.response.status_code"] == 529
+    assert row["trace_id"] == format(span.context.trace_id, "032x")
+
+
+def test_a_deeply_nested_refusal_body_still_forwards_and_records(otel_broker, otel_exporter, ledger):  # noqa: F811
+    """`json.loads` recurses per nesting level and raises `RecursionError`
+    on a few thousand nested arrays. That body is as unreadable as HTML:
+    the provider's own status must still reach the client and the ledger,
+    never a broker 500 with no row."""
+    from app.api.broker import _upstream_error_type
+    from app.api.broker_agent_policy import usage_accumulator
+
+    nested = b"[" * 5000 + b"]" * 5000
+    assert _upstream_error_type(nested) is None
+    assert _upstream_error_type(b'{"error": ' + nested + b"}") is None
+
+    _FakeUpstream.status_code = 400
+    _FakeUpstream.body = nested
+    tok = ticket_repo().mint("chat_ledger_err_nested", "main", ttl_seconds=60)
+    r = _post(
+        otel_broker,
+        tok,
+        "/api/broker/anthropic/v1/messages",
+        {"model": "claude-sonnet-5", "messages": [{"role": "user", "content": "hi"}]},
+    )
+    assert r.status_code == 400
+    usage_accumulator.flush()
+    (row,) = ledger
+    assert row["status"] == "error" and row["http_status"] == 400
+    assert row["error_type"] == "400"

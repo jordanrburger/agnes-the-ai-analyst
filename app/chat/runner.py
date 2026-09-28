@@ -11,7 +11,8 @@ Stdout: JSON lines. Outbound types: runner_ready, token, tool_call,
 
 Env (set by ChatManager via the sandbox provider's spawn env):
 - AGNES_SESSION_ID, AGNES_USER_EMAIL, AGNES_SERVER, AGNES_TOKEN
-- AGNES_DAILY_BUDGET_USD, AGNES_PER_TOOL_CALL_SECONDS
+- AGNES_DAILY_BUDGET_USD, AGNES_PER_TOOL_CALL_SECONDS, AGNES_MAX_TURNS (optional,
+  per-agent execution profile)
 
 Before any CLI/MCP subprocess spawn, ``_start_relay`` starts an in-sandbox
 loopback relay (``app/chat/relay.py``) and rewrites ``AGNES_SERVER``/
@@ -27,11 +28,12 @@ import asyncio
 import glob
 import json
 import os
+import re
 import subprocess
 import sys
+import time
 import traceback
 import uuid
-import time
 from dataclasses import dataclass
 from enum import StrEnum
 from pathlib import Path
@@ -55,7 +57,13 @@ if TYPE_CHECKING:  # names for annotations only — no runtime import (see below
 # manager over stdin (see ``_dispatch_frame``). Stays ``None`` in fake-agent
 # test mode (AGNES_RUNNER_FAKE_AGENT=1), where there is no real CLI/MCP
 # subprocess to broker credentials for.
-_relay: "Relay | None" = None
+_relay: Relay | None = None
+
+# The latest ``ticket_push`` frame seen while ``_relay`` was still ``None``.
+# Only ever populated in fake-agent mode (the real loop starts its relay
+# before stdin is read), and only held in memory, like the relay's own copy.
+# ``_fake_ensure_relay`` hands it to a lazily started relay.
+_fake_pending_tickets: dict | None = None
 
 # Directory the agnes CLI wheel is staged in by ChatManager at spawn
 # (sandbox_staging.stage_agnes_wheel keeps the wheel's PEP 427 filename).
@@ -166,7 +174,7 @@ def _emit(frame: dict) -> None:
 _background_tasks: set = set()
 
 
-def _spawn(coro) -> "asyncio.Task":
+def _spawn(coro) -> asyncio.Task:
     task = asyncio.create_task(coro)
     _background_tasks.add(task)
     task.add_done_callback(_background_tasks.discard)
@@ -612,25 +620,51 @@ def _plan_summary(plan: str) -> str:
 #: A QUESTION does not get this grace — see ``TurnStopSignal.request_stop``.
 MAX_CONSECUTIVE_HUMAN_TIMEOUTS = 2
 
-#: What the USER is shown when a turn is cut because nobody answered. Their
-#: words, near enough: "no answer provided, type continue for the agent to
-#: ask again" — the thing they asked for instead of the agent guessing.
-TURN_STOPPED_NO_ANSWER = (
-    "No answer provided, so Agnes stopped here. "
-    'Reply with your answer — or type "continue" — and it will pick up from this point.'
-)
 
-#: Same moment, but the stop did not land. Both runtimes reach for the stop
-#: through a channel that can fail (an SDK control request; an HTTP POST to
-#: the engine), and both swallow that failure so a recovery path cannot be
-#: killed by it. What must NOT be swallowed is the claim to the reader: a
-#: turn still running while the transcript says "Agnes stopped here" is worse
-#: than no notice at all, because the next thing they see is work they think
-#: was cancelled (Devin Review on #2484).
-TURN_STOP_FAILED_NO_ANSWER = (
-    "No answer provided. Agnes tried to stop this turn and could not, so it may keep going — "
-    "press Stop if it does. Your answer is still welcome; reply and it will be picked up."
-)
+def turn_stopped_no_answer_message() -> str:
+    """What the USER is shown when a turn is cut because nobody answered.
+
+    Their words, near enough: "no answer provided, type continue for the
+    agent to ask again" — the thing they asked for instead of the agent
+    guessing.
+
+    Resolved at call time (not a module-level constant) so a white-labeled
+    instance's configured brand shows up here rather than the literal
+    "Agnes" — see ``get_instance_brand_short()``, which already falls back
+    to "Agnes" on its own when unconfigured. Imported lazily like
+    ``app.chat.relay`` above: this module also runs standalone inside the
+    sandbox before the ``app`` package is pip-installed.
+    """
+    from app.instance_config import get_instance_brand_short
+
+    brand = get_instance_brand_short()
+    return (
+        f"No answer provided, so {brand} stopped here. "
+        'Reply with your answer — or type "continue" — and it will pick up from this point.'
+    )
+
+
+def turn_stop_failed_no_answer_message() -> str:
+    """Same moment, but the stop did not land.
+
+    Both runtimes reach for the stop through a channel that can fail (an SDK
+    control request; an HTTP POST to the engine), and both swallow that
+    failure so a recovery path cannot be killed by it. What must NOT be
+    swallowed is the claim to the reader: a turn still running while the
+    transcript says "{brand} stopped here" is worse than no notice at all,
+    because the next thing they see is work they think was cancelled (Devin
+    Review on #2484).
+
+    Resolved at call time — see ``turn_stopped_no_answer_message()``.
+    """
+    from app.instance_config import get_instance_brand_short
+
+    brand = get_instance_brand_short()
+    return (
+        f"No answer provided. {brand} tried to stop this turn and could not, so it may keep going — "
+        "press Stop if it does. Your answer is still welcome; reply and it will be picked up."
+    )
+
 
 # Both notices ride the same ``human_input_timeout`` kind, so the frame also
 # carries a ``resumable`` boolean and the two are told apart structurally
@@ -922,11 +956,11 @@ class ApprovalGate:
     def __init__(
         self,
         emit,
-        hook_path: "Path | str",
+        hook_path: Path | str,
         *,
         enabled: bool = True,
         timeout_seconds: float = 300.0,
-        stop_signal: "TurnStopSignal | None" = None,
+        stop_signal: TurnStopSignal | None = None,
     ) -> None:
         self._emit = emit
         self._hook_path = Path(hook_path)
@@ -934,7 +968,7 @@ class ApprovalGate:
         self._disabled_reason = ""
         self.timeout_seconds = timeout_seconds
         self.stop_signal = stop_signal
-        self._pending: "dict[str, asyncio.Future[str]]" = {}
+        self._pending: dict[str, asyncio.Future[str]] = {}
         self._session_approved: set[str] = set()
         self._counter = 0
 
@@ -1354,7 +1388,7 @@ class ApprovalGate:
         # silently and the only symptom would be a turn parked until timeout.
         # A failing emit unregisters, so a request nobody will ever see cannot
         # keep `awaiting_approval()` true.
-        fut: "asyncio.Future[str]" = asyncio.get_running_loop().create_future()
+        fut: asyncio.Future[str] = asyncio.get_running_loop().create_future()
         self._pending[request_id] = fut
         try:
             self._emit(frame)
@@ -1363,7 +1397,7 @@ class ApprovalGate:
             raise
         try:
             outcome = await asyncio.wait_for(fut, timeout=self.timeout_seconds)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             outcome = "timeout"
         except asyncio.CancelledError:
             # Announce the outcome before unwinding. The emission below is
@@ -1414,7 +1448,7 @@ class ApprovalGate:
         return _hook_output("deny", req.copy.denied.format(**fields))
 
 
-def _build_pretool_matchers(gate: "ApprovalGate", HookMatcher) -> list:
+def _build_pretool_matchers(gate: ApprovalGate, HookMatcher) -> list:
     """Build the PreToolUse matcher that arms ``gate``.
 
     ONE catch-all (``matcher=None``, which the installed SDK means as
@@ -1522,7 +1556,7 @@ def question_timeout_message(seconds: float) -> str:
     )
 
 
-def clean_question_answers(raw) -> "dict[str, str]":
+def clean_question_answers(raw) -> dict[str, str]:
     """Coerce an inbound answers payload to a bounded str→str dict.
 
     Anything non-conforming is dropped rather than raising: the frame
@@ -1584,12 +1618,12 @@ class QuestionGate:
         emit,
         *,
         timeout_seconds: float = 1800.0,
-        stop_signal: "TurnStopSignal | None" = None,
+        stop_signal: TurnStopSignal | None = None,
     ) -> None:
         self._emit = emit
         self.timeout_seconds = timeout_seconds
         self.stop_signal = stop_signal
-        self._pending: "dict[str, asyncio.Future]" = {}
+        self._pending: dict[str, asyncio.Future] = {}
         self._counter = 0
 
     def resolve(self, request_id: str, outcome) -> bool:
@@ -1623,7 +1657,7 @@ class QuestionGate:
         ``ApprovalGate.awaiting_approval``)."""
         return any(not fut.done() for fut in self._pending.values())
 
-    async def ask(self, tool_input: dict) -> "tuple[str, dict[str, str] | None]":
+    async def ask(self, tool_input: dict) -> tuple[str, dict[str, str] | None]:
         """Run one question round-trip.
 
         Returns ``(outcome, answers)`` where outcome is ``"answered"``
@@ -1645,7 +1679,7 @@ class QuestionGate:
         # frame is what makes this request answerable, and an answer that
         # arrives before the future exists is dropped by `resolve()` and the
         # question parks until its own timeout (Devin review round 3).
-        fut: "asyncio.Future" = asyncio.get_running_loop().create_future()
+        fut: asyncio.Future = asyncio.get_running_loop().create_future()
         self._pending[request_id] = fut
         try:
             self._emit(
@@ -1661,7 +1695,7 @@ class QuestionGate:
             raise
         try:
             outcome = await asyncio.wait_for(fut, timeout=self.timeout_seconds)
-        except asyncio.TimeoutError:
+        except TimeoutError:
             outcome = "__timeout__"
         except asyncio.CancelledError:
             # Announce the outcome before unwinding — the manager retires the
@@ -2221,7 +2255,7 @@ def _warmup_skill_dependencies(workdir: Path, enabled_names: list[str]) -> None:
     _spawn(_run_dependency_warmup(req_files))
 
 
-async def _dispatch_frame(frame: dict, queue: "asyncio.Queue[dict]") -> None:
+async def _dispatch_frame(frame: dict, queue: asyncio.Queue[dict]) -> None:
     """Route one parsed inbound stdin frame.
 
     ``ticket_push`` frames (``{"type": "ticket_push", "main": ..., "mcp":
@@ -2230,14 +2264,23 @@ async def _dispatch_frame(frame: dict, queue: "asyncio.Queue[dict]") -> None:
     see a ticket. Every other frame type (``user_msg``, ``cancel``, ``_eof``)
     is queued unchanged, exactly as it always has been.
     """
+    global _fake_pending_tickets
     if frame.get("type") == "ticket_push":
         if _relay is not None:
-            _relay.set_tickets(frame.get("main", ""), frame.get("mcp", ""), frame.get("data_apps", ""))
+            # `git` only when the frame carries one (§D git broker): a
+            # session without an agent git credential sends the pre-feature
+            # frame, and the call stays the pre-feature call.
+            extra = {"git": frame["git"]} if frame.get("git") else {}
+            _relay.set_tickets(frame.get("main", ""), frame.get("mcp", ""), frame.get("data_apps", ""), **extra)
+        else:
+            # Fake-agent mode starts no relay at boot; keep the latest push
+            # in memory so `__mcp_call__` can arm a lazily started one.
+            _fake_pending_tickets = frame
         return
     await queue.put(frame)
 
 
-async def _stdin_lines() -> "asyncio.Queue[dict]":
+async def _stdin_lines() -> asyncio.Queue[dict]:
     queue: asyncio.Queue[dict] = asyncio.Queue()
 
     async def reader() -> None:
@@ -2260,14 +2303,201 @@ async def _stdin_lines() -> "asyncio.Queue[dict]":
     return queue
 
 
+#: Scripted fake-agent trigger: ``__mcp_call__:<tool>:<json args>``. Found
+#: anywhere in the message (an inbound-trigger prompt arrives behind a
+#: preamble), so the marker, not the message start, is what is matched.
+_FAKE_MCP_CALL_MARKER = "__mcp_call__:"
+
+
+def _parse_fake_mcp_call(text: str) -> tuple[str, dict] | None:
+    """``(sandbox tool name, arguments)`` for a ``__mcp_call__`` message.
+
+    The tool may be given in its sandbox-facing form
+    (``mcp__agnes__<source>.<tool>``) or bare (``<source>.<tool>``, which is
+    namespaced under the Agnes server). The arguments are the first JSON
+    object after the second colon; anything after it is ignored. ``None``
+    when the marker is absent or the arguments are not a JSON object.
+    """
+    idx = text.find(_FAKE_MCP_CALL_MARKER)
+    if idx < 0:
+        return None
+    rest = text[idx + len(_FAKE_MCP_CALL_MARKER) :]
+    tool, sep, raw_args = rest.partition(":")
+    tool = tool.strip()
+    if not tool:
+        return None
+    args: object = {}
+    if sep and raw_args.strip():
+        try:
+            args, _ = json.JSONDecoder().raw_decode(raw_args.lstrip())
+        except ValueError:
+            return None
+    if not isinstance(args, dict):
+        return None
+    if not tool.startswith(_MCP_TOOL_PREFIX):
+        tool = f"{_MCP_TOOL_PREFIX}{_AGNES_MCP_SERVER_NAME}__{tool}"
+    return tool, args
+
+
+async def _fake_ensure_relay() -> str:
+    """The relay's ``/agnes-mcp`` base URL, starting the relay if needed.
+
+    Fake-agent mode starts no relay at boot (there is no CLI to broker for),
+    so a scripted MCP call starts the SAME ``Relay`` the real loop uses, arms
+    it with the tickets the manager already pushed, and goes through it —
+    relay → broker → ``/api/mcp/passthrough`` → upstream, exactly the path
+    the in-sandbox ``agnes mcp`` server takes. In the sandbox the ``app``
+    package exists only inside the staged CLI wheel; a pure-Python wheel is
+    importable as a zip, so it goes on ``sys.path`` without a pip install
+    (a subprocess spawned once stdin is attached would wedge the reader).
+    """
+    global _fake_pending_tickets
+    if _relay is None:
+        if not os.environ.get("AGNES_SERVER", "").strip():
+            raise RuntimeError("no AGNES_SERVER in this environment")
+        try:
+            import app.chat.relay  # noqa: F401
+        except ImportError:
+            wheels = sorted(glob.glob(f"{_SANDBOX_WHEEL_DIR}/*.whl"))
+            if not wheels:
+                raise RuntimeError("the agnes package is not available (no staged CLI wheel)") from None
+            sys.path.insert(0, wheels[-1])
+        await _start_relay()
+        pending = _fake_pending_tickets
+        _fake_pending_tickets = None
+        if pending is not None and _relay is not None:
+            extra = {"git": pending["git"]} if pending.get("git") else {}
+            _relay.set_tickets(pending.get("main", ""), pending.get("mcp", ""), pending.get("data_apps", ""), **extra)
+    return f"{os.environ['AGNES_SERVER_BASE']}/agnes-mcp"
+
+
+async def _fake_invoke_passthrough(tool_name: str, args: dict) -> dict:
+    """Call one passthrough tool the way the stdio ``agnes`` MCP server does
+    (``cli/mcp/_dynamic_passthrough.py``): list the caller's tools, find the
+    one whose ``<source_name>.<exposed_name>`` the sandbox name carries, POST
+    its ``/call``. Returns ``{"ok", "status", "text"}``; never raises."""
+    import httpx
+
+    parts = tool_name.split("__", 2)
+    client_exposed = parts[2] if len(parts) == 3 else tool_name
+    try:
+        base = await _fake_ensure_relay()
+        async with httpx.AsyncClient(timeout=httpx.Timeout(60.0)) as client:
+            listing = await client.get(f"{base}/api/mcp/passthrough/tools")
+            if listing.status_code != 200:
+                return {"ok": False, "status": listing.status_code, "text": listing.text[:500]}
+            match = next(
+                (
+                    t
+                    for t in listing.json()
+                    if f"{t.get('source_name', 'src')}.{t.get('exposed_name')}" == client_exposed
+                ),
+                None,
+            )
+            if match is None:
+                return {"ok": False, "status": 404, "text": f"no passthrough tool named {client_exposed!r}"}
+            resp = await client.post(
+                f"{base}/api/mcp/passthrough/tools/{match['tool_id']}/call",
+                json={"arguments": {k: v for k, v in args.items() if v is not None}},
+            )
+            if resp.status_code != 200:
+                return {"ok": False, "status": resp.status_code, "text": resp.text[:500]}
+            body = resp.json()
+            return {"ok": not body.get("is_error"), "status": 200, "text": str(body.get("text", ""))}
+    except Exception as exc:  # noqa: BLE001 — a scripted fake reports, never crashes
+        return {"ok": False, "status": 0, "text": f"{type(exc).__name__}: {exc}"}
+
+
+#: Scripted fake-agent trigger: ``__script__:<json list of steps>``. A
+#: multi-step turn for demos/E2E that need what a real coding agent does in
+#: one turn — shell out (``git clone`` / ``commit`` / ``push`` through the git
+#: broker) and then call MCP tools. Found anywhere in the message, like
+#: ``__mcp_call__``. Fake-agent mode only: the real loop never parses it.
+_FAKE_SCRIPT_MARKER = "__script__:"
+
+#: ``@@name@@`` in a later step is replaced by an earlier step's saved output
+#: (``"save_as": "name"``) — not ``{{ }}``, which the trigger's Jinja template
+#: would render first.
+_FAKE_SCRIPT_VAR_RE = re.compile(r"@@([A-Za-z_][A-Za-z0-9_]*)@@")
+
+
+def _parse_fake_script(text: str) -> list[dict] | None:
+    """The step list of a ``__script__`` message, or ``None``.
+
+    Each step is ``{"bash": "<command>"}`` or ``{"mcp": "<tool>", "args":
+    {...}}``, optionally with ``"save_as": "<name>"`` (the step's output
+    becomes ``@@<name>@@`` in later steps). Anything that is not a JSON list
+    of such objects is ``None`` (the message is then echoed like any other).
+    """
+    idx = text.find(_FAKE_SCRIPT_MARKER)
+    if idx < 0:
+        return None
+    raw = text[idx + len(_FAKE_SCRIPT_MARKER) :].lstrip()
+    try:
+        steps, _ = json.JSONDecoder().raw_decode(raw)
+    except ValueError:
+        return None
+    if not isinstance(steps, list) or not steps:
+        return None
+    for step in steps:
+        if not isinstance(step, dict) or not (isinstance(step.get("bash"), str) or isinstance(step.get("mcp"), str)):
+            return None
+    return steps
+
+
+def _fake_script_substitute(value: object, saved: dict[str, str]) -> object:
+    """``@@name@@`` → ``saved[name]`` in every string of ``value`` (recursive)."""
+    if isinstance(value, str):
+        return _FAKE_SCRIPT_VAR_RE.sub(lambda m: saved.get(m.group(1), m.group(0)), value)
+    if isinstance(value, dict):
+        return {k: _fake_script_substitute(v, saved) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_fake_script_substitute(v, saved) for v in value]
+    return value
+
+
+async def _fake_run_bash(command: str, *, cwd: str, timeout: float) -> dict:
+    """Run one scripted shell step; ``{"ok", "exit_code", "text"}``, never raises.
+
+    The relay is started first so the git broker's ``insteadOf`` rewrite
+    (``_configure_git_broker_env``) is in this process's env and therefore in
+    the child's. ``stdin`` is ``/dev/null``: fd 0 is the runner's frame pipe,
+    already non-blocking under asyncio, and a child must not read from it.
+    """
+    try:
+        await _fake_ensure_relay()
+    except Exception as exc:  # noqa: BLE001 — shell steps may still run without a relay
+        print(f"fake script: relay not started ({exc})", file=sys.stderr, flush=True)
+    try:
+        proc = await asyncio.create_subprocess_exec(
+            "bash",
+            "-c",
+            command,
+            cwd=cwd,
+            stdin=asyncio.subprocess.DEVNULL,
+            stdout=asyncio.subprocess.PIPE,
+            stderr=asyncio.subprocess.STDOUT,
+        )
+        try:
+            out, _ = await asyncio.wait_for(proc.communicate(), timeout=timeout)
+        except TimeoutError:
+            proc.kill()
+            await proc.wait()
+            return {"ok": False, "exit_code": None, "text": f"timed out after {timeout:.0f}s"}
+        text = out.decode("utf-8", "replace")
+        return {"ok": proc.returncode == 0, "exit_code": proc.returncode, "text": text[-2000:]}
+    except Exception as exc:  # noqa: BLE001 — a scripted fake reports, never crashes
+        return {"ok": False, "exit_code": None, "text": f"{type(exc).__name__}: {exc}"}
+
+
 async def _fake_agent_loop(
-    queue: "asyncio.Queue[dict]",
+    queue: asyncio.Queue[dict],
     *,
     per_tool_seconds: float = 90.0,
     tool_calls_per_turn: int = 50,
-    gate: "ApprovalGate | None" = None,
-    question_gate: "QuestionGate | None" = None,
-    stop_signal: "TurnStopSignal | None" = None,
+    gate: ApprovalGate | None = None,
+    question_gate: QuestionGate | None = None,
+    stop_signal: TurnStopSignal | None = None,
 ) -> None:
     """Used by tests via AGNES_RUNNER_FAKE_AGENT=1. Echoes user_msg back.
 
@@ -2289,6 +2519,20 @@ async def _fake_agent_loop(
       synthetic AskUserQuestion input so tests exercise the real stdin
       round-trip (question_request out → question_answer in) without the
       SDK.
+    - ``__mcp_call__:<tool>:<json args>`` (anywhere in the message) — a
+      REAL MCP tool call: the ApprovalGate decides it exactly as the SDK's
+      PreToolUse hook would (so an unattended run's card is auto-allowed or
+      denied by the manager), and an allowed call travels relay → broker →
+      ``/api/mcp/passthrough`` → upstream. Emits ``tool_call`` /
+      ``tool_result`` and an ``mcp_call ok: …`` / ``mcp_call denied: …`` /
+      ``mcp_call failed: …`` answer.
+    - ``__script__:<json list>`` (anywhere in the message) — a multi-step
+      turn: each ``{"bash": cmd}`` / ``{"mcp": tool, "args": {...}}`` step
+      takes the ApprovalGate like ``__mcp_call__`` does, then runs (Bash in
+      the sandbox with the git broker's ``insteadOf`` env, MCP through the
+      relay); the first denied or failing step ends the script. ``save_as``
+      makes a step's output available to later steps as ``@@name@@``.
+      Answers ``script ok|failed: n/N steps`` plus one line per step.
 
     Both gate triggers also honour ``stop_signal``: when a round-trip ends
     with nobody having answered, the turn emits the human-timeout error
@@ -2309,7 +2553,7 @@ async def _fake_agent_loop(
             {
                 "type": "error",
                 "kind": "human_input_timeout",
-                "message": TURN_STOPPED_NO_ANSWER,
+                "message": turn_stopped_no_answer_message(),
                 "resumable": True,
             }
         )
@@ -2351,6 +2595,135 @@ async def _fake_agent_loop(
                 # approval_decision frame can reach gate.resolve above.
                 _spawn(_run_gate(tool_call))
                 continue
+            script = _parse_fake_script(text) if gate is not None else None
+            if script is not None and gate is not None:
+
+                async def _run_script(steps: list[dict]) -> None:
+                    saved: dict[str, str] = {}
+                    lines: list[str] = []
+                    ok = True
+                    for n, raw_step in enumerate(steps, 1):
+                        step = _fake_script_substitute(raw_step, saved)
+                        assert isinstance(step, dict)
+                        call_id = f"fake_{uuid.uuid4().hex[:12]}"
+                        if isinstance(step.get("bash"), str):
+                            tool_name, tool_input = "Bash", {"command": step["bash"]}
+                        else:
+                            tool_name = str(step["mcp"])
+                            if not tool_name.startswith(_MCP_TOOL_PREFIX):
+                                tool_name = f"{_MCP_TOOL_PREFIX}{_AGNES_MCP_SERVER_NAME}__{tool_name}"
+                            tool_input = step.get("args") if isinstance(step.get("args"), dict) else {}
+                        _emit(
+                            {
+                                "type": "tool_call",
+                                "id": call_id,
+                                "tool_use_id": call_id,
+                                "tool": tool_name,
+                                "args": tool_input,
+                                "emitted_at": time.monotonic(),
+                            }
+                        )
+                        out = await gate.check({"tool_name": tool_name, "tool_input": tool_input}, call_id, {})
+                        if _turn_stopped():
+                            _emit_stop_notice()
+                            return
+                        hook = out.get("hookSpecificOutput") or {}
+                        if hook.get("permissionDecision") == "deny":
+                            reason = str(hook.get("permissionDecisionReason") or "denied")
+                            result: dict = {"ok": False, "denied": True, "text": reason}
+                        elif tool_name == "Bash":
+                            result = await _fake_run_bash(
+                                tool_input["command"],
+                                cwd=os.environ.get("AGNES_WORKDIR") or os.getcwd(),
+                                timeout=per_tool_seconds,
+                            )
+                        else:
+                            result = await _fake_invoke_passthrough(tool_name, tool_input)
+                        _emit(
+                            {
+                                "type": "tool_result",
+                                "id": call_id,
+                                "tool_use_id": call_id,
+                                "tool": call_id,
+                                "result": result,
+                                "emitted_at": time.monotonic(),
+                            }
+                        )
+                        verdict = "denied" if result.get("denied") else ("ok" if result["ok"] else "failed")
+                        lines.append(f"step {n} {tool_name}: {verdict}: {str(result['text']).strip()[-300:]}")
+                        if isinstance(step.get("save_as"), str):
+                            saved[step["save_as"]] = str(result["text"]).strip()
+                        if not result["ok"]:
+                            ok = False
+                            break
+                    head = f"script {'ok' if ok else 'failed'}: {len(lines)}/{len(steps)} steps"
+                    _emit(
+                        {
+                            "type": "assistant_message",
+                            "content": head + "\n" + "\n".join(lines),
+                            "tokens_in": 1,
+                            "tokens_out": 1,
+                            "model": "fake",
+                        }
+                    )
+                    _emit({"type": "done"})
+
+                # Concurrent task for the same reason as __approval__ above:
+                # an unattended card is answered over stdin.
+                _spawn(_run_script(script))
+                continue
+            parsed_mcp_call = _parse_fake_mcp_call(text) if gate is not None else None
+            if parsed_mcp_call is not None and gate is not None:
+
+                async def _run_mcp_call(tool_name: str, args: dict) -> None:
+                    call_id = f"fake_{uuid.uuid4().hex[:12]}"
+                    _emit(
+                        {
+                            "type": "tool_call",
+                            "id": call_id,
+                            "tool_use_id": call_id,
+                            "tool": tool_name,
+                            "args": args,
+                            "emitted_at": time.monotonic(),
+                        }
+                    )
+                    out = await gate.check({"tool_name": tool_name, "tool_input": args}, call_id, {})
+                    if _turn_stopped():
+                        _emit_stop_notice()
+                        return
+                    hook = out.get("hookSpecificOutput") or {}
+                    if hook.get("permissionDecision") == "deny":
+                        reason = str(hook.get("permissionDecisionReason") or "denied")
+                        result: dict = {"denied": True, "reason": reason}
+                        answer = f"mcp_call denied: {reason}"
+                    else:
+                        result = await _fake_invoke_passthrough(tool_name, args)
+                        answer = ("mcp_call ok: " if result["ok"] else "mcp_call failed: ") + result["text"][:500]
+                    _emit(
+                        {
+                            "type": "tool_result",
+                            "id": call_id,
+                            "tool_use_id": call_id,
+                            "tool": call_id,
+                            "result": result,
+                            "emitted_at": time.monotonic(),
+                        }
+                    )
+                    _emit(
+                        {
+                            "type": "assistant_message",
+                            "content": answer,
+                            "tokens_in": 1,
+                            "tokens_out": 1,
+                            "model": "fake",
+                        }
+                    )
+                    _emit({"type": "done"})
+
+                # Concurrent task for the same reason as __approval__ above:
+                # an unattended card is answered over stdin.
+                _spawn(_run_mcp_call(*parsed_mcp_call))
+                continue
             if text.startswith("__question__:") and question_gate is not None:
                 question = text.split(":", 1)[1]
 
@@ -2388,7 +2761,7 @@ async def _fake_agent_loop(
                         asyncio.sleep(per_tool_seconds + 5),
                         timeout=per_tool_seconds,
                     )
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     _emit(
                         {
                             "type": "tool_result",
@@ -2442,14 +2815,29 @@ async def _fake_agent_loop(
             )
 
 
+def _max_turns_from_env() -> int | None:
+    """``AGNES_MAX_TURNS`` as a positive int, or ``None`` (SDK default).
+
+    Set by the manager from the session's agent execution profile
+    (``app/agent_execution_policy.py::runner_env_overrides``). Anything that
+    is not a positive integer means "no per-agent cap", never zero turns.
+    """
+    raw = os.environ.get("AGNES_MAX_TURNS", "").strip()
+    try:
+        value = int(raw)
+    except ValueError:
+        return None
+    return value if value > 0 else None
+
+
 async def _real_agent_loop(
-    queue: "asyncio.Queue[dict]",
+    queue: asyncio.Queue[dict],
     workdir: Path,
     *,
     tool_calls_per_turn: int = 50,
-    gate: "ApprovalGate | None" = None,
-    question_gate: "QuestionGate | None" = None,
-    stop_signal: "TurnStopSignal | None" = None,
+    gate: ApprovalGate | None = None,
+    question_gate: QuestionGate | None = None,
+    stop_signal: TurnStopSignal | None = None,
 ) -> None:
     """Real claude-agent-sdk-backed loop.
 
@@ -2637,6 +3025,21 @@ async def _real_agent_loop(
     if partial_streaming:
         options_kwargs["include_partial_messages"] = True
 
+    # Per-agent turn cap (agent execution profile, AGNES_MAX_TURNS — set by
+    # the manager only when the session's agent has a profile). Field-guarded
+    # like the options above: an older SDK without `max_turns` runs uncapped
+    # rather than failing every turn with a TypeError.
+    max_turns = _max_turns_from_env()
+    if max_turns is not None:
+        if "max_turns" in getattr(ClaudeAgentOptions, "__dataclass_fields__", {}):
+            options_kwargs["max_turns"] = max_turns
+        else:
+            print(
+                "AGNES_MAX_TURNS ignored: the installed claude-agent-sdk ClaudeAgentOptions has no `max_turns` field",
+                file=sys.stderr,
+                flush=True,
+            )
+
     # Restored-conversation transcript (fresh sandbox for a chat with
     # history): appended to the CLI's default system prompt via the
     # ``claude_code`` preset + ``append`` shape (the SDK maps it to
@@ -2809,7 +3212,11 @@ async def _real_agent_loop(
                             {
                                 "type": "error",
                                 "kind": "human_input_timeout",
-                                "message": TURN_STOPPED_NO_ANSWER if stopped else TURN_STOP_FAILED_NO_ANSWER,
+                                "message": (
+                                    turn_stopped_no_answer_message()
+                                    if stopped
+                                    else turn_stop_failed_no_answer_message()
+                                ),
                                 "resumable": stopped,
                             }
                         )
@@ -2881,8 +3288,8 @@ async def _consume_turn(
     client,
     *,
     tool_calls_per_turn: int = 50,
-    gate: "ApprovalGate | None" = None,
-    question_gate: "QuestionGate | None" = None,
+    gate: ApprovalGate | None = None,
+    question_gate: QuestionGate | None = None,
 ) -> None:
     """Drain one turn's ``receive_response()`` stream into outbound frames.
 
@@ -2993,7 +3400,7 @@ async def _consume_turn(
     # silently, which is exactly what the approval path above would have
     # triggered (review finding on #1145; verified against a plain async
     # generator).
-    pending: "asyncio.Future | None" = None
+    pending: asyncio.Future | None = None
     deadline = time.monotonic() + idle_seconds
     while True:
         if pending is None:
@@ -3005,7 +3412,7 @@ async def _consume_turn(
         except StopAsyncIteration:
             pending = None
             break
-        except asyncio.TimeoutError:
+        except TimeoutError:
             # A tool call suspended on a human approval or question produces
             # no stream activity by design — that is NOT a wedged tool, and
             # the time spent deciding must not eat the budget the approved
@@ -3094,7 +3501,7 @@ async def _consume_turn(
                         pending = asyncio.ensure_future(stream.__anext__())
                     await asyncio.wait_for(asyncio.shield(pending), timeout=left)
                     pending = None
-            except (StopAsyncIteration, asyncio.TimeoutError):
+            except (TimeoutError, StopAsyncIteration):
                 pass
             except Exception as exc:  # noqa: BLE001 — drain is best-effort
                 print(f"idle-watchdog drain ended with: {exc}", file=sys.stderr, flush=True)
@@ -3279,7 +3686,41 @@ async def _start_relay() -> int:
         os.environ["CLAUDE_CODE_SKIP_VERTEX_AUTH"] = "1"
         os.environ["ANTHROPIC_VERTEX_PROJECT_ID"] = os.environ.get("AGNES_VERTEX_PROJECT_ID", "")
         os.environ["CLOUD_ML_REGION"] = os.environ.get("AGNES_VERTEX_REGION", "")
+    if os.environ.get("AGNES_GIT_BROKER", "").strip() == "1":
+        _configure_git_broker_env(port)
     return port
+
+
+#: Git hosts the broker serves (mirror of ``app.api.broker_git.GIT_HOSTS`` —
+#: this file runs standalone in the sandbox, so it cannot import that map).
+_GIT_BROKER_HOSTS = ("github.com",)
+
+
+def _configure_git_broker_env(port: int) -> None:
+    """Route ``https://<host>/`` git traffic through the relay's ``/git`` leg.
+
+    Set only when the manager says this session's agent holds a git
+    credential (``AGNES_GIT_BROKER=1``, §D of the autonomous-coding-agents
+    design); the relay's ``git`` ticket arrives with the ``ticket_push``
+    frame, the credential itself never. ``GIT_CONFIG_COUNT``/``KEY_n``/
+    ``VALUE_n`` is git's env-only config channel — no file under ``$HOME`` to
+    stage, and it layers on top of whatever config is already there (an
+    existing ``GIT_CONFIG_COUNT`` is extended, not overwritten).
+    ``GIT_TERMINAL_PROMPT=0`` makes an upstream refusal fail fast rather than
+    wait for a username nobody will type.
+    """
+    base = f"http://127.0.0.1:{port}/git"
+    os.environ["AGNES_GIT_BASE"] = base
+    try:
+        count = int(os.environ.get("GIT_CONFIG_COUNT", "0") or "0")
+    except ValueError:
+        count = 0
+    for host in _GIT_BROKER_HOSTS:
+        os.environ[f"GIT_CONFIG_KEY_{count}"] = f"url.{base}/{host}/.insteadOf"
+        os.environ[f"GIT_CONFIG_VALUE_{count}"] = f"https://{host}/"
+        count += 1
+    os.environ["GIT_CONFIG_COUNT"] = str(count)
+    os.environ["GIT_TERMINAL_PROMPT"] = "0"
 
 
 DEFAULT_HARNESS = "claude-code"
@@ -3292,7 +3733,7 @@ def _harness_registry() -> dict:
     return {"claude-code": _real_agent_loop}
 
 
-def _select_harness(requested: "str | None"):
+def _select_harness(requested: str | None):
     """Resolve ``AGNES_HARNESS`` to a session loop.
 
     Unknown ids degrade to the default with a stderr warning (an

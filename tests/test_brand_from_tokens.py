@@ -15,7 +15,7 @@ from jsonschema import Draft202012Validator
 
 REPO = Path(__file__).parent.parent
 SCRIPT = REPO / "scripts" / "brand_from_tokens.py"
-SCHEMA = REPO / "config" / "schemas" / "brand.schema.json"
+SCHEMA = REPO / "app" / "brand_assets" / "brand.schema.json"
 
 
 @pytest.fixture(scope="module")
@@ -63,7 +63,7 @@ def test_committed_default_brand_is_fresh(mod):
     committed = json.loads(mod.DEFAULT_BRAND_PATH.read_text(encoding="utf-8"))
     regenerated = mod.build_default_brand(mod.TOKENS_CSS_PATH.read_text(encoding="utf-8"))
     assert committed == regenerated, (
-        "config/brands/agnes-paper.json is stale relative to the paper block in "
+        "app/brand_assets/agnes-paper.json is stale relative to the paper block in "
         "design-tokens.css. Regenerate: python scripts/brand_from_tokens.py"
     )
 

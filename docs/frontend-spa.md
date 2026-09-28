@@ -1,0 +1,124 @@
+# Web frontend — SPA pages (React, `web/`)
+
+Agnes serves two kinds of HTML page from the same FastAPI process:
+
+- **Jinja pages** — the default; recipe in
+  [`architecture.md`](architecture.md) → *Extending the Platform → New Web
+  Page*. Nothing about them changed.
+- **SPA pages** — a server-rendered *shell* (`app/web/spa.py`) that keeps the
+  admin chrome, the theme, the CSRF cookie and the auth guard, and mounts a
+  React route inside `<div id="agnes-spa">`. Which paths are SPA pages is
+  owned by the server: `web/spa-routes.json`.
+
+The rule that makes gradual migration safe: **a flipped page keeps its Jinja
+twin at `/_legacy<path>`**, permanently, so the two renders can be compared
+side by side. The gates that diff them are already in the repo —
+`web/gates/parity.spec.ts` (pixels) and `web/gates/a11y.spec.ts` (axe
+violations) walk every `spa: true` entry against its `/_legacy` twin — and both
+skip while no entry is flipped. So the flip is what turns them on; today every
+entry is still `spa: false` and React ships unflipped.
+
+## Layout
+
+| Path | What lives there |
+|---|---|
+| `web/spa-routes.json` | The route list. One entry per SPA-capable path: `path`, `spa` (flag), `title`, `chrome`, `guard`, `admin`, `stylesheets`. Read by `app/web/spa.py` at import. |
+| `app/web/spa.py` | Shell router: `/path` (when `spa: true`), bootstrap JSON, Vite manifest → `<script>`/`<link>` tags. |
+| `app/web/templates/spa_shell_admin.html`, `spa_shell.html` | The two shells. Never put page copy here. |
+| `web/src/routes/**` | TanStack file routes. `web/src/routeTree.gen.ts` is generated — commit it, never edit it. |
+| `web/src/features/<page>/` | Page components, API wrappers, tests for one page. `web/src/features/knowledge-digests/` is the worked example. |
+| `web/src/api/client.ts`, `web/src/api/schema.d.ts` | `openapi-fetch` client; the schema file is generated from `tests/snapshots/openapi.json` by `pnpm gen:api` — commit it, never edit it. |
+| `app/web/static/spa/` | Vite output. Gitignored; built by CI, the Docker `web` stage and `pnpm build` locally. |
+
+## Adding a page (or flipping an existing Jinja page)
+
+1. **Type the API it needs.** Every route the page calls must have a
+   `response_model`. Run `make update-openapi-snapshot`, then
+   `pnpm --dir web gen:api`; commit both generated files.
+2. **Add the route entry** to `web/spa-routes.json` with `"spa": false`, the
+   page's `<title>` text, `chrome`, the flag-guard name (a key in
+   `app/web/spa.py`'s `GUARDS`) and the page stylesheets it needs.
+3. **Extract the page's `<style>` block** (if any) to
+   `app/web/static/css/<page>.css`, link it from the Jinja template and list
+   it in `stylesheets`. Run `tests/test_design_system_contract.py` — the
+   extracted CSS is now subject to the raw-hex guard.
+4. **Compose the route from an archetype** in `web/src/patterns/`
+   (`IndexPage`, `DetailPage`, `FormPage`) — a route file is data hooks plus
+   one archetype, never hand-built layout (`.claude/rules/frontend-patterns.md`).
+   Page-specific parts (columns, forms, API calls) live under
+   `web/src/features/<page>/`. The archetype guard
+   (`web/src/patterns/archetype-guard.test.ts`) fails a route whose root is
+   not one of `ARCHETYPES`, unless it is allowlisted in
+   `web/src/patterns/bespoke.json` with a reason. Component tests with
+   vitest.
+5. **Add the `/_legacy` mirror** to `app/web/router.py` (stack
+   `@router.get("/_legacy<path>")` above the existing decorator) and declare
+   `GET /_legacy<path>` in `src/audit_posture.py`.
+6. **Flip** `"spa": true` — the flip is what makes the parity, a11y and
+   **structural parity** gates run on this page (`pnpm --dir web gates:structure`,
+   `web/gates/structure.spec.ts`), plus the Python role-parity check
+   (`tests/test_spa_role_parity.py`, every legacy role × anonymous against the
+   `/_legacy` twin), so land it only with the `frontend-gates` workflow green
+   on the flipped entry. Re-point the server-rendered assertions in the page
+   test to `/_legacy<path>` and add a shell test in the same change. The pixel
+   diff (`gates:parity`'s "legacy" mode) is advisory only now — a review aid
+   attached to the PR, not a gate — because a deliberate visual rewrite is
+   expected to diff in pixels; structural parity plus the a11y twin audit are
+   what block the flip.
+
+   **A parameterized route** (a path with one `{name}` segment) additionally
+   needs: an `"entity"` key on the route's `web/spa-routes.json` entry naming
+   an `ENTITIES` lookup in `app/web/spa.py` (existence check + the 404 detail
+   the Jinja twin already gives); and a `seed` plus a template `path` entry in
+   `web/gates/pages.json` so the gates have a concrete id to render against.
+
+## Dev loop
+
+```bash
+pnpm --dir web install          # once
+pnpm --dir web dev              # Vite on :5173
+LOCAL_DEV_MODE=1 AGNES_SPA_DEV_SERVER=http://localhost:5173 uvicorn app.main:app --reload
+pnpm --dir web check            # lint + format + typecheck + test + build — what CI runs
+```
+
+`LOCAL_DEV_MODE=1` is not optional: `dev_server_from_env` (`app/web/spa.py`)
+reads `AGNES_SPA_DEV_SERVER` only in dev mode, because a deployed instance has
+no Vite server to point at and the variable is an origin an operator could be
+talked into setting. With both set the shell loads the bundle from Vite (HMR);
+with the dev server unset it serves the last `pnpm build`.
+
+Only a `spa: true` entry gets a shell handler — a `spa: false` path is still the
+Jinja page. `/admin/data-packages/{package_id}` is the first `spa: true` entry,
+so it renders in React at its own URL with no extra step. To preview a page whose
+entry is still `spa: false`, flip it in your working copy and restart uvicorn;
+`web/spa-routes.json` is read once at import.
+
+## Pilot scorecard
+
+What each flipped page cost, so the decision gates in the frontend plan are
+decided on measured numbers rather than estimates.
+
+| Gate | Page | Calendar days / PRs | Review rounds / findings | Tests added | axe (React vs. legacy) | SPA entry gzip |
+|---|---|---|---|---|---|---|
+| **Decision gate #2** | `/admin/data-packages/{package_id}` | 1 day (2026-09-25), 1 PR for Tasks 5–8, stacked on 2 prerequisite PRs (param routes + structural gate, `IndexPage` archetype) | 1 local `/agnes-review` round before the PR opened: 0 blocking, 1 non-blocking (a Postgres happy-path test, added), 1 nit (inherited, no action) | 56 Vitest `it` + 16 pytest functions, counted as the diff over the two prerequisite PRs merged | 5 vs. 5, the same rules on the same elements | `main` 45.13 kB + shared styles chunk 70.97 kB; the page's own lazy chunk 3.31 kB |
+
+The number includes building `DetailPage` once. The next single-record page
+composes it instead of building it, so it should cost less.
+
+## Gotchas
+
+- **Never fetch relative URLs in tests** — Node's `Request` rejects them; pass
+  `'http://localhost'` as the client's `baseUrl` in vitest.
+- **`cleanup` is not automatic.** vitest runs without `globals`, so Testing
+  Library registers no auto-cleanup; `web/src/test-setup.ts` calls
+  `afterEach(cleanup)` for the whole suite. Without it every `render()` leaks
+  into the next test's DOM.
+- **Never bypass the shell's bootstrap** — the CSRF token, flags and the
+  instance name come from `#agnes-bootstrap`; do not read cookies from JS.
+- **No new Tailwind preflight on the shell** — `.tailwindcss-preflight` is
+  scoped to the Radix portal container so legacy chrome is untouched.
+- **Do not fix legacy quirks in the React twin alone.** A wrong string in the
+  Jinja page is reproduced by the React page until both are fixed in one
+  change, otherwise the parity comparison diverges for the wrong reason.
+- **Generated files fail CI when stale**: `git diff --exit-code --
+  src/api/schema.d.ts src/routeTree.gen.ts` runs in the `web` job.

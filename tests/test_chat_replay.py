@@ -25,14 +25,12 @@ from pathlib import Path
 from typing import Optional
 from unittest.mock import AsyncMock, MagicMock
 
-import duckdb
 import pytest
 
 fakeredis = pytest.importorskip("fakeredis")
 
 from starlette.websockets import WebSocketDisconnect  # noqa: E402
 
-from src.db import _ensure_schema  # noqa: E402
 from tests.chat_fakes import FakeHandle, FakeWS, _wait_until  # noqa: E402
 
 import app.api.chat as chat_mod  # noqa: E402
@@ -47,6 +45,7 @@ from app.coordination.base import CoordinationUnavailable  # noqa: E402
 from app.coordination.factory import coordination, reset_coordination_for_tests  # noqa: E402
 from app.coordination.memory import MemoryCoordinationBackend  # noqa: E402
 from app.coordination.redis_backend import RedisCoordinationBackend  # noqa: E402
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture(autouse=True)
@@ -337,8 +336,7 @@ def _make_workdir_mgr(tmp_path: Path, repo: ChatRepository) -> WorkdirManager:
 
 
 def _make_manager(tmp_path: Path) -> ChatManager:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     workdir_mgr = _make_workdir_mgr(tmp_path, repo)
     provider = MagicMock()

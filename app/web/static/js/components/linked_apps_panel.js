@@ -72,7 +72,7 @@
      `get_data_apps`, is fifteenth: "Read the app list", offered as a read,
      put a WRITE tool into materialize mode and invoked it with `{}` (#2154).
 
-     So the guess is ranked, and two things disqualify a tool outright rather
+     So the guess is ranked, and three things disqualify a tool outright rather
      than merely ranking it low — because a fallback that can still reach a
      write tool is the bug itself:
 
@@ -81,6 +81,8 @@
        * required arguments. The lister is called with `{}`, so a schema
          demanding `configuration_id` cannot answer that call however it is
          named. This is the one hard FACT here; the rest is a name.
+       * a disabled registry row. The materialize step skips it, so a read
+         through it runs nothing and reports a source with no apps.
 
      `readOnlyHint` deliberately does NOT gate this. It is a tri-state, most
      public servers still send nothing, and registration stores that as
@@ -105,6 +107,10 @@
     return {
       name: name,
       toolId: t.tool_id ? String(t.tool_id) : '',
+      /* A registry row carries `enabled`; a probe row or a draft row does not, and
+         absent is not disabled. The materialize step skips a disabled row, so a read
+         through one runs nothing and reports a source with no apps. */
+      enabled: t.enabled !== false,
       declaredReadOnly: typeof t.read_only === 'boolean'
         ? t.read_only
         : (t.mutating === false ? true : null),
@@ -117,6 +123,7 @@
     if (!t) return -1;
     var n = t.name.toLowerCase();
     if (n.indexOf('data') < 0 || n.indexOf('app') < 0) return -1;
+    if (!t.enabled) return -1;
     if (WRITE_VERB.test(n)) return -1;
     if (t.requiresArgs) return -1;
     var reads = READ_VERB.test(n);
@@ -601,6 +608,30 @@
         o.sourceId = sourceId || null;
         o.toolId = toolId || null;
         o.candidates = candidates || [];
+        resetContext();
+      },
+      /* The host's current answer to "what may this panel read through", for a
+         host whose candidates move under it — the builder's tool toggles, a fresh
+         connection check. `setSource` is for a context that changed on purpose;
+         calling it on every change would also throw away a read that is still good.
+
+         The tool the panel is reading through stays while it is still offered,
+         including one the admin picked in the chooser, and so does what was
+         read. When it is not offered any more (switched off, no longer listed)
+         the read moves to the best candidate and what was read is dropped, for
+         the reason `setSource` drops it: a list read through one tool must not
+         sit under another tool's name. Offered nothing, there is nothing to read
+         through. The candidate list is refreshed either way. */
+      sync: function (sourceId, candidates) {
+        var cands = candidates || [];
+        var src = sourceId || null;
+        var next = cands.some(function (c) { return c.tool_id === o.toolId; })
+          ? o.toolId
+          : (cands.length ? cands[0].tool_id : null);
+        o.candidates = cands;
+        if (o.sourceId === src && o.toolId === next) return;
+        o.sourceId = src;
+        o.toolId = next;
         resetContext();
       },
       sourceId: function () { return o.sourceId; },
