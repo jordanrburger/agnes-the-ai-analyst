@@ -7,6 +7,7 @@ import hashlib
 import json
 import logging
 import secrets
+from collections.abc import Callable
 from typing import Any, Literal
 
 import duckdb
@@ -33,7 +34,12 @@ from app.chat.manager import (
 from app.chat.message_parts import extend_tool_history, parts_to_tool_results, tool_history_at_or_before
 from app.chat.next_actions_memory import follow_ups_for_turn
 from app.chat.persistence import ChatRepository
-from app.chat.profile_context import profile_subject_id, profile_takes_context, render_profile_context
+from app.chat.profile_context import (
+    profile_subject_id,
+    profile_subject_summary,
+    profile_takes_context,
+    render_profile_context,
+)
 from app.chat.profiles import get_profile
 from app.chat.replay import GapReplayGate, replay_since
 from app.chat.session_status import read_session_status, status_channel
@@ -361,6 +367,13 @@ async def create_session(
         # The composer's agent picker needs this to label a session it did not
         # itself create.
         "agent_id": s.agent_id,
+        # What the conversation is ABOUT, for the chat's "Discussing: <title>
+        # (vN)" line — resolved here, as the caller, under the same rule the
+        # profile context was (`profile_subject_summary`). None for any
+        # session with no subject to show.
+        "subject": profile_subject_summary(
+            body.profile, profile_subject_id(body.profile or "", body.profile_context), user
+        ),
         "ws_ticket": ticket,
         "ws_url": f"/api/chat/sessions/{s.id}/stream?ticket={ticket}",
     }
@@ -404,7 +417,31 @@ def _agent_label(agent_id: str | None, cache: dict[str, str]) -> str:
     return label
 
 
-def _session_row(s: Any, agent_label_cache: dict[str, str]) -> dict:
+def _subject_resolver(user: dict) -> Callable[[Any], dict | None]:
+    """``_session_row``'s ``subject`` lookup for one listing, memoized per
+    ``(profile, subject)`` — a caller's history often holds several
+    conversations about the same artifact, and each would otherwise repeat
+    the artifact read and its access check."""
+    cache: dict[tuple[str, str], dict | None] = {}
+
+    def _subject_of(s: Any) -> dict | None:
+        profile = getattr(s, "profile", None)
+        subject = getattr(s, "profile_subject_id", None)
+        if not profile or not subject:
+            return None
+        key = (profile, subject)
+        if key not in cache:
+            cache[key] = profile_subject_summary(profile, subject, user)
+        return cache[key]
+
+    return _subject_of
+
+
+def _session_row(
+    s: Any,
+    agent_label_cache: dict[str, str],
+    subject_of: Callable[[Any], dict | None] | None = None,
+) -> dict:
     """One conversation row, the shape both the legacy bare-array listing and
     the paged envelope project (spec §5.3)."""
     return {
@@ -443,6 +480,9 @@ def _session_row(s: Any, agent_label_cache: dict[str, str]) -> dict:
         # coordination ABC has no multi-get, and the row count here is
         # the rail's own page of conversations, not the whole history.
         "status": read_session_status(s.id),
+        # See create_session: lets a REOPENED artifact-discuss conversation
+        # show the same "Discussing" line it opened with. None otherwise.
+        "subject": subject_of(s) if subject_of is not None else None,
     }
 
 
@@ -558,11 +598,12 @@ async def list_sessions(
                 },
             )
         found = repo.find_profile_session(user["email"], profile, subject)
-        return [_session_row(found, {})] if found is not None else []
+        return [_session_row(found, {}, _subject_resolver(user))] if found is not None else []
     agent_label_cache: dict[str, str] = {}
+    subject_of = _subject_resolver(user)
     paged = archived or all_ or limit is not None or cursor is not None
     if not paged:
-        return [_session_row(s, agent_label_cache) for s in repo.list_sessions(user["email"])]
+        return [_session_row(s, agent_label_cache, subject_of) for s in repo.list_sessions(user["email"])]
 
     mode = _sessions_filter_mode(archived, all_)
     try:
@@ -598,7 +639,7 @@ async def list_sessions(
     window = rows[:size]
     # Project only the page (task-5-review Important 4): `_session_row` does
     # an agent-label lookup per distinct agent id.
-    page = [_session_row(s, agent_label_cache) for s in window]
+    page = [_session_row(s, agent_label_cache, subject_of) for s in window]
     next_cursor = encode_key_cursor((mode, *_session_sort_key(window[-1]))) if more and window else None
     return {"sessions": page, "next_cursor": next_cursor}
 

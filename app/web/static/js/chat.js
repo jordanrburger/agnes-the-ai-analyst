@@ -324,6 +324,8 @@ function _resyncOpenSessionMeta() {
   if (!currentChatId) return;
   const meta = _sessionsCache.find(s => s.id === currentChatId);
   if (!meta) return;
+  // The early deep-link restore had no row to read the subject from either.
+  _syncSubjectLine(meta.subject);
   if (meta.agent_id && !_currentAgentId) {
     _currentAgentId = meta.agent_id;
     _syncAgentIdentity();
@@ -872,6 +874,55 @@ function setThreadTitle(title) {
   // across in-page open-session / new-chat transitions. Absent on topnav — no-op.
   const railNewChat = document.getElementById("new-chat");
   if (railNewChat) railNewChat.classList.toggle("on", !title);
+}
+
+/** Longest artifact title the "Discussing" line shows. The server already
+ *  truncates to the same length (`SUBJECT_TITLE_MAX` in
+ *  app/chat/profile_context.py); repeated here because the title is
+ *  untrusted author text and this is the last place it passes through. */
+const SUBJECT_TITLE_MAX = 120;
+
+/** The "Discussing: <title> (vN)" line above a conversation that is ABOUT
+ *  something — today an `artifact-discuss` session opened from an artifact
+ *  reader's "Discuss in Agnes". `subject` is the `{kind, title, version, url}`
+ *  object `POST`/`GET /api/chat/sessions` carry (null for every other
+ *  session, which hides the line). Without it such a session looked exactly
+ *  like the empty chat home and readers thought nothing had happened.
+ *
+ *  The title is untrusted author text: textContent only, never innerHTML.
+ *  The link takes only an http(s) URL, set via `href`. */
+function _syncSubjectLine(subject) {
+  const line = $("chat-subject");
+  const link = $("chat-subject-link");
+  const version = $("chat-subject-version");
+  if (!line || !link || !version) return;
+  if (!subject || subject.kind !== "artifact" || typeof subject.title !== "string") {
+    line.hidden = true;
+    return;
+  }
+  let title = subject.title.trim() || "Untitled artifact";
+  if (title.length > SUBJECT_TITLE_MAX) title = title.slice(0, SUBJECT_TITLE_MAX - 1) + "\u2026";
+  link.textContent = title;
+  const url = typeof subject.url === "string" && /^https?:\/\//.test(subject.url) ? subject.url : "";
+  if (url) link.href = url;
+  else link.removeAttribute("href");
+  version.textContent = Number.isInteger(subject.version) ? `(v${subject.version})` : "";
+  line.hidden = false;
+}
+
+//: The first question a Discuss conversation is pre-filled with.
+const ARTIFACT_STARTER_PROMPT = "Summarise this artifact and its key numbers.";
+
+/** Pre-fill — never send — the composer of a conversation opened by
+ *  `/chat?artifact=`, and focus it. A GET never sends a message on the
+ *  reader's behalf; the reader decides. A composer already holding text (a
+ *  recovered draft) is left alone. */
+function _prefillArtifactStarter() {
+  const ta = $("chat-input");
+  if (!ta || ta.value.trim()) return;
+  _setComposerText(ta, ARTIFACT_STARTER_PROMPT);
+  autosizeComposer();
+  ta.focus();
 }
 
 // ---------- Mermaid diagrams ----------------------------------------------
@@ -2846,6 +2897,7 @@ async function deleteSession(chatId) {
   await loadSidebar();
   if (currentChatId === chatId) {
     currentChatId = null;
+    _syncSubjectLine(null);
     ChatAttachments.setChatId(currentChatId);
     // No conversation is open any more — the status module must stop treating
     // the deleted one as "on screen" (see openSession for the other half).
@@ -4169,6 +4221,7 @@ async function newChat(agentSlug, artifactId) {
     pinned_at: null,
     paused: false,
     status: null,
+    subject: created.subject || null,
   });
   openSession(created.id, created.ws_url);
   // …and show the landing NOW. The session has nothing in it by construction,
@@ -4569,6 +4622,7 @@ function scrollToLatestMessage() {
 function _clearInaccessibleRestore() {
   if (ws) { ws.close(); ws = null; }
   currentChatId = null;
+  _syncSubjectLine(null);
   ChatAttachments.setChatId(currentChatId);
   window.agnesSessionStatus?.setCurrent(null);
   _syncSessionUrl(null);
@@ -4752,6 +4806,8 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // whose title never landed and a session created a moment ago by a starter
   // chip — so the chrome waits for `loadAndRenderHistory` to say which.
   setThreadTitle(meta && meta.title ? meta.title : null);
+  // What it is about ("Discussing: <title> (vN)"), from the same cached row.
+  _syncSubjectLine(meta && meta.subject);
   // Who this conversation runs as. Read from the sidebar row (agent_id is
   // projected by GET /api/chat/sessions) rather than a per-open round-trip;
   // newChat() puts the created row into that cache before calling us, so a
@@ -10095,6 +10151,7 @@ async function startNewChatFromGesture() {
     // while the user believes they're starting fresh.
     if (ws) { ws.close(); ws = null; }
     currentChatId = null;
+    _syncSubjectLine(null);
     ChatAttachments.setChatId(currentChatId);
     window.agnesSessionStatus?.setCurrent(null);
     // "New chat" is an explicit ask for the default agent, so a pick from the
@@ -13310,21 +13367,25 @@ if (_recoveredDraftAttachments.length) {
   const _artifactId = _takeArtifactIdFromUrl();
   if ((_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession) {
     hideCapabilities();
-    newChat(_artifactId ? null : _agentSlug || null, _artifactId || null).catch((err) => {
-      console.error("chat: could not start a session for this deep link", err);
-      if (!handleExpiredSession(err) && window.appToast) {
-        const msg = _artifactId ? _artifactStartMessage(err) : _agentStartMessage(err);
-        window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg });
-      }
-      // Put the page back. The dashboard was hidden one line up in anticipation
-      // of a conversation that never opened, and nothing else was going to
-      // restore it — so a stale link (a renamed or deleted agent, which answers
-      // 404, or the concurrency cap, which answers 429) left a BLANK chat page
-      // behind a toast that fades. Same posture as submitUserMessage's own
-      // failure path: nothing started, so hand back the state we came from.
-      showCapabilities();
-      _syncAgentIdentity();
-    });
+    newChat(_artifactId ? null : _agentSlug || null, _artifactId || null)
+      // The conversation is open and its "Discussing" line drawn (from the
+      // created row); offer the first question without sending it.
+      .then(() => { if (_artifactId) _prefillArtifactStarter(); })
+      .catch((err) => {
+        console.error("chat: could not start a session for this deep link", err);
+        if (!handleExpiredSession(err) && window.appToast) {
+          const msg = _artifactId ? _artifactStartMessage(err) : _agentStartMessage(err);
+          window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg });
+        }
+        // Put the page back. The dashboard was hidden one line up in anticipation
+        // of a conversation that never opened, and nothing else was going to
+        // restore it — so a stale link (a renamed or deleted agent, which answers
+        // 404, or the concurrency cap, which answers 429) left a BLANK chat page
+        // behind a toast that fades. Same posture as submitUserMessage's own
+        // failure path: nothing started, so hand back the state we came from.
+        showCapabilities();
+        _syncAgentIdentity();
+      });
   }
   // Chat-driven onboarding — render the journey panel and prime the greeting/
   // gap-resolver hooks. Best-effort: a failure here never blocks the chat.

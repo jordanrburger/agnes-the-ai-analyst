@@ -5532,6 +5532,15 @@ directory, and the kai-agent provider packs the same bytes into its workspace
 tarball, so the preview cannot work on one provider and silently do nothing on
 the other.
 
+`POST /api/chat/sessions` and every row of `GET /api/chat/sessions` carry a
+nullable `subject` — what the conversation is about. Today only an
+`artifact-discuss` session has one: `{"kind": "artifact", "title", "version",
+"url"}` (the artifact's title truncated to 120 characters, its head version and
+its reader-host link), resolved as the caller under the same rule as the
+session's context (a grant, or a public link addressed by its current share
+id), so a caller who has lost access gets `null`. The web chat shows it as
+"Discussing: <title> (vN)"; the title is author-written text.
+
 `POST /api/chat/sessions/{chat_id}/feedback` records a thumbs up/down on one
 completed chat turn (`{turn_id, verdict: "up"|"down", comment?}`) — the LLM
 observability design's quality signal (§3.5). Gated like the session's other

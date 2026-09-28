@@ -154,6 +154,18 @@
 
     <div id="chat-status" class="cloud-chat-status" aria-live="polite"></div>
 
+    {# What this conversation is ABOUT — "Discussing: <title> (vN)" above an
+       artifact-discuss session opened from an artifact reader's "Discuss in
+       Agnes" (and again when it is reopened). Filled by chat.js
+       (_syncSubjectLine) from the session's `subject`; the title is
+       author-written, so it is set with textContent only. Hidden for every
+       other conversation. #}
+    <p id="chat-subject" class="cloud-chat-subject" hidden>
+      <span class="cloud-chat-subject-label">Discussing:</span>
+      <a id="chat-subject-link" class="cloud-chat-subject-link" target="_blank" rel="noopener"></a>
+      <span id="chat-subject-version" class="cloud-chat-subject-version"></span>
+    </p>
+
     {# Empty-state capability panel. JS hides this as soon as the first
        user message is sent or a previous session is opened from the
        sidebar. Counts (tables, plugins, snapshots) are loaded
