@@ -5834,10 +5834,10 @@ function renderMessage(m) {
   // shows it — never the raw fenced block, and never through the Markdown
   // renderer (the quote is author-controlled document text).
   // A user row that carries the server's attached-artifacts block ("+ →
-  // Artifact", #2983 PR D) — or the optimistic echo of one, which carries the
-  // staged items as `attached_artifacts` since the block is composed
-  // server-side: the artifacts as text-only chips (title · vN, the way the
-  // composer showed them) and the sender's own words, never the raw block.
+  // Artifact", #2983 PR D): the artifacts as text-only chips (title · vN,
+  // the way the composer showed them) and the sender's own words, never the
+  // raw block. (The optimistic echo is drawn from the bare text — a pinned
+  // call — and gets the same chips from `_decorateArtifactChips`.)
   // The words may themselves be a grounded selection block on a companion
   // turn, so that parser runs on the remainder.
   let attachedItems = null;
@@ -5848,6 +5848,8 @@ function renderMessage(m) {
       attachedItems = attached.artifacts;
       attachedRest = attached.question;
     } else if (Array.isArray(m.attached_artifacts) && m.attached_artifacts.length) {
+      // A re-draw of a tracked submit from its bare text (`_markUnsent`):
+      // the chips it carried ride on the row object.
       attachedItems = m.attached_artifacts;
     }
   }
@@ -5856,18 +5858,7 @@ function renderMessage(m) {
   if (attachedItems && window.ChatArtifactPicker) {
     const article = createMessageShell({ role: m.role, createdAt: m.created_at });
     const body = article.querySelector(".msg-body");
-    const chips = document.createElement("div");
-    chips.className = "msg-artifact-chips";
-    for (const item of attachedItems) {
-      const chip = document.createElement("span");
-      chip.className = "msg-artifact-chip";
-      chip.appendChild(iconEl("file-text", "msg-artifact-chip-icon"));
-      const label = document.createElement("span");
-      label.textContent = window.ChatArtifactPicker.chipLabel(item);
-      chip.appendChild(label);
-      chips.appendChild(chip);
-    }
-    body.appendChild(chips);
+    body.appendChild(_artifactChipsNode(attachedItems));
     if (grounded) {
       const quote = document.createElement("span");
       quote.className = "msg-selection-quote";
@@ -6799,13 +6790,8 @@ async function _resendUnsentSubmit(id) {
   const p = _pendingUndeliveredSubmits.get(id);
   if (!p || !p.unsent || p.chatId !== currentChatId) return;
   _unmarkUnsent(p);
-  await submitUserMessage(p.text, {
-    echo: false,
-    submitId: id,
-    el: p.el,
-    keepComposer: true,
-    artifacts: Array.isArray(p.artifacts) && p.artifacts.length ? p.artifacts : null,
-  });
+  if (Array.isArray(p.artifacts) && p.artifacts.length) _resendArtifacts.set(id, p.artifacts);
+  await submitUserMessage(p.text, { echo: false, submitId: id, el: p.el, keepComposer: true });
   if (_pendingUndeliveredSubmits.get(id) === p) _markUnsent(id, p);
 }
 
@@ -9936,10 +9922,7 @@ function _lastPersistedMessageId() {
  *  it is; the bubble already on screen as the echo; and the composer, with
  *  whatever the reader has typed into it, left alone. Everything else is a
  *  new message from the composer. */
-async function submitUserMessage(
-  text,
-  { echo = true, submitId: givenId = null, el: givenEl = null, keepComposer = false, artifacts: givenArtifacts = null } = {},
-) {
+async function submitUserMessage(text, { echo = true, submitId: givenId = null, el: givenEl = null, keepComposer = false } = {}) {
   const submitId = givenId || _newSubmitId();
   // Attachments pasted into the composer (§5b) ride along with this turn. They
   // are TAKEN synchronously — the chips clear with the text, in the same tick,
@@ -9951,7 +9934,8 @@ async function submitUserMessage(
   // with the text, sent as `artifacts: [{ref}]` on the frame, and put back
   // by every path below that never sends. A resend hands its own back in.
   const picker = window.ChatArtifactPicker || null;
-  const pendingArtifacts = givenArtifacts || (!keepComposer && picker && picker.count() ? picker.take() : []);
+  const pendingArtifacts = _resendArtifacts.get(submitId) || (!keepComposer && picker && picker.count() ? picker.take() : []);
+  _resendArtifacts.delete(submitId);
   const _restoreArtifacts = () => {
     if (picker && pendingArtifacts.length) picker.restore(pendingArtifacts);
   };
@@ -10171,15 +10155,9 @@ async function submitUserMessage(
   // it (round 16). Kept for its own conversation's next open instead, as
   // waiting on the reader; there is no bubble to keep, it was never drawn.
   if (currentChatId !== submitChatId) {
-    _pendingUndeliveredSubmits.set(submitId, {
-      chatId: submitChatId,
-      text,
-      el: null,
-      afterMessageId,
-      unsent: true,
-      artifacts: pendingArtifacts,
-    });
+    _pendingUndeliveredSubmits.set(submitId, { chatId: submitChatId, text, el: null, afterMessageId, unsent: true });
     _persistPendingSubmits(submitChatId);
+    _attachSubmitArtifacts(submitId, pendingArtifacts);
     return;
   }
   // Still this conversation: read the anchor again from the transcript as
@@ -10195,11 +10173,14 @@ async function submitUserMessage(
   // unrelated turn that finished while this chat was disconnected. Only from
   // here on is there an unpersisted bubble the reconciliation could wipe.
   _localSubmitPending = true;
-  if (echo) renderMessage({ role: "user", content: text, attached_artifacts: pendingArtifacts });
+  if (echo) renderMessage({ role: "user", content: text });
   // The optimistic bubble just drawn — kept only so that a submit the server
   // never persisted can take it back out of the transcript when the text
   // returns to the composer (TEAG-126); delivered submits never read it.
   const echoedBubble = echo ? [...$("chat-messages").querySelectorAll(".msg.msg-user")].pop() || null : givenEl;
+  // The chips the composer showed ride on the echo too (the persisted row
+  // carries them server-composed; the echo is drawn before that exists).
+  if (echo && echoedBubble) _decorateArtifactChips(echoedBubble, pendingArtifacts);
   // A submit that never leaves this tab AFTER its bubble is on screen and
   // the composer emptied — the readiness wait timing out, the socket gone
   // before the send, the send itself throwing — is tracked under its own id
@@ -10210,14 +10191,9 @@ async function submitUserMessage(
   // is still the one on screen, kept for that conversation's next open
   // (its reconciliation) when the reader has moved on.
   const _neverLeft = () => {
-    _pendingUndeliveredSubmits.set(submitId, {
-      chatId: submitChatId,
-      text,
-      el: echoedBubble,
-      afterMessageId,
-      artifacts: pendingArtifacts,
-    });
+    _pendingUndeliveredSubmits.set(submitId, { chatId: submitChatId, text, el: echoedBubble, afterMessageId });
     _persistPendingSubmits(submitChatId);
+    _attachSubmitArtifacts(submitId, pendingArtifacts);
     _restoreUndeliveredSubmits(submitChatId, { only: submitId, note: false });
   };
   lastUserText = text;
@@ -10305,12 +10281,11 @@ async function submitUserMessage(
     return;
   }
   try {
-    const frame = { type: "user_msg", text, client_msg_id: submitId };
-    // Refs only: the server resolves each as the sender and refuses the
-    // whole message (an `error` frame naming this submit) when one is not
-    // readable — see `_takeBackRefusedArtifacts`.
-    if (pendingArtifacts.length && picker) frame.artifacts = picker.toWire(pendingArtifacts);
-    ws.send(JSON.stringify(frame));
+    // `artifacts` (refs only) rides beside the text when chips were staged:
+    // the server resolves each as the sender and refuses the whole message
+    // (an `error` frame naming this submit) when one is not readable — see
+    // `_takeBackRefusedArtifacts`.
+    ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId, ..._artifactsField(picker, pendingArtifacts) }));
   } catch (_) {
     // Closed between the readiness check and the send: nothing left.
     setStatus("WebSocket dropped before the message could be sent.", "error");
@@ -10327,14 +10302,52 @@ async function submitUserMessage(
   // From here until we hear back, this submit's fate is unknown to the
   // client — there is no delivery ack on this wire. See
   // `_pendingUndeliveredSubmits`' own comment (TEAG-126).
-  _pendingUndeliveredSubmits.set(submitId, {
-    chatId: submitChatId,
-    text,
-    el: echoedBubble,
-    afterMessageId,
-    artifacts: pendingArtifacts,
-  });
+  _pendingUndeliveredSubmits.set(submitId, { chatId: submitChatId, text, el: echoedBubble, afterMessageId });
   _persistPendingSubmits(submitChatId);
+  _attachSubmitArtifacts(submitId, pendingArtifacts);
+}
+
+/** Artifacts a resend hands back to `submitUserMessage`, keyed by the
+ *  submit id it keeps (`_resendUnsentSubmit`); read and dropped at the top
+ *  of the submit. A handoff rather than an option so the signature every
+ *  pinned caller uses stays what it is. */
+const _resendArtifacts = new Map();
+
+/** Record the chips a tracked submit carried, so a take-back can re-stage
+ *  them and a resend can send them again. */
+function _attachSubmitArtifacts(submitId, artifacts) {
+  const p = _pendingUndeliveredSubmits.get(submitId);
+  if (p && Array.isArray(artifacts) && artifacts.length) p.artifacts = artifacts;
+}
+
+/** `{ artifacts: [{ref}] }` for the frame when chips were staged, `{}` otherwise. */
+function _artifactsField(picker, artifacts) {
+  return picker && Array.isArray(artifacts) && artifacts.length ? { artifacts: picker.toWire(artifacts) } : {};
+}
+
+/** The text-only chip row for attached artifacts (title · vN) — the same
+ *  node a persisted row's block renders as, prepended to a bubble drawn
+ *  from the bare text (the optimistic echo, an unsent re-draw). */
+function _artifactChipsNode(items) {
+  const chips = document.createElement("div");
+  chips.className = "msg-artifact-chips";
+  for (const item of items) {
+    const chip = document.createElement("span");
+    chip.className = "msg-artifact-chip";
+    chip.appendChild(iconEl("file-text", "msg-artifact-chip-icon"));
+    const label = document.createElement("span");
+    label.textContent = window.ChatArtifactPicker.chipLabel(item);
+    chip.appendChild(label);
+    chips.appendChild(chip);
+  }
+  return chips;
+}
+
+function _decorateArtifactChips(el, items) {
+  if (!el || !window.ChatArtifactPicker || !Array.isArray(items) || !items.length) return;
+  if (el.querySelector(".msg-artifact-chips")) return;
+  const body = el.querySelector(".msg-body") || el;
+  body.insertBefore(_artifactChipsNode(items), body.firstChild);
 }
 
 /** A submit the server refused for its artifacts (`artifact_not_found`,

@@ -148,12 +148,15 @@ def test_the_template_offers_the_menu_item_the_dialog_and_the_chip_strip_in_the_
 
 def test_chat_js_sends_the_refs_on_the_frame_and_renders_titles_as_text():
     js = CHAT_JS.read_text()
-    assert "frame.artifacts = picker.toWire(pendingArtifacts)" in js
+    assert "client_msg_id: submitId, ..._artifactsField(picker, pendingArtifacts)" in js
+    assert "{ artifacts: picker.toWire(artifacts) }" in js
     # The transcript: chips + question through the shared parser, text only.
     block = js[js.index("let attachedItems = null") : js.index("} else if (!parts) {")]
     assert "window.GroundedSelection.splitAttached(" in block
     assert "innerHTML" not in block and "renderAnswerMarkdown" not in block
-    assert "textContent = window.ChatArtifactPicker.chipLabel(" in block
+    assert "_artifactChipsNode(attachedItems)" in block
+    chips = js[js.index("function _artifactChipsNode(") : js.index("function _decorateArtifactChips(")]
+    assert "textContent = window.ChatArtifactPicker.chipLabel(" in chips and "innerHTML" not in chips
     # The dialog's search box takes a pasted link through the one parser.
     assert "picker.parseRef(" in js
     assert "/api/artifacts?" in js
