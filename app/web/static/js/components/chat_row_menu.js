@@ -7,22 +7,28 @@
  * used to be inline icon buttons, which meant every new action cost horizontal
  * space in a ~250px rail and had to be duplicated per renderer. This is the
  * shared owner instead: every caller asks for a trigger button and hands over
- * callbacks. Actions are Pin/Unpin, Rename, Delete — plus, where the caller
- * supplies the handler, Archive or Restore.
+ * callbacks. Actions are Pin/Unpin and Rename — plus, where the caller
+ * supplies the handler, Archive or Restore, and Delete.
  *
  * Exposes ONE global so a classic script and an ES module can both use it:
  *
- *   window.chatRowMenu.trigger({ session, onPin, onRename, onDelete,
- *                                onArchive?, onRestore? })
+ *   window.chatRowMenu.trigger({ session, onPin, onRename,
+ *                                onArchive?, onRestore?, onDelete? })
  *       -> HTMLButtonElement to append to the row
  *   window.chatRowMenu.close()   -> close whatever is open (renderers call
  *                                   this before wiping the list)
  *
  * `onArchive` / `onRestore` are OPTIONAL and mutually exclusive per row: the
- * menu offers Archive on a live conversation and Restore on an archived one,
- * and offers neither where the caller passes neither (the rail and the chat page
- * have no surface that lists archived rows, so archiving there would put a
- * conversation somewhere the caller cannot see it again).
+ * menu offers Archive on a live conversation and Restore on an archived one.
+ *
+ * `onDelete` is OPTIONAL too, and means PERMANENT delete — the item is the one
+ * destructive action here, so a caller passes it only when its handler really
+ * removes the row (`DELETE /api/chat/sessions/{id}/permanent`). The rail and the
+ * chat page pass `onArchive` and no `onDelete`: their action was always the
+ * soft-archive `DELETE /api/chat/sessions/{id}`, and it used to be labelled
+ * "Delete" with a "will be permanently deleted" confirmation — a promise the
+ * route did not keep. Archive / Delete now mean the same thing on every surface
+ * (/chats is where an archived conversation is listed and restored).
  *
  * Pin follows the same shape: an ARCHIVED row offers NO pin item at all. Pinned
  * and archived are contradictory states — a pin means "keep this at the top of
@@ -229,7 +235,9 @@
       } else if (!s.archived && opts.onArchive) {
         actions.push({ id: "archive", label: "Archive", run: () => opts.onArchive() });
       }
-      actions.push({ id: "delete", label: "Delete", danger: true, run: () => opts.onDelete() });
+      if (opts.onDelete) {
+        actions.push({ id: "delete", label: "Delete", danger: true, run: () => opts.onDelete() });
+      }
       return actions;
     }
 

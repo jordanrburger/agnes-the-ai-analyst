@@ -410,7 +410,7 @@ def test_chat_js_only_hands_decks_to_a_ready_island() -> None:
 
 def test_deleting_the_open_chat_closes_the_deck_pane() -> None:
     js = CHAT_JS.read_text(encoding="utf-8")
-    body = js[js.index("async function deleteSession(") : js.index("function markActiveSidebar(")]
+    body = js[js.index("async function archiveSession(") : js.index("function markActiveSidebar(")]
     assert 'new CustomEvent("agnes:deck-preview-close")' in body
 
 

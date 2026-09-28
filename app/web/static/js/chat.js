@@ -2743,8 +2743,10 @@ function _makeSidebarItem(s) {
     li.appendChild(flag);
   }
 
-  // One "⋮" for all three row actions (Pin/Unpin · Rename · Delete), from the
+  // One "⋮" for all three row actions (Pin/Unpin · Rename · Archive), from the
   // shared component so this menu and rail_history.js's are the same menu.
+  // Archive, not Delete: the route is the soft-archive one, and permanent
+  // delete lives on /chats (see chat_row_menu.js's header).
   // Guarded: if the component didn't load the row still opens its conversation.
   if (window.chatRowMenu) {
     li.appendChild(
@@ -2752,7 +2754,7 @@ function _makeSidebarItem(s) {
         session: s,
         onPin: (pinned) => setSessionPinned(s.id, pinned),
         onRename: () => renameSessionPrompt(s),
-        onDelete: () => deleteSession(s.id),
+        onArchive: () => archiveSession(s.id),
       }),
     );
   }
@@ -2872,30 +2874,33 @@ async function renameSessionPrompt(s) {
   await loadSidebar();
 }
 
-/** Soft-archive a session via DELETE /api/chat/sessions/{id}. If the
- *  caller is currently viewing the session they're deleting, swap them
- *  out to the empty-state shell so the main panel doesn't keep
- *  showing a dead conversation.
+/** Archive a session via DELETE /api/chat/sessions/{id} — a SOFT delete: the
+ *  row leaves the history list and stays restorable from /chats → Archived
+ *  (permanent delete is `/permanent`, offered only there). If the caller is
+ *  currently viewing the session they're archiving, swap them out to the
+ *  empty-state shell so the main panel doesn't keep showing a conversation
+ *  that is no longer in the list.
  *
- *  Confirms first: Delete sits in the row menu one keystroke ("D") away
- *  from Pin and Rename, so an unconfirmed destructive action would be a
- *  slip away. Matches rail_history.js's copy of the same flow. */
-async function deleteSession(chatId) {
+ *  Confirms first, unlike /chats' Archive: there an Undo toast brings the row
+ *  back, here nothing lists archived rows, so a slip would send the user to
+ *  another page to recover it. The copy says where. Matches rail_history.js's
+ *  copy of the same flow. */
+async function archiveSession(chatId) {
   if (typeof window.confirmModal === "function") {
     const cached = _sessionsCache.find(s => s.id === chatId);
     const name = (cached && cached.title) || "this conversation";
     const ok = await window.confirmModal({
-      title: "Delete conversation?",
-      message: `"${name}" will be permanently deleted.`,
-      confirmText: "Delete",
-      danger: true,
+      title: "Archive conversation?",
+      message: `"${name}" moves out of your conversation list. You can restore it from Chats → Archived.`,
+      confirmText: "Archive",
+      danger: false, // reversible — confirmModal is destructive by default
     });
     if (!ok) return;
   }
   try {
     await api(`/api/chat/sessions/${chatId}`, { method: "DELETE" });
   } catch (err) {
-    showToast(`Could not delete: ${err.message}`, requestErrorTone(err.status, err.code || err.message));
+    showToast(`Could not archive: ${err.message}`, requestErrorTone(err.status, err.code || err.message));
     return;
   }
   await loadSidebar();
@@ -2904,18 +2909,18 @@ async function deleteSession(chatId) {
     _syncSubjectLine(null);
     ChatAttachments.setChatId(currentChatId);
     // No conversation is open any more — the status module must stop treating
-    // the deleted one as "on screen" (see openSession for the other half).
+    // the archived one as "on screen" (see openSession for the other half).
     window.agnesSessionStatus?.setCurrent(null);
     // The citation panel is pinned beside ONE answer in this conversation,
     // and the wipe below removes every answer in it. `openSession` closes it
-    // on a switch; deletion is the OTHER way an active session ends, and it
+    // on a switch; archiving is the OTHER way an active session ends, and it
     // used to leave the panel standing next to a new-chat empty state with
-    // every door still carrying the deleted chat's id — a Back link to a
-    // conversation that no longer exists. (Devin Review.)
+    // every door still carrying the archived chat's id — a Back link to a
+    // conversation no longer in the list. (Devin Review.)
     closeCitationPanel(false);
     setCitationReturn(null);
     // Same for the deck pane: its slides and Download link belong to the
-    // deleted conversation.
+    // archived conversation.
     document.dispatchEvent(new CustomEvent("agnes:deck-preview-close"));
     _syncSessionUrl(null);
     markActiveSidebar(null);
@@ -2926,7 +2931,7 @@ async function deleteSession(chatId) {
     setThreadTitle(null);
     showCapabilities();
   }
-  showToast("Conversation deleted", "ok");
+  showToast("Conversation archived", "ok");
 }
 
 /** Toggle the `.is-active` class on the sidebar item matching ``chatId``.
