@@ -1360,7 +1360,12 @@ def test_the_auto_title_reads_the_readers_question_not_the_grounded_block(monkey
     monkeypatch.setattr(mgr, "announce_title", _announce)
     now = datetime.now(timezone.utc)
     live = LiveSession(
-        chat_id="chat-1", user_email="r@test.com", state=SessionState.ACTIVE, handle=None, started_at=now, last_activity=now
+        chat_id="chat-1",
+        user_email="r@test.com",
+        state=SessionState.ACTIVE,
+        handle=None,
+        started_at=now,
+        last_activity=now,
     )
     asyncio.run(mgr._run_auto_title(live))
     assert seen["model_input"] == "Why did revenue grow in the US?"

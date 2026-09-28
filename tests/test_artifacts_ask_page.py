@@ -423,7 +423,9 @@ def test_a_readers_page_context_and_markup_carry_no_manager_only_field(
     assert ctx["pub"]["chat_agent_id"] == "agt_theirs" and ctx["pub"]["chat_agent_name"] == "Their Companion"
 
 
-def test_a_public_link_readers_way_back_is_the_reader_host(web_client, viewer_headers, owner_headers, fake_service, chat_on):
+def test_a_public_link_readers_way_back_is_the_reader_host(
+    web_client, viewer_headers, owner_headers, fake_service, chat_on
+):
     """`/artifacts/{id}` answers a grantless public-link reader 404, so every
     back link on their page — the header, the refusal state, the script's
     own `refused()` — points at the reader-host URL instead."""
