@@ -283,7 +283,9 @@ git commit -m "Add pure facet filtering for IndexPage sections"
 - Consumes: `Facet`, `FacetSelection`, `facetOptions`, `appliedCount` and `chipValues` from Task 1.
 - Produces:
   - `FacetFilterProps<T> { label: string; facets: Facet<T>[]; rows: T[]; selection: FacetSelection; onChange: (s: FacetSelection) => void }`
-  - `FacetChips<T>` with the same props minus `label`. It renders the chip row and is placed below the toolbar by `IndexSection`.
+  - `FacetFilterProps<T>` also takes `menu?: FacetMenu`, the open state lifted by `useFacetMenu()` so a chip can reopen the menu at its category (`menu.openAt(key)`).
+  - `FacetChips<T>({ facets, selection, onChange, onEdit? })`. It renders the chip row and is placed below the toolbar by `IndexSection`.
+  - `submenuPosition(host, row, size, viewport): { left, top }`, the pure placement of a category's options.
 
 **Markup contract.**
 - `FacetFilter` renders the legacy class names so `css/filter_toolbar.css` styles it:
@@ -292,7 +294,11 @@ git commit -m "Add pure facet filtering for IndexPage sections"
   - `.fbar-menu.fbar-menu--cats` with `role="menu"`, `aria-label={label}`, rendered only while open
   - one `.fbar-cat` per facet that has options, with a `.fbar-cat__btn` that opens its `.fbar-cat__pop` of `label.fbar-menu__opt > input[type=checkbox]`
   - `.fbar-menu__foot` with `Clear` and `Done`
-- `FacetChips` renders nothing when no value is applied. Otherwise it renders `.fbar-chips` with one `.fbar-chip` per facet: `.fbar-chip__edit`, `.fbar-chip__label` `Label:`, `.fbar-chip__vals`, and an `.fbar-chip__x` `×` button labelled `Clear <Label>: <values> filter`, then a trailing `Clear all` button.
+- `.fbar-cat__pop` is `position: fixed; top: 0; left: 0` in `filter_toolbar.css`, so the options must be placed from live rects, as `filter_toolbar.js`'s `placeSubmenu` does. Otherwise they open in the viewport corner. They go right of the menu panel, flip left when that overflows, then clamp inside the viewport, level with their own row. A `useLayoutEffect` places them before paint and again on `resize` and on `scroll` (capture phase). At phone width the stylesheet makes them `position: static`, and the inline position is cleared.
+- `FacetChips` renders nothing when no value is applied. Otherwise it renders `.fbar-chips` with one `.fbar-chip` per facet, then a trailing `button.fbar-chips__clear` `Clear all`. Each chip holds:
+  - a `button.fbar-chip__edit` labelled `Edit filter — <Label>: <values>`, holding `.fbar-chip__label` `Label:` and `.fbar-chip__vals`, which reopens the menu at that category;
+  - a `button.fbar-chip__x` `×` labelled `Clear <Label> filter`.
+  These match `filter_toolbar.js`: the structure gate counts buttons, so the chip must hold two.
 - The legacy menu sits in the DOM with the `hidden` attribute, so the structure gate never counts its buttons. React leaves the menu out entirely while it is closed, which gives the same inventory.
 
 - [ ] **Step 1: Write the failing test**
@@ -302,10 +308,13 @@ git commit -m "Add pure facet filtering for IndexPage sections"
 import { fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { describe, expect, it } from 'vitest'
-import { FacetChips, FacetFilter } from './FacetFilter'
+import { FacetChips, FacetFilter, submenuPosition, useFacetMenu } from './FacetFilter'
 import type { Facet, FacetSelection } from './facets'
 
-interface Row { shared: string; cat: string }
+interface Row {
+  shared: string
+  cat: string
+}
 const rows: Row[] = [
   { shared: 'Shared', cat: 'Finance' },
   { shared: 'Not shared', cat: '' },
@@ -318,10 +327,18 @@ const facets: Facet<Row>[] = [
 
 function Harness({ initial = {} }: { initial?: FacetSelection }) {
   const [sel, setSel] = useState<FacetSelection>(initial)
+  const menu = useFacetMenu()
   return (
     <>
-      <FacetFilter label="Filter data packages" facets={facets} rows={rows} selection={sel} onChange={setSel} />
-      <FacetChips facets={facets} rows={rows} selection={sel} onChange={setSel} />
+      <FacetFilter
+        label="Filter data packages"
+        facets={facets}
+        rows={rows}
+        selection={sel}
+        onChange={setSel}
+        menu={menu}
+      />
+      <FacetChips facets={facets} selection={sel} onChange={setSel} onEdit={menu.openAt} />
     </>
   )
 }
@@ -343,19 +360,33 @@ describe('FacetFilter', () => {
   it('selects a value, badges the button and grows one chip per facet', () => {
     render(<Harness />)
     fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
-    fireEvent.click(screen.getByRole('button', { name: /Sharing/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Sharing/ }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Shared' }))
     fireEvent.click(screen.getByRole('checkbox', { name: 'Not shared' }))
     fireEvent.click(screen.getByRole('button', { name: 'Done' }))
     expect(screen.queryByRole('menu')).toBeNull()
-    expect(screen.getByRole('button', { name: /Filter/ }).textContent).toContain('2')
+    expect(screen.getByRole('button', { name: /^Filter/ }).textContent).toContain('2')
     expect(screen.getByText('Sharing:')).toBeTruthy()
     expect(screen.getByText('Shared, Not shared')).toBeTruthy()
   })
 
+  it('labels the chip controls as filter_toolbar.js does', () => {
+    render(<Harness initial={{ shared: ['Shared'] }} />)
+    expect(screen.getByRole('button', { name: 'Edit filter — Sharing: Shared' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Clear Sharing filter' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Clear all' }).className).toBe('fbar-chips__clear')
+  })
+
+  it('opens the menu at the chip category when a chip is edited', () => {
+    render(<Harness initial={{ shared: ['Shared'] }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit filter — Sharing: Shared' }))
+    expect(screen.getByRole('menu')).toBeTruthy()
+    expect(screen.getByRole('checkbox', { name: 'Shared' })).toBeTruthy()
+  })
+
   it('clears one facet from its chip and everything from Clear all', () => {
     render(<Harness initial={{ shared: ['Shared'], cat: ['Finance'] }} />)
-    fireEvent.click(screen.getByRole('button', { name: 'Clear Sharing: Shared filter' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Clear Sharing filter' }))
     expect(screen.queryByText('Sharing:')).toBeNull()
     fireEvent.click(screen.getByRole('button', { name: 'Clear all' }))
     expect(screen.queryByText('Category:')).toBeNull()
@@ -363,10 +394,55 @@ describe('FacetFilter', () => {
 
   it('Clear in the menu empties the selection but keeps the menu open', () => {
     render(<Harness initial={{ shared: ['Shared'] }} />)
-    fireEvent.click(screen.getByRole('button', { name: /Filter/ }))
+    fireEvent.click(screen.getByRole('button', { name: /^Filter/ }))
     fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
     expect(screen.getByRole('menu')).toBeTruthy()
     expect(screen.queryByText('Sharing:')).toBeNull()
+  })
+
+  it('closes on Escape and on a click outside', () => {
+    render(<Harness />)
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    fireEvent.mouseDown(document.body)
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+})
+
+describe('submenuPosition', () => {
+  const viewport = { w: 1000, h: 800 }
+  const size = { w: 232, h: 200 }
+
+  it('sits right of the menu, level with its row', () => {
+    const pos = submenuPosition(
+      { top: 100, left: 300, right: 500 },
+      { top: 150, left: 300, right: 500 },
+      size,
+      viewport,
+    )
+    expect(pos).toEqual({ left: 506, top: 144 })
+  })
+
+  it('flips left when the right side cannot hold it', () => {
+    const pos = submenuPosition(
+      { top: 100, left: 600, right: 900 },
+      { top: 150, left: 600, right: 900 },
+      size,
+      viewport,
+    )
+    expect(pos.left).toBe(600 - 6 - 232)
+  })
+
+  it('clamps to the edge when neither side fits, and pulls up from the bottom', () => {
+    const pos = submenuPosition(
+      { top: 0, left: 100, right: 900 },
+      { top: 750, left: 100, right: 900 },
+      size,
+      viewport,
+    )
+    expect(pos).toEqual({ left: 1000 - 8 - 232, top: 800 - 8 - 200 })
   })
 })
 ```
@@ -380,8 +456,34 @@ Expected: FAIL, `Failed to resolve import "./FacetFilter"`.
 
 ```tsx
 // web/src/patterns/FacetFilter.tsx
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { appliedCount, chipValues, facetOptions, type Facet, type FacetSelection } from './facets'
+
+export interface FacetMenu {
+  open: boolean
+  setOpen: (open: boolean) => void
+  openCat: string | null
+  setOpenCat: (key: string | null) => void
+  /** Open the menu with one category's options showing — what a chip does. */
+  openAt: (key: string) => void
+}
+
+/** The Filter menu's open state, lifted so a chip (which sits outside the
+    menu, on the row below the toolbar) can reopen it at its own category. */
+export function useFacetMenu(): FacetMenu {
+  const [open, setOpen] = useState(false)
+  const [openCat, setOpenCat] = useState<string | null>(null)
+  return {
+    open,
+    setOpen,
+    openCat,
+    setOpenCat,
+    openAt: (key) => {
+      setOpen(true)
+      setOpenCat(key)
+    },
+  }
+}
 
 export interface FacetFilterProps<T> {
   label: string
@@ -389,6 +491,60 @@ export interface FacetFilterProps<T> {
   rows: T[]
   selection: FacetSelection
   onChange: (next: FacetSelection) => void
+  /** Shared with `FacetChips` via `useFacetMenu`; the menu keeps its own otherwise. */
+  menu?: FacetMenu
+}
+
+interface Box {
+  top: number
+  left: number
+  right: number
+}
+
+const SUBMENU_GAP = 6
+const SUBMENU_EDGE = 8
+
+/** Where a category's options go — `filter_toolbar.js`'s `placeSubmenu`.
+    `.fbar-cat__pop` is `position: fixed` at 0,0 in the shared stylesheet,
+    so it is placed from live rects: right of the menu panel (flipped left,
+    then clamped, on collision) and level with its own row, pulled back
+    inside the viewport. */
+export function submenuPosition(
+  host: Box,
+  row: Box,
+  size: { w: number; h: number },
+  viewport: { w: number; h: number },
+): { left: number; top: number } {
+  let left = host.right + SUBMENU_GAP
+  if (left + size.w > viewport.w - SUBMENU_EDGE) {
+    const flipped = host.left - SUBMENU_GAP - size.w
+    left =
+      flipped >= SUBMENU_EDGE ? flipped : Math.max(SUBMENU_EDGE, viewport.w - SUBMENU_EDGE - size.w)
+  }
+  let top = row.top - 6
+  if (top + size.h > viewport.h - SUBMENU_EDGE) top = viewport.h - SUBMENU_EDGE - size.h
+  if (top < SUBMENU_EDGE) top = SUBMENU_EDGE
+  return { left: Math.round(left), top: Math.round(top) }
+}
+
+function placeSubmenu(menu: HTMLElement | null, pop: HTMLElement | null) {
+  if (!menu || !pop) return
+  const cat = pop.parentElement
+  // On a phone the stylesheet makes the options `position: static`, stacked
+  // under their row — nothing to place.
+  if (!cat || getComputedStyle(pop).position !== 'fixed') {
+    pop.style.top = ''
+    pop.style.left = ''
+    return
+  }
+  const { left, top } = submenuPosition(
+    menu.getBoundingClientRect(),
+    cat.getBoundingClientRect(),
+    { w: pop.offsetWidth, h: pop.offsetHeight },
+    { w: window.innerWidth, h: window.innerHeight },
+  )
+  pop.style.left = `${left}px`
+  pop.style.top = `${top}px`
 }
 
 function toggle(sel: FacetSelection, key: string, value: string): FacetSelection {
@@ -398,7 +554,8 @@ function toggle(sel: FacetSelection, key: string, value: string): FacetSelection
 }
 
 function without(sel: FacetSelection, key: string): FacetSelection {
-  const { [key]: _dropped, ...rest } = sel
+  const rest = { ...sel }
+  delete rest[key]
   return rest
 }
 
@@ -406,25 +563,50 @@ function without(sel: FacetSelection, key: string): FacetSelection {
     so `css/filter_toolbar.css` styles it unchanged. The menu is rendered
     only while open: the legacy one sits in the DOM `hidden`, and the
     structure gate counts neither. */
-export function FacetFilter<T>({ label, facets, rows, selection, onChange }: FacetFilterProps<T>) {
-  const [open, setOpen] = useState(false)
-  const [openCat, setOpenCat] = useState<string | null>(null)
+export function FacetFilter<T>({
+  label,
+  facets,
+  rows,
+  selection,
+  onChange,
+  menu,
+}: FacetFilterProps<T>) {
+  const own = useFacetMenu()
+  const { open, setOpen, openCat, setOpenCat } = menu ?? own
   const root = useRef<HTMLDivElement>(null)
+  const menuEl = useRef<HTMLDivElement>(null)
+  const popEl = useRef<HTMLDivElement>(null)
   const n = appliedCount(selection)
+
+  // Place the open category's options before paint, and again whenever the
+  // page scrolls or resizes under them (capture phase, as the legacy script).
+  useLayoutEffect(() => {
+    if (!open || openCat === null) return
+    const place = () => placeSubmenu(menuEl.current, popEl.current)
+    place()
+    window.addEventListener('resize', place)
+    window.addEventListener('scroll', place, true)
+    return () => {
+      window.removeEventListener('resize', place)
+      window.removeEventListener('scroll', place, true)
+    }
+  }, [open, openCat])
 
   useEffect(() => {
     if (!open) return
     const onDown = (e: MouseEvent) => {
       if (root.current && !root.current.contains(e.target as Node)) setOpen(false)
     }
-    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
     document.addEventListener('mousedown', onDown)
     document.addEventListener('keydown', onKey)
     return () => {
       document.removeEventListener('mousedown', onDown)
       document.removeEventListener('keydown', onKey)
     }
-  }, [open])
+  }, [open, setOpen])
 
   return (
     <div className="fbar-filter" ref={root}>
@@ -433,9 +615,17 @@ export function FacetFilter<T>({ label, facets, rows, selection, onChange }: Fac
         className="fbar-filter__btn"
         aria-haspopup="true"
         aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
+        onClick={() => setOpen(!open)}
       >
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
           <path d="M4 5h16M7 12h10M10 19h4" />
         </svg>
         Filter
@@ -444,7 +634,7 @@ export function FacetFilter<T>({ label, facets, rows, selection, onChange }: Fac
         </span>
       </button>
       {open && (
-        <div className="fbar-menu fbar-menu--cats" role="menu" aria-label={label}>
+        <div className="fbar-menu fbar-menu--cats" role="menu" aria-label={label} ref={menuEl}>
           {facets.map((f) => {
             const options = facetOptions(rows, f)
             if (options.length === 0) return null
@@ -464,10 +654,24 @@ export function FacetFilter<T>({ label, facets, rows, selection, onChange }: Fac
                     <span className="fbar-cat__n" hidden={picked.length === 0}>
                       {picked.length}
                     </span>
+                    <svg
+                      className="fbar-cat__caret"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      aria-hidden="true"
+                    >
+                      <path
+                        d="m9 6 6 6-6 6"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
                   </span>
                 </button>
                 {catOpen && (
-                  <div className="fbar-cat__pop">
+                  <div className="fbar-cat__pop" ref={popEl}>
                     {options.map((v) => (
                       <label className="fbar-menu__opt" key={v}>
                         <input
@@ -497,25 +701,40 @@ export function FacetFilter<T>({ label, facets, rows, selection, onChange }: Fac
   )
 }
 
-/** One chip per facet with anything applied, then "Clear all". Nothing at rest. */
-export function FacetChips<T>({ facets, selection, onChange }: Omit<FacetFilterProps<T>, 'label'>) {
+export interface FacetChipsProps<T> {
+  facets: Facet<T>[]
+  selection: FacetSelection
+  onChange: (next: FacetSelection) => void
+  /** A chip's label reopens the Filter menu at its category (`FacetMenu.openAt`). */
+  onEdit?: (key: string) => void
+}
+
+/** One chip per facet with anything applied, then "Clear all". Nothing at
+    rest — the legacy row is `hidden` then, so the structure gate sees the same. */
+export function FacetChips<T>({ facets, selection, onChange, onEdit }: FacetChipsProps<T>) {
   const applied = facets.filter((f) => (selection[f.key]?.length ?? 0) > 0)
   if (applied.length === 0) return null
   return (
     <div className="fbar-chips">
       {applied.map((f) => {
-        const vals = selection[f.key]!
+        const vals = selection[f.key] ?? []
         const full = `${f.label}: ${vals.join(', ')}`
         return (
           <span className="fbar-chip" data-chip={f.key} key={f.key}>
-            <span className="fbar-chip__edit" title={full}>
+            <button
+              type="button"
+              className="fbar-chip__edit"
+              title={full}
+              aria-label={`Edit filter — ${full}`}
+              onClick={() => onEdit?.(f.key)}
+            >
               <span className="fbar-chip__label">{f.label}:</span>
               <span className="fbar-chip__vals">{chipValues(vals)}</span>
-            </span>
+            </button>
             <button
               type="button"
               className="fbar-chip__x"
-              aria-label={`Clear ${full} filter`}
+              aria-label={`Clear ${f.label} filter`}
               onClick={() => onChange(without(selection, f.key))}
             >
               ×
@@ -523,7 +742,7 @@ export function FacetChips<T>({ facets, selection, onChange }: Omit<FacetFilterP
           </span>
         )
       })}
-      <button type="button" className="fbar-chip-clear" onClick={() => onChange({})}>
+      <button type="button" className="fbar-chips__clear" onClick={() => onChange({})}>
         Clear all
       </button>
     </div>
@@ -531,12 +750,10 @@ export function FacetChips<T>({ facets, selection, onChange }: Omit<FacetFilterP
 }
 ```
 
-Before committing, check the legacy chip markup by running `grep -n "fbar-chip-clear\|chipClearEl.className" app/web/static/js/filter_toolbar.js`. Use the exact class that file puts on the `Clear all` element, and make the chip's `.fbar-chip__edit` the same element type as there (a `button` or a `span`). The structure gate counts buttons, so a mismatch fails the flip in Task 9.
-
 - [ ] **Step 4: Run the test and confirm it passes**
 
 Run: `pnpm --dir web vitest run src/patterns/FacetFilter.test.tsx`
-Expected: PASS, 5 tests.
+Expected: PASS, 11 tests.
 
 - [ ] **Step 5: Commit**
 
@@ -549,6 +766,7 @@ git commit -m "Add FacetFilter pattern: Filter menu, chips and Clear all"
 
 **Files:**
 - Create: `web/src/patterns/IndexSection.tsx`
+- Modify: `web/src/patterns/IndexBody.tsx` (the class hooks and `footer` below)
 - Test: `web/src/patterns/IndexSection.test.tsx`
 
 **Interfaces:**
@@ -557,20 +775,32 @@ git commit -m "Add FacetFilter pattern: Filter menu, chips and Clear all"
 
 ```ts
 export interface IndexSectionProps<T> {
+  /** Extra class on the section, for page CSS keyed on the legacy wrapper
+      (e.g. `adp-section`). */
+  className?: string
   title: ReactNode
-  /** Trailing head readout, e.g. "3 packages". */
+  /** Trailing head readout, e.g. "3 packages" (`.apg-sechead__count`). */
   meta?: ReactNode
   /** Links or buttons in the section head (`.apg-sechead__end`). */
   actions?: ReactNode
   query: QueryLike<T[]>
   search?: IndexSearch<T>
-  facets?: { label: string; list: Facet<T>[]; selection: FacetSelection; onChange: (s: FacetSelection) => void }
+  facets?: {
+    label: string
+    list: Facet<T>[]
+    selection: FacetSelection
+    onChange: (s: FacetSelection) => void
+  }
   /** Filtered-count readout at the toolbar's end; `countText` from facets.ts. */
   count?: { noun: string }
   /** Toolbar group aria-label, e.g. "Search and filter data packages". */
   toolbarLabel?: string
   /** Replaces the whole toolbar + body when the query returned no rows. */
   empty?: ReactNode
+  /** When search or facets match nothing: the header row stays and this
+      renders under the table, as the legacy `.adp-noresults`. Without it the
+      body's `messages.nothingFound` fills a row inside the table. */
+  nothingFound?: ReactNode
   body: Omit<IndexBodyProps<T>, 'rows' | 'state'>
 }
 ```
@@ -579,6 +809,24 @@ export interface IndexSectionProps<T> {
 - A section is always rendered, head included. Legacy shows the head, with its title and actions, even when the list is empty.
 - The toolbar and table render only when the query returned rows. On an empty query, `empty` renders in place of the toolbar and the table. That is legacy's `{% if package_cards %}…{% else %}<div class="empty-state">`. Loading and failed states go through `IndexBody`'s messages as today.
 - When facets or search leave no rows, the body gets `nothing_found`. This extends `deriveState`: `nothing_found` fires when a search term is set or any facet is applied.
+- With `nothingFound` set, that state keeps the header row and renders the message under the table, inside `.data-table-wrap`. This matches the legacy page, which hides the rows and shows `div.adp-noresults` after `</table>`. Without it, the body's `messages.nothingFound` fills a row inside the table, as before.
+- `className` joins `index-section`. The page passes `adp-section`, because the extracted CSS keys the container query and toolbar spacing on it (`.adp-section .data-table-wrap`, `.adp-section .fbar`).
+
+**`IndexBody` hooks.** The legacy tables carry their own classes: `adp-table`, a `<colgroup>` of `adp-col--*` (or inline widths), `th.adp-cell--cat` / `th.adp-cell--act` and header `title`s. Page CSS depends on them, including `table-layout: fixed` widths and a container query that hides Category under 900px. `IndexBody` passes them through rather than the page restyling:
+
+```ts
+export interface Column<T> {
+  // …existing id, header, cell, className
+  headClassName?: string
+  headTitle?: string
+  col?: { className?: string; width?: string }   // any column with one renders the <colgroup>
+}
+export type ActionsColumn = Pick<Column<unknown>, 'className' | 'headClassName' | 'col'>
+// IndexBodyProps<T> gains:
+  tableExtraClassName?: string   // joined after tableClassName
+  actionsColumn?: ActionsColumn  // the Actions th/td default to 'num' without it
+  footer?: ReactNode             // inside .data-table-wrap, after </table>
+```
 
 - [ ] **Step 1: Write the failing test**
 
@@ -590,30 +838,66 @@ import { describe, expect, it } from 'vitest'
 import { IndexSection } from './IndexSection'
 import type { FacetSelection } from './facets'
 
-interface Row { id: string; name: string; shared: string }
+interface Row {
+  id: string
+  name: string
+  shared: string
+}
 const ok = (data: Row[]) => ({ data, isPending: false, isError: false })
 const rows: Row[] = [
   { id: '1', name: 'Revenue', shared: 'Shared' },
   { id: '2', name: 'Churn', shared: 'Not shared' },
 ]
 
-function Harness({ data = rows }: { data?: Row[] }) {
+function Harness({ data = rows, below = false }: { data?: Row[]; below?: boolean }) {
   const [term, setTerm] = useState('')
   const [sel, setSel] = useState<FacetSelection>({})
   return (
     <IndexSection<Row>
+      className="adp-section"
       title="Data Packages"
       actions={<a href="/admin/data-packages/new?from=admin">+ New package</a>}
       query={ok(data)}
       toolbarLabel="Search and filter data packages"
-      search={{ label: 'Search data packages', placeholder: 'Search packages…', value: term, onChange: setTerm, matches: (r, t) => r.name.toLowerCase().includes(t.toLowerCase()) }}
-      facets={{ label: 'Filter data packages', list: [{ key: 'shared', label: 'Sharing', values: (r) => [r.shared] }], selection: sel, onChange: setSel }}
+      search={{
+        label: 'Search data packages',
+        placeholder: 'Search packages…',
+        value: term,
+        onChange: setTerm,
+        matches: (r, t) => r.name.toLowerCase().includes(t.toLowerCase()),
+      }}
+      facets={{
+        label: 'Filter data packages',
+        list: [{ key: 'shared', label: 'Sharing', values: (r) => [r.shared] }],
+        selection: sel,
+        onChange: setSel,
+      }}
       count={{ noun: 'package' }}
-      empty={<div className="empty-state"><h3>No Data Packages yet</h3></div>}
+      nothingFound={
+        below ? <div className="adp-noresults">No packages match these filters.</div> : undefined
+      }
+      empty={
+        <div className="empty-state">
+          <h3>No Data Packages yet</h3>
+        </div>
+      }
       body={{
-        columns: [{ id: 'name', header: 'Package', cell: (r) => r.name }],
+        columns: [
+          {
+            id: 'name',
+            header: 'Package',
+            cell: (r) => r.name,
+            headClassName: 'adp-cell--pkg',
+            col: { className: 'adp-col--pkg' },
+          },
+        ],
+        tableExtraClassName: 'adp-table',
         rowKey: (r) => r.id,
-        messages: { loading: 'Loading…', empty: 'None', nothingFound: 'No packages match these filters.' },
+        messages: {
+          loading: 'Loading…',
+          empty: 'None',
+          nothingFound: 'No packages match these filters.',
+        },
       }}
     />
   )
@@ -649,6 +933,23 @@ describe('IndexSection', () => {
     expect(screen.queryByRole('searchbox')).toBeNull()
     expect(screen.getByRole('heading', { name: 'No Data Packages yet' })).toBeTruthy()
   })
+
+  it('puts a nothingFound slot under the table, keeping the header row', () => {
+    const { container } = render(<Harness data={[rows[0]!]} below />)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zzz' } })
+    const wrap = container.querySelector('.data-table-wrap')!
+    expect(wrap.querySelector('table + .adp-noresults')).toBeTruthy()
+    expect(wrap.querySelectorAll('tbody tr')).toHaveLength(0)
+    expect(screen.getByRole('columnheader', { name: 'Package' })).toBeTruthy()
+  })
+
+  it('passes page class hooks through to the section, table, colgroup and headers', () => {
+    const { container } = render(<Harness />)
+    expect(container.querySelector('section')!.className).toBe('index-section adp-section')
+    expect(container.querySelector('table')!.className).toBe('data-table adp-table')
+    expect(container.querySelector('colgroup > col.adp-col--pkg')).toBeTruthy()
+    expect(container.querySelector('th.adp-cell--pkg')).toBeTruthy()
+  })
 })
 ```
 
@@ -662,15 +963,20 @@ Expected: FAIL, `Failed to resolve import "./IndexSection"`.
 ```tsx
 // web/src/patterns/IndexSection.tsx
 import type { ReactNode } from 'react'
-import { FacetChips, FacetFilter } from './FacetFilter'
+import { FacetChips, FacetFilter, useFacetMenu } from './FacetFilter'
 import { applyFacets, appliedCount, countText, type Facet, type FacetSelection } from './facets'
 import { IndexBody, type IndexBodyProps } from './IndexBody'
 import type { IndexSearch, QueryLike } from './IndexPage'
 import type { ViewState } from './StateView'
 
 export interface IndexSectionProps<T> {
+  /** Extra class on the section, for page CSS keyed on the legacy wrapper
+      (e.g. `adp-section`). */
+  className?: string
   title: ReactNode
+  /** Trailing head readout, e.g. "3 packages" (`.apg-sechead__count`). */
   meta?: ReactNode
+  /** Links or buttons in the section head (`.apg-sechead__end`). */
   actions?: ReactNode
   query: QueryLike<T[]>
   search?: IndexSearch<T>
@@ -680,9 +986,16 @@ export interface IndexSectionProps<T> {
     selection: FacetSelection
     onChange: (s: FacetSelection) => void
   }
+  /** Filtered-count readout at the toolbar's end; `countText` from facets.ts. */
   count?: { noun: string }
+  /** Toolbar group aria-label, e.g. "Search and filter data packages". */
   toolbarLabel?: string
+  /** Replaces the whole toolbar + body when the query returned no rows. */
   empty?: ReactNode
+  /** When search or facets match nothing: the header row stays and this
+      renders under the table, as the legacy `.adp-noresults`. Without it the
+      body's `messages.nothingFound` fills a row inside the table. */
+  nothingFound?: ReactNode
   body: Omit<IndexBodyProps<T>, 'rows' | 'state'>
 }
 
@@ -696,8 +1009,11 @@ function sectionState<T>(query: QueryLike<T[]>, rows: T[], narrowed: boolean): V
 
 /** One titled list inside an IndexPage: an `.apg-sechead` head, an `.fbar`
     toolbar (search, facets, count), the chip row, and an IndexBody. A page
-    with several lists passes several of these to `IndexPage`'s `sections`. */
+    with several lists passes several of these to `IndexPage`'s `sections`.
+    The head always renders; an empty query swaps the toolbar and table for
+    `empty`, as the legacy `{% if … %}…{% else %}<div class="empty-state">`. */
 export function IndexSection<T>({
+  className,
   title,
   meta,
   actions,
@@ -707,8 +1023,10 @@ export function IndexSection<T>({
   count,
   toolbarLabel,
   empty,
+  nothingFound,
   body,
 }: IndexSectionProps<T>) {
+  const menu = useFacetMenu()
   const all = query.data ?? []
   const term = search?.value.trim() ?? ''
   const searched = search && term !== '' ? all.filter((r) => search.matches(r, term)) : all
@@ -716,23 +1034,37 @@ export function IndexSection<T>({
   const narrowed = term !== '' || (facets ? appliedCount(facets.selection) > 0 : false)
   const state = sectionState(query, rows, narrowed)
   const showEmpty = state === 'empty' && empty !== undefined
+  const showToolbar = state === 'ready' || state === 'nothing_found'
+  const belowTable = state === 'nothing_found' && nothingFound !== undefined
 
   return (
-    <section className="index-section">
+    <section className={className ? `index-section ${className}` : 'index-section'}>
       <div className="apg-sechead">
         <h2 className="apg-sechead__title">{title}</h2>
-        {meta && <span className="apg-sechead__meta">{meta}</span>}
+        {meta && <span className="apg-sechead__count">{meta}</span>}
         {actions && <span className="apg-sechead__end">{actions}</span>}
       </div>
       {showEmpty ? (
         empty
       ) : (
         <>
-          {state === 'ready' || state === 'nothing_found' ? (
+          {showToolbar && (
             <>
               <div className="fbar" role="group" aria-label={toolbarLabel}>
                 {search && (
                   <div className="fbar__search" role="search">
+                    <svg
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      aria-hidden="true"
+                    >
+                      <circle cx="11" cy="11" r="7" />
+                      <path d="M21 21l-4.3-4.3" />
+                    </svg>
                     <input
                       type="search"
                       placeholder={search.placeholder}
@@ -750,25 +1082,33 @@ export function IndexSection<T>({
                     rows={all}
                     selection={facets.selection}
                     onChange={facets.onChange}
+                    menu={menu}
                   />
                 )}
                 {count && (
                   <span className="fbar__end">
-                    <span className="fbar__count">{countText(rows.length, all.length, count.noun)}</span>
+                    <span className="fbar__count">
+                      {countText(rows.length, all.length, count.noun)}
+                    </span>
                   </span>
                 )}
               </div>
               {facets && (
                 <FacetChips
                   facets={facets.list}
-                  rows={all}
                   selection={facets.selection}
                   onChange={facets.onChange}
+                  onEdit={menu.openAt}
                 />
               )}
             </>
-          ) : null}
-          <IndexBody {...body} rows={rows} state={state} />
+          )}
+          <IndexBody
+            {...body}
+            rows={rows}
+            state={belowTable ? 'ready' : state}
+            footer={belowTable ? nothingFound : undefined}
+          />
         </>
       )}
     </section>
@@ -781,12 +1121,12 @@ Before committing, check the legacy section head's markup (title element and cla
 - [ ] **Step 4: Run the test and confirm it passes**
 
 Run: `pnpm --dir web vitest run src/patterns/IndexSection.test.tsx`
-Expected: PASS, 4 tests.
+Expected: PASS, 6 tests.
 
 - [ ] **Step 5: Commit**
 
 ```bash
-git add web/src/patterns/IndexSection.tsx web/src/patterns/IndexSection.test.tsx
+git add web/src/patterns/IndexSection.tsx web/src/patterns/IndexSection.test.tsx web/src/patterns/IndexBody.tsx
 git commit -m "Add IndexSection pattern: titled list with toolbar, facets and empty state"
 ```
 
@@ -804,7 +1144,7 @@ git commit -m "Add IndexSection pattern: titled list with toolbar, facets and em
     - `IndexPageBase = { header; intro?; notice?; children? }`
     - `IndexPageSingle<T> = { query; search?; primaryAction?; body; sections?: never }`
     - `IndexPageSections = { sections: ReactNode; query?: never; search?: never; primaryAction?: never; body?: never }`
-  - `index.ts` also exports `IndexSection`, `FacetFilter`, `FacetChips`, the types `Facet`, `FacetSelection` and `IndexSectionProps`, and `countText`.
+  - `index.ts` also exports `IndexSection`, `FacetFilter`, `FacetChips`, `useFacetMenu`, the types `Facet`, `FacetSelection`, `FacetMenu`, `IndexSectionProps` and `ActionsColumn`, and `countText`.
 
 - [ ] **Step 1: Write the failing test** (append to `IndexPage.test.tsx`)
 
@@ -915,7 +1255,7 @@ function SingleList<T>({ query, search, primaryAction, body }: IndexPageSingle<T
 }
 ```
 
-Call it as `<SingleList {...(props as IndexPageSingle<T>)} />`, since TypeScript does not narrow a spread of the union on its own. Add the exports to `index.ts`. Add `.index-section + .index-section { margin-top: var(--ds-space-8); }` to `patterns.css`, using the token the file already uses for vertical rhythm (`grep -n "ds-space" web/src/patterns/patterns.css`).
+Call it as `<SingleList {...(props as IndexPageSingle<T>)} />`, since TypeScript does not narrow a spread of the union on its own. Add the exports to `index.ts`. Add `.index-section + .index-section { margin-top: 28px; }` to `patterns.css`, the legacy `.adp-section` rhythm. The file has no `--ds-space-*` tokens, so the value is literal, like its neighbours.
 
 - [ ] **Step 4: Run the whole pattern suite and confirm it passes**
 
@@ -957,6 +1297,7 @@ Branch from `main` once PR 1 has merged. **Do not stack it on PR 1's branch.** T
 - Modify: `app/api/data_packages.py`
 - Modify: `src/audit_posture.py`
 - Modify: `tests/test_documentation_api_triple_surface.py`
+- Modify: `tests/db_pg/test_endpoints_smoke.py`
 - Test: `tests/test_api_data_packages_overview.py`
 
 **Interfaces:**
@@ -1145,9 +1486,45 @@ Use the `_get_db` dependency the file's other routes already use (`grep -n "Depe
 
 Declare the posture in `src/audit_posture.py` next to the `/{pkg_id}/overview` entry C added, with the same exempt reason (a read of admin inventory). Add the path to the REST-only reasons in `tests/test_documentation_api_triple_surface.py`, reusing the reason constant C's overview route uses. Then run `make update-openapi-snapshot`, restore `info.version` to `1.3.0` in the snapshot, and run `pnpm --dir web gen:api`.
 
+**Smoke coverage on both backends.** The new route is a new endpoint, so the sync-map's smoke row applies. `tests/test_api_data_packages_overview.py` runs on DuckDB only. The Postgres path is the one that differs, because grants and memory domains are read through different repositories there. Extend the existing `TestDataPackageOverviewSmoke` class in `tests/db_pg/test_endpoints_smoke.py` rather than adding a class:
+
+```python
+    COVERED_ROUTES = {
+        "GET /api/admin/data-packages/{pkg_id}/overview",
+        "GET /api/admin/data-packages/overview",
+    }
+
+    def test_index_overview_lists_a_shared_package(self, seeded_app_both):
+        s = seeded_app_both
+        client = s["client"]
+        headers = _admin_headers(s)
+        pkg = client.post(
+            "/api/admin/data-packages", json={"name": "Index Smoke", "slug": "index-smoke"}, headers=headers
+        )
+        assert pkg.status_code == 201, pkg.text
+        grp = client.post("/api/admin/groups", json={"name": "IndexSmokeGroup"}, headers=headers)
+        assert grp.status_code == 201, grp.text
+        rg = client.post(
+            "/api/admin/grants",
+            json={"group_id": grp.json()["id"], "resource_type": "data_package", "resource_id": pkg.json()["id"]},
+            headers=headers,
+        )
+        assert rg.status_code in (200, 201), rg.text
+
+        r = client.get("/api/admin/data-packages/overview", headers=headers)
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert set(body) == {"packages", "domains", "unpackaged_tables"}
+        row = next(p for p in body["packages"] if p["id"] == pkg.json()["id"])
+        assert [sh["group_name"] for sh in row["sharing"]] == ["IndexSmokeGroup"]
+        assert client.get("/api/admin/data-packages/overview", headers=_analyst_headers(s)).status_code == 403
+```
+
+Take the grant body from the existing `test_overview_with_a_synced_table_and_a_member_who_pulled` in the same class; if it passes `requirement`, pass it here too.
+
 - [ ] **Step 4: Run the tests and confirm they pass**
 
-Run: `.venv/bin/pytest tests/test_api_data_packages_overview.py tests/test_web_admin_data_packages*.py tests/test_audit_read_posture.py tests/test_documentation_api_triple_surface.py -q`
+Run: `.venv/bin/pytest tests/test_api_data_packages_overview.py tests/test_web_admin_data_packages*.py tests/test_audit_read_posture.py tests/test_documentation_api_triple_surface.py -q` and, with Postgres available, `.venv/bin/pytest tests/db_pg/test_endpoints_smoke.py -k "DataPackageOverview" -q`
 Expected: PASS. The existing Jinja page tests pass unchanged, which proves the lift kept behaviour.
 
 - [ ] **Step 5: Commit**
@@ -1184,7 +1561,7 @@ git commit -m "Add data-packages overview read model; the Jinja page renders fro
 - Produces:
   - `overviewApi(api).get(): Promise<DataPackagesOverview>`
   - `PACKAGE_COLUMNS: Column<OverviewPackage>[]` and `DOMAIN_COLUMNS: Column<OverviewDomain>[]`
-  - `packageRowActions(row): ReactNode`
+  - `packageRowActions(row): ReactNode` and `PACKAGE_ACTIONS_COLUMN: ActionsColumn`
   - `PACKAGE_FACETS: Facet<OverviewPackage>[]` and `DOMAIN_FACETS: Facet<OverviewDomain>[]`
   - `matchesPackage(row, term)` and `matchesDomain(row, term)`
   - `shareReadout(shares): ReactNode`
@@ -1197,6 +1574,11 @@ git commit -m "Add data-packages overview read model; the Jinja page renders fro
 - **Category cell.** Read the template's `adp-cell--cat` cell for the empty-category glyph, which is an em dash or blank.
 - **Shared with.** The `share_readout` macro: one group is named, several read `N groups`, none reads `Not shared`. Copy the macro's exact text and `title`s from the template (`grep -n "macro share_readout" -A30 app/web/templates/admin_data_packages.html`).
 - **Actions.** `<a class="btn btn-secondary btn-sm" href="/admin/data-packages/{id}/edit?from=admin">Edit</a>`. Check the classes in the template.
+- **Table hooks.** Each column carries the legacy classes through the `IndexBody` hooks from Task 3, because `admin_data_packages.css` keys widths and the Category hide on them:
+  - packages: `col: { className: 'adp-col--pkg' | 'adp-col--tables' | 'adp-col--cat' | 'adp-col--shared' }`; Category also gets `className` and `headClassName` `adp-cell--cat`;
+  - `PACKAGE_ACTIONS_COLUMN = { className: 'adp-cell--act', headClassName: 'adp-cell--act', col: { className: 'adp-col--act' } }`;
+  - domains: `col: { width: '52%' | '14%' | '34%' }`, the template's inline widths;
+  - `headTitle` on Tables (`Tables assigned to this package — a package with none delivers nothing`), Items (`Memory items in this domain — a domain with none delivers nothing`) and both Shared with headers (`Groups this package is granted to, and what it does in their workspace`, `Groups this domain is granted to, …`), copied from the template.
 - **Domains.** The same shape, with the memory glyph. The Items cell shows `<span class="adp-chip adp-chip--warn" title="This domain holds no memory items yet"><span>None</span></span>` when empty, and there is no actions column.
 
 **Facets:**
@@ -1213,7 +1595,9 @@ The search term matches the lowercased `name + ' ' + description + ' ' + categor
 // web/src/features/data-packages-index/columns.test.tsx
 import { render, screen } from '@testing-library/react'
 import { describe, expect, it } from 'vitest'
-import { PACKAGE_COLUMNS, PACKAGE_FACETS, matchesPackage, shareReadout } from './columns'
+import {
+  DOMAIN_COLUMNS, PACKAGE_ACTIONS_COLUMN, PACKAGE_COLUMNS, PACKAGE_FACETS, matchesPackage, shareReadout,
+} from './columns'
 import type { OverviewPackage } from './types'
 
 const base: OverviewPackage = {
@@ -1234,6 +1618,22 @@ describe('package columns', () => {
   it('shows the count otherwise', () => {
     cell('tables', { ...base, table_count: 4 })
     expect(screen.getByText('4')).toBeTruthy()
+  })
+})
+
+describe('table hooks', () => {
+  it('carries the legacy column classes and header titles', () => {
+    const by = (id: string) => PACKAGE_COLUMNS.find((c) => c.id === id)!
+    expect(PACKAGE_COLUMNS.map((c) => c.col?.className)).toEqual([
+      'adp-col--pkg', 'adp-col--tables', 'adp-col--cat', 'adp-col--shared',
+    ])
+    expect(by('cat').headClassName).toBe('adp-cell--cat')
+    expect(by('cat').className).toBe('adp-cell--cat')
+    expect(by('tables').headTitle).toBe('Tables assigned to this package — a package with none delivers nothing')
+    expect(PACKAGE_ACTIONS_COLUMN).toEqual({
+      className: 'adp-cell--act', headClassName: 'adp-cell--act', col: { className: 'adp-col--act' },
+    })
+    expect(DOMAIN_COLUMNS.map((c) => c.col?.width)).toEqual(['52%', '14%', '34%'])
   })
 })
 
@@ -1322,7 +1722,9 @@ git commit -m "Add data-packages index columns, facets and API client"
   - the head actions `Suggest packages by bucket` and `+ New package`;
   - both search boxes by label, `Search data packages` and the domain one from the template;
   - the counts `1 package` and `1 domain`;
-  - with an overview of zero packages, the h3 `No Data Packages yet` and `Create the first one`, and no package search box.
+  - with an overview of zero packages, the h3 `No Data Packages yet` and `Create the first one`, and no package search box;
+  - typing `zzz` into `Search data packages` keeps the packages header row, renders no body row, and shows `No packages match these filters.` in a `div.adp-noresults` that follows the `table.adp-table`;
+  - the packages table carries `data-table adp-table data-table--pinned-actions` and a five-`col` colgroup, and each section is `section.index-section.adp-section`.
 
 - [ ] **Step 2: Run the test and confirm it fails.** Run `pnpm --dir web vitest run src/routes/admin/data-packages/index.test.tsx`. It fails with no route.
 
@@ -1340,6 +1742,7 @@ import {
   DOMAIN_FACETS,
   matchesDomain,
   matchesPackage,
+  PACKAGE_ACTIONS_COLUMN,
   PACKAGE_COLUMNS,
   PACKAGE_FACETS,
   packageRowActions,
@@ -1389,6 +1792,7 @@ function DataPackagesIndexRoute() {
                 </a>
               </>
             }
+            className="adp-section"
             query={pick('packages')}
             toolbarLabel="Search and filter data packages"
             search={{ label: 'Search data packages', placeholder: 'Search packages…', value: pkgTerm, onChange: setPkgTerm, matches: matchesPackage }}
@@ -1400,16 +1804,20 @@ function DataPackagesIndexRoute() {
                 {/* the template's paragraph + "Create the first one" link, verbatim */}
               </div>
             }
+            nothingFound={<div className="adp-noresults">No packages match these filters.</div>}
             body={{
               columns: PACKAGE_COLUMNS,
               rowKey: (r) => r.id,
               rowActions: packageRowActions,
               pinnedActions: true,
-              messages: { loading: 'Loading data packages…', empty: '', nothingFound: 'No packages match these filters.' },
+              tableExtraClassName: 'adp-table',
+              actionsColumn: PACKAGE_ACTIONS_COLUMN,
+              messages: { loading: 'Loading data packages…', empty: '' },
             }}
           />
           <IndexSection
             title="Memory Domains"
+            className="adp-section"
             query={pick('domains')}
             toolbarLabel="Search and filter memory domains"
             search={{ label: 'Search memory domains', placeholder: 'Search domains…', value: domTerm, onChange: setDomTerm, matches: matchesDomain }}
@@ -1423,10 +1831,12 @@ function DataPackagesIndexRoute() {
                 </p>
               </div>
             }
+            nothingFound={<div className="adp-noresults">No memory domains match these filters.</div>}
             body={{
               columns: DOMAIN_COLUMNS,
               rowKey: (r) => r.id,
-              messages: { loading: 'Loading memory domains…', empty: '', nothingFound: 'No memory domains match these filters.' },
+              tableExtraClassName: 'adp-table',
+              messages: { loading: 'Loading memory domains…', empty: '' },
             }}
           />
         </>
@@ -1447,11 +1857,11 @@ Add the `web/spa-routes.json` entry:
   "title": "Data Packages & Memory Domains",
   "chrome": "admin",
   "admin": true,
-  "stylesheets": ["css/filter_toolbar.css", "css/admin_data_packages.css"]
+  "stylesheets": ["css/filter_toolbar.css", "css/catalog_card.css", "css/admin_data_packages.css"]
 }
 ```
 
-Keep the title identical to the Jinja page's `<title>`. Then run `python3 scripts/list_web_routes.py` to confirm there is no drift.
+Keep the title identical to the Jinja page's `<title>`. The stylesheets are the template's own `<link>`s in the same order: `filter_toolbar.css` and `catalog_card.css` (lines 52–53), then the sheet Task 6 extracts. Check with `grep -n 'rel="stylesheet"' app/web/templates/admin_data_packages.html` before committing. Then run `python3 scripts/list_web_routes.py` to confirm there is no drift.
 
 - [ ] **Step 4: Run the route test and `pnpm --dir web check`, and confirm they pass.** Initial JS stays under 150 KB gzip, and the page chunk shows as its own lazy file in the build output.
 
@@ -1469,18 +1879,82 @@ git commit -m "Add React route for /admin/data-packages (not yet flipped)"
 - Modify: `tests/test_web_admin_data_packages*.py`, `tests/test_api_data_packages_overview.py::test_page_and_api_agree`: the HTML assertions move to `/_legacy/admin/data-packages`
 - Modify: `web/gates/pages.json`, `web/gates/a11y-allowlist.json` if a re-record is needed
 - Modify: `docs/frontend-spa.md`, the "Pilot scorecard"
+- Create: `web/gates/data-packages-filters.spec.ts`
 - Create: `changelog.d/spa-admin-data-packages-index.md`
 
 - [ ] **Step 1: Flip** the entry to `"spa": true`. Re-point every Jinja HTML assertion to `/_legacy/admin/data-packages`. Find them with `grep -rln '"/admin/data-packages"' tests/`, and note that `/admin/data-packages/new` and `/{id}` stay as they are. Run `.venv/bin/pytest tests/test_spa_role_parity.py tests/test_spa_shell.py tests/test_web_admin_data_packages*.py -q`.
   Expected: PASS. Five roles get identical status codes and redirects on both twins, and the literal sibling `/admin/data-packages/new` still resolves to Jinja.
 - [ ] **Step 2: Gates, both with data and empty.** Run `AGNES_GATES_PORT=8102 web/gates/serve.sh start && pnpm --dir web gates`. The instance setup seeds one shared package, so the structure gate compares the filled page. Then compare the empty state once by hand: on a fresh `DATA_DIR` with no packages, open `/admin/data-packages` and `/_legacy/admin/data-packages` and compare the visible text.
   Expected: structure PASS, a11y no worse than legacy, and pixel advisory only.
-- [ ] **Step 3: Exercise the filter by hand**, because the structure gate sees only the resting state. On both twins:
-  - open Filter;
-  - choose Sharing → Not shared, and check the count, the chip and the badge;
-  - clear it from the chip;
-  - search `zzz` and check the no-results text.
-  Record the result in the PR body.
+- [ ] **Step 3: Gate the filtered states.** The structure gate sees only the resting page, with the menu closed and nothing applied. A filtered or nothing-found state that drifts from legacy would pass it. Add a Playwright spec that drives both twins through the same steps and compares what they show:
+
+```ts
+// web/gates/data-packages-filters.spec.ts
+import { expect, test, type Page } from '@playwright/test'
+import { loadManifest } from './lib/manifest'
+import { gotoSettled, installClock, runSeed } from './lib/render'
+
+const manifest = loadManifest()
+const PATH = '/admin/data-packages'
+const entry = manifest.pages.find((p) => p.path === PATH)!
+
+interface Seen {
+  count: string
+  badge: string
+  chip: string
+  noResults: string
+  headerCells: number
+}
+
+// Everything is scoped to the first section: the packages list.
+async function walk(page: Page, path: string): Promise<Seen[]> {
+  await gotoSettled(page, path, entry)
+  const pkg = page.locator('.adp-section').first()
+  const seen: Seen[] = []
+  const read = async () =>
+    seen.push({
+      count: (await pkg.locator('.fbar__count').textContent())?.trim() ?? '',
+      badge: (await pkg.locator('.fbar-filter__n').isVisible())
+        ? ((await pkg.locator('.fbar-filter__n').textContent())?.trim() ?? '')
+        : '',
+      chip: (await pkg.locator('.fbar-chip').count())
+        ? ((await pkg.locator('.fbar-chip__edit').first().getAttribute('aria-label')) ?? '')
+        : '',
+      noResults: (await pkg.locator('.adp-noresults').isVisible())
+        ? ((await pkg.locator('.adp-noresults').textContent())?.trim() ?? '')
+        : '',
+      headerCells: await pkg.locator('thead th').count(),
+    })
+
+  await pkg.getByRole('button', { name: /^Filter/ }).click()
+  await pkg.getByRole('button', { name: /^Sharing/ }).click()
+  await page.getByRole('checkbox', { name: 'Shared', exact: true }).check()
+  await pkg.getByRole('button', { name: 'Done' }).click()
+  await read() // filtered: badge 1, one chip, "V of N packages"
+
+  await pkg.getByRole('button', { name: 'Clear Sharing filter' }).click()
+  await read() // cleared: no badge, no chip
+
+  await pkg.getByRole('searchbox', { name: 'Search data packages' }).fill('zzz')
+  await read() // nothing found: header kept, .adp-noresults shown
+  return seen
+}
+
+test('/admin/data-packages filters behave as /_legacy/admin/data-packages', async ({ page }) => {
+  await installClock(page, entry, manifest)
+  const path = await runSeed(page, entry, manifest)
+  const react = await walk(page, path)
+  const legacy = await walk(page, `/_legacy${path}`)
+  expect(react).toEqual(legacy)
+  expect(react[0].badge).toBe('1')
+  expect(react[0].chip).toBe('Edit filter — Sharing: Shared')
+  expect(react[2].noResults).toBe('No packages match these filters.')
+  expect(react[2].headerCells).toBeGreaterThan(0)
+})
+```
+
+The seed shares one package, so `Shared` is always offered. Run `AGNES_GATES_BASE_URL=http://127.0.0.1:8102 pnpm --dir web exec playwright test data-packages-filters`. Expected: PASS. If a legacy locator differs from the one above (the legacy search box, for example, may not have the searchbox role), fix the locator so it finds the element on both twins. Never special-case one twin.
+
 - [ ] **Step 4: Scorecard row.** Add a row under "Pilot scorecard" in `docs/frontend-spa.md` for `/admin/data-packages`, using the columns the existing rows use. Also record the numbers the earlier row left out, from `created_at` to `mergedAt`:
   - wall-clock from the first commit to merge;
   - the number of Devin review rounds and threads;
