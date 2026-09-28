@@ -1908,6 +1908,11 @@
       const submitBtn = $("pd-comments-submit");
       const canManage = wrap.dataset.canManage === "true";
       const reviewUrl = wrap.dataset.reviewUrl || "";
+      // "Incorporate into a new version": the "Discuss in Agnes" address
+      // (`/chat?artifact=<share id>`), stamped by the router only for an
+      // Editor who may start a chat on an artifact that still takes a
+      // version. Empty → no such button on any row.
+      const foldUrl = wrap.dataset.foldUrl || "";
       const liveVersions = (wrap.dataset.liveVersions || "").split(",").filter(Boolean)
         .map(function (n) { return parseInt(n, 10); }).sort(function (a, b) { return b - a; });
 
@@ -1941,6 +1946,17 @@
       function actionsFor(row) {
         const bar = el("div", "pd-comments__actions");
         if (canManage && row.status === "open") {
+          if (foldUrl) {
+            // Same tab, and the link carries ONLY the comment id: the chat
+            // page fetches the comment as the signed-in user and builds the
+            // request from a fixed template, so nothing an author wrote —
+            // and nothing a crafted link says — becomes the message. The
+            // request is pre-filled there, never sent; the new version and
+            // the status change still go through the chat's approval cards.
+            const foldLink = el("a", "btn btn-secondary btn-sm", "Incorporate into a new version");
+            foldLink.href = foldUrl + "&comment=" + encodeURIComponent(row.id);
+            bar.appendChild(foldLink);
+          }
           if (liveVersions.length) {
             const sel = document.createElement("select");
             sel.setAttribute("aria-label", "Version that addressed it");

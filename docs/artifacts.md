@@ -1270,7 +1270,33 @@ never does.
 | Reader host | `POST /p/{share_id}/comments` (`exact` → passage, else document) | `GET /p/{share_id}/comments` | — | `POST /p/{share_id}/comments/{thread_id}/status` |
 | CLI | `agnes artifact comment <id\|link> --file x.md [--title]` · `--quote Q --version N --body B` | `agnes artifact comments <id\|link> [--status open] [--kind document]` | `… comments <id\|link> --thread T` | `agnes artifact comment-status <id\|link> <thread> --addressed-in N \| --dismiss [--note] \| --reopen` |
 | MCP | `artifact_comment` (`quote=` for a passage) | `artifact_comments` | `artifact_comment_get` | `artifact_comment_status` |
-| Web | review page (select text, or the document-comment box) · *Write a document comment* on `/artifacts/{id}` | *Comments* panel with Open / Addressed / Dismissed filter | expand a card | *Mark addressed in vN* / *Dismiss* / *Withdraw* / *Reopen* |
+| Web | review page (select text, or the document-comment box) · *Write a document comment* on `/artifacts/{id}` | *Comments* panel with Open / Addressed / Dismissed filter | expand a card | *Mark addressed in vN* / *Dismiss* / *Withdraw* / *Reopen* · *Incorporate into a new version* (below) |
+
+**Incorporate into a new version.** On `/artifacts/{id}` every OPEN comment
+offers an Editor one more button, *Incorporate into a new version*, shown
+only when they could start a chat (`user_may_start_chat`, the reader menu's
+own "Discuss in Agnes" guard) and only while the artifact can still take a
+version — never on a `final` or trashed one, never to a Reader or Commenter,
+never on an addressed or dismissed comment. It opens, in the same tab, the
+full "Discuss in Agnes" conversation about this artifact,
+`/chat?artifact=<share_id>&comment=<thread_id>`, with the composer
+pre-filled — never sent — with *Incorporate the comment "<title or first
+words>" (<thread id>) into a new version of this document. Keep everything
+else unchanged, show me what you changed, and after publishing mark that
+comment as addressed in the new version.* The URL carries only the thread
+id: the chat page fetches the comment as the signed-in user (`GET
+/api/artifacts/by-share/{share_id}` → `GET …/comments/{thread_id}`) and
+builds the sentence from a fixed template (`js/chat_fold_comment.js`), so a
+crafted link can plant no text, and a comment the user cannot read yields no
+request (the ordinary starter question stays). The person edits or sends it;
+the agent then reads the comment (`artifact_comment_get`), edits the current
+source (`artifact_read(representation="source")`, `base_version` = head),
+publishes (`artifact_update`) and marks the comment addressed
+(`artifact_comment_status`) — each write through the chat's usual approval
+card. No new write path. The reader host's review page has no such button:
+it carries no navigation to the main origin today (the menu's "Discuss in
+Agnes" opens a new tab), and a same-tab cross-origin jump would be a new
+pattern there.
 
 Replies: `POST …/comments/{thread_id}/replies` (both hosts), `agnes artifact
 comment <id> --thread T --body B`, MCP `artifact_comment_reply`. The web
@@ -1773,7 +1799,10 @@ open a chat under, so the item is omitted for them, as it is for a reader
 without chat access, who would otherwise land on a no-access page. The chat it
 opens shows "Discussing: <title> (vN)" above the conversation (again when it
 is reopened), with a link back to the artifact, and pre-fills — never sends —
-a first question.
+a first question. With `&comment=<thread_id>` (the detail page's *Incorporate
+into a new version* on an open comment, see [Comments](#comments)) the
+pre-filled text is that request instead, built on the page from the comment
+it fetches — the URL carries only the id.
 
 #### Companion chat ("Ask Agnes")
 
