@@ -1415,6 +1415,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.data_packages --
     "GET /api/admin/data-packages": "exempt:ui_support",
     "GET /api/admin/data-packages/{pkg_id}": "exempt:ui_support",
+    "GET /api/admin/data-packages/{pkg_id}/overview": "exempt:ui_support",
     # -- app.api.db_state --
     "GET /api/admin/db/job/{job_id}": "exempt:noise",
     "GET /api/admin/db/state": "exempt:noise",
@@ -1726,6 +1727,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/data-packages": "exempt:ui_support",
     "GET /admin/data-packages/new": "exempt:ui_support",
     "GET /admin/data-packages/{package_id}": "exempt:ui_support",
+    "GET /_legacy/admin/data-packages/{package_id}": "exempt:ui_support",
     "GET /admin/data-sources": "exempt:ui_support",
     "GET /admin/database": "exempt:ui_support",
     "GET /admin/datasource-credentials": "exempt:ui_support",

@@ -1628,6 +1628,11 @@ _EXEMPT: dict[str, str] = {
     "/api/store/entities/builder/turn": _ENTITY_BUILDER_TURN_REASON,
     "/api/store/entities/builder/preview-agent": _ENTITY_PREVIEW_AGENT_REASON,
     "/api/admin/data-packages/builder/turn": _PACKAGE_BUILDER_TURN_REASON,
+    "/api/admin/data-packages/{pkg_id}/overview": (
+        "admin-only read model for the /admin/data-packages/{id} web page — "
+        "the same data the grandfathered GET /api/admin/data-packages/{pkg_id} "
+        "plus /api/admin/grants expose to CLI/MCP"
+    ),
     "/api/admin/mcp-sources/builder/turn": _MCP_BUILDER_TURN_REASON,
     "/api/semantic-models/builder/turn": _SEMANTIC_MODEL_BUILDER_TURN_REASON,
     "/api/admin/mcp-sources/preview-introspect": _MCP_PREVIEW_INTROSPECT_REASON,

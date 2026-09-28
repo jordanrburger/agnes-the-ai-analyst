@@ -88,9 +88,22 @@ talked into setting. With both set the shell loads the bundle from Vite (HMR);
 with the dev server unset it serves the last `pnpm build`.
 
 Only a `spa: true` entry gets a shell handler — a `spa: false` path is still the
-Jinja page, and every entry in the repo is `spa: false` today. To see a React
-page at its own URL locally, flip its entry in your working copy and restart
-uvicorn; `web/spa-routes.json` is read once at import.
+Jinja page. `/admin/data-packages/{package_id}` is the first `spa: true` entry,
+so it renders in React at its own URL with no extra step. To preview a page whose
+entry is still `spa: false`, flip it in your working copy and restart uvicorn;
+`web/spa-routes.json` is read once at import.
+
+## Pilot scorecard
+
+What each flipped page cost, so the decision gates in the frontend plan are
+decided on measured numbers rather than estimates.
+
+| Gate | Page | Calendar days / PRs | Review rounds / findings | Tests added | axe (React vs. legacy) | SPA entry gzip |
+|---|---|---|---|---|---|---|
+| **Decision gate #2** | `/admin/data-packages/{package_id}` | 1 day (2026-09-25), 1 PR for Tasks 5–8, stacked on 2 prerequisite PRs (param routes + structural gate, `IndexPage` archetype) | 1 local `/agnes-review` round before the PR opened: 0 blocking, 1 non-blocking (a Postgres happy-path test, added), 1 nit (inherited, no action) | 56 Vitest `it` + 16 pytest functions, counted as the diff over the two prerequisite PRs merged | 5 vs. 5, the same rules on the same elements | `main` 45.13 kB + shared styles chunk 70.97 kB; the page's own lazy chunk 3.31 kB |
+
+The number includes building `DetailPage` once. The next single-record page
+composes it instead of building it, so it should cost less.
 
 ## Gotchas
 

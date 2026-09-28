@@ -84,6 +84,12 @@ from app.services.activity_summary import (
     resolve_activity_view,
     resolve_period_days,
 )
+from app.services.package_overview import (
+    _mode_words,
+    build_package_overview,
+    resolve_access_group_ctx,
+    resolve_simulate_preview_ctx,
+)
 from app.web import vocabulary
 from app.web.catalog_view import table_columns
 from app.web.semantic_layer_view import DIRECT_LABEL, DeclaringModels
@@ -6761,28 +6767,15 @@ def _simulate_preview_ctx(request: Request) -> dict | None:
     so the banner can say "Jane — Everyone, product-team" rather than echoing
     a uuid. An unknown or garbage id resolves to None and the page renders
     normally — the banner is chrome, never a 500.
+
+    Also backs `/admin/corporate-memory`'s own arrival banner, which is why
+    this Request-coupled wrapper stays here rather than moving whole into
+    `app.services.package_overview` — the pure lookup
+    (`resolve_simulate_preview_ctx`) lives there and both callers share it.
     """
     if request.query_params.get("from") != "simulate":
         return None
-    uid = request.query_params.get("user") or ""
-    if not uid:
-        return None
-    try:
-        person = users_repo().get_by_id(uid)
-    except Exception:  # noqa: BLE001
-        person = None
-    if not person:
-        return None
-    try:
-        groups = list(user_group_members_repo().list_group_names_for_user(uid))
-    except Exception:  # noqa: BLE001
-        groups = []
-    return {
-        "user_id": uid,
-        "name": person.get("name") or person.get("email") or uid,
-        "groups": [g for g in groups if g],
-        "back_href": f"/admin/access?lens=simulate&user={uid}",
-    }
+    return resolve_simulate_preview_ctx(request.query_params.get("user") or "")
 
 
 def _access_group_ctx(request: Request) -> dict | None:
@@ -6799,24 +6792,12 @@ def _access_group_ctx(request: Request) -> dict | None:
     Same contract as its sibling: resolved server-side to a name so the
     banner can say "Finance" rather than echoing a uuid, and an unknown or
     garbage id resolves to None so the page renders normally — the banner is
-    chrome, never a 500.
+    chrome, never a 500. The pure lookup is
+    `app.services.package_overview.resolve_access_group_ctx`.
     """
     if request.query_params.get("from") != "access":
         return None
-    gid = request.query_params.get("group") or ""
-    if not gid:
-        return None
-    try:
-        group = user_groups_repo().get(gid)
-    except Exception:  # noqa: BLE001
-        group = None
-    if not group:
-        return None
-    return {
-        "group_id": gid,
-        "name": group.get("name") or gid,
-        "back_href": f"/admin/access?group={gid}",
-    }
+    return resolve_access_group_ctx(request.query_params.get("group") or "")
 
 
 @router.get("/admin/corporate-memory", response_class=HTMLResponse)
@@ -8510,29 +8491,18 @@ async def admin_data_packages(
 # same row differently. A blank `query_mode` reads as local — that is what the
 # schema default and every consumer already assume (see the unpackaged-tray
 # fold at `admin_data_packages` above).
-_QUERY_MODE_WORDS: dict[str, tuple[str, str]] = {
-    "": ("Synced copy", "local"),
-    "local": ("Synced copy", "local"),
-    "remote": ("Live query", "remote"),
-    "materialized": ("Saved query", "materialized"),
-    "server_only": ("Server only", "server_only"),
-}
+# `_QUERY_MODE_WORDS` / `_mode_words` moved to `app.services.package_overview`
+# (imported above) — this is the one call site left; the test suite imports
+# `_mode_words` from this module by name, which the import above satisfies.
 
 
-def _mode_words(query_mode: str | None) -> dict[str, str]:
-    """``{'label', 'word'}`` for a table's ``query_mode``.
-
-    An unknown mode is passed through verbatim on both keys rather than
-    guessed at — a new mode should read as itself until someone words it,
-    never as the wrong one.
-    """
-    key = (query_mode or "").strip()
-    label, word = _QUERY_MODE_WORDS.get(key, (key or "—", key or "—"))
-    return {"label": label, "word": word}
-
-
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/data-packages/{{package_id}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/data-packages/{package_id}", response_class=HTMLResponse)
-async def admin_package_detail(
+def admin_package_detail(
     request: Request,
     package_id: str,
     user: dict = Depends(require_admin),
@@ -8556,202 +8526,39 @@ async def admin_package_detail(
     a grant is a PERMISSION, and the data only lands once `agnes pull` runs.
     ``users.last_pull_at`` (stamped by app/api/sync.py on every human pull) is
     what turns "shared with 14 people" into "11 of them actually have it".
+
+    The computation itself lives in
+    `app.services.package_overview.build_package_overview` — the same
+    function `GET /api/admin/data-packages/{pkg_id}/overview` calls — so the
+    two surfaces can never drift. This handler only resolves the query
+    string, 404s on a missing package, and maps the typed result back onto
+    the template's existing context keys (`pkg`, `preview_ctx`, `group_ctx`,
+    …) so the Jinja template itself needed no change.
     """
-    from datetime import timedelta
-
-    from src.repositories import (
-        resource_grants_repo,
-        sync_state_repo,
-        table_registry_repo,
-        user_group_members_repo,
-        user_groups_repo,
-        users_repo,
+    came_from = request.query_params.get("from")
+    overview = build_package_overview(
+        package_id,
+        came_from=came_from,
+        preview_user=request.query_params.get("user") if came_from == "simulate" else None,
+        group_id=request.query_params.get("group") if came_from == "access" else None,
     )
-
-    pkg_repo = data_packages_repo()
-    pkg = pkg_repo.get(package_id)
-    if pkg is None:
+    if overview is None:
         raise HTTPException(status_code=404, detail="data_package_not_found")
-
-    now = datetime.now(UTC)
-
-    def _aware(ts):
-        """Timestamps come back naive from DuckDB and aware from Postgres;
-        comparing the two raises. Normalise to UTC at every read."""
-        if ts is None:
-            return None
-        return ts.replace(tzinfo=UTC) if ts.tzinfo is None else ts
-
-    # ── What is in it ────────────────────────────────────────────────────
-    # `list_tables` returns only (id, name) — the registry row carries the
-    # bucket / mode / source the page needs, so join rather than widening a
-    # repository method (and its _pg sibling) for one caller.
-    member_ids = [t["id"] for t in pkg_repo.list_tables(package_id)]
-    try:
-        registry = {t["id"]: t for t in table_registry_repo().list_all()}
-    except Exception as e:  # noqa: BLE001 — an unreadable registry is an empty list, not a 500
-        logger.warning("package detail: could not read the table registry: %s", e)
-        registry = {}
-    try:
-        states = {s["table_id"]: s for s in sync_state_repo().get_all_states()}
-    except Exception:  # noqa: BLE001
-        states = {}
-
-    tables: list[dict] = []
-    newest_sync = None
-    for tid in member_ids:
-        row = registry.get(tid)
-        if row is None:
-            # Registered in the junction but gone from the registry. Show it
-            # rather than dropping it silently — a member the admin cannot see
-            # is a member they cannot remove.
-            tables.append({"id": tid, "name": tid, "missing": True, "mode": _mode_words(None)})
-            continue
-        st = sync_state_row_for_registry_row(row, states) or {}  # #2606
-        last = _aware(st.get("last_sync"))
-        if last is not None and (newest_sync is None or last > newest_sync):
-            newest_sync = last
-        tables.append(
-            {
-                "id": tid,
-                "name": row.get("name") or tid,
-                "bucket": row.get("bucket") or "",
-                "source_type": row.get("source_type") or "",
-                "mode": _mode_words(row.get("query_mode")),
-                "last_sync": last.isoformat() if last else None,
-                "age_minutes": int((now - last).total_seconds() // 60) if last else None,
-                "status": st.get("status") or "",
-                "missing": False,
-            }
-        )
-    tables.sort(key=lambda t: t["name"])
-    source_types = sorted({t["source_type"] for t in tables if t.get("source_type")})
-
-    # No candidate-table list here any more. This page reads a package; the
-    # Add-tables picker it used to feed left with the drawer, and the whole
-    # registry it enumerated (plus a bulk membership read across every other
-    # package) is now loaded only by the builder, which is the surface that
-    # actually needs it.
-    # ── Who can use it ───────────────────────────────────────────────────
-    groups_by_id: dict[str, dict] = {}
-    sharing: list[dict] = []
-    try:
-        members_repo = user_group_members_repo()
-        for grp in user_groups_repo().list_all():
-            is_everyone = bool(grp.get("is_system")) and grp["name"] == "Everyone"
-            entry = {
-                "id": grp["id"],
-                "name": grp["name"],
-                "is_system": bool(grp.get("is_system")),
-                "is_everyone": is_everyone,
-                "member_count": members_repo.count_members(grp["id"]),
-            }
-            groups_by_id[grp["id"]] = entry
-        for g in resource_grants_repo().list_all(resource_type="data_package"):
-            if g["resource_id"] != package_id:
-                continue
-            grp = groups_by_id.get(g["group_id"], {})
-            sharing.append(
-                {
-                    "grant_id": g["id"],
-                    "group_id": g["group_id"],
-                    "group_name": g.get("group_name") or grp.get("name") or g["group_id"],
-                    # 'available' | 'required' on the wire; Optional | Automatic
-                    # on the page — what each one DOES to a workspace.
-                    "requirement": g.get("requirement") or "available",
-                    "member_count": grp.get("member_count", 0),
-                    "is_everyone": grp.get("is_everyone", False),
-                }
-            )
-    except Exception as e:  # noqa: BLE001
-        logger.warning("package detail: could not read sharing state: %s", e)
-    sharing.sort(key=lambda s: (not s["is_everyone"], s["group_name"]))
-
-    # ── Who actually has it ──────────────────────────────────────────────
-    # Automatic grants are the ones that land WITHOUT the analyst doing
-    # anything, so they are the population whose delivery we can assert.
-    # Optional grants only make the package offerable — counting those as
-    # "reached" would overstate it, which is the exact confusion this panel
-    # exists to end.
-    delivery = {"auto_people": 0, "pulled": 0, "stale": 0, "optional_only": 0, "cutoff_days": 7}
-    try:
-        users_by_id = {u["id"]: u for u in users_repo().list_all() if u.get("active", True)}
-        members_repo = user_group_members_repo()
-
-        def _people(group_ids: set[str]) -> set[str]:
-            """User ids reached by a set of groups. Everyone is auto-membership
-            — its junction rows may not exist — so it resolves to the whole
-            active roster rather than to an empty member list."""
-            reached: set[str] = set()
-            for gid in group_ids:
-                if groups_by_id.get(gid, {}).get("is_everyone"):
-                    reached.update(users_by_id.keys())
-                    continue
-                try:
-                    reached.update(m["id"] for m in members_repo.list_members_for_group(gid))
-                except Exception:  # noqa: BLE001
-                    pass
-            return reached & users_by_id.keys()
-
-        auto = _people({s["group_id"] for s in sharing if s["requirement"] == "required"})
-        optional = _people({s["group_id"] for s in sharing if s["requirement"] != "required"})
-        cutoff = now - timedelta(days=delivery["cutoff_days"])
-        pulled = sum(
-            1 for uid in auto if (_aware(users_by_id[uid].get("last_pull_at")) or now - timedelta(days=3650)) >= cutoff
-        )
-        delivery = {
-            "auto_people": len(auto),
-            "pulled": pulled,
-            "stale": len(auto) - pulled,
-            "optional_only": len(optional - auto),
-            "cutoff_days": 7,
-        }
-    except Exception as e:  # noqa: BLE001
-        logger.warning("package detail: could not compute delivery state: %s", e)
-
-    # A lifecycle status can VETO everything the counts above just said. Since
-    # v114 `draft` really is hidden from analysts and `coming-soon` really is
-    # undeliverable (app/services/stack_resolver.py), so "3 people get this
-    # automatically" is true of the grants and false of the world. The page
-    # has to say which, or it re-tells the lie the gate was added to end.
-    from app.services.stack_resolver import HIDDEN_STATUSES, UNDELIVERABLE_STATUSES
-
-    _pkg_status = (pkg.get("status") or "prod").strip()
-    if _pkg_status in HIDDEN_STATUSES:
-        delivery["withheld"] = "hidden"
-    elif _pkg_status in UNDELIVERABLE_STATUSES:
-        delivery["withheld"] = "undeliverable"
-    else:
-        delivery["withheld"] = None
-    delivery["withheld_status"] = _pkg_status if delivery["withheld"] else None
-
-    # A second veto, and the one the audit caught: the panel reported
-    # "N has not pulled since — shared, not yet delivered" while the manifest
-    # was empty, because the manifest is built from `sync_state`
-    # (app/api/sync.py) and no table in the package had ever synced. There
-    # was nothing to pull, so blaming the analyst for not pulling is exactly
-    # backwards. The real blocker rendered as a grey "never synced" fact in
-    # the sidebar while the loud strips were reserved for other states.
-    delivery["nothing_to_deliver"] = bool(member_ids) and newest_sync is None
-
-    # ── Arrival context (?from=simulate&user=) ───────────────────────────
-    preview_ctx = _simulate_preview_ctx(request)
-    # The group lens's equivalent. Both are chrome: at most one is set, and
-    # the template prefers the person banner when somehow both are.
-    group_ctx = _access_group_ctx(request)
 
     ctx = _build_context(
         request,
         user=user,
-        pkg=pkg,
-        tables=tables,
-        source_types=source_types,
-        sharing=sharing,
-        delivery=delivery,
-        preview_ctx=preview_ctx,
-        group_ctx=group_ctx,
-        newest_sync=newest_sync.isoformat() if newest_sync else None,
-        newest_sync_age_minutes=(int((now - newest_sync).total_seconds() // 60) if newest_sync else None),
+        pkg=overview.package.model_dump(),
+        tables=[t.model_dump() for t in overview.tables],
+        source_types=overview.source_types,
+        sharing=[s.model_dump() for s in overview.sharing],
+        delivery=overview.delivery.model_dump(),
+        # `preview_ctx` / `group_ctx`: at most one is set, and the template
+        # prefers the person banner when somehow both are.
+        preview_ctx=overview.preview.model_dump() if overview.preview else None,
+        group_ctx=overview.group.model_dump() if overview.group else None,
+        newest_sync=overview.newest_sync,
+        newest_sync_age_minutes=overview.newest_sync_age_minutes,
     )
     return templates.TemplateResponse(request, "admin_package_detail.html", ctx)
 

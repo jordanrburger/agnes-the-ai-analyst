@@ -650,6 +650,14 @@ export interface paths {
          *     a grant is a PERMISSION, and the data only lands once `agnes pull` runs.
          *     ``users.last_pull_at`` (stamped by app/api/sync.py on every human pull) is
          *     what turns "shared with 14 people" into "11 of them actually have it".
+         *
+         *     The computation itself lives in
+         *     `app.services.package_overview.build_package_overview` — the same
+         *     function `GET /api/admin/data-packages/{pkg_id}/overview` calls — so the
+         *     two surfaces can never drift. This handler only resolves the query
+         *     string, 404s on a missing package, and maps the typed result back onto
+         *     the template's existing context keys (`pkg`, `preview_ctx`, `group_ctx`,
+         *     …) so the Jinja template itself needed no change.
          */
         get: operations["admin_package_detail_admin_data_packages__package_id__get"];
         put?: never;
@@ -2999,6 +3007,32 @@ export interface paths {
          *     available via ``repo.hard_delete`` but not currently exposed.
          */
         delete: operations["delete_data_package_api_admin_data_packages__pkg_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/data-packages/{pkg_id}/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Data Package Overview
+         * @description Typed read model for ONE package — the exact computation
+         *     /admin/data-packages/{pkg_id} renders, as JSON.
+         *
+         *     Declared ahead of ``GET /{pkg_id}`` so the more specific path always
+         *     wins; FastAPI's own routing already only matches a single unslashed
+         *     segment against ``{pkg_id}``, but a suffix route stays above its
+         *     single-segment sibling as the readable, order-independent choice.
+         */
+        get: operations["get_data_package_overview_api_admin_data_packages__pkg_id__overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -30872,6 +30906,119 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** OverviewDelivery */
+        OverviewDelivery: {
+            /** Auto People */
+            auto_people: number;
+            /** Cutoff Days */
+            cutoff_days: number;
+            /** Nothing To Deliver */
+            nothing_to_deliver: boolean;
+            /** Optional Only */
+            optional_only: number;
+            /** Pulled */
+            pulled: number;
+            /** Stale */
+            stale: number;
+            /** Withheld */
+            withheld?: ("hidden" | "undeliverable") | null;
+            /** Withheld Status */
+            withheld_status?: string | null;
+        };
+        /**
+         * OverviewGroup
+         * @description ``?from=access&group=<id>`` — mirrors :func:`resolve_access_group_ctx`'s
+         *     return dict.
+         */
+        OverviewGroup: {
+            /** Back Href */
+            back_href: string;
+            /** Group Id */
+            group_id: string;
+            /** Name */
+            name: string;
+        };
+        /**
+         * OverviewPackage
+         * @description The package's own standing facts — the subset ``admin_package_detail.
+         *     html`` reads off ``pkg.*`` (verified by grepping the template).
+         */
+        OverviewPackage: {
+            /** Category */
+            category?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Owner Name */
+            owner_name?: string | null;
+            /** Slug */
+            slug?: string | null;
+            /** Status */
+            status: string;
+        };
+        /**
+         * OverviewPreview
+         * @description ``?from=simulate&user=<id>`` — mirrors :func:`resolve_simulate_preview_ctx`'s
+         *     return dict.
+         */
+        OverviewPreview: {
+            /** Back Href */
+            back_href: string;
+            /** Groups */
+            groups: string[];
+            /** Name */
+            name: string;
+            /** User Id */
+            user_id: string;
+        };
+        /** OverviewShare */
+        OverviewShare: {
+            /** Grant Id */
+            grant_id: string;
+            /** Group Id */
+            group_id: string;
+            /** Group Name */
+            group_name: string;
+            /** Is Everyone */
+            is_everyone: boolean;
+            /** Member Count */
+            member_count: number;
+            /**
+             * Requirement
+             * @enum {string}
+             */
+            requirement: "available" | "required";
+        };
+        /** OverviewTable */
+        OverviewTable: {
+            /** Age Minutes */
+            age_minutes?: number | null;
+            /** Bucket */
+            bucket?: string | null;
+            /** Id */
+            id: string;
+            /** Last Sync */
+            last_sync?: string | null;
+            /** Missing */
+            missing: boolean;
+            mode: components["schemas"]["OverviewTableMode"];
+            /** Name */
+            name: string;
+            /** Source Type */
+            source_type?: string | null;
+            /** Status */
+            status?: string | null;
+        };
+        /** OverviewTableMode */
+        OverviewTableMode: {
+            /** Label */
+            label: string;
+            /** Word */
+            word: string;
+        };
         /** OwnerOption */
         OwnerOption: {
             /** Display Name */
@@ -30902,6 +31049,23 @@ export interface components {
             name: string;
             /** Tables */
             tables?: string[];
+        };
+        /** PackageOverview */
+        PackageOverview: {
+            delivery: components["schemas"]["OverviewDelivery"];
+            group?: components["schemas"]["OverviewGroup"] | null;
+            /** Newest Sync */
+            newest_sync?: string | null;
+            /** Newest Sync Age Minutes */
+            newest_sync_age_minutes?: number | null;
+            package: components["schemas"]["OverviewPackage"];
+            preview?: components["schemas"]["OverviewPreview"] | null;
+            /** Sharing */
+            sharing: components["schemas"]["OverviewShare"][];
+            /** Source Types */
+            source_types: string[];
+            /** Tables */
+            tables: components["schemas"]["OverviewTable"][];
         };
         /** PackageTurnRequest */
         PackageTurnRequest: {
@@ -38976,6 +39140,57 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_data_package_overview_api_admin_data_packages__pkg_id__overview_get: {
+        parameters: {
+            query?: {
+                from?: string | null;
+                user?: string | null;
+                group?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                pkg_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageOverview"];
+                };
             };
             /** @description Not authenticated */
             401: {

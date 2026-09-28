@@ -1,4 +1,5 @@
 import type { ApiClient } from '../../api/client'
+import { unwrap } from '../../api/errors'
 import type {
   Collection,
   CreateDigestRequest,
@@ -6,26 +7,6 @@ import type {
   DigestPreview,
   UpdateDigestRequest,
 } from './types'
-
-// Mirrors the legacy page's `detail` extraction: FastAPI's {detail} first, then
-// the HTTP status, so toasts read "Save failed: <detail>" exactly as before.
-export function errorDetail(error: unknown, response?: Response): string {
-  if (error && typeof error === 'object' && 'detail' in error) {
-    const d = (error as { detail: unknown }).detail
-    if (typeof d === 'string') return d
-    return JSON.stringify(d)
-  }
-  if (response) return `HTTP ${response.status}`
-  return error instanceof Error ? error.message : String(error)
-}
-
-async function unwrap<T>(
-  p: Promise<{ data?: T; error?: unknown; response: Response }>,
-): Promise<T> {
-  const { data, error, response } = await p
-  if (error !== undefined || !response.ok) throw new Error(errorDetail(error, response))
-  return data as T
-}
 
 export function digestsApi(api: ApiClient) {
   return {
