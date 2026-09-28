@@ -176,6 +176,7 @@ async def authorize_oauth_connect(
     from app.api.admin_mcp import _oauth_redirect_uri, _require_oauth_source
     from app.api.mcp_policy import RateLimited, check_rate_limit
     from app.api.mcp_user_secrets import _require_source_grant
+    from app.auth.access import is_admin_session
     from app.auth.oauth_connect_state import _VALID_ORIGINS
     from connectors.mcp.oauth_client import generate_pkce_pair
 
@@ -191,6 +192,15 @@ async def authorize_oauth_connect(
             next_url += f"?origin={quote(origin)}"
         return RedirectResponse(url=f"/login?next={quote(next_url)}", status_code=303)
     deny_principal(user)
+    if origin == "admin" and not is_admin_session(user):
+        # `origin=admin` only means "return to the source's Detail page", a
+        # page a non-admin's own callback redirect would just 403 against —
+        # not a privilege check bypass (adversarial review on this diff).
+        # Clamping it here rather than trusting the caller keeps the intent
+        # explicit instead of accidental: nothing upstream of this line
+        # restricts the query param to admins, so an unclamped value would
+        # silently depend on the destination's own gate to save it.
+        origin = "connections"
     # This GET is a browser navigation (the Connect button / the CLI-opened
     # URL) — every human-reachable failure mode lands back on the
     # `origin` page with a fixed banner code, mirroring the callback, never

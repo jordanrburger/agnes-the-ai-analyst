@@ -375,9 +375,13 @@ def test_callback_happy_path_persists_tokens_and_redirects(seeded_app, monkeypat
 
 def test_callback_admin_origin_redirects_to_the_source_detail_page(seeded_app, monkeypatch):
     """The Detail page's own "Connect your account" passes ?origin=admin —
-    the callback must land back there, not on /me/connections, on success."""
+    the callback must land back there, not on /me/connections, on success.
+    Uses the admin header deliberately: `origin=admin` is now gated to an
+    actual admin session at authorize time (adversarial review on this
+    diff) — a non-admin caller is covered by
+    test_authorize_clamps_admin_origin_for_a_non_admin_caller below."""
     source_id = _seed_oauth_source(source_id="src_oauth_cb_admin_ok")
-    hdr = _analyst_hdr(seeded_app)
+    hdr = _admin_hdr(seeded_app)
     state = _authorize_and_extract_state(seeded_app, source_id, hdr, origin="admin")
     _patch_exchange(monkeypatch)
 
@@ -395,9 +399,9 @@ def test_callback_admin_origin_error_redirects_to_the_source_detail_page(seeded_
     """Same origin recovery on a DECLINE — the AS echoes `state` back even
     on `error=access_denied` (RFC 6749 §4.1.2.1), so this must still know
     it came from the admin page despite never reaching state verification
-    the way the happy path does."""
+    the way the happy path does. Admin header for the same reason as above."""
     source_id = _seed_oauth_source(source_id="src_oauth_cb_admin_err")
-    hdr = _analyst_hdr(seeded_app)
+    hdr = _admin_hdr(seeded_app)
     state = _authorize_and_extract_state(seeded_app, source_id, hdr, origin="admin")
 
     r = seeded_app["client"].get(
@@ -425,6 +429,48 @@ def test_callback_default_origin_still_redirects_to_my_connections(seeded_app):
     )
     assert r.status_code == 303, r.text
     assert r.headers["location"] == "/me/connections?connect_error=as_denied"
+
+
+def test_authorize_clamps_admin_origin_for_a_non_admin_caller(seeded_app, monkeypatch):
+    """`origin=admin` only ever means "return to the source's own Detail
+    page" — a page a non-admin can't load anyway (`require_admin`), so this
+    isn't a privilege-escalation fix, but the endpoint should not depend on
+    the destination's own gate to save it (adversarial review on the
+    origin-redirect diff: nothing upstream of the authorize handler
+    restricted this query param to admins). A non-admin analyst asking for
+    it gets the pre-existing default instead, silently, exactly as if they
+    had not passed it at all."""
+    source_id = _seed_oauth_source(source_id="src_oauth_non_admin_origin")
+    hdr = _analyst_hdr(seeded_app)
+    state = _authorize_and_extract_state(seeded_app, source_id, hdr, origin="admin")
+    _patch_exchange(monkeypatch)
+
+    r = seeded_app["client"].get(
+        "/api/mcp/oauth-client/callback",
+        params={"code": "auth-code-123", "state": state},
+        headers=hdr,
+        follow_redirects=False,
+    )
+    assert r.status_code == 303, r.text
+    assert r.headers["location"] == f"/me/connections?connected={source_id}"
+
+
+def test_authorize_endpoint_rejects_an_unrecognized_origin(seeded_app):
+    """Endpoint-level companion to test_state_rejects_an_unrecognized_origin
+    — that one only proves the lower-level sign/verify pair clamps; this
+    proves the actual query param on the real route does too."""
+    source_id = _seed_oauth_source(source_id="src_oauth_bad_origin_param")
+    hdr = _admin_hdr(seeded_app)
+
+    r = seeded_app["client"].get(
+        f"/api/mcp/sources/{source_id}/oauth/authorize",
+        params={"origin": "evil"},
+        headers=hdr,
+        follow_redirects=False,
+    )
+    assert r.status_code == 302, r.text
+    state = parse_qs(urlparse(r.headers["location"]).query)["state"][0]
+    assert verify_connect_state(state)["origin"] == "connections"
 
 
 def test_callback_rejects_missing_code_or_state(seeded_app):
