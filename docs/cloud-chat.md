@@ -1006,9 +1006,10 @@ docstring):
   in Agnes, the agent and data-package builders, the Studio authors) outranks
   the agent persona on both providers: its `CLAUDE.md` (with the session's
   own context appended) and its one skill replace the persona, the identity
-  skill, the Workspace Prompt and the bundled/marketplace skills, while
-  memories stay (`app/api/kai.py::_profile_workspace_members`). Both paths
-  resolve the profile through one helper,
+  skill, the Workspace Prompt and the workspace's bundled skills, while
+  memories and the caller's marketplace skills stay
+  (`app/api/kai.py::_profile_workspace_members`). Both paths resolve the
+  profile through one helper,
   `app/chat/profile_context.py::resolve_session_profile`, from the session
   row and the shared coordination KV. A scope-limited agent's tool
   calls resolve to the same live `AgentPrincipal` the native broker mints

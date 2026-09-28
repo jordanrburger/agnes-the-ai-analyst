@@ -1557,7 +1557,11 @@ def _run_artifacts_reserved_expire(payload: dict) -> dict:
         store=artifacts_object_store(),
         grace_seconds=_artifacts_grace_seconds(payload),
     )
-    result.update(prune_counters(repo=repo))
+    try:
+        result.update(prune_counters(repo=repo))
+    except Exception:  # noqa: BLE001 - the expiry above already committed; record it regardless
+        logger.warning("artifacts-reserved-expire: counter prune failed; retrying on the next run", exc_info=True)
+        result["counters_error"] = True
     log_safe(
         user_id=None,
         action="artifact.gc",

@@ -94,6 +94,8 @@ def test_the_deep_link_prefills_but_never_sends():
 
     deep_link = _slice(_chat(), "const _artifactId = _takeArtifactIdFromUrl();", "initChatOnboarding(")
     assert "_prefillArtifactStarter()" in deep_link
+    # Only once a session actually exists: `newChat` can swallow a failure.
+    assert "if (_artifactId && currentChatId) _prefillArtifactStarter();" in deep_link
 
 
 def test_css_uses_design_tokens_only():

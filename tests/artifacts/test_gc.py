@@ -605,3 +605,24 @@ def test_the_daily_reserved_expire_job_also_prunes_counters(monkeypatch):
 
     assert kinds._run_artifacts_reserved_expire({}) == {"expired": 1, "counters_deleted": 7}
     assert calls == ["expire", "prune"]
+
+
+def test_a_failed_counter_prune_still_records_the_expiry(monkeypatch):
+    """`expire_reserved` has already committed; a prune failure must not turn
+    that into a failed job with no summary."""
+    import src.artifacts.gc as gc_mod
+    from app.worker import kinds
+
+    def _boom(**k):
+        raise RuntimeError("db hiccup")
+
+    monkeypatch.setattr(gc_mod, "expire_reserved", lambda **k: {"expired": 2})
+    monkeypatch.setattr(gc_mod, "prune_counters", _boom)
+    monkeypatch.setattr("src.artifacts.store.artifacts_object_store", lambda: object())
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: object())
+    monkeypatch.setattr(kinds, "_artifacts_grace_seconds", lambda payload: 900)
+    recorded = []
+    monkeypatch.setattr(kinds, "log_safe", lambda **k: recorded.append(k["params"]))
+
+    assert kinds._run_artifacts_reserved_expire({}) == {"expired": 2, "counters_error": True}
+    assert recorded == [{"expired": 2, "counters_error": True}]

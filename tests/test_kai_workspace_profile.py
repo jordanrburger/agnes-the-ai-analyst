@@ -93,14 +93,40 @@ def test_artifact_discuss_reaches_the_engine_over_the_agent_persona(seeded_app, 
     assert "head version 4" in claude_md
     assert "You are the revenue analyst." not in claude_md, "an explicit profile beats the default agent's persona"
 
-    # Exactly one skill: the profile's own (native parity with
+    # No bundled skill survives: only the profile's own (native parity with
     # `WorkdirManager._materialize_profile`, which leaves the workspace's
-    # bundled skills behind).
+    # bundled skills behind). No marketplace skill is granted here.
     skills = {n.split("/")[2] for n in members if n.startswith(".claude/skills/")}
     assert skills == {prof.skill_name}
     assert members[f".claude/skills/{prof.skill_name}/SKILL.md"].decode("utf-8") == prof.skill_body
     # ...and not the agent's identity skill either: the persona yielded.
     assert ".claude/skills/agnes-agent-context/SKILL.md" not in members
+
+
+def test_a_profiled_workspace_keeps_the_callers_marketplace_skills(seeded_app, readable_artifact, monkeypatch, tmp_path):
+    """Only the workspace's BUNDLED skills yield to the profile. The caller's
+    marketplace skills stay — natively `.claude/agnes-marketplace` is still
+    copied into a profiled session — and a Discuss session needs
+    artifact-publisher to comment on or publish the artifact."""
+    import app.api.kai as kai_mod
+
+    skill = tmp_path / "SKILL.md"
+    skill.write_text("---\nname: artifact-publisher\n---\nPublish.\n", encoding="utf-8")
+    ref = tmp_path / "tools.md"
+    ref.write_text("tools", encoding="utf-8")
+    overlay = {
+        ".claude/skills/artifact-publisher/SKILL.md": skill,
+        ".claude/skills/artifact-publisher/references/tools.md": ref,
+    }
+    monkeypatch.setattr(kai_mod, "_marketplace_components", lambda conn, owner: (overlay, {}, {}))
+
+    members = _build(_session(profile=ARTIFACT_DISCUSS_SLUG, subject="art1"))
+
+    prof = get_profile(ARTIFACT_DISCUSS_SLUG)
+    skills = {n.split("/")[2] for n in members if n.startswith(".claude/skills/")}
+    assert skills == {prof.skill_name, "artifact-publisher"}
+    assert members[".claude/skills/artifact-publisher/SKILL.md"].startswith(b"---\nname: artifact-publisher")
+    assert ".claude/skills/artifact-publisher/references/tools.md" in members
 
 
 def test_agent_builder_persona_and_its_shared_context_reach_the_engine(seeded_app):

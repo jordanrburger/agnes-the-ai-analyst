@@ -13370,7 +13370,7 @@ if (_recoveredDraftAttachments.length) {
     newChat(_artifactId ? null : _agentSlug || null, _artifactId || null)
       // The conversation is open and its "Discussing" line drawn (from the
       // created row); offer the first question without sending it.
-      .then(() => { if (_artifactId) _prefillArtifactStarter(); })
+      .then(() => { if (_artifactId && currentChatId) _prefillArtifactStarter(); })
       .catch((err) => {
         console.error("chat: could not start a session for this deep link", err);
         if (!handleExpiredSession(err) && window.appToast) {

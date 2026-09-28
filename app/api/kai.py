@@ -1801,13 +1801,14 @@ def _build_workspace_archive(
     # the intersection-filtered set, not its caller's whole stack.
     overlay, hooks, mcp_servers = _marketplace_components(conn, _marketplace_identity(session, owner))
     if profile_members:
-        # A profiled session carries exactly ONE skill, its own — the
-        # workspace's bundled and marketplace skills are written for a chat
-        # user and out-shout the persona (`WorkdirManager._materialize_
-        # profile` leaves them behind natively for the same reason).
+        # A profiled session drops the workspace's BUNDLED skills — they are
+        # written for a chat user and out-shout the persona — exactly as
+        # `WorkdirManager._materialize_profile` skips only the workspace's
+        # top-level `.claude/skills` natively. The caller's marketplace skills
+        # (`overlay`) stay, as `.claude/agnes-marketplace` does natively: a
+        # Discuss session needs artifact-publisher to comment or publish.
         # Settings, hooks, MCP servers and rules are configuration and stay.
         paths = {k: v for k, v in paths.items() if not k.startswith(".claude/skills/")}
-        overlay = {k: v for k, v in overlay.items() if not k.startswith(".claude/skills/")}
     if overlay:
         # Shadow whole SKILL directories, not individual files: a bundled skill
         # the marketplace overrides must contribute nothing to the winner (a
