@@ -46,10 +46,14 @@ def _board(run, result):
 
 
 def test_the_claims_rebuilt_here_are_the_ones_jev_was_sent(run):
-    """Every recorded gate verdict must match a claim this code builds today.
-    If the claim-building changes, these verdicts no longer describe it."""
-    claims = {c["key"] for c in J.edge_claims(run["base"], run["docs"])}
-    assert claims == set(run["gate"])
+    """Every claim this code builds must be the one Jev was actually asked --
+    word for word, against the same document. Comparing only edge keys would
+    let a reworded gloss drift silently: the recorded verdicts would then
+    describe questions this code no longer asks, and every number pinned
+    below would still pass while measuring something else."""
+    sent = json.loads((_FIX / "claims_sent.json").read_text(encoding="utf-8"))
+    assert J.edge_claims(run["base"], run["docs"]) == sent
+    assert {c["key"] for c in sent} == set(run["gate"]), "one recorded verdict per claim sent"
 
 
 def test_haiku_alone(run):

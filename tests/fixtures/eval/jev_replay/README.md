@@ -7,6 +7,7 @@ network:
 | file | what it is |
 |---|---|
 | `haiku_result.json` | `dataclasses.asdict(ArmResult)` from the `haiku` arm (`claude-haiku-4-5-20251001`) over all 23 documents |
+| `claims_sent.json` | the exact gate claims Jev was sent — text and the document each was judged against |
 | `gate_verdicts.jsonl` | `jev-1.13.0` gate verdicts, one per unique edge in that result (41) |
 | `pair_verdicts.jsonl` | `jev-1.13.0` adjudication verdicts, one per same-type entity pair (90) |
 
