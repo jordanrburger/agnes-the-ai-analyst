@@ -6,6 +6,9 @@ import type { IndexSearch, QueryLike } from './IndexPage'
 import type { ViewState } from './StateView'
 
 export interface IndexSectionProps<T> {
+  /** Extra class on the section, for page CSS keyed on the legacy wrapper
+      (e.g. `adp-section`). */
+  className?: string
   title: ReactNode
   /** Trailing head readout, e.g. "3 packages" (`.apg-sechead__count`). */
   meta?: ReactNode
@@ -46,6 +49,7 @@ function sectionState<T>(query: QueryLike<T[]>, rows: T[], narrowed: boolean): V
     The head always renders; an empty query swaps the toolbar and table for
     `empty`, as the legacy `{% if … %}…{% else %}<div class="empty-state">`. */
 export function IndexSection<T>({
+  className,
   title,
   meta,
   actions,
@@ -70,7 +74,7 @@ export function IndexSection<T>({
   const belowTable = state === 'nothing_found' && nothingFound !== undefined
 
   return (
-    <section className="index-section">
+    <section className={className ? `index-section ${className}` : 'index-section'}>
       <div className="apg-sechead">
         <h2 className="apg-sechead__title">{title}</h2>
         {meta && <span className="apg-sechead__count">{meta}</span>}

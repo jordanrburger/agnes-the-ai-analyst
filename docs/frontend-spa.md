@@ -104,7 +104,7 @@ A page whose legacy table has its own classes passes them through the body
 rather than restyling: `tableExtraClassName` joins `data-table`, a column's
 `col` (`className`, `width`) emits a `<colgroup>`, and `headClassName` /
 `headTitle` land on its `<th>`. The row-actions column takes the same hooks
-through `actionsColumn`; without it that column stays `num`.
+through `actionsColumn`; without it that column stays `num`. `IndexSection`'s own `className` joins `index-section`, for CSS keyed on the legacy wrapper (`.adp-section`).
 
 ```tsx
 <IndexPage

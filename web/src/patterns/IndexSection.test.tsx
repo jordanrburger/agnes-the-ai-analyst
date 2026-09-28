@@ -20,6 +20,7 @@ function Harness({ data = rows, below = false }: { data?: Row[]; below?: boolean
   const [sel, setSel] = useState<FacetSelection>({})
   return (
     <IndexSection<Row>
+      className="adp-section"
       title="Data Packages"
       actions={<a href="/admin/data-packages/new?from=admin">+ New package</a>}
       query={ok(data)}
@@ -108,8 +109,9 @@ describe('IndexSection', () => {
     expect(screen.getByRole('columnheader', { name: 'Package' })).toBeTruthy()
   })
 
-  it('passes page class hooks through to the table, colgroup and headers', () => {
+  it('passes page class hooks through to the section, table, colgroup and headers', () => {
     const { container } = render(<Harness />)
+    expect(container.querySelector('section')!.className).toBe('index-section adp-section')
     expect(container.querySelector('table')!.className).toBe('data-table adp-table')
     expect(container.querySelector('colgroup > col.adp-col--pkg')).toBeTruthy()
     expect(container.querySelector('th.adp-cell--pkg')).toBeTruthy()
