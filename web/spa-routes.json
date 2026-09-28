@@ -17,6 +17,18 @@
       "admin": true,
       "entity": "data_package",
       "stylesheets": ["css/section_card.css", "css/admin_package_detail.css"]
+    },
+    {
+      "path": "/admin/data-packages",
+      "spa": false,
+      "title": "Data Packages",
+      "chrome": "admin",
+      "admin": true,
+      "stylesheets": [
+        "css/filter_toolbar.css",
+        "css/catalog_card.css",
+        "css/admin_data_packages.css"
+      ]
     }
   ]
 }
