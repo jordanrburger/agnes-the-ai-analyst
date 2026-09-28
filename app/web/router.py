@@ -15512,7 +15512,8 @@ _ASK_PAGE_CSP_BASE = "frame-ancestors 'none'; object-src 'none'; base-uri 'self'
 
 
 def _ask_page_csp(reader_origin: str) -> str:
-    return f"{_ASK_PAGE_CSP_BASE}; frame-src {reader_origin or "'none'"}"
+    frame_src = reader_origin or "'none'"
+    return f"{_ASK_PAGE_CSP_BASE}; frame-src {frame_src}"
 
 
 @router.get("/artifacts/{artifact_id}/ask", response_class=HTMLResponse)
