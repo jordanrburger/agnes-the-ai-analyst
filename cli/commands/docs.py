@@ -78,7 +78,7 @@ def docs_list(
     data = resp.json()
     pages = data.get("pages", [])
     if json:
-        typer.echo(json_lib.dumps(data, indent=2, default=str))
+        typer.echo(json_lib.dumps({**data, "source": "server"}, indent=2, default=str))
         return
     if not pages:
         typer.echo(f"No documentation page matches '{term}'." if term else "No documentation pages on this server.")
@@ -120,7 +120,7 @@ def docs_show(
         raise typer.Exit(1)
     page = resp.json()
     if json:
-        typer.echo(json_lib.dumps(page, indent=2, default=str))
+        typer.echo(json_lib.dumps({**page, "source": "server"}, indent=2, default=str))
         return
     text = f"# {page.get('title', slug)}\n\n{page.get('summary', '')}\n\n{page.get('markdown', '')}"
     if raw:

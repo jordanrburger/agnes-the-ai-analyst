@@ -3,6 +3,7 @@ title: Connecting your AI tools
 summary: Use {{ brand }} from Claude Desktop, Claude.ai, Claude Code, Cursor, VS Code, ChatGPT and other MCP clients with one connector URL.
 section: Using Agnes in your tools
 order: 10
+requires: mcp_connector_ui
 ---
 
 You don't have to come to the {{ brand }} web app to use it. If you already work
@@ -14,11 +15,6 @@ permissions.
 The connection uses MCP (Model Context Protocol), the standard way AI tools
 plug in outside services. You add one connector URL to your tool, sign in
 once in your browser, and you're done.
-
-> **Don't see a connector option?** Some instances run only on a private
-> network, where cloud-based assistants can't reach them. On those instances
-> the connector setup pages are switched off. You can still use the web app
-> and, usually, the [{{ brand }} CLI](/documentation/cli-and-claude-code).
 
 ## Where the setup guides live
 

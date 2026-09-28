@@ -11,7 +11,10 @@
 
 {% set page_hero_eyebrow = "Help" %}
 {% set page_hero_title = "Documentation" %}
-{% set page_hero_subtitle = "How to get the most out of " ~ (instance_brand_short or 'Agnes') ~ " — guides, best practices and answers to common questions." %}
+{# A `set` BLOCK, not `~` concatenation: the hero renders the subtitle
+   `| safe`, and only the block form autoescapes the brand inside it
+   (tests/test_instance_leaf_escaping.py). #}
+{% set page_hero_subtitle %}How to get the most out of {{ instance_brand_short or 'Agnes' }} — guides, best practices and answers to common questions.{% endset %}
 {% set page_hero_plain = True %}
 
 {% block head_extra %}

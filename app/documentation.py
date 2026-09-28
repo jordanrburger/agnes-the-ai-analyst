@@ -216,19 +216,46 @@ def substitute(text: str, *, brand: str, server_url: str) -> str:
     return _PLACEHOLDER_RE.sub(lambda m: values.get(m.group(1), m.group(0)), text)
 
 
-_DOC_LINK_RE = re.compile(r"\[([^\[\]]+)\]\(/documentation/([a-z0-9-]+)(?:#[^)\s]*)?\)")
+#: In-app pages that exist only while a feature is on — each redirects away
+#: (or its tab is not drawn) when it is off. A link to one from an ungated
+#: page is reduced to its text on an instance with that feature off, the same
+#: way a link to a hidden docs page is. Keyed by path, or by ``path#anchor``
+#: for a tab of an otherwise ungated page. ``tests/test_user_docs.py`` checks
+#: every key is a live route and every gate is in FEATURE_GATES.
+GATED_PATHS: dict[str, str] = {
+    "/agents": "agent_profiles",
+    "/artifacts": "artifacts",
+    "/artifacts/design-systems": "artifacts",
+    "/me/artifact-watches": "artifacts",
+    "/me/issues": "issue_reports",
+    "/mcp-connect": "mcp_connector_ui",
+    "/news": "news",
+}
+
+_LINK_RE = re.compile(r"\[([^\[\]]+)\]\((/[^)\s]*)\)")
+
+
+def _link_is_live(target: str, visible_slugs: set[str]) -> bool:
+    path, _, anchor = target.partition("#")
+    path = path.split("?", 1)[0].rstrip("/") or "/"
+    if path.startswith("/documentation/"):
+        return path.removeprefix("/documentation/") in visible_slugs
+    gate = GATED_PATHS.get(f"{path}#{anchor}") if anchor else None
+    gate = gate or GATED_PATHS.get(path)
+    return gate is None or _feature_on(gate)
 
 
 def page_markdown(page: DocPage, *, brand: str, server_url: str) -> str:
     """``page``'s body ready to show on this instance: placeholders
-    substituted, and a link to a docs page that is hidden here (its feature
-    is off) reduced to its text, so no page links into a 404."""
+    substituted, and a link whose destination is switched off here — a hidden
+    docs page, or an in-app page in :data:`GATED_PATHS` — reduced to its
+    text, so no page links into a 404 or a redirect home."""
     visible = {p.slug for p in visible_pages()} | RESERVED_SLUGS
 
     def _link(m: re.Match[str]) -> str:
-        return m.group(0) if m.group(2) in visible else m.group(1)
+        return m.group(0) if _link_is_live(m.group(2), visible) else m.group(1)
 
-    return substitute(_DOC_LINK_RE.sub(_link, page.body), brand=brand, server_url=server_url)
+    return substitute(_LINK_RE.sub(_link, page.body), brand=brand, server_url=server_url)
 
 
 # ── Rendering ────────────────────────────────────────────────────────────

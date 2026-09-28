@@ -192,6 +192,26 @@ def test_links_to_a_hidden_page_become_text(docs_dir, monkeypatch):
     assert md.startswith("See Apps, [API](/documentation/api) and [P](/documentation/p).")
 
 
+def test_links_to_a_switched_off_product_page_become_text(docs_dir, monkeypatch):
+    _write(docs_dir, "p", body="Open [Agents](/agents) or the [Library](/library).\n")
+    state = {"on": False}
+    monkeypatch.setitem(documentation.FEATURE_GATES, "agent_profiles", lambda: state["on"])
+    page = documentation.get_page("p")
+    assert page is not None
+    assert documentation.page_markdown(page, brand="B", server_url="").startswith(
+        "Open Agents or the [Library](/library)."
+    )
+    state["on"] = True
+    assert "[Agents](/agents)" in documentation.page_markdown(page, brand="B", server_url="")
+
+
+def test_gated_paths_are_live_routes_with_known_gates():
+    live = _user_facing_page_routes()
+    for key, gate in documentation.GATED_PATHS.items():
+        assert gate in documentation.FEATURE_GATES, f"{key}: unknown gate {gate!r}"
+        assert key.split("#", 1)[0] in live, f"{key} is not a live signed-in page"
+
+
 def test_search_ranks_title_over_body(docs_dir):
     _write(docs_dir, "tokens", title="Tokens", body="How tokens work.\n")
     _write(docs_dir, "other", body="Mentions a token once.\n")
@@ -311,6 +331,9 @@ def test_cli_list_and_show(monkeypatch):
 
     monkeypatch.setattr("cli.client.api_get", fake_get)
     runner = CliRunner()
+    as_json = runner.invoke(docs_cmd.docs_app, ["list", "--json"])
+    assert as_json.exit_code == 0 and '"source": "server"' in as_json.output
+
     out = runner.invoke(docs_cmd.docs_app, ["list"])
     assert out.exit_code == 0 and "getting-started" in out.output and "source: server" in out.output
 

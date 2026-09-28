@@ -57,6 +57,10 @@ Body in Markdown. No H1 — the title is rendered from front matter.
   the same predicate that draws the feature's own nav entry. A link to a
   hidden page from another page renders as plain text, never a 404. To gate a
   new feature's page, add its predicate to `FEATURE_GATES`.
+- A link to an in-app page that only exists while a feature is on (`/agents`,
+  `/artifacts`, `/mcp-connect`, …) degrades to text the same way when that
+  feature is off. The list is `GATED_PATHS` in `app/documentation.py`; add a
+  row when a new page is feature-gated.
 - `audience: admin` marks a page written for admins (shown to everyone, in
   the *For admins* section, so a user can see what to ask for).
 
