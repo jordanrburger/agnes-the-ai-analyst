@@ -617,6 +617,36 @@ def test_chat_agent_id_refuses_a_soft_deleted_agent(svc, chat_switch_on, agents)
         assert exc.value.code == "invalid_chat_agent" and exc.value.status == 422
 
 
+def test_chat_agent_id_refuses_the_scratch_preview_agent(svc, chat_switch_on, agents):
+    """The template builder's hidden ``status='scratch'`` agent is owned by the
+    person, but its instructions are rewritten on every preview — a pin to it
+    would silently change meaning, so it is not a pinnable agent."""
+    agents.create(id="agt-scratch", owner_user_id="u1", name="Preview", slug="preview", status="scratch")
+    pub = _create(svc)
+    for ref in ("preview", "agt-scratch"):
+        with pytest.raises(ArtifactError) as exc:
+            svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id=ref)
+        assert exc.value.code == "invalid_chat_agent" and exc.value.status == 422
+    assert svc.repo.get(pub["id"])["chat_agent_id"] is None
+
+
+def test_an_agent_deleted_while_the_pin_is_written_leaves_no_stale_pin(svc, chat_switch_on, agents):
+    """The pin is resolved, then written in a separate statement. An agent
+    delete (and its cascade unpin) that commits in between must not leave the
+    row naming a deleted agent: the service re-checks after its write."""
+    pub = _create(svc)
+    write = svc._write_settings
+
+    def delete_then_write(*args, **kwargs):
+        agents.soft_delete("agt-u1")
+        assert svc.repo.clear_chat_agent("agt-u1") == 0  # the cascade ran before our write
+        return write(*args, **kwargs)
+
+    svc._write_settings = delete_then_write
+    svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id="mine")
+    assert svc.repo.get(pub["id"])["chat_agent_id"] is None
+
+
 @pytest.mark.parametrize("kind", ["agent", "co-session", "viewer"])
 def test_a_restricted_principal_never_pins_the_chat_agent(svc, chat_switch_on, agents, kind):
     """Same rule as the reminder agent: an agent / co-session / data-app

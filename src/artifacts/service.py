@@ -976,15 +976,18 @@ class ArtifactsService:
                     )
                 patch["chat_agent_id"] = None if value is None else self._resolve_chat_agent(actor, value)
         if "instance_audience" not in patch:
-            return self._decorated(self._write_settings(artifact_id, patch, bump=False, actor=actor))
-        # A change of reach: same per-artifact lock as sharing and the data
-        # settings, re-reading the row the rule is checked against.
-        with self.repo.reach_lock(artifact_id):
-            artifact = self._require(artifact_id)
-            self._reauthorize(actor, artifact, "manage")
-            self._require_reach_covered(artifact, actor=actor, instance_audience=patch["instance_audience"])
-            widened = patch["instance_audience"] != artifact.get("instance_audience")
-            written = self._write_settings(artifact_id, patch, bump=widened, actor=actor)
+            written = self._write_settings(artifact_id, patch, bump=False, actor=actor)
+        else:
+            # A change of reach: same per-artifact lock as sharing and the data
+            # settings, re-reading the row the rule is checked against.
+            with self.repo.reach_lock(artifact_id):
+                artifact = self._require(artifact_id)
+                self._reauthorize(actor, artifact, "manage")
+                self._require_reach_covered(artifact, actor=actor, instance_audience=patch["instance_audience"])
+                widened = patch["instance_audience"] != artifact.get("instance_audience")
+                written = self._write_settings(artifact_id, patch, bump=widened, actor=actor)
+        if patch.get("chat_agent_id"):
+            written = self._drop_stale_chat_pin(artifact_id, patch["chat_agent_id"], written)
         return self._decorated(written)
 
     def _reauthorize(self, actor: Any, artifact: dict, required: str) -> None:
@@ -2536,6 +2539,11 @@ class ArtifactsService:
             agent = repo.get_by_id(ref)
             if agent is not None and agent.get("deleted_at") is not None:
                 agent = None
+        # The template builder's hidden preview identity (``status='scratch'``)
+        # has its instructions rewritten on every preview, so a pin to it
+        # would silently change meaning: it is not a pinnable agent.
+        if agent is not None and agent.get("status") == "scratch":
+            agent = None
         if agent is None:
             raise ArtifactError(
                 "invalid_chat_agent",
@@ -2551,6 +2559,24 @@ class ArtifactsService:
                 hint="the artifact's chat agent must be one the person setting it owns",
             )
         return str(agent["id"])
+
+    def _drop_stale_chat_pin(self, artifact_id: str, agent_id: str, written: dict) -> dict:
+        """Re-check a just-written pin and unpin a deleted agent.
+
+        The pin is resolved, then written in a separate statement, and the
+        agent-delete cascade (``clear_chat_agent``) runs in its own
+        transaction after the soft delete commits. Re-reading the agent AFTER
+        our write closes the window: either the delete committed before this
+        read (we see it and unpin), or it commits after, and its cascade then
+        runs after our write and unpins. No row is left naming a deleted agent.
+        """
+        from src.repositories import agents_repo
+
+        agent = agents_repo().get_by_id(agent_id)
+        if agent is not None and agent.get("deleted_at") is None:
+            return written
+        self.repo.clear_chat_agent(agent_id)
+        return self._require(artifact_id)
 
     def _password_hash(self, password: str | None) -> str | None:
         if password is None:
