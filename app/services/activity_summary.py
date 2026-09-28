@@ -23,13 +23,13 @@ is not consulted here.
 from __future__ import annotations
 
 import logging
+import re
 from collections import Counter
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-
-from app.services.usage_stats import period_start as _period_start
 from typing import Any
 
+from app.services.usage_stats import period_start as _period_start
 from src.repositories import (
     audit_repo,
     usage_repo,
@@ -364,12 +364,35 @@ def _ranked(rows: list[dict]) -> list[dict]:
     return ranked
 
 
+def _team_display(name: str) -> tuple[str, str]:
+    """Display a directory group address without changing its stored identity."""
+    local, at, domain = name.partition("@")
+    parts = local.split("_", 2)
+    label = name
+    words = name.split()
+    if at and domain and "@" not in domain and len(parts) == 3 and parts[0].lower() == "grp" and parts[1]:
+        team = [word for word in re.split(r"[_\-\s]+", parts[2]) if word]
+        if team:
+            acronyms = {"ai", "api", "bi", "crm", "hr", "hris", "it", "qa", "ui", "ux"}
+            words = [word.upper() if word.lower() in acronyms else word.lower() for word in team]
+            words[0] = words[0][0].upper() + words[0][1:]
+            label = " ".join(words) + " group"
+    initials = "".join(word[0] for word in words[:2]) if len(words) > 1 else (words[0][:2] if words else "")
+    # Single-word teams use their first letter; acronyms retain two letters.
+    if label != name and len(words) == 1 and not words[0].isupper():
+        initials = words[0][0]
+    return label, initials.upper()
+
+
 def _team_stats(name: str, member_ids: list[str], activity_by_user: dict[str, dict]) -> dict:
+    display_name, initials = _team_display(name)
     member_days = [activity_by_user.get(uid, {}).get("active_days", 0) for uid in member_ids]
     members = len(member_ids)
     active_members = sum(1 for d in member_days if d > 0)
     return {
         "name": name,
+        "display_name": display_name,
+        "initials": initials,
         "members": members,
         "active_members": active_members,
         "avg_active_days": round(sum(member_days) / members, 1) if members else 0.0,
