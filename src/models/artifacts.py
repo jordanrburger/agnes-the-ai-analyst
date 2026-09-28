@@ -154,6 +154,11 @@ class Artifact(Base):
     # cleared by the agent-delete cascade rather than a constraint.
     chat_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     chat_agent_id: Mapped[str | None] = mapped_column(String, nullable=True)
+    # -- migration 0172 -- per-item reader-menu deny-list (``src/artifacts/
+    # reader_menu.py``): the item keys the author hides. Empty list (the
+    # default) is today's full menu. Hiding a shortcut is discoverability,
+    # never access control.
+    reader_menu_hidden: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )
