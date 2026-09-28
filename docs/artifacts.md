@@ -1932,9 +1932,16 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   chat (a restricted principal, a user without the chat grant,
   `user_may_start_chat`) — renders a plain refusal with the way back to the
   artifact (and "Discuss in Agnes" when the reader could use it), never the
-  chat. `?v=N` opens a published version the reader can read (an unpublished
-  number is a 404); the default is the head. The route is
-  `exempt:ui_support` in `READ_POSTURE`.
+  chat. The way back (`back_url`: the header link, the refusal state, the
+  script's own refusal) is the main-origin detail page for a reader with a
+  level of their own and the reader-host URL for one admitted only through
+  the public link — `/artifacts/{id}` answers that reader 404. Like the REST
+  layer, the page drops the manager-only fields (`chat_agent_id`,
+  `chat_agent_name`, the reminder recipient) from a non-manager's template
+  context before rendering; the detail page does the same. `?v=N` opens a
+  published version the reader can read (an unpublished number is a 404);
+  the default is the head. The route is `exempt:ui_support` in
+  `READ_POSTURE`.
 - *The frame.* The page mints a one-time ask code (`POST
   /api/artifacts/{id}/embed-codes`, `purpose: "ask"`, one version) and sets
   the iframe to `<reader url>/v/<n>/embed?c=<code>&ask=1`, the way the
@@ -1954,7 +1961,14 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   text-only chip above the composer with a remove button; it is sent with
   the reader's next message as `selection` on the `user_msg` frame
   (`BuilderPreview.send(text, {selection})`) and nothing runs or is charged
-  until Send.
+  until Send. The page's own mode decides: an `ask-select` that arrives
+  while Select is Off stages nothing, whatever the frame (author-controlled
+  code) posts. The helper slices the quote and up to 64 characters of
+  context on each side from the flattened text; when the browser's own
+  selection string does not occur in that text verbatim (across table cells
+  it carries tabs and newlines the text nodes never had), it is located
+  ignoring whitespace so the quote and its context still come from the
+  string the server checks.
 - *Grounding.* The server never trusts the frame's claim
   (`app/chat/artifact_selection.py`, called from the WebSocket route before
   the message is persisted). The field is honoured only on an
@@ -1962,11 +1976,14 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   the whole frame is refused with a `user_message_nack` naming
   `selection_unsupported`, never silently stripped — and re-parsed under the
   caps (`exact` 1..2000, `prefix`/`suffix` ≤ 64, text only, no other key;
-  `selection_invalid` otherwise). `exact` is then verified against the text
-  of the version the conversation is BOUND to (never the head), read as the
-  reader through the same resolution as the page (a reader who lost the
-  artifact gets the companion's `companion_access` refusal and nothing is
-  persisted), with the comment anchor's normalisation (`text_of_html`) made
+  `selection_invalid` otherwise). The binding is validated FIRST, by the
+  same validator every turn passes (a reader who lost the artifact, chat
+  switched off, the pin moved, the version unpublished: the companion's own
+  `companion_access` refusal, nothing persisted), and only then is `exact`
+  verified against the text of the version the conversation is BOUND to
+  (never the head); a version the object store no longer has is the typed
+  `companion_version_unavailable` refusal, never a storage error escaping
+  the socket. The check uses the comment anchor's normalisation (`text_of_html`) made
   whitespace-insensitive on both sides — the frame helper joins adjacent
   table-cell text nodes with no separator, so a selection across cells must
   still verify. A passage that occurs more than once is narrowed by its
@@ -1979,10 +1996,13 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   and its context inside the same nonce-fenced untrusted envelope
   `artifact_read` uses (`fence_untrusted`) — the persona already treats
   fenced content as data — then the question. The transcript, a restore and
-  "Open in full chat" all carry that block; the companion page shows a
-  restored row as the chip it was sent with. The audit row
-  `chat.companion_selection` records the verdict and lengths only, never the
-  quote.
+  "Open in full chat" all carry that block; both transcripts — the
+  companion page and `/chat` — show such a row as the quote chip plus the
+  question through one shared parser (`js/grounded_selection.js`, mirrored
+  by `split_grounded` server-side), never as the raw block, and the
+  conversation's auto-title is derived from the reader's question behind
+  the block, not from the block. The audit row `chat.companion_selection`
+  records the verdict and lengths only, never the quote.
 - *The chat.* A `BuilderPreview` session created with
   `{profile: "artifact-companion", profile_context: {artifact_id: <ref as
   given>, version: <n>}}` on the web surface, no `agent_slug` (a pinned
@@ -1991,12 +2011,24 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   HTML string — and every link shows its full URL beside its label. A turn
   the server refuses with kind `companion_access` (a nack or an error) reads
   "This conversation is closed — you no longer have access, or chat was
-  turned off". On load the page looks for the reader's live companion
-  session on this artifact (`GET /api/chat/sessions?profile=artifact-
-  companion&subject=<ref>`) and adopts it with its transcript only when the
-  row reports the version it is bound to (`profile_context.version` — the
-  one thing of the binding the listing projects on a companion row; never
-  the pin or the stored reference) and that is this page's version — a
+  turned off", and offers **Start a new conversation** — the page drops the
+  refused session (it is never upgraded or archived) and the next send
+  creates a fresh companion bound to whatever is pinned now. On load the
+  page looks for the reader's live companion session on this artifact AND
+  version (`GET /api/chat/sessions?profile=artifact-companion&subject=<ref>
+  &version=<n>` — the finder alone answers the newest per subject, so a
+  page showing an older version asks for that version's) and adopts it with
+  its transcript only when the row reports that bound version
+  (`profile_context.version` — the one thing of the binding the listing
+  projects; never the pin or the stored reference) and the server has not
+  flagged it `profile_context.refused` (the finder re-runs the companion
+  validator on the row it found and names the reason; a refused row would
+  trap the page in a conversation every send is refused on). An adopted
+  session is reconnected right away without sending a turn
+  (`BuilderPreview.connect()`): the seat's `ready` frame says whether an
+  answer is still being written (`turn_in_flight` → the pane shows it busy
+  until that answer lands) and the server replays a pending approval or
+  question card to the new seat, so a reload mid-answer loses neither. A
   companion session is pinned to one version, and *Switch to latest*
   (`?v=<head>`) starts a new one.
 - *Headers.* The page sends its own Content-Security-Policy — the site
@@ -2013,7 +2045,10 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   open-in-full-chat` and navigates — in the same tab — to the `/chat` URL it
   answers. The route is owner-only and re-validates the companion's binding
   first (the same `404 artifact_not_found` / `409` every companion turn
-  answers; `409 not_a_companion_session` for any other conversation), then
+  answers; `409 not_a_companion_session` for any other conversation; `409
+  companion_busy` while an answer is still being written — the copy would
+  carry the question without it, and the page disables the button while
+  busy), then
   creates a NEW `artifact-discuss` session on the same artifact reference
   exactly as "Discuss in Agnes" would — the discuss context rendered as the
   caller, the reader's default agent, full policy — and copies the whole

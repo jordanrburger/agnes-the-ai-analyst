@@ -56,13 +56,29 @@
   the same artifact (`POST /api/chat/sessions/{id}/open-in-full-chat` —
   owner-only, the companion's binding must still validate, `201 {id, url,
   messages_copied}`) and opens it in the same tab; the companion session
-  itself is left as it is. Token counts are not copied, so the copy does
-  not count against the new conversation's budget twice.
+  itself is left as it is (`409 companion_busy` while an answer is still
+  being written). Token counts are not copied, so the copy does not count
+  against the new conversation's budget twice.
 - **Continue the conversation.** `GET /api/chat/sessions?profile=
-  artifact-companion&subject=<ref>` now projects the bound version on a
-  companion row (`profile_context: {version}` — nothing else of the
-  binding), so a reload of the companion page picks the conversation up
-  where it was instead of starting a fresh one.
+  artifact-companion&subject=<ref>&version=<n>` finds the conversation
+  bound to the version the page shows (not merely the newest on the
+  artifact) and projects that bound version on the row
+  (`profile_context: {version}` — nothing else of the binding), flagging
+  `refused: <reason>` when the companion validator would refuse it now; the
+  page adopts only a row it can continue, reconnects to it at once (an
+  answer still being written when the page reloaded shows as busy and lands
+  when it finishes; a pending question or approval card is replayed), and
+  when the server closes a conversation it offers *Start a new
+  conversation*. A restored or copied question that carried a selection
+  shows the quote as a chip in both the companion page and `/chat`, and the
+  conversation's title comes from the reader's question, not from the
+  selection block. Question cards honour multi-select questions. A
+  selection across table cells now arrives with its context.
+- **Ask page for public-link readers.** Every way back from the companion
+  page (header, refusal state) points at the reader host for a reader who
+  came by the public link and has no access of their own — the detail page
+  would answer them 404 — and the page context a non-manager gets drops the
+  manager-only pin fields, like the REST layer.
 
 ### Fixed
 - **Ask-mode embed codes for public-link readers.** `POST
