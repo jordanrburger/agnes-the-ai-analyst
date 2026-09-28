@@ -117,8 +117,45 @@
     if (/concurrency_cap/i.test(both)) {
       return 'Too many sessions are running right now. Try ' + again + ' again in a moment.';
     }
-    if (/budget|429/i.test(both)) {
+    /* Agnes's OWN sender limits (enforce_sender_limits in app/chat/manager.py):
+       the frame KIND names which one — `daily_budget` (the sender's daily
+       spend cap, `chat.daily_anthropic_spend_usd`), `max_session_tokens`
+       (one conversation's token budget), `rate_limit` (messages per hour) —
+       or a sender-limit nack carries the reason string (`daily_budget_
+       exhausted`, …). Matched on the kind FIRST: `/budget|429/` used to map
+       every one of these to "this agent has used its budget for the month",
+       which on a live instance sent a reader who had hit the DAILY cap to
+       wait for next month. The kind alone decides; the message is authored
+       by the same server and never contradicts it. */
+    if (/^daily_budget/i.test(k)) {
+      return "Today's chat spending limit is used up for your account on this instance. " +
+        'It resets at midnight UTC, or an admin can raise it.';
+    }
+    if (/^max_session_tokens/i.test(k)) {
+      return 'This conversation has reached its token budget, so it cannot take another turn. ' +
+        'Start a new conversation to keep going, or an admin can raise the per-conversation budget.';
+    }
+    if (/^rate_limit/i.test(k)) {
+      return 'You have sent too many messages this hour. Try again later.';
+    }
+    /* The agent's monthly budget (the secret broker's `budget_exhausted`,
+       a 429 of Agnes's own making) — keyed on its code so it stays ahead
+       of the upstream rate-limit family, which a bare 429 also matches. */
+    if (/budget_exhausted/i.test(both) || /budget/i.test(k)) {
       return 'This agent has used its budget for the month. An admin can raise it.';
+    }
+    /* Upstream provider rate limiting: a per-minute quota on the model API,
+       or Vertex's RESOURCE_EXHAUSTED. Transient — the quota refills on its
+       own — and nothing an admin's budget setting would change. */
+    if (/(^|\D)429(\D|$)|rate.?limit|resource_exhausted|quota/i.test(both)) {
+      return 'The model provider is rate-limiting requests. Try again in a minute.';
+    }
+    /* A sender-limit nack with no kind of its own (an older server, or one
+       that broadcast the specific `error` frame to another seat): a limit,
+       not a failure. */
+    if (/^sender_limit/i.test(k)) {
+      return 'This message was refused by a sending limit — the daily spend cap, this conversation’s ' +
+        'token budget, or the hourly message rate. Try again later, or start a new conversation.';
     }
     if (/runner_not_ready|did not become ready/i.test(both)) {
       return 'The chat engine did not start in time. The first session on an instance ' +
