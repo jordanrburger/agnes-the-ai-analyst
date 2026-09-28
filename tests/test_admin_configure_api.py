@@ -1318,28 +1318,36 @@ class TestDocumentedServerConfigKeysAreWritable:
         `_known_fields_resolved` — so `_KNOWN_FIELDS` froze whatever an earlier
         test in the worker had set when it first imported `app.api.admin`
         (`AGNES_GRAPH_ENABLED=1` in `tests/db_pg/test_graph_ingest_pg.py`), and
-        this failed on test order alone. Those are checked through the resolver,
-        with every current and retired env spelling cleared, so the resolver
-        falls through to the registry default whatever the worker inherited.
+        this failed on test order alone. Those are checked against the
+        per-request declaration (`_known_fields_resolved`, the expressions the
+        panel actually renders), rebuilt with every current and retired env
+        spelling cleared, and compared to the registry as-is — so a wrong
+        declaration there fails instead of being replaced by the resolver's
+        value. A renamed knob must also be backed by a switch: without one the
+        declaration's literal fallback is what renders, and nothing checks it.
         """
-        from app.api.admin import _KNOWN_FIELDS, _renamed_knob_default
+        from app.api.admin import _KNOWN_FIELDS, _known_fields_resolved
         from app.instance_config import FEATURE_FLAGS, LEGACY_CONFIG_KEYS, LEGACY_ENV_VARS
+        from app.switches import SWITCHES
 
         for current, retired in LEGACY_ENV_VARS.items():
             monkeypatch.delenv(current, raising=False)
             monkeypatch.delenv(retired, raising=False)
+        resolved = _known_fields_resolved()
+        switch_keys = {tuple(sw.config_keys) for sw in SWITCHES}
 
         mismatched = []
         for flag in FEATURE_FLAGS:
             if not flag.config_keys:
                 continue
             section, key = flag.config_keys[0], flag.config_keys[-1]
-            spec = _KNOWN_FIELDS.get(section, {}).get(key)
+            renamed = tuple(flag.config_keys) in LEGACY_CONFIG_KEYS
+            spec = (resolved if renamed else _KNOWN_FIELDS).get(section, {}).get(key)
             if spec is None:
                 continue
+            if renamed and tuple(flag.config_keys) not in switch_keys:
+                mismatched.append(f"{section}.{key}: renamed knob has no switch, so its literal fallback renders")
             declared = spec.get("default")
-            if tuple(flag.config_keys) in LEGACY_CONFIG_KEYS:
-                declared = _renamed_knob_default(tuple(flag.config_keys), declared)
             if declared != flag.default:
                 mismatched.append(f"{section}.{key}: registry={flag.default} declared={declared}")
         assert not mismatched, "declared default contradicts FEATURE_FLAGS:\n" + "\n".join(mismatched)
