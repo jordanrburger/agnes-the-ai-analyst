@@ -536,6 +536,10 @@ as `session_analysis.clustering.enabled: true`, because an instance running
 facets on the default image needs to be able to leave clustering off
 without that reading as a misconfiguration.
 
+Topic state lives in four Postgres-only tables (Alembic migration `0146`):
+`session_facet_embeddings`, `session_topic_runs`, `session_topics` and
+`session_topic_assignments`.
+
 ### Three cache tiers
 
 Facets arrive continuously (one conversation per hourly tick); a KMeans fit

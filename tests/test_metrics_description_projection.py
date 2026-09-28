@@ -7,7 +7,8 @@ through verbatim (`connectors/keboola/semantic_layer.py`), which is routinely
 rich HTML. The web page's own coverage lives in
 `tests/test_catalog_semantics_page.py`; this file pins the other surfaces —
 the metrics API (which is what `agnes catalog --metrics --show` renders, the
-command CLAUDE.md's agent rails point agents at), the unified search hit (which
+command the data-querying rails in cli/skills/agnes-data-querying.md point
+agents at), the unified search hit (which
 an agent reads through the MCP `search` tool), and the glossary API, whose
 `definition` column is the same importer's sibling write in the same pass.
 """

@@ -1343,8 +1343,9 @@ async def list_agent_memories(
 ):
     # Owner/admin only — UNLIKE get_agent, a READ-only grantee (C2.3, a
     # ResourceType.AGENT grant) does NOT pass here. The memory notebook is
-    # the agent's PRIVATE notebook (CLAUDE.md: "owners inspect/approve/
-    # archive/delete"); a share conveys run+read-the-agent, never read the
+    # the agent's PRIVATE notebook (owners inspect/approve/archive/delete it,
+    # per docs/superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md);
+    # a share conveys run+read-the-agent, never read the
     # owner's private notes. allow_grantee=False 404s a grantee exactly like
     # the mutation routes below (existence-hiding); require_owner stays
     # False so admin god-mode can still inspect, same as get_agent.

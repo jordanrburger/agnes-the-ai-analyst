@@ -5,8 +5,8 @@ description: Rules for the SyncOrchestrator, the extract.duckdb ATTACH flow, que
 
 # Agnes orchestrator
 
-Source of truth for orchestrator invariants. See `CLAUDE.md § Architecture`
-and `docs/architecture.md` for the canonical description.
+Source of truth for orchestrator invariants. See `docs/architecture.md` →
+*extract.duckdb Contract* and *SyncOrchestrator* for the canonical description.
 
 ## ATTACH flow
 

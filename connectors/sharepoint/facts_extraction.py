@@ -2001,7 +2001,7 @@ def render_ontology(models: Sequence[Dict[str, Any]]) -> str:
 
     Deliberately a rendering of the STORED document rather than a copy of
     the producer's ``ontology.yaml``: the document is the owner (see
-    CLAUDE.md, "Semantic layer"), so an ontology edited in the builder
+    docs/semantic-layer.md), so an ontology edited in the builder
     changes the next extraction pass without a code change.
     """
     lines: List[str] = []

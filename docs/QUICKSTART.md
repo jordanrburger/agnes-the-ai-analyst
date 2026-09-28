@@ -10,6 +10,17 @@
 
 ## Local Development Setup
 
+### What to decide first
+
+Three answers shape `config/instance.yaml` and `.env`, so an agent guiding a
+first-time user asks for them before copying either file:
+
+- **Company domain** (e.g. `acme.com`) — used for Google OAuth.
+- **Data source type** — `keboola` / `bigquery` / `local` (`csv` is an accepted alias for `local` that means "no external source"; see [DATA_SOURCES.md](DATA_SOURCES.md)).
+- **Instance name** (e.g. `Acme Data Analyst`).
+
+### Install and run
+
 1. Clone the repository:
    ```bash
    git clone <repo-url>
@@ -88,7 +99,7 @@ docker compose -f docker-compose.yml up
 
 ## Using with Claude Code
 
-Open the project in Claude Code. The CLAUDE.md file will guide the AI assistant through setup and analysis workflows.
+Open the project in Claude Code to work on Agnes itself: the root `CLAUDE.md` routes a coding agent to the rules for each area. To set up an instance, an agent asks the questions in [What to decide first](#what-to-decide-first). Analysts querying data get their own workspace prompt from `agnes init` (below).
 
 ### Analyst Setup
 

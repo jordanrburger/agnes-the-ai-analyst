@@ -3,7 +3,7 @@
 Agnes's app state lives in Postgres (via SQLAlchemy 2.0 + Alembic). Analytics
 stays on DuckDB. This document is the operator + developer playbook for the
 PG side; the DuckDB inline ladder in `src/db.py` is **frozen** (PG-first
-ratchet, A3 — see `CLAUDE.md` → "Dual-backend discipline"): existing
+ratchet, A3 — see "The PG-first ratchet (A3)" below): existing
 `src/repositories/*.py` ↔ `*_pg.py` pairs and DuckDB schema steps stay
 maintained, but no new one may be added. `SCHEMA_VERSION` is pinned at
 `src/db.py::FROZEN_DUCKDB_SCHEMA_VERSION`; every new migration from here on
@@ -298,11 +298,62 @@ only moves the strand to whichever id gets reused. Register the repair in
 next operator) that hits the same stranded id self-heals on its next boot
 instead of needing this recipe again.
 
+## The PG-first ratchet (A3)
+
+Postgres is the canonical app-state backend and the only one that grows. The
+DuckDB app-state backend is frozen: the existing DuckDB↔PG repository pairs
+and the `src/db.py` migration ladder stay maintained (bugfixes, contract
+tests, method parity) until a later cleanup deletes them, but no new DuckDB
+app-state surface is added — no new `src/repositories/<name>.py` DuckDB
+module, no new `_REGISTRY` entry with a DuckDB backend, and no new
+`_vN_to_v(N+1)` step in `src/db.py`. The freeze covers app-state only:
+analytics DuckDB, the `extract.duckdb` contract, `analytics.duckdb` and DuckDB
+extensions such as BigQuery or FTS are untouched and stay DuckDB-only by
+design.
+
+Static ratchets hold the freeze in place:
+
+- `tests/test_repository_registry.py::test_registry_backends_are_symmetric` —
+  a `_REGISTRY` entry carries every backend (a frozen pre-A3 pair) or
+  Postgres only, never DuckDB alone.
+- `tests/test_repository_registry_pg_first_ratchet.py` and
+  `tests/db_pg/test_repo_module_pg_first_ratchet.py` — pin the frozen keys and
+  modules, so no new full pair or DuckDB-only module appears, even a
+  well-formed one.
+- `tests/test_db_schema_version_frozen.py` — keeps `SCHEMA_VERSION` at
+  `src/db.py::FROZEN_DUCKDB_SCHEMA_VERSION`, the ceiling of the DuckDB ladder.
+
+Every caller reaches a repository through its `*_repo()` factory in
+`src/repositories/__init__.py`, never by instantiating the class or calling
+`get_system_db()` directly, whatever backends the repo has. Two guards check
+this. `tests/test_backend_split_guard.py` is static: it scans for direct repo
+instantiation and `get_system_db()` callers. The status-parity sweeps built on
+`tests/db_pg/_parity_sweep_util.py` are dynamic: they drive both backends
+through a `TestClient` and diff the HTTP status of every parameter-free route.
+A route backed by a PG-only repo is expected to diverge, so it is listed
+(route → one-line reason) in the `_PG_ONLY_ROUTE_EXEMPTIONS` dict of the sweep
+that covers it (`tests/db_pg/test_get_status_parity_sweep.py` or
+`tests/db_pg/test_mutation_status_parity_sweep.py`), and
+`assert_pg_only_exemptions_fail_clean` still requires the DuckDB side to
+answer the typed `501` with `body["error"] == "requires_postgres_backend"` —
+not a raw 500, and not an unrelated 4xx.
+
+On an existing frozen pair, a Postgres-only optimisation needs a DuckDB path
+too: if a query uses a PG-native construct such as a window function, the
+DuckDB sibling either uses the same syntax (DuckDB supports most of PG's
+window functions) or implements an equivalent in DuckDB's dialect. A schema
+change on such a pair is Alembic-only, like any other (see the end of
+"Extending an EXISTING (frozen pre-A3) pair").
+
+Future backends join through the same factory layer, whatever happens to the
+frozen DuckDB backend; `src/db_state_machine.py` already reserves the
+`DUCKDB_QUACK` value for DuckDB's multi-process protocol.
+
 ## Adding a PG-only feature (post-A3)
 
 **This is the default path for any new app-state table or repository.** The
-DuckDB app-state backend is frozen (`CLAUDE.md` → "Dual-backend
-discipline") — a new feature never touches `src/db.py` or gets a DuckDB
+DuckDB app-state backend is frozen (see "The PG-first ratchet (A3)"
+above) — a new feature never touches `src/db.py` or gets a DuckDB
 repo module.
 
 1. **Define the SQLAlchemy model** under `src/models/<cluster>.py`. Import

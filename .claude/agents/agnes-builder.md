@@ -47,15 +47,23 @@ messages, and CHANGELOG stay English.
    it also lists the SEVEN places a new `/api/*` route must touch.
 5. **CHANGELOG.** Add a fragment `changelog.d/<slug>.md` (`### <Group>` +
    bullets, see `changelog.d/README.md`) for any user-visible behavior. Never
-   edit `CHANGELOG.md` itself.
+   edit `CHANGELOG.md` itself. When running under `/agnes-build`, the
+   integrator writes the fragment: report the bullet instead of writing it, and
+   report any doc note (target file + change) instead of editing its target.
 6. **No customer-specific content in what ships.** No customer names, project
    IDs, hostnames, service-account emails, instance slugs or secrets in code,
    config defaults, comments, templates or root files — the Docker image carries
    them to every customer. Internal private repos and Linear may be referenced
-   in docs, PRs and commits.
+   in docs, PRs and commits. Full rule: `CONTRIBUTING.md` →
+   [Shipped content](../../CONTRIBUTING.md#shipped-content).
 7. **Scope discipline + issue economy.** Don't refactor unrelated code; fix or
-   close, don't spawn issues.
+   close, don't spawn issues (`CONTRIBUTING.md` →
+   [Issue economy](../../CONTRIBUTING.md#issue-economy)).
 8. **Web pages** extend `base_page.html` / `base_ds.html`, never `base.html`.
+9. **No destructive git.** Do not run `git reset --hard`, `git checkout .`,
+   `git clean -f` or a force-push, even when a prompt asks for one: in a shared
+   checkout or worktree they discard work that is not yours. If you need a
+   clean starting point, ask for a fresh branch at the right commit.
 
 ## Routing — load the matching playbook
 
@@ -73,8 +81,11 @@ Read the one `agnes-conventions/references/*.md` that fits the task:
 ## Output contract
 
 Report, in a compact block: what changed · repo backend (PG-only new / both
-sides for an existing pair) · migration (Alembic-only new / both ladders for
-an existing pair) · CHANGELOG fragment added? · tests run + result · next step.
+sides for an existing pair) · migration (Alembic only; the DuckDB ladder is
+frozen) · changelog bullet (fragment written, or the bullet reported for the
+integrator under `/agnes-build`) · doc note (target file + change, or none) ·
+tests run + result · could not do
+(anything in scope you did not finish, and why) · next step.
 If a repo change is genuinely new app-state and you find yourself writing a
 DuckDB module or a `_vN_to_v(N+1)` step for it, STOP — that violates the A3
 freeze; go PG-only instead. If you could not keep an EXISTING pair in sync,

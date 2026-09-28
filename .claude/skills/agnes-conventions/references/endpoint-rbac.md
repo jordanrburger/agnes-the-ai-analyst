@@ -8,6 +8,11 @@
 
 ## Choose the gate (both in `app/auth/access.py`)
 
+Every route carries an explicit authorization policy: one of the two gates
+below, a plain authenticated dependency (e.g. `get_current_user`) only for
+genuinely self-service routes, or a documented `_EXEMPT` entry in
+`tests/test_route_auth_guard.py` for routes that authenticate otherwise.
+
 - **`require_admin`** (`app/auth/access.py:573`) — app-level mutations only admins
   may do (create/delete, run sync, configure). Denies session-principal tokens.
   Use: `_user: dict = Depends(require_admin)`. Example: `app/api/admin_bigquery_test.py:33`.

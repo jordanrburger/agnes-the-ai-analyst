@@ -21,16 +21,34 @@ agnes describe <table> -n 5             # see real values for shape
 
 ## Choose the right tool
 
+`agnes query` defaults to `--scope auto`: it runs locally when the table is
+synced and falls back to server-side execution when there is no local data or
+the table never leaves the server. A `[scope]` note on stderr says where it
+ran. `--remote` and `--local` are shorthands for `--scope server` and
+`--scope local`. Auto fallback runs the query server-side as written, so for a
+large remote table still prefer a filtered snapshot or an explicit aggregate.
+
 Tables in `agnes catalog` have a `query_mode`:
 
 | Mode | Means | How to query |
 |------|-------|--------------|
 | `local` | parquet synced on laptop | `agnes query "SELECT …"` directly |
-| `remote` (BigQuery) | parquet NOT on laptop | `agnes snapshot create` subset → snapshot, OR `agnes query --remote` one-shot |
+| `remote` (e.g. BigQuery) | parquet NOT on laptop | `agnes snapshot create` subset → snapshot, OR `agnes query --remote` one-shot |
+
+A separate `server_only` flag (independent of `query_mode`) marks a table that
+is materialized on the server but never synced to the laptop. Plain
+`agnes query` still answers it by falling back server-side; only `--local`
+fails with "table does not exist". The catalog shows it in `server_only` and
+`fetch_via`.
 
 For **remote tables**, you MUST either:
 1. `agnes snapshot create` a filtered subset → query the local snapshot (preferred), OR
-2. `agnes query --remote` for one-shot server-side execution
+2. `agnes query --remote` for one-shot server-side execution. It works on every
+   `remote` row, tables and views alike: a statement over BigQuery tables only
+   runs as one BigQuery job with filters and columns pushed down (BigQuery does
+   not push a `LIMIT` into a view's body, so filter views explicitly). A scan
+   cap (default 5 GiB, set in `/admin/server-config`) refuses expensive
+   statements with `remote_scan_too_large`.
 
 ## The `agnes snapshot create` workflow (preferred for remote tables)
 
@@ -70,7 +88,7 @@ agnes query "SELECT event_date, COUNT(*) FROM cz_recent GROUP BY 1 ORDER BY 1"
 |-------------|-----|
 | **Always `--select` specific columns** | Avoid implicit `SELECT *` on remote (expensive) |
 | **Always `--where` for remote tables** | Otherwise add `--limit` to keep result bounded |
-| **Always `--estimate` first if unsure** | Partition/clustering metadata + shape matters; dry runs are free |
+| **Always `--estimate` first if unsure** | Also when `agnes schema` shows `partition_by`/`clustered_by`, or the fetch could exceed ~1 GB locally; dry runs are free |
 | **Reuse snapshots across questions** | `agnes snapshot list` before fetching — existing snapshot? Skip the fetch |
 
 ## BigQuery SQL flavor for `--where`
@@ -100,8 +118,8 @@ For `source_type=keboola` / `source_type=jira` (local), use **DuckDB SQL** in yo
 
 | Scenario | Use instead |
 |----------|------------|
-| Single aggregate on remote BASE TABLE (`SELECT COUNT(*)`) | `agnes query --remote "SELECT COUNT(*) FROM web_sessions_example"` — cheap, no fetch needed (Storage Read API pushes the COUNT into BQ) |
-| Single aggregate on remote VIEW/MATERIALIZED_VIEW | Same syntax works (#160) but the BQ jobs API can't push WHERE/COUNT into the view body. Cost guardrail (default 5 GiB) catches expensive scans → 400 `remote_scan_too_large` with `agnes snapshot create` suggestion. Pivot to `agnes snapshot create <id> --where '<predicate>'` if rejected. |
+| Single aggregate on remote BASE TABLE (`SELECT COUNT(*)`) | `agnes query --remote "SELECT COUNT(*) FROM web_sessions_example"` — cheap, no fetch needed (the whole statement runs as one BigQuery job) |
+| Single aggregate on remote VIEW/MATERIALIZED_VIEW | Same syntax works, but a view's own body can still scan a lot: BigQuery does not push a `LIMIT` into it, so add a `WHERE` on the view's columns. Cost guardrail (default 5 GiB) catches expensive scans → 400 `remote_scan_too_large` with `agnes snapshot create` suggestion. Pivot to `agnes snapshot create <id> --where '<predicate>'` if rejected. |
 | Throwaway exploration with raw BQ syntax | `agnes query --remote "SELECT … FROM <registered_id>"` — direct `bq."<dataset>"."<table>"` paths are now registry-gated (403 `bq_path_not_registered` if not registered). Register first or use the catalog id. |
 | Multi-table JOIN, every table BigQuery `remote` | Run it as ONE `agnes query --remote` statement — all BigQuery remote tables in the statement are pushed down together as a single BQ job, still subject to the `remote_scan_too_large` scan cap (narrow the `WHERE` or pivot to `agnes snapshot create` if the cap is hit). |
 | Multi-table JOIN crossing engines (BigQuery + Databricks) | Refused server-side (400 `remote_cross_engine_unsupported`) — no push-down or ATTACH fallback. `agnes snapshot create` EVERY remote input first (filtered `--select`/`--where` each; snapshot create supports both BigQuery and Databricks `remote` rows), then `agnes query` the JOIN locally over the snapshots. |

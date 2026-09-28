@@ -468,8 +468,14 @@ write straight to `metric_definitions`:
 - `POST /api/admin/metrics` (generic REST create/update)
 - `POST /api/admin/metrics/import` (ad-hoc YAML upload, its own parser)
 - `agnes admin metrics import docs/metrics/` (the CLI "starter pack",
-  direct repository write — see the "Business Metrics" section of the root
-  `CLAUDE.md`)
+  direct repository write). It is upsert-only by default, so the registry
+  grows but never shrinks. When the directory is the source of truth (a
+  generated export), `--prune` also deletes the metrics this importer wrote
+  earlier that the directory no longer contains. The scope is the writer,
+  `source='yaml_import'`, narrowed by `--source-ref <label>` when several
+  exports share one instance, so a metric authored in the UI or created by a
+  connector is out of reach. Run `--dry-run` first: at the id level a rename
+  is a delete plus a create.
 
 These are accepted as permanent, intentional parallel paths, not a
 migration backlog — a decision, not an oversight. A metrics-catalog-as-code
@@ -603,7 +609,9 @@ which is honest rather than a guessed all-clear.
 
 Before running a SQL statement, check it against the semantic layer: does it
 trip a constraint, does it hit a metric declared only in another SQL dialect,
-does it reference what you expect it to. `src/semantic_validation.py` is a
+does it reference what you expect it to. (`src/semantic_validation.py` validates
+a query against a document; `src/semantic/document_validation.py`, a different
+module, validates a document against the Ossie schema.) The query validator is a
 pure function over the document(s) — best-effort, case-insensitive text
 matching against declared names, not SQL parsing — wrapped identically on
 three surfaces:
@@ -676,7 +684,8 @@ which schema-checks a *document*, offline, before it is ever stored.
 **Coverage**) asks one question of **every** connected data source, not just
 the ones with a semantic model: is there a semantic model, are there metrics,
 glossary terms, a skill, a specialized agent, a knowledge base? Each answer is
-`ok` / `partial` / `missing` / `not_applicable`.
+`ok` / `partial` / `missing` / `not_applicable`. The report is computed by
+`src/semantic/coverage.py::compute_cross_domain_coverage`.
 
 Three things about it are deliberate:
 
@@ -758,7 +767,8 @@ table from every later sweep.
 
 Coverage answers "what exists"; `GET /api/admin/semantic-layer/health`
 (admin, `/admin/semantic-layer` → **Health**) answers "is what exists broken,
-stale, or internally inconsistent" — a different question, in one response:
+stale, or internally inconsistent" — a different question, in one response
+(`src/semantic/coverage.py::compute_semantic_layer_health`):
 
 - **`sources`** — every `semantic_sources` row's last sync outcome, verbatim,
   plus `owned_model_count` and `scan_scope` (see above): a source can sync

@@ -76,13 +76,13 @@ def test_config_example_matches_the_docs():
 
 
 def test_the_first_time_setup_guide_offers_the_canonical_value():
-    """Devin Review on #1263: `CLAUDE.md` still told an agent to ask for
-    `csv` — the value this PR's own docs explain has no connector behind it.
-    An agent following the setup guide would configure an instance with no
-    external source while the operator believed they had picked one."""
+    """The first-time setup questions in `docs/QUICKSTART.md` must offer
+    `local`, not `csv`: `csv` has no connector behind it, so an agent that asks
+    for it configures an instance with no external source while the operator
+    believes they picked one."""
     from pathlib import Path
 
-    guide = (Path(__file__).resolve().parents[1] / "CLAUDE.md").read_text(encoding="utf-8")
+    guide = (Path(__file__).resolve().parents[1] / "docs" / "QUICKSTART.md").read_text(encoding="utf-8")
     line = next(ln for ln in guide.splitlines() if "Data source type" in ln)
     # The canonical value is what the agent should ASK for; the alias may be
     # mentioned, but only where the text says what it means.

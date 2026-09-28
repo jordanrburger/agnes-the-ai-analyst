@@ -78,12 +78,13 @@ worktrees) and note it.
 
 A worktree the Claude Code harness creates under `.claude/worktrees/` has no
 `.venv` (only `scripts/dev/worktree-spawn.sh` symlinks one). Create it with the
-Setup commands in `CLAUDE.md` before running a lane. The post-edit quality hook
+install line in `CONTRIBUTING.md` → *Dependencies — `uv.lock` is what ships*
+before running a lane. The post-edit quality hook
 runs `ruff --fix` and format over the whole edited file, so check `git diff` for
 changes you did not make before committing.
 
 Two lanes, in order. **Neither of them is the full suite** — CI runs that on the
-push, across 16 parallel jobs, and running it locally as well is what turns a
+push, across the test matrix, and running it locally as well is what turns a
 two-line fix into a two-hour merge.
 
 ```bash

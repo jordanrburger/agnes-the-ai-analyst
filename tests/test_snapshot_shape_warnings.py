@@ -2,7 +2,7 @@
 (`docs/superpowers/specs/2026-07-25-analysis-output-verification-design.md`).
 
 `agnes snapshot create` warns — never blocks — when the fetch shape ignores the
-`CLAUDE.md` query rails: an unbounded remote fetch (no `--where`/`--limit`) or an
+query rails in `cli/skills/agnes-data-querying.md`: an unbounded remote fetch (no `--where`/`--limit`) or an
 implicit `SELECT *` (no/`*` `--select`). The `--from-query` path is exempt (it
 carries its own projection and is the internal `agnes query --auto-snapshot`
 caller's path).

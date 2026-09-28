@@ -152,6 +152,15 @@ Mirrors `GET /api/admin/telemetry/chat-cost` (admin-only). One row per
 reported **separately**, priced by `src/llm_pricing.py` at the rates of the
 model that session actually ran on.
 
+**Pricing invariant.** `src/llm_pricing.py` is the only place token counts
+become USD. A model resolves by exact id, then by longest known prefix; an
+unknown model prices at `DEFAULT_PRICE`, the most expensive general-purpose
+tier, so a guess errs toward stopping sooner. Both budget surfaces (the
+agent `token_budget_monthly` and the chat quota/daily cap) share one
+definition of a chargeable token, stated by `budget_tokens()`: input + output +
+cache writes, with cache reads excluded. The ledger row is priced with the same
+table when it is written (`src/observability/llm_record.py`).
+
 **Self-service, for the caller's own conversation.** A user who wants to
 gauge whether their own ongoing/long-term use is worth its cost is not an
 admin, so this readout does not answer that on its own —
@@ -189,7 +198,8 @@ The same rows carry the session's **measured LLM latency**: `llm_calls`,
 `llm_duration_ms` and `llm_ttfb_ms` are the number of completions the
 session's turns made, their summed wall time (request start → last upstream
 byte) and their summed time-to-first-byte, exactly as the secret broker
-measured each completion on its way through; `avg_completion_ms` /
+measured each completion on its way through, summed per turn by
+`app/chat/turn_usage.py`; `avg_completion_ms` /
 `avg_ttfb_ms` are derived per row and for the window. `timing_accounting`
 is the honesty marker for them — a message written before the timing columns
 existed (migration `0115_*`), or by a turn whose completions never transited

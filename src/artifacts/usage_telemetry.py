@@ -241,8 +241,8 @@ def _vault_headers() -> dict[str, str]:
 def _resolve_send_target() -> tuple[str, dict[str, str]] | None:
     """``(endpoint, headers)`` for the admin-configured OTLP endpoint, or
     ``None`` when none is configured — read fresh on every call (like every
-    other runtime-editable setting, CLAUDE.md's "New configuration values"
-    rule), never cached, so a config save or vault rotation reaches the very
+    other runtime-editable setting, docs/CONFIGURATION.md → "Adding a
+    configuration value or secret"), never cached, so a config save or vault rotation reaches the very
     next send."""
     from app.instance_config import artifacts_config
 

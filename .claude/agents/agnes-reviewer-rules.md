@@ -43,8 +43,8 @@ apply to this diff and say so.
 
 ### 2. Customer-specific content in shipped files
 
-Per `CLAUDE.md § Project conventions > Customer-specific content stays out of
-what ships`, the repository is private: references to Keboola's own private
+Per `CONTRIBUTING.md` → [Shipped content](../../CONTRIBUTING.md#shipped-content),
+the repository is private: references to Keboola's own private
 repositories (`keboola/agnes-fleet`, the infra repos) and to Linear issues are
 fine anywhere — never flag them. What must stay clean is everything the Docker
 image carries to every customer: every path `.dockerignore` does not exclude —
@@ -93,8 +93,8 @@ gitignored `CLAUDE.local.md` instead of inlining it here.
 
 ### 3. AI attribution
 
-Two forms are ACCEPTED anywhere (`CLAUDE.md` → *Git commits & pull
-requests*) — the agent tooling appends them and `main` already carries
+Two forms are ACCEPTED anywhere (`CONTRIBUTING.md` →
+[Commits and attribution](../../CONTRIBUTING.md#commits-and-attribution)) — the agent tooling appends them and `main` already carries
 them, so never report them:
 
 - the `Co-Authored-By: Claude …` commit trailer,
@@ -208,4 +208,4 @@ End with a one-line verdict: `OVERALL: ready / needs fixes`.
 - Do not edit files.
 - Do not run tests.
 - Do not call `gh pr merge` or push branches.
-- Do not invent rules that are not in `CLAUDE.md` or the `agnes-release-process` skill.
+- Do not invent rules that are not in `CLAUDE.md`, `CONTRIBUTING.md` or the `agnes-release-process` skill.

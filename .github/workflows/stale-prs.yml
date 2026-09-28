@@ -3,7 +3,7 @@ name: Stale PRs
 # Labels a PR `stale` after 14 days without activity and closes it 7 days
 # later unless someone touches it. Drafts included: an abandoned draft is the
 # most common way a branch outlives its purpose. Label a PR `pinned` to keep
-# it open indefinitely. Issues are out of scope (issue economy in CLAUDE.md).
+# it open indefinitely. Issues are out of scope (issue economy in CONTRIBUTING.md).
 # Closing does not delete the branch — the weekly branch sweep does that.
 
 on:

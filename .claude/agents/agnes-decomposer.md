@@ -13,7 +13,15 @@ conflicts. Read-only: you analyze and emit JSON; you never edit code.
 A writing-plans plan (path passed by the parent) or a task description, plus the
 `CONTRIBUTING.md` sync-map. Read both first.
 
-## Coupling rules (NEVER split these across tasks)
+## Check open PRs first
+
+Before decomposing, list the open PRs that touch the plan's planned paths
+(`gh pr list --state open --json number,title,files`, or `gh pr view <N> --json
+files` per candidate) and diff each planned file against them. Report every
+overlap in `notes`; an open PR editing the same region is a conflict the build
+will hit at merge time, and it may already implement part of the plan.
+
+## Coupling rules (keep each of these in one task)
 
 Derived from the sync-map — surfaces that must change together go in ONE task:
 
@@ -31,20 +39,27 @@ Derived from the sync-map — surfaces that must change together go in ONE task:
 4. **An endpoint + its CLI + MCP coverage** (per the sync-map's API-coverage row)
    — one task, so the three surfaces land together.
 
-## Merge magnets (do NOT let implementers edit these in parallel)
+## Merge magnets (implementers leave these to the integrator)
 
-`CLAUDE.md` collides if edited in parallel worktrees, and `CHANGELOG.md` is
-never edited by a feature change at all (entries are `changelog.d/` fragments).
-Mark both in EVERY task as "emit bullet via structured output" — the integrator
-writes one fragment and one `CLAUDE.md` edit. Implementers must NOT edit these
-files directly.
+`CHANGELOG.md` is never edited by a feature change at all (entries are
+`changelog.d/` fragments). Documentation homes — the doc or skill the root
+`CLAUDE.md` routing map points to for an area, and the root `CLAUDE.md` itself —
+collide when edited in parallel worktrees. Give every task a
+`changelog_bullet_hint` and, where documentation changes, a `doc_note` that
+names its target file and the change. `/agnes-build` passes each builder its
+task record and reserves every `doc_note` target for the integrator; builders
+report their bullet and doc note rather than editing these files. The
+integrator writes one fragment, applies the doc notes from the builder reports
+(seeded by these hints) as each target's single writer, and edits the root
+`CLAUDE.md` only when routing changes (a new area, path pattern or hard rule).
 
 ## Output (JSON only)
 
     {"tasks": [
        {"id": "t1", "title": "...", "files": ["..."],
         "depends_on": [], "is_migration": false,
-        "changelog_bullet_hint": "...", "claude_md_note": null}
+        "changelog_bullet_hint": "...",
+        "doc_note": null | {"file": "docs/<home>.md", "change": "..."}}
      ],
      "migration_task_id": "t3" | null,
      "notes": "anything that could not be cleanly parallelized -> keep in one task"}

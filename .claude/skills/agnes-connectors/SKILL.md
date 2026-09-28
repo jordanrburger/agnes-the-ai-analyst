@@ -11,8 +11,7 @@ Every data source produces the same output:
     ├── extract.duckdb          ← _meta table + views
     └── data/                   ← parquet files (local sources only)
 
-See `CLAUDE.md § Architecture: extract.duckdb Contract` and
-`docs/architecture.md`.
+See `docs/architecture.md` → *extract.duckdb Contract* and *Data Sources*.
 
 ## Required `_meta` table
 
@@ -36,9 +35,15 @@ well-formed.
 - **Batch pull** (Keboola, `query_mode='local'`) — DuckDB extension downloads
   data to parquet, scheduled. Extractor in
   `connectors/<name>/extractor.py`.
-- **Remote attach** (BigQuery, `query_mode='remote'`) — DuckDB BQ extension,
-  no download. Queries hit the upstream at query time. Requires `_remote_attach`.
-- **Materialized SQL** (`query_mode='materialized'`) — scheduler runs
+- **Remote attach** (BigQuery, Keboola, Databricks, Snowflake;
+  `query_mode='remote'`) — no download; queries hit the upstream at query time.
+  BigQuery, Keboola (the `kbc` extension) and Snowflake go through a DuckDB
+  extension and require `_remote_attach`; Databricks ships each
+  statement to the SQL warehouse (`connectors/databricks/remote.py`) and writes
+  a `_remote_attach` row only when the experimental Unity Catalog ATTACH
+  (`data_source.databricks.attach_enabled`) is on.
+- **Materialized SQL** (BigQuery, Keboola, Databricks, Snowflake;
+  `query_mode='materialized'`) — scheduler runs
   admin-registered SQL through DuckDB and writes the result to a parquet under
   `/data/extracts/<source>/data/`. Distributed via the same manifest +
   `agnes pull` flow as `local`. BigQuery cost guardrail:
@@ -48,8 +53,8 @@ well-formed.
 
 ## `_remote_attach` table (remote mode only)
 
-For each remote-mode table in `_meta`, the extractor writes a row in
-`_remote_attach` with `alias`, `extension`, `url`, `token_env`. See the
+The extractor writes one row per attached source (one per alias, not one per
+table) in `_remote_attach` with `alias`, `extension`, `url`, `token_env`. See the
 `agnes-orchestrator` skill for how the orchestrator consumes it.
 
 ## Adding a new connector — checklist

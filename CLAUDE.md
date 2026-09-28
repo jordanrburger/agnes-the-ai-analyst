@@ -1,918 +1,164 @@
 # Agnes — AI Harness
 
-Source-available, self-hosted AI harness for organizations — governed data access, agent profiles with a public agent API, skills marketplace, corporate memory, hosted data apps, and agent surfaces (web chat, Slack, Telegram, MCP, CLI). The data engine extracts data from sources into DuckDB, serves via FastAPI, and distributes parquets to analysts who use Claude Code for local analysis; app-state runs on DuckDB or Postgres, single-process or role-split (api/gateway/worker).
+Agnes is a source-available, self-hosted AI harness for organizations: governed
+data access, agent profiles with a public agent API, a skills marketplace,
+corporate memory, hosted data apps and agent surfaces (web chat, Slack,
+Telegram, MCP, CLI). Product overview: [`README.md`](README.md). Direction,
+scale and non-goals: [`docs/product/vision.md`](docs/product/vision.md). All
+documentation: [`docs/README.md`](docs/README.md).
 
-Full documentation index: [`docs/README.md`](docs/README.md).
+This file is for agents changing this repository. It holds the rules that
+apply everywhere and tells you where each area's rules live; it does not
+restate them. Analysts querying Agnes data get their guidance from the
+workspace prompt and `cli/skills/agnes-data-querying.md`, not from here.
 
-## First-Time Setup
+**How to use it.** Before editing an area, read the file the map below links
+for it and the rows of the [`CONTRIBUTING.md`](CONTRIBUTING.md#sync-map)
+sync-map your change touches. They are plain Markdown and apply with any
+agent; the Claude Code hook and skills are conveniences, and the checks below
+run without them. Where a rule can be enforced it lives in code or a test;
+prose covers only what is not enforced yet.
 
-When a user opens this project for the first time, guide them through interactive setup. Ask for:
+## Hard rules
 
-1. Company domain (e.g. `acme.com`) — used for Google OAuth
-2. Data source type — `keboola` / `bigquery` / `local` (`csv` is an accepted
-   alias for `local`; there is no CSV *connector*, so it means "no external
-   source" — see [`docs/DATA_SOURCES.md`](docs/DATA_SOURCES.md))
-3. Instance name (e.g. `Acme Data Analyst`)
+Each line: the rule, why, and what enforces it. "Review" means no check
+exists yet and a reviewer holds the line.
 
-Then: copy `config/instance.yaml.example` → `config/instance.yaml` and fill it in, copy `config/.env.template` → `.env` and add data-source credentials, and register tables via the admin API (`POST /api/admin/register-table`) or the web UI at `/admin/tables`.
+1. **Changelog.** A user-visible change adds one `changelog.d/<slug>.md`
+   fragment and never edits `CHANGELOG.md`, so parallel PRs do not conflict —
+   `tests/test_changelog_integrity.py`, `scripts/verify_syncmap.py` · [`changelog.d/README.md`](changelog.d/README.md).
+2. **App-state is Postgres-only for new work** (Dual-backend discipline, A3).
+   A new repository is `src/repositories/<name>_pg.py`, a schema change is an
+   Alembic revision, an existing DuckDB↔Postgres pair changes on both sides in
+   the same PR, and repositories are reached through their `*_repo()` factory —
+   registry and schema ratchets, `tests/test_backend_split_guard.py` · [`docs/migrations.md`](docs/migrations.md#adding-a-pg-only-feature-post-a3).
+3. **Configuration is changed live.** A new setting is an `instance.yaml` key
+   and a new secret a vault row, both read on every call, so an admin changes
+   them without a restart; no new environment variable — review ·
+   [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret).
+4. **Untrusted input** (HTTP, uploads, `extract.duckdb`, marketplace repos,
+   chat messages, URLs) follows the security playbook, because these inputs
+   reach SQL, HTML, templates and the filesystem — partly `tests/test_security_audit_20260724.py` ·
+   [`security.md`](.claude/skills/agnes-conventions/references/security.md).
+5. **Every route has an explicit authorization policy** — `require_admin`,
+   `require_resource_access`, a plain authenticated dependency for
+   self-service routes, or a documented exemption — and declares its audit
+   posture, so access and audit coverage are decided per route — `tests/test_route_auth_guard.py`,
+   `tests/test_audit_catalog.py`, `tests/test_audit_route_posture.py`, `tests/test_audit_read_posture.py` ·
+   [`agnes-rbac`](.claude/skills/agnes-rbac/SKILL.md), [`audit.md`](.claude/skills/agnes-conventions/references/audit.md).
+6. **Coupled surfaces change together** (DuckDB↔Postgres pairs, REST × CLI ×
+   MCP, docs, smoke), per the sync-map, because a half-changed surface ships a
+   silent gap — `scripts/verify_syncmap.py` plus review · [`CONTRIBUTING.md`](CONTRIBUTING.md#sync-map).
+7. **Nothing customer-specific in shipped files.** Everything `.dockerignore`
+   keeps reaches every customer, including this file — review by
+   `agnes-reviewer-rules` · [`CONTRIBUTING.md`](CONTRIBUTING.md#shipped-content).
+8. **Read and find surfaces** default to scope auto, label the result's
+   origin and take `--scope` as the only override, so every command behaves
+   alike — `scripts/verify_syncmap.py`, `tests/test_mcp_tool_parity.py` ·
+   [`command-ux.md`](.claude/skills/agnes-conventions/references/command-ux.md).
+9. **Web pages** extend `base_page.html` or `base_ds.html` and use `--ds-*`
+   tokens, so themes keep working — `tests/test_design_system_contract.py` ·
+   [`web-page.md`](.claude/skills/agnes-conventions/references/web-page.md),
+   [`design-system.md`](.claude/skills/agnes-conventions/references/design-system.md).
+10. **Artifact data settings and versions** go through `ArtifactsService`,
+    because that is where the approved-author gate lives — `tests/test_artifacts_invariants.py` ·
+    [`docs/artifacts.md`](docs/artifacts.md#invariants).
+11. **API tests share one app** through the `shared_app` / `seeded_app`
+    fixtures, because building the app per test costs ~430 ms —
+    `tests/test_shared_app_contract.py` · [`CONTRIBUTING.md`](CONTRIBUTING.md#testing-conventions).
+12. **Fleet reach.** A change to `infra/modules/customer-instance/`, the VM
+    startup script or the release channels reaches every fleet instance once
+    adopted; without access to the fleet repository, stop and ask — review ·
+    [`docs/ecosystem-map.md`](docs/ecosystem-map.md) → *Pattern C*.
+13. **Fix or close, don't spawn issues.** Something noticed in passing is
+    fixed now, closed as moot after an audit, or left as a `TODO` in the
+    diff — review · [`CONTRIBUTING.md`](CONTRIBUTING.md#issue-economy).
+14. **Shared local state.** Worktrees of one checkout share `data/`, `.venv`
+    and the git stash stack, so one session at a time writes DuckDB state
+    (`agnes pull`, `agnes push`, migrations) and nobody uses a bare
+    `git stash` — review · [`CONTRIBUTING.md`](CONTRIBUTING.md#parallel-worktrees).
+15. **AI attribution** is the `Co-Authored-By` trailer and the Claude Code PR
+    footer, nothing else — review · [`CONTRIBUTING.md`](CONTRIBUTING.md#commits-and-attribution).
 
-Full step-by-step (local dev, Docker, TLS) lives in [`docs/QUICKSTART.md`](docs/QUICKSTART.md) and [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md). New-instance GCP deployment is [`docs/ONBOARDING.md`](docs/ONBOARDING.md).
+## Where the rules for each area live
 
-## Project Structure
+Read the linked file before changing the area.
 
-```
-├── src/                    # Core engine
-│   ├── db.py               # DuckDB schema (system.duckdb, analytics.duckdb)
-│   ├── orchestrator.py     # SyncOrchestrator — ATTACHes extract.duckdb files
-│   ├── repositories/       # DuckDB-backed CRUD (sync_state, table_registry, users, etc.)
-│   ├── profiler.py         # Data profiling
-│   └── data_apps/          # Hosted data-apps registry: config.json + container spec builders
-├── app/                    # FastAPI application
-│   ├── main.py             # App setup, router registration
-│   ├── api/                # REST API (sync, data, catalog, admin, auth)
-│   └── web/                # HTML dashboard routes
-├── connectors/             # Data source connectors (extract.duckdb contract)
-│   ├── keboola/            # Keboola: extractor.py (DuckDB extension) + client.py (fallback)
-│   ├── bigquery/           # BigQuery: extractor.py (remote-only via DuckDB BQ extension)
-│   ├── jira/               # Jira: webhook + incremental parquet → extract.duckdb
-│   ├── databricks/         # Databricks: SQL-warehouse materialization, per-query remote execution, UC metric-view sync
-│   ├── snowflake/          # Snowflake: materialized extracts + per-query remote execution (DuckDB community extension)
-│   ├── sharepoint/         # SharePoint: document crawl + ACL sync (rows describe documents, not tables)
-│   ├── mcp/                # Universal MCP connector: ingests data from any external MCP server
-│   ├── internal/           # Agnes serving its own telemetry tables through the same query plumbing
-│   └── llm/                # Provider-agnostic structured-extraction LLM client (Anthropic, OpenAI-compatible, Vertex)
-├── cli/                    # CLI tool (`agnes pull`, `agnes query`, `agnes admin`)
-├── app/auth/               # Authentication (FastAPI-based providers)
-├── services/               # Standalone services (scheduler, telegram_bot, apps_runner sidecar, etc.)
-├── infra/                  # Terraform: reusable `modules/customer-instance` (VM, startup script, systemd units)
-├── scripts/                # Utility + migration scripts (`ops/` = VM-side host scripts)
-├── config/                 # Configuration templates (instance.yaml.example)
-├── docs/                   # Documentation + metric YAML definitions
-└── tests/                  # Test suite
-```
+| You are changing | Read |
+|---|---|
+| `connectors/**`, the `extract.duckdb` contract, a new data source | [`agnes-connectors`](.claude/skills/agnes-connectors/SKILL.md), [`connector.md`](.claude/skills/agnes-conventions/references/connector.md), [`docs/architecture.md`](docs/architecture.md#extractduckdb-contract). `connectors/jira/file_lock.py` is stable infrastructure: leave it alone. |
+| `src/orchestrator.py`, `src/db.py`, `_remote_attach`, `sync_state` | [`agnes-orchestrator`](.claude/skills/agnes-orchestrator/SKILL.md), [`docs/architecture.md`](docs/architecture.md#syncorchestrator) |
+| Remote query routing (`src/remote_engines.py`, `app/api/query.py`, `connectors/databricks/remote.py`) | [`docs/architecture.md`](docs/architecture.md#remote-query-engines), [`docs/admin/query-modes.md`](docs/admin/query-modes.md) |
+| `src/repositories/**`, `src/db_pg.py`, `migrations/**` | [`repo-parity.md`](.claude/skills/agnes-conventions/references/repo-parity.md), [`migration.md`](.claude/skills/agnes-conventions/references/migration.md), [`docs/migrations.md`](docs/migrations.md) |
+| `app/api/**`, `app/auth/**`, a new `ResourceType` | [`agnes-rbac`](.claude/skills/agnes-rbac/SKILL.md), [`endpoint-rbac.md`](.claude/skills/agnes-conventions/references/endpoint-rbac.md), [`audit.md`](.claude/skills/agnes-conventions/references/audit.md), [`docs/RBAC.md`](docs/RBAC.md) |
+| Row-level table policies | [`docs/table-access-policies.md`](docs/table-access-policies.md) |
+| A setting, secret or feature switch | [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret), [`docs/feature-flags.md`](docs/feature-flags.md) |
+| `app/web/templates/**`, any UI | [`web-page.md`](.claude/skills/agnes-conventions/references/web-page.md), [`design-system.md`](.claude/skills/agnes-conventions/references/design-system.md) |
+| `web/**` (React SPA pages) | [`docs/frontend-spa.md`](docs/frontend-spa.md) |
+| A CLI command, MCP tool or search box | [`command-ux.md`](.claude/skills/agnes-conventions/references/command-ux.md) |
+| `src/artifacts/**`, `app/artifacts/**`, `app/api/artifacts*.py` | [`docs/artifacts.md`](docs/artifacts.md#invariants) |
+| Agent profiles, the agent API, delegation | [`docs/agents.md`](docs/agents.md#agent-profiles-authority-model) |
+| `app/chat/**` (web chat runtime, sandbox, turns) | [`docs/cloud-chat.md`](docs/cloud-chat.md), [`docs/agents.md`](docs/agents.md) |
+| `services/**` (scheduler, Slack and Telegram bots) | [`docs/architecture.md`](docs/architecture.md#services), [`docs/slack-manifest-socket.md`](docs/slack-manifest-socket.md) |
+| `cli/**` | [`command-ux.md`](.claude/skills/agnes-conventions/references/command-ux.md), [`docs/cli-library.md`](docs/cli-library.md) |
+| `tests/**` | [`CONTRIBUTING.md`](CONTRIBUTING.md#testing-conventions) |
+| `src/semantic/**`, semantic models and metrics | [`docs/semantic-layer.md`](docs/semantic-layer.md), [`semantic-layer-building`](.claude/skills/semantic-layer-building/SKILL.md) |
+| `src/session_analysis/**` | [`docs/session-analysis.md`](docs/session-analysis.md) |
+| `src/data_apps/**`, `services/apps_runner/**` | [`docs/architecture.md`](docs/architecture.md#hosted-data-apps) |
+| Marketplace ingestion and serving, the Library | [`docs/marketplace.md`](docs/marketplace.md), [`docs/cli-library.md`](docs/cli-library.md) |
+| LLM pricing, budgets, telemetry (`src/llm_pricing.py`, `src/observability/**`) | [`docs/observability.md`](docs/observability.md) |
+| The analyst prompt (`config/claude_md_template.txt`, `app/initial_workspace_default/CLAUDE.md`, `cli/skills/**`) | [`CONTRIBUTING.md`](CONTRIBUTING.md#sync-map) (the template rows); analyst query rails live in `cli/skills/agnes-data-querying.md` |
+| `infra/**`, the VM startup script, release channels | [`docs/ecosystem-map.md`](docs/ecosystem-map.md) |
+| Setting up an instance for a person | [`docs/QUICKSTART.md`](docs/QUICKSTART.md#what-to-decide-first), [`docs/DEPLOYMENT.md`](docs/DEPLOYMENT.md), [`docs/ONBOARDING.md`](docs/ONBOARDING.md) |
+| How the whole system fits together | [`docs/architecture.md`](docs/architecture.md) |
+| A release, tag or release-cut PR | [`docs/RELEASING.md`](docs/RELEASING.md), [`agnes-release-process`](.claude/skills/agnes-release-process/SKILL.md) |
 
-**Where instances run.** This repo builds the image and the reusable
-Terraform module; it does not deploy anything. The Keboola-operated instances
-are defined in the private fleet repository `keboola/agnes-fleet` (one file per
-instance, releases and platforms, runbooks for deployments still released by
-hand). Releasing to an instance or changing what the fleet manages for it
-(release, platform, release channel, machine, fleet secrets) is fleet work;
-runtime settings an admin changes in `/admin/server-config` stay on the
-instance. A change here to `infra/modules/customer-instance/`, the VM startup
-script or the release channels reaches every fleet instance once the fleet
-adopts the release or infra tag carrying it. See
-[`docs/ecosystem-map.md`](docs/ecosystem-map.md) → *Pattern C*. No access to the
-fleet repository: stop and ask, do not guess how an instance is deployed.
+## Tools for working here
 
-## Architecture: extract.duckdb Contract
+| Need | Use |
+|---|---|
+| Verify a change before calling it done | [`verify-agnes-change`](.claude/skills/verify-agnes-change/SKILL.md) |
+| Review a diff | `/agnes-review` — scope-gated reviewers (including `agnes-reviewer-parity`) merged by `agnes-review-consolidator` |
+| Build a plan in parallel worktrees | `/agnes-build`, which runs `agnes-builder` per task |
+| Implement one feature | `agnes-builder` with the [`agnes-conventions`](.claude/skills/agnes-conventions/SKILL.md) playbooks |
+| Chart an effort too open to plan | [`agnes-wayfinder`](.claude/skills/agnes-wayfinder/SKILL.md) |
+| Run for hours, or coordinate several agents | [`agnes-autonomous-runs`](.claude/skills/agnes-autonomous-runs/SKILL.md) |
+| Triage user reports | [`agnes-feedback-triage`](.claude/skills/agnes-feedback-triage/SKILL.md) |
+| Find out why PRs are stuck | [`stale-pr-sweep`](.claude/skills/stale-pr-sweep/SKILL.md) |
 
-Every data source produces the same output:
-```
-/data/extracts/{source_name}/
-├── extract.duckdb          ← _meta table + views
-└── data/                   ← parquet files (local sources only)
-```
+Agents live in `.claude/agents/`, commands in `.claude/commands/`, skills in
+`.claude/skills/`. A PostToolUse hook, `scripts/post-edit-quality.sh`, runs
+ruff and mypy on every edited Python file.
 
-The SyncOrchestrator scans `/data/extracts/*/extract.duckdb`, ATTACHes each into master `analytics.duckdb`, and creates views.
-
-```
-┌──────────────┐  ┌──────────────┐  ┌──────────────┐
-│   Keboola    │  │   BigQuery   │  │   Jira       │
-│  extractor   │  │  extractor   │  │  webhooks    │
-│ (DuckDB ext) │  │ (remote BQ)  │  │ (incremental)│
-└──────┬───────┘  └──────┬───────┘  └──────┬───────┘
-       │                 │                 │
-       ▼                 ▼                 ▼
-   extract.duckdb    extract.duckdb    extract.duckdb
-   + data/*.parquet  (views → BQ)      + data/*.parquet
-       │                 │                 │
-       └─────────────────┼─────────────────┘
-                         ▼
-              SyncOrchestrator.rebuild()
-              ATTACH → master views in analytics.duckdb
-                         │
-              ┌──────────┴──────────┐
-              ▼                     ▼
-          FastAPI                  CLI
-          (serve)               (agnes pull)
-```
-
-Source modes (per-table `query_mode`):
-- **Batch pull** (Keboola, `local`): DuckDB extension downloads to parquet, scheduled.
-- **Remote attach** (BigQuery, `remote`): DuckDB BQ extension, no download, queries go to BQ.
-- **Materialized SQL** (`materialized`): scheduler runs admin-registered SQL through DuckDB and writes the result to a parquet under `/data/extracts/<source>/data/`. Distributed via the same manifest + `agnes pull` flow as local tables. BigQuery cost guardrail: `data_source.bigquery.max_bytes_per_materialize` (default 10 GiB; `0` disables). Databricks rows (`source_type=databricks`) run on the SQL warehouse via the Statement Execution API — incl. `MEASURE()` queries over Unity Catalog metric views — result-size-capped by `data_source.databricks.max_bytes_per_materialize`.
-- **Real-time push** (Jira): webhooks update parquets incrementally.
-
-Which engine runs a `query_mode='remote'` statement is decided in one place
-(`src/remote_engines.py`): it detects the registered remote rows a statement
-touches per engine, refuses a statement straddling two (`remote_cross_engine_
-unsupported`), and hands off to that engine's own guard + rewrite + transport.
-BigQuery's live in `app/api/query.py` (dry-run cost cap, `bigquery_query()`
-push-down); Databricks's in `connectors/databricks/remote.py` (no dry-run
-exists, so `max_bytes_per_remote_query` caps *returned* bytes via the API's
-`byte_limit` and a capped result is refused, never returned short). A
-Databricks remote statement cannot join server-side-only data unless the
-experimental Unity Catalog ATTACH (`data_source.databricks.attach_enabled`,
-default off) gives DuckDB a local view.
-
-### Remote table support (`_remote_attach`)
-
-Extractors with `query_mode='remote'` tables include a `_remote_attach` table in `extract.duckdb` (`alias`, `extension`, `url`, `token_env`) so the orchestrator can re-ATTACH the external DuckDB extension at query time — installing/loading the extension, fetching the token (via `token_env` lookup, or an extension-specific auth path when `token_env=''`, e.g. BigQuery's GCE metadata server), creating a session-scoped SECRET when required, and ATTACHing the source so views like `kbc."bucket"."table"` resolve. The mechanism is generic — any connector can plug in.
-
-**`table_registry` decides which source may replay it, not the file**
-(`src/remote_attach_gate.py`). The extract directory is derived state and
-outlives its registrations: unregistering every table of a source left the
-`_remote_attach` behind, and rebuild, the legacy read path and the startup
-prewarm all kept authenticating to the customer's warehouse from it — for
-weeks after the UI said "disconnected" (#2587). A row whose `source_type` has
-no registered `query_mode='remote'` table is now skipped with one warning
-naming the orphan. The ATTACH decision is per-**source** (`allows`), because an
-ATTACH is; the master view, `sync_state` row and `view_ownership` claim of each
-`_meta` row are per-**table** (`allows_table`), so a source that loses only ONE
-of its remote tables stops republishing that one — which matters because
-nothing rebuilds a Snowflake/Databricks extract on unregistration the way
-`unregister_table` does a BigQuery one. Both analytics backends apply it. The
-gate fails **closed** on an unreadable registry everywhere except the prewarm
-(which only `INSTALL`s, so it sends nothing) and the ownership reconcile (where
-"unknown" must not release a claim). A refused alias that is ALREADY attached
-is `DETACH`ed — the DuckLake reader holds its attaches for the process's life,
-so declining to re-attach would leave a disconnected source queryable until a
-restart. The per-request cost is paid by caching the registry view for
-`AGNES_REMOTE_ATTACH_REVALIDATE_SECONDS` (default 30), not by skipping the
-check; rebuild/prewarm always read fresh.
-What stops the orphan existing is the connector side: every
-`rebuild_from_registry` disarms the row (`src/remote_attach_cleanup.py`) on its
-nothing-to-build branches rather than returning `skipped` with the file
-untouched. Nothing deletes the extract directory or an existing `sync_state`
-row — this change withholds rather than deletes.
-
-A `sync_state` row an earlier rebuild already wrote is therefore still on
-disk, and telling it apart from a live table's used to be impossible:
-`sync_state.table_id` holds a `table_registry.id` OR a bare table name, with
-nothing recording which, so an orphan keyed by a name that equals a live
-table's id resolved onto that table on every reader. `sync_state.key_kind`
-(#2606) is that provenance — `'id'` / `'name'` / `'unknown'`, written by the
-one resolver that decides the key (`src/sync_state_key.py`) and honoured by
-the one helper every reader resolves through. Postgres-only under the A3
-ratchet; an `'unknown'` row, which is every row on the DuckDB app-state
-backend, keeps the legacy id-first/name-second resolution until its next sync
-stamps it. A name-keyed row no registry row backs is an orphan, and an orphan
-is not manifested and not mirrored.
-
-Deeper architecture notes: [`docs/architecture.md`](docs/architecture.md).
-
-### Semantic layer (Apache Ossie documents)
-
-A semantic model — datasets, per-column fields, relationships, metrics and
-`ai_context` — is stored whole as an [Apache Ossie](https://ossie.apache.org/)
-document in `semantic_models`, validated against a vendored, pinned JSON
-Schema. `metric_definitions`, `glossary_terms` and `column_metadata` are
-**projections** of that document and regenerable from it; the document is the
-owner. Sources (`semantic_sources`) feed it over three transports — git clone,
-upload, or an existing connection — each through an adapter whose entire
-contract is `extract(config) -> list[str]` returning documents as text. Adapters
-never write to the database, which is what makes a new source format additive.
-Provenance is `(source, source_ref)` and a sync prunes only within its own; a
-model owned by a source is read-only through the API (`409 source_owned`) so a
-scheduled sync cannot silently revert a downstream edit. Reference:
-[`docs/semantic-layer.md`](docs/semantic-layer.md). Design:
-[`docs/superpowers/specs/2026-08-13-open-semantic-layer-contract-design.md`](docs/superpowers/specs/2026-08-13-open-semantic-layer-contract-design.md).
-
-Note the neighbour: `src/semantic_validation.py` is a **query** validator (does
-a SQL statement obey a document's constraints and dialects);
-`src/semantic/document_validation.py` is a **document** validator (does a
-document conform to the schema). Different concerns, adjacent names.
-
-Completeness and trust are a separate, cross-source concern layered on top:
-`src/semantic/coverage.py` scores every connected data source across six
-domains (semantic model, metrics, glossary, skill, agent, knowledge base —
-`compute_cross_domain_coverage`) and rolls up sync failures, disconnected
-models, invalid documents, and static document-quality checks into one health
-report (`compute_semantic_layer_health`), both served at `/admin/
-semantic-layer`. Keboola's own binding-coverage engine
-(`connectors/keboola/semantic_layer.py::compute_semantic_coverage`) is one
-provider *inside* the cross-domain report, not a competitor. An admin can mute
-a known finding (`semantic_health_mutes` — always with who/when/why, never
-silently) and anyone can flag a wrong answer (`semantic_feedback`,
-MCP `flag_semantic_issue`). All three new tables are Postgres-only (see
-"Dual-backend discipline" below).
-
-### Agent profiles & agent-as-API
-
-Named, scoped agents layered over a user's own stack — CRUD/scope/PAT issuance
-at `/api/v1/agents*` (`agnes agent …` CLI, `/agents` builder page) and a
-one-shot runtime call at `POST /api/v1/agents/{slug}/responses`. A
-`'selected'`-scoped agent's effective authority (owner grants ∩ agent scope)
-is enforced live at every brokered request via a restricted `AgentPrincipal`
-— never merely computed/audit-recorded — so an agent (or its PAT) can never
-reach beyond its declared scope or inherit its owner's admin authority. The secret
-broker enforces each agent's pinned model and `token_budget_monthly`
-(`429 budget_exhausted`) before forwarding to the LLM. Each agent also keeps
-a private memory notebook (`memory_write_mode`: `off`/`propose`/`auto`)
-materialized into its sandbox pre-spawn; owners inspect/approve/archive/
-delete via `/api/v1/agents/{id}/memories`, `agnes agent memory …`, or the
-`/agents` builder panel. `agnes chat <slug>` is a streaming terminal client
-over the multi-turn session API (AG-UI SSE) — a pure `/api/v1` caller, no
-privileged backchannel. A live, user-driven agent turn can also mid-turn
-**@delegate** one sub-request to another agent the caller may run (depth-1,
-one delegation per turn) — a `delegate_to_agent` in-sandbox tool reaches
-`POST /api/v1/agents/{slug}/delegate`, which spawns the delegate as a fresh
-child session under the ORIGINAL CALLER's identity
-(`ChatManager.handle_delegation`), never A's or B's owner, so the delegate's
-row-level access policies bind to the caller, never a wider identity —
-the exact `AgentPrincipal` mechanism above, reused rather than reinvented.
-Design:
-[`docs/superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md`](docs/superpowers/specs/2026-07-21-agent-profiles-and-agent-api-design.md).
-
-### Artifacts
-
-Self-contained HTML/Markdown documents published at a stable link on a
-dedicated host (`artifacts.host`), with versions, Reader/Commenter/Editor
-sharing, passage and document comments, password-protected public links,
-live data, watches and versioned design systems — off by default,
-PG-only. See [`docs/artifacts.md`](docs/artifacts.md) and
-[`docs/superpowers/specs/2026-09-15-publications-design.md`](docs/superpowers/specs/2026-09-15-publications-design.md).
-### Session analysis (conversation facet extraction)
-
-`src/session_analysis/` is a pure core (no DB/HTTP/LLM client) that turns one
-conversation — from either corpus, chat (web/Slack/Telegram/agent API) or
-uploaded analyst JSONL — into a fixed set of PII-free facets: task category,
-outcome, and a success verdict. Two thin drivers
-(`services/session_processors/facets.py`,
-`app/worker/kinds_session_facets.py`) map their corpus onto the shared
-`ConversationRecord` input and call one shared `extract_facets`, which is
-what keeps the two corpora from drifting apart on what a facet means. The
-success verdict is never just the model's own opinion: `reconcile.py` runs
-six ordered rules — explicit user feedback outranks an agent run's reported
-external outcome (its PR merged/closed/reverted), which outranks a recorded
-error, which outranks everything inferred from the transcript — and stores which rule won
-on every row, so a surprising verdict is always traceable. Storage
-(`session_facets`, Postgres-only under the A3 ratchet) is cached on
-`(source, thread_id, conversation_end, prompt_version)` so a conversation is billed one LLM
-call only when it actually changes; off by default via
-`session_analysis.enabled`. A second increment layers leaf-topic clustering
-on top, in four more Postgres-only tables (migration `0146`): an hourly
-`session-topics-assign` LIGHT-lane job embeds distilled facet text (never raw
-transcripts) and assigns it to the active KMeans run. It job-chains a
-`session-topics-fit` refit under a fixed idempotency key, rather than cron,
-when the run goes stale or drifts, and both are gated separately
-(`session_analysis.clustering.enabled`) behind the `agnes[embeddings]` extra
-(the `-rich` image) for the embedding model and scikit-learn. Full reference:
-[`docs/session-analysis.md`](docs/session-analysis.md).
-
-## Configuration
-
-Instance-specific config: `config/instance.yaml` (see example).
-Environment variables: `.env` (never committed).
-Table definitions: DuckDB `table_registry` table in `system.duckdb`.
-
-## Development
+## Commands
 
 ```bash
-# Setup
-python3 -m venv .venv && source .venv/bin/activate
-# `extraction` + `session-analysis` are not optional for the test lanes: the
-# image installs both and CI's test shards install `dev server extraction`
-# (`.github/workflows/ci.yml`), so without them tests fail locally with
-# `extraction_dependencies_missing` while CI is green.
+python3 -m venv .venv && source .venv/bin/activate   # keep it activated: tests call host scripts via python3
 uv pip install ".[dev,server,extraction,session-analysis]"
-# Changed a dependency in pyproject.toml? Re-lock and commit uv.lock — the
-# image and CI install from the lock and CI's lock-check is blocking.
-uv lock
-
-# Frontend toolchain (only if you touch web/): node >= 22 + corepack pnpm
-pnpm --dir web install && pnpm --dir web check
-
-# Run FastAPI locally
-uvicorn app.main:app --reload
-
-# A DOCUMENTATION-ONLY change needs no lane at all. Run the cheap guards that
-# actually cover docs and stop there — they finish in seconds:
-#   python3 scripts/verify_syncmap.py
-#   .venv/bin/pytest tests/test_changelog_integrity.py tests/test_document_links.py \
-#                    tests/test_ci_docs_only_change.py -q
-# A lane over prose buys nothing CI is not about to compute, and on a shared
-# host it is actively harmful: an over-parallelised lane produces phantom
-# failures that cost more to disprove than the run was worth.
-#
-# What "documentation-only" means to CI: `scripts/ci/ci_scope.py` treats a
-# pull request or merge-queue entry as markdown-only when every changed path is
-# a root-level `*.md`, `LICENSE`, or a `*.md` under `docs/`, `.claude/` or
-# `changelog.d/`. Such a diff skips the 16-job matrix and `docker-build` and
-# runs only the `docs-tests` job: the test files whose string literals name the
-# changed tree (or a `*.md` glob), plus the fixed doc guards. Anything else
-# runs the full suite: a non-markdown file under `docs/` or `.claude/`, a
-# markdown file that non-test Python code names (`docs/api-reference.md` is
-# rendered by the web and CLI, root `CLAUDE.md`/`README.md` are named too),
-# and every push to `main`. `release.yml` keeps its own, older
-# rule (`scripts/ci/docs_only_change.py`) for whether to build an image.
-
-# Run tests. Locally you run a LANE, not the whole suite — the full ~24 000
-# tests are CI's job on every push (see CONTRIBUTING.md → "Test lanes").
-# `connectors/` is always included: every connector keeps its tests beside the
-# code and `tests/` alone silently skips them.
-#
-# ACTIVATE THE VENV — `.venv/bin/pytest` alone is not enough. Some tests shell
-# out to host scripts (e.g. scripts/ops/agnes-compose-file.sh) that ask
-# whichever `python3` is on PATH for PyYAML; without the venv activated that
-# is the system python, which has none, and tests/test_startup_chat_egress_
-# profile.py then fails locally while CI (python3-yaml preinstalled) is green.
-source .venv/bin/activate
+uv lock                                               # after changing pyproject.toml; commit uv.lock
+python3 scripts/verify_syncmap.py                     # seconds; the sync-map checks no test covers
 .venv/bin/pytest tests/ connectors/ --lane impacted --tb=short -n auto -q   # what your diff touches
-.venv/bin/pytest tests/ connectors/ --lane fast     --tb=short -n auto -q   # 2:57, pre-push gate
-.venv/bin/pytest tests/ connectors/                 --tb=short -n auto -q   # 10:28, rarely needed locally
-
-# Locally `-n auto` is capped at 6 workers (each is a ~430 MB process, and the
-# suite is I/O-bound past that). The fast lane is cheaper per worker, so raising
-# the cap pays off there: it lands at 1:59 with 10 workers on a 14-core machine.
-AGNES_TEST_MAX_WORKERS=10 .venv/bin/pytest tests/ connectors/ --lane fast -n auto -q
-
-# One full lane per machine at a time. Parallel builder agents on one host run
-# `--lane impacted` only; the host's single `fast` lane runs once, before the
-# push. Do not re-run a lane because `main` moved — CI tests that head anyway.
-
-# Trigger sync manually
-curl -X POST http://localhost:8000/api/sync/trigger
-
-# Docker
-docker compose up
+.venv/bin/pytest tests/ connectors/ --lane fast --tb=short -n auto -q       # before every push
+pnpm --dir web install && pnpm --dir web check        # only when web/ changed
 ```
 
-### Writing tests: never build the app per test
-
-A function-scoped fixture must NOT call `create_app()` — it measures ~430 ms,
-which for most API tests dwarfs the test itself. Request the session-shared
-**`shared_app`** fixture instead, or **`seeded_app`** when you also want the
-four seeded role users and their tokens:
-
-```python
-@pytest.fixture
-def my_client(tmp_path, monkeypatch, shared_app):
-    monkeypatch.setenv("DATA_DIR", str(tmp_path))   # isolation still per-test
-    return TestClient(shared_app)
-```
-
-Per-test isolation is unaffected: repositories read `DATA_DIR` at call time, so
-redirecting it in the fixture body still gives each test its own state. Use
-`seeded_app_fresh` only when the test runs the ASGI lifespan itself, GETs
-`/uploads/...`, or asserts on app construction. `tests/test_shared_app_contract.py`
-enforces this and names the fix when it fails.
-
-### Parallel Claude Code worktrees
-
-Use `scripts/dev/worktree-spawn.sh` when starting a second Claude Code session for
-parallel work. It creates an isolated Git worktree under `.worktrees/<branch-slug>`
-while symlinking shared local state (`user/`, `.venv/`, `.env`, `data/`) back to
-the main checkout.
-
-```bash
-scripts/dev/worktree-spawn.sh <branch-name> [base-branch]
-
-# Example: create a feature branch from latest main
-scripts/dev/worktree-spawn.sh fix/auth-redirect origin/main
-cd .worktrees/fix-auth-redirect
-```
-
-Keep only one writer active for DuckDB-backed state at a time. Do not run
-`agnes pull`, `agnes push`, migrations, or other DuckDB-writing commands
-concurrently across worktrees. For parallel Docker Compose stacks, set a
-unique project name first:
-
-```bash
-export COMPOSE_PROJECT_NAME=agnes-<branch-slug>
-```
-
-When the side work is done, remove the worktree and delete the branch after it
-has been merged:
-
-```bash
-git worktree remove .worktrees/<branch-slug>
-git branch -d <branch-name>
-```
-
-### Local sync & Claude Code hooks
-
-`agnes pull` is the canonical analyst-side distribution path: pulls the RBAC-filtered manifest from the server, downloads parquets whose MD5 changed (skipping `query_mode='remote'` rows), rebuilds local DuckDB views over them. `agnes push` mirrors it for the upload direction (sessions, CLAUDE.local.md).
-
-`agnes init` writes Claude Code hooks into `<workspace>/.claude/settings.json`:
-
-- `SessionStart` → one detached `agnes update --quiet` — the unified convergence: self-upgrade the CLI, apply the workspace template, re-assert the Agnes-owned hooks/statusLine/commands, refresh marketplace plugins, `agnes push` whatever the last SessionEnd hook missed, and `agnes pull` fresh parquets. Run in the background (`( nohup … & )`) so it never blocks session start; a freshly-installed CLI binary activates next session. A second, synchronous entry, `agnes statusline --session-start`, reads the previous run's report and, only when it carries a problem (a failed step, an expiring or expired token), hands it to Claude as `additionalContext` so the user is told; it prints nothing otherwise.
-- `SessionEnd`   → `agnes push --quiet` — uploads session jsonl + `CLAUDE.local.md` to the server
-
-All trail with `; true`; the update and the push run detached (`( nohup … & )`) so a server outage or slow sync never blocks a session. Workspace-level (not user-home) so the hooks fire only when Claude Code opens this analyst workspace. `agnes update` is also the recommended manual command to repair a broken install or pick up a new release; it holds a single-instance lock so only one runs at a time. Engineers who work across many repos can enable the user-scope layer — skills + data everywhere — with `agnes global enable`; see [docs/global-distribution.md](docs/global-distribution.md).
-
-Admin RBAC for auto-sync flows through data packages (per-table `resource_grants` no longer surface tables in analyst manifests): the admin adds `query_mode IN ('local', 'materialized')` tables to a data package and grants the package to one of the analyst's groups; how the package then joins the analyst's stack depends on `features.stack_auto_membership` (default **on** since Wave 0, 2026-08). Auto-membership (the default): every granted package — required or available — is in the stack immediately, and a subscription (`agnes stack add data_package <id>`) only controls whether `agnes pull` keeps a local copy (required packages are always local). Classic (the explicit `false` opt-out, fully supported and it always wins): membership itself is `required ∪ subscribed` — an available grant surfaces only once the analyst subscribes (`agnes stack browse` / `agnes stack add`). Either way its tables land in their manifest for `agnes pull` to download. No per-user sync config; the admin layer plus the user's stack are the source of truth.
-
-## Business Metrics
-
-Standardized metric definitions live in DuckDB (`metric_definitions` table). Import the starter pack with `agnes admin metrics import docs/metrics/`.
-
-That import is upsert-only, so the registry grows but never shrinks. When a directory is the source of truth (a generated export rather than hand-authored files), `--prune` reconciles instead: it deletes the metrics this importer previously wrote that the directory no longer contains. The scope is keyed on the writer (`source='yaml_import'`, narrowed by `--source-ref <label>` when several exports share one instance), so a metric authored in the UI or created by a connector is out of reach by construction. Run `--dry-run` first — a rename is indistinguishable from delete + create at the id level.
-
-**For AI agents analyzing data:** before computing any business metric, look up the canonical definition — `agnes catalog --metrics` to find it, `agnes catalog --metrics --show revenue/mrr` to read the SQL and business rules. Use that SQL, adapted to the question. Never invent metric calculations.
-
-## Querying Agnes data — agent rails
-
-When asked about ANY data in Agnes, follow this protocol.
-
-### Discovery first
-
-Before writing ANY query against a table, run:
-
-    agnes catalog --json | jq <filter>     # know what's available
-    agnes schema <table>                   # learn columns + types
-    agnes describe <table> -n 5            # see real values for shape
-
-NEVER write `SELECT * FROM <table>` blindly. For local-mode tables it's
-wasteful; for remote-mode tables it can blow up at 225M rows.
-
-### Choose the right tool
-
-`agnes query` defaults to `--scope auto`: it runs locally when the table is
-synced and transparently falls back to server-side execution when there is no
-local data or the table is `remote`/`server_only` (a `[scope]` stderr note
-says where it ran). `--remote` and `--local` are shorthands for
-`--scope server` / `--scope local`. The rails below are the cost-aware manual
-choices for LARGE remote tables — auto-fallback runs the query server-side
-as-is, so for big BigQuery tables still prefer a filtered snapshot or an
-explicit aggregate.
-
-Tables in `agnes catalog` have a `query_mode`:
-
-- **`local`**: data is on the laptop as parquet (synced via `agnes pull`).
-  Query directly with `agnes query "SELECT … FROM <table>"`.
-
-- **`remote`** (typically BigQuery): the parquet does NOT exist on the laptop.
-  You MUST either:
-  1. **`agnes snapshot create`** a filtered subset → query the local snapshot, OR
-  2. **`agnes query --remote`** for one-shot server-side execution. Works on
-     all `query_mode='remote'` rows regardless of upstream BQ entity type
-     (BASE TABLE → Storage Read API with predicate pushdown; VIEW /
-     MATERIALIZED_VIEW → BQ jobs API, no pushdown). Cost-guarded by a
-     5 GiB scan cap (configurable in /admin/server-config). Direct
-     `bq."<dataset>"."<table>"` paths are registry-gated — unregistered
-     paths return 403 `bq_path_not_registered`.
-
-- **`server_only=true`** (independent of `query_mode`): materialized/local on
-  the server but NOT synced to the laptop (`agnes pull` skips it), so there is
-  no local view. Plain `agnes query` still answers — the default `--scope auto`
-  finds no local view and re-runs server-side with a `[scope]` note, exactly as
-  described above. Only `--local` / `--scope local` fails with "table does not
-  exist"; `agnes query --remote` is the explicit form. The catalog surfaces
-  this as the `server_only` field and in `fetch_via`.
-
-### `agnes snapshot create` workflow (preferred for remote tables)
-
-    # 1. estimate first
-    agnes snapshot create web_sessions_example \
-        --select event_date,country_code,session_id \
-        --where "event_date >= DATE_SUB(CURRENT_DATE(), INTERVAL 30 DAY) 
-                 AND country_code = 'CZ'" \
-        --estimate
-    # → "estimated_scan_bytes: 4.2 GB, result: ~250k rows, 12 MB locally"
-
-    # 2. if reasonable, fetch
-    agnes snapshot create web_sessions_example ... --as cz_recent
-
-    # 3. query the local snapshot
-    agnes query "SELECT event_date, COUNT(*) FROM cz_recent GROUP BY 1 ORDER BY 1"
-
-### Heuristics for `agnes snapshot create`
-
-- ALWAYS list specific columns in `--select`. Avoid implicit SELECT *.
-- ALWAYS include a `--where` for remote tables; otherwise add `--limit`.
-- ALWAYS run `--estimate` first when:
-  - You're not sure of the data shape
-  - The table has `partition_by` or `clustered_by` set (per `agnes schema`)
-  - The fetch could plausibly exceed 1 GB local bytes
-- Reuse `agnes snapshot list` before fetching — if a snapshot covers your
-  query already, skip the fetch.
-
-### BigQuery SQL flavor for `--where`
-
-For `source_type=bigquery` (per `agnes catalog`):
-
-- Date literal: `DATE '2026-01-01'` (NOT `'2026-01-01'::date`)
-- Timestamp literal: `TIMESTAMP '2026-01-01 00:00:00 UTC'`
-- Now: `CURRENT_DATE()`, `CURRENT_TIMESTAMP()`
-- Date arithmetic: `DATE_SUB(CURRENT_DATE(), INTERVAL 30 DAY)`
-- Regex: `REGEXP_CONTAINS(col, r'pattern')` (raw string!)
-- NULL: `col IS NOT NULL` (standard)
-- Cast: `CAST(x AS INT64)` (NOT `INT`)
-
-For `source_type=keboola` / `source_type=jira` (local), use DuckDB SQL flavor
-in your `agnes query` calls — there's no `--where` on local since fetch is implicit.
-
-### Snapshot hygiene
-
-- Reuse snapshots across questions in the same conversation.
-- Use descriptive names: `cz_recent`, `orders_q1_us`, `sessions_today`.
-- Drop with `agnes snapshot drop <name>` when done with a topic.
-- `agnes disk-info` to see total cache size.
-
-### When NOT to use `agnes snapshot create`
-
-- Single aggregate on remote BASE TABLE (`SELECT COUNT(*) FROM remote`):
-  use `agnes query --remote "SELECT COUNT(*) FROM web_sessions_example"`.
-  Storage Read API pushes the COUNT into BQ — cheap, no materialization.
-- Single aggregate on remote VIEW/MATERIALIZED_VIEW: same syntax works
-  (#160), but the BQ jobs API can't push WHERE/COUNT into the view body.
-  Cost guardrail (default 5 GiB) catches expensive scans → 400
-  `remote_scan_too_large` with `agnes snapshot create` suggestion. Pivot to
-  `agnes snapshot create <id> --where '<predicate>'` if the cap is hit.
-- Throwaway exploration: `agnes query --remote "SELECT … FROM <registered_id>"`.
-  Direct `bq."<dataset>"."<table>"` paths are now registry-gated — register
-  first or use the catalog id.
-- Multi-table JOIN where every table is BigQuery `remote`: run it as ONE
-  `agnes query --remote` statement. All BigQuery remote tables in the
-  statement are pushed down together as a single BQ job
-  (`_bq_remote_execution_plan` wraps them in one `bigquery_query()`), still
-  subject to the `remote_scan_too_large` cap — narrow the `WHERE` or pivot to
-  `agnes snapshot create` if the cap is hit. A JOIN that crosses engines
-  (BigQuery + Databricks) is flatly refused server-side
-  (`remote_cross_engine_unsupported`) — there is no push-down or ATTACH
-  fallback for it, so `agnes snapshot create` EVERY remote input first (each
-  with a filtered `--select`/`--where`, whichever engine it's on — snapshot
-  create supports both BigQuery and Databricks `remote` rows), then run the
-  JOIN as a plain `agnes query` over the local snapshots. A JOIN mixing one
-  remote table with a `local` one: snapshot the remote side, then `agnes
-  query` the JOIN locally over the snapshot + the local table.
-
-## Hybrid Queries (BigQuery + Local)
-
-Server-side only. Admins can POST `{sql, register_bq: {alias: bq_sql}}` to `/api/query/hybrid` (see `app/api/query_hybrid.py`), which runs the BQ sub-queries server-side (where BQ credentials live) and joins the result against the server's local parquet views in a single DuckDB session.
-
-There is no analyst-facing CLI flag for this — analysts who need to combine a local table with a remote one should `agnes snapshot create` a filtered subset of the remote table and `agnes query` the join locally, or run the join server-side via `agnes query --remote`.
-
-## Marketplace
-
-Agnes ingests admin-registered Claude Code marketplaces (git repos cloned nightly to `${DATA_DIR}/marketplaces/<slug>/`) and re-serves a single aggregated, RBAC-filtered marketplace back to user instances over two PAT-gated channels: `GET /marketplace.zip` and `GET /marketplace.git/*`. Content is filtered per caller by joining `resource_grants ↔ marketplace_plugins` against the caller's groups.
-
-Full reference — ingestion, the served endpoint, RBAC filtering, user registration inside Claude Code: [`docs/marketplace.md`](docs/marketplace.md). Content-authoring side (`marketplace-metadata.json`): [`docs/curated-marketplace-format.md`](docs/curated-marketplace-format.md).
-
-The unified Library ([`docs/superpowers/specs/2026-09-15-desktop-web-ia-parity-design.md`](docs/superpowers/specs/2026-09-15-desktop-web-ia-parity-design.md) §5.1-§5.2) sits above the marketplace, stack and store: `app/library_model.py::build_library_model` is the single derivation the `/library` page, `GET /api/library*`, and `agnes library list|show|add|remove|upload` all call, so a row's name, owner, sharing and access state can never disagree across surfaces — see [`docs/cli-library.md`](docs/cli-library.md).
-
-## Access control
-
-Two layers, no role hierarchy:
-
-- `user_groups` — named groups. `Admin` (god-mode short-circuit on every authorization check) and `Everyone` (auto-membership) are seeded as `is_system=TRUE`.
-- `user_group_members` — `(user_id, group_id, source)`; `source` segregates writers so the sign-in-time Google/Microsoft group sync doesn't clobber admin-added members.
-- `resource_grants` — generic `(group, resource_type, resource_id)` triples for any entity-scoped grant.
-
-Gate endpoints with `Depends(require_admin)` (app-level mutations) or `Depends(require_resource_access(ResourceType.X, "{path}"))` (entity-scoped), both from `app.auth.access`. Add a resource type by extending the `ResourceType` `StrEnum` and registering a `ResourceTypeSpec` (with a `list_blocks` projection delegate) in `app/resource_types.py` — no DB migration.
-
-Admin UI: `/admin/access`. CLI: `agnes admin group …` and `agnes admin grant …`. Full reference: [`docs/RBAC.md`](docs/RBAC.md).
-
-A third, optional layer sits above these two and answers a narrower question: not "can this group reach the table", but "what does a caller who can reach it actually see". An admin may attach **one SQL policy** to a registered table — only one that never leaves the server, i.e. `query_mode='remote'` or `server_only=true` — that Agnes substitutes for the table on every server-side read, filtering rows and masking columns by the caller's `$user_email` / `$user_id` / `$user_groups`. Off by default behind `access_policies.enabled`. Full reference: [`docs/table-access-policies.md`](docs/table-access-policies.md).
-
-## Extensibility
-
-### Data Sources (extract.duckdb contract)
-New connector = `connectors/<name>/extractor.py` producing `extract.duckdb + data/`. Must create a `_meta` table with columns: `table_name`, `description`, `rows`, `size_bytes`, `extracted_at`, `query_mode`. The orchestrator ATTACHes it automatically.
-
-### Authentication
-Auth providers in `app/auth/` (FastAPI-based):
-- **Google**: OAuth via Google (Workspace group memberships pulled at sign-in — see [`docs/auth-groups.md`](docs/auth-groups.md) for the GCP setup checklist + the `security` label gotcha)
-- **Microsoft**: OAuth via Microsoft Entra ID, single-tenant *enforced* — the reserved `common`/`organizations`/`consumers` endpoints are refused and leave the provider unavailable. Optional Graph group sync (`GET /me/transitiveMemberOf/microsoft.graph.group`, `source='microsoft_sync'`) mirrors Google's, gated off by default (`auth.microsoft.group_sync_enabled`); a tenant is not an identity boundary on its own, so pin `auth.allowed_domain` (see [`docs/auth-microsoft-oauth.md`](docs/auth-microsoft-oauth.md))
-- **Email**: magic link (itsdangerous token)
-- **Keboola**: OAuth via the Keboola stack (project-bound; optional `X-StorageApi-Token` header auth for existing users, switch-gated)
-- **Desktop**: JWT for API
-
-Per-instance offering is narrowed by `auth.providers` (see `config/instance.yaml.example`).
-
-### Web pages
-HTML dashboard pages use the design-system **page shell** (#367/#482): `{% extends "base_page.html" %}` (gradient hero + `{% block toolbar %}` + `{% block page %}`) or `{% extends "base_ds.html" %}` (everything else; body in `{% block content %}`). **Never `base.html`** — it is legacy. The base auto-imports the `ds.*` macros (no `{% import "_components.html" %}`), sets theme/favicon/nav/global-JS, and provides the canonical `.container`; page CSS goes in `{% block head_extra %}`, never inline in the body. Contract guards in `tests/test_design_system_contract.py` reject `.container:has()` opt-outs, bare `:root{}`, raw `#hex`, and `var(--primary)` (use `var(--ds-primary)`). Full step-by-step recipe: [`docs/architecture.md`](docs/architecture.md) → *Extending the Platform → New Web Page*.
-
-**SPA pages (React, `web/`).** A page whose `web/spa-routes.json` entry says `spa: true` is served by the shell in `app/web/spa.py` and rendered by a file route under `web/src/routes/`; the Jinja recipe above still governs every other page, and a flipped page's Jinja twin keeps serving at `/_legacy<path>` so the two renders stay comparable. Recipe: [`docs/frontend-spa.md`](docs/frontend-spa.md).
-
-**Visual standard (binding for ALL UI work):** `.claude/skills/agnes-conventions/references/design-system.md` — `--ds-*` tokens only, theme switch via `data-theme` (`paper` default since Wave 0, 2026-08 — the issue-#896 prototype look; `blue`/`navy`/`dark`/`auto` remain fully supported and an explicit theme choice always wins), chrome via `data-ui-layout` (hard-wired to `"rail"` — the topnav chrome was retired in the same wave; a configured `instance.ui_layout`/`AGNES_UI_LAYOUT` is tolerated but inert, ignored with a one-time startup warning). A NEW theme value still ships as its own opt-in scoped block, never by mutating an existing theme's block (guarded by `tests/test_ui_layout_theme.py`).
-
-### Hosted Data Apps
-`src/data_apps/` (registry + spec builders) + `services/apps_runner/` (the sidecar that alone holds the Docker socket) host user web apps next to the data — off by default (`data_apps.enabled`), compose profile `apps`. See [`docs/architecture.md`](docs/architecture.md#hosted-data-apps) and [`docs/superpowers/specs/2026-07-21-data-apps-design.md`](docs/superpowers/specs/2026-07-21-data-apps-design.md).
-
-A hosted app can also declare **app-owned tables** and append rows to them (`agnes app tables …`, REST `/api/data-apps/{slug}/tables*`, MCP `data_app_table*`) — the only sanctioned write-back path: rows land as parquet under the same `extract.duckdb` contract as a normal `server_only` catalog table (`app_<slug>_<table>`), readable by the app owner and Admins, Postgres-only (A3), with `agnes-config/tables.json` applied additively at deploy and a daily compaction job. See [`docs/architecture.md`](docs/architecture.md#hosted-data-apps) → *App-owned tables*.
-
-### Artifacts
-
-Author-written HTML and JavaScript published at a stable link
-(`src/artifacts/`, `app/artifacts/`, `app/api/artifacts*.py`). Before changing
-any of it, read [`docs/artifacts.md`](docs/artifacts.md) → *Invariants*: data
-settings change only through `ArtifactsService.set_data_settings` (viewer mode
-needs an approved author), a version's author is always the account that
-publishes it (a clone or import is authored by the target owner and re-reviewed),
-and author content reaches no network but its own reader host. `tests/test_artifacts_invariants.py`
-fails a repository call that bypasses the service.
-
-## Key Implementation Details
-
-### DuckDB Schema (src/db.py)
-- Auto-migrating schema (`v1 → vN`). The current version and migration ladder live in `src/db.py`; per-version schema change notes are in `CHANGELOG.md` — do not maintain a duplicate history here.
-- `table_registry`: id, name, source_type, bucket, source_table, query_mode, sync_schedule, etc.
-- `sync_state`, `sync_history`: track extraction progress.
-- `users`, `audit_log`: account state + audit trail. RBAC lives in `user_groups` + `user_group_members` + `resource_grants`.
-- System DB at `{DATA_DIR}/state/system.duckdb`, analytics DB at `{DATA_DIR}/analytics/server.duckdb`.
-
-### SyncOrchestrator (src/orchestrator.py)
-- `rebuild()`: scans extracts dir, ATTACHes all, creates master views, updates sync_state.
-- `rebuild_source(name)`: single source (used after Jira webhooks).
-- Thread-safe via `_rebuild_lock`.
-
-### Connector Pattern
-- **Keboola**: `connectors/keboola/extractor.py` uses the DuckDB Keboola extension, falls back to `client.py` (legacy Storage API wrapper).
-- **BigQuery**: `connectors/bigquery/extractor.py` uses the DuckDB BQ extension (remote-only, no download).
-- **Jira**: `app/api/jira_webhooks.py` → `connectors/jira/service.py` → `incremental_transform.py` → `extract_init.py` updates `_meta`.
-- **Databricks**: `connectors/databricks/extractor.py` materializes registered SQL on a SQL warehouse (Statement Execution API → Arrow → parquet, no SDK); `remote.py` ships an analyst's statement to the warehouse per query for `query_mode='remote'` rows; `attach.py` + `extract_init.py` optionally ATTACH Unity Catalog into DuckDB (`uc_catalog`/`delta`, opt-in, experimental) so remote rows can be JOINed locally; `semantic_layer.py` mirrors Unity Catalog metric views into `metric_definitions` (`source='databricks_semantic_layer'`, scoped prune per workspace).
-
-### LLM cost accounting (`src/llm_pricing.py`)
-One model-aware, cache-aware price table is the only place token counts
-become USD — input, output, cache read (0.1x input) and cache write (1.25x
-input), resolved by exact id then longest known prefix, with an unknown
-model priced at the most expensive general-purpose tier (a guardrail that
-must guess should guess in the direction that stops sooner). Two budget
-surfaces share ONE definition of a chargeable token via `budget_tokens()`:
-`input + output + cache_creation`, cache reads excluded. The chat path
-records all four kinds per message (`chat_messages.cache_read_tokens` /
-`cache_creation_tokens`, PG-only, migration `0092`), which is what makes
-`GET /api/admin/telemetry/chat-cost` (`agnes admin telemetry chat-cost`) a
-measurement rather than a model — see
-[`docs/observability.md`](docs/observability.md) → *Chat cost*. The same
-message row carries the turn's LLM latency as the secret broker measured
-it per completion (`llm_calls` / `llm_duration_ms` / `llm_ttfb_ms`, PG-only,
-migration `0115`), summed per turn through `app/chat/turn_usage.py`. The daily
-spend cap remains deliberately coarser (a two-bucket counter with no model
-attached) and says so. Since the 2026-09-08 LLM observability design every
-call — brokered or server-side — also lands as one priced row in the
-Postgres-only `llm_calls` ledger (`src/observability/llm_record.py` prices
-it with the same table at write time; `GET /api/admin/telemetry/llm-cost`
-groups it by workload/agent/user/model/purpose), carrying the `turn_id`
-that `chat_messages`, `usage_turns` and the exported spans share. Content
-export (spans and the engine's relay) is governed by
-`observability.content_export` in `instance.yaml`, never by an environment
-variable — see `docs/observability.md` → *Content policy*.
-
-### Config Loading
-1. `config/loader.py` loads `instance.yaml`.
-2. `app/instance_config.py` exposes `get_data_source_type()`, `get_value()`.
-3. Table config lives in DuckDB `table_registry` (not markdown files).
-
-### Files NOT to modify (stable infrastructure)
-- `connectors/jira/file_lock.py` — advisory file locking
-
-(`services/ws_gateway/` was previously listed here but the standalone
-service no longer exists: wave-2F task 6 absorbed its WS + auth + heartbeat
-logic into `app/api/notifications_ws.py` (gated to `Role.GATEWAY` processes)
-and its dispatch path into `app/notifications.py::publish_notification`,
-which rides the coordination pub/sub channel `notify:{user}` instead of the
-old in-memory `connections` dict + Unix-socket HTTP dispatch.
-
-`connectors/jira/transform.py` was previously listed here but has been
-removed: the `_remote_links` hardening in 0.54.19 required modifying
-`transform_remote_links` and `transform_all` to honor a new "overlay
-absent → preserve existing rows" contract. The transform module remains
-sensitive — touch it only when you understand the JSON-overlay /
-parquet-rewrite pipeline end-to-end — but it is no longer off-limits.)
-
-## Release process
-
-Full recipe, deploy workflows, manual rollback runbook, weekly tag-housekeeping, and CI quirks: [`docs/RELEASING.md`](docs/RELEASING.md). The non-negotiable rules:
-
-- **Changelog discipline.** Every PR that changes user-visible behavior MUST add a CHANGELOG **fragment** in the same PR: one file `changelog.d/<slug>.md` holding `### Added|Changed|Fixed|Removed|Internal` headings and bullets, `**BREAKING**` prefix for breaking changes (format: `changelog.d/README.md`). No follow-ups. Never write the bullet into `CHANGELOG.md` itself — its `## [Unreleased]` is assembled by the daily cut, which folds every fragment in, renames the section and deletes the files; every PR used to edit that one section and it conflicted on every `main` sync (#2295). `tests/test_changelog_integrity.py` validates each fragment and rejects an inline bullet with the fix. **Released `## [X.Y.Z]` blocks are frozen** — they are the record of what shipped, and a merge that lands your `[Unreleased]` bullet inside one (the common failure mode when a long-lived branch merges `main`) is a defect, not a formatting nit. `pyproject.toml`'s `[tool.agnes] released_changelog_sha256` pins a SHA-256 of the whole released region and `tests/test_changelog_integrity.py` fails on a mismatch. Fix `CHANGELOG.md`, not the checksum — `scripts/release_cut.py --rebaseline` re-stamps it and is for a deliberate, reviewed edit to shipped notes, never for clearing a red guard.
-- **Release-cut is a dedicated cut PR, never a feature PR.** A feature/fix PR only ever adds a `changelog.d/` fragment — it never edits `CHANGELOG.md`, bumps `pyproject.toml`/`server.json`, or renames `[Unreleased]`. `.github/workflows/daily-cut.yml` cuts once a day (minor bump; `patch`/`major` on manual dispatch for a hotfix/milestone) into a PR labeled `release-cut` — this is what killed the old CHANGELOG-rename race between competing feature PRs. It cuts one at a time but not forever: an open cut older than three days is closed by the next run and re-cut on current `main`, because a bot-authored PR can never clear `main`'s approval rule on its own and one unnoticed cut used to freeze every following one (#2330). The cut PR is queued by a person rather than by armed auto-merge (a standing merge instruction a force-push would inherit), and `tag-release.yml` now fires itself when a version bump lands on `main` (its `detect` job proves the version actually changed, so an unrelated `pyproject.toml` edit is a no-op) — tagging `vX.Y.Z`, creating the GitHub Release and publishing `server.json` to the MCP registry without a dispatch. The approval is automated too, by `release-cut-approve.yml`: it approves only a PR whose CONTENT `scripts/ci/verify_release_cut.py` confirms is a cut (the version moves up and nothing else differs), pins the approval to that commit and withdraws it if the head moves, and starts the cut's `pull_request` CI run, which GitHub parks unstarted for a bot-opened PR — using the `devin-bridge` environment's `RELEASE_CUT_APPROVE_TOKEN`, since GitHub refuses to let an account approve its own PR. Queueing the cut is always a person's step (`gh pr merge <N> --merge`); **without that secret the workflow does nothing and the person also approves the cut and starts its CI** — the setup is four steps in the doc below. Manual `gh workflow run tag-release.yml -f tag=vX.Y.Z` remains the repair path. See [`docs/RELEASING.md`](docs/RELEASING.md) → *What is automatic, and the one step that is not*.
-- **The CLI version is stamped by the build, not by the cut.** `release.yml` appends the CalVer build id it already claims to `pyproject.toml`'s version as a PEP 440 local segment before `uv build` (`scripts/ci/stamp_build_version.py` → Dockerfile `AGNES_BUILD_ID`), so the wheel at `/cli/latest` is `0.101.0+2026.09.124` and is strictly newer on every push to `main`. This matters because `agnes self-upgrade` is a silent no-op unless the server's version is strictly newer: while the version waited on an unapproved cut, every analyst's `agnes update` did nothing for nine days. A late cut is now only a documentation delay. Every workflow that publishes an image stamps, and all of them derive `N` from ONE source, the Actions run id — a channel-dependent magnitude would make a CLI installed from one channel outrank every later build of another and stop upgrading, and the commit timestamp (the first attempt) is author-controlled and provably non-monotonic in this repo's own history. `AGNES_BUILD_ID` stays empty by default so a plain local `docker build` does not stamp. Ordering guarantees are asserted in `tests/test_stamp_build_version.py`; full rationale in [`docs/RELEASING.md`](docs/RELEASING.md) → *The build stamps its own version*.
-- **Run the fast lane before every push, not the full suite** — `.venv/bin/pytest tests/ connectors/ --lane fast --tb=short -n auto -q` (2:57, or 1:59 with `AGNES_TEST_MAX_WORKERS=10`), after `--lane impacted` for the tests your diff actually touches. CI runs the full suite on the push; running it locally as well is the single biggest cost in the merge cycle and buys nothing CI is not about to compute. `connectors/` is not optional in any lane: every connector keeps its tests beside the code, so `tests/` alone skips them and a connector regression passes a "full" local run and fails in CI. Failures in code you touched: fix before pushing. Failures unrelated to your diff: confirm they reproduce on a clean branch (a detached worktree at `origin/main` — never a bare `git stash`, the stash stack is shared across worktrees), note them in the PR body, don't block on them. Before blaming the diff at all, check the venv is activated: a lane run with `.venv/bin/pytest` but no venv on `PATH` fails a whole file for environment reasons alone. Full local runs are for merge-magnet changes (`src/db.py`, `tests/conftest.py`, `app/main.py`) and for reproducing a CI failure a lane will not show.
-- **Watch the post-merge `release.yml` run.** On `main` pushes a `smoke-test` job pulls the just-built `:stable` image and runs a docker-compose stack; if it fails, the `rollback-on-smoke-fail` job calls the reusable `rollback.yml` workflow which re-points `:stable` and `:rapid` (the rapid delivery channel; `:daily` is promoted separately by `promote-daily.yml`) to the previous known-good build and opens a tracking issue labeled `bug`. Success signal after merge = `smoke-test` green + `rollback-on-smoke-fail` skipped. If the rollback fires, the merge shipped a broken image to GHCR — investigate the tracking issue before any further push (the issue body has the failing image, commit SHA, deprecated tag, and rollback target). Manual rollback / forced target / weekly tag-pruning operator commands are in [`docs/RELEASING.md`](docs/RELEASING.md).
-
-## Specialized agents, skills & commands
-
-Agnes ships a Claude Code dev-agent kit under `.claude/` (auto-discovered). Pick
-the right tool:
-
-| Need | Use | How |
-|---|---|---|
-| Chart a large, foggy effort — destination known, too many decisions open to write a plan | `agnes-wayfinder` | a map + numbered decision tickets as markdown under `docs/superpowers/maps/<effort>/`; resolve one per session (`research` excepted) until the route is clear, then hand off to `superpowers:writing-plans` → `/agnes-build`. Explicit invocation only; if you can already state the steps, skip it. |
-| Verify a change before claiming it's done | `verify-agnes-change` | cheapest-first loop: `scripts/verify_syncmap.py` (instant, the sync-map rows no test guards) → the guards your diff touches → `--lane impacted` → `--lane fast` → `/agnes-review`. The full suite is CI's job on the push. Fix and re-run each gate until it passes. |
-| Review a change before merge | `/agnes-review` | scope-gated review **team** (rules always fires; adversarial is opt-in via `--adversarial`; architecture / rbac / parity fire only in-scope) + `agnes-review-consolidator` → one advisory report (`file:line` + severity, ≤15 findings). Read-only working tree; optional comment-only PR post. |
-| Implement a whole plan in parallel | `/agnes-build` | decomposes a plan into independent tasks (sync-map coupling), builds each in its own git worktree via `agnes-builder`, integrates (migration serialized last), then runs `/agnes-review`. |
-| Implement a feature (connector / endpoint / web page / repo method / migration) | `agnes-builder` | disciplined implementer (TDD-first, DuckDB↔PG parity in the same change, migration-ladder sync, CHANGELOG, no customer-specific content in shipped files, scope discipline). Routes to the `agnes-conventions` playbooks. |
-| Cut a release / tag | `agnes-releaser` | per the release process. |
-| Find out why nothing is merging / chase idle PRs | `stale-pr-sweep` | classify every PR idle >24 h by where it fell out of the ready → Devin → auto-approve → queue chain, ping the author with the one unblocking action, escalate what only a human can approve. |
-| Deep knowledge while editing a subsystem | `agnes-*` knowledge skills | auto-loaded by description. |
-
-**Agents** (`.claude/agents/`): `agnes-reviewer-rules`, `agnes-reviewer-adversarial`,
-`agnes-reviewer-architecture`, `agnes-reviewer-rbac`, `agnes-reviewer-parity`
-+ `agnes-review-consolidator` (the review team), `agnes-builder` (implementer),
-`agnes-decomposer` + `agnes-integrator` (the build team),
-`agnes-releaser` (release), `agnes-e2e-tester` (E2E/smoke verification).
-
-**Commands** (`.claude/commands/`): `/agnes-review`, `/agnes-build`.
-
-**Skills** (`.claude/skills/`): knowledge — `agnes-orchestrator`, `agnes-rbac`,
-`agnes-connectors`, `agnes-release-process`; implementation playbooks —
-`agnes-conventions` (`SKILL.md` + `references/{connector,repo-parity,migration,endpoint-rbac,web-page}.md`);
-verification — `verify-agnes-change` (the pre-merge loop); planning —
-`agnes-wayfinder` (the pre-plan map, for efforts too foggy to plan yet);
-triage — `agnes-feedback-triage` (turning a channel of user reports into
-tracked work; verify against `main` before filing anything) and
-`stale-pr-sweep` (why each idle PR is stuck, and who has to act).
-Read the relevant one before editing that part of the codebase.
-
-**Invariants & guards:** the change-safety **sync-map** lives in `CONTRIBUTING.md`
-(walked by the review team — surfaces that must change together, incl. DuckDB↔PG
-parity and REST×CLI×MCP coverage). A PostToolUse **quality hook**
-(`scripts/post-edit-quality.sh`, wired in `.claude/settings.json`) runs ruff
-fix/format + mypy on every edited Python file.
-
-Design rationale: `docs/superpowers/specs/2026-05-15-agnes-agents-design.md`,
-`docs/superpowers/specs/2026-06-05-agnes-dev-agent-kit-design.md`.
-
-## Project conventions
-
-### Security invariants (untrusted input)
-Any code touching untrusted input — HTTP requests, uploaded files, a connector's
-`extract.duckdb`, a curated-marketplace repo, Slack/Telegram messages, or URLs —
-must follow the security playbook: `.claude/skills/agnes-conventions/references/security.md`.
-Read it before writing or reviewing such code. The non-negotiables, each a real
-prior finding: escape SQL identifiers (`quote_ident`, never bare `f'"{name}"'`);
-no file paths in `FROM`/`JOIN` on `/api/query`; sanitize before `innerHTML`
-(`renderMarkdownSafe`, never raw `marked.parse`); render authored templates with
-Jinja2 `SandboxedEnvironment`; keep regexes over untrusted text linear-time;
-validate **and** realpath-contain filesystem paths built from untrusted names;
-never put secrets on argv or in URL query strings (git credential helper +
-hidden prompts + `Authorization: Bearer`); gate credential egress with a host
-allowlist (`is_attach_host_allowed`); derive client IP from trusted proxy hops
-(`app.auth.client_ip.trusted_client_ip`), never leftmost XFF; require a CSRF
-token on state-changing web POSTs and never mutate on GET; scope infra exposure
-per-instance, never fleet-wide. `agnes-reviewer-rules` runs the reviewer
-quick-scan from that playbook on every PR. Every audit action string must be
-registered in `src/audit_events.py`'s `CATALOG` (or covered by
-`DYNAMIC_ACTION_PREFIXES`), and new audit writes go through `log_safe`. Every
-mutating, read (`GET`), and WebSocket route must declare its audit posture in
-`src/audit_posture.py` — a cataloged action or an exempt reason from the
-closed vocabulary, never left undeclared — enforced by
-`tests/test_audit_catalog.py`, `tests/test_audit_route_posture.py`, and
-`tests/test_audit_read_posture.py`.
-
-### Customer-specific content stays out of what ships
-The GitHub repository is private, so docs, PRs, commits and planning material may name Keboola's own private repositories (`keboola/agnes-fleet`, the infra repos) and Linear issues. What still matters is what ships: the Docker image is built from this repo and runs on every customer's instance, and the code is licensed source-available (PolyForm Small Business). Everything `.dockerignore` does not exclude reaches every customer — code, comments, config defaults, templates, and root-level files such as `README.md`, `CLAUDE.md` and `CHANGELOG.md` (and therefore every `changelog.d/` fragment). **Nothing that identifies one customer belongs there**: no customer or deployment names or brands, cloud project IDs, internal hostnames, service-account emails, instance slugs, or secrets. Frame motivations abstractly ("behind a TLS-terminating reverse proxy") and use placeholders (`example.com`, `<your-host>`, `<instance>`). `docs/`, `dev_docs/`, `.claude/`, `infra/`, `tests/` and `.github/` are excluded from the image: they may name internal systems and private repositories, but a specific customer instance is still written `<instance>` and no secret ever appears. Customer-specific automation lives in the private infra repos that *consume* this repo. Before opening a PR, scan the diff of shipped files for customer-specific tokens.
-
-### Command & search UX standard
-Every user-facing read/find surface (CLI command, MCP tool, web search box)
-follows one model: **default scope = auto/everywhere, result origin always
-labeled, `--scope auto|local|server` as the only override** (legacy `--remote`/
-`--local` are frozen aliases — never add a new boolean scope flag or flip an
-existing default). Flag vocabulary for new commands: positional search term,
-`--limit`, `--json`. "Not found" errors must hint the next step (shared helper:
-`cli/query_hints.py`). Server-side MCP foundation tools are defined once in
-`app/api/mcp/foundation_tools.py` (guarded by `tests/test_mcp_tool_parity.py`).
-Full playbook + review checklist: `.claude/skills/agnes-conventions/references/command-ux.md`
-(sync-map rows in `CONTRIBUTING.md` make this a blocking review finding).
-
-### Issue economy — fix or close, don't spawn
-The default reaction to "I noticed something while doing X" is **fix it now**, **close it as moot after audit**, or **leave a `TODO` in the touching diff** — not "file an issue". Before filing any follow-up issue: verify the claim is still true on current `main` (issues routinely cite moved line numbers and deleted call sites — if the premise is gone, close the parent), and check whether it's a ≤30-min, ≤1-file fix you could just do in the current PR. Filing is acceptable only for multi-file refactors with open design questions, production changes needing operator coordination, unclear cross-team ownership, or bugs whose fix would balloon the current PR ≥3×. When investigating an existing issue, reproduce the symptom on current `main` first; if it doesn't fire, close with a comment documenting the audit. When in doubt: fix it, or close it.
-
-### Dual-backend discipline — PG-first ratchet (A3)
-
-Postgres is the canonical, only-growing app-state backend. **The DuckDB
-app-state backend is frozen (A3, remediation-program Track A):** the ~65
-existing DuckDB↔PG repo pairs and the `src/db.py` migration ladder stay
-maintained (bugfixes, contract tests, method parity) until they are deleted
-outright by a later cleanup pass, but **no new DuckDB app-state surface may
-be added** — no new `src/repositories/<name>.py` DuckDB repo module, no new
-`_REGISTRY` entry with a DuckDB backend, no new `src/db.py` `_vN_to_v(N+1)`
-schema step. (This freeze is scoped to *app-state* only — analytics DuckDB,
-the `extract.duckdb` contract, `analytics.duckdb`, and DuckDB extensions
-like BQ/FTS are untouched and stay DuckDB-only by design.)
-
-**New app-state work is Postgres-only:**
-
-- **New repository = `src/repositories/<name>_pg.py` only**, no DuckDB
-  sibling. Register it in `src/repositories/__init__.py` `_REGISTRY` with
-  only the `PG` backend. Reach it through the `*_repo()` factory, never
-  instantiate directly — same rule as always.
-- **New schema change = an Alembic revision only** (`migrations/versions/`),
-  no matching `_vN_to_v(N+1)` step in `src/db.py`. `src/db_pg.py`
-  (`Base.metadata`) still needs the SQLAlchemy model, as always.
-- **A PG-only feature must fail clean, never with an unhandled 500, on an
-  instance still running the frozen DuckDB app-state backend.** Resolving a
-  PG-only repo key while the active backend is DuckDB raises the typed
-  `src.repositories.RequiresPostgresBackend` (naming the feature); the
-  app-wide handler in `app/main.py` translates it to a `501`. See
-  `docs/migrations.md` → "Adding a PG-only feature" for the full recipe.
-- The static ratchet is `tests/test_repository_registry.py::test_registry_backends_are_symmetric`
-  (a `_REGISTRY` entry may carry every backend — a frozen pre-A3 pair — or
-  Postgres-only, never DuckDB alone), plus the frozen-key/frozen-module
-  pins in `tests/test_repository_registry_pg_first_ratchet.py` and
-  `tests/db_pg/test_repo_module_pg_first_ratchet.py` (no *new* full pair or
-  DuckDB-only module either, even a well-formed one). The DuckDB ladder's
-  ceiling is `src/db.py::FROZEN_DUCKDB_SCHEMA_VERSION`, gated by
-  `tests/test_db_schema_version_frozen.py`.
-
-**Existing DuckDB↔PG pairs stay under the pre-A3 rule until deleted:**
-
-- **Touching a method on an existing `src/repositories/X.py` that still has
-  a `_pg.py` sibling? Update `X_pg.py` in the same PR.** No exceptions for
-  "I'll do PG later" — a frozen pair is "maintained", not "abandoned".
-- **Cross-engine contract tests for existing pairs must stay green.**
-  `tests/db_pg/test_<cluster>_contract.py` parametrizes both backends
-  through the same assertion set. If you add a method to an existing pair,
-  extend the contract test in the same PR.
-- **Reach repos through the factory, never instantiate them directly** —
-  unaffected by the ratchet, applies to every repo regardless of backend
-  count. Two guards enforce this: `tests/test_backend_split_guard.py` is a
-  **static** ratchet that scans for `get_system_db()` callers + direct repo
-  instantiation, and the **dynamic** status-parity sweeps
-  (`tests/db_pg/_parity_sweep_util.py`) drive both backends through a
-  `TestClient` and diff the HTTP status of every parameter-free route. A
-  route backed by a PG-only repo is legitimately expected to diverge; list
-  it (route → one-line reason) in the sweep's `_PG_ONLY_ROUTE_EXEMPTIONS`
-  (`dict[str, str]`) and the mechanism still requires
-  `assert_pg_only_exemptions_fail_clean` to prove the DuckDB side answers a
-  TYPED `501` (`body["error"] == "requires_postgres_backend"`) — never a raw
-  500, and never an unrelated 4xx accepted just because it's also an error
-  status.
-- **No PG-only optimizations without a DuckDB fallback path** on an existing
-  frozen pair — unchanged by the ratchet. If a query has a PG-native window
-  function, the DuckDB sibling either uses the same syntax (DuckDB ⊇ PG in
-  most window-function support) or implements an equivalent in DuckDB's
-  flavor.
-
-DuckDB-Quack (DuckDB 2.0, ~fall 2026) and any other future backend join
-through the same factory layer regardless of how this freeze resolves; the
-state machine in `src/db_state_machine.py` already reserves the enum value.
-
-### New configuration values and secrets — runtime-resolved, no restart
-
-Configuration today is spread over seven layers with five precedence levels
-and three exceptions — see
-[`docs/planning/configuration-surface-map.md`](docs/planning/configuration-surface-map.md)
-for the map and its findings. The target is one registry-driven store
-([proposal](docs/superpowers/specs/2026-09-21-single-source-config-design.md)),
-which is **not built yet**. Until it is, every NEW configuration value or
-secret follows the rule below, so nothing added now makes the sprawl worse or
-has to be migrated twice.
-
-**The rule: a new value is changeable on a running instance by an admin, and
-takes effect without restarting the container, pod or VM.**
-
-| What you are adding | Where it lives | How code reads it | How it is set |
-|---|---|---|---|
-| Non-secret setting (URL, timestamp, limit, mode, list) | a key in `instance.yaml`; default in the resolver, in code | `get_value("section", "key", default=...)` from `app/instance_config.py`, **inside the function that uses it**, on every call | `/admin/server-config`, wired in `app/api/admin.py`: declare the key in `_KNOWN_FIELDS` (the panel renders only declared keys and keys the overlay already holds, and the declared kind keeps a numeric or boolean key whose name contains `token`/`secret`/`key` from being masked as a credential); for a new section, add it to `_STATIC_EDITABLE_SECTIONS` **and** classify it in `_SECTION_BASELINE_EFFECT` (an unclassified editable section fails the module import). An on/off/mode knob is a `Switch` in `app/switches.py` instead (`docs/feature-flags.md`) |
-| Secret (password, token, shared signing secret, API key) | the vault: a `system_secrets` row, Fernet-encrypted, named `<feature>/<name>` | `system_secrets_repo().get("<feature>/<name>")` on every call; `None` means the feature is off and fails clean | a write-only admin endpoint: `PUT`/`DELETE` plus a presence-only `GET`, `require_admin`, the value never returned and never written to the audit record. Take the route shape from `app/api/admin_slack_secrets.py`, but audit through `log_safe` (its `_audit` helper predates that rule), and meet every new-endpoint row of the sync-map in `CONTRIBUTING.md`: audit posture and catalog entry, a CLI command, an `_EXEMPT` classification with no MCP tool (vault writes are never MCP-exposed — "API coverage"), the API reference, and smoke coverage on both backends |
-
-Both paths are already live: an overlay save is picked up by every process
-that shares the state disk within seconds (`_overlay_fingerprint`), and a vault row is read from the
-database, so every replica sees a rotation on the next call.
-
-**Not for a new value, whatever an existing neighbour does:**
-
-- a new environment variable — neither `os.environ.get(...)` nor the
-  `os.environ.get(X) or get_value(...)` "override" pair;
-- a Terraform variable, `runtime_secret_env`, a GCP Secret Manager entry, or a
-  fleet `tfvars` field — anything whose change needs an apply, a
-  `vm_revision` bump or a reboot to reach the app;
-- a hand edit of `/opt/agnes/.env` — the startup script rewrites it on every
-  boot;
-- a secret in `instance.yaml`, a `${VAR}` reference, or a `*_env` field that
-  holds the *name* of an environment variable;
-- reading the value once — at import, into a module-level constant, in
-  `create_app()`, or behind an `lru_cache` — which turns a live setting into
-  a restart-bound one. An object that is expensive to build keeps the value
-  it was built from and rebuilds when the current value differs;
-- `app.secrets.persist_overlay_token` — a legacy bridge that projects a vault
-  secret into `os.environ` for readers that still call `os.environ.get`
-  (marketplace PATs, the initial-workspace PAT, the Anthropic key). Keep it
-  for those until their readers migrate; a new secret is read from the vault
-  directly.
-
-**The one exception is tier 0** — values needed before the store can be
-opened or its encrypted rows read: `DATA_DIR`/`STATE_DIR`/`CONFIG_DIR`,
-`DATABASE_URL`, `AGNES_VAULT_KEY`, `AGNES_OAUTH_ENC_KEY`,
-`AGNES_ROLE`/`AGNES_WORKER_LANES`, `AGNES_COORDINATION_BACKEND`/`AGNES_REDIS_URL`,
-`JWT_SECRET_KEY`/`SESSION_SECRET`, `AGNES_BOOTSTRAP_TOKEN`. A new tier-0 value
-is rare, and the PR description says why it cannot live in the store.
-
-**Worked example — mirroring issue reports to an external tracker.** The
-intake URL and the cutover timestamp are keys of the `support:` section, made
-editable in `/admin/server-config`. The two shared secrets are vault rows
-`support/intake_secret` and `support/push_secret`, set through a write-only
-admin endpoint. All four are read on every call. Turning the feature on for an
-instance is an admin action on that instance — no Terraform, no Secret Manager,
-no fleet PR, no restart. (`app/support_config.py` still reads all four from the
-environment; it predates this rule and is the thing to migrate, not the
-pattern to copy.)
-
-Touching an existing value does not oblige you to migrate it, but do not add a
-second source for it either: a value that already has an env override keeps
-exactly the sources it has.
-
-### Git commits & pull requests
-- Keep commit messages clean and concise.
-- **AI attribution:** the `Co-Authored-By: Claude …` commit trailer and the standard `🤖 Generated with [Claude Code](https://claude.com/claude-code)` PR-body footer are accepted — the agent tooling appends them and `main` already carries them. Nothing else advertises AI authorship: not commit subjects or bodies beyond that trailer, not PR titles, not code comments or docs.
-- **A finished PR is ready, not draft — un-drafting is what starts the review.** `gh pr ready <N>` (or opening the PR non-draft) is the trigger for the whole automated pipeline: Devin reviews ready PRs and ignores drafts, so a finished PR parked in draft sits waiting for a verdict that never arrives, and with no verdict there is no approval and no queue entry. It is also a commitment — ready means "this lands as-is once the gates are green", not "someone please glance at this while I keep working", and nobody will come back to ask whether you meant it. Flip it when the change is complete, the `changelog.d/` CHANGELOG fragment is in, and the test lane you owe is green; what the review then finds, you fix on the ready PR.
-- **Draft is for what is actually unfinished, or what you deliberately do not want merged** (`gh pr create --draft`) — work in progress, a branch opened early just for CI, a PR blocked on a question, one opened purely for discussion, a stack's safety-net branch. Those are the only reasons. A draft gets no Devin review, no bridge approval and no queue entry, so a PR you want reviewed leaves draft first.
-- **Arm the two switches when you make it ready.** *Autofix* — Claude Code desktop's CI monitor (the CI popover's checkboxes, or `ccd_pr set_monitor` with `auto_fix` + `address_comments`, which are one switch on this machine) — wakes the session on CI failures, merge conflicts and review comments, so Devin's findings get addressed instead of polled for; outside the desktop app, watch `pulls/<N>/reviews` yourself, since Devin posts as a review and not always as a check. *Auto-merge* — `gh pr merge <N> --merge --auto` — hands the PR to the merge queue the moment the gates are satisfied. One caveat on a PR that already carries an approval from an earlier head (it went back to draft, or took commits after the bridge approved it): the ruleset does not dismiss an approval on push (`dismiss_stale_reviews_on_push: false`) and the bridge withdraws one only when a *later* verdict lists issues, so arming auto-merge there can queue the PR before Devin has analysed what you just pushed. On such a PR, arm it once Devin's status is on the current head.
-- **The chain, end to end:** ready → Devin reviews (typically ~15 min after the PR goes ready) → autofix wakes the session on its comments and you address them → a clean Devin verdict auto-approves an organization member's PR (`.github/workflows/devin-clean-approves.yml`) → armed auto-merge puts the PR in the merge queue, which tests `main` + the PR and merges it. Every link is automatic except addressing the findings: you make it ready, arm the two switches, and answer the review.
-- **A PR answering a client-reported problem carries its tracker ID.** Client reports are tracked outside this repo (Linear, `TEAG-…`); the GitHub issue and the PR are where the engineering lives. Put the identifier in the PR title or body — `Fixes TEAG-123` — in the slot that would otherwise hold `Closes #123`, or in the branch name. Without it the PR never links back, so the client-side issue stays open while the work is merged and nobody can tell what shipped for whom: checked on 2026-09-15, **none of the 50 most recent PRs on this repo was linked to an issue**, because no branch or body had ever carried an identifier. Engineering work nobody outside asked for needs none of this — a GitHub issue is the whole record. The triage rules are in `.claude/skills/agnes-feedback-triage/SKILL.md`.
-- **What lands a ready PR is the merge queue, not a review badge and not a human train.** Since 2026-09-07 `main` has a GitHub merge queue (ruleset *Merge queue on main*: merge-commit method, every entry in a group must be green) and the "require branch up to date" rule is off. To land a ready PR: `gh pr merge <N> --merge --auto` (or "Merge when ready" in the UI). The queue builds `main` + your PR (+ whatever else is queued), runs the required checks — `test` and `docker-build`, which `ci.yml` runs on the `merge_group` event — on that merged result once, and merges. **Never merge `main` into a PR because `main` moved**; the queue does that, and a PR sitting BEHIND is normal. Entry to the queue needs one approving review, evaluated by the queue itself, so ruleset bypass does not help there; for an organization member's PR a clean Devin verdict supplies it automatically (`.github/workflows/devin-clean-approves.yml`, dismissed again by a later Devin review that lists issues), so the gate is CI green + Devin clean, while an outside collaborator's PR needs a human approval and the daily cut PR is approved by `release-cut-approve.yml` (by a person only while its token is missing) — what an agent waits on is Devin's verdict or that named approver, never the badge ([`docs/RELEASING.md`](docs/RELEASING.md) → *Landing PRs through the merge queue*). The hand-driven `Train N: #…` merges are retired: CHANGELOG fragments removed the collisions that made the train's resolution role necessary.
-- The daily release-cut PR goes through the same queue. Queue it after the feature PRs you want in that version have landed; a fragment merged after the cut PR opened simply rides the next day's cut, and a cut PR that conflicts with `main` is closed and re-dispatched, never hand-resolved (same section).
+A documentation-only diff needs no lane. CI runs the full suite on every
+other PR, so locally you run lanes, one full lane per machine. Details, timings and
+what CI treats as documentation-only:
+[`CONTRIBUTING.md`](CONTRIBUTING.md#test-lanes--what-to-run-locally-and-what-ci-runs).
+Parallel sessions: [`CONTRIBUTING.md`](CONTRIBUTING.md#parallel-worktrees).
+Running the app locally: [`docs/local-development.md`](docs/local-development.md).
+
+## Landing a PR
+
+1. Open it ready, not draft, once the change, its changelog fragment and your
+   lane are done; ready is what starts the automated review.
+2. Arm autofix and auto-merge (`gh pr merge <N> --merge --auto`).
+3. Address the review comments; a clean verdict approves an organization
+   member's PR, and an outside collaborator's needs a human approval.
+4. The merge queue tests `main` + the PR and merges it; never merge `main`
+   into a PR because `main` moved.
+5. A PR answering a client report names its tracker ID (`Fixes TEAG-…`).
+
+Detail: [`CONTRIBUTING.md`](CONTRIBUTING.md#landing-a-pr--the-merge-queue-is-the-gate-not-the-review-badge),
+[`docs/RELEASING.md`](docs/RELEASING.md#landing-prs-through-the-merge-queue).

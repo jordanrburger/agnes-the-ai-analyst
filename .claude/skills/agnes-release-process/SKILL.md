@@ -5,11 +5,11 @@ description: Rules for opening a PR, the CHANGELOG fragment, the daily release-c
 
 # Agnes release process
 
-Source of truth for the rules in `CLAUDE.md § Release process` and
-`docs/RELEASING.md`. This skill is invoked by the main agent during planning,
-by `agnes-reviewer-rules` during review, and by `agnes-releaser` during a
-manual/emergency release-cut. When the rules below conflict with the master
-documents above, the master documents win — update this skill.
+Working summary of the rules in `docs/RELEASING.md`, the master document.
+This skill is invoked by the main agent during planning, by
+`agnes-reviewer-rules` during review, and by `agnes-releaser` during a
+manual/emergency release-cut. When the rules below conflict with
+`docs/RELEASING.md`, that document wins — update this skill.
 
 ## When this skill applies
 

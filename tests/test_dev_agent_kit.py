@@ -212,6 +212,7 @@ def test_agnes_build_command_references_only_existing_agents():
     text = path.read_text(encoding="utf-8")
     referenced = set(re.findall(r"agnes-[\w-]+", text))
     # command + skill names that are not agents:
-    referenced -= {"agnes-build", "agnes-review", "agnes-conventions"}
+    referenced -= {"agnes-build", "agnes-review"}
+    referenced -= {p.name for p in SKILLS_DIR.iterdir() if p.is_dir()}
     unknown = sorted(referenced - agent_names())
     assert not unknown, f"agnes-build references unknown agents: {unknown}"
