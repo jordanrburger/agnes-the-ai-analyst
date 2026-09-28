@@ -81,7 +81,9 @@
 
   function splitAttached(text) {
     var parsed = _fenced(text, ATTACHED_LEAD);
-    if (!parsed || !Array.isArray(parsed.payload.artifacts)) return null;
+    /* An empty list is not a block (nothing to show; a forged lead must not
+       hide the text after it) — the server-side twin agrees. */
+    if (!parsed || !Array.isArray(parsed.payload.artifacts) || !parsed.payload.artifacts.length) return null;
     var items = [];
     for (var i = 0; i < parsed.payload.artifacts.length; i++) {
       var raw = parsed.payload.artifacts[i];

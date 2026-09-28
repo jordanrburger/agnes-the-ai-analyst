@@ -788,6 +788,10 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   text-overflow: ellipsis; }
 .msg-artifact-chip > span { overflow: hidden; text-overflow: ellipsis; }
 .msg-artifact-chip-icon { flex: 0 0 auto; width: 12px; height: 12px; }
+/* The raw persisted text behind a split row, closed by default. */
+.msg-artifact-original { margin-top: 6px; font-size: var(--ds-text-xs, 0.78rem); color: var(--ds-text-muted); }
+.msg-artifact-original summary { cursor: pointer; }
+.msg-artifact-original__text { white-space: pre-wrap; margin: 4px 0 0; font: inherit; color: var(--ds-text-secondary); }
 /* User turns: the row hangs BELOW the bubble (absolute, pinned to its right
    edge) instead of renting a second row inside it — in flow, the opacity-0
    row still kept a one-line bubble two rows tall, and revealed it sat inside

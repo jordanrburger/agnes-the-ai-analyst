@@ -1810,8 +1810,15 @@ the documents are untrusted author content; the titles follow as one JSON
 object inside the same nonce-fenced envelope `artifact_read` uses, never in
 instruction position. `/chat` shows such a row as the chips plus the question
 through the shared parser (`js/grounded_selection.js::splitAttached`,
-mirrored by `split_attached`), never as the raw block, and the
-conversation's auto-title is derived from the question behind it. Audit:
+mirrored by `split_attached`), never as the raw block — with a closed
+"Show original text" disclosure carrying the persisted text, since the
+parse has no server marker and a block another sender typed by hand must
+not be able to hide text; an empty list is not a block on either side —
+and the conversation's auto-title is derived from the question behind it.
+A companion transcript restores such a row the same way. Refs are resolved
+before the sender limits run, so each socket carries a small refusal
+budget (`_RefusalBudget`: eight consecutive refusals within a minute nack
+the next frame `rate_limit` until the window passes). Audit:
 `chat.artifact_attached` (session, artifact ids and a count — never a
 title).
 
@@ -1996,7 +2003,13 @@ the left, the companion chat docked on the right, stacked on narrow screens.
 - *Selection.* The toolbar's *Select* mode is Text (default) or Off (pick
   and region are phase 3): highlighting a passage stages it at once, and Off
   is the toggle for a reader who wants to select text in the document
-  without staging it. The page tells the frame the mode with a
+  without staging it. Because the frame runs the author's code — which can
+  post an `ask-select` at any moment — staging is gated on a real gesture:
+  with `navigator.userActivation` supported (Chrome 72+, Firefox 120+,
+  Safari 16.4+; activation in the child frame propagates to the page) a
+  selection is staged, or replaces a staged one, only while activation is
+  active; where unsupported the first selection stages and a later one
+  never replaces it until the reader clears the chip. The page tells the frame the mode with a
   `postMessage` to target origin `"*"` — the sandboxed frame's origin is
   `null`, no named origin can address it, and the message carries only the
   mode. A frame message is accepted only when `event.source` is the frame's
@@ -2132,12 +2145,15 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   bound to its version, and the page can keep using it. Audit:
   `chat.session.open_in_full_chat` on the new session, naming the source.
   The reader is leaving the companion, so when the per-user concurrency cap
-  refuses the new session and the companion's own live runner is among the
-  conversations it counted (or the cap could not say which), that runner is
-  released first — the way the idle reaper releases one; the row stays,
-  never archived, so the page can resume it — and the create is retried
-  once; a cap held by other conversations answers the structured `429
-  concurrency_cap` and leaves the companion as it was. Postgres-only, like
+  refuses the new session, the companion's own live runner is among the
+  conversations it counted (or the cap could not say which) AND this
+  gateway holds that runner, it is released first — the local runner only,
+  never the general kill path's cross-gateway branch (which archives the
+  row) and without revoking the reader's data-app preview tokens; the row
+  stays, never archived, so the page can resume it — and the create is
+  retried once; a cap held by other conversations, or a companion live on
+  another gateway, answers the structured `429 concurrency_cap` and leaves
+  the companion as it was. Postgres-only, like
   the companion (`501 requires_postgres_backend` on the frozen DuckDB
   app-state backend).
 

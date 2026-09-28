@@ -5842,11 +5842,13 @@ function renderMessage(m) {
   // turn, so that parser runs on the remainder.
   let attachedItems = null;
   let attachedRest = m.content || "";
+  let attachedFromContent = false;
   if (m.role === "user" && !parts) {
     const attached = window.GroundedSelection ? window.GroundedSelection.splitAttached(m.content || "") : null;
     if (attached) {
       attachedItems = attached.artifacts;
       attachedRest = attached.question;
+      attachedFromContent = true;
     } else if (Array.isArray(m.attached_artifacts) && m.attached_artifacts.length) {
       // A re-draw of a tracked submit from its bare text (`_markUnsent`):
       // the chips it carried ride on the row object.
@@ -5869,6 +5871,7 @@ function renderMessage(m) {
     question.className = "msg-selection-question";
     question.textContent = grounded ? grounded.question : attachedRest;
     body.appendChild(question);
+    if (attachedFromContent) body.appendChild(_originalTextDisclosure(m.content));
     primary = article;
     tailArticle = article;
     nodes.push(article);
@@ -6566,6 +6569,7 @@ function _persistPendingSubmits(chatId) {
       text: p.text || "",
       afterMessageId: p.afterMessageId || null,
       unsent: !!p.unsent,
+      ...(Array.isArray(p.artifacts) && p.artifacts.length ? { artifacts: p.artifacts } : {}),
     }));
     if (rows.length) sessionStorage.setItem(key, JSON.stringify(rows));
     else sessionStorage.removeItem(key);
@@ -6592,6 +6596,7 @@ function _rehydratePendingSubmits(chatId) {
       el: null,
       afterMessageId: r.afterMessageId || null,
       unsent: !!r.unsent,
+      ...(Array.isArray(r.artifacts) && r.artifacts.length ? { artifacts: r.artifacts } : {}),
     });
   }
 }
@@ -10223,7 +10228,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // send that then fails marks THIS bubble not sent instead of drawing
     // the text a second time, and two cards open at once each keep their
     // own (review on #2701, rounds 12-13).
-    if (await onboardingOnUserMessage(rawText, { composedText: text, bubble: echoedBubble })) {
+    if (await onboardingOnUserMessage(rawText, { composedText: text, bubble: echoedBubble, artifacts: pendingArtifacts })) {
       setTurnInFlight(false);
       return;
     }
@@ -10317,7 +10322,37 @@ const _resendArtifacts = new Map();
  *  them and a resend can send them again. */
 function _attachSubmitArtifacts(submitId, artifacts) {
   const p = _pendingUndeliveredSubmits.get(submitId);
-  if (p && Array.isArray(artifacts) && artifacts.length) p.artifacts = artifacts;
+  if (!p || !Array.isArray(artifacts) || !artifacts.length) return;
+  p.artifacts = artifacts;
+  // Saved with the tracker: a Resend after a refresh sends them again
+  // (review P2 — an artifact-only message used to vanish).
+  _persistPendingSubmits(p.chatId);
+}
+
+/** A resubmit that carries artifacts (the onboarding gap resolver's card,
+ *  which re-sends the message it interrupted): a fresh submit id with the
+ *  chips parked for `submitUserMessage` to pick up. */
+function _submitIdCarrying(artifacts) {
+  const id = _newSubmitId();
+  if (Array.isArray(artifacts) && artifacts.length) _resendArtifacts.set(id, artifacts);
+  return id;
+}
+
+/** The persisted row's raw text behind a split (chips + question) row, as a
+ *  closed disclosure — the parse has no server marker, so what a row hides
+ *  behind its chips is always one click away (review: a forged block from
+ *  another sender must not be able to hide text from the owner). */
+function _originalTextDisclosure(content) {
+  const details = document.createElement("details");
+  details.className = "msg-artifact-original";
+  const summary = document.createElement("summary");
+  summary.textContent = "Show original text";
+  details.appendChild(summary);
+  const pre = document.createElement("pre");
+  pre.className = "msg-artifact-original__text";
+  pre.textContent = String(content || "");
+  details.appendChild(pre);
+  return details;
 }
 
 /** `{ artifacts: [{ref}] }` for the frame when chips were staged, `{}` otherwise. */
@@ -10364,12 +10399,24 @@ function _takeBackRefusedArtifacts(chatId, clientMsgId) {
   _persistPendingSubmits(p.chatId);
   if (p.el && p.el.isConnected) p.el.remove();
   const ta = $("chat-input");
-  if (ta && p.text && !ta.value.trim()) {
-    ta.value = p.text;
-    autosizeComposer();
+  const draft = ta ? ta.value : "";
+  const restore = () => {
+    if (ta && p.text) {
+      // Never over a draft typed since: appended after it, on its own
+      // paragraph, so nothing the reader wrote is lost either way.
+      ta.value = ta.value.trim() ? ta.value.replace(/\s+$/, "") + "\n\n" + p.text : p.text;
+      autosizeComposer();
+    }
+    const picker = window.ChatArtifactPicker;
+    if (picker && Array.isArray(p.artifacts) && p.artifacts.length) picker.restore(p.artifacts);
+  };
+  if (draft.trim() && draft.trim() !== String(p.text || "").trim()) {
+    // The reader is already on their next message: keep it, and offer the
+    // refused one back rather than silently dropping it (review P2).
+    renderSystemNote("Your last message was not sent.", "warn", { action: { label: "Restore it", onClick: restore } });
+  } else {
+    restore();
   }
-  const picker = window.ChatArtifactPicker;
-  if (picker && Array.isArray(p.artifacts) && p.artifacts.length) picker.restore(p.artifacts);
   return true;
 }
 
@@ -13875,7 +13922,7 @@ if (_recoveredDraftAttachments.length) {
     // The first pass drew the bubble and stopped at the takeover: the card
     // sends for real now, with ITS bubble as the echo (one bubble, one
     // tracker entry — and the one a failure marks not sent).
-    resubmit: (text, el) => submitUserMessage(text, { echo: false, el: el || null }),
+    resubmit: (text, el, artifacts) => submitUserMessage(text, { echo: false, el: el || null, submitId: _submitIdCarrying(artifacts) }),
     scrollToBottom: () => maybeScrollToBottom(),
     // Unconditionally bring the newest message into view — used as a fallback
     // when maybeScrollToBottom() no-ops (user scrolled up, or the thread was

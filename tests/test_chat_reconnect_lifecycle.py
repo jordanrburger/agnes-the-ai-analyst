@@ -198,9 +198,9 @@ def test_open_session_drops_the_replay_watermark_for_every_caller():
     assert "lastSeenSeqByChat.delete(chatId);" in body
     # Only correct BECAUSE the reload below it is unconditional.
     assert "await loadAndRenderHistory(chatId, { switching: _switchingSession });" in body
-    assert body.index("lastSeenSeqByChat.delete(chatId);") < body.index("await loadAndRenderHistory(chatId, { switching: _switchingSession });"), (
-        "drop the watermark before the reload, not after"
-    )
+    assert body.index("lastSeenSeqByChat.delete(chatId);") < body.index(
+        "await loadAndRenderHistory(chatId, { switching: _switchingSession });"
+    ), "drop the watermark before the reload, not after"
 
 
 def test_a_successful_attempt_reopens_the_same_conversation_with_the_ticket():
@@ -1589,13 +1589,19 @@ def test_the_onboarding_resubmit_reuses_the_bubble_the_takeover_left_on_screen()
     submit = js[js.index("async function submitUserMessage(") :]
     # The bubble drawn on the first pass rides with the card (no shared slot:
     # two cards open at once each keep their own — round 13)…
-    assert "onboardingOnUserMessage(rawText, { composedText: text, bubble: echoedBubble })" in submit
+    assert (
+        "onboardingOnUserMessage(rawText, { composedText: text, bubble: echoedBubble, artifacts: pendingArtifacts })"
+        in submit
+    )
     assert "_onboardingTakeoverBubble" not in js
     # …and the card's CTA hands it back as the resend's echo.
-    assert "resubmit: (text, el) => submitUserMessage(text, { echo: false, el: el || null })," in js
+    assert (
+        "resubmit: (text, el, artifacts) => submitUserMessage(text, { echo: false, el: el || null, submitId: _submitIdCarrying(artifacts) }),"
+        in js
+    )
     onboarding = Path("app/web/static/js/chat_onboarding.js").read_text(encoding="utf-8")
-    assert "hooks.resubmit(composedText, bubble);" in onboarding
-    assert "maybeShowGapResolver(text, composedText, bubble)" in onboarding
+    assert "hooks.resubmit(composedText, bubble, artifacts);" in onboarding
+    assert "maybeShowGapResolver(text, composedText, bubble, artifacts)" in onboarding
 
 
 def _error_case_block() -> str:

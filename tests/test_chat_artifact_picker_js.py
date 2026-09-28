@@ -154,9 +154,9 @@ def test_chat_js_sends_the_refs_on_the_frame_and_renders_titles_as_text():
     block = js[js.index("let attachedItems = null") : js.index("} else if (!parts) {")]
     assert "window.GroundedSelection.splitAttached(" in block
     assert "innerHTML" not in block and "renderAnswerMarkdown" not in block
-    assert "_artifactChipsNode(attachedItems)" in block
-    chips = js[js.index("function _artifactChipsNode(") : js.index("function _decorateArtifactChips(")]
-    assert "textContent = window.ChatArtifactPicker.chipLabel(" in chips and "innerHTML" not in chips
+    # The chip node and the take-back are exercised under node in
+    # tests/test_chat_artifact_attachment_wiring_js.py.
+    assert "_artifactChipsNode(attachedItems)" in block and "_originalTextDisclosure(m.content" in block
     # The dialog's search box takes a pasted link through the one parser.
     assert "picker.parseRef(" in js
     assert "/api/artifacts?" in js
