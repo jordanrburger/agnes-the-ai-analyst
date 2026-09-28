@@ -1,0 +1,105 @@
+import { fireEvent, render, screen } from '@testing-library/react'
+import { useState } from 'react'
+import { describe, expect, it } from 'vitest'
+import { FacetChips, FacetFilter, useFacetMenu } from './FacetFilter'
+import type { Facet, FacetSelection } from './facets'
+
+interface Row {
+  shared: string
+  cat: string
+}
+const rows: Row[] = [
+  { shared: 'Shared', cat: 'Finance' },
+  { shared: 'Not shared', cat: '' },
+]
+const facets: Facet<Row>[] = [
+  { key: 'shared', label: 'Sharing', values: (r) => [r.shared] },
+  { key: 'cat', label: 'Category', values: (r) => (r.cat ? [r.cat] : []) },
+  { key: 'empty', label: 'Never offered', values: () => [] },
+]
+
+function Harness({ initial = {} }: { initial?: FacetSelection }) {
+  const [sel, setSel] = useState<FacetSelection>(initial)
+  const menu = useFacetMenu()
+  return (
+    <>
+      <FacetFilter
+        label="Filter data packages"
+        facets={facets}
+        rows={rows}
+        selection={sel}
+        onChange={setSel}
+        menu={menu}
+      />
+      <FacetChips facets={facets} selection={sel} onChange={setSel} onEdit={menu.openAt} />
+    </>
+  )
+}
+
+describe('FacetFilter', () => {
+  it('keeps the menu out of the DOM until opened', () => {
+    render(<Harness />)
+    expect(screen.queryByRole('menu')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    expect(screen.getByRole('menu', { name: 'Filter data packages' })).toBeTruthy()
+  })
+
+  it('omits a facet with no options', () => {
+    render(<Harness />)
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    expect(screen.queryByText('Never offered')).toBeNull()
+  })
+
+  it('selects a value, badges the button and grows one chip per facet', () => {
+    render(<Harness />)
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Sharing/ }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Shared' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Not shared' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(screen.getByRole('button', { name: /^Filter/ }).textContent).toContain('2')
+    expect(screen.getByText('Sharing:')).toBeTruthy()
+    expect(screen.getByText('Shared, Not shared')).toBeTruthy()
+  })
+
+  it('labels the chip controls as filter_toolbar.js does', () => {
+    render(<Harness initial={{ shared: ['Shared'] }} />)
+    expect(screen.getByRole('button', { name: 'Edit filter — Sharing: Shared' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Clear Sharing filter' })).toBeTruthy()
+    expect(screen.getByRole('button', { name: 'Clear all' }).className).toBe('fbar-chips__clear')
+  })
+
+  it('opens the menu at the chip category when a chip is edited', () => {
+    render(<Harness initial={{ shared: ['Shared'] }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit filter — Sharing: Shared' }))
+    expect(screen.getByRole('menu')).toBeTruthy()
+    expect(screen.getByRole('checkbox', { name: 'Shared' })).toBeTruthy()
+  })
+
+  it('clears one facet from its chip and everything from Clear all', () => {
+    render(<Harness initial={{ shared: ['Shared'], cat: ['Finance'] }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Clear Sharing filter' }))
+    expect(screen.queryByText('Sharing:')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all' }))
+    expect(screen.queryByText('Category:')).toBeNull()
+  })
+
+  it('Clear in the menu empties the selection but keeps the menu open', () => {
+    render(<Harness initial={{ shared: ['Shared'] }} />)
+    fireEvent.click(screen.getByRole('button', { name: /^Filter/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(screen.getByRole('menu')).toBeTruthy()
+    expect(screen.queryByText('Sharing:')).toBeNull()
+  })
+
+  it('closes on Escape and on a click outside', () => {
+    render(<Harness />)
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    fireEvent.mouseDown(document.body)
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+})

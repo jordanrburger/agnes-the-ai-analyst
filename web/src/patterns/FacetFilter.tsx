@@ -1,0 +1,224 @@
+import { useEffect, useRef, useState } from 'react'
+import { appliedCount, chipValues, facetOptions, type Facet, type FacetSelection } from './facets'
+
+export interface FacetMenu {
+  open: boolean
+  setOpen: (open: boolean) => void
+  openCat: string | null
+  setOpenCat: (key: string | null) => void
+  /** Open the menu with one category's options showing — what a chip does. */
+  openAt: (key: string) => void
+}
+
+/** The Filter menu's open state, lifted so a chip (which sits outside the
+    menu, on the row below the toolbar) can reopen it at its own category. */
+export function useFacetMenu(): FacetMenu {
+  const [open, setOpen] = useState(false)
+  const [openCat, setOpenCat] = useState<string | null>(null)
+  return {
+    open,
+    setOpen,
+    openCat,
+    setOpenCat,
+    openAt: (key) => {
+      setOpen(true)
+      setOpenCat(key)
+    },
+  }
+}
+
+export interface FacetFilterProps<T> {
+  label: string
+  facets: Facet<T>[]
+  rows: T[]
+  selection: FacetSelection
+  onChange: (next: FacetSelection) => void
+  /** Shared with `FacetChips` via `useFacetMenu`; the menu keeps its own otherwise. */
+  menu?: FacetMenu
+}
+
+function toggle(sel: FacetSelection, key: string, value: string): FacetSelection {
+  const cur = sel[key] ?? []
+  const next = cur.includes(value) ? cur.filter((v) => v !== value) : [...cur, value]
+  return { ...sel, [key]: next }
+}
+
+function without(sel: FacetSelection, key: string): FacetSelection {
+  const rest = { ...sel }
+  delete rest[key]
+  return rest
+}
+
+/** The Filter button and its category menu — `filter_toolbar.js`'s markup,
+    so `css/filter_toolbar.css` styles it unchanged. The menu is rendered
+    only while open: the legacy one sits in the DOM `hidden`, and the
+    structure gate counts neither. */
+export function FacetFilter<T>({
+  label,
+  facets,
+  rows,
+  selection,
+  onChange,
+  menu,
+}: FacetFilterProps<T>) {
+  const own = useFacetMenu()
+  const { open, setOpen, openCat, setOpenCat } = menu ?? own
+  const root = useRef<HTMLDivElement>(null)
+  const n = appliedCount(selection)
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => {
+      if (root.current && !root.current.contains(e.target as Node)) setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpen(false)
+    }
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open, setOpen])
+
+  return (
+    <div className="fbar-filter" ref={root}>
+      <button
+        type="button"
+        className="fbar-filter__btn"
+        aria-haspopup="true"
+        aria-expanded={open}
+        onClick={() => setOpen(!open)}
+      >
+        <svg
+          viewBox="0 0 24 24"
+          fill="none"
+          stroke="currentColor"
+          strokeWidth="2"
+          strokeLinecap="round"
+          strokeLinejoin="round"
+          aria-hidden="true"
+        >
+          <path d="M4 5h16M7 12h10M10 19h4" />
+        </svg>
+        Filter
+        <span className="fbar-filter__n" hidden={n === 0}>
+          {n}
+        </span>
+      </button>
+      {open && (
+        <div className="fbar-menu fbar-menu--cats" role="menu" aria-label={label}>
+          {facets.map((f) => {
+            const options = facetOptions(rows, f)
+            if (options.length === 0) return null
+            const picked = selection[f.key] ?? []
+            const catOpen = openCat === f.key
+            return (
+              <div className="fbar-cat" data-cat={f.key} key={f.key}>
+                <button
+                  type="button"
+                  className="fbar-cat__btn"
+                  aria-haspopup="true"
+                  aria-expanded={catOpen}
+                  onClick={() => setOpenCat(catOpen ? null : f.key)}
+                >
+                  <span className="fbar-cat__label">{f.label}</span>
+                  <span className="fbar-cat__end">
+                    <span className="fbar-cat__n" hidden={picked.length === 0}>
+                      {picked.length}
+                    </span>
+                    <svg
+                      className="fbar-cat__caret"
+                      viewBox="0 0 24 24"
+                      fill="none"
+                      aria-hidden="true"
+                    >
+                      <path
+                        d="m9 6 6 6-6 6"
+                        stroke="currentColor"
+                        strokeWidth="2"
+                        strokeLinecap="round"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                  </span>
+                </button>
+                {catOpen && (
+                  <div className="fbar-cat__pop">
+                    {options.map((v) => (
+                      <label className="fbar-menu__opt" key={v}>
+                        <input
+                          type="checkbox"
+                          checked={picked.includes(v)}
+                          onChange={() => onChange(toggle(selection, f.key, v))}
+                        />
+                        <span className="fbar-menu__opt-text">{v}</span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+          <div className="fbar-menu__foot">
+            <button type="button" onClick={() => onChange({})}>
+              Clear
+            </button>
+            <button type="button" onClick={() => setOpen(false)}>
+              Done
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+export interface FacetChipsProps<T> {
+  facets: Facet<T>[]
+  selection: FacetSelection
+  onChange: (next: FacetSelection) => void
+  /** A chip's label reopens the Filter menu at its category (`FacetMenu.openAt`). */
+  onEdit?: (key: string) => void
+}
+
+/** One chip per facet with anything applied, then "Clear all". Nothing at
+    rest — the legacy row is `hidden` then, so the structure gate sees the same. */
+export function FacetChips<T>({ facets, selection, onChange, onEdit }: FacetChipsProps<T>) {
+  const applied = facets.filter((f) => (selection[f.key]?.length ?? 0) > 0)
+  if (applied.length === 0) return null
+  return (
+    <div className="fbar-chips">
+      {applied.map((f) => {
+        const vals = selection[f.key] ?? []
+        const full = `${f.label}: ${vals.join(', ')}`
+        return (
+          <span className="fbar-chip" data-chip={f.key} key={f.key}>
+            <button
+              type="button"
+              className="fbar-chip__edit"
+              title={full}
+              aria-label={`Edit filter — ${full}`}
+              onClick={() => onEdit?.(f.key)}
+            >
+              <span className="fbar-chip__label">{f.label}:</span>
+              <span className="fbar-chip__vals">{chipValues(vals)}</span>
+            </button>
+            <button
+              type="button"
+              className="fbar-chip__x"
+              aria-label={`Clear ${f.label} filter`}
+              onClick={() => onChange(without(selection, f.key))}
+            >
+              ×
+            </button>
+          </span>
+        )
+      })}
+      <button type="button" className="fbar-chips__clear" onClick={() => onChange({})}>
+        Clear all
+      </button>
+    </div>
+  )
+}
