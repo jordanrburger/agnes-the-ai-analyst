@@ -1,0 +1,1523 @@
+# Data Packages index on React: implementation plan
+
+> **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
+
+**Goal:** Move `/admin/data-packages` to React. It is the third SPA page and the second one built on `IndexPage`. It has two lists on one page: Data Packages and Memory Domains, each with search, a facet filter, chips and a count, plus a warning strip above them.
+
+**Architecture:** The work lands as two PRs, because a missing pattern element is a pattern change and needs its own PR (`.claude/rules/frontend-patterns.md`).
+- **PR 1** grows `IndexPage` with three things, all backward compatible:
+  - `IndexSection`, a titled list with its own toolbar, body and empty state;
+  - a faceted filter (`FacetFilter` plus the pure `facets.ts`);
+  - a page-level `notice` slot.
+- **PR 2** adds the page:
+  - a typed read model `GET /api/admin/data-packages/overview`, lifted verbatim out of the Jinja handler, so both twins render from one computation;
+  - the React route;
+  - the gates entry;
+  - the `spa: true` flip;
+  - the scorecard row.
+
+**Tech Stack:** React 19, TanStack Router and Query, Vitest with Testing Library, and Playwright gates on the frontend. FastAPI and pydantic on the backend.
+
+**Spec:**
+- `docs/superpowers/specs/2026-09-25-web-page-archetype-inventory.md` §4: what Index owns.
+- `docs/superpowers/plans/2026-09-23-frontend-spa-shell-and-pilot.md`, "Decision gate after Plan C".
+- The precedent for PR 2 is `docs/superpowers/plans/2026-09-25-archetypes-and-package-detail.md`, Tasks 5–8, which covers the read-model service, the API, the route and the flip.
+
+## Global Constraints
+
+- **Parity with the legacy twin.** The React page matches `/_legacy/admin/data-packages` for every role. The structure gate must pass: the same text records and the same visible actions, meaning links, buttons and form fields with their kind and disabled state.
+- **Shared filter wording.** The count reads `N packages` when unfiltered and `V of N packages` when filtered; the singular drops the trailing `s`. A chip reads `Label: v1, v2, v3 +K` and shows at most 3 values. The trailing chip is `Clear all`. The menu footer has `Clear` and `Done`. The no-results text is `No packages match these filters.` or `No memory domains match these filters.`. All of this is copied from `app/web/static/js/filter_toolbar.js` and the template.
+- **Facet semantics.** Facets combine with AND. Values within one facet combine with OR. A `multi` facet reads its row value as a set: a row matches when any of its values is selected. A facet offers only values that occur in the rows.
+- **Budgets.** Initial JS stays at or under 150 KB gzip. The page chunk is lazy.
+- **Archetype guard.** The route's root is exactly one `IndexPage`, and `bespoke.json` stays `{ "routes": {} }`.
+- **Backend.** The overview handler is a plain `def` with `require_admin`. The literal `/overview` is declared before `/{pkg_id}`. Package ids are `pkg_<12 hex>`, so the two cannot collide. The route needs:
+  - an audit-posture entry in `src/audit_posture.py`;
+  - a REST-only reason in `tests/test_documentation_api_triple_surface.py`;
+  - an openapi snapshot regen (`make update-openapi-snapshot`, then restore `info.version` to `1.3.0`);
+  - `pnpm --dir web gen:api`.
+- **Repository hygiene.**
+  - No customer names or hosts; use `example.com`.
+  - `changelog.d/` fragments only.
+  - No new DuckDB app-state.
+  - The only AI attribution is the commit trailer and the PR footer.
+- **Checks before each push:**
+  1. `source .venv/bin/activate`
+  2. `.venv/bin/pytest tests/ connectors/ --lane impacted -n auto -q`
+  3. `--lane fast`
+  4. `pnpm --dir web check`
+  5. The gates: `AGNES_GATES_PORT=8102 web/gates/serve.sh start`, then `pnpm --dir web gates`.
+
+---
+
+## Decision: `IndexPage` grows; the page is not bespoke
+
+**The question.** `/admin/data-packages` holds two independent lists on one page. Each has its own section head (a title, a count and actions), its own search and faceted filter, its own table and its own empty state. A warning strip sits above both. `IndexPage` today renders exactly one list with one search box and no facets. Either the archetype grows, or the page goes into `bespoke.json`.
+
+**Survey of the 32 Index pages** in the archetype inventory (template greps: `<table` count / `<h2` count / `.fbar` count):
+
+| Page | tables | h2 sections | fbar |
+|---|---|---|---|
+| `library.html` | 2 | 4 | 4 |
+| `admin_data_packages.html` | 2 | 2 | 4 |
+| `admin_users.html` | 2 | — | — |
+| `skills.html` | — | 2 | — |
+| `admin_sessions.html` | — | 2 | — |
+| `artifacts_design_systems.html` | — | 2 | — |
+| `me_artifact_watches.html` | — | 3 | — |
+
+Five pages run `FilterToolbar.init`: `admin_data_packages`, `admin_agents`, `library`, `agents` and `semantic_layer_list`.
+
+**Decision.** Grow `IndexPage`.
+- Multi-section index pages are 5–7 of 32, and faceted filtering is 5 of 32.
+- The bespoke budget is about 3 pages across the whole migration.
+- If this page went bespoke, the same answer would apply to the Library, Skills and the Agents list. That would use up the budget within one wave and leave the archetype as a single-list toy.
+- The inventory's §4 already names filters as part of what Index owns. The gap is in the implementation, not in the definition.
+
+**Shape.**
+- `IndexPage` gains:
+  - `notice?: ReactNode`, rendered between the intro and the lists;
+  - `sections?: ReactNode`, one or more `<IndexSection>` elements. With `sections`, the single-list props (`query`, `search`, `primaryAction`, `body`) are not passed. The props type is a discriminated union, so a page cannot pass both.
+- `IndexSection<T>` is one list: a head (title, a count or other trailing readout, and actions), a toolbar (search and `FacetFilter`), a body (`IndexBody`) and its states.
+- Sections are passed as elements, not as a typed array, because two sections have unrelated row types (`PackageRow`, `DomainRow`). A `sections: IndexSectionProps<unknown>[]` array would erase them.
+- The single-list mode keeps its API and renders exactly as today. The pilot (`/admin/knowledge-digests`) and the package detail page are untouched. `IndexPage.test.tsx` stays green without edits, which is the proof.
+- Facet logic is pure (`facets.ts`) and unit-tested apart from any DOM. `FacetFilter` is the view, reusing the legacy `.fbar*` classes from `css/filter_toolbar.css`, which the route lists as a stylesheet. The markup therefore matches the twin's look and its visible actions without a React copy of the CSS.
+
+**Rejected.**
+- A bespoke page: it spends the budget and ducks a recurring need.
+- A new `MultiIndexPage` archetype: it is a fourth archetype for what is still one Index idea, and the archetype guard, the stories and the docs would all multiply.
+- Two stacked `IndexPage`s: the guard requires exactly one archetype root, and there would be two page headers.
+
+---
+
+## File structure
+
+**PR 1: the pattern change**
+- Create: `web/src/patterns/facets.ts`: types and pure functions (`Facet`, `FacetSelection`, `facetOptions`, `applyFacets`, `chipText`, `countText`).
+- Create: `web/src/patterns/facets.test.ts`
+- Create: `web/src/patterns/FacetFilter.tsx`: Filter button, category menu, chips.
+- Create: `web/src/patterns/FacetFilter.test.tsx`
+- Create: `web/src/patterns/IndexSection.tsx`: one titled list.
+- Create: `web/src/patterns/IndexSection.test.tsx`
+- Modify: `web/src/patterns/IndexPage.tsx`: `notice` and the `sections` union.
+- Modify: `web/src/patterns/IndexPage.test.tsx`: add sections and notice cases only.
+- Modify: `web/src/patterns/index.ts`: exports.
+- Modify: `web/src/patterns/patterns.css`: `.index-section` spacing only.
+- Modify: `docs/frontend-spa.md`, "Patterns": document sections and facets.
+- Create: `changelog.d/spa-index-sections-facets.md` (Internal).
+
+**PR 2: the page**
+- Create: `app/services/data_packages_overview.py`: the read model, lifted from `admin_data_packages` in `app/web/router.py`.
+- Modify: `app/web/router.py`: the handler renders from the service.
+- Modify: `app/api/data_packages.py`: `GET /overview`.
+- Create: `tests/test_api_data_packages_overview.py`
+- Create: `app/web/static/css/admin_data_packages.css`: the template's inline `.adp-*` block, moved.
+- Modify: `app/web/templates/admin_data_packages.html`: link the sheet instead of the inline block.
+- Create: `web/src/features/data-packages-index/{api.ts,types.ts,columns.tsx,facets.ts}`
+- Create: `web/src/features/data-packages-index/columns.test.tsx`
+- Create: `web/src/routes/admin/data-packages/index.tsx`
+- Create: `web/src/routes/admin/data-packages/index.test.tsx`
+- Modify: `web/spa-routes.json`: the entry, flipped last.
+- Modify: `web/gates/pages.json`: keep `/admin/data-packages`; add it to the structure set if the gates key off `spa: true`.
+- Modify: `tests/test_web_admin_data_packages*.py`: re-point to `/_legacy/admin/data-packages`.
+- Modify: `docs/frontend-spa.md`: the scorecard row.
+- Create: `changelog.d/spa-admin-data-packages-index.md` (Changed).
+
+---
+
+# PR 1: sections, facets and notice in `IndexPage`
+
+### Task 1: Pure facet logic
+
+**Files:**
+- Create: `web/src/patterns/facets.ts`
+- Test: `web/src/patterns/facets.test.ts`
+
+**Interfaces:**
+- Produces:
+  - `Facet<T> { key: string; label: string; values: (row: T) => string[]; multi?: boolean }`
+  - `FacetSelection = Readonly<Record<string, readonly string[]>>`
+  - `facetOptions<T>(rows: T[], facet: Facet<T>): string[]`
+  - `applyFacets<T>(rows: T[], facets: Facet<T>[], sel: FacetSelection): T[]`
+  - `appliedCount(sel: FacetSelection): number`
+  - `chipValues(values: readonly string[]): string`
+  - `countText(visible: number, total: number, noun: string): string`
+
+- [ ] **Step 1: Write the failing test**
+
+```ts
+// web/src/patterns/facets.test.ts
+import { describe, expect, it } from 'vitest'
+import { applyFacets, appliedCount, chipValues, countText, facetOptions, type Facet } from './facets'
+
+interface Row { name: string; shared: string; tier: string[]; cat: string }
+const rows: Row[] = [
+  { name: 'a', shared: 'Shared', tier: ['Automatic'], cat: 'Finance' },
+  { name: 'b', shared: 'Shared', tier: ['Automatic', 'Optional'], cat: '' },
+  { name: 'c', shared: 'Not shared', tier: [], cat: 'Sales' },
+]
+const shared: Facet<Row> = { key: 'shared', label: 'Sharing', values: (r) => [r.shared] }
+const tier: Facet<Row> = { key: 'tier', label: 'Access for any group', values: (r) => r.tier, multi: true }
+const cat: Facet<Row> = { key: 'cat', label: 'Category', values: (r) => (r.cat ? [r.cat] : []) }
+
+describe('facetOptions', () => {
+  it('offers only values that occur, sorted, never blank', () => {
+    expect(facetOptions(rows, cat)).toEqual(['Finance', 'Sales'])
+    expect(facetOptions(rows, tier)).toEqual(['Automatic', 'Optional'])
+  })
+})
+
+describe('applyFacets', () => {
+  it('passes every row with nothing selected', () => {
+    expect(applyFacets(rows, [shared, tier], {})).toHaveLength(3)
+  })
+  it('ORs within a facet', () => {
+    expect(applyFacets(rows, [shared], { shared: ['Shared', 'Not shared'] })).toHaveLength(3)
+  })
+  it('ANDs across facets', () => {
+    const out = applyFacets(rows, [shared, cat], { shared: ['Shared'], cat: ['Finance'] })
+    expect(out.map((r) => r.name)).toEqual(['a'])
+  })
+  it('matches a multi facet when any of the row values is selected', () => {
+    expect(applyFacets(rows, [tier], { tier: ['Optional'] }).map((r) => r.name)).toEqual(['b'])
+  })
+  it('drops a row with no value for a selected facet', () => {
+    expect(applyFacets(rows, [tier], { tier: ['Automatic'] }).map((r) => r.name)).toEqual(['a', 'b'])
+  })
+})
+
+describe('wording copied from filter_toolbar.js', () => {
+  it('counts', () => {
+    expect(countText(3, 3, 'package')).toBe('3 packages')
+    expect(countText(1, 1, 'package')).toBe('1 package')
+    expect(countText(1, 3, 'package')).toBe('1 of 3 packages')
+  })
+  it('collapses chip values past three', () => {
+    expect(chipValues(['a', 'b'])).toBe('a, b')
+    expect(chipValues(['a', 'b', 'c', 'd', 'e'])).toBe('a, b, c +2')
+  })
+  it('counts applied values, not facets', () => {
+    expect(appliedCount({ shared: ['Shared'], tier: ['Automatic', 'Optional'], cat: [] })).toBe(3)
+  })
+})
+```
+
+- [ ] **Step 2: Run the test and confirm it fails**
+
+Run: `pnpm --dir web vitest run src/patterns/facets.test.ts`
+Expected: FAIL, `Failed to resolve import "./facets"`.
+
+- [ ] **Step 3: Implement**
+
+```ts
+// web/src/patterns/facets.ts
+/** Faceted filtering for an IndexSection — the semantics of the legacy
+    `app/web/static/js/filter_toolbar.js`, as pure functions: AND across
+    facets, OR within one, and a `multi` facet reads its row value as a set.
+    The wording helpers copy that file's strings so a flipped page's count
+    and chips read exactly as its `/_legacy` twin's. */
+
+export interface Facet<T> {
+  key: string
+  label: string
+  /** The row's value(s) for this facet. An empty array means "no value". */
+  values: (row: T) => string[]
+  /** Informational: the row carries a set. Matching is the same either way. */
+  multi?: boolean
+}
+
+export type FacetSelection = Readonly<Record<string, readonly string[]>>
+
+const CHIP_MAX_VALUES = 3
+
+export function facetOptions<T>(rows: T[], facet: Facet<T>): string[] {
+  const seen = new Set<string>()
+  for (const row of rows) for (const v of facet.values(row)) if (v !== '') seen.add(v)
+  return [...seen].sort((a, b) => a.localeCompare(b))
+}
+
+export function applyFacets<T>(rows: T[], facets: Facet<T>[], sel: FacetSelection): T[] {
+  const active = facets.filter((f) => (sel[f.key]?.length ?? 0) > 0)
+  if (active.length === 0) return rows
+  return rows.filter((row) =>
+    active.every((f) => {
+      const wanted = sel[f.key]!
+      return f.values(row).some((v) => wanted.includes(v))
+    }),
+  )
+}
+
+export function appliedCount(sel: FacetSelection): number {
+  return Object.values(sel).reduce((n, vs) => n + vs.length, 0)
+}
+
+export function chipValues(values: readonly string[]): string {
+  if (values.length <= CHIP_MAX_VALUES) return values.join(', ')
+  return `${values.slice(0, CHIP_MAX_VALUES).join(', ')} +${values.length - CHIP_MAX_VALUES}`
+}
+
+export function countText(visible: number, total: number, noun: string): string {
+  const plural = noun + (total === 1 ? '' : 's')
+  return visible === total ? `${total} ${plural}` : `${visible} of ${total} ${plural}`
+}
+```
+
+- [ ] **Step 4: Run the test and confirm it passes**
+
+Run: `pnpm --dir web vitest run src/patterns/facets.test.ts`
+Expected: PASS, 9 tests.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add web/src/patterns/facets.ts web/src/patterns/facets.test.ts
+git commit -m "Add pure facet filtering for IndexPage sections"
+```
+
+### Task 2: `FacetFilter`, the Filter button, menu and chips
+
+**Files:**
+- Create: `web/src/patterns/FacetFilter.tsx`
+- Test: `web/src/patterns/FacetFilter.test.tsx`
+
+**Interfaces:**
+- Consumes: `Facet`, `FacetSelection`, `facetOptions`, `appliedCount` and `chipValues` from Task 1.
+- Produces:
+  - `FacetFilterProps<T> { label: string; facets: Facet<T>[]; rows: T[]; selection: FacetSelection; onChange: (s: FacetSelection) => void }`
+  - `FacetChips<T>` with the same props minus `label`. It renders the chip row and is placed below the toolbar by `IndexSection`.
+
+**Markup contract.**
+- `FacetFilter` renders the legacy class names so `css/filter_toolbar.css` styles it:
+  - `.fbar-filter`
+  - `.fbar-filter__btn`, with the text `Filter`, an `.fbar-filter__n` badge that is hidden at 0, `aria-haspopup="true"` and `aria-expanded`
+  - `.fbar-menu.fbar-menu--cats` with `role="menu"`, `aria-label={label}`, rendered only while open
+  - one `.fbar-cat` per facet that has options, with a `.fbar-cat__btn` that opens its `.fbar-cat__pop` of `label.fbar-menu__opt > input[type=checkbox]`
+  - `.fbar-menu__foot` with `Clear` and `Done`
+- `FacetChips` renders nothing when no value is applied. Otherwise it renders `.fbar-chips` with one `.fbar-chip` per facet: `.fbar-chip__edit`, `.fbar-chip__label` `Label:`, `.fbar-chip__vals`, and an `.fbar-chip__x` `×` button labelled `Clear <Label>: <values> filter`, then a trailing `Clear all` button.
+- The legacy menu sits in the DOM with the `hidden` attribute, so the structure gate never counts its buttons. React leaves the menu out entirely while it is closed, which gives the same inventory.
+
+- [ ] **Step 1: Write the failing test**
+
+```tsx
+// web/src/patterns/FacetFilter.test.tsx
+import { fireEvent, render, screen } from '@testing-library/react'
+import { useState } from 'react'
+import { describe, expect, it } from 'vitest'
+import { FacetChips, FacetFilter } from './FacetFilter'
+import type { Facet, FacetSelection } from './facets'
+
+interface Row { shared: string; cat: string }
+const rows: Row[] = [
+  { shared: 'Shared', cat: 'Finance' },
+  { shared: 'Not shared', cat: '' },
+]
+const facets: Facet<Row>[] = [
+  { key: 'shared', label: 'Sharing', values: (r) => [r.shared] },
+  { key: 'cat', label: 'Category', values: (r) => (r.cat ? [r.cat] : []) },
+  { key: 'empty', label: 'Never offered', values: () => [] },
+]
+
+function Harness({ initial = {} }: { initial?: FacetSelection }) {
+  const [sel, setSel] = useState<FacetSelection>(initial)
+  return (
+    <>
+      <FacetFilter label="Filter data packages" facets={facets} rows={rows} selection={sel} onChange={setSel} />
+      <FacetChips facets={facets} rows={rows} selection={sel} onChange={setSel} />
+    </>
+  )
+}
+
+describe('FacetFilter', () => {
+  it('keeps the menu out of the DOM until opened', () => {
+    render(<Harness />)
+    expect(screen.queryByRole('menu')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    expect(screen.getByRole('menu', { name: 'Filter data packages' })).toBeTruthy()
+  })
+
+  it('omits a facet with no options', () => {
+    render(<Harness />)
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    expect(screen.queryByText('Never offered')).toBeNull()
+  })
+
+  it('selects a value, badges the button and grows one chip per facet', () => {
+    render(<Harness />)
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    fireEvent.click(screen.getByRole('button', { name: /Sharing/ }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Shared' }))
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Not shared' }))
+    fireEvent.click(screen.getByRole('button', { name: 'Done' }))
+    expect(screen.queryByRole('menu')).toBeNull()
+    expect(screen.getByRole('button', { name: /Filter/ }).textContent).toContain('2')
+    expect(screen.getByText('Sharing:')).toBeTruthy()
+    expect(screen.getByText('Shared, Not shared')).toBeTruthy()
+  })
+
+  it('clears one facet from its chip and everything from Clear all', () => {
+    render(<Harness initial={{ shared: ['Shared'], cat: ['Finance'] }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Clear Sharing: Shared filter' }))
+    expect(screen.queryByText('Sharing:')).toBeNull()
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all' }))
+    expect(screen.queryByText('Category:')).toBeNull()
+  })
+
+  it('Clear in the menu empties the selection but keeps the menu open', () => {
+    render(<Harness initial={{ shared: ['Shared'] }} />)
+    fireEvent.click(screen.getByRole('button', { name: /Filter/ }))
+    fireEvent.click(screen.getByRole('button', { name: 'Clear' }))
+    expect(screen.getByRole('menu')).toBeTruthy()
+    expect(screen.queryByText('Sharing:')).toBeNull()
+  })
+})
+```
+
+- [ ] **Step 2: Run the test and confirm it fails**
+
+Run: `pnpm --dir web vitest run src/patterns/FacetFilter.test.tsx`
+Expected: FAIL, `Failed to resolve import "./FacetFilter"`.
+
+- [ ] **Step 3: Implement**
+
+```tsx
+// web/src/patterns/FacetFilter.tsx
+import { useEffect, useRef, useState } from 'react'
+import { appliedCount, chipValues, facetOptions, type Facet, type FacetSelection } from './facets'
+
+export interface FacetFilterProps<T> {
+  label: string
+  facets: Facet<T>[]
+  rows: T[]
+  selection: FacetSelection
+  onChange: (next: FacetSelection) => void
+}
+
+function toggle(sel: FacetSelection, key: string, value: string): FacetSelection {
+  const cur = sel[key] ?? []
+  const next = cur.includes(value) ? cur.filter((v) => v !== value) : [...cur, value]
+  return { ...sel, [key]: next }
+}
+
+function without(sel: FacetSelection, key: string): FacetSelection {
+  const { [key]: _dropped, ...rest } = sel
+  return rest
+}
+
+/** The Filter button and its category menu — `filter_toolbar.js`'s markup,
+    so `css/filter_toolbar.css` styles it unchanged. The menu is rendered
+    only while open: the legacy one sits in the DOM `hidden`, and the
+    structure gate counts neither. */
+export function FacetFilter<T>({ label, facets, rows, selection, onChange }: FacetFilterProps<T>) {
+  const [open, setOpen] = useState(false)
+  const [openCat, setOpenCat] = useState<string | null>(null)
+  const root = useRef<HTMLDivElement>(null)
+  const n = appliedCount(selection)
+
+  useEffect(() => {
+    if (!open) return
+    const onDown = (e: MouseEvent) => {
+      if (root.current && !root.current.contains(e.target as Node)) setOpen(false)
+    }
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setOpen(false)
+    document.addEventListener('mousedown', onDown)
+    document.addEventListener('keydown', onKey)
+    return () => {
+      document.removeEventListener('mousedown', onDown)
+      document.removeEventListener('keydown', onKey)
+    }
+  }, [open])
+
+  return (
+    <div className="fbar-filter" ref={root}>
+      <button
+        type="button"
+        className="fbar-filter__btn"
+        aria-haspopup="true"
+        aria-expanded={open}
+        onClick={() => setOpen((o) => !o)}
+      >
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+          <path d="M4 5h16M7 12h10M10 19h4" />
+        </svg>
+        Filter
+        <span className="fbar-filter__n" hidden={n === 0}>
+          {n}
+        </span>
+      </button>
+      {open && (
+        <div className="fbar-menu fbar-menu--cats" role="menu" aria-label={label}>
+          {facets.map((f) => {
+            const options = facetOptions(rows, f)
+            if (options.length === 0) return null
+            const picked = selection[f.key] ?? []
+            const catOpen = openCat === f.key
+            return (
+              <div className="fbar-cat" data-cat={f.key} key={f.key}>
+                <button
+                  type="button"
+                  className="fbar-cat__btn"
+                  aria-haspopup="true"
+                  aria-expanded={catOpen}
+                  onClick={() => setOpenCat(catOpen ? null : f.key)}
+                >
+                  <span className="fbar-cat__label">{f.label}</span>
+                  <span className="fbar-cat__end">
+                    <span className="fbar-cat__n" hidden={picked.length === 0}>
+                      {picked.length}
+                    </span>
+                  </span>
+                </button>
+                {catOpen && (
+                  <div className="fbar-cat__pop">
+                    {options.map((v) => (
+                      <label className="fbar-menu__opt" key={v}>
+                        <input
+                          type="checkbox"
+                          checked={picked.includes(v)}
+                          onChange={() => onChange(toggle(selection, f.key, v))}
+                        />
+                        <span className="fbar-menu__opt-text">{v}</span>
+                      </label>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )
+          })}
+          <div className="fbar-menu__foot">
+            <button type="button" onClick={() => onChange({})}>
+              Clear
+            </button>
+            <button type="button" onClick={() => setOpen(false)}>
+              Done
+            </button>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** One chip per facet with anything applied, then "Clear all". Nothing at rest. */
+export function FacetChips<T>({ facets, selection, onChange }: Omit<FacetFilterProps<T>, 'label'>) {
+  const applied = facets.filter((f) => (selection[f.key]?.length ?? 0) > 0)
+  if (applied.length === 0) return null
+  return (
+    <div className="fbar-chips">
+      {applied.map((f) => {
+        const vals = selection[f.key]!
+        const full = `${f.label}: ${vals.join(', ')}`
+        return (
+          <span className="fbar-chip" data-chip={f.key} key={f.key}>
+            <span className="fbar-chip__edit" title={full}>
+              <span className="fbar-chip__label">{f.label}:</span>
+              <span className="fbar-chip__vals">{chipValues(vals)}</span>
+            </span>
+            <button
+              type="button"
+              className="fbar-chip__x"
+              aria-label={`Clear ${full} filter`}
+              onClick={() => onChange(without(selection, f.key))}
+            >
+              ×
+            </button>
+          </span>
+        )
+      })}
+      <button type="button" className="fbar-chip-clear" onClick={() => onChange({})}>
+        Clear all
+      </button>
+    </div>
+  )
+}
+```
+
+Before committing, check the legacy chip markup by running `grep -n "fbar-chip-clear\|chipClearEl.className" app/web/static/js/filter_toolbar.js`. Use the exact class that file puts on the `Clear all` element, and make the chip's `.fbar-chip__edit` the same element type as there (a `button` or a `span`). The structure gate counts buttons, so a mismatch fails the flip in Task 9.
+
+- [ ] **Step 4: Run the test and confirm it passes**
+
+Run: `pnpm --dir web vitest run src/patterns/FacetFilter.test.tsx`
+Expected: PASS, 5 tests.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add web/src/patterns/FacetFilter.tsx web/src/patterns/FacetFilter.test.tsx
+git commit -m "Add FacetFilter pattern: Filter menu, chips and Clear all"
+```
+
+### Task 3: `IndexSection`, one titled list
+
+**Files:**
+- Create: `web/src/patterns/IndexSection.tsx`
+- Test: `web/src/patterns/IndexSection.test.tsx`
+
+**Interfaces:**
+- Consumes: `QueryLike` and `IndexSearch` from `IndexPage.tsx`, `IndexBody` and `IndexBodyProps`, and Tasks 1–2.
+- Produces:
+
+```ts
+export interface IndexSectionProps<T> {
+  title: ReactNode
+  /** Trailing head readout, e.g. "3 packages". */
+  meta?: ReactNode
+  /** Links or buttons in the section head (`.apg-sechead__end`). */
+  actions?: ReactNode
+  query: QueryLike<T[]>
+  search?: IndexSearch<T>
+  facets?: { label: string; list: Facet<T>[]; selection: FacetSelection; onChange: (s: FacetSelection) => void }
+  /** Filtered-count readout at the toolbar's end; `countText` from facets.ts. */
+  count?: { noun: string }
+  /** Toolbar group aria-label, e.g. "Search and filter data packages". */
+  toolbarLabel?: string
+  /** Replaces the whole toolbar + body when the query returned no rows. */
+  empty?: ReactNode
+  body: Omit<IndexBodyProps<T>, 'rows' | 'state'>
+}
+```
+
+**Behaviour.**
+- A section is always rendered, head included. Legacy shows the head, with its title and actions, even when the list is empty.
+- The toolbar and table render only when the query returned rows. On an empty query, `empty` renders in place of the toolbar and the table. That is legacy's `{% if package_cards %}…{% else %}<div class="empty-state">`. Loading and failed states go through `IndexBody`'s messages as today.
+- When facets or search leave no rows, the body gets `nothing_found`. This extends `deriveState`: `nothing_found` fires when a search term is set or any facet is applied.
+
+- [ ] **Step 1: Write the failing test**
+
+```tsx
+// web/src/patterns/IndexSection.test.tsx
+import { fireEvent, render, screen } from '@testing-library/react'
+import { useState } from 'react'
+import { describe, expect, it } from 'vitest'
+import { IndexSection } from './IndexSection'
+import type { FacetSelection } from './facets'
+
+interface Row { id: string; name: string; shared: string }
+const ok = (data: Row[]) => ({ data, isPending: false, isError: false })
+const rows: Row[] = [
+  { id: '1', name: 'Revenue', shared: 'Shared' },
+  { id: '2', name: 'Churn', shared: 'Not shared' },
+]
+
+function Harness({ data = rows }: { data?: Row[] }) {
+  const [term, setTerm] = useState('')
+  const [sel, setSel] = useState<FacetSelection>({})
+  return (
+    <IndexSection<Row>
+      title="Data Packages"
+      actions={<a href="/admin/data-packages/new?from=admin">+ New package</a>}
+      query={ok(data)}
+      toolbarLabel="Search and filter data packages"
+      search={{ label: 'Search data packages', placeholder: 'Search packages…', value: term, onChange: setTerm, matches: (r, t) => r.name.toLowerCase().includes(t.toLowerCase()) }}
+      facets={{ label: 'Filter data packages', list: [{ key: 'shared', label: 'Sharing', values: (r) => [r.shared] }], selection: sel, onChange: setSel }}
+      count={{ noun: 'package' }}
+      empty={<div className="empty-state"><h3>No Data Packages yet</h3></div>}
+      body={{
+        columns: [{ id: 'name', header: 'Package', cell: (r) => r.name }],
+        rowKey: (r) => r.id,
+        messages: { loading: 'Loading…', empty: 'None', nothingFound: 'No packages match these filters.' },
+      }}
+    />
+  )
+}
+
+describe('IndexSection', () => {
+  it('renders head, toolbar, count and rows', () => {
+    render(<Harness />)
+    expect(screen.getByRole('heading', { name: 'Data Packages' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: '+ New package' })).toBeTruthy()
+    expect(screen.getByRole('searchbox', { name: 'Search data packages' })).toBeTruthy()
+    expect(screen.getByText('2 packages')).toBeTruthy()
+    expect(screen.getByText('Revenue')).toBeTruthy()
+  })
+
+  it('narrows by search and counts "V of N"', () => {
+    render(<Harness />)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'rev' } })
+    expect(screen.queryByText('Churn')).toBeNull()
+    expect(screen.getByText('1 of 2 packages')).toBeTruthy()
+  })
+
+  it('shows nothing-found when facets leave no rows', () => {
+    render(<Harness data={[rows[0]!]} />)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zzz' } })
+    expect(screen.getByText('No packages match these filters.')).toBeTruthy()
+  })
+
+  it('keeps the head but swaps toolbar and table for the empty state', () => {
+    render(<Harness data={[]} />)
+    expect(screen.getByRole('heading', { name: 'Data Packages' })).toBeTruthy()
+    expect(screen.getByRole('link', { name: '+ New package' })).toBeTruthy()
+    expect(screen.queryByRole('searchbox')).toBeNull()
+    expect(screen.getByRole('heading', { name: 'No Data Packages yet' })).toBeTruthy()
+  })
+})
+```
+
+- [ ] **Step 2: Run the test and confirm it fails**
+
+Run: `pnpm --dir web vitest run src/patterns/IndexSection.test.tsx`
+Expected: FAIL, `Failed to resolve import "./IndexSection"`.
+
+- [ ] **Step 3: Implement**
+
+```tsx
+// web/src/patterns/IndexSection.tsx
+import type { ReactNode } from 'react'
+import { FacetChips, FacetFilter } from './FacetFilter'
+import { applyFacets, appliedCount, countText, type Facet, type FacetSelection } from './facets'
+import { IndexBody, type IndexBodyProps } from './IndexBody'
+import type { IndexSearch, QueryLike } from './IndexPage'
+import type { ViewState } from './StateView'
+
+export interface IndexSectionProps<T> {
+  title: ReactNode
+  meta?: ReactNode
+  actions?: ReactNode
+  query: QueryLike<T[]>
+  search?: IndexSearch<T>
+  facets?: {
+    label: string
+    list: Facet<T>[]
+    selection: FacetSelection
+    onChange: (s: FacetSelection) => void
+  }
+  count?: { noun: string }
+  toolbarLabel?: string
+  empty?: ReactNode
+  body: Omit<IndexBodyProps<T>, 'rows' | 'state'>
+}
+
+function sectionState<T>(query: QueryLike<T[]>, rows: T[], narrowed: boolean): ViewState | 'ready' {
+  if (query.isPending) return 'loading'
+  if (query.isError) return 'failed'
+  if ((query.data ?? []).length === 0) return 'empty'
+  if (narrowed && rows.length === 0) return 'nothing_found'
+  return 'ready'
+}
+
+/** One titled list inside an IndexPage: an `.apg-sechead` head, an `.fbar`
+    toolbar (search, facets, count), the chip row, and an IndexBody. A page
+    with several lists passes several of these to `IndexPage`'s `sections`. */
+export function IndexSection<T>({
+  title,
+  meta,
+  actions,
+  query,
+  search,
+  facets,
+  count,
+  toolbarLabel,
+  empty,
+  body,
+}: IndexSectionProps<T>) {
+  const all = query.data ?? []
+  const term = search?.value.trim() ?? ''
+  const searched = search && term !== '' ? all.filter((r) => search.matches(r, term)) : all
+  const rows = facets ? applyFacets(searched, facets.list, facets.selection) : searched
+  const narrowed = term !== '' || (facets ? appliedCount(facets.selection) > 0 : false)
+  const state = sectionState(query, rows, narrowed)
+  const showEmpty = state === 'empty' && empty !== undefined
+
+  return (
+    <section className="index-section">
+      <div className="apg-sechead">
+        <h2 className="apg-sechead__title">{title}</h2>
+        {meta && <span className="apg-sechead__meta">{meta}</span>}
+        {actions && <span className="apg-sechead__end">{actions}</span>}
+      </div>
+      {showEmpty ? (
+        empty
+      ) : (
+        <>
+          {state === 'ready' || state === 'nothing_found' ? (
+            <>
+              <div className="fbar" role="group" aria-label={toolbarLabel}>
+                {search && (
+                  <div className="fbar__search" role="search">
+                    <input
+                      type="search"
+                      placeholder={search.placeholder}
+                      aria-label={search.label}
+                      autoComplete="off"
+                      value={search.value}
+                      onChange={(e) => search.onChange(e.target.value)}
+                    />
+                  </div>
+                )}
+                {facets && (
+                  <FacetFilter
+                    label={facets.label}
+                    facets={facets.list}
+                    rows={all}
+                    selection={facets.selection}
+                    onChange={facets.onChange}
+                  />
+                )}
+                {count && (
+                  <span className="fbar__end">
+                    <span className="fbar__count">{countText(rows.length, all.length, count.noun)}</span>
+                  </span>
+                )}
+              </div>
+              {facets && (
+                <FacetChips
+                  facets={facets.list}
+                  rows={all}
+                  selection={facets.selection}
+                  onChange={facets.onChange}
+                />
+              )}
+            </>
+          ) : null}
+          <IndexBody {...body} rows={rows} state={state} />
+        </>
+      )}
+    </section>
+  )
+}
+```
+
+Before committing, check the legacy section head's markup (title element and class, meta readout) with `sed -n 280,305p app/web/templates/admin_data_packages.html`, and match the tag and classes in `.apg-sechead` exactly. The text records compare by content and not by tag, but `admin_page.css` styles the classes.
+
+- [ ] **Step 4: Run the test and confirm it passes**
+
+Run: `pnpm --dir web vitest run src/patterns/IndexSection.test.tsx`
+Expected: PASS, 4 tests.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add web/src/patterns/IndexSection.tsx web/src/patterns/IndexSection.test.tsx
+git commit -m "Add IndexSection pattern: titled list with toolbar, facets and empty state"
+```
+
+### Task 4: `IndexPage` takes `notice` and `sections`
+
+**Files:**
+- Modify: `web/src/patterns/IndexPage.tsx`
+- Modify: `web/src/patterns/IndexPage.test.tsx` (append only)
+- Modify: `web/src/patterns/index.ts`
+- Modify: `web/src/patterns/patterns.css`
+
+**Interfaces:**
+- Produces:
+  - `IndexPageProps<T> = IndexPageBase & (IndexPageSingle<T> | IndexPageSections)`, where:
+    - `IndexPageBase = { header; intro?; notice?; children? }`
+    - `IndexPageSingle<T> = { query; search?; primaryAction?; body; sections?: never }`
+    - `IndexPageSections = { sections: ReactNode; query?: never; search?: never; primaryAction?: never; body?: never }`
+  - `index.ts` also exports `IndexSection`, `FacetFilter`, `FacetChips`, the types `Facet`, `FacetSelection` and `IndexSectionProps`, and `countText`.
+
+- [ ] **Step 1: Write the failing test** (append to `IndexPage.test.tsx`)
+
+```tsx
+describe('IndexPage with sections', () => {
+  it('renders the notice before the sections and no page toolbar', () => {
+    const { container } = render(
+      <IndexPage
+        header={{ title: 'Data Packages & Memory Domains' }}
+        notice={<div className="apg-strip">2 tables in no package</div>}
+        sections={
+          <>
+            <section className="index-section"><h2>Data Packages</h2></section>
+            <section className="index-section"><h2>Memory Domains</h2></section>
+          </>
+        }
+      />,
+    )
+    const text = container.textContent ?? ''
+    expect(text.indexOf('2 tables in no package')).toBeLessThan(text.indexOf('Data Packages'))
+    expect(container.querySelector('.index-toolbar')).toBeNull()
+    expect(screen.getAllByRole('heading', { level: 2 })).toHaveLength(2)
+  })
+})
+```
+
+- [ ] **Step 2: Run the test and confirm it fails**
+
+Run: `pnpm --dir web vitest run src/patterns/IndexPage.test.tsx`
+Expected: FAIL at typecheck or runtime, because `sections` and `notice` are unknown props or are not rendered.
+
+- [ ] **Step 3: Implement.** Replace the props block and the component body in `IndexPage.tsx`. Leave the other exports as they are.
+
+```tsx
+interface IndexPageBase {
+  header: PageHeaderProps
+  intro?: ReactNode
+  /** A page-level strip above the list(s) — e.g. a `Note` warning. */
+  notice?: ReactNode
+  children?: ReactNode // dialogs (ConfirmAction, the page's edit dialog) and toasts
+}
+
+interface IndexPageSingle<T> {
+  query: QueryLike<T[]>
+  search?: IndexSearch<T>
+  primaryAction?: PrimaryAction
+  body: Omit<IndexBodyProps<T>, 'rows' | 'state'>
+  sections?: never
+}
+
+interface IndexPageSections {
+  /** One or more `<IndexSection>`s — elements, not an array of props, so each
+      section keeps its own row type. */
+  sections: ReactNode
+  query?: never
+  search?: never
+  primaryAction?: never
+  body?: never
+}
+
+export type IndexPageProps<T> = IndexPageBase & (IndexPageSingle<T> | IndexPageSections)
+
+/** The index/list archetype. Single-list mode (the pilot) is a header, an
+    optional search-plus-primary-action toolbar and one table; sections mode
+    stacks titled `IndexSection`s under one header, for pages that inventory
+    more than one kind of thing. */
+export function IndexPage<T>(props: IndexPageProps<T>) {
+  const { header, intro, notice, children } = props
+  return (
+    <>
+      <div className="index-page">
+        <PageHeader {...header} />
+        {intro}
+        {notice}
+        {props.sections !== undefined ? props.sections : <SingleList {...props} />}
+      </div>
+      {children}
+    </>
+  )
+}
+
+function SingleList<T>({ query, search, primaryAction, body }: IndexPageSingle<T>) {
+  const all = query.data ?? []
+  const term = search?.value ?? ''
+  const rows = search && term.trim() !== '' ? all.filter((row) => search.matches(row, term)) : all
+  const state = deriveState(query, rows, term)
+  return (
+    <>
+      {(search || primaryAction) && (
+        <div className="index-toolbar">
+          {search && (
+            <input
+              type="search"
+              className="index-toolbar__search"
+              placeholder={search.placeholder}
+              aria-label={search.label}
+              autoComplete="off"
+              value={search.value}
+              onChange={(e) => search.onChange(e.target.value)}
+            />
+          )}
+          {primaryAction && <PrimaryActionButton action={primaryAction} />}
+        </div>
+      )}
+      <IndexBody {...body} rows={rows} state={state} />
+    </>
+  )
+}
+```
+
+Call it as `<SingleList {...(props as IndexPageSingle<T>)} />`, since TypeScript does not narrow a spread of the union on its own. Add the exports to `index.ts`. Add `.index-section + .index-section { margin-top: var(--ds-space-8); }` to `patterns.css`, using the token the file already uses for vertical rhythm (`grep -n "ds-space" web/src/patterns/patterns.css`).
+
+- [ ] **Step 4: Run the whole pattern suite and confirm it passes**
+
+Run: `pnpm --dir web vitest run src/patterns`
+Expected: PASS. The existing `IndexPage.test.tsx` cases pass unedited, which proves the pilot and the package detail page are unaffected. `archetype-guard.test.ts` passes.
+
+- [ ] **Step 5: Re-verify the pages built on `IndexPage`.** The pattern rule requires this.
+
+Run: `pnpm --dir web check`, then `AGNES_GATES_PORT=8102 web/gates/serve.sh start && pnpm --dir web gates`.
+Expected: `/admin/knowledge-digests` passes the structure, a11y and parity gates unchanged.
+
+- [ ] **Step 6: Docs, changelog and commit.** Add a "Sections and facets" subsection under "Patterns" in `docs/frontend-spa.md`. It gives the prop union and one short example, and says when to use sections: more than one kind of row on one index. Then write the fragment.
+
+```markdown
+<!-- changelog.d/spa-index-sections-facets.md -->
+### Internal
+
+- The React `IndexPage` pattern can stack several titled lists (`IndexSection`), each with its own search, faceted filter, chips and count, under one page header, plus a page-level notice. Single-list pages are unchanged.
+```
+
+```bash
+git add web/src/patterns docs/frontend-spa.md changelog.d/spa-index-sections-facets.md
+git commit -m "IndexPage: sections mode and page-level notice"
+```
+
+Open PR 1 as ready. The PR body cites this plan's Decision section and the survey table.
+
+---
+
+# PR 2: `/admin/data-packages` on React
+
+Branch from `main` once PR 1 has merged. **Do not stack it on PR 1's branch.** The gate #2 measurement of the previous page found that stacking was the dominant cost: #2942 carried 11 merge commits, 9 of them re-syncing its prerequisite branches, while the median `app/web/` PR carries none. PR 1 is small and lands in hours, so waiting for it is cheaper than keeping a stack in sync. Tasks 5–7 touch no pattern file, so they can be built while PR 1 is in review and rebased onto `main` once before PR 2 opens.
+
+### Task 5: The read model and `GET /api/admin/data-packages/overview`
+
+**Files:**
+- Create: `app/services/data_packages_overview.py`
+- Modify: `app/web/router.py`, `admin_data_packages` (about lines 8347–8497)
+- Modify: `app/api/data_packages.py`
+- Modify: `src/audit_posture.py`
+- Modify: `tests/test_documentation_api_triple_surface.py`
+- Test: `tests/test_api_data_packages_overview.py`
+
+**Interfaces:**
+- Produces:
+
+```python
+class OverviewShare(BaseModel):
+    grant_id: str
+    group_id: str
+    group_name: str
+    requirement: Literal["required", "available"]
+
+class OverviewPackage(BaseModel):
+    id: str
+    name: str
+    description: str | None = None
+    category: str | None = None
+    table_count: int
+    source_types: list[str]
+    drilldown_url: str
+    sharing: list[OverviewShare]
+
+class OverviewDomain(BaseModel):
+    id: str
+    name: str
+    description: str | None = None
+    items_count: int
+    required_count: int
+    drilldown_url: str
+    sharing: list[OverviewShare]
+
+class OverviewTable(BaseModel):
+    id: str
+    name: str
+
+class DataPackagesOverview(BaseModel):
+    packages: list[OverviewPackage]      # sorted by name
+    domains: list[OverviewDomain]        # sorted by name
+    unpackaged_tables: list[OverviewTable]  # sorted by name
+
+def build_data_packages_overview(conn, user: dict) -> DataPackagesOverview: ...
+```
+
+**Rules.**
+- Move the handler's body into `build_data_packages_overview` verbatim. That means the same repository calls, the same `browse_admin` calls, the same `try/except` with `logger.warning` fallbacks and the same sort keys.
+- The handler then maps the model back onto the template's existing context keys (`package_cards`, `domain_cards`, `pkg_sharing`, `dom_sharing`, `unpackaged_tables`). The template needs no change except in Task 6.
+- `_data_package_entry_dict` and `_memory_domain_entry_dict` stay in the router. The service reads `e.id`, `e.name`, `e.description` and `e.category` off the resolver entries directly. In the handler, the cards still pass through the adapters, so no key the template reads can go missing. Run `grep -n "entry\.\w*" app/web/templates/admin_data_packages.html` to confirm the set.
+
+- [ ] **Step 1: Write the failing test**
+
+```python
+# tests/test_api_data_packages_overview.py
+from fastapi.testclient import TestClient
+
+
+def _seed(client, admin_headers):
+    r = client.post(
+        "/api/admin/data-packages",
+        json={"name": "Revenue", "description": "Money in", "category": "Finance"},
+        headers=admin_headers,
+    )
+    assert r.status_code in (200, 201), r.text
+    return r.json()["id"]
+
+
+def test_overview_lists_packages_domains_and_unpackaged(seeded_client):
+    client, headers = seeded_client.client, seeded_client.admin_headers
+    pkg_id = _seed(client, headers)
+    r = client.get("/api/admin/data-packages/overview", headers=headers)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert set(body) == {"packages", "domains", "unpackaged_tables"}
+    pkg = next(p for p in body["packages"] if p["id"] == pkg_id)
+    assert pkg["name"] == "Revenue"
+    assert pkg["category"] == "Finance"
+    assert pkg["table_count"] == 0
+    assert pkg["drilldown_url"] == f"/admin/data-packages/{pkg_id}"
+    assert pkg["sharing"] == []
+
+
+def test_overview_is_admin_only(seeded_client):
+    r = seeded_client.client.get(
+        "/api/admin/data-packages/overview", headers=seeded_client.analyst_headers
+    )
+    assert r.status_code == 403
+
+
+def test_overview_does_not_shadow_package_detail(seeded_client):
+    client, headers = seeded_client.client, seeded_client.admin_headers
+    pkg_id = _seed(client, headers)
+    assert client.get(f"/api/admin/data-packages/{pkg_id}", headers=headers).status_code == 200
+
+
+def test_page_and_api_agree(seeded_client):
+    """The Jinja twin renders from the same model: every package name the API
+    returns appears on /_legacy/admin/data-packages."""
+    client, headers = seeded_client.client, seeded_client.admin_headers
+    _seed(client, headers)
+    names = [p["name"] for p in client.get("/api/admin/data-packages/overview", headers=headers).json()["packages"]]
+    html = client.get("/_legacy/admin/data-packages", headers=headers).text
+    for n in names:
+        assert n in html
+```
+
+Adapt the fixture to the one C's `tests/test_api_package_overview.py` uses. Copy its fixture block verbatim (`grep -n "def \|fixture" tests/test_api_package_overview.py` once C is on `main`), and replace `seeded_client.*` accordingly. It is built on `seeded_app` with the admin and analyst tokens. Until the flip in Task 9, `/_legacy/admin/data-packages` does not exist, so `test_page_and_api_agree` uses `/admin/data-packages` in this task. Task 9 changes it to `/_legacy`.
+
+- [ ] **Step 2: Run the test and confirm it fails**
+
+Run: `.venv/bin/pytest tests/test_api_data_packages_overview.py -q`
+Expected: FAIL. `/overview` resolves as `/{pkg_id}` with `pkg_id="overview"` and answers 404.
+
+- [ ] **Step 3: Implement the service** by moving the handler body. Put the models above in `app/services/data_packages_overview.py`, then:
+
+```python
+def build_data_packages_overview(conn, user: dict) -> DataPackagesOverview:
+    """Every Data Package + Memory Domain on the instance, regardless of the
+    admin's own grants — the audit inventory `/admin/data-packages` renders.
+
+    Lifted verbatim out of the Jinja handler ``admin_data_packages``
+    (``app/web/router.py``): same repository calls, same warn-and-continue
+    fallbacks, same ordering. Both twins render from this, so they cannot
+    drift."""
+    from app.resource_types import ResourceType
+    from app.services.stack_resolver import StackResolver
+    from src.repositories import (
+        data_packages_repo,
+        memory_domains_repo,
+        resource_grants_repo,
+        table_registry_repo,
+    )
+
+    resolver = StackResolver(conn)
+    pkg_repo = data_packages_repo()
+    domains_repo = memory_domains_repo()
+    # … the handler's body from "registry_types: dict[str, str] = {}" through
+    # the unpackaged-tables loop, unchanged, then:
+    return DataPackagesOverview(
+        packages=[
+            OverviewPackage(
+                id=e.id,
+                name=e.name or "",
+                description=e.description,
+                category=getattr(e, "category", None),
+                table_count=pkg_meta.get(e.id, {}).get("table_count", 0),
+                source_types=pkg_meta.get(e.id, {}).get("source_types", []),
+                drilldown_url=f"/admin/data-packages/{e.id}",
+                sharing=[OverviewShare(**s) for s in pkg_sharing.get(e.id, [])],
+            )
+            for e in pkg_entries
+        ],
+        domains=[
+            OverviewDomain(
+                id=e.id,
+                name=e.name or "",
+                description=e.description,
+                items_count=dom_meta.get(e.id, {}).get("items_count", 0),
+                required_count=dom_meta.get(e.id, {}).get("required_count", 0),
+                drilldown_url=(
+                    f"/memory/d/{dom_meta[e.id]['slug']}"
+                    if dom_meta.get(e.id, {}).get("slug")
+                    else f"/corporate-memory#{e.id}"
+                ),
+                sharing=[OverviewShare(**s) for s in dom_sharing.get(e.id, [])],
+            )
+            for e in domain_entries
+        ],
+        unpackaged_tables=[OverviewTable(**t) for t in unpackaged_tables],
+    )
+```
+
+The "unchanged" span is copied, not rewritten. Before writing the constructor, check the import path of each repository factory in the router's imports (`grep -n "data_packages_repo\|memory_domains_repo\|resource_grants_repo\|table_registry_repo" app/web/router.py | head -4`), and check where `category` lives on a resolver entry (`grep -n "category" app/services/stack_resolver.py`).
+
+Then add the API route before `@router.get("/{pkg_id}")` in `app/api/data_packages.py`:
+
+```python
+@router.get("/overview", response_model=DataPackagesOverview)
+def data_packages_overview(
+    user: dict = Depends(require_admin),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+) -> DataPackagesOverview:
+    """The admin inventory `/admin/data-packages` renders — both twins read it."""
+    return build_data_packages_overview(conn, user)
+```
+
+Use the `_get_db` dependency the file's other routes already use (`grep -n "Depends(" app/api/data_packages.py | head`). In the Jinja handler, replace the moved body with a call to the service, and map the result back to the five context keys. Package cards still go through `_data_package_entry_dict`, fed from the matching resolver entries, so every template key keeps its value.
+
+Declare the posture in `src/audit_posture.py` next to the `/{pkg_id}/overview` entry C added, with the same exempt reason (a read of admin inventory). Add the path to the REST-only reasons in `tests/test_documentation_api_triple_surface.py`, reusing the reason constant C's overview route uses. Then run `make update-openapi-snapshot`, restore `info.version` to `1.3.0` in the snapshot, and run `pnpm --dir web gen:api`.
+
+- [ ] **Step 4: Run the tests and confirm they pass**
+
+Run: `.venv/bin/pytest tests/test_api_data_packages_overview.py tests/test_web_admin_data_packages*.py tests/test_audit_read_posture.py tests/test_documentation_api_triple_surface.py -q`
+Expected: PASS. The existing Jinja page tests pass unchanged, which proves the lift kept behaviour.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add app/services/data_packages_overview.py app/web/router.py app/api/data_packages.py src/audit_posture.py tests/ docs/openapi* web/src/api
+git commit -m "Add data-packages overview read model; the Jinja page renders from it"
+```
+
+### Task 6: Move the page CSS to a shared sheet
+
+**Files:**
+- Create: `app/web/static/css/admin_data_packages.css`
+- Modify: `app/web/templates/admin_data_packages.html` (the `head_extra` `<style>` block)
+
+- [ ] **Step 1:** Move the contents of the `<style>` block in `{% block head_extra %}` (lines 45–about 290) into `admin_data_packages.css` unchanged. Replace the block with `<link rel="stylesheet" href="{{ static_url('css/admin_data_packages.css') }}">`, placed after the existing `filter_toolbar.css` link.
+- [ ] **Step 2:** Run `.venv/bin/pytest tests/test_design_system_contract.py tests/test_web_admin_data_packages*.py -q` and `AGNES_GATES_PORT=8102 web/gates/serve.sh start && pnpm --dir web gates --grep "admin/data-packages$"`.
+  Expected: PASS. The pixel parity on the Jinja page is unchanged.
+- [ ] **Step 3:** Commit: `git commit -am "Move admin data-packages page CSS to its own sheet"`.
+
+### Task 7: Feature module: types, API, columns and facets
+
+**Files:**
+- Create: `web/src/features/data-packages-index/types.ts`
+- Create: `web/src/features/data-packages-index/api.ts`
+- Create: `web/src/features/data-packages-index/columns.tsx`
+- Create: `web/src/features/data-packages-index/facets.ts`
+- Test: `web/src/features/data-packages-index/columns.test.tsx`
+
+**Interfaces:**
+- Consumes:
+  - the generated `components['schemas']['DataPackagesOverview']` from `web/src/api` (produced by `gen:api` in Task 5);
+  - `Column` and `Facet` from `../../patterns`.
+- Produces:
+  - `overviewApi(api).get(): Promise<DataPackagesOverview>`
+  - `PACKAGE_COLUMNS: Column<OverviewPackage>[]` and `DOMAIN_COLUMNS: Column<OverviewDomain>[]`
+  - `packageRowActions(row): ReactNode`
+  - `PACKAGE_FACETS: Facet<OverviewPackage>[]` and `DOMAIN_FACETS: Facet<OverviewDomain>[]`
+  - `matchesPackage(row, term)` and `matchesDomain(row, term)`
+  - `shareReadout(shares): ReactNode`
+
+**Legacy markup to reproduce** (`admin_data_packages.html`, lines 400–540):
+- **Package cell.** A link to `drilldown_url` with the `.adp-row__glyph--data` svg, `<b>{name}</b>` and an optional `.adp-row__desc`.
+- **Tables cell.**
+  - At 0 tables: `<a class="adp-chip adp-chip--warn" href="/admin/tables?assign_to={id}" title="This package carries no tables — nothing is delivered until it does">` with the warning svg and `None`.
+  - Otherwise: `<span class="adp-num">{n}</span>`.
+- **Category cell.** Read the template's `adp-cell--cat` cell for the empty-category glyph, which is an em dash or blank.
+- **Shared with.** The `share_readout` macro: one group is named, several read `N groups`, none reads `Not shared`. Copy the macro's exact text and `title`s from the template (`grep -n "macro share_readout" -A30 app/web/templates/admin_data_packages.html`).
+- **Actions.** `<a class="btn btn-secondary btn-sm" href="/admin/data-packages/{id}/edit?from=admin">Edit</a>`. Check the classes in the template.
+- **Domains.** The same shape, with the memory glyph. The Items cell shows `<span class="adp-chip adp-chip--warn" title="This domain holds no memory items yet"><span>None</span></span>` when empty, and there is no actions column.
+
+**Facets:**
+- `shared`: `[shares.length ? 'Shared' : 'Not shared']`.
+- `contents`: `['Has tables' | 'Empty']` for packages, `['Has items' | 'Empty']` for domains.
+- `tier`: multi, the unique sorted set of `requirement` mapped `required → 'Automatic'` and `available → 'Optional'`, empty when unshared.
+- `cat`: packages only, `[category]` or `[]`.
+
+The search term matches the lowercased `name + ' ' + description + ' ' + category`. That is `data-search`.
+
+- [ ] **Step 1: Write the failing test**
+
+```tsx
+// web/src/features/data-packages-index/columns.test.tsx
+import { render, screen } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import { PACKAGE_COLUMNS, PACKAGE_FACETS, matchesPackage, shareReadout } from './columns'
+import type { OverviewPackage } from './types'
+
+const base: OverviewPackage = {
+  id: 'pkg_0123456789ab', name: 'Revenue', description: 'Money in', category: 'Finance',
+  table_count: 0, source_types: [], drilldown_url: '/admin/data-packages/pkg_0123456789ab', sharing: [],
+}
+const cell = (id: string, row: OverviewPackage) => {
+  const col = PACKAGE_COLUMNS.find((c) => c.id === id)!
+  return render(<table><tbody><tr><td>{col.cell(row)}</td></tr></tbody></table>)
+}
+const facet = (key: string) => PACKAGE_FACETS.find((f) => f.key === key)!
+
+describe('package columns', () => {
+  it('links an empty package to table assignment', () => {
+    cell('tables', base)
+    expect(screen.getByRole('link', { name: /None/ }).getAttribute('href')).toBe('/admin/tables?assign_to=pkg_0123456789ab')
+  })
+  it('shows the count otherwise', () => {
+    cell('tables', { ...base, table_count: 4 })
+    expect(screen.getByText('4')).toBeTruthy()
+  })
+})
+
+describe('share readout', () => {
+  it('names one group, counts several, says Not shared for none', () => {
+    const s = (n: string, r: 'required' | 'available' = 'available') => ({ grant_id: n, group_id: n, group_name: n, requirement: r })
+    expect(render(<>{shareReadout([])}</>).container.textContent).toContain('Not shared')
+    expect(render(<>{shareReadout([s('Finance')])}</>).container.textContent).toContain('Finance')
+    expect(render(<>{shareReadout([s('a'), s('b')])}</>).container.textContent).toContain('2 groups')
+  })
+})
+
+describe('package facets', () => {
+  it('derives sharing, contents, tier set and category', () => {
+    const row = { ...base, sharing: [
+      { grant_id: '1', group_id: 'g1', group_name: 'A', requirement: 'required' as const },
+      { grant_id: '2', group_id: 'g2', group_name: 'B', requirement: 'available' as const },
+    ] }
+    expect(facet('shared').values(row)).toEqual(['Shared'])
+    expect(facet('contents').values(base)).toEqual(['Empty'])
+    expect(facet('tier').values(row)).toEqual(['Automatic', 'Optional'])
+    expect(facet('tier').values(base)).toEqual([])
+    expect(facet('cat').values({ ...base, category: null })).toEqual([])
+  })
+  it('searches name, description and category', () => {
+    expect(matchesPackage(base, 'money')).toBe(true)
+    expect(matchesPackage(base, 'finance')).toBe(true)
+    expect(matchesPackage(base, 'churn')).toBe(false)
+  })
+})
+```
+
+- [ ] **Step 2: Run the test and confirm it fails**
+
+Run: `pnpm --dir web vitest run src/features/data-packages-index`
+Expected: FAIL on the missing modules.
+
+- [ ] **Step 3: Implement.**
+  - `types.ts` re-exports the generated schema types:
+
+    ```ts
+    import type { components } from '../../api/schema'
+    export type DataPackagesOverview = components['schemas']['DataPackagesOverview']
+    export type OverviewPackage = components['schemas']['OverviewPackage']
+    export type OverviewDomain = components['schemas']['OverviewDomain']
+    export type OverviewShare = components['schemas']['OverviewShare']
+    ```
+
+    Check the generated file's path against C's `features/package-detail/types.ts` import.
+  - `api.ts` mirrors C's `features/package-detail/api.ts`, with one `get()` on `/api/admin/data-packages/overview`.
+  - `columns.tsx` builds the cells from the legacy markup above. It owns `shareReadout`, `PACKAGE_FACETS`, `DOMAIN_FACETS`, `matchesPackage` and `matchesDomain`. They sit together because the facets read the same per-row facts as the cells. Name the tier helper `tierSet(shares)`:
+
+    ```ts
+    const TIER: Record<OverviewShare['requirement'], string> = { required: 'Automatic', available: 'Optional' }
+    export const tierSet = (shares: OverviewShare[]) => [...new Set(shares.map((s) => TIER[s.requirement]))].sort()
+    ```
+
+  - Drop `facets.ts` from the file list if `columns.tsx` holds the facets. It exists only if the file passes about 250 lines.
+
+- [ ] **Step 4: Run the test and confirm it passes**
+
+Run: `pnpm --dir web vitest run src/features/data-packages-index`
+Expected: PASS.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add web/src/features/data-packages-index
+git commit -m "Add data-packages index columns, facets and API client"
+```
+
+### Task 8: The route
+
+**Files:**
+- Create: `web/src/routes/admin/data-packages/index.tsx`
+- Test: `web/src/routes/admin/data-packages/index.test.tsx`
+- Modify: `web/spa-routes.json` (add the entry with `"spa": false`)
+
+**Interfaces:**
+- Consumes: `IndexPage`, `IndexSection`, `Note` (from C) and `FacetSelection` from `../../../patterns`, plus Task 7's exports.
+
+- [ ] **Step 1: Write the failing test.** Mount the route with a mocked `api` that returns one package, one domain and two unpackaged tables. Copy the render harness from C's `routes/admin/data-packages/$package_id.test.tsx`. Assert:
+  - the page title;
+  - the notice `2 tables in no package`, using the template's exact sentence from `grep -n "apg-strip--warn" -A6 app/web/templates/admin_data_packages.html`, with its link `Assign these tables →` to `/admin/tables?unpackaged=1`;
+  - both section headings, `Data Packages` and `Memory Domains`;
+  - the head actions `Suggest packages by bucket` and `+ New package`;
+  - both search boxes by label, `Search data packages` and the domain one from the template;
+  - the counts `1 package` and `1 domain`;
+  - with an overview of zero packages, the h3 `No Data Packages yet` and `Create the first one`, and no package search box.
+
+- [ ] **Step 2: Run the test and confirm it fails.** Run `pnpm --dir web vitest run src/routes/admin/data-packages/index.test.tsx`. It fails with no route.
+
+- [ ] **Step 3: Implement**
+
+```tsx
+// web/src/routes/admin/data-packages/index.tsx
+import { createFileRoute } from '@tanstack/react-router'
+import { useQuery } from '@tanstack/react-query'
+import { useMemo, useState } from 'react'
+import { IndexPage, IndexSection, Note, type FacetSelection } from '../../../patterns'
+import { overviewApi } from '../../../features/data-packages-index/api'
+import {
+  DOMAIN_COLUMNS,
+  DOMAIN_FACETS,
+  matchesDomain,
+  matchesPackage,
+  PACKAGE_COLUMNS,
+  PACKAGE_FACETS,
+  packageRowActions,
+} from '../../../features/data-packages-index/columns'
+
+export const Route = createFileRoute('/admin/data-packages/')({ component: DataPackagesIndexRoute })
+
+function DataPackagesIndexRoute() {
+  const { api } = Route.useRouteContext()
+  const client = useMemo(() => overviewApi(api), [api])
+  const q = useQuery({ queryKey: ['data-packages-overview'], queryFn: () => client.get() })
+  const [pkgTerm, setPkgTerm] = useState('')
+  const [pkgSel, setPkgSel] = useState<FacetSelection>({})
+  const [domTerm, setDomTerm] = useState('')
+  const [domSel, setDomSel] = useState<FacetSelection>({})
+
+  const pick = <K extends 'packages' | 'domains'>(k: K) => ({
+    data: q.data?.[k],
+    isPending: q.isPending,
+    isError: q.isError,
+    error: q.error,
+  })
+  const unpackaged = q.data?.unpackaged_tables ?? []
+
+  return (
+    <IndexPage
+      header={{ title: 'Data Packages & Memory Domains' /* copy hero title + subtitle from the template */ }}
+      notice={
+        unpackaged.length > 0 && (
+          <Note tone="warn" action={{ label: 'Assign these tables →', href: '/admin/tables?unpackaged=1', variant: 'primary' }}>
+            {/* the template's exact sentence, pluralised as it pluralises */}
+            {unpackaged.length} {unpackaged.length === 1 ? 'table' : 'tables'} in no package — …
+          </Note>
+        )
+      }
+      sections={
+        <>
+          <IndexSection
+            title="Data Packages"
+            actions={
+              <>
+                <a className="btn btn-secondary btn-sm" href="/admin/tables?group_by_bucket=1" title="Create one package per distinct bucket and assign its tables">
+                  Suggest packages by bucket
+                </a>
+                <a className="btn btn-primary btn-sm" href="/admin/data-packages/new?from=admin">
+                  + New package
+                </a>
+              </>
+            }
+            query={pick('packages')}
+            toolbarLabel="Search and filter data packages"
+            search={{ label: 'Search data packages', placeholder: 'Search packages…', value: pkgTerm, onChange: setPkgTerm, matches: matchesPackage }}
+            facets={{ label: 'Filter data packages', list: PACKAGE_FACETS, selection: pkgSel, onChange: setPkgSel }}
+            count={{ noun: 'package' }}
+            empty={
+              <div className="empty-state">
+                <h3>No Data Packages yet</h3>
+                {/* the template's paragraph + "Create the first one" link, verbatim */}
+              </div>
+            }
+            body={{
+              columns: PACKAGE_COLUMNS,
+              rowKey: (r) => r.id,
+              rowActions: packageRowActions,
+              pinnedActions: true,
+              messages: { loading: 'Loading data packages…', empty: '', nothingFound: 'No packages match these filters.' },
+            }}
+          />
+          <IndexSection
+            title="Memory Domains"
+            query={pick('domains')}
+            toolbarLabel="Search and filter memory domains"
+            search={{ label: 'Search memory domains', placeholder: 'Search domains…', value: domTerm, onChange: setDomTerm, matches: matchesDomain }}
+            facets={{ label: 'Filter memory domains', list: DOMAIN_FACETS, selection: domSel, onChange: setDomSel }}
+            count={{ noun: 'domain' }}
+            empty={
+              <div className="empty-state">
+                <h3>No Memory Domains yet</h3>
+                <p>
+                  Create one from <a href="/admin/corporate-memory">/admin/corporate-memory</a>.
+                </p>
+              </div>
+            }
+            body={{
+              columns: DOMAIN_COLUMNS,
+              rowKey: (r) => r.id,
+              messages: { loading: 'Loading memory domains…', empty: '', nothingFound: 'No memory domains match these filters.' },
+            }}
+          />
+        </>
+      }
+    />
+  )
+}
+```
+
+The three inline comments mark text to copy verbatim from the template before the test passes: the hero title and subtitle, the strip sentence and the packages empty-state paragraph. Every string in the test comes from the template, and the structure gate in Task 9 fails on any drift. Check the legacy section-head count readout (`N package(s)` in the head, not only in the toolbar) and pass it as `meta`. Also check whether `+ New package` is in the admin tabs strip (`_admin_tabs.html`); the shell's admin chrome renders the tabs.
+
+Add the `web/spa-routes.json` entry:
+
+```json
+{
+  "path": "/admin/data-packages",
+  "spa": false,
+  "title": "Data Packages & Memory Domains",
+  "chrome": "admin",
+  "admin": true,
+  "stylesheets": ["css/filter_toolbar.css", "css/admin_data_packages.css"]
+}
+```
+
+Keep the title identical to the Jinja page's `<title>`. Then run `python3 scripts/list_web_routes.py` to confirm there is no drift.
+
+- [ ] **Step 4: Run the route test and `pnpm --dir web check`, and confirm they pass.** Initial JS stays under 150 KB gzip, and the page chunk shows as its own lazy file in the build output.
+
+- [ ] **Step 5: Commit**
+
+```bash
+git add web/src/routes/admin/data-packages/index.tsx web/src/routes/admin/data-packages/index.test.tsx web/spa-routes.json web/src/routeTree.gen.ts
+git commit -m "Add React route for /admin/data-packages (not yet flipped)"
+```
+
+### Task 9: Flip, gates and scorecard
+
+**Files:**
+- Modify: `web/spa-routes.json`: `"spa": true`
+- Modify: `tests/test_web_admin_data_packages*.py`, `tests/test_api_data_packages_overview.py::test_page_and_api_agree`: the HTML assertions move to `/_legacy/admin/data-packages`
+- Modify: `web/gates/pages.json`, `web/gates/a11y-allowlist.json` if a re-record is needed
+- Modify: `docs/frontend-spa.md`, the "Pilot scorecard"
+- Create: `changelog.d/spa-admin-data-packages-index.md`
+
+- [ ] **Step 1: Flip** the entry to `"spa": true`. Re-point every Jinja HTML assertion to `/_legacy/admin/data-packages`. Find them with `grep -rln '"/admin/data-packages"' tests/`, and note that `/admin/data-packages/new` and `/{id}` stay as they are. Run `.venv/bin/pytest tests/test_spa_role_parity.py tests/test_spa_shell.py tests/test_web_admin_data_packages*.py -q`.
+  Expected: PASS. Five roles get identical status codes and redirects on both twins, and the literal sibling `/admin/data-packages/new` still resolves to Jinja.
+- [ ] **Step 2: Gates, both with data and empty.** Run `AGNES_GATES_PORT=8102 web/gates/serve.sh start && pnpm --dir web gates`. The instance setup seeds one shared package, so the structure gate compares the filled page. Then compare the empty state once by hand: on a fresh `DATA_DIR` with no packages, open `/admin/data-packages` and `/_legacy/admin/data-packages` and compare the visible text.
+  Expected: structure PASS, a11y no worse than legacy, and pixel advisory only.
+- [ ] **Step 3: Exercise the filter by hand**, because the structure gate sees only the resting state. On both twins:
+  - open Filter;
+  - choose Sharing → Not shared, and check the count, the chip and the badge;
+  - clear it from the chip;
+  - search `zzz` and check the no-results text.
+  Record the result in the PR body.
+- [ ] **Step 4: Scorecard row.** Add a row under "Pilot scorecard" in `docs/frontend-spa.md` for `/admin/data-packages`, using the columns the existing rows use. Also record the numbers the earlier row left out, from `created_at` to `mergedAt`:
+  - wall-clock from the first commit to merge;
+  - the number of Devin review rounds and threads;
+  - the number of `main` merges or conflicts.
+- [ ] **Step 5: Changelog fragment**
+
+```markdown
+<!-- changelog.d/spa-admin-data-packages-index.md -->
+### Changed
+
+- `/admin/data-packages` now renders in the React frontend. It shows the same two lists, filters and warnings as before. The previous page stays reachable at `/_legacy/admin/data-packages`. The inventory it shows is also available as `GET /api/admin/data-packages/overview`.
+```
+
+- [ ] **Step 6: Run the checks and commit.** Run the impacted lane, then the fast lane, then `pnpm --dir web check`. Then:
+
+```bash
+git add -A web/spa-routes.json tests docs/frontend-spa.md changelog.d/spa-admin-data-packages-index.md web/gates
+git commit -m "Flip /admin/data-packages to React"
+```
+
+Open PR 2 as ready.
+
+---
+
+## Self-review
+
+- **Spec coverage.**
+  - Index owns a toolbar with search and filters: Tasks 1–3.
+  - Tables: `IndexBody`, reused.
+  - Row actions: `packageRowActions`.
+  - States: `sectionState` plus `empty`.
+  - Not covered on purpose (YAGNI; this page has none): the view toggle, bulk selection and pagination. The inventory lists them for other Index pages, and each arrives with the first page that needs it, as its own pattern PR.
+- **Parity risks** are named where they bite:
+  - chip markup (Task 2), section-head markup (Task 3);
+  - the copied strings: hero, strip sentence, empty-state paragraph and head count (Task 8);
+  - the literal-sibling routing (Task 9).
+- **Type consistency.**
+  - `Facet`, `FacetSelection` and `countText` are defined in Task 1 and used unchanged in Tasks 2, 3 and 8.
+  - `IndexSectionProps.facets.list` (Task 3) is what Task 8 passes.
+  - The `Overview*` model names match between Task 5 (pydantic) and Task 7 (the generated types).
