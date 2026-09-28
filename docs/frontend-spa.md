@@ -95,6 +95,17 @@ does. Facets follow `filter_toolbar.js`: AND across facets, OR within one,
 chips collapse past three values, and a facet with no values is left out of
 the menu. The pure logic lives in `web/src/patterns/facets.ts`.
 
+When search or facets match nothing, the body's `messages.nothingFound` fills
+a row inside the table by default. Pass `nothingFound` instead to keep the
+header row and render the message under the table, inside `.data-table-wrap`,
+as the legacy `.adp-noresults` does.
+
+A page whose legacy table has its own classes passes them through the body
+rather than restyling: `tableExtraClassName` joins `data-table`, a column's
+`col` (`className`, `width`) emits a `<colgroup>`, and `headClassName` /
+`headTitle` land on its `<th>`. The row-actions column takes the same hooks
+through `actionsColumn`; without it that column stays `num`.
+
 ```tsx
 <IndexPage
   header={{ title: 'Data Packages & Memory Domains' }}

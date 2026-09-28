@@ -13,7 +13,7 @@ export {
   type FacetMenu,
 } from './FacetFilter'
 export { countText, type Facet, type FacetSelection } from './facets'
-export { IndexBody, type Column, type IndexBodyProps } from './IndexBody'
+export { IndexBody, type ActionsColumn, type Column, type IndexBodyProps } from './IndexBody'
 export {
   IndexPage,
   type IndexPageProps,

@@ -25,6 +25,10 @@ export interface IndexSectionProps<T> {
   toolbarLabel?: string
   /** Replaces the whole toolbar + body when the query returned no rows. */
   empty?: ReactNode
+  /** When search or facets match nothing: the header row stays and this
+      renders under the table, as the legacy `.adp-noresults`. Without it the
+      body's `messages.nothingFound` fills a row inside the table. */
+  nothingFound?: ReactNode
   body: Omit<IndexBodyProps<T>, 'rows' | 'state'>
 }
 
@@ -51,6 +55,7 @@ export function IndexSection<T>({
   count,
   toolbarLabel,
   empty,
+  nothingFound,
   body,
 }: IndexSectionProps<T>) {
   const menu = useFacetMenu()
@@ -62,6 +67,7 @@ export function IndexSection<T>({
   const state = sectionState(query, rows, narrowed)
   const showEmpty = state === 'empty' && empty !== undefined
   const showToolbar = state === 'ready' || state === 'nothing_found'
+  const belowTable = state === 'nothing_found' && nothingFound !== undefined
 
   return (
     <section className="index-section">
@@ -129,7 +135,12 @@ export function IndexSection<T>({
               )}
             </>
           )}
-          <IndexBody {...body} rows={rows} state={state} />
+          <IndexBody
+            {...body}
+            rows={rows}
+            state={belowTable ? 'ready' : state}
+            footer={belowTable ? nothingFound : undefined}
+          />
         </>
       )}
     </section>

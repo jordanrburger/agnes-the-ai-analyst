@@ -15,7 +15,7 @@ const rows: Row[] = [
   { id: '2', name: 'Churn', shared: 'Not shared' },
 ]
 
-function Harness({ data = rows }: { data?: Row[] }) {
+function Harness({ data = rows, below = false }: { data?: Row[]; below?: boolean }) {
   const [term, setTerm] = useState('')
   const [sel, setSel] = useState<FacetSelection>({})
   return (
@@ -38,13 +38,25 @@ function Harness({ data = rows }: { data?: Row[] }) {
         onChange: setSel,
       }}
       count={{ noun: 'package' }}
+      nothingFound={
+        below ? <div className="adp-noresults">No packages match these filters.</div> : undefined
+      }
       empty={
         <div className="empty-state">
           <h3>No Data Packages yet</h3>
         </div>
       }
       body={{
-        columns: [{ id: 'name', header: 'Package', cell: (r) => r.name }],
+        columns: [
+          {
+            id: 'name',
+            header: 'Package',
+            cell: (r) => r.name,
+            headClassName: 'adp-cell--pkg',
+            col: { className: 'adp-col--pkg' },
+          },
+        ],
+        tableExtraClassName: 'adp-table',
         rowKey: (r) => r.id,
         messages: {
           loading: 'Loading…',
@@ -85,5 +97,21 @@ describe('IndexSection', () => {
     expect(screen.getByRole('link', { name: '+ New package' })).toBeTruthy()
     expect(screen.queryByRole('searchbox')).toBeNull()
     expect(screen.getByRole('heading', { name: 'No Data Packages yet' })).toBeTruthy()
+  })
+
+  it('puts a nothingFound slot under the table, keeping the header row', () => {
+    const { container } = render(<Harness data={[rows[0]!]} below />)
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zzz' } })
+    const wrap = container.querySelector('.data-table-wrap')!
+    expect(wrap.querySelector('table + .adp-noresults')).toBeTruthy()
+    expect(wrap.querySelectorAll('tbody tr')).toHaveLength(0)
+    expect(screen.getByRole('columnheader', { name: 'Package' })).toBeTruthy()
+  })
+
+  it('passes page class hooks through to the table, colgroup and headers', () => {
+    const { container } = render(<Harness />)
+    expect(container.querySelector('table')!.className).toBe('data-table adp-table')
+    expect(container.querySelector('colgroup > col.adp-col--pkg')).toBeTruthy()
+    expect(container.querySelector('th.adp-cell--pkg')).toBeTruthy()
   })
 })
