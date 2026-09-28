@@ -105,6 +105,8 @@ Five pages run `FilterToolbar.init`: `admin_data_packages`, `admin_agents`, `lib
 - Modify: `docs/frontend-spa.md`, "Patterns": document sections and facets.
 - Create: `changelog.d/spa-index-sections-facets.md` (Internal).
 
+`.claude/rules/frontend-patterns.md` asks for a story with each pattern change, but `web/` has no Storybook: no `*.stories.tsx` and no Storybook config. The vitest harnesses in `FacetFilter.test.tsx`, `IndexSection.test.tsx` and `IndexPage.test.tsx` are the example usage, each mounting the pattern the way a route does, and `docs/frontend-spa.md` carries the composed example. Setting up Storybook is its own change, not part of this plan.
+
 **PR 2: the page**
 - Create: `app/services/data_packages_overview.py`: the read model, lifted from `admin_data_packages` in `app/web/router.py`.
 - Modify: `app/web/router.py`: the handler renders from the service.
@@ -283,7 +285,7 @@ git commit -m "Add pure facet filtering for IndexPage sections"
 - Consumes: `Facet`, `FacetSelection`, `facetOptions`, `appliedCount` and `chipValues` from Task 1.
 - Produces:
   - `FacetFilterProps<T> { label: string; facets: Facet<T>[]; rows: T[]; selection: FacetSelection; onChange: (s: FacetSelection) => void }`
-  - `FacetFilterProps<T>` also takes `menu?: FacetMenu`, the open state lifted by `useFacetMenu()` so a chip can reopen the menu at its category (`menu.openAt(key)`).
+  - `FacetFilterProps<T>` also takes `menu?: FacetMenu`, the open state lifted by `useFacetMenu()` so a chip can reopen the menu at its category in single-category mode (`menu.openAt(key)`; `menu.single` says which form is open).
   - `FacetChips<T>({ facets, selection, onChange, onEdit? })`. It renders the chip row and is placed below the toolbar by `IndexSection`.
   - `submenuPosition(host, row, size, viewport): { left, top }`, the pure placement of a category's options.
 
@@ -296,7 +298,7 @@ git commit -m "Add pure facet filtering for IndexPage sections"
   - `.fbar-menu__foot` with `Clear` and `Done`
 - `.fbar-cat__pop` is `position: fixed; top: 0; left: 0` in `filter_toolbar.css`, so the options must be placed from live rects, as `filter_toolbar.js`'s `placeSubmenu` does. Otherwise they open in the viewport corner. They go right of the menu panel, flip left when that overflows, then clamp inside the viewport, level with their own row. A `useLayoutEffect` places them before paint and again on `resize` and on `scroll` (capture phase). At phone width the stylesheet makes them `position: static`, and the inline position is cleared.
 - `FacetChips` renders nothing when no value is applied. Otherwise it renders `.fbar-chips` with one `.fbar-chip` per facet, then a trailing `button.fbar-chips__clear` `Clear all`. Each chip holds:
-  - a `button.fbar-chip__edit` labelled `Edit filter — <Label>: <values>`, holding `.fbar-chip__label` `Label:` and `.fbar-chip__vals`, which reopens the menu at that category;
+  - a `button.fbar-chip__edit` labelled `Edit filter — <Label>: <values>`, holding `.fbar-chip__label` `Label:` and `.fbar-chip__vals`. It opens the menu in single-category mode, as `filter_toolbar.js`'s `openCategory(key, true)`: the menu gets `fbar-menu--single` and `data-single-cat=<key>`, that category's `.fbar-cat` gets `is-single`, and focus lands on its first option. `filter_toolbar.css` then hides the other categories and the footer. Closing drops the mode, so the Filter button always opens the full menu;
   - a `button.fbar-chip__x` `×` labelled `Clear <Label> filter`.
   These match `filter_toolbar.js`: the structure gate counts buttons, so the chip must hold two.
 - The legacy menu sits in the DOM with the `hidden` attribute, so the structure gate never counts its buttons. React leaves the menu out entirely while it is closed, which gives the same inventory.
@@ -304,7 +306,6 @@ git commit -m "Add pure facet filtering for IndexPage sections"
 - [ ] **Step 1: Write the failing test**
 
 ```tsx
-// web/src/patterns/FacetFilter.test.tsx
 import { fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { describe, expect, it } from 'vitest'
@@ -377,11 +378,26 @@ describe('FacetFilter', () => {
     expect(screen.getByRole('button', { name: 'Clear all' }).className).toBe('fbar-chips__clear')
   })
 
-  it('opens the menu at the chip category when a chip is edited', () => {
+  it('opens the menu in single-category mode when a chip is edited', () => {
     render(<Harness initial={{ shared: ['Shared'] }} />)
     fireEvent.click(screen.getByRole('button', { name: 'Edit filter — Sharing: Shared' }))
-    expect(screen.getByRole('menu')).toBeTruthy()
-    expect(screen.getByRole('checkbox', { name: 'Shared' })).toBeTruthy()
+    const menu = screen.getByRole('menu')
+    expect(menu.classList.contains('fbar-menu--single')).toBe(true)
+    expect(menu.getAttribute('data-single-cat')).toBe('shared')
+    expect(menu.querySelector('.fbar-cat.is-single')?.getAttribute('data-cat')).toBe('shared')
+    expect(menu.querySelectorAll('.fbar-cat.is-single')).toHaveLength(1)
+    expect(document.activeElement).toBe(menu.querySelector('.fbar-cat.is-single input'))
+  })
+
+  it('drops single mode on close, so the Filter button opens the full menu', () => {
+    render(<Harness initial={{ shared: ['Shared'] }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit filter — Sharing: Shared' }))
+    fireEvent.keyDown(document, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: /^Filter/ }))
+    const menu = screen.getByRole('menu')
+    expect(menu.classList.contains('fbar-menu--single')).toBe(false)
+    expect(menu.hasAttribute('data-single-cat')).toBe(false)
+    expect(menu.querySelector('.is-single')).toBeNull()
   })
 
   it('clears one facet from its chip and everything from Clear all', () => {
@@ -455,7 +471,6 @@ Expected: FAIL, `Failed to resolve import "./FacetFilter"`.
 - [ ] **Step 3: Implement**
 
 ```tsx
-// web/src/patterns/FacetFilter.tsx
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { appliedCount, chipValues, facetOptions, type Facet, type FacetSelection } from './facets'
 
@@ -464,23 +479,35 @@ export interface FacetMenu {
   setOpen: (open: boolean) => void
   openCat: string | null
   setOpenCat: (key: string | null) => void
+  /** Opened from a chip: the menu shows that one category and nothing else
+      (`.fbar-menu--single`). Closing always drops it. */
+  single: boolean
   /** Open the menu with one category's options showing — what a chip does. */
   openAt: (key: string) => void
 }
 
 /** The Filter menu's open state, lifted so a chip (which sits outside the
-    menu, on the row below the toolbar) can reopen it at its own category. */
+    menu, on the row below the toolbar) can reopen it at its own category —
+    `filter_toolbar.js`'s `openCategory(key, true)`. */
 export function useFacetMenu(): FacetMenu {
-  const [open, setOpen] = useState(false)
+  const [open, setOpenState] = useState(false)
   const [openCat, setOpenCat] = useState<string | null>(null)
+  const [single, setSingle] = useState(false)
   return {
     open,
-    setOpen,
+    setOpen: (next) => {
+      setOpenState(next)
+      // The next opener decides the form: a menu left narrowed would answer
+      // the Filter button with one category.
+      if (!next) setSingle(false)
+    },
     openCat,
     setOpenCat,
+    single,
     openAt: (key) => {
-      setOpen(true)
+      setOpenState(true)
       setOpenCat(key)
+      setSingle(true)
     },
   }
 }
@@ -572,7 +599,7 @@ export function FacetFilter<T>({
   menu,
 }: FacetFilterProps<T>) {
   const own = useFacetMenu()
-  const { open, setOpen, openCat, setOpenCat } = menu ?? own
+  const { open, setOpen, openCat, setOpenCat, single } = menu ?? own
   const root = useRef<HTMLDivElement>(null)
   const menuEl = useRef<HTMLDivElement>(null)
   const popEl = useRef<HTMLDivElement>(null)
@@ -591,6 +618,11 @@ export function FacetFilter<T>({
       window.removeEventListener('scroll', place, true)
     }
   }, [open, openCat])
+
+  // A chip edit lands on the category's first option, as `openCategory` does.
+  useEffect(() => {
+    if (open && single) popEl.current?.querySelector('input')?.focus()
+  }, [open, single, openCat])
 
   useEffect(() => {
     if (!open) return
@@ -634,14 +666,26 @@ export function FacetFilter<T>({
         </span>
       </button>
       {open && (
-        <div className="fbar-menu fbar-menu--cats" role="menu" aria-label={label} ref={menuEl}>
+        <div
+          className={
+            single ? 'fbar-menu fbar-menu--cats fbar-menu--single' : 'fbar-menu fbar-menu--cats'
+          }
+          data-single-cat={single ? (openCat ?? undefined) : undefined}
+          role="menu"
+          aria-label={label}
+          ref={menuEl}
+        >
           {facets.map((f) => {
             const options = facetOptions(rows, f)
             if (options.length === 0) return null
             const picked = selection[f.key] ?? []
             const catOpen = openCat === f.key
             return (
-              <div className="fbar-cat" data-cat={f.key} key={f.key}>
+              <div
+                className={single && catOpen ? 'fbar-cat is-single' : 'fbar-cat'}
+                data-cat={f.key}
+                key={f.key}
+              >
                 <button
                   type="button"
                   className="fbar-cat__btn"
@@ -1163,8 +1207,12 @@ describe('IndexPage with sections', () => {
         }
       />,
     )
-    const text = container.textContent ?? ''
-    expect(text.indexOf('2 tables in no package')).toBeLessThan(text.indexOf('Data Packages'))
+    // Not a textContent indexOf: the header title contains "Data Packages" too.
+    const notice = container.querySelector('.apg-strip')!
+    const firstSection = container.querySelector('.index-section')!
+    expect(
+      notice.compareDocumentPosition(firstSection) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
     expect(container.querySelector('.index-toolbar')).toBeNull()
     expect(screen.getAllByRole('heading', { level: 2 })).toHaveLength(2)
   })
@@ -1720,6 +1768,7 @@ git commit -m "Add data-packages index columns, facets and API client"
   - the notice `2 tables in no package`, using the template's exact sentence from `grep -n "apg-strip--warn" -A6 app/web/templates/admin_data_packages.html`, with its link `Assign these tables →` to `/admin/tables?unpackaged=1`;
   - both section headings, `Data Packages` and `Memory Domains`;
   - the head actions `Suggest packages by bucket` and `+ New package`;
+  - the head readouts `1 package` and `1 domain` in `.apg-sechead__count`, asserted apart from the toolbar's `.fbar__count` (both read `1 package` at rest, so a text match alone cannot tell them apart); with zero packages the head still reads `0 packages`, as the template's `{{ package_cards|length }} package{{ '' if … == 1 else 's' }}`;
   - both search boxes by label, `Search data packages` and the domain one from the template;
   - the counts `1 package` and `1 domain`;
   - with an overview of zero packages, the h3 `No Data Packages yet` and `Create the first one`, and no package search box;
@@ -1749,6 +1798,12 @@ import {
 } from '../../../features/data-packages-index/columns'
 
 export const Route = createFileRoute('/admin/data-packages/')({ component: DataPackagesIndexRoute })
+
+/** The section head's readout, `apg-sechead__count`: "{n} package(s)", as the
+    template pluralises it. Unlike the toolbar count it ignores filters. */
+function headCount(n: number, noun: string): string {
+  return `${n} ${noun}${n === 1 ? '' : 's'}`
+}
 
 function DataPackagesIndexRoute() {
   const { api } = Route.useRouteContext()
@@ -1782,6 +1837,7 @@ function DataPackagesIndexRoute() {
         <>
           <IndexSection
             title="Data Packages"
+            meta={headCount(q.data?.packages.length ?? 0, 'package')}
             actions={
               <>
                 <a className="btn btn-secondary btn-sm" href="/admin/tables?group_by_bucket=1" title="Create one package per distinct bucket and assign its tables">
@@ -1817,6 +1873,7 @@ function DataPackagesIndexRoute() {
           />
           <IndexSection
             title="Memory Domains"
+            meta={headCount(q.data?.domains.length ?? 0, 'domain')}
             className="adp-section"
             query={pick('domains')}
             toolbarLabel="Search and filter memory domains"
@@ -1846,7 +1903,7 @@ function DataPackagesIndexRoute() {
 }
 ```
 
-The three inline comments mark text to copy verbatim from the template before the test passes: the hero title and subtitle, the strip sentence and the packages empty-state paragraph. Every string in the test comes from the template, and the structure gate in Task 9 fails on any drift. Check the legacy section-head count readout (`N package(s)` in the head, not only in the toolbar) and pass it as `meta`. Also check whether `+ New package` is in the admin tabs strip (`_admin_tabs.html`); the shell's admin chrome renders the tabs.
+The three inline comments mark text to copy verbatim from the template before the test passes: the hero title and subtitle, the strip sentence and the packages empty-state paragraph. Every string in the test comes from the template, and the structure gate in Task 9 fails on any drift. The head readout (`meta`) is the unfiltered total, `admin_data_packages.html` lines 299 and 490; it renders while loading as `0 packages`, as the head renders before the list. Also check whether `+ New package` is in the admin tabs strip (`_admin_tabs.html`); the shell's admin chrome renders the tabs.
 
 Add the `web/spa-routes.json` entry:
 
@@ -1904,6 +1961,10 @@ interface Seen {
   chip: string
   noResults: string
   headerCells: number
+  /** `data-single-cat` of the open menu, '' when the menu is closed or full. */
+  single: string
+  /** Categories visible in the open menu; 0 when it is closed. */
+  cats: number
 }
 
 // Everything is scoped to the first section: the packages list.
@@ -1924,6 +1985,12 @@ async function walk(page: Page, path: string): Promise<Seen[]> {
         ? ((await pkg.locator('.adp-noresults').textContent())?.trim() ?? '')
         : '',
       headerCells: await pkg.locator('thead th').count(),
+      single: (await pkg.locator('.fbar-menu').isVisible())
+        ? ((await pkg.locator('.fbar-menu').getAttribute('data-single-cat')) ?? '')
+        : '',
+      cats: (await pkg.locator('.fbar-menu').isVisible())
+        ? await pkg.locator('.fbar-cat:visible').count()
+        : 0,
     })
 
   await pkg.getByRole('button', { name: /^Filter/ }).click()
@@ -1932,8 +1999,12 @@ async function walk(page: Page, path: string): Promise<Seen[]> {
   await pkg.getByRole('button', { name: 'Done' }).click()
   await read() // filtered: badge 1, one chip, "V of N packages"
 
+  await pkg.locator('.fbar-chip__edit').first().click()
+  await read() // chip edit: single-category menu, only Sharing visible
+  await page.keyboard.press('Escape')
+
   await pkg.getByRole('button', { name: 'Clear Sharing filter' }).click()
-  await read() // cleared: no badge, no chip
+  await read() // cleared: no badge, no chip, menu closed
 
   await pkg.getByRole('searchbox', { name: 'Search data packages' }).fill('zzz')
   await read() // nothing found: header kept, .adp-noresults shown
@@ -1948,8 +2019,10 @@ test('/admin/data-packages filters behave as /_legacy/admin/data-packages', asyn
   expect(react).toEqual(legacy)
   expect(react[0].badge).toBe('1')
   expect(react[0].chip).toBe('Edit filter — Sharing: Shared')
-  expect(react[2].noResults).toBe('No packages match these filters.')
-  expect(react[2].headerCells).toBeGreaterThan(0)
+  expect(react[1].single).toBe('shared')
+  expect(react[1].cats).toBe(1)
+  expect(react[3].noResults).toBe('No packages match these filters.')
+  expect(react[3].headerCells).toBeGreaterThan(0)
 })
 ```
 
