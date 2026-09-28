@@ -347,10 +347,10 @@ _STOP_WORDS = frozenset(
 _MD_LINK_RE = re.compile(r"\[([^\[\]]*)\]\([^)]*\)")
 
 
-def _snippet(page: DocPage, terms: list[str], width: int = 200) -> str:
+def _snippet(prose: str, terms: list[str], width: int = 200) -> str:
     """The prose line matching the most terms, with its Markdown stripped."""
     best, best_hits = "", 0
-    for line in page.prose().splitlines():
+    for line in prose.splitlines():
         text = line.strip()
         if not text or text.startswith("#") or set(text) <= set("|-: "):
             continue
@@ -361,7 +361,7 @@ def _snippet(page: DocPage, terms: list[str], width: int = 200) -> str:
     return clean[:width] + ("…" if len(clean) > width else "")
 
 
-def search(query: str, *, limit: int = 10) -> list[tuple[DocPage, int, str]]:
+def search(query: str, *, brand: str, limit: int = 10) -> list[tuple[DocPage, int, str]]:
     """Rank visible pages against ``query``: ``(page, score, snippet)``.
 
     A plain weighted term count — title 5, summary 3, headings 2, body 1 per
@@ -370,6 +370,10 @@ def search(query: str, *, limit: int = 10) -> list[tuple[DocPage, int, str]]:
     that carry meaning ("how do I connect" searches for "connect"). That is
     all sixteen hand-written pages need, and it is linear-time over untrusted
     input. An empty query lists every visible page.
+
+    Scored against the text as this instance SHOWS it — ``{{ brand }}``
+    substituted with ``brand`` — so a rebranded instance's own name finds
+    the pages titled with it; the snippet is substituted the same way.
     """
     words = _WORD_RE.findall(query.lower())
     terms = [w for w in words if w not in _STOP_WORDS] or words
@@ -377,14 +381,27 @@ def search(query: str, *, limit: int = 10) -> list[tuple[DocPage, int, str]]:
     if not terms:
         return [(p, 0, "") for p in pages[:limit]]
     phrase = " ".join(terms) if len(terms) > 1 else ""
+
     # A word on every page ("access", "data") tells pages apart less than a
     # rare one ("token"), so each term is weighted by how few pages carry it.
-    texts = [f"{p.title} {p.summary} {p.body}".lower() for p in pages]
+    def _shown(text: str) -> str:
+        return substitute(text, brand=brand, server_url="")
+
+    shown = {
+        p.slug: (
+            _shown(p.title).lower(),
+            _shown(p.summary).lower(),
+            _shown(" ".join(p.headings())).lower(),
+            _shown(p.body),
+        )
+        for p in pages
+    }
+    texts = [f"{t} {su} {b.lower()}" for t, su, _h, b in shown.values()]
     weight = {t: 1.0 + math.log(len(pages) / (1 + sum(t in text for text in texts))) for t in terms}
     ranked = []
     for page in pages:
-        title, summary = page.title.lower(), page.summary.lower()
-        heads, body = " ".join(page.headings()).lower(), page.body.lower()
+        title, summary, heads, shown_body = shown[page.slug]
+        body = shown_body.lower()
         score = round(
             sum(
                 weight[t] * (5 * (t in title) + 3 * (t in summary) + 2 * (t in heads) + min(body.count(t), 5))
@@ -394,7 +411,7 @@ def search(query: str, *, limit: int = 10) -> list[tuple[DocPage, int, str]]:
         if phrase and any(phrase in field for field in (title, summary, heads, body)):
             score += 8
         if score:
-            ranked.append((page, score, _snippet(page, terms)))
+            ranked.append((page, score, _snippet(_FENCE_RE.sub("", shown_body), terms)))
     ranked.sort(key=lambda r: -r[1])
     return ranked[:limit]
 

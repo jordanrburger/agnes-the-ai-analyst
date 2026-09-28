@@ -210,8 +210,8 @@ broker enforces each agent's pinned model and `token_budget_monthly`
 (`429 budget_exhausted`) before forwarding to the LLM. Each agent also keeps
 a private memory notebook (`memory_write_mode`: `off`/`propose`/`auto`)
 materialized into its sandbox pre-spawn; owners inspect/approve/archive/
-delete via `/api/v1/agents/{id}/memories`, `agnes agent memory …`, or the
-`/agents` builder panel. `agnes chat <slug>` is a streaming terminal client
+delete via `/api/v1/agents/{id}/memories` or `agnes agent memory …` (the
+`/agents` builder has no memory panel yet). `agnes chat <slug>` is a streaming terminal client
 over the multi-turn session API (AG-UI SSE) — a pure `/api/v1` caller, no
 privileged backchannel. A live, user-driven agent turn can also mid-turn
 **@delegate** one sub-request to another agent the caller may run (depth-1,

@@ -8203,7 +8203,7 @@ async def documentation_index(
         }
 
     query = (q or "").strip()[:200]
-    results = [_card(p, snip) for p, _score, snip in documentation.search(query, limit=50)] if query else []
+    results = [_card(p, snip) for p, _score, snip in documentation.search(query, brand=brand, limit=50)] if query else []
     sections = [
         (name, [_card(p) for p in pages]) for name, pages in documentation.sections(documentation.visible_pages())
     ]

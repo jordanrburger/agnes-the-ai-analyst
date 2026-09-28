@@ -192,6 +192,23 @@ def test_links_to_a_hidden_page_become_text(docs_dir, monkeypatch):
     assert md.startswith("See Apps, [API](/documentation/api) and [P](/documentation/p).")
 
 
+def test_search_finds_the_brand_the_instance_shows(docs_dir):
+    _write(docs_dir, "getting-started", title="Getting started with {{ brand }}", body="Welcome to {{ brand }}.\n")
+    _write(docs_dir, "other", body="Nothing special.\n")
+    results = documentation.search("acme", brand="Acme")
+    assert [p.slug for p, _s, _snip in results] == ["getting-started"]
+    assert results[0][2] == "Welcome to Acme."
+    assert documentation.search("brand", brand="Acme") == []
+
+
+def test_api_page_urls_use_the_public_origin(seeded_app, two_pages, monkeypatch):
+    """The MCP tools self-call this API on an internal address; the links the
+    agent hands the user must be the browser-facing origin."""
+    monkeypatch.setenv("AGNES_BASE_URL", "https://analyst.example.com")
+    listing = seeded_app["client"].get("/api/documentation", headers=_auth(seeded_app["analyst_token"])).json()
+    assert listing["pages"][0]["url"] == "https://analyst.example.com/documentation/getting-started"
+
+
 def test_links_to_a_switched_off_product_page_become_text(docs_dir, monkeypatch):
     _write(docs_dir, "p", body="Open [Agents](/agents) or the [Library](/library).\n")
     state = {"on": False}
@@ -215,9 +232,9 @@ def test_gated_paths_are_live_routes_with_known_gates():
 def test_search_ranks_title_over_body(docs_dir):
     _write(docs_dir, "tokens", title="Tokens", body="How tokens work.\n")
     _write(docs_dir, "other", body="Mentions a token once.\n")
-    results = documentation.search("tokens")
+    results = documentation.search("tokens", brand="Agnes")
     assert results[0][0].slug == "tokens"
-    assert documentation.search("zzzz-no-match") == []
+    assert documentation.search("zzzz-no-match", brand="Agnes") == []
 
 
 # ── The four surfaces ────────────────────────────────────────────────────

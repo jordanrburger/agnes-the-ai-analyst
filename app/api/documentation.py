@@ -49,7 +49,15 @@ class DocumentationPage(DocumentationEntry):
 
 
 def _server_url(request: Request) -> str:
-    return str(request.base_url).rstrip("/")
+    """The browser-facing origin. Not ``request.base_url`` alone: the MCP
+    tools reach this API by a self-call to an INTERNAL address (default
+    ``http://localhost:8000``), and a page ``url`` built from that is a link
+    the user cannot open. An operator-pinned origin wins, then
+    ``server.public_url``; the request's own host is the last resort."""
+    from app.auth.public_url import pinned_public_base_url
+    from app.instance_config import get_public_url
+
+    return pinned_public_base_url() or get_public_url() or str(request.base_url).rstrip("/")
 
 
 def _entry(page: documentation.DocPage, request: Request, **extra) -> dict:
@@ -81,9 +89,9 @@ async def list_documentation(
                 page,
                 request,
                 score=score,
-                snippet=documentation.substitute(snippet, brand=get_instance_brand_short(), server_url="") or None,
+                snippet=snippet or None,
             )
-            for page, score, snippet in documentation.search(q, limit=limit)
+            for page, score, snippet in documentation.search(q, brand=get_instance_brand_short(), limit=limit)
         ]
     else:
         pages = [_entry(page, request) for page in documentation.visible_pages()[:limit]]
