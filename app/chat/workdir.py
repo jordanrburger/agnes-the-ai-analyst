@@ -644,22 +644,33 @@ class WorkdirManager:
         (sdir / "work").mkdir(exist_ok=True)
         return sdir
 
-    @staticmethod
-    def _clear_profile_materialization(sdir: Path) -> None:
+    #: Ownership marker ``_materialize_profile`` drops into the ``.claude``
+    #: copy it creates (content: the profile slug). A real ``.claude`` copy is
+    #: ALSO made by ``materialize_preview_skill`` and
+    #: ``override_session_memory_rules``; only a copy carrying this marker is
+    #: the profile's to undo.
+    PROFILE_MARKER = ".agnes-profile"
+
+    @classmethod
+    def _clear_profile_materialization(cls, sdir: Path) -> None:
         """Undo ``_materialize_profile`` on a session that is now unprofiled.
 
-        ``.claude`` and ``CLAUDE.md`` are the two entries a profile owns as
-        real files instead of symlinks; removing them here (only when they
-        are NOT already symlinks — a never-profiled session has nothing to
-        remove) lets the symlink loop right below treat both as missing and
-        re-link them to the shared workspace default, exactly as a session
-        that was never profiled would look.
+        Acts ONLY when the profile's ownership marker is present. A preview
+        chat's draft skill and a scoped agent's NARROWED memory rules also
+        live in a real ``.claude`` copy, and a reconnect re-prepares those
+        sessions with ``profile=None`` too: removing their copy would lose the
+        draft and — worse — re-link a scoped agent to its caller's full rules.
+        With the marker, both profile-owned entries (the ``.claude`` copy and
+        the persona ``CLAUDE.md``) are removed so the symlink loop re-links
+        the shared defaults; the caller re-applies any preview/scope overlay
+        afterwards, as it does on every spawn. No marker: no-op.
         """
         import shutil
 
         claude_dir = sdir / ".claude"
-        if claude_dir.exists() and not claude_dir.is_symlink():
-            shutil.rmtree(claude_dir)
+        if claude_dir.is_symlink() or not (claude_dir / cls.PROFILE_MARKER).is_file():
+            return
+        shutil.rmtree(claude_dir)
         claude_md = sdir / "CLAUDE.md"
         if claude_md.exists() and not claude_md.is_symlink():
             claude_md.unlink()
@@ -760,8 +771,8 @@ class WorkdirManager:
             os.link(target, link)
         (uploads_dir / UPLOADS_SYNC_MARKER).touch(exist_ok=True)
 
-    @staticmethod
-    def _materialize_profile(sdir: Path, ws: Path, profile: ChatProfile) -> None:
+    @classmethod
+    def _materialize_profile(cls, sdir: Path, ws: Path, profile: ChatProfile) -> None:
         """Copy the workspace ``.claude`` into ``sdir`` and overlay the profile
         persona + knowledge skill, without mutating the shared workspace.
 
@@ -800,6 +811,9 @@ class WorkdirManager:
         skill_dir = claude_dst / "skills" / profile.skill_name
         skill_dir.mkdir(parents=True, exist_ok=True)
         (skill_dir / "SKILL.md").write_text(profile.skill_body, encoding="utf-8")
+        # Ownership marker: lets a later unprofiled prepare undo exactly this
+        # copy and nothing else (see ``_clear_profile_materialization``).
+        (claude_dst / cls.PROFILE_MARKER).write_text(profile.slug, encoding="utf-8")
 
     def override_session_memory_rules(self, sdir: Path, user_email: str, files: dict[str, str]) -> int:
         """Replace the `km_*.md` set inside ONE session's own ``.claude``.

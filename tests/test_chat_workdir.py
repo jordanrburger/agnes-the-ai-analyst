@@ -137,6 +137,51 @@ def test_prepare_session_dir_respawn_drops_stale_profile_materialization(workdir
     assert (sdir2 / ".claude").is_symlink()
 
 
+def test_prepare_session_dir_respawn_keeps_preview_skill(workdir_mgr: WorkdirManager):
+    """A preview chat's ``.claude`` is a real copy holding the draft skill and
+    its ``.preview`` marker. Re-preparing it (reconnect/resume, always
+    ``profile=None``) must not treat that copy as a stale profile."""
+    workdir_mgr.ensure_user_workdir("u@x")
+    sdir = workdir_mgr.prepare_session_dir("u@x", "chat_preview")
+    safe = workdir_mgr.materialize_preview_skill(sdir, "u@x", "My Draft", "draft body")
+
+    workdir_mgr.prepare_session_dir("u@x", "chat_preview", profile=None)
+    skills = sdir / ".claude" / "skills"
+    assert not (sdir / ".claude").is_symlink()
+    assert (skills / safe / "SKILL.md").read_text(encoding="utf-8") == "draft body"
+    assert (skills / ".preview").read_text(encoding="utf-8") == safe
+
+
+def test_prepare_session_dir_respawn_keeps_scoped_agent_rules(workdir_mgr: WorkdirManager):
+    """A scoped agent's session holds a NARROWED rules copy. Re-preparing it
+    must not swap that copy for the caller's full shared rules (widening)."""
+    workdir_mgr.ensure_user_workdir("u@x")
+    ws = workdir_mgr.user_workspace("u@x")
+    (ws / ".claude" / "rules").mkdir(parents=True, exist_ok=True)
+    (ws / ".claude" / "rules" / "km_secret.md").write_text("wide rule", encoding="utf-8")
+    sdir = workdir_mgr.prepare_session_dir("u@x", "chat_scoped")
+    workdir_mgr.override_session_memory_rules(sdir, "u@x", {})
+    assert not (sdir / ".claude" / "rules" / "km_secret.md").exists()
+
+    workdir_mgr.prepare_session_dir("u@x", "chat_scoped", profile=None)
+    assert not (sdir / ".claude").is_symlink()
+    assert not (sdir / ".claude" / "rules" / "km_secret.md").exists()
+
+
+def test_prepare_session_dir_respawn_never_profiled_unchanged(workdir_mgr: WorkdirManager):
+    """A never-profiled session is left exactly as it was: links stay links,
+    and a real CLAUDE.md nobody's profile wrote is not deleted."""
+    workdir_mgr.ensure_user_workdir("u@x")
+    sdir = workdir_mgr.prepare_session_dir("u@x", "chat_plain")
+    assert (sdir / ".claude").is_symlink()
+    (sdir / "CLAUDE.md").unlink()
+    (sdir / "CLAUDE.md").write_text("own", encoding="utf-8")
+
+    workdir_mgr.prepare_session_dir("u@x", "chat_plain", profile=None)
+    assert (sdir / ".claude").is_symlink()
+    assert (sdir / "CLAUDE.md").read_text(encoding="utf-8") == "own"
+
+
 def test_prepare_session_dir_without_profile_symlinks_claude_md(workdir_mgr: WorkdirManager):
     """Regression: with no profile the session still symlinks the workspace
     CLAUDE.md (unchanged behaviour)."""
