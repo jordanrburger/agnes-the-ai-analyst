@@ -133,9 +133,18 @@ def user_may_start_chat(app: Any, user: Any) -> bool:
         return False
     if not chat_is_available(app):
         return False
-    from app.auth.access import can_access
+    # `has_resource_access` is the SAME "check, resync stale Google groups on
+    # a miss, check again" retry `require_chat_access` runs on every other
+    # chat route — reused rather than duplicated with a bare `can_access`
+    # call. The resync itself is throttled (one attempt per user per 60s,
+    # app.auth.access._RESYNC_COOLDOWN_SECONDS) and a no-op unless Google
+    # Workspace sync is configured, so calling it from a page render (this
+    # helper backs the reader menu's "Discuss in Agnes" link) does not add
+    # an unthrottled external call — worst case one Admin SDK request per
+    # reader per minute, not per render.
+    from app.auth.access import has_resource_access
 
-    return bool(can_access(user["id"], ResourceType.CHAT.value, "chat"))
+    return has_resource_access(user, ResourceType.CHAT, "chat")
 
 
 def _reject_restricted_principal(user: object, what: str) -> None:

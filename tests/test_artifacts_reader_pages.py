@@ -268,7 +268,22 @@ def test_menu_js_offers_discuss_in_agnes_only_when_the_attribute_is_present():
     assert "data-discuss" in js
     # Defence in depth: only an http(s) URL from the attribute is ever used.
     assert 'discussUrl.indexOf("https:") !== 0 && discussUrl.indexOf("http:") !== 0' in js
-    assert 'target = "_blank"' in js or 'target="_blank"' in js.replace(" ", "")
+
+
+def test_menu_js_discuss_link_has_no_target_blank():
+    """Regression: a link opened with ``target="_blank"`` from a sandboxed
+    artifact document (CSP ``sandbox allow-scripts allow-popups`` without
+    ``allow-popups-to-escape-sandbox``) inherits the sandbox in the new tab —
+    origin null — so the Agnes chat it points at loads nothing. Same-tab
+    navigation (no ``target`` at all) gives the new document its own headers
+    and no inherited sandbox, so "Discuss in Agnes" must navigate the top
+    document instead of opening a new tab."""
+    js = _code(STATIC / "reader-menu.js")
+    discuss_section = js[js.index('"Discuss in Agnes"') :]
+    end = discuss_section.index("item(")
+    discuss_section = discuss_section[:end]
+    assert "_blank" not in discuss_section
+    assert ".target" not in discuss_section
 
 
 def test_status_bar_tag_draft_attrs_name_owner():
@@ -1234,7 +1249,7 @@ def _granted_reader_ctx():
     ],
 )
 def test_menu_tail_offers_discuss_only_to_a_reader_who_can_chat(monkeypatch, chat_grant, enabled, started, offered):
-    """"Discuss in Agnes" is offered only where the reader could actually
+    """ "Discuss in Agnes" is offered only where the reader could actually
     start the chat it opens: chat on for the instance, and the reader holding
     the `chat` grant through the SAME `can_access` predicate the chat API's
     `require_chat_access` gates on."""
@@ -1256,6 +1271,33 @@ def test_menu_tail_offers_discuss_only_to_a_reader_who_can_chat(monkeypatch, cha
     assert ("data-discuss" in tag) is offered
     if enabled:
         assert seen == [("reader1", "chat", "chat")]
+
+
+def test_menu_tail_offers_discuss_after_a_stale_google_group_resyncs(monkeypatch):
+    """A reader whose Google Workspace groups just changed sees a first
+    `can_access` miss — `user_may_start_chat` must retry after a resync, the
+    SAME "check, resync, check again" every other chat route runs through
+    `require_chat_access`, instead of taking the miss as final and hiding the
+    link from someone who could actually chat."""
+    from app.api import artifacts_reader
+    from app.artifacts import access
+
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: "read")
+    monkeypatch.setattr(artifacts_reader, "main_origin", lambda: "https://agnes.example.com")
+
+    calls = {"n": 0}
+
+    def _can_access(user_id, resource_type, resource_id, *a, **k):
+        calls["n"] += 1
+        return calls["n"] > 1  # miss, then hit after the resync
+
+    monkeypatch.setattr("app.auth.access.can_access", _can_access)
+    monkeypatch.setattr("app.auth.access._maybe_resync_google_groups", lambda user_id, email: True)
+
+    tag = artifacts_reader._menu_tail(_granted_reader_ctx(), _chat_request()).decode()
+
+    assert "data-discuss" in tag
+    assert calls["n"] == 2
 
 
 def test_menu_tail_offers_discuss_when_chat_runs_on_another_role(monkeypatch):
