@@ -7,6 +7,9 @@
   comment into a new version and mark it addressed there; the agent's version
   submit and status change still go through the usual approval cards. The
   link carries only the comment id — the chat page fetches the comment as the
-  signed-in user and builds the sentence from a fixed template, so a crafted
-  link can plant no text; a comment the user cannot read leaves the ordinary
-  starter question in place. (#2983)
+  signed-in user and builds the sentence from a fixed template that names the
+  comment by id only (its title is shown to the reader beside the "Discussing"
+  line, never inside the request), so neither a crafted link nor a commenter
+  can plant text; a comment the user cannot read leaves the ordinary starter
+  question in place, and a request that arrives after the person has switched
+  conversations is dropped. (#2983)

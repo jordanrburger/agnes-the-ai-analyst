@@ -901,6 +901,8 @@ function _syncSubjectLine(subject) {
   const link = $("chat-subject-link");
   const version = $("chat-subject-version");
   if (!line || !link || !version) return;
+  // The fold-request note rides on this line and is pinned per session.
+  _syncFoldCommentNote();
   if (!subject || subject.kind !== "artifact" || typeof subject.title !== "string") {
     line.hidden = true;
     return;
@@ -937,12 +939,44 @@ function _prefillArtifactStarter(artifactRef, commentId) {
   autosizeComposer();
   ta.focus();
   if (!commentId) return;
-  loadFoldCommentPrefill(artifactRef, commentId).then((text) => {
-    if (!text || ta.value.trim() !== ARTIFACT_STARTER_PROMPT) return;
-    _setComposerText(ta, text);
+  // Pinned to the conversation the request was asked for: the fetch is
+  // async, and the person may have opened another conversation before it
+  // answers — that one's composer must not receive this one's request.
+  const askedFor = currentChatId;
+  loadFoldCommentPrefill(artifactRef, commentId).then((fold) => {
+    if (!fold || currentChatId !== askedFor) return;
+    if (ta.value.trim() !== ARTIFACT_STARTER_PROMPT) return;
+    _setComposerText(ta, fold.text);
     autosizeComposer();
     ta.focus();
+    _setFoldCommentNote(askedFor, fold.label);
   });
+}
+
+//: Which comment the fold request in the composer is about — `{chatId,
+//: label}` — for the reader's eyes only. The label is a commenter's text:
+//: it is shown as a text-only note in the "Discussing:" line and is never
+//: part of the request itself (chat_fold_comment.js explains why).
+let _foldCommentNote = null;
+
+function _setFoldCommentNote(chatId, label) {
+  _foldCommentNote = chatId && typeof label === "string" && label ? { chatId, label } : null;
+  _syncFoldCommentNote();
+}
+
+/** Draw (or clear) the note — only in the conversation it was pinned to,
+ *  so switching sessions never carries it along. textContent only. */
+function _syncFoldCommentNote() {
+  const note = $("chat-subject-comment");
+  if (!note) return;
+  const pinned = _foldCommentNote;
+  if (!pinned || pinned.chatId !== currentChatId) {
+    note.textContent = "";
+    return;
+  }
+  let label = pinned.label.trim();
+  if (label.length > SUBJECT_TITLE_MAX) label = label.slice(0, SUBJECT_TITLE_MAX - 1) + "…";
+  note.textContent = `· incorporating comment “${label}”`;
 }
 
 // ---------- Mermaid diagrams ----------------------------------------------
