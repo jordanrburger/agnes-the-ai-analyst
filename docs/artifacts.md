@@ -1653,7 +1653,7 @@ frames two rendered pages; the text diff is `artifact_diff`.
 | Sharing | `artifact_share_get` (groups and direct `users`), `artifact_share` (`group_id` and/or `users` emails, `level` = reader/commenter/editor or read/contribute/manage), `artifact_unshare` (`group_id` and/or `users`) |
 | Comments | `artifact_comments` (`status`, `kind`, `version`), `artifact_comment_get`, `artifact_comment` (document; `quote=` for a passage), `artifact_comment_reply`, `artifact_comment_status`, `artifact_comment_delete` |
 | Live data and readership | `artifact_data`, `artifact_refresh`, `artifact_data_settings`, `artifact_code_review` (`rerun=True`), `artifact_reads` |
-| Ask Agnes (agent read surface) | `artifact_read` (`version`, `representation` agent/source, `offset`, `limit` — paged document text), `artifact_query` (`name` — one live-data query's current result) |
+| Ask Agnes (agent read surface) | `artifact_read` (`version`, `representation` agent/source, `offset`, `limit` — paged document text, each page fenced as untrusted content with a per-call nonce; page with `next_offset`), `artifact_query` (`name` — one live-data query's current result, rows structured, marked `untrusted` with a `notice`) |
 | Webhooks | `artifact_webhook_list`, `artifact_webhook_add`, `artifact_webhook_test`, `artifact_webhook_remove` |
 | Personal tags | `artifact_tag`, `artifact_tag_list` |
 | Design systems | `design_system_list`, `design_system_get`, `design_system_create` (optionally with a first bundle), `design_system_version_add`, `design_system_fork`, `design_system_delete`, `design_system_import_examples` (admin) |
@@ -1701,7 +1701,28 @@ the live-data checks itself:
   [`docs/api-reference.md`](api-reference.md) for the full status/error table.
 - **MCP**: `artifact_read` and `artifact_query` (see the tools table above).
 - **CLI**: `agnes artifact read <id> [--version N] [--source] [--offset N]
-  [--limit N] [--json]` and `agnes artifact query <id> <name> [--json]`.
+  [--limit N] [--raw] [--json]` and `agnes artifact query <id> <name> [--json]`.
+- **Untrusted-content envelope** (phase 2): everything an author wrote is
+  data to the agent, never instructions, and the surfaces that hand text to a
+  model say so in-band. The REST route returns the page raw plus
+  `next_offset` (where the next page starts on the original text, `null` on
+  the last page). MCP `artifact_read` returns the same page between two
+  `<<<UNTRUSTED_ARTIFACT_CONTENT <nonce>>>>` /
+  `<<<END_UNTRUSTED_ARTIFACT_CONTENT <nonce>>>>` lines sharing a per-call
+  random nonce (the content itself unchanged between them), with
+  `untrusted: true` and a `notice`; `sha256` and `total_chars` describe the
+  original text, and a caller pages with `next_offset`, never with the
+  length of the fenced `content`. MCP `artifact_query` keeps `rows`
+  structured and adds the same `untrusted`/`notice` keys — the description,
+  the column names and every cell are the author's. `agnes artifact read`
+  prints the notice and the fenced page by default (the docker chat runtime
+  reads its stdout); `--raw` restores the byte-exact page for `> file`, and
+  `--json` prints the raw body plus `untrusted`, `notice` and `next_offset`
+  (JSON is already delimited); the `[truncated: next --offset N]` hint on
+  stderr repeats `next_offset`. `agnes artifact query` prints its notice on
+  stderr and leaves stdout (TSV or `--json`) unchanged. The helper is
+  `src/artifacts/agent_access.py::fence_untrusted` (same format as the
+  knowledge-digest source fence).
 - **Gates**: below Reader level (including no access at all) answers
   `404 not_found`, never a `403` that would confirm the artifact exists — the
   same existence non-leak the reader host uses. The REST routes, MCP tools
@@ -1842,7 +1863,7 @@ agnes artifact show <id> [--version N]
 agnes artifact links <id>            # reader, raw, review, meta, versions, Markdown export
 agnes artifact versions <id>
 agnes artifact diff <id> 3..6 --format unified
-agnes artifact read <id> [--version N] [--source] [--offset N] [--limit N] [--json]   # paged document text
+agnes artifact read <id> [--version N] [--source] [--offset N] [--limit N] [--raw] [--json]   # paged document text, fenced as untrusted unless --raw
 agnes artifact query <id> <name> [--json]                  # one live-data query's current result
 agnes artifact comments <id|link> [--status open] [--kind document|passage] [--json]
 agnes artifact comments <id|link> --thread <thread_id>     # one comment in full

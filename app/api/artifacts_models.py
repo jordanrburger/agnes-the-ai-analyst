@@ -448,6 +448,13 @@ class ArtifactContentResponse(_Out):
     total_chars: int
     offset: int
     truncated: bool
+    next_offset: int | None = Field(
+        default=None,
+        description=(
+            "Where the next page starts, on the original text; null once the page reaches the end. "
+            "Page with this, never with offset + len(content)."
+        ),
+    )
     content: str
 
 
