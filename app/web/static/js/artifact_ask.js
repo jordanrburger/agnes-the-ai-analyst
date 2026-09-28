@@ -367,16 +367,21 @@
      the title. Only those ids — no guessing — and never inside a code
      block. */
   function linkArtifactIds(root, claims) {
-    var byId = {};
+    if (!claims.length) return;
+    /* A Map, never a plain object: inline code reading `constructor` or
+       `__proto__` would otherwise resolve to a prototype member and turn
+       into an "Untitled artifact" link on every answer. */
+    var byId = new Map();
     claims.forEach(function (c) {
       if (!artifactHref(c.url)) return;
-      if (c.ref) byId[c.ref] = c;
-      if (typeof c.share_id === "string" && c.share_id) byId[c.share_id] = c;
+      if (c.ref) byId.set(c.ref, c);
+      if (typeof c.share_id === "string" && c.share_id) byId.set(c.share_id, c);
     });
+    if (!byId.size) return;
     var codes = root.querySelectorAll("code");
     Array.prototype.forEach.call(codes, function (code) {
       if (code.closest && code.closest("pre, a")) return;
-      var claim = byId[(code.textContent || "").trim()];
+      var claim = byId.get((code.textContent || "").trim());
       if (!claim) return;
       var a = document.createElement("a");
       a.className = "ask-msg__artifact-ref";

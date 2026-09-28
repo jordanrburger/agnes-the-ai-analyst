@@ -669,10 +669,87 @@ ROUTES.messages = [{ role: 'assistant', content: 'Hello.', sources: { declared: 
     assert out == [0, 0]
 
 
-def test_the_live_frame_keeps_its_sources_beside_the_text():
-    """`BuilderPreview` is stubbed in this harness; the contract it must keep
-    is that an `assistant_message` frame's `sources` land on the message
-    the page renders, on both of its push paths."""
-    src = (ROOT / "app" / "web" / "static" / "js" / "components" / "builder_preview.js").read_text()
-    assert src.count("withSources({ role: 'assistant'") == 3, "every assistant push keeps the frame's sources"
-    assert "if (sources) msg.sources = sources" in src, "a frame without sources leaves the message as before"
+_CODE_RENDER = r"""
+/* A renderer that emits inline code the way the real one does, so the
+   bare-id safety net has something to inspect. */
+global.AgnesIssueMarkdown = { render: (t) => {
+  const root = new El('div');
+  t.split(/(`[^`]+`)/).forEach((seg) => {
+    if (seg.startsWith('`')) {
+      const c = new El('code'); c.className = 'code'; c.textContent = seg.slice(1, -1);
+      c.replaced = null; c.replaceWith = (n) => { c.replaced = n; };
+      root.appendChild(c);
+    } else if (seg) { root.appendChild(document.createTextNode(seg)); }
+  });
+  return root;
+} };
+"""
+
+_HOSTILE_IDS = ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"]
+
+
+def test_a_bare_id_becomes_a_titled_link_but_object_prototype_names_never_do():
+    """Review on PR E: `byId` was a plain object, so inline code reading
+    `constructor` or `__proto__` resolved to a prototype member and became
+    an "Untitled artifact" link on every answer. A Map has no prototype to
+    fall through to; and with no claims at all nothing is touched."""
+    content = "See " + ", ".join(f"`{h}`" for h in _HOSTILE_IDS) + " and `PuPZvpKxgXUJ6EZCa7TnM3O5`."
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  const rows = IDS['ask-transcript'].children.map((c) => c.all().filter((e) => e.tagName === 'CODE').map((e) => ({
+    text: e.textContent, replaced: e.replaced ? { tag: e.replaced.tagName, text: e.replaced.textContent, href: e.replaced.href } : null })));
+  console.log(JSON.stringify(rows));
+})();
+""",
+        before=_CODE_RENDER
+        + "ROUTES.sessions = [{ id: 'old1', profile_context: { version: 2 } }];\n"
+        + "ROUTES.messages = ["
+        + json.dumps(
+            {"role": "assistant", "content": content, "sources": {"declared": False, "claims": [_ARTIFACT_CLAIM]}}
+        )
+        + ", "
+        + json.dumps({"role": "assistant", "content": content})
+        + "];\n",
+    )
+    with_claims, without_claims = out
+    by_text = {c["text"]: c["replaced"] for c in with_claims}
+    for hostile in _HOSTILE_IDS:
+        assert by_text[hostile] is None, f"`{hostile}` must stay inline code"
+    assert by_text["PuPZvpKxgXUJ6EZCa7TnM3O5"] == {
+        "tag": "A",
+        "text": '<img src=x onerror=alert(1)> "Infra cost"',
+        "href": "https://hub.example.com/p/shr_cur",
+    }
+    assert all(c["replaced"] is None for c in without_claims), "no claims, nothing touched"
+
+
+def test_a_live_answer_shows_its_artifact_sources():
+    """The live path: a reply the service pushed with the frame's `sources`
+    (see test_builder_preview_frames.py for the service's half) is drawn
+    with the same Sources line a restored row gets."""
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  const st = previewOpts && IDS['ask-composer'] ? null : null;
+  const preview = PREVIEW_INSTANCE;
+  preview.state.msgs.push({ role: 'assistant', text: 'Costs rose (`PuPZvpKxgXUJ6EZCa7TnM3O5`).\n\n```sources\nartifact: x\n```', sources: { declared: true, claims: [CLAIM] } });
+  previewOpts.onUpdate();
+  const rows = IDS['ask-transcript'].children.map((c) => ({ text: c.text(), sources: c.querySelectorAll('.ask-msg__source').map((s) => s.text()) }));
+  console.log(JSON.stringify(rows));
+})();
+""",
+        before="const CLAIM = "
+        + json.dumps(_ARTIFACT_CLAIM)
+        + ";\n"
+        + r"""
+let PREVIEW_INSTANCE = null;
+const _BP = global.BuilderPreview;
+global.BuilderPreview = function (opts) { PREVIEW_INSTANCE = _BP(opts); return PREVIEW_INSTANCE; };
+""",
+    )
+    (row,) = out
+    assert "```sources" not in row["text"] and "Costs rose" in row["text"]
+    assert len(row["sources"]) == 1 and "Infra cost" in row["sources"][0] and "v2" in row["sources"][0]

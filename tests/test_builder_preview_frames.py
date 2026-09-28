@@ -452,3 +452,37 @@ def test_a_refusal_names_its_kind_beside_the_copy():
 """
     )
     assert out == {"nack": "companion_access", "cleared": None, "error": "runner_not_ready"}
+
+
+def test_an_assistant_frame_keeps_its_sources_on_the_message():
+    """#2983: the server stamps its provenance (`sources`) on the
+    `assistant_message` frame; the message the pane keeps carries it, so a
+    page that draws sources (the artifact companion) has them without a
+    refetch — and a frame without one leaves the message exactly as before."""
+    out = _run(
+        r"""
+(async () => {
+  const p = BuilderPreview({ resolveSlug: () => '', sessionExtras: () => ({ profile: 'artifact-companion' }) });
+  const sent = p.send('hello');
+  await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'assistant_message', content: 'One.', sources: { declared: false, claims: [{ kind: 'artifact', ref: 'art1', title: 'T', url: 'https://hub.example.com/p/s' }] } });
+  ws.frame({ type: 'done' });
+  const again = p.send('more'); await tick(); await tick(); await again; await tick();
+  ws.frame({ type: 'assistant_message', content: 'Two.' });
+  ws.frame({ type: 'done' });
+  console.log(JSON.stringify(p.state.msgs.filter((m) => m.role === 'assistant')));
+})();
+"""
+    )
+    assert out == [
+        {
+            "role": "assistant",
+            "text": "One.",
+            "sources": {
+                "declared": False,
+                "claims": [{"kind": "artifact", "ref": "art1", "title": "T", "url": "https://hub.example.com/p/s"}],
+            },
+        },
+        {"role": "assistant", "text": "Two."},
+    ]

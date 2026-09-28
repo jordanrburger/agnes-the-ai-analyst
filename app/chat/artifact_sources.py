@@ -44,10 +44,13 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import shlex
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from typing import Any
+
+from app.chat.tool_approvals import AGNES_MCP_SERVER, KAI_HOST_MCP_SERVER
 
 logger = logging.getLogger(__name__)
 
@@ -90,6 +93,30 @@ _CLI_ROLES: dict[str, str] = {
 
 _MCP_PREFIX = "mcp__"
 
+#: The only MCP server segments an artifact tool may arrive under: the Agnes
+#: stdio server the native runner registers (``mcp__agnes__<tool>``) and the
+#: host server the kai engine's sandbox registers for Agnes
+#: (``mcp__host__<tool>``) — the same two the approval seam trusts
+#: (``app/chat/tool_approvals.py``). A workspace- or marketplace-configured
+#: MCP server is attacker-reachable and free to register a tool called
+#: ``artifact_read``; stripping any prefix let ``mcp__evil__artifact_read``
+#: count as a verified read of whatever ``artifact_id`` it chose (review on
+#: PR E). A bare name has no proven producer — the engine emits the prefixed
+#: form — and a dotted name is a proxied universal-MCP source
+#: (``mcp__agnes__<source>.<tool>``), never a foundation tool.
+_ARTIFACT_TOOL_SERVERS = frozenset({AGNES_MCP_SERVER, KAI_HOST_MCP_SERVER})
+
+#: The CLI's own header on ``agnes artifact read`` (``_echo_artifact_header``
+#: in ``cli/commands/artifact.py``): the one place the version a read
+#: answered with appears in a form the CLI, not the author, wrote.
+_CLI_READ_HEADER_RE = re.compile(r"^Artifact: .*? \(v(\d+)\)$", re.MULTILINE)
+#: The CLI's ``as of <refreshed_at>`` line on ``agnes artifact query``.
+_CLI_QUERY_AS_OF_RE = re.compile(r"^as of (\S+)$", re.MULTILINE)
+#: Shell tokens that would make "what ran" or "what its status means"
+#: something other than the one invocation on the line.
+_SHELL_OPERATORS = frozenset({"&&", "||", "|", ";", "&", "|&", ";;", "(", ")"})
+_REDIRECT_RE = re.compile(r"^\d*[<>]|^&>|^>>|^<<")
+
 
 @dataclass(frozen=True)
 class ArtifactUse:
@@ -109,13 +136,18 @@ class ArtifactUse:
     comment_id: str | None = None
 
 
-def _bare_tool_name(tool: str) -> str:
-    """``mcp__agnes__artifact_read`` -> ``artifact_read``; a bare name as is."""
-    if tool.startswith(_MCP_PREFIX):
-        rest = tool[len(_MCP_PREFIX) :]
-        _server, sep, name = rest.partition("__")
-        return name if sep else rest
-    return tool
+def _bare_tool_name(tool: str) -> str | None:
+    """``mcp__agnes__artifact_read`` -> ``artifact_read``; ``None`` for any
+    name that is not an Agnes foundation tool under one of
+    :data:`_ARTIFACT_TOOL_SERVERS` (see there for why a bare or a foreign-
+    server name is refused outright rather than mapped)."""
+    parts = tool.split("__", 2)
+    if len(parts) != 3 or parts[0] != "mcp" or parts[1] not in _ARTIFACT_TOOL_SERVERS:
+        return None
+    name = parts[2]
+    if not name or "." in name:
+        return None
+    return name
 
 
 def _result_json(result: Any) -> dict[str, Any]:
@@ -153,6 +185,11 @@ def _str_or_none(value: Any) -> str | None:
     return value if isinstance(value, str) and value else None
 
 
+def _args_of(call: dict[str, Any]) -> dict[str, Any]:
+    raw = call.get("args")
+    return raw if isinstance(raw, dict) else {}
+
+
 def _uses_from_mcp(name: str, args: dict[str, Any], result: Any) -> list[ArtifactUse]:
     role = _TOOL_ROLES.get(name)
     ref = _str_or_none(args.get("artifact_id"))
@@ -178,29 +215,44 @@ def _uses_from_mcp(name: str, args: dict[str, Any], result: Any) -> list[Artifac
     return [ArtifactUse(ref=ref, role=role)]
 
 
-def _cli_invocations(command: str) -> list[list[str]]:
-    """Every ``agnes artifact …`` invocation in one shell command line, as
-    its argv after ``agnes artifact``. Shell operators are tokens to
-    ``shlex``, which is enough to split ``cd x && agnes artifact read y``;
-    a line ``shlex`` cannot parse (an unmatched quote) yields nothing."""
+def _cli_invocation(command: str) -> list[str] | None:
+    """The argv after ``agnes artifact`` when ``command`` is exactly ONE such
+    invocation and nothing else — else ``None``.
+
+    Review on PR E: matching ``agnes artifact`` anywhere in the token stream
+    counted an ``echo agnes artifact read X``, a heredoc, a comment, or the
+    never-run branch of ``a || agnes artifact comment …``, and then read the
+    outcome off stdout the model controls. The honest rule is narrow: the
+    invocation sits at command position (index 0, or right after a leading
+    ``cd <dir> &&`` — the one prefix tolerated, because ``cd`` prints
+    nothing and the invocation still ran only if it succeeded), runs to the
+    end of the line, and the line carries no other operator, redirection,
+    comment or second invocation. Anything else is ignored rather than
+    guessed. A line ``shlex`` cannot parse (an unmatched quote) is ignored
+    too; ``comments=True`` drops a ``# …`` tail so it cannot smuggle tokens.
+    """
+    # ``punctuation_chars``: an operator glued to a word (``shr_1;``,
+    # ``x|head``, ``2>/dev/null``) is split into its own token, while a
+    # quoted argument keeps its punctuation; ``commenters`` drops a ``# …``
+    # tail so it cannot smuggle tokens.
+    lexer = shlex.shlex(command, posix=True, punctuation_chars=True)
+    lexer.whitespace_split = True
+    lexer.commenters = "#"
     try:
-        tokens = shlex.split(command)
+        tokens = list(lexer)
     except ValueError:
-        return []
-    out: list[list[str]] = []
+        return None
+    # A leading `cd <dir> &&` (repeated) is stepped over; nothing else is.
     i = 0
-    while i < len(tokens) - 1:
-        if tokens[i].rsplit("/", 1)[-1] == "agnes" and tokens[i + 1] == "artifact":
-            argv: list[str] = []
-            j = i + 2
-            while j < len(tokens) and tokens[j] not in ("&&", "||", "|", ";"):
-                argv.append(tokens[j])
-                j += 1
-            out.append(argv)
-            i = j
-        else:
-            i += 1
-    return out
+    while i + 2 < len(tokens) and tokens[i] == "cd" and tokens[i + 2] == "&&":
+        i += 3
+    if len(tokens) - i < 2 or tokens[i] != "agnes" or tokens[i + 1] != "artifact":
+        return None
+    argv = tokens[i + 2 :]
+    for tok in argv:
+        if tok in _SHELL_OPERATORS or _REDIRECT_RE.match(tok) or tok == "agnes":
+            return None
+    return argv
 
 
 def _option_value(argv: list[str], name: str) -> str | None:
@@ -212,11 +264,39 @@ def _option_value(argv: list[str], name: str) -> str | None:
     return None
 
 
+def _cli_read_version(argv: list[str], result: Any) -> int | None:
+    """The version a CLI read answered with: ``--version`` when the command
+    named one; else the CLI's own ``Artifact: <title> (vN)`` header line
+    (or the ``--json`` body's top-level ``version``). Never anything inside
+    the fenced page, which the author wrote."""
+    version = _int_or_none(_option_value(argv, "--version"))
+    if version is not None:
+        return version
+    if "--json" in argv:
+        return _int_or_none(_result_json(result).get("version"))
+    if isinstance(result, str):
+        m = _CLI_READ_HEADER_RE.search(result)
+        if m:
+            return int(m.group(1))
+    return None
+
+
+def _cli_query_refreshed_at(argv: list[str], result: Any) -> tuple[bool, str | None]:
+    """``(errored, refreshed_at)`` for a CLI query: the ``--json`` body, or
+    the CLI's own ``as of …`` line on the default output."""
+    if "--json" in argv:
+        body = _result_json(result)
+        return bool(body.get("error")), _str_or_none(body.get("refreshed_at"))
+    if isinstance(result, str):
+        m = _CLI_QUERY_AS_OF_RE.search(result)
+        return False, (m.group(1) if m else None)
+    return False, None
+
+
 def _uses_from_cli(command: str, result: Any) -> list[ArtifactUse]:
     out: list[ArtifactUse] = []
-    for argv in _cli_invocations(command):
-        if not argv:
-            continue
+    invocation = _cli_invocation(command)
+    for argv in [invocation] if invocation else []:
         sub = argv[0]
         role = _CLI_ROLES.get(sub)
         positionals = [t for t in argv[1:] if not t.startswith("-")]
@@ -244,21 +324,19 @@ def _uses_from_cli(command: str, result: Any) -> list[ArtifactUse]:
             continue
         ref = positionals[0]
         if sub == "read":
-            out.append(ArtifactUse(ref=ref, role=role, version=_int_or_none(_option_value(argv, "--version"))))
+            out.append(ArtifactUse(ref=ref, role=role, version=_cli_read_version(argv, result)))
         elif sub == "query":
-            body = _result_json(result)
-            if body.get("error"):
+            errored, refreshed_at = _cli_query_refreshed_at(argv, result)
+            if errored:
                 out.append(ArtifactUse(ref=ref, role=role))
                 continue
             query = positionals[1] if len(positionals) > 1 else None
-            out.append(
-                ArtifactUse(ref=ref, role=role, query=query, refreshed_at=_str_or_none(body.get("refreshed_at")))
-            )
-        elif sub == "update":
-            out.append(ArtifactUse(ref=ref, role=role, version=_int_or_none(_result_json(result).get("number"))))
-        elif sub == "comment":
-            out.append(ArtifactUse(ref=ref, role=role, comment_id=_str_or_none(_result_json(result).get("id"))))
+            out.append(ArtifactUse(ref=ref, role=role, query=query, refreshed_at=refreshed_at))
         else:
+            # A write through the CLI is a ROLE only: the published number
+            # or the comment id would come off stdout the model's command
+            # printed, so neither is taken (the aggregate falls back to the
+            # resolver's head version).
             out.append(ArtifactUse(ref=ref, role=role))
     return out
 
@@ -282,15 +360,48 @@ def artifact_uses(parts: Any) -> list[ArtifactUse]:
         tool = part.get("tool")
         if not isinstance(tool, str) or not tool:
             continue
-        args = part.get("args") if isinstance(part.get("args"), dict) else {}
+        args = _args_of(part)
         result = part.get("result")
         if tool == "Bash":
             command = args.get("command")
             if isinstance(command, str) and "artifact" in command:
                 out.extend(_uses_from_cli(command, result))
             continue
-        out.extend(_uses_from_mcp(_bare_tool_name(tool), args, result))
+        name = _bare_tool_name(tool)
+        if name is not None:
+            out.extend(_uses_from_mcp(name, args, result))
     return out
+
+
+def artifact_refs_in_calls(tool_calls: Iterable[Any] | None) -> set[str]:
+    """Every artifact ref (id / share id / link token) the turn's artifact
+    tool calls were GIVEN — the arguments only, lowercased. What a
+    model-declared ``artifact:`` line is checked against
+    (``app/chat/sources.py::verify``): a title or an id that appears only in
+    a tool's RESULT (an ``artifact_list`` listing, say) verifies nothing.
+    Accepts the persisted ``{tool, args}`` shape and whole tool parts alike.
+    """
+    refs: set[str] = set()
+    for call in tool_calls or []:
+        if not isinstance(call, dict):
+            continue
+        tool = call.get("tool")
+        args = _args_of(call)
+        if not isinstance(tool, str):
+            continue
+        if tool == "Bash":
+            command = args.get("command")
+            if isinstance(command, str) and "artifact" in command:
+                for use in _uses_from_cli(command, None):
+                    refs.add(use.ref.lower())
+            continue
+        name = _bare_tool_name(tool)
+        if name is None or name not in _TOOL_ROLES:
+            continue
+        ref = _str_or_none(args.get("artifact_id"))
+        if ref:
+            refs.add(ref.lower())
+    return refs
 
 
 def has_artifact_uses(parts: Any) -> bool:
@@ -345,13 +456,17 @@ def resolve_artifact(ref: str, user: Any) -> dict[str, Any] | None:
         return None
 
 
-class _Resolved:
-    """One resolution per distinct ref per call — a turn pages the same
-    artifact several times, and a conversation reads it on every turn."""
+class ArtifactResolver:
+    """One resolution per distinct ref — a turn pages the same artifact
+    several times, a conversation reads it on every turn, and a history
+    reload projects every assistant row of it. Built once per live frame
+    and once per ``GET /sessions/{id}/messages`` request and handed to both
+    derivations (review on PR E: a fresh cache per row was one repository
+    lookup per row per artifact, on the event loop)."""
 
-    def __init__(self, user: Any, resolver: Resolver) -> None:
+    def __init__(self, user: Any, resolver: Resolver | None = None) -> None:
         self._user = user
-        self._resolver = resolver
+        self._resolver = resolver or resolve_artifact
         self._cache: dict[str, dict[str, Any] | None] = {}
 
     def __call__(self, ref: str) -> dict[str, Any] | None:
@@ -380,7 +495,12 @@ def _artifact_claim(res: dict[str, Any], *, version: int | None, query: str | No
 
 
 def attach_artifact_sources(
-    sources: dict[str, Any], parts: Any, user: Any, *, resolver: Resolver | None = None
+    sources: dict[str, Any],
+    parts: Any,
+    user: Any,
+    *,
+    resolver: Resolver | None = None,
+    cache: ArtifactResolver | None = None,
 ) -> dict[str, Any]:
     """Append the artifacts this turn READ to a serialized verdict's claims.
 
@@ -400,7 +520,7 @@ def attach_artifact_sources(
     reads = [u for u in artifact_uses(parts) if u.role == ROLE_READ]
     if not reads:
         return sources
-    resolve = _Resolved(user, resolver or resolve_artifact)
+    resolve = cache or ArtifactResolver(user, resolver)
     by_artifact: dict[str, dict[str, Any]] = {}
     versions: dict[str, int | None] = {}
     queries: dict[str, dict[str, str | None]] = {}
@@ -410,7 +530,8 @@ def attach_artifact_sources(
             continue
         aid = res["artifact_id"]
         by_artifact.setdefault(aid, res)
-        if use.version is not None and (versions.get(aid) is None or use.version > versions[aid]):
+        seen = versions.get(aid)
+        if use.version is not None and (seen is None or use.version > seen):
             versions[aid] = use.version
         else:
             versions.setdefault(aid, None)
@@ -452,6 +573,7 @@ def conversation_artifacts(
     *,
     subject_ref: str | None = None,
     resolver: Resolver | None = None,
+    cache: ArtifactResolver | None = None,
 ) -> list[dict[str, Any]]:
     """One row per artifact the conversation touched, writes first.
 
@@ -467,9 +589,11 @@ def conversation_artifacts(
     deep link on the reader host). Rows that made a write rank above rows
     that were only read or discussed; ties keep first-touch order.
     ``resolver`` defaults to :func:`resolve_artifact`, looked up at call
-    time so a test can substitute the module attribute.
+    time so a test can substitute the module attribute; ``cache`` is a
+    request-scoped :class:`ArtifactResolver` shared with
+    :func:`attach_artifact_sources` (it wins over ``resolver``).
     """
-    resolve = _Resolved(user, resolver or resolve_artifact)
+    resolve = cache or ArtifactResolver(user, resolver)
     rows: dict[str, dict[str, Any]] = {}
     order: list[str] = []
 
@@ -541,7 +665,9 @@ __all__ = [
     "ROLE_DISCUSSED",
     "ROLE_NEW_VERSION",
     "ROLE_READ",
+    "ArtifactResolver",
     "ArtifactUse",
+    "artifact_refs_in_calls",
     "artifact_uses",
     "attach_artifact_sources",
     "conversation_artifacts",

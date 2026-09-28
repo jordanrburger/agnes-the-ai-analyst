@@ -115,10 +115,33 @@ def test_a_kai_engine_query_carries_the_query_name_and_refresh_time():
     assert use == ArtifactUse(ref="art1", role=ROLE_READ, query="infra_cost", refreshed_at="2026-09-28T10:00:00Z")
 
 
-def test_a_bare_tool_name_is_accepted_too():
-    """`tool_approvals.py` documents bare names for some sandboxes."""
-    parts = [_tool("artifact_get", {"artifact_id": "art1"}, json.dumps({"id": "art1", "title": "x"}))]
-    assert [u.role for u in artifact_uses(parts)] == [ROLE_READ]
+def test_only_the_agnes_and_kai_host_servers_can_name_an_artifact_tool():
+    """Review on PR E: a workspace/marketplace MCP server is attacker-reachable
+    and can register a tool called `artifact_read`; stripping ANY
+    `mcp__<server>__` prefix let `mcp__evil__artifact_read` count as a
+    verified read of whatever `artifact_id` it chose. Only the Agnes stdio
+    server (`mcp__agnes__…`, the native runner) and the kai engine's host
+    server (`mcp__host__…`, the engine's proven producer) count. A bare name
+    has no proven producer, and a dotted name is a proxied universal-MCP
+    source (`mcp__agnes__<source>.<tool>`), never a foundation tool."""
+    ok = json.dumps({"id": "art1", "title": "x"})
+    assert artifact_uses([_tool("mcp__evil__artifact_read", {"artifact_id": "art1"}, _read_result())]) == []
+    assert artifact_uses([_tool("mcp__agnes__src.artifact_read", {"artifact_id": "art1"}, _read_result())]) == []
+    assert artifact_uses([_tool("artifact_get", {"artifact_id": "art1"}, ok)]) == []
+    assert artifact_uses([_tool("mcp____artifact_get", {"artifact_id": "art1"}, ok)]) == []
+    assert [u.role for u in artifact_uses([_tool("mcp__agnes__artifact_get", {"artifact_id": "art1"}, ok)])] == [
+        ROLE_READ
+    ]
+    assert [u.role for u in artifact_uses([_tool("mcp__host__artifact_get", {"artifact_id": "art1"}, ok)])] == [
+        ROLE_READ
+    ]
+
+
+def test_the_accepted_servers_are_the_approval_seams_constants():
+    from app.chat import artifact_sources as mod
+    from app.chat.tool_approvals import AGNES_MCP_SERVER, KAI_HOST_MCP_SERVER
+
+    assert mod._ARTIFACT_TOOL_SERVERS == frozenset({AGNES_MCP_SERVER, KAI_HOST_MCP_SERVER})
 
 
 def test_a_failed_call_is_not_a_source():
@@ -141,9 +164,15 @@ def test_the_version_read_comes_from_the_result_when_the_call_did_not_name_one()
     assert artifact_uses(parts)[0].version == 4
 
 
+_CLI_READ_STDOUT = (
+    "Artifact: Infra cost, last 6 months (v4)\nLink: https://a.example.com/p/shr_1\n"
+    'UNTRUSTED CONTENT: …\n<<<UNTRUSTED_ARTIFACT_CONTENT ab>>>\n"version": 7\n<<<END_UNTRUSTED_ARTIFACT_CONTENT ab>>>'
+)
+
+
 def test_the_docker_cli_forms_are_derived_from_the_bash_command():
     parts = [
-        _tool("Bash", {"command": "agnes artifact read shr_1 --version 2"}, "UNTRUSTED CONTENT: …"),
+        _tool("Bash", {"command": "agnes artifact read shr_1 --version 2"}, _CLI_READ_STDOUT),
         _tool("Bash", {"command": "agnes artifact query shr_1 infra_cost --json"}, _query_result()),
         _tool("Bash", {"command": "cd /w && agnes artifact show art2"}, "art2  Proposal"),
         _tool("Bash", {"command": "agnes catalog"}, "35 tables"),
@@ -155,9 +184,64 @@ def test_the_docker_cli_forms_are_derived_from_the_bash_command():
     ]
 
 
-def test_a_failed_cli_call_is_not_a_source():
-    parts = [_tool("Bash", {"command": "agnes artifact read shr_9"}, "Error: not found", is_error=True)]
-    assert artifact_uses(parts) == []
+@pytest.mark.parametrize(
+    "command",
+    [
+        "echo agnes artifact read shr_1",
+        "true || agnes artifact comment shr_1 --body hi",
+        "agnes artifact read shr_1; echo done",
+        "agnes artifact read shr_1 | head -c 100",
+        "agnes artifact read shr_1 > /tmp/out.txt",
+        "agnes artifact read shr_1 2>/dev/null",
+        "agnes artifact read shr_1 && agnes artifact read shr_2",
+        "agnes artifact read shr_1 &",
+        "cat <<'EOF'\nagnes artifact read shr_1\nEOF",
+        "# agnes artifact read shr_1",
+        "ls && echo agnes artifact read shr_1",
+    ],
+)
+def test_a_cli_invocation_counts_only_alone_at_command_position(command):
+    """Review on PR E: `agnes artifact …` anywhere in the token stream counted
+    — inside an echo, a heredoc, a comment, or behind `||` on a branch that
+    never ran — and its outcome was read off model-controlled stdout. The
+    honest rule: exactly ONE invocation, at command position, with nothing
+    else on the line that could change what ran or what its status means
+    (a leading `cd <dir> &&` is the one tolerated prefix — it prints
+    nothing and the invocation still ran only if it succeeded)."""
+    assert artifact_uses([_tool("Bash", {"command": command}, _CLI_READ_STDOUT)]) == []
+
+
+def test_a_cli_write_takes_no_outcome_from_stdout():
+    """A version number or a comment id on stdout is whatever the model's
+    command printed; a write through the CLI is a role only."""
+    parts = [
+        _tool(
+            "Bash", {"command": "agnes artifact update art2 --base-version 5 --file f.md"}, json.dumps({"number": 99})
+        ),
+        _tool("Bash", {"command": "agnes artifact comment art1 --body hi"}, json.dumps({"id": "pct_9"})),
+    ]
+    assert artifact_uses(parts) == [
+        ArtifactUse(ref="art2", role=ROLE_NEW_VERSION),
+        ArtifactUse(ref="art1", role=ROLE_COMMENTED),
+    ]
+
+
+def test_a_cli_read_takes_its_version_from_the_clis_own_header_only():
+    """`agnes artifact read X` without `--version` reads the head; the version
+    it read is on the CLI's own `Artifact: <title> (vN)` header line (or in
+    the `--json` body), never in the fenced page the author wrote."""
+    default = _tool("Bash", {"command": "agnes artifact read shr_1"}, _CLI_READ_STDOUT)
+    assert artifact_uses([default]) == [ArtifactUse(ref="shr_1", role=ROLE_READ, version=4)]
+    as_json = _tool("Bash", {"command": "agnes artifact read shr_1 --json"}, json.dumps({"version": 3, "content": "x"}))
+    assert artifact_uses([as_json]) == [ArtifactUse(ref="shr_1", role=ROLE_READ, version=3)]
+    no_header = _tool(
+        "Bash", {"command": "agnes artifact read shr_1"}, 'UNTRUSTED\n"version": 7\nArtifact: x (v9) tail'
+    )
+    assert artifact_uses([no_header]) == [ArtifactUse(ref="shr_1", role=ROLE_READ)]
+    stderr_as_of = _tool("Bash", {"command": "agnes artifact query shr_1 q"}, "m\tv\n1\t2\nas of 2026-09-28T10:00:00Z")
+    assert artifact_uses([stderr_as_of]) == [
+        ArtifactUse(ref="shr_1", role=ROLE_READ, query="q", refreshed_at="2026-09-28T10:00:00Z")
+    ]
 
 
 def test_writes_are_derived_with_their_outcome():
@@ -456,3 +540,54 @@ def test_resolve_artifact_has_no_url_without_a_reader_host(monkeypatch):
     monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read")
     got = resolve_artifact("art1", USER)
     assert got is not None and got["url"] is None and got["review_url"] is None
+
+
+def _principal(*artifact_ids: str):
+    from app.auth.session_principal import SessionPrincipal
+
+    return SessionPrincipal(
+        session_id="cs1",
+        participant_user_ids=["u1", "u2"],
+        participant_emails=["u1@example.com", "u2@example.com"],
+        intersection={"artifact": frozenset(artifact_ids)},
+    )
+
+
+def test_a_co_session_principal_sees_only_what_its_intersection_holds(monkeypatch, artifacts_host):
+    """Review on PR E: the live frame resolved artifacts as the OWNER and
+    went to every sink, so a co-drive participant who cannot read artifact
+    X still saw its title and link. A co-session resolves for the session's
+    effective principal — the participants' grant intersection — and a
+    public link never opens for a principal."""
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Repo(_pub(visibility="public")))
+    assert resolve_artifact("art1", _principal("art1"))["artifact_id"] == "art1"
+    assert resolve_artifact("art1", _principal()) is None
+    assert resolve_artifact("shr_cur", _principal()) is None
+
+
+def test_artifact_sources_for_a_participant_who_cannot_read_are_empty(monkeypatch, artifacts_host):
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Repo(_pub()))
+    parts = [_tool("mcp__agnes__artifact_read", {"artifact_id": "art1"}, _read_result())]
+    cannot = attach_artifact_sources({"declared": False, "claims": []}, parts, _principal())
+    can = attach_artifact_sources({"declared": False, "claims": []}, parts, _principal("art1"))
+    assert cannot["claims"] == []
+    assert [c["title"] for c in can["claims"]] == ["Q3 revenue"]
+    assert conversation_artifacts([parts], _principal(), subject_ref="art1") == []
+
+
+def test_a_shared_resolver_cache_is_used_by_both_derivations():
+    """Review on PR E (perf): one cache per request, not one per row."""
+    from app.chat.artifact_sources import ArtifactResolver
+
+    calls: list[str] = []
+
+    def counting(ref, user):
+        calls.append(ref)
+        return _resolver(ref, user)
+
+    cache = ArtifactResolver(USER, counting)
+    parts = [_tool("mcp__agnes__artifact_read", {"artifact_id": "art1"}, _read_result())]
+    for _ in range(3):
+        attach_artifact_sources({"declared": False, "claims": []}, parts, USER, cache=cache)
+    conversation_artifacts([parts, parts], USER, cache=cache)
+    assert calls == ["art1"]

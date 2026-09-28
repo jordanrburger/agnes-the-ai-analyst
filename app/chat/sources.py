@@ -561,6 +561,7 @@ def verify(
     # assistant message of every history read, and a turn with no document
     # claim never needs it.
     document_haystack: tuple[str, str] | None = None
+    artifact_refs: set[str] | None = None
     out: list[SourceClaim] = []
     for c in claims:
         if c.kind not in VERIFIABLE_KINDS and c.kind not in DERIVED_KINDS:
@@ -583,15 +584,17 @@ def verify(
         # turn that looked up something else.
         hay = haystack
         if c.kind == "artifact":
-            # An id or share id is in the call's ARGUMENTS; a title only in
-            # its RESULT (`artifact_get`/`artifact_read` return it), so the
-            # widened haystack, like a document — but no peeling: an id has
-            # no structure, and a title is prose.
-            if document_haystack is None:
-                widened = "\n".join(p for p in (haystack, _tool_call_haystack(tool_results)) if p)
-                document_haystack = (widened, _normalize(widened))
-            hay, _normalized_hay = document_haystack
-            verified = ref in hay
+            # Against the ARGUMENTS of artifact tool calls only — the ids
+            # and share ids the agent actually passed — never a result: a
+            # listing's result names every artifact the caller can see, so
+            # substring containment over results would verify any listed
+            # title (review on PR E). Exact match with the same floor a
+            # derived needle gets: `artifact: a` is not a citation.
+            if artifact_refs is None:
+                from app.chat.artifact_sources import artifact_refs_in_calls
+
+                artifact_refs = artifact_refs_in_calls(tool_calls)
+            verified = len(ref) >= _MIN_DERIVED_NEEDLE and ref in artifact_refs
         elif c.kind == "document":
             needles = _document_needles(ref)
             if document_haystack is None:
