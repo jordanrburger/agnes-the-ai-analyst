@@ -241,7 +241,11 @@ def test_open_in_full_chat_copies_the_whole_transcript_into_a_new_discuss_sessio
     # The companion is never upgraded in place: untouched, still a companion.
     old_row = api["repo"].get_session(companion_id)
     assert old_row.profile == "artifact-companion" and old_row.archived is False
-    assert old_row.profile_context == {"artifact_id": "shr_cur", "version": 2, "agent_id": PIN_ID}
+    assert {k: old_row.profile_context[k] for k in ("artifact_id", "version", "agent_id")} == {
+        "artifact_id": "shr_cur",
+        "version": 2,
+        "agent_id": PIN_ID,
+    }
     assert [m.content for m in api["repo"].list_messages(companion_id)] == [c for _, c in rows]
     # The new session is in the rail (a discuss session is), the companion is not.
     listed = {s["id"] for s in api["client"].get("/api/chat/sessions").json()}

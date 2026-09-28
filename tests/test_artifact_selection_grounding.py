@@ -58,7 +58,7 @@ def world(monkeypatch):
     return state
 
 
-BINDING = CompanionBinding(artifact_id="shr_cur", version=2, agent_id="agent-pin-1")
+BINDING = CompanionBinding(artifact_id="shr_cur", version=2, agent_id="agent-pin-1", pin_fingerprint="f" * 64)
 
 
 def _session(profile="artifact-companion", context=None, email=USER["email"]):
