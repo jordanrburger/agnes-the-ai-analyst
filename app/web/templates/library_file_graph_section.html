@@ -62,11 +62,14 @@
     <p class="kg-elsewhere">
       {{ ico.icon('warning', 12) }}
       <span><span class="kg-attr__k">{{ a.label }}</span> differs elsewhere:
-      {% for other in a.elsewhere %}{% for d in other.documents %}
+      {#- Each value once, its documents comma-separated; values semicolon-separated. -#}
+      {% for other in a.elsewhere %}
         <strong>{{ other.value }}</strong> in
+        {% for d in other.documents -%}
         {% if d.url %}<a href="{{ d.url }}">{{ d.name }}</a>{% else %}{{ d.name }}{% endif %}
-        {%- if d.date %} ({{ d.date }}){% endif %}{{ ';' if not loop.last }}
-      {% endfor %}{{ ';' if not loop.last }}{% endfor %}</span>
+        {%- if d.date %} ({{ d.date }}){% endif %}{{ ', ' if not loop.last }}
+        {%- endfor %}{{ ';' if not loop.last }}
+      {% endfor %}</span>
     </p>
     {% endfor %}
   {% endmacro %}

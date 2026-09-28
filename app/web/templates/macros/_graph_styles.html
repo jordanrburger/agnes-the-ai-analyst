@@ -14,33 +14,29 @@
     background: var(--ds-surface-dim, var(--ds-surface)); border: 1px solid var(--ds-border);
     border-radius: var(--radius-full); padding: 2px 10px;
   }
-  .facts-list { display: flex; flex-direction: column; gap: var(--space-2); }
+  .facts-list { display: flex; flex-direction: column; }
   .facts-loading { color: var(--ds-text-secondary); font-size: 0.9rem; margin: 0; }
-  {# Same card as `.file` above — padding, background, border, radius were
-     already identical; what was missing was the interactive weight (the
-     hover lift), which is what made a fact row read as flat/static text next
-     to the file list's rows. #}
-  .fact-row {
-    padding: var(--space-3) var(--space-4); background: var(--ds-surface);
-    border: 1px solid var(--ds-border); border-radius: var(--radius-lg);
-    transition: border-color .14s ease, box-shadow .14s ease;
-  }
-  .fact-row:hover { border-color: color-mix(in srgb, var(--kind) 35%, var(--ds-border)); box-shadow: var(--ds-shadow-sm); }
-  .fact-row__head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-2); }
+  {# One row per fact, hairline-separated, in the same type scale as the
+     file page's graph card (TEAG-237) below: type as a small muted label,
+     name 14px semibold, counts 12px muted. It used to be a bordered card per
+     fact, which made a long collection a wall of boxes and read as a
+     different product from the file card showing the same concept. #}
+  .fact-row { padding: 7px 0; border-top: 1px solid var(--ds-border-light, var(--ds-border)); }
+  .fact-row:first-child { border-top: 0; }
+  .fact-row__head { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-3); row-gap: 2px; line-height: 1.45; }
   .fact-row__type {
-    font-size: 0.72rem; font-weight: var(--font-medium); text-transform: uppercase; letter-spacing: 0.04em;
-    color: var(--kind); background: color-mix(in srgb, var(--kind) 10%, var(--ds-surface));
-    border-radius: var(--radius-full); padding: 1px 8px;
+    font-size: 11px; font-weight: var(--font-semibold); text-transform: uppercase; letter-spacing: 0.06em;
+    color: var(--ds-text-muted); min-width: 7.5rem;
   }
-  .fact-row__name { font-weight: var(--font-medium); color: var(--ds-text-primary); }
-  .fact-row__meta { font-size: 0.78rem; color: var(--ds-text-muted); margin-left: auto; }
-  .fact-conflict {
-    margin-top: var(--space-2); padding: var(--space-2) var(--space-3);
-    background: var(--ds-warn-bg); border: 1px solid var(--ds-warn-line, var(--ds-border));
-    border-radius: var(--radius-md);
-  }
-  .fact-conflict__key { font-size: 0.78rem; font-weight: var(--font-medium); color: var(--ds-warn-ink); }
-  .fact-conflict__values { margin: var(--space-1) 0 0; padding-left: 1.2em; font-size: 0.82rem; color: var(--ds-text-secondary); }
+  .fact-row__name { font-size: 14px; font-weight: var(--font-semibold); color: var(--ds-text-primary); }
+  .fact-row__meta { font-size: 12px; color: var(--ds-text-muted); margin-left: auto; white-space: nowrap; }
+  .fact-conflict { margin: 2px 0 0; font-size: 12px; line-height: 1.5; color: var(--ds-text-secondary); }
+  .fact-conflict__key { display: inline-flex; align-items: center; gap: 4px; font-weight: var(--font-medium); color: var(--ds-text-secondary); }
+  .fact-conflict__key .ui-ico { color: var(--ds-warn-ink); }
+  .fact-conflict__values { margin: 2px 0 0; padding-left: 1.2em; color: var(--ds-text-secondary); }
+  /* Under the name, not the type label, where there is room for the column. */
+  @media (min-width: 640px) { .fact-conflict { padding-left: calc(7.5rem + var(--space-3)); } }
+  .fact-conflict__values strong { color: var(--ds-text-primary); font-weight: var(--font-semibold); }
   {# The Facts pager is now `detail.pager()` (macros/_detail.html) — the
      SAME control the Files section uses below — so there is no page-local
      `.facts-pager` rule left to keep here. #}
@@ -72,6 +68,8 @@
     display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: baseline; column-gap: var(--space-3);
     padding: 7px 0; line-height: 1.45;
   }
+  /* A finger needs a taller row than a pointer does; desktop keeps its density. */
+  @media (pointer: coarse) { .kg-row__line { padding: 11px 0; } .fact-row { padding: 10px 0; } }
   .kg-row__content { display: flex; flex-wrap: wrap; align-items: baseline; column-gap: var(--space-3); row-gap: 2px; min-width: 0; }
   summary.kg-row__line { cursor: pointer; list-style: none; border-radius: var(--radius-sm); }
   summary.kg-row__line::-webkit-details-marker { display: none; }
