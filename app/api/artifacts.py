@@ -890,9 +890,10 @@ def _ask_embed_allowed(artifact: dict, user: Any) -> bool:
     session are refused by the same rule: the instance switch
     ``artifacts.chat.enabled`` (read per call, never cached) AND the
     artifact's own ``chat_enabled`` opt-in (spec §5.2). Who may ask at all is
-    settled before this is called — the caller has passed ``_require_read``
-    and the restricted-principal refusal — so ``user`` is not consulted
-    here; it stays in the signature for the rule that will narrow it.
+    settled before this is called — the caller has passed
+    ``_embed_read_ctx`` and the restricted-principal refusal — so ``user``
+    is not consulted here; it stays in the signature for the rule that will
+    narrow it.
     """
     from app.instance_config import artifact_chat_enabled
 
@@ -900,8 +901,31 @@ def _ask_embed_allowed(artifact: dict, user: Any) -> bool:
     return bool(artifact.get("chat_enabled")) and artifact_chat_enabled()
 
 
+def _embed_read_ctx(request: Request, user: Any, ref: str, purpose: str) -> tuple[Any, dict, str]:
+    """``(user, artifact, level)`` for a mint — the SAME rule the frame's
+    page applies, which depends on the purpose.
+
+    ``embed`` (the compare modal) keeps ``_require_read``: the internal id
+    and a level of the caller's own. ``ask`` is minted by the companion page,
+    which admits — like "Discuss in Agnes" and the companion binding — a
+    signed-in reader who reaches a public artifact by its CURRENT share id
+    with no grant (``resolve_agent_artifact`` + ``agent_read_level``); gating
+    the mint on the narrower rule rendered that reader the page and then
+    answered its mint 404, so the frame never opened. The page sends the
+    ref it was opened with, so a rotated link cuts the mint off with the
+    page. Unreadable is the same 404 either way.
+    """
+    if purpose != "ask":
+        return _require_read(request, user)
+    pub = pub_access.resolve_agent_artifact(ref)
+    level = pub_access.agent_read_level(user, pub, ref) if pub else None
+    if pub is None or level is None or not pub_access.at_least(level, "read"):
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+    return user, pub, level
+
+
 @router.post("/{artifact_id}/embed-codes", response_model=ArtifactEmbedCodesResponse, response_model_exclude_unset=True)
-def mint_embed_codes(request: Request, body: EmbedCodesBody, ctx: Any = Depends(_require_read)):
+def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, user: Any = Depends(get_current_user)):
     """One-time codes that let this origin frame ``/v/{n}/embed``.
 
     The compare modal and the companion page live on this origin and frame
@@ -932,6 +956,9 @@ def mint_embed_codes(request: Request, body: EmbedCodesBody, ctx: Any = Depends(
     anything else answers ``404 version_not_found``, like an unknown number.
     A UI helper only: an agent or a script reads a version through
     ``/versions/{n}`` or the reader host with its own credentials.
+
+    ``artifact_id`` is the internal id for ``embed``; for ``ask`` it may also
+    be the current share id (``_embed_read_ctx``).
     """
     import json as _json
 
@@ -944,7 +971,7 @@ def mint_embed_codes(request: Request, body: EmbedCodesBody, ctx: Any = Depends(
     from src.artifacts.secrets import embed_code_key, new_handoff_code
     from src.repositories import artifacts_repo
 
-    user, pub, _level = ctx
+    user, pub, _level = _embed_read_ctx(request, user, artifact_id, body.purpose)
     config = instance_config.artifacts_config()
     host = (config.get("host") or "").strip().lower().rstrip(".")
     if not config.get("enabled") or not host:

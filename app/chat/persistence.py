@@ -236,6 +236,16 @@ class ChatRepository:
         assert fetched is not None
         return fetched
 
+    @property
+    def profile_context_supported(self) -> bool:
+        """Whether this backend stores ``chat_sessions.profile_context`` — the
+        companion binding (0171). False on the frozen DuckDB app-state
+        backend, where no companion session can exist (``create_session``
+        refuses one with ``RequiresPostgresBackend``); a route that only
+        makes sense for a companion checks this first and answers the same
+        typed 501 rather than a misleading "not a companion"."""
+        return self._sessions_pg is not None
+
     def get_session(self, chat_id: str) -> Optional[ChatSession]:
         if self._sessions_pg is not None:
             return self._sessions_pg.get_session(chat_id)

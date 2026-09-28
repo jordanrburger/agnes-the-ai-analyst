@@ -12163,6 +12163,9 @@ export interface paths {
          *     anything else answers ``404 version_not_found``, like an unknown number.
          *     A UI helper only: an agent or a script reads a version through
          *     ``/versions/{n}`` or the reader host with its own credentials.
+         *
+         *     ``artifact_id`` is the internal id for ``embed``; for ``ask`` it may also
+         *     be the current share id (``_embed_read_ctx``).
          */
         post: operations["mint_embed_codes_api_artifacts__artifact_id__embed_codes_post"];
         delete?: never;
@@ -13570,6 +13573,47 @@ export interface paths {
         get: operations["memory_next_actions_api_chat_sessions__chat_id__next_actions_memory_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/sessions/{chat_id}/open-in-full-chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open In Full Chat
+         * @description Copy an ``artifact-companion`` conversation into a NEW full-policy
+         *     ``artifact-discuss`` session on the same artifact (Ask Agnes phase 2,
+         *     spec §11 P3): the whole transcript, verbatim, so the reader carries on
+         *     in ``/chat`` with every tool their own chat has. The companion session
+         *     itself is never upgraded in place — it stays what it is, bound to its
+         *     version, and the page can keep using it.
+         *
+         *     Owner-only, and only while the companion's binding still validates
+         *     (``validate_binding`` — the same 404/409 every companion turn answers),
+         *     so a reader who lost the artifact, or whose artifact's chat was turned
+         *     off, cannot use the copy as a way around the gate. The new session is
+         *     created exactly as ``POST /api/chat/sessions`` creates a
+         *     ``{profile: "artifact-discuss", profile_context: {artifact_id}}``
+         *     session — the discuss context rendered as the caller (its own 404),
+         *     the reader's DEFAULT agent, the web surface — and then filled from the
+         *     companion's rows: role, content, parts/tool calls, model and sender;
+         *     token counts are NOT copied (they were spent on the companion and would
+         *     count against the new session's budget twice). Its sandbox sees the
+         *     history through the ordinary restore context when it first spawns.
+         *
+         *     Postgres-only (a companion is): the frozen DuckDB app-state backend
+         *     answers the typed 501.
+         */
+        post: operations["open_in_full_chat_api_chat_sessions__chat_id__open_in_full_chat_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -30814,6 +30858,19 @@ export interface components {
         OntologyImportRequest: {
             /** Text */
             text: string;
+        };
+        /**
+         * OpenInFullChatResponse
+         * @description ``POST /api/chat/sessions/{chat_id}/open-in-full-chat``: the NEW
+         *     session's id and the web page that opens it.
+         */
+        OpenInFullChatResponse: {
+            /** Id */
+            id: string;
+            /** Messages Copied */
+            messages_copied: number;
+            /** Url */
+            url: string;
         };
         /** OwnerOption */
         OwnerOption: {
@@ -56149,7 +56206,9 @@ export interface operations {
             header?: {
                 authorization?: string | null;
             };
-            path?: never;
+            path: {
+                artifact_id: string;
+            };
             cookie?: never;
         };
         requestBody: {
@@ -59029,6 +59088,53 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    open_in_full_chat_api_chat_sessions__chat_id__open_in_full_chat_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenInFullChatResponse"];
                 };
             };
             /** @description Not authenticated */

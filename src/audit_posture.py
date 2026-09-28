@@ -415,6 +415,9 @@ POSTURE: dict[str, str] = {
     "POST /api/chat/sessions": "chat.session.create",
     "POST /api/chat/sessions/{chat_id}/feedback": "chat.feedback",
     "POST /api/chat/sessions/{chat_id}/next-actions/accept": "exempt:noise",
+    # Handler-written (the resource is the NEW session, which the middleware
+    # cannot derive from the path).
+    "POST /api/chat/sessions/{chat_id}/open-in-full-chat": "chat.session.open_in_full_chat",
     "POST /api/chat/sessions/{chat_id}/prepare": "chat.session.prepare",
     "POST /api/chat/sessions/{chat_id}/ticket": "chat.session.ticket",
     "POST /api/chat/status/ticket": "chat.status.ticket",

@@ -642,3 +642,75 @@ def test_code_binding_holds_exactly_like_code_redemption(hosts, monkeypatch):
         {"sb": "code", "cms": now_ms, "org": "session"},
     ):
         assert reader_auth._binding_holds({"bnd": broken}, OWNER) is False, broken
+
+
+# -- who may mint an ask code (C3) ------------------------------------------
+#
+# The companion page and the companion binding both admit a signed-in reader
+# who reaches a PUBLIC artifact through its CURRENT share id with no grant of
+# their own (``agent_read_level``). The ask mint used to gate on
+# ``_require_read`` — internal id + effective level — and answered that same
+# reader 404, so the page rendered and the frame never opened. For
+# ``purpose: "ask"`` the mint now authorises by the same rule the page does;
+# a plain ``embed`` code keeps the narrower rule exactly as it was.
+
+
+@pytest.fixture
+def public_link(instance_artifact):
+    """A public artifact owned by somebody else: the analyst holds no grant
+    and reaches it only by the current share id."""
+    instance_artifact["visibility"] = "public"
+    instance_artifact["status"] = "published"
+    instance_artifact["owner_user_id"] = "somebody-else"
+    return instance_artifact
+
+
+def _mint_by(main: TestClient, ref: str, purpose: str):
+    return main.post(f"/api/artifacts/{ref}/embed-codes", json={"versions": [1], "purpose": purpose})
+
+
+def test_a_public_link_reader_can_mint_an_ask_code_by_the_current_share_id(hosts, public_link):
+    from app.coordination.factory import coordination
+
+    response = _mint_by(hosts["main"], SHARE, "ask")
+    assert response.status_code == 200, response.text
+    code = response.json()["codes"]["1"]
+    stored = json.loads(coordination().kv_get(embed_code_key(code)))
+    # Bound to the artifact's real id and share id, whatever ref minted it.
+    assert stored["artifact_id"] == PUB and stored["share_id"] == SHARE and stored["purpose"] == "ask"
+
+
+def test_a_public_link_reader_cannot_mint_an_ask_code_by_the_internal_id(hosts, public_link):
+    response = _mint_by(hosts["main"], PUB, "ask")
+    assert response.status_code == 404, response.text
+    assert response.json()["detail"]["error"] == "artifact_not_found"
+
+
+def test_a_rotated_link_mints_nothing(hosts, public_link):
+    assert _mint_by(hosts["main"], SHARE, "ask").status_code == 200
+    public_link["share_id"] = "sharE2"
+    assert _mint_by(hosts["main"], SHARE, "ask").status_code == 404
+    assert _mint_by(hosts["main"], "sharE2", "ask").status_code == 200
+
+
+def test_a_plain_embed_code_keeps_the_narrower_rule(hosts, public_link):
+    """The compare modal's code is unchanged: internal id + a level of the
+    caller's own, so a grantless public-link reader gets none either way."""
+    assert _mint_by(hosts["main"], SHARE, "embed").status_code == 404
+    assert _mint_by(hosts["main"], PUB, "embed").status_code == 404
+
+
+def test_an_ask_code_by_share_id_still_needs_the_opt_in(hosts, public_link, chat_switch):
+    public_link["chat_enabled"] = False
+    response = _mint_by(hosts["main"], SHARE, "ask")
+    assert response.status_code == 409 and response.json()["detail"]["error"] == "artifact_chat_disabled"
+    public_link["chat_enabled"] = True
+    chat_switch["on"] = False
+    assert _mint_by(hosts["main"], SHARE, "ask").status_code == 409
+
+
+def test_a_granted_reader_keeps_minting_ask_codes_by_either_ref(hosts, instance_artifact):
+    """The owner (or any grant holder) is unaffected: both refs work for
+    ``ask``, as the internal id always did."""
+    assert _mint_by(hosts["main"], PUB, "ask").status_code == 200
+    assert _mint_by(hosts["main"], SHARE, "ask").status_code == 200

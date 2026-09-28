@@ -15566,6 +15566,30 @@
         "title": "OntologyImportRequest",
         "type": "object"
       },
+      "OpenInFullChatResponse": {
+        "description": "``POST /api/chat/sessions/{chat_id}/open-in-full-chat``: the NEW\nsession's id and the web page that opens it.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "messages_copied": {
+            "title": "Messages Copied",
+            "type": "integer"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "messages_copied"
+        ],
+        "title": "OpenInFullChatResponse",
+        "type": "object"
+      },
       "OwnerOption": {
         "properties": {
           "display_name": {
@@ -57995,9 +58019,18 @@
     },
     "/api/artifacts/{artifact_id}/embed-codes": {
       "post": {
-        "description": "One-time codes that let this origin frame ``/v/{n}/embed``.\n\nThe compare modal and the companion page live on this origin and frame\nthe READER host. A browser does not send the reader host's\n``pub_session`` cookie into a frame whose top-level page is another\nsite, so without this an instance-only artifact could only ever show the\nembed gate there. Each code is:\n\n* single-use (the reader host redeems it with a get-and-delete),\n* alive for ``EMBED_CODE_TTL_SECONDS`` (120 s),\n* bound to this artifact, ONE version, the caller, the reader host and\n  its ``purpose``, and read-only (no menu, no write route; a data token\n  only in ask mode, and a read-only one);\n* stored hashed (``embed_code_key``) and never logged.\n\n``purpose`` is ``embed`` (the compare modal's read-only preview, the\ndefault) or ``ask``: the companion page's frame, which the reader host\nrenders with the reading page's live-data tail and the selection helper\n\u2014 see ``version_embed``. An ``ask`` code names exactly one version and\npasses ``_ask_embed_allowed`` (``409 artifact_chat_disabled`` otherwise).\n\nThe reader host re-checks the caller's CURRENT access and that the\nartifact is not trashed when the code is spent, so a code outlives\nneither a revoked grant nor the bin. Each code is also bound to the\ncredential that minted it, its issue time and the view-as mode\n(``origin_binding``): a logout, a deactivation or a view-as change before\nit is spent leaves it opening nothing. Only a live version is codeable;\nanything else answers ``404 version_not_found``, like an unknown number.\nA UI helper only: an agent or a script reads a version through\n``/versions/{n}`` or the reader host with its own credentials.",
+        "description": "One-time codes that let this origin frame ``/v/{n}/embed``.\n\nThe compare modal and the companion page live on this origin and frame\nthe READER host. A browser does not send the reader host's\n``pub_session`` cookie into a frame whose top-level page is another\nsite, so without this an instance-only artifact could only ever show the\nembed gate there. Each code is:\n\n* single-use (the reader host redeems it with a get-and-delete),\n* alive for ``EMBED_CODE_TTL_SECONDS`` (120 s),\n* bound to this artifact, ONE version, the caller, the reader host and\n  its ``purpose``, and read-only (no menu, no write route; a data token\n  only in ask mode, and a read-only one);\n* stored hashed (``embed_code_key``) and never logged.\n\n``purpose`` is ``embed`` (the compare modal's read-only preview, the\ndefault) or ``ask``: the companion page's frame, which the reader host\nrenders with the reading page's live-data tail and the selection helper\n\u2014 see ``version_embed``. An ``ask`` code names exactly one version and\npasses ``_ask_embed_allowed`` (``409 artifact_chat_disabled`` otherwise).\n\nThe reader host re-checks the caller's CURRENT access and that the\nartifact is not trashed when the code is spent, so a code outlives\nneither a revoked grant nor the bin. Each code is also bound to the\ncredential that minted it, its issue time and the view-as mode\n(``origin_binding``): a logout, a deactivation or a view-as change before\nit is spent leaves it opening nothing. Only a live version is codeable;\nanything else answers ``404 version_not_found``, like an unknown number.\nA UI helper only: an agent or a script reads a version through\n``/versions/{n}`` or the reader host with its own credentials.\n\n``artifact_id`` is the internal id for ``embed``; for ``ask`` it may also\nbe the current share id (``_embed_read_ctx``).",
         "operationId": "mint_embed_codes_api_artifacts__artifact_id__embed_codes_post",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -61937,6 +61970,71 @@
           }
         },
         "summary": "Memory Next Actions",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/chat/sessions/{chat_id}/open-in-full-chat": {
+      "post": {
+        "description": "Copy an ``artifact-companion`` conversation into a NEW full-policy\n``artifact-discuss`` session on the same artifact (Ask Agnes phase 2,\nspec \u00a711 P3): the whole transcript, verbatim, so the reader carries on\nin ``/chat`` with every tool their own chat has. The companion session\nitself is never upgraded in place \u2014 it stays what it is, bound to its\nversion, and the page can keep using it.\n\nOwner-only, and only while the companion's binding still validates\n(``validate_binding`` \u2014 the same 404/409 every companion turn answers),\nso a reader who lost the artifact, or whose artifact's chat was turned\noff, cannot use the copy as a way around the gate. The new session is\ncreated exactly as ``POST /api/chat/sessions`` creates a\n``{profile: \"artifact-discuss\", profile_context: {artifact_id}}``\nsession \u2014 the discuss context rendered as the caller (its own 404),\nthe reader's DEFAULT agent, the web surface \u2014 and then filled from the\ncompanion's rows: role, content, parts/tool calls, model and sender;\ntoken counts are NOT copied (they were spent on the companion and would\ncount against the new session's budget twice). Its sandbox sees the\nhistory through the ordinary restore context when it first spawns.\n\nPostgres-only (a companion is): the frozen DuckDB app-state backend\nanswers the typed 501.",
+        "operationId": "open_in_full_chat_api_chat_sessions__chat_id__open_in_full_chat_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenInFullChatResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Open In Full Chat",
         "tags": [
           "chat"
         ]

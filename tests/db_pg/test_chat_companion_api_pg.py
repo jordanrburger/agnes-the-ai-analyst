@@ -162,3 +162,145 @@ def test_two_readers_keep_their_own_companion_sessions(api):
     second = _post(api, {"artifact_id": "shr_cur", "version": "latest"})
     assert second.status_code == 201, second.text
     assert api["repo"].get_session(first.json()["id"]).archived is False
+
+
+# ---------------------------------------------------------------------------
+# Continue the conversation: the listing projects the bound version (C3)
+# ---------------------------------------------------------------------------
+
+
+def test_the_companion_listing_projects_the_bound_version_and_nothing_else_of_the_binding(api):
+    """The companion page adopts its earlier session only when the row says
+    which version it is bound to. The listing projects exactly that —
+    never the pin. (The subject line's version is PR B's concern.)"""
+    resp = _post(api, {"artifact_id": "shr_cur", "version": 2})
+    assert resp.status_code == 201, resp.text
+    listed = api["client"].get("/api/chat/sessions?profile=artifact-companion&subject=shr_cur")
+    assert listed.status_code == 200, listed.text
+    rows = listed.json()
+    assert [r["id"] for r in rows] == [resp.json()["id"]]
+    assert rows[0]["profile_context"] == {"version": 2}
+    assert "agent_id" not in rows[0]["profile_context"] and "artifact_id" not in rows[0]["profile_context"]
+
+
+def test_a_plain_session_row_carries_no_profile_context(api):
+    created = api["client"].post("/api/chat/sessions", json={"surface": "web"})
+    assert created.status_code == 201, created.text
+    rows = api["client"].get("/api/chat/sessions").json()
+    row = next(r for r in rows if r["id"] == created.json()["id"])
+    assert "profile_context" not in row
+
+
+# ---------------------------------------------------------------------------
+# "Open in full chat" (spec §11 P3)
+# ---------------------------------------------------------------------------
+
+
+def _open_full(api, chat_id: str):
+    return api["client"].post(f"/api/chat/sessions/{chat_id}/open-in-full-chat")
+
+
+def _seed_transcript(api, chat_id: str) -> list[tuple[str, str]]:
+    rows = [
+        ("user", "Selection from the document — verified …\nquote: grew 12 %\n\nWhy did it grow?"),
+        ("assistant", "Because enterprise deals closed in Q3."),
+        ("user", "And the EU?"),
+    ]
+    for role, content in rows:
+        api["repo"].append_message(session_id=chat_id, role=role, content=content, sender_email=READER["email"])
+    return rows
+
+
+def test_open_in_full_chat_copies_the_whole_transcript_into_a_new_discuss_session(api):
+    created = _post(api, {"artifact_id": "shr_cur", "version": 2})
+    assert created.status_code == 201, created.text
+    companion_id = created.json()["id"]
+    rows = _seed_transcript(api, companion_id)
+
+    resp = _open_full(api, companion_id)
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    new_id = body["id"]
+    assert new_id != companion_id
+    assert body["url"] == f"/chat?session={new_id}"
+    assert body["messages_copied"] == 3
+
+    new_row = api["repo"].get_session(new_id)
+    assert new_row is not None and new_row.user_email == READER["email"]
+    # A NEW full-policy session on the same artifact ref, as the reader's
+    # default agent, with no companion binding of its own.
+    assert new_row.profile == "artifact-discuss"
+    assert new_row.profile_subject_id == "shr_cur"
+    assert new_row.agent_id == "reader-default-agent"
+    assert new_row.profile_context is None
+    assert new_row.surface.value == "web"
+    copied = api["repo"].list_messages(new_id)
+    assert [(m.role, m.content) for m in copied] == rows
+    assert all(m.sender_email == READER["email"] for m in copied)
+    assert new_row.message_count == 3
+    # The companion is never upgraded in place: untouched, still a companion.
+    old_row = api["repo"].get_session(companion_id)
+    assert old_row.profile == "artifact-companion" and old_row.archived is False
+    assert old_row.profile_context == {"artifact_id": "shr_cur", "version": 2, "agent_id": PIN_ID}
+    assert [m.content for m in api["repo"].list_messages(companion_id)] == [c for _, c in rows]
+    # The new session is in the rail (a discuss session is), the companion is not.
+    listed = {s["id"] for s in api["client"].get("/api/chat/sessions").json()}
+    assert new_id in listed and companion_id not in listed
+    audits = [a for a in api["state"]["audits"] if a["action"] == "chat.session.open_in_full_chat"]
+    assert len(audits) == 1
+    assert audits[0]["resource"] == f"session:{new_id}"
+    assert audits[0]["params"] == {"source_session_id": companion_id, "messages": 3}
+
+
+def test_open_in_full_chat_copies_an_empty_transcript_too(api):
+    created = _post(api, {"artifact_id": "shr_cur", "version": "latest"})
+    resp = _open_full(api, created.json()["id"])
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["messages_copied"] == 0
+    assert api["repo"].list_messages(resp.json()["id"]) == []
+
+
+def test_open_in_full_chat_refuses_when_the_binding_no_longer_validates(api):
+    """The same gates every companion turn passes: a reader who lost the
+    artifact gets 404, a switched-off chat 409 — and no session is made."""
+    created = _post(api, {"artifact_id": "shr_cur", "version": "latest"})
+    companion_id = created.json()["id"]
+    before = len(api["repo"].list_sessions(READER["email"], include_profiled=True))
+
+    api["state"]["switch"] = False
+    resp = _open_full(api, companion_id)
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"] == {"error": "artifact_chat_disabled"}
+
+    api["state"]["switch"] = True
+    api["state"]["artifacts"] = _ArtifactsRepo(_pub(chat_agent_id=None))
+    resp = _open_full(api, companion_id)
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"] == {"error": "companion_pin_changed"}
+
+    api["state"]["artifacts"] = _ArtifactsRepo(_pub())
+    api["state"]["level"] = None
+    resp = _open_full(api, companion_id)
+    assert resp.status_code == 404, resp.text
+    assert resp.json()["detail"] == {"error": "artifact_not_found"}
+    assert len(api["repo"].list_sessions(READER["email"], include_profiled=True)) == before
+    assert not [a for a in api["state"]["audits"] if a["action"] == "chat.session.open_in_full_chat"]
+
+
+def test_open_in_full_chat_is_for_the_owner_of_a_companion_only(api):
+    created = _post(api, {"artifact_id": "shr_cur", "version": "latest"})
+    companion_id = created.json()["id"]
+    plain = api["client"].post("/api/chat/sessions", json={"surface": "web"}).json()["id"]
+
+    # Not a companion: nothing to open in full — the session is already one.
+    resp = _open_full(api, plain)
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"] == {"error": "not_a_companion_session"}
+    # Unknown session: the ordinary 404.
+    assert _open_full(api, "chat_nope").status_code == 404
+    # Somebody else's companion: the same 404, no existence leak.
+    other = {"id": "pgreader2", "email": "pg-reader2@test.com", "is_admin": False}
+    from app.auth.dependencies import get_current_user
+
+    api["client"].app.dependency_overrides[get_current_user] = lambda: other
+    assert _open_full(api, companion_id).status_code == 404

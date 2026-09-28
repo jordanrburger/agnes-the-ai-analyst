@@ -4263,6 +4263,11 @@ KNOWN_UNTESTED = {
     # tests/test_chat_next_actions_memory.py.
     "GET /api/chat/sessions/{chat_id}/next-actions/memory",
     "POST /api/chat/sessions/{chat_id}/ticket",
+    # Needs a companion session (PG-only binding, doubled artifact +
+    # switch): covered end to end — the 201 copy, the gates, owner-only,
+    # the audit row — in tests/db_pg/test_chat_companion_api_pg.py, and the
+    # DuckDB typed 501 in tests/test_chat_api_companion.py.
+    "POST /api/chat/sessions/{chat_id}/open-in-full-chat",
     # Ticket for the caller's OWN per-user session status stream — same
     # one-shot, coordination-backed ticket mechanism as the session ticket
     # above, no repo of its own. Covered end to end (201 shape, one-shot
