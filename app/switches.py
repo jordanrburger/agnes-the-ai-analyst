@@ -230,7 +230,11 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="chat_stream_block_sealing",
         config_keys=("features", "chat_stream_block_sealing"),
-        env_var="AGNES_CHAT_STREAM_BLOCK_SEALING",
+        # No environment override: a NEW knob is changed by an admin on the
+        # running instance (CLAUDE.md → "New configuration values"), so the
+        # overlay and instance.yaml are its only sources. The resolver and
+        # the /admin flag list both skip an empty name.
+        env_var="",
         kind="bool",
         default=True,
         effect="live",
@@ -249,8 +253,10 @@ SWITCHES: tuple[Switch, ...] = (
             "sealing. Both paths go through the same sanitizing renderer and "
             "the finished bubble is always repainted whole at the end of the "
             "turn, so the switch changes WHEN a block is painted, never what. "
-            "Read per render, so a flip reaches the next streamed answer "
-            "without a reload. The gate is web/gates/chat-stream.spec.ts."
+            "The /chat route stamps the value on the page, so a flip reaches "
+            "every chat opened after the save without a restart; a tab that is "
+            "already open keeps the painter it loaded with until it reloads. "
+            "The gate is web/gates/chat-stream.spec.ts."
         ),
     ),
     Switch(

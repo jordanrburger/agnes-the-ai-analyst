@@ -3075,8 +3075,9 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "every tick — a kill switch in case a streamed answer renders "
                 "wrongly under sealing. Same sanitizing renderer either way, and "
                 "the finished bubble is always repainted whole at the end of the "
-                "turn. Read per render: a flip reaches the next streamed answer "
-                "without a reload."
+                "turn. Stamped on the page by the /chat route: a flip reaches "
+                "every chat opened after the save without a restart; an open tab "
+                "keeps the painter it loaded with until it reloads."
             ),
         },
         "onboarding_enabled": {

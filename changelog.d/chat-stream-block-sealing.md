@@ -4,5 +4,5 @@
 
 ### Added
 
-- `features.chat_stream_block_sealing` (`AGNES_CHAT_STREAM_BLOCK_SEALING`, on by default, editable in `/admin/server-config`): a kill switch that restores the previous whole-answer streaming painter, read per render so a flip reaches the next streamed answer without a reload.
+- `features.chat_stream_block_sealing` (on by default, editable in `/admin/server-config`, no environment override): a kill switch that restores the previous whole-answer streaming painter. The `/chat` route stamps it on the page, so a flip reaches every chat opened after the save without a restart; an open tab keeps the painter it loaded with until it reloads.
 - A frontend gate (`web/gates/chat-stream.spec.ts`) that replays a fixed long answer through the chat page's streaming painter and bounds the markdown parse amplification and DOM churn; the bounds only ever move down.
