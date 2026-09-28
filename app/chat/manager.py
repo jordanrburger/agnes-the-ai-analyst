@@ -7550,8 +7550,18 @@ class ChatManager:
         await self.harvest_session_now(chat_id)
         await self.kill(chat_id, reason=reason)
 
-    async def kill(self, chat_id: str, *, reason: str) -> None:
+    def is_live_here(self, chat_id: str) -> bool:
+        """Whether THIS process holds ``chat_id``'s runner — the one case a
+        release from here frees the session's concurrency slot."""
+        return chat_id in self._live
+
+    async def kill(self, chat_id: str, *, reason: str, revoke_preview_tokens: bool = True) -> None:
         """Tear ``chat_id`` down (or forward a control:kill to its owner).
+
+        ``revoke_preview_tokens=False`` is the narrow release a caller uses
+        when the reader is only LEAVING this session for another (open-in-
+        full-chat): the runner goes, but the reader's ``data-app-preview:*``
+        grants — minted across their chats — are left alone.
 
         Locking (wave-2F final review F2): the whole body runs under
         ``self._get_session_lock(chat_id)`` — the same per-chat_id lock
@@ -7577,7 +7587,7 @@ class ChatManager:
         holders) never call kill() while holding it.
         """
         async with self._get_session_lock(chat_id):
-            await self._kill_locked(chat_id, reason=reason)
+            await self._kill_locked(chat_id, reason=reason, revoke_preview_tokens=revoke_preview_tokens)
 
     def _persist_interrupted_message(self, live: LiveSession, *, reason: str, content: str) -> bool:
         """Persist one assistant row for a turn that did not end normally:
@@ -7708,7 +7718,7 @@ class ChatManager:
         # this session may still hold belong to a runner that is gone.
         self._publish_status(live, outcome="error", state="idle")
 
-    async def _kill_locked(self, chat_id: str, *, reason: str) -> None:
+    async def _kill_locked(self, chat_id: str, *, reason: str, revoke_preview_tokens: bool = True) -> None:
         # Spawn-time profile is no longer needed once the session is torn down;
         # drop it so the map doesn't grow unboundedly with studio usage.
         self._session_profiles.pop(chat_id, None)
@@ -7731,7 +7741,7 @@ class ChatManager:
         # real backstop (a failure here just means the window stays open a
         # little longer, never a hang or an error surfaced to the caller).
         try:
-            session_for_preview = self._repo.get_session(chat_id)
+            session_for_preview = self._repo.get_session(chat_id) if revoke_preview_tokens else None
             if session_for_preview is not None:
                 from app.api.data_apps import revoke_preview_tokens_for_user
                 from src.repositories import users_repo

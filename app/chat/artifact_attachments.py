@@ -208,7 +208,9 @@ def split_attached(text: Any) -> tuple[list[dict[str, Any]], str] | None:
         payload = json.loads(inner)
     except ValueError:
         return None
-    if not isinstance(payload, dict) or not isinstance(payload.get("artifacts"), list):
+    # An empty list is not a block: nothing to show as a chip, and a forged
+    # lead over an empty list must not hide the text after it.
+    if not isinstance(payload, dict) or not isinstance(payload.get("artifacts"), list) or not payload["artifacts"]:
         return None
     items: list[dict[str, Any]] = []
     for raw in payload["artifacts"]:

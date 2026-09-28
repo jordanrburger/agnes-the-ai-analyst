@@ -139,9 +139,8 @@ def test_external_access_deny_closes_the_public_link_but_not_a_grant(world):
 
 
 def test_a_restricted_principal_is_refused_even_with_a_level(world):
-    from app.chat.artifact_attachments import AttachmentRefused, resolve_attachments
-
     from app.auth.session_principal import AgentPrincipal
+    from app.chat.artifact_attachments import AttachmentRefused, resolve_attachments
 
     principal = AgentPrincipal(
         session_id="sess-1", agent_id="agent-1", owner_user_id="owner1", owner_email="owner@test.com", intersection={}
@@ -242,7 +241,11 @@ def test_a_hostile_title_with_a_forged_close_line_stays_inside_the_fence():
 
 def test_split_answers_none_for_anything_not_shaped_like_a_block():
     from app.chat.artifact_attachments import BLOCK_LEAD, split_attached
+    from src.artifacts.agent_access import fence_untrusted
 
+    # An empty list is not a block: nothing to show as a chip, and a forged
+    # lead over an empty list must not hide the text after it.
+    assert split_attached(f"{BLOCK_LEAD} — 0\n{fence_untrusted(json.dumps({'artifacts': []}))}\n\nhidden?") is None
     assert split_attached("plain question") is None
     assert split_attached("") is None
     assert split_attached(None) is None
@@ -251,7 +254,6 @@ def test_split_answers_none_for_anything_not_shaped_like_a_block():
 
 def test_the_session_title_comes_from_the_question_behind_the_block():
     from app.chat.artifact_attachments import render_attached
-
     from app.chat.artifact_selection import GroundedSelection, Selection, question_of, render_grounded
 
     assert question_of(render_attached(_items(), "What changed between them?")) == "What changed between them?"
@@ -333,9 +335,8 @@ class _SessionRepo:
 def test_compose_user_msg_attaches_on_a_plain_session_and_audits_ids_and_count_only(world, monkeypatch):
     import asyncio
 
-    from app.chat.artifact_attachments import split_attached
-
     from app.api import chat as chat_mod
+    from app.chat.artifact_attachments import split_attached
 
     _users(monkeypatch)
     audits: list[dict] = []
@@ -421,3 +422,72 @@ def test_the_audit_action_is_cataloged():
     from src.audit_events import CATALOG
 
     assert CATALOG["chat.artifact_attached"].category == "mutation"
+
+
+# ---------------------------------------------------------------------------
+# Review round: a refusal budget per socket
+# ---------------------------------------------------------------------------
+
+
+def test_the_refusal_budget_trips_after_consecutive_refusals_and_resets_on_a_success():
+    from app.api.chat import _RefusalBudget
+
+    now = [1000.0]
+    b = _RefusalBudget(limit=3, window_s=60, clock=lambda: now[0])
+    assert [b.note_refused() for _ in range(2)] == [False, False]
+    b.note_accepted()
+    assert [b.note_refused() for _ in range(3)] == [False, False, True]
+    assert b.exhausted() is True
+    # Outside the window the count starts over.
+    now[0] += 61
+    assert b.exhausted() is False and b.note_refused() is False
+
+
+def test_compose_user_msg_rate_limits_a_socket_that_keeps_sending_unreadable_refs(world, monkeypatch):
+    """Resolution runs before the sender limits, so a refused frame used to
+    be free: a per-socket budget nacks with `rate_limit` after N consecutive
+    refusals in a short window; an accepted frame resets it."""
+    import asyncio
+
+    from app.api import chat as chat_mod
+
+    _users(monkeypatch)
+    monkeypatch.setattr(chat_mod, "log_safe", lambda **kw: None)
+    now = [1000.0]
+    budget = chat_mod._RefusalBudget(limit=3, window_s=60, clock=lambda: now[0])
+    reasons = []
+    for i in range(4):
+        ws = _Ws()
+        asyncio.run(
+            chat_mod._compose_user_msg(
+                ws,
+                _SessionRepo(),
+                "chat-1",
+                USER["email"],
+                "q",
+                None,
+                raw_artifacts=[{"ref": "art_public"}],
+                client_msg_id=f"s{i}",
+                budget=budget,
+            )
+        )
+        reasons.append(ws.sent[-1]["reason"])
+    assert reasons == ["artifact_not_found", "artifact_not_found", "artifact_not_found", "rate_limit"]
+    # Locked out for the window — a good frame is not even resolved; after
+    # it, an accepted frame clears the count.
+    now[0] += 61
+    ws = _Ws()
+    ok = asyncio.run(
+        chat_mod._compose_user_msg(
+            ws,
+            _SessionRepo(),
+            "chat-1",
+            USER["email"],
+            "q",
+            None,
+            raw_artifacts=[{"ref": "art_granted"}],
+            client_msg_id="s-ok",
+            budget=budget,
+        )
+    )
+    assert ok is not None and budget.exhausted() is False

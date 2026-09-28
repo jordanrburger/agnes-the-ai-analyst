@@ -10,6 +10,7 @@ id_on_postgres``: real router, PG-backed repository, no-op provider.
 
 from __future__ import annotations
 
+from datetime import UTC
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -412,7 +413,7 @@ def test_open_in_full_chat_falls_back_to_the_persisted_tail_when_no_status_was_p
     persisted transcript decides. A user turn with no answer after it is a
     turn in flight — unless it is older than `chat.companion_copy_stale_
     after_seconds`, after which it is taken as abandoned and copied."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     import app.api.chat as chat_mod
 
@@ -440,7 +441,7 @@ def test_open_in_full_chat_falls_back_to_the_persisted_tail_when_no_status_was_p
     with api["repo"]._messages_pg._engine.begin() as conn:
         conn.execute(
             sa.text("UPDATE chat_messages SET created_at = :at WHERE id = :id"),
-            {"at": datetime.now(timezone.utc) - timedelta(seconds=601), "id": stale.id},
+            {"at": datetime.now(UTC) - timedelta(seconds=601), "id": stale.id},
         )
     assert _open_full(api, companion_id).status_code == 201
     assert _open_full(api, companion_id).json()["messages_copied"] == 3
@@ -518,10 +519,14 @@ def _cap_stub(monkeypatch, mgr, *, counted: tuple[str, ...], fits_after_release:
     from app.chat.manager import ConcurrencyCapHit
 
     real_create = mgr.create_session
-    kills: list[tuple[str, str]] = []
+    kills: list[tuple] = []
 
-    async def _kill(chat_id, *, reason):
-        kills.append((chat_id, reason))
+    async def _kill(chat_id, *, reason, revoke_preview_tokens=True):
+        kills.append((chat_id, reason, revoke_preview_tokens))
+
+    # The companion's runner lives on THIS gateway (the only case a release
+    # from here can free a slot).
+    monkeypatch.setattr(mgr, "is_live_here", lambda chat_id: chat_id in counted or not counted)
 
     async def _create(*args, **kwargs):
         if not kills or not fits_after_release:
@@ -549,7 +554,9 @@ def test_open_in_full_chat_releases_the_companions_runner_when_it_holds_the_last
     resp = _open_full(api, companion_id)
     assert resp.status_code == 201, resp.text
     assert resp.json()["messages_copied"] == len(rows)
-    assert kills == [(companion_id, "open_in_full_chat")]
+    # Released narrowly: the row is never archived and the reader's data-app
+    # preview tokens are not revoked for leaving a companion.
+    assert kills == [(companion_id, "open_in_full_chat", False)]
     row = api["repo"].get_session(companion_id)
     assert row is not None and row.archived is False
     assert resp.json()["id"] != companion_id
@@ -584,12 +591,27 @@ def test_open_in_full_chat_retries_once_and_answers_429_when_the_release_did_not
     resp = _open_full(api, companion_id)
     assert resp.status_code == 429, resp.text
     assert resp.json()["detail"]["kind"] == "concurrency_cap"
-    assert kills == [(companion_id, "open_in_full_chat")]
+    assert kills == [(companion_id, "open_in_full_chat", False)]
     assert api["repo"].get_session(companion_id).archived is False
 
 
+def test_open_in_full_chat_does_not_release_a_companion_this_gateway_does_not_hold(api, monkeypatch):
+    """Review: the general kill path archives the row on the cross-gateway
+    branch and revokes preview tokens; the release here is only ever the
+    local runner. A companion counted by the cap but not live on this
+    gateway answers the 429 untouched."""
+    companion_id = _post(api, {"artifact_id": "shr_cur", "version": "latest"}).json()["id"]
+    _seed_transcript(api, companion_id)
+    mgr = api["client"].app.state.chat_manager
+    kills = _cap_stub(monkeypatch, mgr, counted=(companion_id,), fits_after_release=True)
+    monkeypatch.setattr(mgr, "is_live_here", lambda chat_id: False)
+    resp = _open_full(api, companion_id)
+    assert resp.status_code == 429, resp.text
+    assert kills == [] and api["repo"].get_session(companion_id).archived is False
+
+
 def test_the_finder_prefers_the_newest_conversation_that_has_a_message(api):
-    """"New conversation" on the companion page drops the adoption and the
+    """ "New conversation" on the companion page drops the adoption and the
     next Send creates a fresh session; a fresh session the server refused
     before its first message (or one still being created) is EMPTY and
     newer. On reload the page must get the conversation the reader was
