@@ -1182,13 +1182,13 @@
       },
       {
         "id": "color-contrast",
-        "target": "tr:nth-child(11) > td:nth-child(3) > span",
-        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+        "target": "tr:nth-child(11) > td:nth-child(2) > span",
+        "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
       },
       {
         "id": "color-contrast",
-        "target": "tr:nth-child(12) > td:nth-child(2) > span",
-        "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
+        "target": "tr:nth-child(11) > td:nth-child(3) > span",
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
         "id": "color-contrast",
@@ -1297,23 +1297,23 @@
       },
       {
         "id": "color-contrast",
+        "target": "tr:nth-child(22) > td:nth-child(2) > span",
+        "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
+      },
+      {
+        "id": "color-contrast",
         "target": "tr:nth-child(22) > td:nth-child(3) > span",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
         "id": "color-contrast",
-        "target": "tr:nth-child(23) > td:nth-child(2) > span",
+        "target": "tr:nth-child(23) > td:nth-child(3) > span",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
         "id": "color-contrast",
         "target": "tr:nth-child(24) > td:nth-child(2) > span",
         "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
-      },
-      {
-        "id": "color-contrast",
-        "target": "tr:nth-child(24) > td:nth-child(3) > span",
-        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
         "id": "color-contrast",
@@ -1357,6 +1357,11 @@
       },
       {
         "id": "color-contrast",
+        "target": "tr:nth-child(29) > td:nth-child(2) > span",
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+      },
+      {
+        "id": "color-contrast",
         "target": "tr:nth-child(29) > td:nth-child(3) > span",
         "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
       },
@@ -1368,11 +1373,6 @@
       {
         "id": "color-contrast",
         "target": "tr:nth-child(3) > td:nth-child(3) > span",
-        "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
-      },
-      {
-        "id": "color-contrast",
-        "target": "tr:nth-child(30) > td:nth-child(2) > span",
         "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
       },
       {
@@ -1432,12 +1432,12 @@
       },
       {
         "id": "color-contrast",
-        "target": "tr:nth-child(36) > td:nth-child(3) > span",
+        "target": "tr:nth-child(36) > td:nth-child(2) > span",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
         "id": "color-contrast",
-        "target": "tr:nth-child(37) > td:nth-child(2) > span",
+        "target": "tr:nth-child(36) > td:nth-child(3) > span",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
@@ -1447,12 +1447,12 @@
       },
       {
         "id": "color-contrast",
-        "target": "tr:nth-child(38) > td:nth-child(3) > span",
+        "target": "tr:nth-child(38) > td:nth-child(2) > span",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
         "id": "color-contrast",
-        "target": "tr:nth-child(39) > td:nth-child(2) > span",
+        "target": "tr:nth-child(38) > td:nth-child(3) > span",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
@@ -1482,6 +1482,11 @@
       },
       {
         "id": "color-contrast",
+        "target": "tr:nth-child(41) > td:nth-child(2) > span",
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+      },
+      {
+        "id": "color-contrast",
         "target": "tr:nth-child(41) > td:nth-child(3) > span",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
@@ -1497,17 +1502,22 @@
       },
       {
         "id": "color-contrast",
-        "target": "tr:nth-child(44) > td:nth-child(2) > span",
-        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": "tr:nth-child(44) > td:nth-child(3) > span",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
         "id": "color-contrast",
+        "target": "tr:nth-child(45) > td:nth-child(2) > span",
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+      },
+      {
+        "id": "color-contrast",
         "target": "tr:nth-child(45) > td:nth-child(3) > span",
+        "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
+      },
+      {
+        "id": "color-contrast",
+        "target": "tr:nth-child(46) > td:nth-child(3) > span",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
       {
