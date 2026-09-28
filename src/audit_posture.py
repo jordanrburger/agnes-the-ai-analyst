@@ -802,6 +802,11 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/welcome-template": "welcome_template.reset",
     "POST /api/admin/welcome-template/preview": "welcome_template.preview",
     "PUT /api/admin/welcome-template": "welcome_template.update",
+    # -- app.api.web_telemetry (#2951 phase 1) ----------------------------------
+    # Client-measured chat journey timings — no content, no user id, one row
+    # of numbers per sample; there's nothing an admin needs to see PER
+    # request beyond what the aggregate read below already answers.
+    "POST /api/telemetry/web-journeys": "exempt:noise",
     # -- app.auth.mcp_oauth ----------------------------------------------------
     "POST /api/mcp/oauth/consent": "mcp_oauth.consent_decision",
     # -- app.auth.providers.email ----------------------------------------------
@@ -1224,6 +1229,9 @@ READ_POSTURE: dict[str, str] = {
     # Suggested-action chip telemetry (spec 2026-09-16 §1.4) — a cross-user
     # aggregate like chat-cost, so cataloged rather than exempt.
     "GET /api/admin/telemetry/next-actions": "usage.next_actions",
+    # Web-chat journey timings (#2951 phase 1) — a cross-user aggregate like
+    # chat-cost, so cataloged rather than exempt.
+    "GET /api/admin/telemetry/web-journeys": "usage.web_journeys",
     # -- app.api.admin_usage_summary --
     "GET /api/admin/telemetry/facets": "exempt:ui_support",
     "GET /api/admin/telemetry/kpis": "exempt:ui_support",

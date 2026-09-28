@@ -6265,7 +6265,8 @@ export interface paths {
         /**
          * Run Retention Prune
          * @description Trigger the opt-in retention sweep for ``sync_history``,
-         *     ``llm_usage``, ``agent_scope_snapshots``, and ``llm_calls``.
+         *     ``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``, and
+         *     ``web_journeys``.
          *
          *     Wraps :func:`src.audit_retention.run_retention_sweep`. The scheduler
          *     service hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as
@@ -11254,6 +11255,31 @@ export interface paths {
          *       remote/local split). See UsageRepository.summary_query_telemetry (#410).
          */
         get: operations["usage_summary_api_admin_telemetry_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/telemetry/web-journeys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Web Journeys
+         * @description Aggregated p50/p75/p95 (plus mean long-task count, p95 long-task time,
+         *     and p75 layout shift) per client-measured web-chat journey — the server
+         *     side of #2951 phase 1. No per-caller row is ever readable here, only the
+         *     per-journey aggregate the repository computes. Postgres-backed instances
+         *     only (typed 501 otherwise, since the repo dependency above is resolved
+         *     before ``window`` is even validated).
+         */
+        get: operations["web_journeys_api_admin_telemetry_web_journeys_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -20953,6 +20979,35 @@ export interface paths {
          * @description Verify a code to link Telegram account.
          */
         post: operations["telegram_verify_api_telegram_verify_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/telemetry/web-journeys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ingest Web Journeys
+         * @description Store a batch of client-measured journey samples.
+         *
+         *     A restricted principal (co-session / agent-session) is refused like every
+         *     other chat-adjacent write — there is no per-caller meaning to a journey
+         *     timing anyway, but the guard is cheap and consistent. The kill switch
+         *     (``features.web_journey_metrics``) makes this a no-op 204 rather than a
+         *     404/403: the ``/chat`` page only stamps the client instrumentation on
+         *     when the switch is on, but a tab that loaded before an admin flipped it
+         *     off may still have one in-flight request, and that request must not
+         *     error just because the flag changed mid-session.
+         */
+        post: operations["ingest_web_journeys_api_telemetry_web_journeys_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -34139,6 +34194,27 @@ export interface components {
             slack: boolean;
             /** Telegram */
             telegram: boolean;
+        };
+        /** WebJourneySampleIn */
+        WebJourneySampleIn: {
+            /** Duration Ms */
+            duration_ms: number;
+            /**
+             * Journey
+             * @enum {string}
+             */
+            journey: "chat_load" | "chat_new" | "chat_open" | "chat_first_token";
+            /** Layout Shift */
+            layout_shift: number;
+            /** Long Task Ms */
+            long_task_ms: number;
+            /** Long Tasks */
+            long_tasks: number;
+        };
+        /** WebJourneySamplesIn */
+        WebJourneySamplesIn: {
+            /** Samples */
+            samples: components["schemas"]["WebJourneySampleIn"][];
         };
         /** WebhookCreate */
         WebhookCreate: {
@@ -54125,6 +54201,54 @@ export interface operations {
             };
         };
     };
+    web_journeys_api_admin_telemetry_web_journeys_get: {
+        parameters: {
+            query?: {
+                /** @description 1d|7d|30d */
+                window?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_freeze_api_admin_upgrade_freeze_get: {
         parameters: {
             query?: never;
@@ -72869,6 +72993,53 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ingest_web_journeys_api_telemetry_web_journeys_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebJourneySamplesIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {

@@ -1861,6 +1861,13 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # secrets are never written here: `_validate_support_section` refuses
     # them and they live in the vault (`/api/admin/support-secrets`).
     "support",
+    # `retention` carries the opt-in retention-sweep windows
+    # (`retention.<trail>_days`, `src/audit_retention.py`). Only
+    # `web_journeys_days` is declared in `_KNOWN_FIELDS` (so the panel
+    # renders that one field); the sweep's other trails stay
+    # instance.yaml/env-only, unrendered here, same as before this section
+    # existed — declaring one field does not require declaring its siblings.
+    "retention",
     # `artifacts` is editable for `code_review.model` and `status_bars.*` —
     # see `_PARTIALLY_EDITABLE_LOCKED_SECTIONS` below for why its locked
     # switch stays locked.
@@ -2068,6 +2075,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
     "extraction": "live",  # schedule/timeout_s (and the crawler/anonymization keys) are read per call; the on/off state lives on the `sharepoint` switch
     "artifacts": "live",  # its editable leaves, code_review.model (read per review job via review_config() -> artifacts_config() -> get_value()), status_bars.* (read per reader-host request in _status_tail), expiry_reminders.* (read per call via artifacts_config() in ArtifactsService.effective_reminder_days) and usage_telemetry.* (read per send in src/artifacts/usage_telemetry.py's _resolve_send_target()) and chat.enabled (read per call via app/instance_config.py's artifact_chat_enabled()), apply without a restart; _validate_artifacts_section refuses every restart-bound key (enabled/host/object_store)
+    "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     # --- restart: something under the section is built once at boot and
     # never rebuilt from a later save.
     "session_analysis": "restart",  # the scheduler calls build_jobs() ONCE before its loop (services/scheduler/__main__.py::run), so a save that flips `enabled` or changes `interval_minutes` registers no job row until the scheduler restarts. The drivers themselves DO read the config per invocation, which is why "Run now" on /admin/session-analysis works immediately after a save
@@ -2470,6 +2478,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "The retry job is registered when the scheduler starts, so a change here, or "
                 "turning the mirror on for the first time, is retried on the new footing only "
                 "after a scheduler restart. Overridden by AGNES_SUPPORT_RETRY_INTERVAL."
+            ),
+        },
+    },
+    # Only `web_journeys_days` is declared here; the other opt-in retention
+    # windows (sync_history_days, llm_usage_days, ...) predate this section
+    # and stay instance.yaml/env-only — undeclared, so the form does not
+    # render them, exactly as before "retention" became an editable section.
+    "retention": {
+        "web_journeys_days": {
+            "kind": "int",
+            "default": 90,
+            "hint": (
+                "How many days to keep web_journey_samples rows (client-measured "
+                "web-chat journey timings, #2951) before the daily retention-prune "
+                "sweep deletes them. 0 = keep forever. Read fresh by the sweep, so a "
+                "save applies at the next run without a restart."
             ),
         },
     },
@@ -3131,6 +3155,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "turn. Stamped on the page by the /chat route: a flip reaches "
                 "every chat opened after the save without a restart; an open tab "
                 "keeps the painter it loaded with until it reloads."
+            ),
+        },
+        "web_journey_metrics": {
+            "kind": "bool",
+            "default": _flag_default("features", "web_journey_metrics", True),
+            "hint": (
+                "Whether the web chat measures four client-side journeys "
+                "(chat_load, chat_new, chat_open, chat_first_token) and posts "
+                "their timings to POST /api/telemetry/web-journeys — no "
+                "content, no user id. ON by default. Stamped on the /chat "
+                "page gated by BOTH this switch and the app-state backend "
+                "being Postgres (the ingest route and its storage are "
+                "PG-only), so the JS sends nothing on a DuckDB instance even "
+                "with the switch on. Off hides the client-side measurement "
+                "only; the admin read (GET /api/admin/telemetry/web-journeys) "
+                "keeps serving whatever was already recorded."
             ),
         },
         "onboarding_enabled": {
@@ -14517,7 +14557,8 @@ async def run_retention_prune(
     user: dict = Depends(require_admin),
 ):
     """Trigger the opt-in retention sweep for ``sync_history``,
-    ``llm_usage``, ``agent_scope_snapshots``, and ``llm_calls``.
+    ``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``, and
+    ``web_journeys``.
 
     Wraps :func:`src.audit_retention.run_retention_sweep`. The scheduler
     service hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as
@@ -14539,6 +14580,7 @@ async def run_retention_prune(
         get_llm_calls_retention_days,
         get_llm_usage_retention_days,
         get_sync_history_retention_days,
+        get_web_journey_retention_days,
     )
     from src.audit_retention import run_retention_sweep
 
@@ -14548,6 +14590,7 @@ async def run_retention_prune(
         "agent_scope_snapshots": get_agent_scope_snapshots_retention_days(),
         "llm_calls": get_llm_calls_retention_days(),
         "chat_feedback": get_chat_feedback_retention_days(),
+        "web_journeys": get_web_journey_retention_days(),
     }
     result = run_retention_sweep(windows)
 

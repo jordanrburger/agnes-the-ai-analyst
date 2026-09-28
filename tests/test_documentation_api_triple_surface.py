@@ -1888,6 +1888,21 @@ _EXEMPT: dict[str, str] = {
         "above. CLI surface `agnes admin telemetry feedback`. No MCP tool: an "
         "agent has no business reading every user's feedback."
     ),
+    "/api/admin/telemetry/web-journeys": (
+        "admin-only web-chat journey timing telemetry read (#2951 phase 1), "
+        "same reasoning as llm-cost/feedback above. CLI surface `agnes admin "
+        "telemetry web-journeys`. No MCP tool: an agent has no business "
+        "reading every caller's page-load/first-token timings."
+    ),
+    "/api/telemetry/web-journeys": (
+        "the client-side journey-timing beacon itself (#2951 phase 1) — an "
+        "automatic instrumentation POST the browser fires on page load/new "
+        "chat/session open/first token, never a user- or agent-invoked "
+        "action. No CLI surface (nothing to script: a terminal has no DOM to "
+        "measure long tasks or layout shift on) and no MCP tool for the same "
+        "reason an agent has no browser to instrument. The admin-facing "
+        "aggregate read is the triple-surface-classified sibling right above."
+    ),
     "/api/admin/prompts/{kind}": _PROMPTS_REASON,
     "/api/admin/prompts/{kind}/source": _PROMPTS_REASON,
     "/api/admin/prompts/{kind}/bind-git": _PROMPTS_REASON,
