@@ -107,7 +107,7 @@ describe('archetype guard', () => {
       return ok
         ? []
         : [
-            `${rel}: root is ${tags.join(', ') || 'nothing'} — compose IndexPage/DetailPage/FormPage (see .claude/rules/frontend-patterns.md)`,
+            `${rel}: root is ${tags.join(', ') || 'nothing'} — compose IndexPage/DetailPage/FormPage imported from patterns, and declare no local component of that name (see .claude/rules/frontend-patterns.md)`,
           ]
     })
     expect(offenders).toEqual([])
@@ -139,5 +139,15 @@ describe('archetype guard', () => {
     expect(bindings.get('IndexPage')).toBe('IndexPage')
     expect(bindings.get('Listing')).toBe('IndexPage')
     expect(bindings.has('Other')).toBe(false)
+  })
+  it('drops an imported archetype the file also declares, at any depth', () => {
+    // Deliberately scope-blind: a nested `IndexPage` shadows the import only inside its own
+    // function, but the guard rejects the file rather than resolve scopes. The fix is a rename.
+    const shadowed = `import { IndexPage } from '../../patterns'
+      const Route = createFileRoute('/x')({ component: X })
+      function helper() { const IndexPage = () => null; return IndexPage }
+      function X() { return <IndexPage /> }`
+    expect(rootTags(shadowed)).toEqual(['IndexPage'])
+    expect(archetypeBindings(shadowed).has('IndexPage')).toBe(false)
   })
 })

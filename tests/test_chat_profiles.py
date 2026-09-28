@@ -66,3 +66,16 @@ def test_agent_builder_profile_registered():
     assert "builder_patch" in p.claude_md  # the trailer contract lives in the persona
     assert "AskUserQuestion" in p.claude_md  # when to ask, and when not to
     assert p.skill_body.startswith("---\n")
+
+
+def test_artifact_discuss_profile_is_registered_and_takes_context():
+    from app.chat.profile_context import profile_takes_context
+    from app.chat.profiles import ARTIFACT_DISCUSS_SLUG
+
+    p = get_profile("artifact-discuss")
+    assert p is not None
+    assert p.slug == ARTIFACT_DISCUSS_SLUG
+    assert p.skill_name and p.skill_body.startswith("---\n")
+    assert "artifact_read" in p.claude_md
+    assert "artifact_comment" in p.claude_md
+    assert profile_takes_context(ARTIFACT_DISCUSS_SLUG) is True

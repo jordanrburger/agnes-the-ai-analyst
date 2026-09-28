@@ -9,7 +9,10 @@ user sees there, and when to send them.
   dashboard: greeting, composer, task-starter suggestions.
 - `/chats` — every conversation the user has had: search, filter, sort,
   rename, pin, bulk cleanup. "Where did our conversation from last week go?"
-  → here.
+  → here. *Archive* (also the only removal the "⋮" menu offers in the rail
+  and on `/chat`) takes a conversation out of the list but keeps it:
+  *Filter → Archived* shows it and *Restore* brings it back. *Delete*, offered
+  only on this page, removes it and every message in it for good.
 - `/library` — the browse surface for everything the user can have or
   already has. What it holds depends on the instance's
   `named_browse_destinations` switch. **Switch off (default):** one page for

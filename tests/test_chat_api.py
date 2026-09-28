@@ -10,7 +10,6 @@ from __future__ import annotations
 from datetime import UTC
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import duckdb
 import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
@@ -19,7 +18,7 @@ from app.auth.dependencies import get_current_user
 from app.chat.config import ChatConfig
 from app.chat.manager import ChatManager
 from app.chat.persistence import ChatRepository
-from src.db import _ensure_schema
+from tests._system_db import migrated_system_db
 
 # ---------------------------------------------------------------------------
 # Helpers
@@ -58,8 +57,7 @@ def _make_app(*, chat_enabled: bool = True) -> FastAPI:
     app = FastAPI()
     app.include_router(chat_router)
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
 
     if chat_enabled:
@@ -237,6 +235,134 @@ def test_get_messages_exposes_the_submit_id_for_the_callers_own_user_rows_only(a
     assert _own_client_msg_id(_Row(), {"email": "other@example.com"}) is None
 
 
+def test_a_follow_up_verifies_a_document_read_in_an_earlier_turn(api_client: TestClient, logged_in_user):
+    """TEAG-216: turn 1 reads Acme_Report.pdf via a real tool call and cites
+    it — verified. Turn 2 answers from context already in the model's
+    memory, with no new tool call, and cites the SAME document — it must
+    still verify, because the document WAS read earlier in this exact chat.
+    A citation naming something nobody ever touched in the whole session
+    must still come back unverified, so the fix must not turn the badge
+    into a rubber stamp."""
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    repo = api_client.app.state.chat_repo
+    repo.append_message(
+        session_id=c["id"],
+        role="assistant",
+        content="Forte: keep pushing the roadmap.\n\n```sources\ndocument: Acme_Report.pdf\n```\n",
+        tool_calls=[{"tool": "Bash", "args": {"command": "agnes facts search engagement acme"}}],
+        parts=[
+            {
+                "type": "tool",
+                "tool_use_id": "c1",
+                "tool": "Bash",
+                "args": {"command": "agnes facts search engagement acme"},
+                "state": "output-available",
+                "result": "1. Acme_Report.pdf (engagement:acme)",
+                "is_error": False,
+            }
+        ],
+    )
+    repo.append_message(
+        session_id=c["id"],
+        role="assistant",
+        content=(
+            "Shorter version, same source.\n\n```sources\ndocument: Acme_Report.pdf\ndocument: Never_Read.pdf\n```\n"
+        ),
+    )
+
+    rows = api_client.get(f"/api/chat/sessions/{c['id']}/messages").json()
+    assert [claim["verified"] for claim in rows[0]["sources"]["claims"]] == [True], "turn 1 verifies its own reads"
+    follow_up_claims = {claim["ref"]: claim["verified"] for claim in rows[1]["sources"]["claims"]}
+    assert follow_up_claims == {
+        "Acme_Report.pdf": True,
+        "Never_Read.pdf": False,
+    }, "a follow-up must see an earlier turn's tool activity, but still catch a citation nothing ever touched"
+
+
+def test_an_after_id_delta_fetch_still_sees_earlier_tool_activity(api_client: TestClient, logged_in_user):
+    """Devin Review on this PR: `chat.js`'s `_ownRowsAfter` calls this
+    endpoint with `?after_id=<X>` to fetch only what's new since a reconnect
+    — the SQL layer returns just the tail, so an accumulator built only from
+    the returned rows would re-open TEAG-216 for exactly that response. The
+    seed (this chat's recent tail, gathered independently of `after_id`)
+    must close that gap."""
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    repo = api_client.app.state.chat_repo
+    first = repo.append_message(
+        session_id=c["id"],
+        role="assistant",
+        content="Forte: keep pushing the roadmap.\n\n```sources\ndocument: Acme_Report.pdf\n```\n",
+        tool_calls=[{"tool": "Bash", "args": {"command": "agnes facts search engagement acme"}}],
+        parts=[
+            {
+                "type": "tool",
+                "tool_use_id": "c1",
+                "tool": "Bash",
+                "args": {"command": "agnes facts search engagement acme"},
+                "state": "output-available",
+                "result": "1. Acme_Report.pdf (engagement:acme)",
+                "is_error": False,
+            }
+        ],
+    )
+    repo.append_message(
+        session_id=c["id"],
+        role="assistant",
+        content="Shorter version, same source.\n\n```sources\ndocument: Acme_Report.pdf\n```\n",
+    )
+
+    rows = api_client.get(f"/api/chat/sessions/{c['id']}/messages", params={"after_id": first.id}).json()
+    assert len(rows) == 1, "after_id must return only the tail, same as before this fix"
+    claims = {claim["ref"]: claim["verified"] for claim in rows[0]["sources"]["claims"]}
+    assert claims == {"Acme_Report.pdf": True}, (
+        "a delta fetch must still see tool activity from before the cutoff it was given"
+    )
+
+
+def test_an_after_id_seed_does_not_verify_against_a_later_returned_messages_reads(
+    api_client: TestClient, logged_in_user
+):
+    """Devin Review round 2: the seed above must stop AT the cursor, not
+    include the whole recent-tail fetch. A: the after_id cursor, no tool
+    activity of its own. B: cites Roadmap.pdf with no tool call — nothing
+    before it has ever read that file, so it must stay unverified. C: runs
+    the search and cites the same file — its OWN activity verifies it. A
+    request after A returns [B, C]; B must not borrow C's evidence just
+    because both landed in the same response."""
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    repo = api_client.app.state.chat_repo
+    a = repo.append_message(session_id=c["id"], role="assistant", content="Anything.")
+    repo.append_message(
+        session_id=c["id"],
+        role="assistant",
+        content="Roadmap: on track.\n\n```sources\ndocument: Roadmap.pdf\n```\n",
+    )
+    repo.append_message(
+        session_id=c["id"],
+        role="assistant",
+        content="Found it.\n\n```sources\ndocument: Roadmap.pdf\n```\n",
+        tool_calls=[{"tool": "Bash", "args": {"command": "agnes facts search roadmap"}}],
+        parts=[
+            {
+                "type": "tool",
+                "tool_use_id": "c1",
+                "tool": "Bash",
+                "args": {"command": "agnes facts search roadmap"},
+                "state": "output-available",
+                "result": "1. Roadmap.pdf",
+                "is_error": False,
+            }
+        ],
+    )
+
+    rows = api_client.get(f"/api/chat/sessions/{c['id']}/messages", params={"after_id": a.id}).json()
+    assert len(rows) == 2
+    b_claims = {claim["ref"]: claim["verified"] for claim in rows[0]["sources"]["claims"]}
+    c_claims = {claim["ref"]: claim["verified"] for claim in rows[1]["sources"]["claims"]}
+    assert b_claims == {"Roadmap.pdf": False}, "B must not verify against evidence C only produces later"
+    assert c_claims == {"Roadmap.pdf": True}, "C verifies from its own tool activity, unaffected by the fix"
+
+
 def test_wire_timestamps_carry_a_utc_offset(api_client: TestClient, logged_in_user):
     """Sessions and messages must emit offset-bearing datetimes on the wire.
 
@@ -378,20 +504,17 @@ def test_prepare_session_404_for_other_users_session(api_client: TestClient, log
 
 def _make_app_with_fake_provider() -> FastAPI:
     """Like _make_app but wires a real FakeProvider so attach/detach_sink work."""
-    import duckdb
     from fastapi import FastAPI
 
     from app.api.chat import router as chat_router
     from app.chat.config import ChatConfig
     from app.chat.workdir import WorkdirManager
-    from src.db import _ensure_schema
     from tests.chat_fakes import FakeProvider
 
     app = FastAPI()
     app.include_router(chat_router)
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
 
     fake_provider = FakeProvider()
@@ -614,7 +737,10 @@ def test_ws_stream_nacks_a_refused_submit_by_its_client_msg_id(fake_provider_cli
     created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
     chat_id = created["id"]
     ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
-    reason = min(SENDER_LIMIT_REASONS)
+    # A BUDGET reason, picked by name: the set also carries the companion
+    # refusal, which the route names differently (see the next test).
+    reason = "daily_budget_exhausted"
+    assert reason in SENDER_LIMIT_REASONS
 
     async def _refused(*args, **kwargs):
         raise RuntimeError(reason)
@@ -629,6 +755,34 @@ def test_ws_stream_nacks_a_refused_submit_by_its_client_msg_id(fake_provider_cli
             frame = ws.receive_json()
         assert frame["client_msg_id"] == "submit-abc"
         assert frame["reason"] == "sender_limit"
+
+
+def test_ws_stream_nacks_a_companion_refusal_as_companion_access(fake_provider_client: TestClient, monkeypatch):
+    """An `artifact-companion` refusal (Ask Agnes phase 2, B5a) rides the
+    sender-limit path — the socket stays attached, the submit is nacked —
+    but is named for what it is, so a companion page can say "closed" rather
+    than "try again tomorrow"."""
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+
+    async def _refused(*args, **kwargs):
+        from app.chat.manager import CompanionTurnRefused
+
+        raise CompanionTurnRefused("artifact_chat_disabled")
+
+    monkeypatch.setattr(mgr, "send_user_message", _refused)
+
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": "submit-cmp"})
+        frame = ws.receive_json()
+        while frame["type"] != "user_message_nack":
+            frame = ws.receive_json()
+        assert frame["client_msg_id"] == "submit-cmp"
+        assert frame["reason"] == "companion_access"
 
 
 def test_ws_stream_treats_a_marked_publish_failure_as_persisted(fake_provider_client: TestClient, monkeypatch):
@@ -1198,8 +1352,7 @@ def test_chat_requires_rbac_grant():
     app = FastAPI()
     app.include_router(chat_router)
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     app.state.chat_repo = repo
     app.state.chat_manager = _make_mock_manager(repo)
@@ -1312,8 +1465,7 @@ def test_journey_requires_rbac_grant():
     app = FastAPI()
     app.include_router(chat_router)
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     app.state.chat_repo = repo
     app.state.chat_manager = _make_mock_manager(repo)
@@ -1570,9 +1722,9 @@ def test_sessions_page_projects_only_the_returned_rows(api_client: TestClient, l
     calls: list[str] = []
     original = chat_api._session_row
 
-    def _counting(s, cache):
+    def _counting(s, cache, *rest):
         calls.append(s.id)
-        return original(s, cache)
+        return original(s, cache, *rest)
 
     monkeypatch.setattr(chat_api, "_session_row", _counting)
     body = api_client.get("/api/chat/sessions", params={"limit": 2}).json()
@@ -1776,9 +1928,13 @@ def test_messages_page_projects_only_the_returned_rows(api_client: TestClient, l
     calls: list[str] = []
     original = chat_api._message_row
 
-    def _counting(m, user):
+    def _counting(m, user, *args):
+        # TEAG-216: `_message_rows` now calls `_message_row` with two extra
+        # positional accumulators (prior_tool_calls/prior_tool_results) — the
+        # invariant this test pins is the CALL COUNT, so it forwards
+        # whatever it's given rather than pinning the arity too.
         calls.append(m.id)
-        return original(m, user)
+        return original(m, user, *args)
 
     monkeypatch.setattr(chat_api, "_message_row", _counting)
     body = api_client.get(f"/api/chat/sessions/{c['id']}/messages", params={"limit": 2}).json()
@@ -1889,3 +2045,64 @@ def test_a_restored_builder_turn_shows_what_the_owner_typed():
     # ...and a message that merely mentions the words is left alone.
     plain = "Jak Builder: funguje, a co Edited by hand since your last reply?"
     assert own_words(plain) == plain
+
+
+def test_ws_stream_closes_4409_when_a_companion_cannot_be_made_live(fake_provider_client: TestClient, monkeypatch):
+    """A companion whose binding no longer holds is refused at attach (spawn,
+    resume, takeover). A dedicated close code — chat.js lists 4409 in
+    WS_CLOSE_REJECTED — rather than uvicorn's generic 1011, which the client
+    would answer with three silent reconnects into the same refusal."""
+    from starlette.websockets import WebSocketDisconnect
+
+    from app.chat.artifact_companion import CompanionRefused
+
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+
+    async def _refused(*args, **kwargs):
+        raise CompanionRefused("artifact_chat_disabled", 409)
+
+    monkeypatch.setattr(mgr, "attach", _refused)
+
+    with pytest.raises(WebSocketDisconnect) as excinfo, fake_provider_client.websocket_connect(ws_url) as ws:
+        frame = ws.receive_json()
+        assert frame["type"] == "error" and frame["kind"] == "companion_access"
+        assert frame["message"]
+        ws.receive_json()
+    assert excinfo.value.code == 4409
+    assert excinfo.value.reason == "companion_access_revoked"
+
+
+def test_ws_stream_nacks_a_companion_refusal_raised_by_the_send_path_spawn(
+    fake_provider_client: TestClient, monkeypatch
+):
+    """``send_user_message`` can spawn/resume before its own gate runs, and
+    that lifecycle refusal is a ``CompanionRefused``, not a RuntimeError:
+    named the same way (``companion_access`` frame + nack), never a generic
+    ``delivery_failed`` the client would retry."""
+    from app.chat.artifact_companion import CompanionRefused
+
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+
+    async def _refused(*args, **kwargs):
+        raise CompanionRefused("companion_pin_changed", 409)
+
+    monkeypatch.setattr(mgr, "send_user_message", _refused)
+
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": "submit-life"})
+        frames = [ws.receive_json(), ws.receive_json()]
+        kinds = {(f.get("type"), f.get("kind"), f.get("reason")) for f in frames}
+        assert ("error", "companion_access", None) in kinds
+        assert ("user_message_nack", None, "companion_access") in kinds
+        assert not any(f.get("kind") == "delivery_failed" for f in frames)
+        nack = next(f for f in frames if f["type"] == "user_message_nack")
+        assert nack["client_msg_id"] == "submit-life"

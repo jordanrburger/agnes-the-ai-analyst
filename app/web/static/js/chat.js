@@ -324,6 +324,8 @@ function _resyncOpenSessionMeta() {
   if (!currentChatId) return;
   const meta = _sessionsCache.find(s => s.id === currentChatId);
   if (!meta) return;
+  // The early deep-link restore had no row to read the subject from either.
+  _syncSubjectLine(meta.subject);
   if (meta.agent_id && !_currentAgentId) {
     _currentAgentId = meta.agent_id;
     _syncAgentIdentity();
@@ -401,7 +403,11 @@ const WS_RECONNECT_FAILED_COPY =
 // failures that a retry genuinely cannot cure are caught at the HTTP mint,
 // where the status IS legible. 4403 belongs to the co-drive ``join`` route,
 // which this handler never opens.
-const WS_CLOSE_REJECTED = new Set([4404]);
+// 4409: an artifact companion the server refused to make live (access,
+// switch, chat_enabled, pin, version — app/api/chat.py's ws_stream/ws_join).
+// The refusal already arrived as a `companion_access` error frame; retrying
+// would only reproduce it.
+const WS_CLOSE_REJECTED = new Set([4404, 4409]);
 // The server's own drain (app/chat/manager.py's ChatShuttingDown) closes
 // with this dedicated code instead of leaving an unhandled exception to
 // uvicorn's generic 1011 — see app/api/chat.py's ws_stream. Retrying INTO a
@@ -872,6 +878,55 @@ function setThreadTitle(title) {
   // across in-page open-session / new-chat transitions. Absent on topnav — no-op.
   const railNewChat = document.getElementById("new-chat");
   if (railNewChat) railNewChat.classList.toggle("on", !title);
+}
+
+/** Longest artifact title the "Discussing" line shows. The server already
+ *  truncates to the same length (`SUBJECT_TITLE_MAX` in
+ *  app/chat/profile_context.py); repeated here because the title is
+ *  untrusted author text and this is the last place it passes through. */
+const SUBJECT_TITLE_MAX = 120;
+
+/** The "Discussing: <title> (vN)" line above a conversation that is ABOUT
+ *  something — today an `artifact-discuss` session opened from an artifact
+ *  reader's "Discuss in Agnes". `subject` is the `{kind, title, version, url}`
+ *  object `POST`/`GET /api/chat/sessions` carry (null for every other
+ *  session, which hides the line). Without it such a session looked exactly
+ *  like the empty chat home and readers thought nothing had happened.
+ *
+ *  The title is untrusted author text: textContent only, never innerHTML.
+ *  The link takes only an http(s) URL, set via `href`. */
+function _syncSubjectLine(subject) {
+  const line = $("chat-subject");
+  const link = $("chat-subject-link");
+  const version = $("chat-subject-version");
+  if (!line || !link || !version) return;
+  if (!subject || subject.kind !== "artifact" || typeof subject.title !== "string") {
+    line.hidden = true;
+    return;
+  }
+  let title = subject.title.trim() || "Untitled artifact";
+  if (title.length > SUBJECT_TITLE_MAX) title = title.slice(0, SUBJECT_TITLE_MAX - 1) + "\u2026";
+  link.textContent = title;
+  const url = typeof subject.url === "string" && /^https?:\/\//.test(subject.url) ? subject.url : "";
+  if (url) link.href = url;
+  else link.removeAttribute("href");
+  version.textContent = Number.isInteger(subject.version) ? `(v${subject.version})` : "";
+  line.hidden = false;
+}
+
+//: The first question a Discuss conversation is pre-filled with.
+const ARTIFACT_STARTER_PROMPT = "Summarize this artifact and its key numbers.";
+
+/** Pre-fill — never send — the composer of a conversation opened by
+ *  `/chat?artifact=`, and focus it. A GET never sends a message on the
+ *  reader's behalf; the reader decides. A composer already holding text (a
+ *  recovered draft) is left alone. */
+function _prefillArtifactStarter() {
+  const ta = $("chat-input");
+  if (!ta || ta.value.trim()) return;
+  _setComposerText(ta, ARTIFACT_STARTER_PROMPT);
+  autosizeComposer();
+  ta.focus();
 }
 
 // ---------- Mermaid diagrams ----------------------------------------------
@@ -2688,8 +2743,10 @@ function _makeSidebarItem(s) {
     li.appendChild(flag);
   }
 
-  // One "⋮" for all three row actions (Pin/Unpin · Rename · Delete), from the
+  // One "⋮" for all three row actions (Pin/Unpin · Rename · Archive), from the
   // shared component so this menu and rail_history.js's are the same menu.
+  // Archive, not Delete: the route is the soft-archive one, and permanent
+  // delete lives on /chats (see chat_row_menu.js's header).
   // Guarded: if the component didn't load the row still opens its conversation.
   if (window.chatRowMenu) {
     li.appendChild(
@@ -2697,7 +2754,7 @@ function _makeSidebarItem(s) {
         session: s,
         onPin: (pinned) => setSessionPinned(s.id, pinned),
         onRename: () => renameSessionPrompt(s),
-        onDelete: () => deleteSession(s.id),
+        onArchive: () => archiveSession(s.id),
       }),
     );
   }
@@ -2817,48 +2874,53 @@ async function renameSessionPrompt(s) {
   await loadSidebar();
 }
 
-/** Soft-archive a session via DELETE /api/chat/sessions/{id}. If the
- *  caller is currently viewing the session they're deleting, swap them
- *  out to the empty-state shell so the main panel doesn't keep
- *  showing a dead conversation.
+/** Archive a session via DELETE /api/chat/sessions/{id} — a SOFT delete: the
+ *  row leaves the history list and stays restorable from /chats → Archived
+ *  (permanent delete is `/permanent`, offered only there). If the caller is
+ *  currently viewing the session they're archiving, swap them out to the
+ *  empty-state shell so the main panel doesn't keep showing a conversation
+ *  that is no longer in the list.
  *
- *  Confirms first: Delete sits in the row menu one keystroke ("D") away
- *  from Pin and Rename, so an unconfirmed destructive action would be a
- *  slip away. Matches rail_history.js's copy of the same flow. */
-async function deleteSession(chatId) {
+ *  Confirms first, unlike /chats' Archive: there an Undo toast brings the row
+ *  back, here nothing lists archived rows, so a slip would send the user to
+ *  another page to recover it. The copy says where. Matches rail_history.js's
+ *  copy of the same flow. */
+async function archiveSession(chatId) {
   if (typeof window.confirmModal === "function") {
     const cached = _sessionsCache.find(s => s.id === chatId);
     const name = (cached && cached.title) || "this conversation";
     const ok = await window.confirmModal({
-      title: "Delete conversation?",
-      message: `"${name}" will be permanently deleted.`,
-      confirmText: "Delete",
-      danger: true,
+      title: "Archive conversation?",
+      message: `"${name}" moves out of your conversation list. You can restore it from Chats → Archived.`,
+      confirmText: "Archive",
+      danger: false, // reversible — confirmModal is destructive by default
     });
     if (!ok) return;
   }
   try {
     await api(`/api/chat/sessions/${chatId}`, { method: "DELETE" });
   } catch (err) {
-    showToast(`Could not delete: ${err.message}`, requestErrorTone(err.status, err.code || err.message));
+    showToast(`Could not archive: ${err.message}`, requestErrorTone(err.status, err.code || err.message));
     return;
   }
   await loadSidebar();
   if (currentChatId === chatId) {
     currentChatId = null;
+    _syncSubjectLine(null);
+    ChatAttachments.setChatId(currentChatId);
     // No conversation is open any more — the status module must stop treating
-    // the deleted one as "on screen" (see openSession for the other half).
+    // the archived one as "on screen" (see openSession for the other half).
     window.agnesSessionStatus?.setCurrent(null);
     // The citation panel is pinned beside ONE answer in this conversation,
     // and the wipe below removes every answer in it. `openSession` closes it
-    // on a switch; deletion is the OTHER way an active session ends, and it
+    // on a switch; archiving is the OTHER way an active session ends, and it
     // used to leave the panel standing next to a new-chat empty state with
-    // every door still carrying the deleted chat's id — a Back link to a
-    // conversation that no longer exists. (Devin Review.)
+    // every door still carrying the archived chat's id — a Back link to a
+    // conversation no longer in the list. (Devin Review.)
     closeCitationPanel(false);
     setCitationReturn(null);
     // Same for the deck pane: its slides and Download link belong to the
-    // deleted conversation.
+    // archived conversation.
     document.dispatchEvent(new CustomEvent("agnes:deck-preview-close"));
     _syncSessionUrl(null);
     markActiveSidebar(null);
@@ -2869,7 +2931,7 @@ async function deleteSession(chatId) {
     setThreadTitle(null);
     showCapabilities();
   }
-  showToast("Conversation deleted", "ok");
+  showToast("Conversation archived", "ok");
 }
 
 /** Toggle the `.is-active` class on the sidebar item matching ``chatId``.
@@ -2912,6 +2974,26 @@ function _takeAgentSlugFromUrl() {
     url.searchParams.delete("agent");
     window.history.replaceState({}, "", url.toString());
     return slug;
+  } catch (_) {
+    return null;
+  }
+}
+
+/** `?artifact=<id>` on /chat — arriving from an artifact reader's "Discuss
+ * with Agnes" action. Read once and consumed the same way
+ * `_takeAgentSlugFromUrl` consumes `?agent=`: only the FIRST session created
+ * on this page load is seeded with the artifact context (the page-load block
+ * below guards on `!currentChatId && !_hadInitialSession`), and the param is
+ * always stripped from the URL so a later reload never re-creates a session
+ * for the same artifact. */
+function _takeArtifactIdFromUrl() {
+  try {
+    const url = new URL(window.location.href);
+    const id = url.searchParams.get("artifact");
+    if (!id) return null;
+    url.searchParams.delete("artifact");
+    window.history.replaceState({}, "", url.toString());
+    return id;
   } catch (_) {
     return null;
   }
@@ -3983,6 +4065,22 @@ function _agentStartMessage(err) {
   return "Could not start a chat with that agent.";
 }
 
+/** Same shape as `_agentStartMessage` — the cap and rate-limit sentences are
+ *  shared — but the `?artifact=` deep link's fallback names what was really
+ *  happening: a `/chat?artifact=` session most often fails to start because
+ *  the caller lost read access to that artifact between opening the reader
+ *  and following its "Discuss with Agnes" link, not a generic agent-start
+ *  failure the reader has no agent to blame for. */
+function _artifactStartMessage(err) {
+  const code = String((err && err.code) || "");
+  const msg = String((err && err.message) || "");
+  if (code === "concurrency_cap") return SAY.conversationCap;
+  if (code || msg.includes("429")) {
+    return chatErrorCopy(msg, code);
+  }
+  return "Could not open a conversation about this artifact — you may not have access to it.";
+}
+
 /** What the LANDING says when a send could not start a conversation, and what
  *  to list under it.
  *
@@ -4091,10 +4189,16 @@ async function _releaseEmptyCurrentSession() {
   }
 }
 
-async function newChat(agentSlug) {
+async function newChat(agentSlug, artifactId) {
   await _releaseEmptyCurrentSession();
   const body = { surface: "web" };
   if (agentSlug) body.agent_slug = agentSlug;
+  if (artifactId) {
+    // Seeds a normal, full-tool session that knows which artifact it is
+    // about — see `_takeArtifactIdFromUrl` and `app/chat/profile_context.py`.
+    body.profile = "artifact-discuss";
+    body.profile_context = { artifact_id: artifactId };
+  }
   const created = await api("/api/chat/sessions", {
     method: "POST",
     body: JSON.stringify(body),
@@ -4126,6 +4230,7 @@ async function newChat(agentSlug) {
     pinned_at: null,
     paused: false,
     status: null,
+    subject: created.subject || null,
   });
   openSession(created.id, created.ws_url);
   // …and show the landing NOW. The session has nothing in it by construction,
@@ -4146,7 +4251,50 @@ async function newChat(agentSlug) {
   await _agentsLoaded;
   const agent = _agentById(created.agent_id);
   if (!(agent && agent.greeting)) showCapabilities();
-  await loadSidebar();
+  // The session is already open at this point (claimed above by
+  // `openSession`) — a sidebar refresh failure here must not reject
+  // `newChat`, or a caller awaiting it (the `/chat?artifact=` deep link)
+  // takes the catch branch and shows a failed-start toast, skipping
+  // `_prefillArtifactStarter`, even though the conversation is live.
+  try {
+    await loadSidebar();
+  } catch (err) {
+    console.warn("chat: sidebar refresh failed after opening new session", err);
+  }
+}
+
+/** A chat_id for an upload that may fire before any session exists (paste,
+ *  drop, or either "+" upload dialog on the fresh landing page — TEAG-212).
+ *  `chat_id` is required and scopes delivery to one conversation, but
+ *  `newChat`/`ensureWsReady` only create that conversation ON SEND — so an
+ *  upload landing here with `currentChatId` still null recorded against an
+ *  empty id, one the real session (created moments later, on send) could
+ *  never match, and the file silently never reached it (#2869). Creating
+ *  the session now, at upload time, instead of waiting for
+ *  send is exactly what "+ New chat" already does before its own landing
+ *  paints — this just does it a little earlier, from the first attachment
+ *  rather than the first click. */
+let _pendingUploadChatId = null;
+async function _ensureUploadChatId() {
+  if (currentChatId) return currentChatId;
+  // Several files dropped/pasted at once each call this independently, with
+  // no `await` between them before the first `newChat()` sets `currentChatId`
+  // — without sharing ONE in-flight call, each file's upload raced its own
+  // `newChat()`, and only the LAST one to finish stayed `currentChatId`,
+  // stranding the earlier files under a chat now abandoned (#2869, round 2).
+  if (!_pendingUploadChatId) {
+    // Same agent `ensureWsReady`'s own no-session branch would pick on
+    // send — a picked-but-unbound agent (the switcher's `choose`, above)
+    // ignored here created the chat under the DEFAULT agent instead, and
+    // the first send then created a SECOND, differently-agent-bound chat
+    // and switched to it, stranding this upload's chat_id in the abandoned
+    // first one (#2869, round 2).
+    _pendingUploadChatId = newChat(_pendingAgentSlug || undefined).finally(() => {
+      _pendingUploadChatId = null;
+    });
+  }
+  await _pendingUploadChatId;
+  return currentChatId;
 }
 
 /** What the transcript on screen was rendered FROM — the conversation and a
@@ -4492,6 +4640,8 @@ function scrollToLatestMessage() {
 function _clearInaccessibleRestore() {
   if (ws) { ws.close(); ws = null; }
   currentChatId = null;
+  _syncSubjectLine(null);
+  ChatAttachments.setChatId(currentChatId);
   window.agnesSessionStatus?.setCurrent(null);
   _syncSessionUrl(null);
   markActiveSidebar(null);
@@ -4636,6 +4786,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // spending the budget it is on.
   if (_switchingSession) _resetWsReconnect();
   currentChatId = chatId;
+  ChatAttachments.setChatId(currentChatId);
   if (_switchingSession) _clearPendingAgent();   // a reconnect keeps the pick — see `_clearPendingAgent`
   // The earliest point this page knows WHICH conversation a message would go
   // to — and for a brand-new chat the only one, since the composer was focused
@@ -4673,6 +4824,8 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // whose title never landed and a session created a moment ago by a starter
   // chip — so the chrome waits for `loadAndRenderHistory` to say which.
   setThreadTitle(meta && meta.title ? meta.title : null);
+  // What it is about ("Discussing: <title> (vN)"), from the same cached row.
+  _syncSubjectLine(meta && meta.subject);
   // Who this conversation runs as. Read from the sidebar row (agent_id is
   // projected by GET /api/chat/sessions) rather than a per-open round-trip;
   // newChat() puts the created row into that cache before calling us, so a
@@ -9477,6 +9630,14 @@ async function ensureWsReady(swapAgent = false, releaseLeaving = false) {
     return;
   } else if (currentChatId) {
     await openSession(currentChatId);
+  } else if (_pendingUploadChatId) {
+    // An upload's own `_ensureUploadChatId` (TEAG-212) is already creating a
+    // chat for this landing — pressing Send in that same window must join
+    // THAT creation, not start an independent one: two concurrent `newChat`
+    // calls each open their own session, and whichever opens last becomes
+    // `currentChatId` while the upload stays scoped to the one it created
+    // itself (#2869, round 5).
+    await _pendingUploadChatId;
   } else {
     // The agent the empty state was showing when the reader hit send. This is
     // the ONLY place a picked agent becomes a session — see the switcher's
@@ -10008,6 +10169,8 @@ async function startNewChatFromGesture() {
     // while the user believes they're starting fresh.
     if (ws) { ws.close(); ws = null; }
     currentChatId = null;
+    _syncSubjectLine(null);
+    ChatAttachments.setChatId(currentChatId);
     window.agnesSessionStatus?.setCurrent(null);
     // "New chat" is an explicit ask for the default agent, so a pick from the
     // previous landing must not survive the failed create either.
@@ -10540,7 +10703,7 @@ function closePalette() {
 })();
 
 // ---------------------------------------------------------------------------
-// §5.3 Co-presence surface — pill, avatar cluster, invite/fork affordances
+// §5.3 Co-presence surface — pill and avatar cluster
 // ---------------------------------------------------------------------------
 
 /** Full re-render of the co-presence host element.
@@ -10557,7 +10720,7 @@ function renderParticipants(participants) {
   renderCoPresence(host, participants);
 }
 
-/** Render the co-drive pill, avatar cluster, and invite/fork button into host. */
+/** Render the co-drive pill and avatar cluster into host. */
 function renderCoPresence(host, participants) {
   // Co-drive pill — styled via inline var(--ds-*) tokens so no raw hex is
   // introduced. chat.css is the canonical place for layout rules.
@@ -10592,25 +10755,12 @@ function renderCoPresence(host, participants) {
   }
   host.appendChild(cluster);
 
-  // Invite (owner) or Fork (collaborator) action button.
-  const isOwner = participants.some(
-    (p) => p.email === currentUserEmail && p.role === "owner",
-  );
-  const btn = document.createElement("button");
-  btn.className = "co-presence-action";
-  btn.style.cssText = (
-    "margin-left:6px;padding:2px 8px;border-radius:var(--ds-radius-sm,4px);" +
-    "border:1px solid var(--ds-border);background:var(--ds-surface);" +
-    "color:var(--ds-text-primary);cursor:pointer;font-size:var(--ds-text-xs,0.75rem);"
-  );
-  if (isOwner) {
-    btn.textContent = "Invite";
-    btn.dataset.action = "invite";
-  } else {
-    btn.textContent = "Fork";
-    btn.dataset.action = "fork";
-  }
-  host.appendChild(btn);
+  // No Invite/Fork control here. The strip only draws inside a co-session,
+  // but invite (POST /api/chat/{id}/invite) forks an owner's PERSONAL session
+  // into a new co-session, so an Invite drawn here would be on the wrong
+  // session; and a button with no click handler is a control that does
+  // nothing. Wire both where they belong when the co-drive web surface is
+  // finished — see tests/test_copresence_web_surface.py.
 }
 
 // ---------------------------------------------------------------------------
@@ -10671,6 +10821,18 @@ const ChatAttachments = (() => {
   let _items = [];
   /** True while this conversation is co-driven — see setCoDrive(). */
   let _coDrive = false;
+  /** The chat this upload belongs to (TEAG-212) — see setChatId(). Uploads
+   *  land in one flat per-user workspace directory, but delivery is scoped
+   *  per chat server-side; without this every paste/drop would be sent with
+   *  no owning chat at all. */
+  let _chatId = null;
+  /** How `_upload` gets a chat_id when none exists yet (fresh landing page,
+   *  TEAG-212) — an injected hook rather than a direct call to the page's
+   *  `newChat`, so this module stays the same self-contained thing the node
+   *  harness runs standalone (see setChatIdResolver()). Defaults to the old
+   *  behavior (just `_chatId`, however it currently stands) until the page
+   *  wires the real one in. */
+  let _resolveChatId = async () => _chatId;
   /** Monotonic id + name disambiguator; never reset, so two screenshots
    *  pasted inside the same second cannot collide on a filename. */
   let _seq = 0;
@@ -10854,15 +11016,22 @@ const ChatAttachments = (() => {
 
   async function _upload(item) {
     try {
+      // A paste/drop can land before any session exists (fresh landing
+      // page) — create one now rather than post with an empty chat_id the
+      // real session, created only on send, could never match. Resolved
+      // through the injected hook rather than a direct global reference —
+      // see `setChatIdResolver` — so this module stays self-contained the
+      // way `setChatId`/`setCoDrive` already keep it.
+      const chatId = await _resolveChatId();
       const fd = new FormData();
       // The third argument is what the server sees as the filename — this is
       // where the sanitized name (not the OS's) is bound to the upload.
       fd.append("file", item.file, item.uploadName);
       fd.append("kind", item.kind);
-      // A brand-new chat has no id yet — omitted, never sent as "null" — so
-      // the server's mid-conversation delivery warning (TEAG-213) can never
-      // fire for a conversation that hasn't started.
-      if (currentChatId) fd.append("chat_id", currentChatId);
+      // `chat_id` is required server-side (TEAG-212 scopes every upload to
+      // one chat) — `_resolveChatId` above already creates one when none
+      // exists yet, so this is never actually empty in practice.
+      fd.append("chat_id", chatId || "");
       const res = await fetch("/api/chat/uploads", {
         method: "POST",
         body: fd,
@@ -11259,6 +11428,49 @@ const ChatAttachments = (() => {
     _coDrive = !!on;
   }
 
+  /** Told which chat this composer belongs to (TEAG-212), so a
+   *  paste/drop upload records the chat that should be allowed to see it.
+   *
+   *  A REAL switch (a live chat, non-null, changing to a DIFFERENT non-null
+   *  one — never the first-ever assignment when `_chatId` was null, which
+   *  is `_ensureUploadChatId` creating THIS chat out of the very upload
+   *  already sitting in `_items`) drops whatever is parked in the shared
+   *  composer strip: each item was scoped, server-side, to the chat_id it
+   *  uploaded under, but the strip itself carries no such tag, so a chip
+   *  parked in chat A and still visible after switching to B sent B a path
+   *  its sandbox — scoped only to A — can never open (#2869, round 2).
+   */
+  function setChatId(id) {
+    const next = id || null;
+    // Leaving a real chat — for another one, or for none at all (a delete,
+    // a failed creation) — must drop the strip either way: the composer is
+    // shared, and a later chat starting from `null` must not inherit chips
+    // scoped to the conversation just left (#2869, round 4). Only the very
+    // first assignment (`_chatId` still null, e.g. an upload that creates
+    // its own session) is exempt, so that upload's own chips survive it.
+    if (_chatId && next !== _chatId && _items.length) {
+      _items = [];
+      _render();
+      showToast("Attachments from the previous conversation were left behind.", "warn");
+    }
+    _chatId = next;
+  }
+
+  /** The chat the strip currently believes it belongs to (TEAG-212) — lets a
+   *  caller with an in-flight async request (the picker's attach) tell a
+   *  stale completion from a current one before inserting a chip. */
+  function getChatId() {
+    return _chatId;
+  }
+
+  /** Told how to get (creating one if needed) a chat_id when none exists yet
+   *  (TEAG-212) — the page wires this to its own session-creation flow once,
+   *  at boot; see `_resolveChatId`'s own comment for why this is a hook
+   *  rather than a direct reference. */
+  function setChatIdResolver(fn) {
+    if (typeof fn === "function") _resolveChatId = fn;
+  }
+
   /** Refuse — with the SAME toast paste/drop show — and return true when this
    *  conversation cannot take an attachment at all. The "+" menu dialogs call
    *  this before uploading: without it a co-drive upload still succeeded
@@ -11311,6 +11523,9 @@ const ChatAttachments = (() => {
     restore,
     settle,
     setCoDrive,
+    setChatId,
+    getChatId,
+    setChatIdResolver,
     refuseIfCoDrive,
     refuseIfFull,
     composeText,
@@ -11323,6 +11538,10 @@ const ChatAttachments = (() => {
   },
   };
 })();
+
+// A paste/drop upload before any session exists gets one now (TEAG-212) —
+// see `_ensureUploadChatId` and `_resolveChatId`'s own comments.
+ChatAttachments.setChatIdResolver(_ensureUploadChatId);
 
 // Gap C (TEAG-126): a 401 mid-submit stashed the draft's already-uploaded
 // attachments with the text; the files still sit in the workspace, only the
@@ -11675,21 +11894,25 @@ if (_recoveredDraftAttachments.length) {
       setSubmitBusy(dataSubmitBtn, true, "Uploading…");
 
       try {
+        // May run before any session exists (fresh landing page) — create
+        // one now so the upload's chat_id matches the one the user actually
+        // ends up in, rather than an empty id the real session (created on
+        // send) could never match (TEAG-212, #2869).
+        const chatId = await _ensureUploadChatId();
         const uploadName = ChatAttachments.uploadName(_dataFile);
         const fd = new FormData();
         // Third argument = the filename the server sees. Without it the OS's
         // own name goes up and a space in it is a 400 (#2184).
         fd.append("file", _dataFile, uploadName);
         fd.append("kind", "data");
+        // `chat_id` is required server-side (TEAG-212) — `_ensureUploadChatId`
+        // above already creates one when none exists yet.
+        fd.append("chat_id", chatId || "");
         if (dataRegisterCb && dataRegisterCb.checked) {
           fd.append("register_as_table", "true");
           const tname = (dataTableNameIn && dataTableNameIn.value.trim()) || "";
           if (tname) fd.append("table_name", tname);
         }
-        // A brand-new chat has no id yet — omitted, never sent as "null" — so
-        // the server's mid-conversation delivery warning (TEAG-213) can never
-        // fire for a conversation that hasn't started.
-        if (currentChatId) fd.append("chat_id", currentChatId);
 
         const res = await fetch("/api/chat/uploads", {
           method: "POST", body: fd, credentials: "same-origin",
@@ -12002,6 +12225,11 @@ if (_recoveredDraftAttachments.length) {
       setSubmitBusy(mediaSubmitBtn, true, "Uploading…");
 
       try {
+        // May run before any session exists (fresh landing page) — create
+        // one now so the upload's chat_id matches the one the user actually
+        // ends up in, rather than an empty id the real session (created on
+        // send) could never match (TEAG-212, #2869).
+        const chatId = await _ensureUploadChatId();
         const kind = _mediaKind(_mediaFile);
         const uploadName = ChatAttachments.uploadName(_mediaFile);
         const fd = new FormData();
@@ -12009,10 +12237,9 @@ if (_recoveredDraftAttachments.length) {
         // own name goes up and a space in it is a 400 (#2184).
         fd.append("file", _mediaFile, uploadName);
         fd.append("kind", kind);
-        // A brand-new chat has no id yet — omitted, never sent as "null" — so
-        // the server's mid-conversation delivery warning (TEAG-213) can never
-        // fire for a conversation that hasn't started.
-        if (currentChatId) fd.append("chat_id", currentChatId);
+        // `chat_id` is required server-side (TEAG-212) — `_ensureUploadChatId`
+        // above already creates one when none exists yet.
+        fd.append("chat_id", chatId || "");
 
         const res = await fetch("/api/chat/uploads", {
           method: "POST", body: fd, credentials: "same-origin",
@@ -12059,6 +12286,207 @@ if (_recoveredDraftAttachments.length) {
     });
   }
 
+  // ── Dialog 4: Attach an existing upload from another chat (TEAG-212) ──────
+  //
+  // An upload is scoped to the chat it landed in (server-side, TEAG-212);
+  // this dialog is the explicit, user-driven way to widen that — never
+  // automatic. GET /api/chat/uploads lists the caller's OWN uploads across
+  // their OWN chats (never another user's); POST .../attach widens the
+  // chosen upload's visibility to include the current chat. No file is
+  // re-uploaded: attaching drops a ready chip straight in, referencing the
+  // same on-disk file the original upload already put in the workspace.
+
+  const EXISTING_OVERLAY   = "chat-upload-existing-overlay";
+  wireCloseButtons(EXISTING_OVERLAY);
+
+  const existingStatusEl = $("chat-existing-status");
+  const existingEmptyEl  = $("chat-existing-empty");
+  const existingListEl   = $("chat-existing-list");
+  const existingErrorEl  = $("chat-existing-error");
+
+  function _fmtWhen(iso) {
+    if (!iso) return "";
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return "";
+    return d.toLocaleDateString(undefined, { year: "numeric", month: "short", day: "numeric" });
+  }
+
+  /** One row: filename, which chat it came from, when, and a button to use
+   *  it here. Built with createElement/textContent throughout — filenames
+   *  and chat ids are caller-controlled but still untrusted-by-origin data
+   *  reaching the DOM. */
+  function _renderExistingRow(upload) {
+    const li = document.createElement("li");
+    li.className = "cloud-chat-existing-upload-row";
+
+    const info = document.createElement("span");
+    info.className = "cloud-chat-existing-upload-info";
+
+    const name = document.createElement("span");
+    name.className = "cloud-chat-existing-upload-name";
+    name.textContent = upload.filename;
+    info.appendChild(name);
+
+    const meta = document.createElement("span");
+    meta.className = "cloud-chat-existing-upload-meta";
+    const already = (upload.visible_chat_ids || []).includes(currentChatId);
+    const when = _fmtWhen(upload.created_at);
+    // The sidebar cache is the only client-side source for a chat's title —
+    // best-effort: an archived or not-yet-loaded origin chat falls back to
+    // the generic label rather than an empty one (#2869:
+    // the row named its origin only as "another conversation", never which).
+    const origin = _sessionsCache.find((s) => s.id === upload.owner_chat_id);
+    const originLabel = origin && origin.title ? `"${origin.title}"` : "another conversation";
+    meta.textContent = already
+      ? "Already available in this conversation"
+      : `From ${originLabel}${when ? " · " + when : ""}`;
+    info.appendChild(meta);
+
+    li.appendChild(info);
+
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "btn btn-secondary cloud-chat-existing-upload-use";
+    if (already) {
+      btn.textContent = "Already here";
+      btn.disabled = true;
+    } else {
+      btn.textContent = "Use here";
+      btn.addEventListener("click", () => _attachExisting(upload, btn));
+    }
+    li.appendChild(btn);
+
+    return li;
+  }
+
+  async function _attachExisting(upload, btn) {
+    // Checked BEFORE attaching, same as the other three upload paths: past
+    // this point the file's visibility already widened server-side and the
+    // dialog closes on its own success toast, so a cap hit after the fact
+    // would read as "it worked" while `restore()` — built for putting an
+    // already-capped batch BACK after a failed send, not for adding a new
+    // item — silently grew the strip past MAX_ITEMS (#2869).
+    // A co-drive sandbox never mounts the personal workspace this endpoint
+    // widens visibility into — the same refusal the paste/drop/dialog paths
+    // already show (#2869, round 6).
+    if (ChatAttachments.refuseIfCoDrive()) return;
+    if (ChatAttachments.refuseIfFull()) return;
+    clearDialogError(existingErrorEl);
+    btn.disabled = true;
+    const originalLabel = btn.textContent;
+    btn.textContent = "Attaching…";
+    try {
+      // May run on the fresh landing page, before any session exists — the
+      // attach endpoint 404s on a null chat_id, so create one first (same
+      // gate as the three upload paths above, TEAG-212).
+      const chatId = await _ensureUploadChatId();
+      const res = await fetch(`/api/chat/uploads/${encodeURIComponent(upload.id)}/attach`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        credentials: "same-origin",
+        body: JSON.stringify({ chat_id: chatId }),
+      });
+      if (!res.ok) {
+        const msg = await requestErrorCopy(res, "Could not attach that file.");
+        showDialogError(existingErrorEl, msg, await _responseTone(res));
+        btn.disabled = false;
+        btn.textContent = originalLabel;
+        return;
+      }
+      const data = await res.json();
+      // The reader may have switched chats while this request was in
+      // flight — the server already widened visibility onto the chat
+      // CAPTURED above, not whatever chat is open now, so inserting a chip
+      // here would name a file the now-current chat's sandbox was never
+      // granted (#2869, round 6). The file is still
+      // attached where it was asked to be; the reader can attach it again
+      // from the picker if that's the conversation they meant.
+      if (ChatAttachments.getChatId() !== chatId) {
+        showToast(`${data.filename} was attached to the other conversation, not this one.`, "warn");
+        closeOverlay(EXISTING_OVERLAY);
+        return;
+      }
+      // A reused file rides neither an engine turn nor a fresh-sandbox
+      // tarball build — both only ever run for a NEW upload — so one too
+      // big for the per-turn cap has no delivery channel into an
+      // already-running engine sandbox at all (#2869, round 6). Toasted
+      // now, same as a fresh oversized upload's dialog success, since
+      // `warningShown` below starts true.
+      if (data.delivery_warning) {
+        showToast(data.delivery_warning, "warn", { durationMs: 9000 });
+      }
+      // Re-checked here, not just at the top: the first check only refuses
+      // a click that was already over the cap — it cannot see a SECOND
+      // row's attach that started concurrently and is only now resolving
+      // (each row has its own button, so both requests can be in flight at
+      // once). The file is already attached server-side either way; this
+      // only decides whether the strip also gets a chip for it now, same
+      // as a paste/drop landing on an already-full strip (#2869, round 7).
+      //
+      // Left OPEN, not closed, and the button left USABLE, not "Already
+      // here" — a closed dialog with a disabled row was a dead end: the
+      // next open renders this row from a fresh list where the server
+      // already reports it visible here, so the row shows "Already here"
+      // and refuses the very retry that would have added the chip once
+      // there was room (round 8). `attach` is idempotent (re-widening an
+      // already-widened set is a no-op), so clicking the SAME button again
+      // after freeing a slot repeats this whole call and succeeds.
+      if (ChatAttachments.refuseIfFull()) {
+        btn.disabled = false;
+        btn.textContent = originalLabel;
+        return;
+      }
+      // Drop it straight in as a ready chip — the file is already on disk
+      // (the flat per-user uploads directory), so there is nothing to
+      // upload; only the visibility just changed server-side.
+      ChatAttachments.restore([
+        {
+          id: `att-existing-${data.id}`,
+          uploadName: data.filename,
+          path: `uploads/${data.filename}`,
+          kind: ChatAttachments._pure.kindFor(data.filename, ""),
+          status: "ready",
+          promise: null,
+          previewUrl: null,
+          error: null,
+          deliveryWarning: data.delivery_warning || null,
+          warningShown: true,
+        },
+      ]);
+      showToast(`${data.filename} is ready to use in this conversation.`, "ok");
+      closeOverlay(EXISTING_OVERLAY);
+    } catch (err) {
+      showDialogError(existingErrorEl, "Could not attach that file: " + String(err));
+      btn.disabled = false;
+      btn.textContent = originalLabel;
+    }
+  }
+
+  async function _loadExistingUploads() {
+    clearDialogError(existingErrorEl);
+    existingListEl.replaceChildren();
+    existingEmptyEl.hidden = true;
+    existingStatusEl.hidden = false;
+    try {
+      const res = await fetch("/api/chat/uploads", { credentials: "same-origin" });
+      if (!res.ok) {
+        const msg = await requestErrorCopy(res, "Could not load your previous uploads.");
+        showDialogError(existingErrorEl, msg, await _responseTone(res));
+        return;
+      }
+      const uploads = await res.json();
+      if (!Array.isArray(uploads) || uploads.length === 0) {
+        existingEmptyEl.hidden = false;
+        return;
+      }
+      existingListEl.replaceChildren(...uploads.map(_renderExistingRow));
+    } catch (err) {
+      showDialogError(existingErrorEl, "Could not load your previous uploads: " + String(err));
+    } finally {
+      existingStatusEl.hidden = true;
+    }
+  }
+
   // ── Wire menu items → dialogs ─────────────────────────────────────────────
 
   if (plusMenu) {
@@ -12075,6 +12503,9 @@ if (_recoveredDraftAttachments.length) {
         } else if (action === "media") {
           resetMediaDialog();
           openOverlay(MEDIA_OVERLAY);
+        } else if (action === "existing") {
+          openOverlay(EXISTING_OVERLAY);
+          _loadExistingUploads();
         }
       };
       item.addEventListener("click", handler);
@@ -12927,25 +13358,39 @@ if (_recoveredDraftAttachments.length) {
   const _hadInitialSession = !!_initialSessionId;
   _maybeOpenInitialSession();
   // `/chat?agent=<slug>` — the Chat button on an agent card. Spawns a session
-  // running AS that agent. Skipped when a session deep-link already claimed
-  // the page, since that names a specific existing conversation.
+  // running AS that agent. `/chat?artifact=<id>` — the artifact reader's
+  // "Discuss with Agnes" action, seeding which artifact the conversation is
+  // about (`artifact-discuss` profile). Both params are consumed here in ONE
+  // `newChat` call — two separate calls would race to claim `currentChatId`
+  // and spawn two sessions. When both are present the artifact wins and the
+  // agent slug is dropped: the artifact-discuss profile would replace the
+  // named agent's persona while keeping its id and scope, an incoherent mix
+  // (a per-artifact agent is the phase-2 pin). Skipped when a session deep-link
+  // already claimed the page, since that names a specific existing
+  // conversation.
   const _agentSlug = _takeAgentSlugFromUrl();
-  if (_agentSlug && !currentChatId && !_hadInitialSession) {
+  const _artifactId = _takeArtifactIdFromUrl();
+  if ((_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession) {
     hideCapabilities();
-    newChat(_agentSlug).catch((err) => {
-      console.error("chat: could not start a session as agent", err);
-      if (!handleExpiredSession(err) && window.appToast) {
-        window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg: _agentStartMessage(err) });
-      }
-      // Put the page back. The dashboard was hidden one line up in anticipation
-      // of a conversation that never opened, and nothing else was going to
-      // restore it — so a stale link (a renamed or deleted agent, which answers
-      // 404, or the concurrency cap, which answers 429) left a BLANK chat page
-      // behind a toast that fades. Same posture as submitUserMessage's own
-      // failure path: nothing started, so hand back the state we came from.
-      showCapabilities();
-      _syncAgentIdentity();
-    });
+    newChat(_artifactId ? null : _agentSlug || null, _artifactId || null)
+      // The conversation is open and its "Discussing" line drawn (from the
+      // created row); offer the first question without sending it.
+      .then(() => { if (_artifactId && currentChatId) _prefillArtifactStarter(); })
+      .catch((err) => {
+        console.error("chat: could not start a session for this deep link", err);
+        if (!handleExpiredSession(err) && window.appToast) {
+          const msg = _artifactId ? _artifactStartMessage(err) : _agentStartMessage(err);
+          window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg });
+        }
+        // Put the page back. The dashboard was hidden one line up in anticipation
+        // of a conversation that never opened, and nothing else was going to
+        // restore it — so a stale link (a renamed or deleted agent, which answers
+        // 404, or the concurrency cap, which answers 429) left a BLANK chat page
+        // behind a toast that fades. Same posture as submitUserMessage's own
+        // failure path: nothing started, so hand back the state we came from.
+        showCapabilities();
+        _syncAgentIdentity();
+      });
   }
   // Chat-driven onboarding — render the journey panel and prime the greeting/
   // gap-resolver hooks. Best-effort: a failure here never blocks the chat.

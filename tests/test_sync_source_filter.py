@@ -24,9 +24,9 @@ import pytest
 
 from app.api import sync as sync_module
 from connectors.bigquery.access import BqAccess, BqProjects
-from src.db import _ensure_schema
 from src.repositories.sync_state import SyncStateRepository
 from src.repositories.table_registry import TableRegistryRepository
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture(autouse=True)
@@ -91,8 +91,7 @@ def _seed_dual_source(conn, tmp_path):
 def test_materialized_pass_source_filter_scopes_to_bigquery(tmp_path, monkeypatch, stub_bq):
     """`source_type='bigquery'` materializes only the BQ row; the Keboola
     materialized row is skipped with reason='source_filter'."""
-    conn = duckdb.connect(str(tmp_path / "system.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "system.duckdb"))
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setattr(
         "app.api.sync.table_registry_repo",
@@ -128,8 +127,7 @@ def test_materialized_pass_source_filter_scopes_to_bigquery(tmp_path, monkeypatc
 def test_materialized_pass_no_filter_processes_all(tmp_path, monkeypatch, stub_bq):
     """No source filter → both materialized rows are processed (BQ via
     _materialize_table, Keboola via the storage-client path)."""
-    conn = duckdb.connect(str(tmp_path / "system.duckdb"))
-    _ensure_schema(conn)
+    conn = migrated_system_db(str(tmp_path / "system.duckdb"))
     monkeypatch.setenv("DATA_DIR", str(tmp_path / "data"))
     monkeypatch.setenv("KEBOOLA_STACK_URL", "https://example.invalid")
     monkeypatch.setenv("KEBOOLA_STORAGE_TOKEN", "fake")

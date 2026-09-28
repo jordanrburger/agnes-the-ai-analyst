@@ -22,7 +22,6 @@ import json
 from pathlib import Path
 from unittest.mock import AsyncMock
 
-import duckdb
 import pytest
 
 from app.chat.config import ChatConfig
@@ -30,7 +29,7 @@ from app.chat.manager import ChatManager
 from app.chat.persistence import ChatRepository
 from app.chat.types import Surface
 from app.chat.workdir import WorkdirManager
-from src.db import _ensure_schema
+from tests._system_db import migrated_system_db
 from tests.chat_fakes import FakeHandle, FakeWS, _wait_until
 
 
@@ -52,8 +51,7 @@ def _workdir_mgr(tmp_path: Path, repo: ChatRepository) -> WorkdirManager:
 @pytest.fixture
 def native(tmp_path: Path):
     """A manager wired to a fake sandbox — the default (non-kai) provider seam."""
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     mgr = ChatManager(
         provider=AsyncMock(),

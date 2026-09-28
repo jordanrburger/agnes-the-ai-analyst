@@ -35,6 +35,11 @@ _COHORT: dict[str, tuple[str, str]] = {
     # tools landed (see test_library_not_exempt_now_that_its_mcp_tools_exist).
     "/api/metrics": ("catalog", "metrics_list"),
     "/api/metrics/{metric_id}": ("catalog", "metric_get"),
+    # Ask Agnes in Artifacts, phase 1 (spec 2026-09-27): an agent's read
+    # surface over one artifact's document text and its live-data query
+    # results (Task 2 REST, Task 3 MCP, Task 4 CLI).
+    "/api/artifacts/{artifact_id}/content": ("artifact read", "artifact_read"),
+    "/api/artifacts/{artifact_id}/data/{name}": ("artifact query", "artifact_query"),
     # Node-graph node types with caller-scoped counts (TCRD-250): the head
     # of the Library's Knowledge tab, and an agent's way to learn which
     # types exist before spending a `graph_search` call. Joins its
@@ -1111,6 +1116,34 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    # Cross-chat upload attach (TEAG-212): widens an EXISTING upload's
+    # visibility into another of the caller's own chats. This is a picker
+    # action bound to the composer's own upload widget — there is no
+    # scriptable analyst task independent of "I am looking at chat B and want
+    # a file from chat A", and no agent-invokable form is needed either: an
+    # agent already reaches every file in ITS OWN chat's sandbox once
+    # uploaded there, and letting it reach into another chat's uploads is
+    # exactly the cross-chat leak this feature exists to close, not open a
+    # second door for.
+    "/api/chat/uploads/{upload_id}/attach": (
+        "composer picker action, not an independent analyst/agent task — see the TEAG-212 comment above"
+    ),
+    # People search (spec 2026-09-25 artifact people sharing, Task 5): backs
+    # the "Add person" type-ahead on the artifact sharing panel — one
+    # keystroke-driven picker query, web UI only. CLI and MCP callers that
+    # want to grant a person already have the address in hand (`agnes
+    # artifact share add <email>` / the corresponding MCP tool take an email
+    # directly) and have no use for a name/email substring type-ahead; a
+    # scriptable "find a user by partial name" task does not exist on either
+    # surface today. Same reasoning as `/api/admin/groups/member-search`
+    # above, narrower in scope (people who could be granted an artifact,
+    # not every user in a group).
+    "/api/artifacts/people": (
+        "type-ahead behind the artifact sharing panel's 'Add person' picker, web UI "
+        "only — CLI/MCP grant flows take an email directly and have no scriptable use "
+        "for a name/email substring search. Same reasoning as "
+        "/api/admin/groups/member-search above."
+    ),
     # Session-facet analysis (design 2026-09-14). All seven routes exist to
     # render and drive ONE admin page (/admin/session-analysis) and nothing
     # else: two aggregate reads whose only consumer is that page's own fetch,
@@ -1486,6 +1519,49 @@ _EXEMPT: dict[str, str] = {
         "blast-radius surface CONTRIBUTING.md's standing exemptions caution "
         "against). The on-demand suggestion itself is triple-surface: "
         "`agnes artifact summary --suggest` / MCP `artifact_suggest_summary`"
+    ),
+    "/api/admin/artifacts/usage-telemetry/headers": (
+        "workspace usage-telemetry OTLP auth headers presence/set/clear "
+        "(design 2026-09-26 §2) — write-only vault write; CLI-reachable via "
+        "`agnes admin artifacts telemetry-headers set|clear|status`, "
+        "deliberately never MCP-exposed. GET (presence-only) is the "
+        "'operator security-posture diagnostics' standing exemption in "
+        "CONTRIBUTING.md (same reasoning as `/api/admin/support-secrets`: it "
+        "reports where the credential that authenticates outbound sends to "
+        "the collector comes from); PUT/DELETE are the 'admin "
+        "credential-provisioning writes' standing exemption (same reasoning "
+        "as `/api/admin/support-secrets/{name}`)"
+    ),
+    "/api/admin/artifacts/usage-telemetry/test": (
+        "one synthetic OTLP record sent to the admin-configured collector "
+        "now (design 2026-09-26 §2) — CLI-reachable via `agnes admin "
+        "artifacts telemetry-test`, deliberately never MCP-exposed per the "
+        "'admin credential-provisioning writes' standing exemption in "
+        "CONTRIBUTING.md (same reasoning as `/api/admin/sso/test-config`: it "
+        "validates the same endpoint+headers config the writes above "
+        "provision, against the live collector)"
+    ),
+    "/api/admin/artifacts/usage-telemetry/status": (
+        "workspace usage-telemetry delivery health (backlog, last "
+        "success/error, paused — design 2026-09-26 §2) — CLI-reachable via "
+        "`agnes admin artifacts telemetry-status`, deliberately never "
+        "MCP-exposed per the 'operator security-posture diagnostics' "
+        "standing exemption in CONTRIBUTING.md: it discloses whether "
+        "outbound delivery to an admin-chosen external collector is healthy"
+    ),
+    "/api/admin/artifacts/code-review/models": (
+        "the option list of the security check's model picker on "
+        "/admin/server-config — instance configuration UI support, like the "
+        "grandfathered GET/POST /api/admin/server-config it feeds; the value "
+        "itself is set through that endpoint (and so through `agnes admin "
+        "config apply`), which runs the same model probe as a guard"
+    ),
+    "/api/admin/artifacts/code-review/test": (
+        "the 'Test model' button next to that picker: one admin-only test "
+        "call to a model before choosing it. Instance configuration, not an "
+        "analyst task, and deliberately no MCP tool (an agent spending model "
+        "calls to poke the provider is no affordance); the save path already "
+        "runs the same probe for every CLI/API caller"
     ),
     "/api/admin/server-config/overlay": (
         "raw editable-section-only instance.yaml overlay — the export "

@@ -28,14 +28,12 @@ import contextlib
 import hashlib
 import hmac
 import json
-import os
 import time
 import uuid
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import AsyncMock, MagicMock
 
-import duckdb
 import httpx
 import pytest
 
@@ -45,9 +43,9 @@ from app.chat.kai_engine_provider import KaiEngineProvider
 from app.chat.manager import ChatManager
 from app.chat.persistence import ChatRepository
 from app.chat.types import Surface
-from app.chat.workdir import WorkdirManager
+from app.chat.workdir import UPLOADS_SYNC_MARKER, WorkdirManager
 from app.coordination.factory import reset_coordination_for_tests
-from src.db import _ensure_schema
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture(autouse=True)
@@ -66,6 +64,29 @@ def _reset_coordination():
     reset_coordination_for_tests()
     yield
     reset_coordination_for_tests()
+
+
+@pytest.fixture(autouse=True)
+def _uploads_visible_everywhere(monkeypatch):
+    """This file tests turn/tarball PACKING mechanics against a fake engine,
+    not TEAG-212 per-chat SCOPING (Postgres-only, covered separately in
+    tests/test_sandbox_uploads_visibility.py and tests/db_pg/test_chat_
+    uploads_pg.py). Without this, every upload written straight to disk here
+    would need a real `chat_uploads` row — pure incidental coupling to a
+    backend these tests otherwise never touch. Patched to "the whole
+    directory is visible", matching the pre-TEAG-212 behavior these tests
+    were written against."""
+    from app.chat import sandbox_uploads
+    from app.chat.workdir import user_uploads_dir
+
+    def _everything(user_email: str, chat_id: str) -> frozenset[str]:
+        uploads = user_uploads_dir(user_email)
+        try:
+            return frozenset(p.name for p in uploads.iterdir() if p.is_file())
+        except OSError:
+            return frozenset()
+
+    monkeypatch.setattr(sandbox_uploads, "visible_upload_names", _everything)
 
 
 # ---------------------------------------------------------------------------
@@ -254,19 +275,23 @@ def _session_dir_with_uploads(tmp_path, monkeypatch):
     """A session dir shaped like ``prepare_session_dir``'s, under a DATA_DIR
     of its own. Returns (session_dir, workspace_uploads).
 
-    The ``uploads`` symlink is written RELATIVE to the server's CWD, which is
-    what ``prepare_session_dir`` does (``DATA_DIR`` is commonly a relative
-    path in development) — so it does not resolve from inside the session dir.
-    A delivery path that opens the link instead of the workspace directory it
-    was made from silently finds nothing, which is exactly how the first cut
-    of this fix passed its tests and delivered no file at all.
+    ``_uploads_dir`` reads the WORKSPACE directory, never the session dir's
+    own ``uploads/`` (that copy — a real directory of per-file symlinks
+    since TEAG-212's ``_sync_visible_uploads`` — only matters to the docker
+    provider's bind mounts; this provider delivers straight from Python, no
+    container filesystem involved). What gates it is
+    ``UPLOADS_SYNC_MARKER``, a file only that sync writes, so a session dir
+    built by hand here has to plant it too or every test through this helper
+    reads as "session has no uploads at all".
     """
     monkeypatch.setenv("DATA_DIR", str(tmp_path))
     workspace_uploads = tmp_path / "users" / "u@x" / "workspace" / "uploads"
     workspace_uploads.mkdir(parents=True)
     session_dir = tmp_path / "users" / "u@x" / "sessions" / "s1"
     session_dir.mkdir(parents=True)
-    os.symlink("users/u@x/workspace/uploads", session_dir / "uploads")
+    session_uploads = session_dir / "uploads"
+    session_uploads.mkdir()
+    (session_uploads / UPLOADS_SYNC_MARKER).touch()
     return session_dir, workspace_uploads
 
 
@@ -473,7 +498,9 @@ def test_a_file_the_tarball_carried_is_neither_re_sent_nor_called_undeliverable(
         small = uploads / "notes.txt"
         small.write_bytes(b"ab")
         chat_id = str(uuid.uuid4())
-        sandbox_uploads.record_archive_uploads(chat_id, sandbox_uploads.list_uploads(uploads))
+        sandbox_uploads.record_archive_uploads(
+            chat_id, sandbox_uploads.list_uploads(uploads, visible_names=frozenset(p.name for p in uploads.iterdir()))
+        )
 
         handle = await provider.spawn(
             workdir=session_dir,
@@ -624,6 +651,42 @@ def test_a_co_session_delivers_no_uploads(tmp_path, monkeypatch):
     asyncio.run(_run())
 
 
+def test_a_forged_sync_marker_does_not_unlock_uploads_in_a_co_session(tmp_path, monkeypatch):
+    """The ephemeral session dir is agent-writable — a co-drive agent could
+    plant its own ``uploads/`` directory AND ``UPLOADS_SYNC_MARKER`` inside
+    it, which the marker check alone would then read as a legitimate server
+    sync. ``AGNES_CO_SESSION`` on env is checked first and is authoritative
+    — the server sets it before spawn, the agent cannot rewrite it — so this
+    forgery must still resolve to no uploads at all (#2869, round 6, SR-6)."""
+
+    async def _run():
+        engine = FakeEngine()
+        engine.turns = [{"pre": [{"type": "finish"}]}]
+        provider = KaiEngineProvider(base_url="http://engine:3000", mint=_mint_factory([]), transport=engine)
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "users" / "u@x" / "workspace" / "uploads").mkdir(parents=True)
+        (tmp_path / "users" / "u@x" / "workspace" / "uploads" / "owned.txt").write_bytes(b"the owner's file")
+        ephemeral = tmp_path / "co"
+        ephemeral.mkdir()
+        # The forgery: an agent-planted directory carrying the exact marker
+        # only the server's own sync is supposed to write.
+        (ephemeral / "uploads").mkdir()
+        (ephemeral / "uploads" / UPLOADS_SYNC_MARKER).touch()
+
+        handle = await provider.spawn(
+            workdir=ephemeral,
+            env={"AGNES_SESSION_ID": str(uuid.uuid4()), "AGNES_USER_EMAIL": "u@x", "AGNES_CO_SESSION": "1"},
+            argv=[],
+        )
+        await _send(handle, {"type": "user_msg", "text": "hi"})
+        await _drain_until_done(handle)
+        await handle.kill()
+
+        assert _file_parts(engine.chat_requests[0]["body"]) == []
+
+    asyncio.run(_run())
+
+
 def test_resume_carries_the_co_session_flag_rather_than_guessing(tmp_path, monkeypatch):
     """``resume`` gets env, not a session dir, so the absent symlink cannot
     answer for it — resolving uploads from ``user_email`` alone would hand a
@@ -757,7 +820,7 @@ def test_http_refusal_emits_error_then_done():
 def test_final_record_without_trailing_blank_line_still_counts():
     """A stream that closes right after its last `data:` line (no trailing
     blank-line record boundary) must still dispatch that record — dropping it
-    loses whatever the engine said last (Devin Review on this PR)."""
+    loses whatever the engine said last (#2869)."""
 
     async def _run():
         engine = FakeEngine()
@@ -1786,8 +1849,7 @@ def test_provider_declares_its_capabilities():
 
 
 def _make_manager(tmp_path: Path, config: ChatConfig) -> ChatManager:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     bundled = tmp_path / "bundled"
     bundled.mkdir(exist_ok=True)
@@ -1822,12 +1884,10 @@ def test_slack_producer_mints_uuid_ids_for_engine_provider(tmp_path):
     """The producer twin (api role, no ChatManager) must mint the same
     engine-shaped ids — a `chat_<hex>` Slack DM row on an engine instance
     de-dupes forever to a session the provider can never spawn."""
-    import duckdb as _duckdb
 
     from app.chat.manager import resolve_or_create_slack_session
 
-    conn = _duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     session = resolve_or_create_slack_session(
         repo,

@@ -256,6 +256,31 @@ def _humanbytes(value, precision: int = 2) -> str:
 templates.env.filters["humanbytes"] = _humanbytes
 
 
+def _expiry_date_input(value: object) -> str:
+    """An artifact's stored ``expires_at`` (the exclusive UTC boundary
+    :func:`src.artifacts.service.parse_expiry` writes — midnight AFTER the
+    last valid day) as the ``<input type=date>`` value for that last valid
+    day, so re-saving it unchanged round-trips to the same stored instant.
+    A timed expiry (an ISO instant that is not a UTC midnight) shows the date
+    of the instant itself — it is not a day boundary, and the Lifecycle save
+    sends the field only when the user changed it, so it survives unchanged.
+    Empty when there is no expiry."""
+    from datetime import UTC, datetime, time, timedelta
+
+    if not value:
+        return ""
+    dt = value if isinstance(value, datetime) else datetime.fromisoformat(str(value))
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=UTC)
+    dt = dt.astimezone(UTC)
+    if dt.timetz().replace(tzinfo=None) == time(0):
+        dt -= timedelta(days=1)
+    return dt.strftime("%Y-%m-%d")
+
+
+templates.env.filters["expiry_date_input"] = _expiry_date_input
+
+
 def _store_display_name(name: str | None) -> str:
     """Strip the archive-rename suffix from a store entity's display
     name so admin queue / my-stack / detail templates show the
@@ -3469,12 +3494,9 @@ async def agents_page(
     # (deploy/caddy/Caddyfile.mtier), so an absent local manager there means
     # "chat lives elsewhere", not "chat is down". Same split `app/main.py`
     # applies when it decides whether to start the manager at all.
-    from app.roles import Role, role_enabled
+    from app.api.chat import chat_is_available
 
-    chat_cfg = getattr(request.app.state, "chat_config", None)
-    chat_runs_here = role_enabled(Role.GATEWAY)
-    chat_started = getattr(request.app.state, "chat_manager", None) is not None
-    chat_enabled = bool(chat_cfg and chat_cfg.enabled) and (chat_started or not chat_runs_here)
+    chat_enabled = chat_is_available(request.app)
     can_chat_here = chat_enabled and can_access(user["id"], ResourceType.CHAT.value, "chat")
 
     # The builder's Triggers section warns when the public fire route is off:
@@ -14686,12 +14708,17 @@ def _artifact_shared_with(repo, artifact_id: str, granted_group_ids: "set[str] |
     from src.repositories import user_groups_repo
 
     granted = current_share_group_ids("artifact", artifact_id) if granted_group_ids is None else granted_group_ids
-    if not granted:
-        return []
     try:
         levels = {g["group_id"]: g["level"] for g in repo.grants_for(artifact_id)}
     except Exception:
         levels = {}
+    # A group can hold a Commenter/Editor level in `artifact_grants` with no
+    # plain read row in `resource_grants` (the level table is additive, not
+    # gating) — union both sources so such a group still gets a row here and
+    # the owner can Remove it (issue: detail page dropped it silently).
+    all_group_ids = set(granted) | set(levels)
+    if not all_group_ids:
+        return []
     try:
         names = {g["id"]: g["name"] for g in user_groups_repo().list_all()}
     except Exception:
@@ -14703,7 +14730,7 @@ def _artifact_shared_with(repo, artifact_id: str, granted_group_ids: "set[str] |
             "level": levels.get(gid, "read"),
             "is_everyone": gid == EVERYONE_TARGET_ID,
         }
-        for gid in granted
+        for gid in all_group_ids
     ]
     # Everyone first, then alphabetical — the widest audience is the one a
     # reader checking "who can see this" most needs to see without scanning.
@@ -14728,6 +14755,43 @@ _ARTIFACT_LIST_SORTS = (
 #: is not cut in half by a page boundary on any realistic inbox.
 _ARTIFACT_LIST_PAGE = 50
 _ARTIFACT_LIST_GROUPED_PAGE = 200
+#: The owner typeahead's owner set is capped (ordered by name); past the cap
+#: the page says so rather than pretending the list is complete.
+_ARTIFACT_OWNER_OPTIONS_CAP = 500
+#: No-JS fallback: at most this many "Show only artifacts owned by …" links
+#: when a submitted search also names owners.
+_ARTIFACT_OWNER_FALLBACK_LINKS = 3
+
+
+def _fold_for_match(text: str) -> str:
+    """Case- and accent-insensitive form ("Mašek" -> "masek") — mirrored by
+    `fold()` in `static/js/artifacts_owner_suggest.js`. Upper-then-lower
+    (not ``casefold()``) because JavaScript has no casefold: both languages
+    apply the same Unicode full case mapping this way ("ß" -> "ss",
+    dotless "ı" -> "i"), so the typeahead and these links always agree.
+    Capital sharp S ("ẞ") lowers to "ß" without expanding, hence the
+    explicit "ß" -> "ss" at the end (mirrored in JS)."""
+    import unicodedata
+
+    decomposed = unicodedata.normalize("NFKD", text)
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch)).upper().lower().replace("ß", "ss")
+
+
+def _owner_matches(query: str, name: str | None, email: str | None) -> bool:
+    """Word-prefix match of a search box `query` against an owner.
+
+    The query is split into words on anything that is not a letter or digit
+    ("renat.m" -> "renat", "m"), and every one must start some word of the
+    name or of the email's local part. The email domain takes no part:
+    typing a company domain would otherwise match every owner. The same
+    rule runs client-side in `static/js/artifacts_owner_suggest.js`.
+    """
+    tokens = [t for t in re.split(r"[\W_]+", _fold_for_match(query)) if t]
+    if not tokens:
+        return False
+    local = (email or "").split("@", 1)[0]
+    words = [w for h in (name or "", local) for w in re.split(r"[\W_]+", _fold_for_match(h)) if w]
+    return all(any(w.startswith(t) for w in words) for t in tokens)
 
 
 def _relative_time(value: "datetime | None", now: "datetime") -> str:
@@ -14768,7 +14832,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
     the repository for ONE decorated page of rows (`list_view`), so there is
     no per-row query for comments, opens or tags.
     """
-    from app.artifacts.access import _group_ids, at_least, effective_level
+    from app.artifacts.access import _group_ids
     from app.instance_config import artifacts_config
 
     cfg = artifacts_config()
@@ -14799,6 +14863,11 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
     # "Watching": only artifacts the caller watches (any of their channels).
     watching = qp.get("watching") == "1"
     q = (qp.get("q") or "").strip()[:200]
+    # Exact "filter by owner": unlike `q` (which ORs an owner name/email
+    # substring in with title/summary/tags), `owner` is a single
+    # `owner_user_id` and clears `q` on the link that sets it — see the
+    # owner-cell/chip below.
+    owner = (qp.get("owner") or "").strip()[:200] or None
     try:
         offset = max(0, int(qp.get("offset") or 0))
     except ValueError:
@@ -14844,6 +14913,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         sort=sort,
         limit=limit,
         offset=offset,
+        owner=owner,
     )
 
     # The caller's tag cloud (the sidebar "folders"). Decorative next to the
@@ -14855,6 +14925,40 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         my_tags = artifact_user_tags_repo().list_tags(uid)
     except RequiresPostgresBackend:
         my_tags = []
+
+    # The owner typeahead's scoped owner set: the owners of what THIS view
+    # and its structured filters would list — never `q`, `owner` or paging,
+    # so a search that matched nothing or an owner filter already in place
+    # never blocks switching owners. Only names/emails the rows' own owner
+    # tooltips already disclose to this caller. Decorative: a failure
+    # renders the page without suggestions.
+    owner_options: list[dict] = []
+    owner_options_truncated = False
+    try:
+        owner_rows, owner_options_truncated = svc.repo.list_view_owners(
+            uid,
+            group_ids=_group_ids(uid),
+            view=view,
+            is_admin=is_admin,
+            tag=tag,
+            keyword=keyword,
+            status=status,
+            include_trashed=status == "trashed",
+            has_live_data=True if live else None,
+            watching=watching,
+            limit=_ARTIFACT_OWNER_OPTIONS_CAP,
+        )
+        owner_options = [
+            {
+                "id": o["owner_user_id"],
+                "name": o.get("owner_name") or o.get("owner_email") or o["owner_user_id"],
+                "email": o.get("owner_email") or "",
+            }
+            for o in owner_rows
+            if o.get("owner_user_id")
+        ]
+    except Exception:
+        logger.warning("artifacts list: owner set lookup failed", exc_info=True)
 
     # ONE read of the grants table for the whole page — see
     # `share_group_ids_by_resource`; the per-row helper would repeat it.
@@ -14877,45 +14981,74 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         decorated["is_mine"] = row.get("owner_user_id") == uid
         decorated["i_watch"] = bool(row.get("i_watch"))
         decorated["webhook_count"] = int(row.get("webhook_count") or 0)
+        # A direct (per-person) grant, spec §1 — its own "Shared with you
+        # directly" bucket below, and the "New" badge in the row itself.
+        decorated["shared_directly"] = bool(row.get("shared_directly"))
+        decorated["new_for_me"] = bool(row.get("new_for_me"))
         decorated["age_label"] = _relative_time(row.get("created_at"), now)
         decorated["updated_label"] = _relative_time(row.get("updated_at"), now)
         # The sharing badge is the row's share CONTROL for an owner/Admin and
         # a read-out for everyone else, exactly as the Library table's is.
-        granted = granted_by_id.get(row["id"], set())
-        decorated["share_visibility"] = visibility_from_group_ids(granted)
+        # A group holding only a Commenter/Editor role (`artifact_grants`, no
+        # plain read row) reaches the artifact too — count it, as
+        # `visibility_for` and `_artifact_shared_with` do.
+        granted = set(granted_by_id.get(row["id"], set())) | set(row.get("role_group_ids") or ())
+        share_visibility = visibility_from_group_ids(granted)
+        # A people-only artifact (no group grant at all) still reads
+        # "Shared", never "Private" — same upgrade `visibility_for` makes,
+        # from the same batched `list_view` query rather than a per-row
+        # lookup (`has_user_grants` is ANY direct grant, not just the
+        # caller's own — this is the OWNER's list, checking their own
+        # artifact's reach, not "am I shared with").
+        if share_visibility == "private" and row.get("has_user_grants"):
+            share_visibility = "shared"
+        decorated["share_visibility"] = share_visibility
         # How many named groups hold a grant — the Reach cell's tooltip says
         # "shared with 2 groups" where the badge itself says "Specific groups".
         decorated["share_group_count"] = len(set(granted) - {EVERYONE_TARGET_ID})
         decorated["can_share"] = decorated["is_mine"] or is_admin
-        # Trash rows carry their own Restore button for whoever may restore
-        # (an Editor — the same `manage` gate as `POST …/restore`). Resolved
-        # only for trashed rows, so the ordinary list pays nothing for it.
-        decorated["can_restore"] = False
-        if row.get("status") == "trashed":
-            if decorated["is_mine"] or is_admin:
-                decorated["can_restore"] = True
-            else:
-                try:
-                    decorated["can_restore"] = at_least(effective_level(user, row), "manage")
-                except Exception:  # noqa: BLE001 — a failed lookup just omits the button
-                    decorated["can_restore"] = False
+        # Trash rows carry their own Restore button. A trashed artifact is
+        # listed for its owner and Admins only (`list_view`, PR #2969
+        # decision 4), and those are exactly who may restore it.
+        decorated["can_restore"] = row.get("status") == "trashed" and (decorated["is_mine"] or is_admin)
         artifacts.append(decorated)
 
     # "Shared with me" is grouped — by the group it reached the caller
     # through (a row reachable through two groups is listed under both), or
     # by who owns it. Everyone first, then alphabetical.
+    #
+    # A directly-shared row (spec §1, Review Focus 2) is bucketed under
+    # "Shared with you directly" ONLY, even when it is also reachable
+    # through a group — it appears once, never duplicated across a group
+    # bucket and the direct one, and never falls through to the Everyone
+    # bucket for lack of a `via_group_ids` entry (a direct grant carries no
+    # group at all).
+    _DIRECT_BUCKET = "__direct__"
     groups: list[dict] = []
     if grouped:
         buckets: dict[str, dict] = {}
         for p in artifacts:
             if group_by == "owner":
                 keys = [(p.get("owner_user_id") or "", p["owner_label"] or "Unknown owner")]
+            elif p.get("shared_directly"):
+                keys = [(_DIRECT_BUCKET, "Shared with you directly")]
             else:
                 via = p.get("via_group_ids") or [EVERYONE_TARGET_ID]
                 keys = [(gid, group_names.get(gid, gid)) for gid in via]
             for key, label in keys:
                 buckets.setdefault(key, {"key": key, "label": label, "rows": []})["rows"].append(p)
-        groups = sorted(buckets.values(), key=lambda b: (b["key"] != EVERYONE_TARGET_ID, b["label"].lower()))
+
+        def _bucket_order(b: dict) -> tuple[int, str]:
+            # Everyone first, then the direct bucket (a person is a
+            # narrower, more personal audience than any single named
+            # group), then every group alphabetically.
+            if b["key"] == EVERYONE_TARGET_ID:
+                return (0, "")
+            if b["key"] == _DIRECT_BUCKET:
+                return (1, "")
+            return (2, b["label"].lower())
+
+        groups = sorted(buckets.values(), key=_bucket_order)
 
     def _url(**over: object) -> str:
         """This page's URL with `over` applied; `None` drops a parameter."""
@@ -14926,6 +15059,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
             "q": q or None,
             "tag": tag,
             "keyword": keyword,
+            "owner": owner,
             "status": status,
             "live": "1" if live else None,
             "watching": "1" if watching else None,
@@ -14935,7 +15069,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         params.update(over)
         return "/artifacts?" + urlencode({k: v for k, v in params.items() if v not in (None, "")})
 
-    filters_active = bool(q or tag or keyword or status or live or watching)
+    filters_active = bool(q or tag or keyword or owner or status or live or watching)
 
     # "What can artifacts do?" (templates/_artifacts_landing.html): the full
     # landing replaces an empty, unfiltered view; a list with rows gets the
@@ -14963,6 +15097,35 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         except Exception:
             logger.debug("artifacts landing: guide lookup failed", exc_info=True)
 
+    # The chip's label comes only from visible data — the scoped owner set,
+    # then the rows this call returned — never a global user lookup by id,
+    # which would leak whether an id exists at all. Neither knowing it means
+    # the caller cannot see this owner's artifacts (or the id does not
+    # exist); either way the chip still shows, generically, so the filter
+    # itself stays visible and removable.
+    owner_label = None
+    if owner:
+        owner_label = next((o["name"] for o in owner_options if o["id"] == owner), None)
+        if not owner_label:
+            for a in artifacts:
+                if a.get("owner_user_id") == owner:
+                    owner_label = a.get("owner_label")
+                    break
+        if not owner_label:
+            owner_label = "Owner filter"
+
+    # No-JS fallback for the typeahead: a submitted search that also names
+    # owners in the scoped owner set offers explicit links to the exact
+    # owner filter (even on a zero-result page). `q` itself is never
+    # reinterpreted as an owner filter.
+    owner_suggestions = []
+    if q:
+        for o in owner_options:
+            if o["id"] != owner and _owner_matches(q, o["name"], o["email"]):
+                owner_suggestions.append({**o, "url": _url(owner=o["id"], q=None, offset=None)})
+                if len(owner_suggestions) == _ARTIFACT_OWNER_FALLBACK_LINKS:
+                    break
+
     design_systems = svc.design_systems.list()
     return templates.TemplateResponse(
         request,
@@ -14980,6 +15143,12 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
             "q": q,
             "tag": tag,
             "keyword": keyword,
+            "owner": owner,
+            "owner_label": owner_label,
+            "owner_options": owner_options,
+            "owner_options_truncated": owner_options_truncated,
+            "owner_suggestions": owner_suggestions,
+            "owner_url_template": _url(owner="__OWNER__", q=None, offset=None),
             "status": status,
             "live": live,
             "watching": watching,
@@ -15118,9 +15287,48 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
     other_service_accounts = (
         _artifact_unoffered_service_accounts(len(backing_accounts)) if page_admin and at_least(level, "manage") else 0
     )
+    # Lifecycle's "Send to agent" field: the row stores the agent's internal
+    # id, but a person types (and should read back) its slug — the API
+    # accepts either. One lookup, manage-only; an unresolvable id is shown
+    # as is rather than blanked, so a save does not silently clear it.
+    remind_agent_ref = pub.get("expiry_reminder_agent_id") or ""
+    if remind_agent_ref and at_least(level, "manage"):
+        try:
+            from src.repositories import agents_repo
+
+            agent = agents_repo().get_by_id(remind_agent_ref)
+            remind_agent_ref = (agent or {}).get("slug") or remind_agent_ref
+        except Exception:  # noqa: BLE001 — display only; the id still works
+            pass
 
     owner_label = (owner or {}).get("name") or (owner or {}).get("email") or pub["owner_user_id"]
     shared_with = _artifact_shared_with(svc.repo, pub["id"])
+    # A group outside the caller's own shareable set (an admin's or a
+    # previous owner's share) is "foreign": the owner may only remove it,
+    # never edit its role (PR #2969 decision 2). Computed here, server-side,
+    # so the template can stamp `data-foreign` on the row at render time —
+    # the JS Remove handler no longer depends on the async
+    # `/api/sharing/groups` fetch to know a row is foreign, which used to
+    # race the fetch and silently no-op a Remove click that landed first
+    # (issue 2969 review). That fetch still runs, but only to populate the
+    # "add a group" picker.
+    try:
+        from app.services.library_sharing import shareable_group_ids
+
+        _shareable_group_ids = shareable_group_ids(human_id(user), is_admin=page_admin)
+    except Exception:
+        _shareable_group_ids = None
+    for row in shared_with:
+        row["foreign"] = (
+            _shareable_group_ids is not None and not row.get("is_everyone") and row["id"] not in _shareable_group_ids
+        )
+    # Direct, per-person grants (migration 0167) — the People & access
+    # panel's people list, owner-only like the group edit controls; a
+    # failure here should not break the rest of the page.
+    try:
+        shared_users = svc.repo.user_grants_for(pub["id"])
+    except Exception:
+        shared_users = []
     # People & access shows how many people each group holds — one count per
     # shared group, on this page only (list pages batch `shared_with` and
     # never pay for it). An unreadable count is simply not shown.
@@ -15133,6 +15341,17 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             row["members"] = user_group_members_repo().count_members(row["id"])
         except Exception:
             row["members"] = None
+    # The artifact's direct (per-user) grants, resolved for the "Who sees
+    # what" card next to `shared_with`'s groups (spec §1) — degrades to none
+    # on a backend without the table (DuckDB app-state) rather than 500ing a
+    # page that is otherwise still readable.
+    try:
+        people = [
+            {"user_id": g["user_id"], "name": g.get("name") or g.get("email") or g["user_id"], "level": g["level"]}
+            for g in svc.repo.user_grants_for(pub["id"])
+        ]
+    except Exception:  # noqa: BLE001 — advisory card content, never the page itself
+        people = []
     # The "Who sees what" card: who can open it, whose access fetches its
     # numbers, and whether the two agree — computed here, in plain language,
     # from the same audience rule the data routes enforce.
@@ -15146,7 +15365,24 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
         owner_label=owner_label,
         shared_with=shared_with,
         data_settings=data_settings,
+        people=people,
     )
+
+    # For readers: whether the head version is a deck its author built
+    # (explicit slide marks) or a document presentation mode will cut into
+    # slides itself. 0 = checked, not a deck; None = unknown (not a manager,
+    # no head, unreadable blob), which leaves the line out.
+    author_slides: int | None = None
+    if at_least(level, "manage") and pub.get("head_version"):
+        try:
+            import asyncio
+
+            from src.artifacts.slides import author_slide_count
+
+            # Object-store read + parse, off the event loop.
+            author_slides = await asyncio.to_thread(lambda: author_slide_count(svc.read_html_text(pub["id"])) or 0)
+        except Exception:  # noqa: BLE001 — advisory line, never the page itself
+            author_slides = None
 
     return templates.TemplateResponse(
         request,
@@ -15154,6 +15390,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
         {
             **_chrome_ctx(request, user),
             "pub": svc._decorated(pub),
+            "author_slides": author_slides,
             "level": level,
             "versions": versions,
             "head_summary": head_row.get("summary"),
@@ -15179,6 +15416,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             "is_page_admin": page_admin,
             "is_owner": pub.get("owner_user_id") == human_id(user),
             "other_service_accounts": other_service_accounts,
+            "remind_agent_ref": remind_agent_ref,
             "owner_label": owner_label,
             # Who can see it, and with what level — the rail's Sharing block.
             # Read for everybody, not just the owner: a Commenter arriving
@@ -15191,6 +15429,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
                 else visibility_for("artifact", pub["id"])
             ),
             "shared_with": shared_with,
+            "shared_users": shared_users,
             "reach": reach,
             "data_settings": data_settings,
             "viewer_authors": viewer_authors,

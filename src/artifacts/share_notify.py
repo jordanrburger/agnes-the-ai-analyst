@@ -1,0 +1,172 @@
+"""Telling a new artifact grantee (spec §1 "Telling the person").
+
+Called from :func:`app.api.sharing._after_share_commit`, once, after the
+sharing PUT's transaction has committed. It notifies ``added ∪ raised``
+only — a removal or a lowered level sends nothing. Before each send it
+re-reads the grant and the recipient's active flag so a revoke that lands
+before delivery is never announced. It never raises: every send is
+independently wrapped, and a failure is logged, not propagated, so a
+mail-relay or bot outage can never fail the share itself.
+
+Content carries the artifact title, the sharer's name, the granted role and
+the reader link (``reader_urls``) — never a password, data token, query
+data, review finding or document content. Every untrusted value (title,
+display name) is HTML-escaped in the email body; the chat text is sent
+plain, as ``watch_delivery`` already does for its own messages.
+"""
+
+from __future__ import annotations
+
+import html
+import logging
+
+from src.artifacts.grants import GrantDiff
+
+logger = logging.getLogger(__name__)
+
+
+def _sharer_name(sharer: dict) -> str:
+    return sharer.get("name") or sharer.get("email") or "Someone"
+
+
+def _reader_url(artifact: dict) -> str | None:
+    from src.artifacts.service import service
+
+    try:
+        return service().reader_urls(artifact).get("url")
+    except Exception:
+        logger.warning("share-notify: could not build a reader url for %s", artifact.get("id"), exc_info=True)
+        return None
+
+
+def _plain_text(sharer_name: str, title: str, role: str, url: str | None) -> str:
+    line = f"{sharer_name} shared “{title}” with you as {role}."
+    return f"{line}\n{url}" if url else line
+
+
+def _email_subject(sharer_name: str, title: str) -> str:
+    return f"{sharer_name} shared “{title}” with you"
+
+
+def _email_html(sharer_name: str, title: str, role: str, url: str | None) -> str:
+    safe_name = html.escape(sharer_name)
+    safe_title = html.escape(title)
+    safe_role = html.escape(role)
+    body = f"<p>{safe_name} shared “{safe_title}” with you as <strong>{safe_role}</strong>.</p>"
+    if url:
+        safe_url = html.escape(url)
+        body += f'<p><a href="{safe_url}">{safe_url}</a></p>'
+    return body
+
+
+def send_user_email(user: dict, subject: str, text: str, html_body: str) -> bool:
+    """One email to ``user`` through the instance's SMTP relay. ``False`` when
+    the user has no address, SMTP isn't configured on this instance, or the
+    send failed (logged). Never raises.
+
+    "Not configured" is not "failed" — a caller that reports per-channel
+    failure (the expiry reminders' ``last_error``) checks
+    ``app.auth._common.smtp_configured()`` itself before deciding whether a
+    ``False`` here counts against ``email``.
+
+    Shared with the expiry reminders (``app.worker.kinds_artifact_expiry``):
+    the transport is common, the recipient rules and copy are each caller's.
+    ``html_body`` must already be escaped by the caller.
+    """
+    email = user.get("email")
+    if not email:
+        return False
+    from app.auth._common import send_smtp_email, smtp_configured
+
+    if not smtp_configured():
+        return False
+    try:
+        send_smtp_email(email, subject, text, html_body)
+    except Exception:
+        logger.warning("artifact-notify: email failed for %s", user.get("id"), exc_info=True)
+        return False
+    return True
+
+
+def _chat_linked(user_id: str) -> bool | None:
+    """Whether the user has a Telegram or Slack link a message could reach;
+    ``None`` when the links could not be read (unknown, not absent)."""
+    from src.artifacts import watches as w
+
+    try:
+        telegram = w.telegram_chat_id(user_id) is not None and bool(w.telegram_token())
+        slack = bool(w.slack_user_id(user_id)) and bool(w.slack_token())
+    except Exception:
+        logger.warning("artifact-notify: could not read chat links for %s", user_id, exc_info=True)
+        return None
+    return telegram or slack
+
+
+def send_user_chat(user_id: str, text: str) -> str:
+    """``text`` to the user's linked Telegram, else their linked Slack.
+
+    Returns ``sent``, ``not_linked`` (neither surface linked — not a
+    failure) or ``failed`` (logged). Never raises. Plain text, as
+    ``watch_delivery`` sends its own messages."""
+    from app.artifacts.watch_delivery import send_slack, send_telegram
+
+    for sender in (send_telegram, send_slack):
+        try:
+            if sender(user_id, text):
+                return "sent"
+        except Exception:
+            logger.warning("artifact-notify: chat delivery failed for %s", user_id, exc_info=True)
+    # ``not_linked`` only for a CONFIRMED absence of links: when the lookup
+    # itself fails we cannot tell, and a message that did not arrive is a
+    # failure until proven otherwise.
+    return "not_linked" if _chat_linked(user_id) is False else "failed"
+
+
+def _send_email(user: dict, *, sharer_name: str, title: str, role: str, url: str | None) -> None:
+    send_user_email(
+        user,
+        _email_subject(sharer_name, title),
+        _plain_text(sharer_name, title, role, url),
+        _email_html(sharer_name, title, role, url),
+    )
+
+
+def _send_chat(user_id: str, text: str) -> None:
+    send_user_chat(user_id, text)
+
+
+def _notify_one(user_id: str, level: str, *, artifact: dict, sharer: dict, url: str | None) -> None:
+    from app.artifacts.access import role_name
+    from src.repositories import artifacts_repo, users_repo
+
+    # Re-check: a revoke or downgrade that lands between commit and this
+    # send must never be announced as still current.
+    if artifacts_repo().user_level(artifact["id"], user_id) != level:
+        return
+    user = users_repo().get_by_id(user_id)
+    if user is None or user.get("active") is False:
+        return
+
+    role = role_name(level) or level
+    title = artifact.get("title") or "Untitled"
+    sharer_name = _sharer_name(sharer)
+    text = _plain_text(sharer_name, title, role, url)
+
+    _send_email(user, sharer_name=sharer_name, title=title, role=role, url=url)
+    _send_chat(user_id, text)
+
+
+def notify_new_grantees(artifact: dict, diff: GrantDiff | None, *, sharer: dict) -> None:
+    """Tell every user in ``diff.added ∪ diff.raised`` they can now reach
+    *artifact*. Never raises."""
+    if diff is None:
+        return
+    targets = [*diff.added, *diff.raised]
+    if not targets:
+        return
+    url = _reader_url(artifact)
+    for user_id, level in targets:
+        try:
+            _notify_one(user_id, level, artifact=artifact, sharer=sharer, url=url)
+        except Exception:
+            logger.warning("share-notify: failed for %s on artifact %s", user_id, artifact.get("id"), exc_info=True)

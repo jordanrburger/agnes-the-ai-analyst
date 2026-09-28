@@ -18,6 +18,7 @@ from pydantic import BaseModel
 
 from app.auth.access import can_access
 from app.auth.dependencies import get_current_user, _get_db
+from app.chat.profiles import ARTIFACT_COMPANION_SLUG
 from app.chat.session_principal_guard import deny_principal
 from app.resource_types import ResourceType
 from src.repositories import users_repo
@@ -128,6 +129,13 @@ async def invite(
     s0 = repo.get_session(session_id)
     if s0 is None or s0.user_email != user["email"]:
         raise HTTPException(403, "only the owner can invite")
+    if getattr(s0, "profile", None) == ARTIFACT_COMPANION_SLUG:
+        # An `artifact-companion` transcript is private to the reader who
+        # opened it (Ask Agnes phase 2, B10): no invite and no co-session
+        # conversion, so neither an artifact editor nor a pin owner can
+        # reach another reader's conversation through co-presence. The
+        # explicit "Open in full chat" flow (a NEW session) ships separately.
+        raise HTTPException(status_code=409, detail={"error": "companion_session"})
     inv_row = users_repo().get_by_email_ci((body.invitee_email or "").strip())
     if inv_row is None:
         raise HTTPException(403, "invitee not found or lacks chat access")

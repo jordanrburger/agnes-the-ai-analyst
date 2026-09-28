@@ -4,9 +4,8 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock, patch
 
-from typer.testing import CliRunner
-
 from cli.main import app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 

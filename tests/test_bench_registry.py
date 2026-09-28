@@ -170,5 +170,86 @@ def test_every_declared_model_in_the_shipped_registry_instantiates(monkeypatch):
     reg = load_registry(_MODELS_YAML)
     assert reg, "models.yaml declared no models"
     for key, spec in reg.items():
-        arm = build_arm(spec, schema=schema, ontology_yaml=_YAML)
+        arm = build_arm(spec, schema=schema, ontology_yaml=_YAML, registry=reg)
         assert arm.name == key
+
+
+def _jev_registry(tmp_path, models):
+    p = tmp_path / "models.yaml"
+    p.write_text(yaml.safe_dump({"models": models}), encoding="utf-8")
+    return load_registry(p)
+
+
+def test_a_jev_stage_whose_base_is_undeclared_fails_by_name(tmp_path):
+    reg = _jev_registry(tmp_path, {"x": {"adapter": "jev", "base": "ghost", "stages": ["gate"]}})
+    with pytest.raises(BenchError, match="'ghost' is not declared"):
+        build_arm(reg["x"], schema=render_for_gliner(load_model(_YAML)), ontology_yaml=_YAML, registry=reg)
+
+
+def test_a_jev_stage_cannot_wrap_another_jev_stage(tmp_path):
+    reg = _jev_registry(
+        tmp_path,
+        {
+            "a": {"adapter": "jev", "base": "b", "stages": ["gate"]},
+            "b": {"adapter": "jev", "base": "a", "stages": ["gate"]},
+        },
+    )
+    with pytest.raises(BenchError, match="cannot wrap another jev stage"):
+        build_arm(reg["a"], schema=render_for_gliner(load_model(_YAML)), ontology_yaml=_YAML, registry=reg)
+
+
+def test_a_shared_arm_runs_each_document_once_and_memoises_failures():
+    from scripts.bench_extraction.registry import _SharedArm
+
+    calls = []
+
+    class _Base:
+        name = "base"
+
+        def run(self, doc):
+            calls.append(doc.doc_id)
+            if doc.doc_id == "bad":
+                raise RuntimeError("boom")
+            return f"result:{doc.doc_id}"
+
+    class _Doc:
+        def __init__(self, doc_id):
+            self.doc_id = doc_id
+
+    arm = _SharedArm(_Base())
+    assert arm.run(_Doc("a")) is arm.run(_Doc("a"))
+    for _ in range(2):
+        with pytest.raises(RuntimeError, match="boom"):
+            arm.run(_Doc("bad"))
+    assert calls == ["a", "bad"], "one real run per document, failures included"
+
+
+def test_a_stage_and_its_base_share_one_base_instance_per_run(tmp_path, monkeypatch):
+    """`haiku` and `haiku+jev-gate` in one run must score the SAME Haiku
+    output -- otherwise the stage's effect is confounded with the base
+    model's run-to-run variance, and the base is paid for twice."""
+    from scripts.bench_extraction.__main__ import _resolve_arms
+
+    monkeypatch.setattr("scripts.bench_extraction.adapters.llm.build_client", lambda provider: object())
+    p = tmp_path / "models.yaml"
+    p.write_text(
+        yaml.safe_dump(
+            {
+                "models": {
+                    "haiku": {"adapter": "llm", "model": "claude-haiku-4-5-20251001"},
+                    "haiku+jev-gate": {"adapter": "jev", "base": "haiku", "stages": ["gate"]},
+                    "haiku+jev": {
+                        "adapter": "jev",
+                        "base": "haiku",
+                        "stages": ["gate", "adjudicate"],
+                        "linkage": "complete",
+                    },
+                }
+            }
+        ),
+        encoding="utf-8",
+    )
+    arms = _resolve_arms("haiku,haiku+jev-gate,haiku+jev", p, _YAML, render_for_gliner(load_model(_YAML)))
+    assert arms["haiku+jev-gate"]._base is arms["haiku"]
+    assert arms["haiku+jev"]._base is arms["haiku"]
+    assert hasattr(arms["haiku+jev"], "finalize"), "a stage is never wrapped: that would hide finalize"

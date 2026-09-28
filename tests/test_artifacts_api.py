@@ -66,6 +66,7 @@ class FakeArtifactsRepo:
         self._versions: dict[tuple[str, int], dict] = {}
         self._counters: dict[tuple[str, str, str], int] = {}
         self._grants: dict[tuple[str, str], str] = {}
+        self._user_grants: dict[tuple[str, str], dict] = {}
         self._next_id = 0
 
     def _new_id(self, prefix: str) -> str:
@@ -101,6 +102,10 @@ class FakeArtifactsRepo:
             "password_epoch": 0,
             "status": "draft",
             "trashed_at": None,
+            "expires_at": None,
+            "presentation": "available",
+            "chat_enabled": False,
+            "chat_agent_id": None,
             "head_mode": "latest",
             "head_version": None,
             "next_version": 1,
@@ -117,6 +122,12 @@ class FakeArtifactsRepo:
     def get(self, artifact_id: str) -> dict | None:
         row = self._pubs.get(artifact_id)
         return dict(row) if row else None
+
+    def get_by_share_id(self, share_id: str) -> dict | None:
+        for row in self._pubs.values():
+            if row.get("share_id") == share_id:
+                return dict(row)
+        return None
 
     def list_for_user(self, user_id, *, group_ids, status=None, q=None, limit=50) -> list[dict]:
         out = []
@@ -146,6 +157,9 @@ class FakeArtifactsRepo:
             rows = [r for r in rows if r["owner_user_id"] == user_id]
         elif view == "shared":
             rows = [r for r in rows if r["owner_user_id"] != user_id]
+        owner = filters.get("owner")
+        if owner:
+            rows = [r for r in rows if r["owner_user_id"] == owner]
         decorated = [
             {
                 "owner_name": None,
@@ -161,6 +175,25 @@ class FakeArtifactsRepo:
             for r in rows
         ]
         return decorated[offset : offset + limit], len(decorated)
+
+    def get_in(self, conn, artifact_id: str, *, for_update: bool = False) -> dict | None:
+        """:meth:`get`, in the caller's (fake) transaction — no real locking,
+        an in-memory stand-in has nothing else to race with."""
+        return self.get(artifact_id)
+
+    def list_view_owners(self, user_id, *, group_ids, view="all", limit=500, **filters) -> tuple[list[dict], bool]:
+        """The owner typeahead's scoped owner set: the owners of what
+        :meth:`list_view` would show, ignoring ``q``/``owner``/paging (the
+        caller never passes them)."""
+        rows, _ = self.list_view(user_id, group_ids=group_ids, view=view, limit=1000, **filters)
+        seen: dict[str, dict] = {}
+        for r in rows:
+            seen.setdefault(
+                r["owner_user_id"],
+                {"owner_user_id": r["owner_user_id"], "owner_name": r["owner_name"], "owner_email": r["owner_email"]},
+            )
+        owners = list(seen.values())
+        return owners[:limit], len(owners) > limit
 
     def update_settings(self, artifact_id: str, **fields) -> dict:
         row = self._pubs[artifact_id]
@@ -316,6 +349,18 @@ class FakeArtifactsRepo:
 
     def remove_grant(self, artifact_id: str, group_id: str) -> None:
         self._grants.pop((artifact_id, group_id), None)
+
+    # -- direct, per-user grants (migration 0167, Task 8's people panel) --
+    def user_grants_for(self, artifact_id: str) -> list[dict]:
+        return [
+            {"user_id": uid, "email": v["email"], "name": v["name"], "level": v["level"]}
+            for (pid, uid), v in self._user_grants.items()
+            if pid == artifact_id
+        ]
+
+    def set_user_grant(self, artifact_id: str, user_id: str, email: str, name: str | None, level: str) -> None:
+        """Test-only seeding helper — the fake has no `users` table to join."""
+        self._user_grants[(artifact_id, user_id)] = {"email": email, "name": name, "level": level}
 
     # -- blob-deletion outbox -------------------------------------------
     def enqueue_blob_deletions(self, conn, artifact_id, keys) -> None:
@@ -537,6 +582,33 @@ def test_create_and_read_roundtrip(client: TestClient, fake_service, auth_header
     assert r2.status_code == 200 and r2.json()["title"] == "Q3"
 
 
+def test_chat_settings_are_stored_but_never_shown_or_accepted_over_the_api(
+    client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch
+):
+    """Ask Agnes phase 2 groundwork (migration 0170): the two per-artifact
+    chat columns exist on the row but nothing per-artifact is user-visible
+    yet — no response carries them and the PATCH body ignores them, even
+    with the instance switch on."""
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    fake_repo._pubs[created_pub["id"]].update({"chat_enabled": True, "chat_agent_id": "agt-1"})
+    for body in (
+        created_pub,
+        client.get(f"/api/artifacts/{created_pub['id']}", headers=auth_headers).json(),
+        *client.get("/api/artifacts", headers=auth_headers).json()["data"],
+    ):
+        assert "chat_enabled" not in body and "chat_agent_id" not in body
+    r = client.patch(
+        f"/api/artifacts/{created_pub['id']}",
+        json={"title": "Renamed", "chat_enabled": False, "chat_agent_id": None},
+        headers=auth_headers,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["title"] == "Renamed"
+    assert "chat_enabled" not in r.json() and "chat_agent_id" not in r.json()
+    row = fake_repo._pubs[created_pub["id"]]
+    assert row["chat_enabled"] is True and row["chat_agent_id"] == "agt-1"
+
+
 def test_non_visible_artifact_is_404_not_403(client: TestClient, other_user_headers, created_pub):
     r = client.get(f"/api/artifacts/{created_pub['id']}", headers=other_user_headers)
     assert r.status_code == 404 and r.json()["detail"]["error"] == "artifact_not_found"
@@ -588,6 +660,24 @@ def test_list_artifacts_mine(client: TestClient, auth_headers, created_pub):
     assert r.status_code == 200
     ids = {p["id"] for p in r.json()["data"]}
     assert created_pub["id"] in ids
+
+
+def test_list_artifacts_owner_query_param_is_forwarded(client: TestClient, auth_headers, created_pub, fake_repo):
+    # `owner` reaches `list_view` as its own keyword, not folded into `q` —
+    # a second artifact owned by someone else is excluded even though the
+    # caller (owner of `created_pub`) could otherwise see it.
+    other = fake_repo.create(
+        owner_user_id="someone-else",
+        title="Someone else's",
+        visibility="instance",
+        instance_audience="everyone",
+        reader_menu=True,
+    )
+    r = client.get("/api/artifacts", params={"owner": created_pub["owner_user_id"]}, headers=auth_headers)
+    assert r.status_code == 200
+    ids = {p["id"] for p in r.json()["data"]}
+    assert ids == {created_pub["id"]}
+    assert other["id"] not in ids
 
 
 def test_submit_version_is_live_and_promote_is_gone(client: TestClient, auth_headers, created_pub):
@@ -768,3 +858,14 @@ def test_design_systems_list_is_typed_501_on_duckdb_backend(seeded_app):
         "/api/design-systems", headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"}
     )
     assert r.status_code == 501 and r.json()["error"] == "requires_postgres_backend"
+
+
+def test_reply_length_limit_is_the_services_own():
+    """The REST reply model and the service validator (which the reader
+    host's reply path also uses) share ONE limit."""
+    from app.api.artifact_comments import ReplyCreate
+    from src.artifacts.selectors import MAX_BODY_CHARS
+
+    ReplyCreate(body="x" * MAX_BODY_CHARS)
+    with pytest.raises(ValueError):
+        ReplyCreate(body="x" * (MAX_BODY_CHARS + 1))

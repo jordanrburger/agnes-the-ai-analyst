@@ -60,6 +60,18 @@ def _smtp_from_header() -> str:
     return formataddr((name, address)) if name else address
 
 
+def smtp_configured() -> bool:
+    """Whether an SMTP relay is set up at all (``SMTP_HOST``).
+
+    Distinguishes "email is simply not set up on this instance" from an
+    actual send failure — a caller that wants to tell the two apart
+    (e.g. the artifact expiry reminders' per-channel ``last_error``) checks
+    this before calling :func:`send_smtp_email`, rather than treating the
+    resulting ``RuntimeError`` as a failure.
+    """
+    return bool(os.environ.get("SMTP_HOST"))
+
+
 def send_smtp_email(to_email: str, subject: str, body_text: str, body_html: str | None = None) -> None:
     """Deliver a mail via the configured SMTP relay; raises on failure.
 

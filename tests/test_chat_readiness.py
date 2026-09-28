@@ -16,7 +16,7 @@ from fastapi.testclient import TestClient
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.chat import readiness
-from src.db import _ensure_schema
+from tests._system_db import migrated_system_db
 
 TEST_ADMIN = {"id": "admin1", "email": "admin@test.com", "is_admin": True}
 
@@ -481,8 +481,7 @@ def _make_app(*, chat_enabled: bool = True) -> tuple[TestClient, duckdb.DuckDBPy
         provider="kai-agent",
         kai_agent_url="http://kai-agent:3000",
     )
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     app.dependency_overrides[require_admin] = lambda: TEST_ADMIN
     app.dependency_overrides[_get_db] = lambda: conn
     return TestClient(app), conn
@@ -573,8 +572,7 @@ def test_secrets_endpoints_require_admin(monkeypatch):
     app = FastAPI()
     app.include_router(admin_chat_router)
     app.state.chat_config = SimpleNamespace(enabled=True, provider="kai-agent", kai_agent_url="http://kai-agent:3000")
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     # get_current_user returns a non-admin; require_admin runs for real and 403s.
     app.dependency_overrides[get_current_user] = lambda: {"id": "u1", "email": "u@test.com"}
     app.dependency_overrides[_get_db] = lambda: conn

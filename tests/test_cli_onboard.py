@@ -22,10 +22,10 @@ from pathlib import Path
 
 import pytest
 import typer
-from typer.testing import CliRunner
 
 import cli.commands.onboard as onb
 from cli.commands.onboard import onboard_app
+from tests._cli import CliRunner
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -1109,7 +1109,7 @@ class TestInitSetupCodePrecedence:
 
         monkeypatch.setattr("cli.commands.auth.exchange_cli_auth_code", _fake_exchange)
 
-        from typer.testing import CliRunner
+        from tests._cli import CliRunner
 
         runner2 = CliRunner()
         result = runner2.invoke(
@@ -1140,7 +1140,7 @@ class TestInitSetupCodePrecedence:
 
         monkeypatch.setattr("cli.commands.auth.exchange_cli_auth_code", _fake_exchange)
 
-        from typer.testing import CliRunner
+        from tests._cli import CliRunner
 
         runner2 = CliRunner()
         result = runner2.invoke(
@@ -1178,7 +1178,7 @@ class TestInitSetupCodePrecedence:
 
         monkeypatch.setattr("cli.commands.auth.exchange_cli_auth_code", _fake_exchange)
 
-        from typer.testing import CliRunner
+        from tests._cli import CliRunner
 
         runner2 = CliRunner()
         result = runner2.invoke(

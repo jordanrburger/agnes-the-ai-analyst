@@ -318,6 +318,19 @@ def test_skill_is_generated_from_the_three_plugin_skills(reader_client):
     assert "\nname: artifact-" not in text
 
 
+def test_skill_folds_in_each_skills_reference_files(reader_client):
+    from app.artifacts import know_how
+
+    text = reader_client.get("/skill").text
+    refs = sorted((know_how.PLUGIN_DIR / "skills").glob("*/references/*.md"))
+    assert refs, "the visualization recipes are expected under a skill's references/"
+    for ref in refs:
+        assert f"<!-- reference: {ref.parent.parent.name}/references/{ref.name} -->" in text
+    # The recipes' script tags survive the fold, so a runtime reading only
+    # /skill learns the vendored library paths.
+    assert "/_static/chart.umd.min.js" in text
+
+
 def test_skill_demotes_headings_but_not_code_comments():
     from app.artifacts.know_how import _demote_headings
 
