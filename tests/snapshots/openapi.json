@@ -1030,6 +1030,17 @@
       },
       "ArtifactCommentReply": {
         "properties": {
+          "artifact_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Title"
+          },
           "author_name": {
             "anyOf": [
               {
@@ -1085,6 +1096,17 @@
               }
             ],
             "title": "Thread Id"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           }
         },
         "required": [
@@ -1117,6 +1139,17 @@
               }
             ],
             "title": "Artifact Id"
+          },
+          "artifact_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Title"
           },
           "author_name": {
             "anyOf": [
@@ -1276,6 +1309,17 @@
               }
             ],
             "title": "Title"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           },
           "version_number": {
             "anyOf": [

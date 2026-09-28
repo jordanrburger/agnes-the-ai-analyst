@@ -79,3 +79,30 @@ def test_artifact_discuss_profile_is_registered_and_takes_context():
     assert "artifact_read" in p.claude_md
     assert "artifact_comment" in p.claude_md
     assert profile_takes_context(ARTIFACT_DISCUSS_SLUG) is True
+
+
+def test_artifact_discuss_persona_writes_for_the_documents_readers():
+    """Live feedback on #2983: a comment titled "Proposed answers to the four
+    open questions, from the live cost dashboard" and a body opening with
+    "Drafted with Agnes against …" is written for the agent, not for the
+    people who read the document. The persona says how to write, and how
+    to confirm the write: by title and link, never a bare id."""
+    from app.chat.profiles import ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG
+
+    p = get_profile(ARTIFACT_DISCUSS_SLUG)
+    assert p is not None
+    for surface in (p.claude_md, p.skill_body):
+        assert "at most 8 words" in surface
+        assert "conclusion" in surface
+        assert "unit" in surface and "period" in surface
+        assert "Drafted with Agnes" in surface, "the boilerplate is named so the model stops producing it"
+        assert "artifact_title" in surface and "`url`" in surface
+        assert "Your comment is on [<title>](<url>) (version N)" in surface
+        assert "system records" in surface, "no signature — the author is recorded by the system"
+    assert "never a bare thread or artifact id" in p.claude_md
+
+    companion = get_profile(ARTIFACT_COMPANION_SLUG)
+    assert companion is not None
+    assert "read-only" in companion.claude_md
+    assert "open this in the full chat to post it" in companion.claude_md
+    assert "no `artifact_comment`" in companion.claude_md, "the companion still never writes"

@@ -1614,9 +1614,16 @@ class KaiEngineHandle:
                 # Literal key, dropped when empty: `tests/test_agent_sse.py`'s
                 # emitter/mapper drift guard reads literal keys only.
                 "plan": plan,
+                # The raw arguments, for the manager's server-side preview of
+                # an artifact write (app/chat/approval_preview.py). `command`
+                # above is truncated at 2000 chars, which is exactly where a
+                # comment body stops being parseable; the manager removes
+                # this key before any sink sees the frame.
+                "arguments": args if isinstance(args, dict) else {},
             }
-            if not frame["plan"]:
-                del frame["plan"]
+            for optional in ("plan", "arguments"):
+                if not frame[optional]:
+                    del frame[optional]
             self.stdout.feed_frame(frame)
             if not self._approvals_enabled:
                 # Operator kill-switch (chat.approvals_enabled=false): the

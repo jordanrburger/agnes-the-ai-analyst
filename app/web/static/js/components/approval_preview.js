@@ -1,0 +1,232 @@
+/* approval_preview.js — the readable half of an approval card that gates an
+ * artifact write (Ask Agnes in Artifacts, #2983).
+ *
+ * The card used to show a non-technical reader a dark block of raw JSON:
+ * `{"artifact_id": "B2--Mjhb…", "version": 1, "title": …, "body": …}`. The
+ * server now puts a `preview` on the `approval_request` frame
+ * (app/chat/approval_preview.py) — the kind of write, the artifact's title
+ * and reader link resolved AS THE SESSION'S USER (never trusted from the
+ * model's arguments), and the comment / version text, bounded — and this
+ * module turns it into one plain sentence plus the text as the readers of
+ * the document would see it. The raw arguments stay on the card behind a
+ * "Technical details" disclosure: the arguments are the truth of what will
+ * run; this is a reading aid derived from them plus server-resolved labels.
+ *
+ * Two consumers, one renderer: /chat (`renderApprovalRequest` in chat.js)
+ * and the artifact companion (`approvalCard` in artifact_ask.js), so the
+ * same write reads the same way wherever it is asked.
+ *
+ * Safety. Every string from the preview reaches the DOM as a TEXT node —
+ * `textContent`, never `innerHTML` — with exactly one exception: the comment
+ * or version body, which is Markdown and is rendered by the SANITISING
+ * renderer the caller hands in (`renderMarkdown`: chat.js's
+ * `renderMarkdownSafe`, or `renderMarkdownNode`: the companion's
+ * AST-based `AgnesIssueMarkdown.render`). No renderer → the body is shown as
+ * plain text. A hostile artifact title or comment title therefore renders
+ * inert by construction; `tests/test_chat_approval_card_ui.py` pins it.
+ *
+ * `describe()` is pure (no DOM) so it runs under node in the tests; `render()`
+ * needs a document.
+ */
+(function (global) {
+  "use strict";
+
+  var KIND_HEADLINES = {
+    comment: "Post a comment",
+    reply: "Reply to a comment",
+    version: "Publish a new version",
+  };
+
+  var UNREADABLE = "an artifact you cannot open";
+
+  function humanizeTool(tool) {
+    var words = String(tool || "").replace(/^artifact_/, "").replace(/[_-]+/g, " ").trim();
+    if (!words) { return "change an artifact"; }
+    return words;
+  }
+
+  function isInt(value) {
+    return typeof value === "number" && isFinite(value) && Math.floor(value) === value;
+  }
+
+  function formatBytes(n) {
+    if (!isInt(n) || n < 0) { return null; }
+    if (n < 1024) { return n + " B"; }
+    if (n < 1024 * 1024) { return (n / 1024).toFixed(n < 10 * 1024 ? 1 : 0) + " KB"; }
+    return (n / (1024 * 1024)).toFixed(1) + " MB";
+  }
+
+  function formatCount(n, singular, plural) {
+    return String(n) + " " + (n === 1 ? singular : plural);
+  }
+
+  /** The card's header, after "Approval required · ". */
+  function headline(preview) {
+    if (!preview || typeof preview !== "object") { return ""; }
+    var fixed = KIND_HEADLINES[preview.kind];
+    if (fixed) { return fixed; }
+    var verb = humanizeTool(preview.tool);
+    return verb.charAt(0).toUpperCase() + verb.slice(1) + " (artifact)";
+  }
+
+  /** The one plain sentence, as parts: `{text, strong?, em?, href?}`. The
+   *  artifact title is ALWAYS its own part (never concatenated into another
+   *  string), which is what lets `render` put it in a text node and the
+   *  tests assert that a hostile title never becomes markup. */
+  function sentence(preview) {
+    var parts = [{ text: "Agnes wants to " }];
+    var kind = preview.kind;
+    var target = preview.readable && preview.artifact_title
+      ? { text: String(preview.artifact_title), em: true, href: preview.artifact_url || null }
+      : { text: UNREADABLE };
+    if (kind === "comment") {
+      parts.push({ text: preview.quote ? "comment on a passage" : "post a comment", strong: true });
+      parts.push({ text: " on " });
+      parts.push(target);
+      if (isInt(preview.version)) { parts.push({ text: " (version " + preview.version + ")" }); }
+    } else if (kind === "reply") {
+      parts.push({ text: "reply", strong: true });
+      parts.push({ text: " to a comment on " });
+      parts.push(target);
+    } else if (kind === "version") {
+      var label = isInt(preview.new_version) ? "publish version " + preview.new_version : "publish a new version";
+      parts.push({ text: label, strong: true });
+      parts.push({ text: " of " });
+      parts.push(target);
+      if (isInt(preview.version)) { parts.push({ text: " (replacing version " + preview.version + ")" }); }
+    } else {
+      parts.push({ text: humanizeTool(preview.tool), strong: true });
+      parts.push({ text: " on " });
+      parts.push(target);
+    }
+    parts.push({ text: "." });
+    return parts;
+  }
+
+  /** A compact "what changes" line for a new version, or null. Bounded by
+   *  construction: counts the server already computed, never the content. */
+  function changeSummary(preview) {
+    var change = preview && preview.change;
+    if (!change || typeof change !== "object" || !isInt(change.new_chars)) { return null; }
+    var text = "The new version has " + formatCount(change.new_chars, "character", "characters");
+    if (isInt(change.new_lines)) { text += " on " + formatCount(change.new_lines, "line", "lines"); }
+    var base = formatBytes(change.base_bytes);
+    if (base) { text += "; the current one is " + base; }
+    return text + ".";
+  }
+
+  /** Everything the card says, as data — what the node tests exercise. */
+  function describe(preview) {
+    if (!preview || typeof preview !== "object" || !preview.kind) { return null; }
+    var out = {
+      kind: preview.kind,
+      headline: headline(preview),
+      sentence: sentence(preview),
+      title: typeof preview.title === "string" && preview.title ? preview.title : null,
+      titleLabel: null,
+      quote: typeof preview.quote === "string" && preview.quote ? preview.quote : null,
+      note: typeof preview.note === "string" && preview.note ? preview.note : null,
+      body: typeof preview.body === "string" && preview.body ? preview.body : null,
+      bodyFormat: preview.body_format === "html" ? "html" : "markdown",
+      truncated: preview.body_truncated === true,
+      change: changeSummary(preview),
+      link: preview.readable && preview.artifact_url ? String(preview.artifact_url) : null,
+      linkLabel: preview.kind === "version" ? "Open current version" : "Open the artifact",
+    };
+    if (out.title) {
+      out.titleLabel = preview.kind === "version" ? (preview.title_changed ? "New title" : "Title") : null;
+    }
+    return out;
+  }
+
+  function el(doc, tag, className, text) {
+    var node = doc.createElement(tag);
+    if (className) { node.className = className; }
+    if (text !== undefined && text !== null) { node.textContent = String(text); }
+    return node;
+  }
+
+  /** Build the readable block. `opts.renderMarkdown(text) -> HTML string`
+   *  (a SANITISING renderer) or `opts.renderMarkdownNode(text) -> Node`;
+   *  `opts.classPrefix` defaults to the chat's. */
+  function render(preview, opts) {
+    opts = opts || {};
+    var doc = opts.document || global.document;
+    var prefix = opts.classPrefix || "cloud-chat-approval-preview";
+    var d = describe(preview);
+    var root = el(doc, "div", prefix);
+    if (!d) { return root; }
+    root.setAttribute("data-approval-preview-kind", d.kind);
+
+    var lead = el(doc, "p", prefix + "-lead");
+    d.sentence.forEach(function (part) {
+      var node;
+      if (part.href) {
+        node = el(doc, "a", null, part.text);
+        node.setAttribute("href", part.href);
+        node.setAttribute("target", "_blank");
+        node.setAttribute("rel", "noopener");
+      } else if (part.strong) {
+        node = el(doc, "strong", null, part.text);
+      } else if (part.em) {
+        node = el(doc, "em", null, part.text);
+      } else {
+        node = doc.createTextNode(part.text);
+      }
+      lead.appendChild(node);
+    });
+    root.appendChild(lead);
+
+    if (d.note) {
+      var note = el(doc, "p", prefix + "-meta");
+      note.appendChild(el(doc, "span", prefix + "-meta-label", "Note: "));
+      note.appendChild(doc.createTextNode(d.note));
+      root.appendChild(note);
+    }
+    if (d.title && d.titleLabel) {
+      var titleLine = el(doc, "p", prefix + "-meta");
+      titleLine.appendChild(el(doc, "span", prefix + "-meta-label", d.titleLabel + ": "));
+      titleLine.appendChild(doc.createTextNode(d.title));
+      root.appendChild(titleLine);
+    }
+    if (d.change) { root.appendChild(el(doc, "p", prefix + "-meta", d.change)); }
+
+    if (d.title && !d.titleLabel || d.quote || d.body) {
+      var card = el(doc, "div", prefix + "-card");
+      if (d.title && !d.titleLabel) { card.appendChild(el(doc, "h4", prefix + "-title", d.title)); }
+      if (d.quote) { card.appendChild(el(doc, "blockquote", prefix + "-quote", d.quote)); }
+      if (d.body) {
+        var body = el(doc, "div", prefix + "-body");
+        if (d.bodyFormat === "markdown" && typeof opts.renderMarkdown === "function") {
+          // The ONE innerHTML in this file, and only ever fed the caller's
+          // sanitising renderer's output (see the header note).
+          body.innerHTML = opts.renderMarkdown(d.body);
+        } else if (d.bodyFormat === "markdown" && typeof opts.renderMarkdownNode === "function") {
+          body.appendChild(opts.renderMarkdownNode(d.body));
+        } else {
+          var pre = el(doc, "pre", prefix + "-plain");
+          pre.appendChild(el(doc, "code", null, d.body));
+          body.appendChild(pre);
+        }
+        card.appendChild(body);
+      }
+      if (d.truncated) {
+        card.appendChild(el(doc, "p", prefix + "-truncated", "Shown in part — the full text is in Technical details."));
+      }
+      root.appendChild(card);
+    }
+
+    if (d.link) {
+      var link = el(doc, "a", prefix + "-link", d.linkLabel);
+      link.setAttribute("href", d.link);
+      link.setAttribute("target", "_blank");
+      link.setAttribute("rel", "noopener");
+      root.appendChild(link);
+    }
+    return root;
+  }
+
+  var api = { describe: describe, headline: headline, sentence: sentence, changeSummary: changeSummary, render: render };
+  global.AgnesApprovalPreview = api;
+  if (typeof module === "object" && module && module.exports) { module.exports = api; }
+})(typeof window !== "undefined" ? window : globalThis);

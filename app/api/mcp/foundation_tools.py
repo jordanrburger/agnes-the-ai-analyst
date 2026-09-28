@@ -7365,8 +7365,11 @@ def register_foundation_tools(
             suffix:         A few dozen characters immediately after the quote.
 
         Returns the created thread — ``{"id", "kind", "version_number",
-        "status": "open", ...}``. Mirrors ``POST /api/artifacts/{id}/comments``
-        and ``agnes artifact comment``.
+        "status": "open", "artifact_title", "url", ...}``. Confirm it to
+        your user by ``artifact_title`` and ``url`` (the review page opened
+        on this thread) — "Your comment is on [<title>](<url>) (version N)"
+        — never by the bare thread id. Mirrors ``POST
+        /api/artifacts/{id}/comments`` and ``agnes artifact comment``.
         """
         artifact_id = await _artifact_id(artifact_id)
         payload: dict[str, Any] = {"body": body}
@@ -8520,8 +8523,9 @@ def register_foundation_tools(
             thread_id:      The thread's ``id`` (from ``artifact_comments``).
             body:           The reply text (max 10000 characters).
 
-        Returns the created reply. Mirrors
-        ``POST /api/artifacts/{id}/comments/{thread_id}/replies`` and
+        Returns the created reply, with ``artifact_title`` and ``url`` (the
+        review page opened on the thread) to confirm it by title and link.
+        Mirrors ``POST /api/artifacts/{id}/comments/{thread_id}/replies`` and
         ``agnes artifact comment --thread <id> --body``.
         """
         artifact_id = await _artifact_id(artifact_id)

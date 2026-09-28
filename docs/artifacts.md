@@ -1223,6 +1223,13 @@ everyone else comments. Two kinds of comment, one object:
   200 KB (UTF-8 bytes), with an optional one-line title — what an assistant
   sends, e.g. its complete suggested text or a long structured reply.
 
+The created thread (and a created reply) also carries `artifact_title` and
+`url` — the review page opened on that thread,
+`https://<reader host>/p/<share_id>/review?v=N#rv-thread-<id>`, a fragment
+the review page focuses once the threads have loaded — so whoever posted it
+(the CLI, an MCP tool, the chat agent) can say WHICH document it landed on,
+by title and link, rather than by a thread id (#2983).
+
 The loop:
 
 1. The author publishes v1 and sends a colleague the reader link.
@@ -1774,6 +1781,29 @@ without chat access, who would otherwise land on a no-access page. The chat it
 opens shows "Discussing: <title> (vN)" above the conversation (again when it
 is reopened), with a link back to the artifact, and pre-fills — never sends —
 a first question.
+
+**Approving a write from chat.** A comment, a reply or a new version still
+goes through the ordinary approval card, but the card is written for the
+person deciding, not for the tool (#2983): one plain sentence — "Agnes wants
+to **post a comment** on *<title>* (version N)" — then the comment or version
+text as the document's readers would see it (title, quoted passage, note, a
+compact what-changes line for a version), a link to the current version, and
+the raw arguments behind a "Technical details" disclosure. The title and link
+are resolved by the SERVER as the session's user, through the same
+`resolve_agent_artifact` + `agent_read_level` pair as every agent read
+surface — never taken from the model's arguments, which can say anything; an
+artifact the user cannot open is named "an artifact you cannot open" and gets
+no link. `ChatManager._pump_frames` derives the `preview` in one place for
+both providers (`app/chat/approval_preview.py`), so the native runner and the
+kai engine draw the same card, and the pending registry a reconnect replays
+carries it too. The arguments remain the truth of what runs; the preview is a
+reading aid derived from them. The companion chat draws the same card. After
+the write, the result's `artifact_title` and `url` (see [Comments](#comments))
+let the agent confirm "Your comment is on [<title>](<url>) (version 1)" — the
+`artifact-discuss` persona also tells it to write the comment itself for the
+document's readers: short title, conclusion first, numbers with unit and
+period, sources in words with a link by title, no ids, tool names or
+boilerplate, no signature (the author is recorded).
 
 #### Companion chat ("Ask Agnes")
 

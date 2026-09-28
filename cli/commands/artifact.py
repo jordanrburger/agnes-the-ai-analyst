@@ -901,10 +901,17 @@ def comment(
     if as_json:
         typer.echo(json.dumps(row, indent=2, default=str))
         return
+    # Say WHERE it landed: the artifact by title and the review page opened
+    # on the thread — a bare thread id sent a reader looking on the wrong
+    # document (#2983).
+    where = f" on {row['artifact_title']!r}" if row.get("artifact_title") else ""
+    link = f"\n{row['url']}" if row.get("url") else ""
     if thread is not None:
-        typer.echo(f"thread {thread} — reply added")
+        typer.echo(f"thread {thread} — reply added{where}{link}")
         return
-    typer.echo(f"{row.get('kind') or 'comment'} comment {row.get('id')} on v{row.get('version_number')} — open")
+    typer.echo(
+        f"{row.get('kind') or 'comment'} comment {row.get('id')} on v{row.get('version_number')}{where} — open{link}"
+    )
 
 
 @artifact_app.command("comment-status")

@@ -524,6 +524,17 @@
 
   /* ------------------------------------------------------------ start */
 
-  loadVersions().then(loadThreads);
+  /* A link straight to one thread: `/review?v=N#rv-thread-<id>` is what a
+     comment's creation result (`url`) and the chat agent's confirmation
+     hand a reader. The threads load after the page, so the browser's own
+     fragment jump finds nothing — focus it here, once, when they are in. */
+  function focusThreadFromHash() {
+    var match = /^#rv-thread-([A-Za-z0-9_-]+)$/.exec(location.hash || "");
+    if (!match) { return; }
+    var wanted = match[1];
+    if (threads.some(function (t) { return String(t.id) === wanted; })) { focusThread(wanted); }
+  }
+
+  loadVersions().then(loadThreads).then(focusThreadFromHash);
   window.setInterval(pollLive, LIVE_INTERVAL_MS);
 })();

@@ -25988,6 +25988,8 @@ export interface components {
         };
         /** ArtifactCommentReply */
         ArtifactCommentReply: {
+            /** Artifact Title */
+            artifact_title?: string | null;
             /** Author Name */
             author_name?: string | null;
             /** Author User Id */
@@ -26000,6 +26002,8 @@ export interface components {
             id: string;
             /** Thread Id */
             thread_id?: string | null;
+            /** Url */
+            url?: string | null;
         };
         /** ArtifactCommentThread */
         ArtifactCommentThread: {
@@ -26007,6 +26011,8 @@ export interface components {
             addressed_in_version?: number | null;
             /** Artifact Id */
             artifact_id?: string | null;
+            /** Artifact Title */
+            artifact_title?: string | null;
             /** Author Name */
             author_name?: string | null;
             /** Author User Id */
@@ -26037,6 +26043,8 @@ export interface components {
             status_note?: string | null;
             /** Title */
             title?: string | null;
+            /** Url */
+            url?: string | null;
             /** Version Number */
             version_number?: number | null;
         };

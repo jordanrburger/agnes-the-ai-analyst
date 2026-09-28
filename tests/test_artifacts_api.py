@@ -886,3 +886,59 @@ def test_reply_length_limit_is_the_services_own():
     ReplyCreate(body="x" * MAX_BODY_CHARS)
     with pytest.raises(ValueError):
         ReplyCreate(body="x" * (MAX_BODY_CHARS + 1))
+
+
+# ---------------------------------------------------------------------------
+# a write's result says WHICH document it landed on, with a link (#2983)
+# ---------------------------------------------------------------------------
+def test_a_new_comment_names_its_artifact_and_links_to_the_thread(client: TestClient, auth_headers, created_pub):
+    """The chat agent confirmed "Posted as one document comment on version 1
+    — thread pct_…" and the reader looked for it on the wrong document. The
+    created thread now carries the artifact's title (author data) and the
+    most direct link that resolves: the review page, focused on the thread."""
+    pid = created_pub["id"]
+    made = client.post(
+        f"/api/artifacts/{pid}/comments",
+        json={"body": "## Summary\n\nRewrite section 2.", "title": "Round 1"},
+        headers=auth_headers,
+    )
+    assert made.status_code == 201, made.text
+    thread = made.json()
+    assert thread["artifact_title"] == created_pub["title"]
+    assert thread["url"] == f"{created_pub['url']}/review?v=1#rv-thread-{thread['id']}"
+
+    reply = client.post(
+        f"/api/artifacts/{pid}/comments/{thread['id']}/replies", json={"body": "here"}, headers=auth_headers
+    )
+    assert reply.status_code == 201, reply.text
+    assert reply.json()["artifact_title"] == created_pub["title"]
+    assert reply.json()["url"] == thread["url"]
+
+    # A listed or fetched thread is unchanged: the pointer is a creation-time
+    # convenience, not a new column.
+    one = client.get(f"/api/artifacts/{pid}/comments/{thread['id']}", headers=auth_headers).json()
+    assert "url" not in one and "artifact_title" not in one
+
+
+def test_a_published_version_already_names_its_artifact(client: TestClient, auth_headers, created_pub):
+    r = client.post(
+        f"/api/artifacts/{created_pub['id']}/versions",
+        json={"markdown": "# Q3 v2", "base_version": 1, "title": "Q3 v2"},
+        headers=auth_headers,
+    )
+    assert r.status_code == 201, r.text
+    assert r.json()["url"] == created_pub["url"] and r.json()["title"] == "Q3 v2"
+
+
+def test_comment_url_for_needs_a_reader_host():
+    from src.artifacts.service import comment_url_for
+
+    artifact = {"share_id": "ShareTok_1"}
+    assert comment_url_for(artifact, {"host": "hub.example.com"}, "pct_1", 2) == (
+        "https://hub.example.com/p/ShareTok_1/review?v=2#rv-thread-pct_1"
+    )
+    assert comment_url_for(artifact, {"host": "hub.example.com"}, "pct_1", None) == (
+        "https://hub.example.com/p/ShareTok_1/review#rv-thread-pct_1"
+    )
+    assert comment_url_for(artifact, {}, "pct_1", 2) is None
+    assert comment_url_for({"share_id": ""}, {"host": "h"}, "pct_1", 2) is None

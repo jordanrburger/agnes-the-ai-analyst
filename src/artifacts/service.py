@@ -239,6 +239,23 @@ def reader_urls_for(artifact: dict, config: dict) -> dict:
     }
 
 
+def comment_url_for(artifact: dict, config: dict, thread_id: str, version: int | None) -> str | None:
+    """The most direct link to one comment thread that actually resolves:
+    the review page of the version it is about, focused on the thread
+    (``review.js`` honours the ``#rv-thread-<id>`` fragment once the threads
+    have loaded). Empty for the same reason :func:`reader_urls_for` is.
+
+    A write's result carries it so the chat agent can say WHERE the comment
+    landed — "thread pct_…, status open" sent a reader looking on the wrong
+    document (#2983).
+    """
+    base = reader_urls_for(artifact, config).get("url")
+    if not base or not thread_id:
+        return None
+    query = f"?v={int(version)}" if version is not None else ""
+    return f"{base}/review{query}#rv-thread-{thread_id}"
+
+
 def _md5(data: bytes) -> str:
     """Content md5 for the object store's own integrity metadata (not a
     security digest — ``html_sha256`` is the one that attests content)."""
@@ -1859,6 +1876,11 @@ class ArtifactsService:
         """The five reader-host URLs for one artifact — see
         :func:`reader_urls_for`."""
         return reader_urls_for(artifact, self.config)
+
+    def comment_url(self, artifact: dict, thread_id: str, version: int | None) -> str | None:
+        """The review-page link focused on one thread — see
+        :func:`comment_url_for`."""
+        return comment_url_for(artifact, self.config, thread_id, version)
 
     # ------------------------------------------------------------------
     # readership (wave 2 Task 5, spec §3)
