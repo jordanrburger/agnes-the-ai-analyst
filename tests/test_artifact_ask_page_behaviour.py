@@ -430,7 +430,7 @@ def _run_real(body: str, *, before: str = "") -> dict:
 
 
 def test_reopening_a_completed_conversation_leaves_the_composer_usable():
-    """P1 (browser + GPT review): the restore-only connection set `busy`
+    """The restore-only connection set `busy`
     while connecting and cleared it on `onopen` WITHOUT repainting, and the
     idle seat's `ready` repainted nothing either — so a reload after an
     answer left the composer, Send and "Open in full chat" disabled for
@@ -489,7 +489,7 @@ def test_a_mid_answer_reconnect_keeps_the_tokens_replayed_before_ready():
 
 
 # ---------------------------------------------------------------------------
-# Devin round: the whole transcript is restored, and a failed send keeps
+# The whole transcript is restored, and a failed send keeps
 # the draft
 # ---------------------------------------------------------------------------
 

@@ -716,7 +716,7 @@ def test_a_granted_reader_keeps_minting_ask_codes_by_either_ref(hosts, instance_
     assert _mint_by(hosts["main"], SHARE, "ask").status_code == 200
 
 
-# -- an outstanding ask code after chat was turned off (Devin, security) ----
+# -- an outstanding ask code after chat was turned off --------------------
 
 
 def test_an_ask_code_minted_before_chat_was_turned_off_opens_a_plain_embed(hosts, live_artifact, chat_switch):

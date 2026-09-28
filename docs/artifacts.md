@@ -2061,14 +2061,18 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   busy. "Being written" is decided across gateways: the local manager's
   `turn_in_flight` if this gateway hosts the session, else the session
   status the owning gateway published to the coordination KV
-  (`running` / `awaiting_approval` / `awaiting_answer`), and with no
-  snapshot at all the persisted tail — a user turn with no answer after it
-  younger than `chat.companion_copy_stale_after_seconds`, default 1800,
-  editable in `/admin/server-config`), then
+  (`running` / `awaiting_approval` / `awaiting_answer`; a busy snapshot
+  older than the window below is ignored, because a gateway killed mid-turn
+  never publishes its idle transition), and otherwise the persisted tail — a
+  user turn with no answer after it younger than
+  `chat.companion_copy_stale_after_seconds`, default 1800, editable in
+  `/admin/server-config`), then
   creates a NEW `artifact-discuss` session on the same artifact reference
   exactly as "Discuss in Agnes" would — the discuss context rendered as the
   caller, the reader's default agent, full policy — and copies the whole
-  companion transcript into it (role, content, parts and tool calls, model,
+  companion transcript into it (a copy that fails part-way removes the new
+  session and answers `503 copy_failed`, so nothing half-copied is left and
+  a retry starts clean; role, content, parts and tool calls, model,
   sender; token counts are not copied, so the copy does not count against the
   new conversation's budget twice). Its sandbox sees the history through the
   ordinary restore context (`_build_restore_context`, which keeps the newest

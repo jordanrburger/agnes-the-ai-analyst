@@ -249,7 +249,7 @@ def test_a_verified_selection_renders_as_one_fenced_block_before_the_question(wo
     inner, _, tail = rest.partition(close_line)
     assert "verified" in head and "version 2" in head and "unverified" not in head
     # The fenced payload is ONE JSON object — unambiguous whatever the quote
-    # or its context contain (Devin: a `\nafter: ` inside the quote used to
+    # or its context contain (a `\nafter: ` inside the quote used to
     # cut it).
     import json as _json
 

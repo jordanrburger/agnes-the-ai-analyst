@@ -4173,7 +4173,8 @@ field ever being non-empty.
   binding must still validate (the same `404 artifact_not_found` / `409`
   every companion turn answers); `409 not_a_companion_session` for any
   other conversation; `409 companion_busy` while an answer is still being
-  written. The companion session is left as it is. Postgres-only
+  written; `503 copy_failed` when the copy fails part-way (the new session
+  is removed). The companion session is left as it is. Postgres-only
   (`501 requires_postgres_backend` on the frozen DuckDB app-state backend).
 - /api/chat/sessions/{chat_id}/files
 - /api/chat/sessions/{chat_id}/files/deck — `GET`. Renders a session-workspace

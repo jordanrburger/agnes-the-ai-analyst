@@ -377,7 +377,7 @@ def test_open_in_full_chat_refuses_while_a_turn_is_in_flight(api, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# Devin round: "busy" is decided across gateways, not by the local manager
+# "Busy" is decided across gateways, not by the local manager
 # ---------------------------------------------------------------------------
 
 
@@ -439,3 +439,63 @@ def test_open_in_full_chat_falls_back_to_the_persisted_tail_when_no_status_was_p
         )
     assert _open_full(api, companion_id).status_code == 201
     assert _open_full(api, companion_id).json()["messages_copied"] == 3
+
+
+def test_a_stale_busy_status_does_not_block_the_copy_forever(api, monkeypatch):
+    """A gateway killed mid-turn never publishes its idle transition, and the
+    snapshot lives for days. A busy snapshot older than the staleness window
+    is ignored and the persisted transcript decides; a fresh one still wins."""
+    from datetime import UTC, datetime, timedelta
+
+    import app.api.chat as chat_mod
+
+    companion_id = _post(api, {"artifact_id": "shr_cur", "version": "latest"}).json()["id"]
+    mgr = api["client"].app.state.chat_manager
+    monkeypatch.setattr(mgr, "is_turn_in_flight", lambda chat_id: False)
+    monkeypatch.setattr(
+        "app.instance_config.get_value",
+        lambda *keys, default=None: 600 if keys == ("chat", "companion_copy_stale_after_seconds") else default,
+    )
+    api["repo"].append_message(session_id=companion_id, role="user", content="q", sender_email=READER["email"])
+    api["repo"].append_message(session_id=companion_id, role="assistant", content="a")
+
+    old = (datetime.now(UTC) - timedelta(seconds=601)).isoformat()
+    monkeypatch.setattr(chat_mod, "read_session_status", lambda chat_id: {"state": "running", "at": old})
+    assert _open_full(api, companion_id).status_code == 201
+
+    fresh = datetime.now(UTC).isoformat()
+    monkeypatch.setattr(chat_mod, "read_session_status", lambda chat_id: {"state": "running", "at": fresh})
+    resp = _open_full(api, companion_id)
+    assert resp.status_code == 409 and resp.json()["detail"] == {"error": "companion_busy"}
+
+
+def test_a_copy_that_fails_midway_leaves_no_partial_conversation(api, monkeypatch):
+    """The target session is created before the transcript is copied; a read
+    or write failure part-way must not leave a half-copied conversation in
+    the rail (nor hold a concurrency slot). The target is removed and the
+    request fails cleanly, so a retry starts from nothing."""
+    from app.chat.persistence import ChatRepository
+
+    companion_id = _post(api, {"artifact_id": "shr_cur", "version": "latest"}).json()["id"]
+    for i in range(3):
+        api["repo"].append_message(session_id=companion_id, role="user", content=f"q{i}", sender_email=READER["email"])
+        api["repo"].append_message(session_id=companion_id, role="assistant", content=f"a{i}")
+    before = {s.id for s in api["repo"].list_sessions(READER["email"])}
+
+    real_append = ChatRepository.append_message
+    calls = {"n": 0}
+
+    def flaky_append(self, *args, **kwargs):
+        calls["n"] += 1
+        if calls["n"] == 3:
+            raise RuntimeError("database went away")
+        return real_append(self, *args, **kwargs)
+
+    monkeypatch.setattr(ChatRepository, "append_message", flaky_append)
+    resp = _open_full(api, companion_id)
+    assert resp.status_code == 503, resp.text
+    assert resp.json()["detail"] == {"error": "copy_failed"}
+    monkeypatch.setattr(ChatRepository, "append_message", real_append)
+    after = {s.id for s in api["repo"].list_sessions(READER["email"])}
+    assert after == before  # no half-copied discuss session left behind
+    assert _open_full(api, companion_id).status_code == 201  # a retry starts clean

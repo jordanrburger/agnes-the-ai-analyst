@@ -880,7 +880,7 @@ def _companion_copy_stale_after_seconds() -> int:
 
 def _companion_turn_in_flight(mgr: Any, repo: ChatRepository, chat_id: str) -> bool:
     """Whether ``chat_id`` has an answer being written RIGHT NOW, decided
-    across gateways (Devin on #3005).
+    across gateways.
 
     ``ChatManager.is_turn_in_flight`` knows only the sessions this gateway
     hosts, so on a role-split deployment a turn owned by another gateway
@@ -895,9 +895,17 @@ def _companion_turn_in_flight(mgr: Any, repo: ChatRepository, chat_id: str) -> b
     """
     if mgr is not None and mgr.is_turn_in_flight(chat_id):
         return True
+    stale_after = _companion_copy_stale_after_seconds()
     status = read_session_status(chat_id)
     if isinstance(status, dict) and status.get("state"):
-        return status.get("state") in _BUSY_SESSION_STATES
+        busy = status.get("state") in _BUSY_SESSION_STATES
+        # A gateway killed mid-turn never publishes its idle transition and
+        # the snapshot outlives it by days, so a BUSY snapshot older than the
+        # window is not trusted — the persisted transcript decides instead.
+        # An idle snapshot is always authoritative; a snapshot without a
+        # parseable time is taken at its word.
+        if not busy or not _older_than(status.get("at"), stale_after):
+            return busy
     tail = repo.list_recent_messages(chat_id, limit=1)
     if not tail or tail[0].role != "user":
         return False
@@ -906,7 +914,21 @@ def _companion_turn_in_flight(mgr: Any, repo: ChatRepository, chat_id: str) -> b
         return False
     if at.tzinfo is None:
         at = at.replace(tzinfo=timezone.utc)
-    return (datetime.now(timezone.utc) - at).total_seconds() <= _companion_copy_stale_after_seconds()
+    return (datetime.now(timezone.utc) - at).total_seconds() <= stale_after
+
+
+def _older_than(stamp: Any, seconds: int) -> bool:
+    """Whether an ISO-8601 ``stamp`` lies more than ``seconds`` in the past;
+    ``False`` for a missing or unparseable stamp."""
+    if not isinstance(stamp, str):
+        return False
+    try:
+        at = datetime.fromisoformat(stamp)
+    except ValueError:
+        return False
+    if at.tzinfo is None:
+        at = at.replace(tzinfo=timezone.utc)
+    return (datetime.now(timezone.utc) - at).total_seconds() > seconds
 
 
 class OpenInFullChatResponse(BaseModel):
@@ -1021,7 +1043,18 @@ async def open_in_full_chat(
             )
         return len(rows)
 
-    copied = await asyncio.to_thread(_copy)
+    try:
+        copied = await asyncio.to_thread(_copy)
+    except Exception as exc:
+        # The target was created before the copy; a read or write failing
+        # part-way must not leave a half-copied conversation in the rail (or
+        # holding a concurrency slot). Remove it so a retry starts clean.
+        logger.warning("open-in-full-chat copy failed for %s; removing %s", chat_id, s.id, exc_info=True)
+        try:
+            await asyncio.to_thread(repo.hard_delete_session, s.id)
+        except Exception:
+            logger.exception("open-in-full-chat: could not remove the partial copy %s", s.id)
+        raise HTTPException(status_code=503, detail={"error": "copy_failed"}) from exc
     log_safe(
         user_id=user["id"],
         action="chat.session.open_in_full_chat",
