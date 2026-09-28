@@ -4,11 +4,12 @@
 
 **Goal:** Move `/admin/data-packages` to React. It is the third SPA page and the second one built on `IndexPage`. It has two lists on one page: Data Packages and Memory Domains, each with search, a facet filter, chips and a count, plus a warning strip above them.
 
-**Architecture:** The work lands as two PRs, because a missing pattern element is a pattern change and needs its own PR (`.claude/rules/frontend-patterns.md`).
+**Architecture:** The work lands as three PRs, because a missing pattern element is a pattern change and needs its own PR (`.claude/rules/frontend-patterns.md`).
 - **PR 1** grows `IndexPage` with three things, all backward compatible:
   - `IndexSection`, a titled list with its own toolbar, body and empty state;
   - a faceted filter (`FacetFilter` plus the pure `facets.ts`);
   - a page-level `notice` slot.
+- **PR 1b** carries the section tab strip into React: an opt-in `section_tabs` key on the route entry, resolved by the server into the bootstrap, a `SectionTabs` pattern, and an `IndexPage.tabs` slot under the header. It branches from `main` after PR 1 and merges before PR 2's flip.
 - **PR 2** adds the page:
   - a typed read model `GET /api/admin/data-packages/overview`, lifted verbatim out of the Jinja handler, so both twins render from one computation;
   - the React route;
@@ -45,7 +46,7 @@
   2. `.venv/bin/pytest tests/ connectors/ --lane impacted -n auto -q`
   3. `--lane fast`
   4. `pnpm --dir web check`
-  5. The gates: `AGNES_GATES_PORT=8102 web/gates/serve.sh start`, then `pnpm --dir web gates`.
+  5. The gates: `AGNES_GATES_PORT=8103 web/gates/serve.sh start`, then `AGNES_GATES_BASE_URL=http://127.0.0.1:8103 pnpm --dir web gates`, then `web/gates/serve.sh stop`. Port 8102 belongs to another worktree's server on this host.
 
 ---
 
@@ -103,9 +104,19 @@ Five pages run `FilterToolbar.init`: `admin_data_packages`, `admin_agents`, `lib
 - Modify: `web/src/patterns/index.ts`: exports.
 - Modify: `web/src/patterns/patterns.css`: `.index-section` spacing only.
 - Modify: `docs/frontend-spa.md`, "Patterns": document sections and facets.
-- Create: `changelog.d/spa-index-sections-facets.md` (Internal).
+- Create: `changelog.d/spa-index-sections-facets.md` (Fixed for the "0" badge on the legacy Filter button, and Internal).
 
 `.claude/rules/frontend-patterns.md` asks for a story with each pattern change, but `web/` has no Storybook: no `*.stories.tsx` and no Storybook config. The vitest harnesses in `FacetFilter.test.tsx`, `IndexSection.test.tsx` and `IndexPage.test.tsx` are the example usage, each mounting the pattern the way a route does, and `docs/frontend-spa.md` carries the composed example. Setting up Storybook is its own change, not part of this plan.
+
+**PR 1b: the section tab strip**
+- Modify: `app/web/spa.py`: `SpaRoute.section_tabs`, the parser, `_route_entry`.
+- Modify: `tests/test_spa_shell.py`
+- Modify: `web/src/bootstrap.ts`: the route entry's `section_tabs`, `sectionTabsFor`.
+- Create: `web/src/patterns/SectionTabs.tsx`, `web/src/patterns/SectionTabs.test.tsx`
+- Modify: `web/src/patterns/IndexPage.tsx`, `IndexPage.test.tsx`: the `tabs` slot.
+- Modify: `web/src/patterns/index.ts`: exports.
+- Modify: `docs/frontend-spa.md`: the route-entry table and the `IndexPage` section.
+- Create: `changelog.d/spa-section-tabs.md` (Internal).
 
 **PR 2: the page**
 - Create: `app/services/data_packages_overview.py`: the read model, lifted from `admin_data_packages` in `app/web/router.py`.
@@ -317,6 +328,7 @@ git commit -m "Add pure facet filtering for IndexPage sections"
 **Files:**
 - Create: `web/src/patterns/FacetFilter.tsx`
 - Test: `web/src/patterns/FacetFilter.test.tsx`
+- Modify: `app/web/static/css/filter_toolbar.css`: `.fbar-filter__n[hidden] { display: none; }`. The badge's `display: inline-grid` is an author rule and beats the UA `[hidden]` one, so the legacy toolbar showed a "0" badge on every unfiltered list. The fix lands in the shared stylesheet, so both twins lose it in one change.
 
 **Interfaces:**
 - Consumes: `Facet`, `FacetSelection`, `facetOptions`, `appliedCount` and `chipValues` from Task 1.
@@ -345,7 +357,7 @@ git commit -m "Add pure facet filtering for IndexPage sections"
 ```tsx
 import { fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import {
   FacetChips,
   FacetFilter,
@@ -525,6 +537,33 @@ describe('FacetFilter', () => {
     expect(document.activeElement).toBe(
       screen.getByRole('searchbox', { name: 'Search Category options' }),
     )
+  })
+
+  it('re-measures the CSS cap on resize rather than reading back its own clamp', () => {
+    const style = document.createElement('style')
+    style.textContent = '.fbar-menu { max-height: 300px; }'
+    document.head.append(style)
+    const rect = vi
+      .spyOn(HTMLElement.prototype, 'getBoundingClientRect')
+      .mockReturnValue({ top: 300, left: 0, right: 0, bottom: 0 } as DOMRect)
+    const setHeight = (h: number) => {
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: h })
+      fireEvent(window, new Event('resize'))
+    }
+    try {
+      setHeight(500)
+      render(<Harness />)
+      fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+      const menu = screen.getByRole('menu')
+      expect(menu.style.maxHeight).toBe('192px')
+      // 252px of room is still under the 300px cap, not the earlier 192px clamp.
+      setHeight(560)
+      expect(menu.style.maxHeight).toBe('252px')
+    } finally {
+      rect.mockRestore()
+      style.remove()
+      setHeight(768)
+    }
   })
 
   it('closes on Escape and on a click outside', () => {
@@ -717,6 +756,7 @@ function clampMenu(menu: HTMLElement | null, cssMax: { current: number | null })
   // Read the stylesheet's cap once, while no inline value is set: clearing
   // it to re-measure would drop the menu's scrollTop on every scroll tick.
   if (cssMax.current === null) {
+    menu.style.maxHeight = '' // an earlier clamp would read back as the cap
     const declared = parseFloat(getComputedStyle(menu).maxHeight)
     cssMax.current = Number.isFinite(declared) ? declared : Infinity
   }
@@ -834,6 +874,7 @@ export function FacetFilter<T>({
   useLayoutEffect(() => {
     if (!open) return
     const node = menuEl.current
+    cssMax.current = null // the viewport may have changed while it was closed
     clampMenu(node, cssMax)
     place()
     const onResize = () => {
@@ -1578,24 +1619,219 @@ Expected: PASS. The existing `IndexPage.test.tsx` cases pass unedited, which pro
 
 - [ ] **Step 5: Re-verify the pages built on `IndexPage`.** The pattern rule requires this.
 
-Run: `pnpm --dir web check`, then `AGNES_GATES_PORT=8102 web/gates/serve.sh start && pnpm --dir web gates`.
+Run: `pnpm --dir web check`, then `AGNES_GATES_PORT=8103 web/gates/serve.sh start && AGNES_GATES_BASE_URL=http://127.0.0.1:8103 pnpm --dir web gates`.
 Expected: `/admin/knowledge-digests` passes the structure, a11y and parity gates unchanged.
 
 - [ ] **Step 6: Docs, changelog and commit.** Add a "Sections and facets" subsection under "Patterns" in `docs/frontend-spa.md`. It gives the prop union and one short example, and says when to use sections: more than one kind of row on one index. Then write the fragment.
 
 ```markdown
 <!-- changelog.d/spa-index-sections-facets.md -->
+### Fixed
+
+- A list's Filter button no longer shows a "0" badge while no filter is applied.
+
 ### Internal
 
-- The React `IndexPage` pattern can stack several titled lists (`IndexSection`), each with its own search, faceted filter, chips and count, under one page header, plus a page-level notice. Single-list pages are unchanged.
+- The React `IndexPage` pattern can stack several titled lists (`IndexSection`), each with its own search, faceted filter, chips and count, under one page header, plus a page-level notice. Single-list pages are unchanged. A section can show its no-results message under the table, and a table can carry the page's own column classes.
 ```
 
 ```bash
-git add web/src/patterns docs/frontend-spa.md changelog.d/spa-index-sections-facets.md
+git add web/src/patterns app/web/static/css/filter_toolbar.css docs/frontend-spa.md changelog.d/spa-index-sections-facets.md
 git commit -m "IndexPage: sections mode and page-level notice"
 ```
 
 Open PR 1 as ready. The PR body cites this plan's Decision section and the survey table.
+
+---
+
+# PR 1b: the section tab strip
+
+The legacy index renders the Data section's tab strip (Sources → Tables → Data packages, then Semantic sources) between its hero and the warning strip: `{% include "_admin_tabs.html" %}` at the top of `{% block page %}` in `admin_data_packages.html`. The SPA admin shell renders no tabs. `spa_shell_admin.html` fills `admin_content` with the mount, the portal, the bootstrap and the asset tags only. Without this PR the flip drops three navigation links, and the structure gate fails on them, since `.admin-main` is the root both twins are compared under.
+
+The shell cannot simply include `_admin_tabs.html` above `#agnes-spa`. The strip sits *under* the hero, and on a SPA page the hero is React's `PageHeader`. It cannot be on for every SPA route either. `admin_package_detail.html` leaves it out on purpose ("NO TAB STRIP", its header comment: the strip is a lateral move between lenses, wrong one level below them), and `resolve_section_tabs` returns the four tabs for the detail path all the same. So the tabs are an opt-in on the route entry. The server resolves them, the bootstrap carries them, and a small pattern renders the same markup.
+
+This is a pattern change plus a shell change, so it is its own PR. It touches `IndexPage.tsx`, as PR 1 does, so branch it from `main` after PR 1 merges. It must merge before PR 2's flip (Task 9). PR 2's Tasks 5–7 do not depend on it.
+
+### Task 4b: Section tabs from the route entry
+
+**Files:**
+- Modify: `app/web/spa.py`: `SpaRoute.section_tabs`, `_ROUTE_KEYS`, the parser, `_route_entry`
+- Modify: `tests/test_spa_shell.py`
+- Modify: `web/src/bootstrap.ts`: the route entry's `section_tabs`
+- Create: `web/src/patterns/SectionTabs.tsx`
+- Create: `web/src/patterns/SectionTabs.test.tsx`
+- Modify: `web/src/patterns/IndexPage.tsx`, `IndexPage.test.tsx`: a `tabs` slot
+- Modify: `web/src/patterns/index.ts`
+- Modify: `docs/frontend-spa.md`: the route-entry table and the `IndexPage` section
+- Create: `changelog.d/spa-section-tabs.md` (Internal)
+
+**Interfaces:**
+- Produces:
+  - `web/spa-routes.json` entry key `"section_tabs": true` (bool, default false).
+  - Bootstrap route entry `section_tabs?: { label: string; href: string; active: boolean; chain?: boolean }[]`, present only on an opted-in entry and resolved from that entry's own path, so a client-side navigation between SPA routes still has the right strip.
+  - `SectionTabs({ items })` and the `SectionTab` type, exported from `web/src/patterns`.
+  - `sectionTabsFor(bootstrap: Bootstrap, path: string): SectionTab[]` in `web/src/bootstrap.ts`, `[]` when the entry is absent or has not opted in.
+  - `IndexPageProps.tabs?: ReactNode`, rendered directly after `PageHeader`.
+
+- [ ] **Step 1: Write the failing server tests** in `tests/test_spa_shell.py`, next to the existing parser cases:
+
+```python
+def test_route_entry_carries_section_tabs_only_when_opted_in():
+    index = spa.SpaRoute(path="/admin/data-packages", spa=True, section_tabs=True)
+    detail = spa.SpaRoute(path="/admin/data-packages/{package_id}", spa=True, entity="data_package")
+    boot = spa.build_bootstrap({"id": "u1"}, "tok", index, [index, detail])
+    by_path = {r["path"]: r for r in boot["routes"]}
+    tabs = by_path["/admin/data-packages"]["section_tabs"]
+    assert [t["label"] for t in tabs] == ["Sources", "Tables", "Data packages", "Semantic sources"]
+    assert [t["active"] for t in tabs] == [False, False, True, False]
+    assert [bool(t.get("chain")) for t in tabs] == [True, True, True, False]
+    # The detail page leaves the strip out on purpose (admin_package_detail.html).
+    assert "section_tabs" not in by_path["/admin/data-packages/{package_id}"]
+```
+
+Add `({"path": "/x", "spa": True, "section_tabs": "yes"}, "section_tabs must be bool")` to the parametrized bad-entry cases. Match the message format the `stylesheets` cases use. Check the labels against `ADMIN_NAV_SECTIONS` in `app/web/admin_nav.py` before running; they are the tabs' `label` values.
+
+- [ ] **Step 2: Run them and confirm they fail.** Run `.venv/bin/pytest tests/test_spa_shell.py -q`. It fails: `SpaRoute` has no `section_tabs`.
+
+- [ ] **Step 3: Implement the server side.** Add `section_tabs: bool = False` to `SpaRoute` and `"section_tabs"` to `_ROUTE_KEYS`. Parse it with `_typed(raw, "section_tabs", bool, False, where)`. Then, in `_route_entry`:
+
+```python
+    if route.section_tabs:
+        # The strip `_admin_tabs.html` renders on the Jinja twin, resolved for
+        # this entry's own path. Opt-in, because a page below the lenses (a
+        # package's detail) leaves the strip out on purpose.
+        entry["section_tabs"] = resolve_section_tabs(route.path)
+```
+
+Import `resolve_section_tabs` from `app.web.admin_nav`. The query string is not passed. Only a lens tab reads it, and no opted-in path has one; the Access section, which does, is not a SPA route. Run the tests again: PASS.
+
+- [ ] **Step 4: Write the failing pattern test.**
+
+```tsx
+// web/src/patterns/SectionTabs.test.tsx
+import { render, screen } from '@testing-library/react'
+import { describe, expect, it } from 'vitest'
+import { SectionTabs } from './SectionTabs'
+
+const DATA = [
+  { label: 'Sources', href: '/admin/data-sources', active: false, chain: true },
+  { label: 'Tables', href: '/admin/tables', active: false, chain: true },
+  { label: 'Data packages', href: '/admin/data-packages', active: true, chain: true },
+  { label: 'Semantic sources', href: '/admin/semantic-sources', active: false },
+]
+
+describe('SectionTabs', () => {
+  it('renders nothing without tabs, as _admin_tabs.html does', () => {
+    const { container } = render(<SectionTabs items={[]} />)
+    expect(container.innerHTML).toBe('')
+  })
+
+  it('draws the flow variant: arrows between chain members, a break before the rest', () => {
+    const { container } = render(<SectionTabs items={DATA} />)
+    const nav = container.querySelector('.admin-tabs > nav.tab-strip.tab-flow')!
+    expect(nav.getAttribute('aria-label')).toBe('Section')
+    expect(nav.querySelectorAll('.tab-flow__arrow')).toHaveLength(2)
+    expect(nav.querySelectorAll('.tab-flow__break')).toHaveLength(1)
+    const active = screen.getByRole('tab', { name: 'Data packages' })
+    expect(active.className).toBe('tab-strip__item tab-flow__item is-active')
+    expect(active.getAttribute('aria-selected')).toBe('true')
+    expect(active.getAttribute('href')).toBe('/admin/data-packages')
+  })
+
+  it('draws the plain ds.tabs strip when no tab is a chain member', () => {
+    const { container } = render(
+      <SectionTabs items={DATA.map(({ chain: _c, ...t }) => t)} />,
+    )
+    expect(container.querySelector('nav')!.className).toBe('tab-strip')
+    expect(container.querySelector('.tab-flow__arrow')).toBeNull()
+    expect(screen.getByRole('tab', { name: 'Tables' }).className).toBe('tab-strip__item')
+  })
+})
+```
+
+Copy `DATA`'s hrefs from `ADMIN_NAV_SECTIONS` before running. In `IndexPage.test.tsx`, add one case: with `tabs={<SectionTabs items={DATA} />}` the `.admin-tabs` element is the next sibling of `section.page-header`. `admin_page.css` keys the header's bottom padding on `.page-header--plain:has(+ .admin-tabs)`, so the adjacency is what keeps the spacing.
+
+- [ ] **Step 5: Run it and confirm it fails.** Run `pnpm --dir web vitest run src/patterns/SectionTabs.test.tsx src/patterns/IndexPage.test.tsx`.
+
+- [ ] **Step 6: Implement the pattern.** The markup is `_admin_tabs.html`'s, element for element: the flow branch when any tab has `chain`, `ds.tabs` otherwise.
+
+```tsx
+// web/src/patterns/SectionTabs.tsx
+import { Fragment } from 'react'
+
+export interface SectionTab {
+  label: string
+  href: string
+  active: boolean
+  /** A stage of the section's pipeline; arrows run between these. */
+  chain?: boolean
+}
+
+/** The admin section's tab strip, as `app/web/templates/_admin_tabs.html`
+    renders it. The server resolves the tabs (`resolve_section_tabs`) and the
+    bootstrap carries them; nothing here decides which tab is active. */
+export function SectionTabs({ items }: { items: readonly SectionTab[] }) {
+  if (items.length === 0) return null
+  const flow = items.some((t) => t.chain)
+  return (
+    <div className="admin-tabs">
+      <nav className={flow ? 'tab-strip tab-flow' : 'tab-strip'} role="tablist" aria-label="Section">
+        {items.map((t, i) => {
+          const prev = items[i - 1]
+          return (
+            <Fragment key={t.href}>
+              {flow && prev && t.chain && (
+                <span className="tab-flow__arrow" aria-hidden="true">
+                  →
+                </span>
+              )}
+              {flow && prev && !t.chain && prev.chain && (
+                <span className="tab-flow__break" aria-hidden="true" />
+              )}
+              <a
+                className={`tab-strip__item${flow ? ' tab-flow__item' : ''}${t.active ? ' is-active' : ''}`}
+                href={t.href}
+                role="tab"
+                aria-selected={t.active ? 'true' : 'false'}
+              >
+                {t.label}
+              </a>
+            </Fragment>
+          )
+        })}
+      </nav>
+    </div>
+  )
+}
+```
+
+The tabs are plain `<a href>`s, not router links, because their targets are Jinja pages. In `IndexPage.tsx`, add `tabs?: ReactNode` to both arms of the props union and render `{tabs}` directly after `<PageHeader {...header} />` in both modes. In `web/src/bootstrap.ts`, add `section_tabs: z.array(z.object({ label: z.string(), href: z.string(), active: z.boolean(), chain: z.boolean().optional() })).optional()` to the route-entry object, and:
+
+```ts
+export function sectionTabsFor(bootstrap: Bootstrap, path: string): SectionTab[] {
+  return bootstrap.routes.find((r) => r.path === path)?.section_tabs ?? []
+}
+```
+
+Export `SectionTabs` and `SectionTab` from `web/src/patterns/index.ts`. Run the tests again: PASS.
+
+- [ ] **Step 7: Re-verify the pages built on `IndexPage`.** Run `pnpm --dir web check`, then the gates. `/admin/knowledge-digests` passes unchanged: its entry does not opt in, and `tabs` is optional.
+
+- [ ] **Step 8: Docs, changelog and commit.** In `docs/frontend-spa.md`, add `section_tabs` to the route-entry fields in the Layout table, and add one sentence to the `IndexPage` section: `tabs` takes a `SectionTabs` fed by `sectionTabsFor(bootstrap, path)`, for a page whose Jinja twin includes `_admin_tabs.html`; a page below its section's lenses does not opt in.
+
+```markdown
+<!-- changelog.d/spa-section-tabs.md -->
+### Internal
+
+- A React admin page can render its section's tab strip, resolved by the server from the page's route entry (`"section_tabs": true`) exactly as the Jinja page's `_admin_tabs.html` does.
+```
+
+```bash
+git add app/web/spa.py tests/test_spa_shell.py web/src/bootstrap.ts web/src/patterns docs/frontend-spa.md changelog.d/spa-section-tabs.md
+git commit -m "SPA shell: section tab strip from the route entry"
+```
+
+Open PR 1b as ready.
 
 ---
 
@@ -1627,7 +1863,7 @@ class OverviewShare(BaseModel):
 class OverviewPackage(BaseModel):
     id: str
     name: str
-    description: str | None = None
+    description: str          # the stored text, or the card's fallback
     category: str | None = None
     table_count: int
     source_types: list[str]
@@ -1637,7 +1873,7 @@ class OverviewPackage(BaseModel):
 class OverviewDomain(BaseModel):
     id: str
     name: str
-    description: str | None = None
+    description: str          # the stored text, or the card's fallback
     items_count: int
     required_count: int
     drilldown_url: str
@@ -1652,6 +1888,8 @@ class DataPackagesOverview(BaseModel):
     domains: list[OverviewDomain]        # sorted by name
     unpackaged_tables: list[OverviewTable]  # sorted by name
 
+def package_description(description: str | None, table_count: int) -> str: ...
+def domain_description(description: str | None, name: str) -> str: ...
 def build_data_packages_overview(conn, user: dict) -> DataPackagesOverview: ...
 ```
 
@@ -1659,6 +1897,7 @@ def build_data_packages_overview(conn, user: dict) -> DataPackagesOverview: ...
 - Move the handler's body into `build_data_packages_overview` verbatim. That means the same repository calls, the same `browse_admin` calls, the same `try/except` with `logger.warning` fallbacks and the same sort keys.
 - The handler then maps the model back onto the template's existing context keys (`package_cards`, `domain_cards`, `pkg_sharing`, `dom_sharing`, `unpackaged_tables`). The template needs no change except in Task 6.
 - `_data_package_entry_dict` and `_memory_domain_entry_dict` stay in the router. The service reads `e.id`, `e.name`, `e.description` and `e.category` off the resolver entries directly. In the handler, the cards still pass through the adapters, so no key the template reads can go missing. Run `grep -n "entry\.\w*" app/web/templates/admin_data_packages.html` to confirm the set.
+- **The description fallback has one owner.** A card with no stored description shows a generated sentence: `_data_package_entry_dict` writes "N tables. Keep a local copy so `agnes pull` syncs the data to your workspace." and `_memory_domain_entry_dict` writes "Curated knowledge for the X domain.". Lift both strings into `package_description` and `domain_description` in the service, make the two router adapters call them, and have the service fill `description` with them. The API then returns exactly what the Jinja card prints, and the React page never re-types the wording. Copy the strings from the adapters, not from here, if they differ.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -1690,6 +1929,26 @@ def test_overview_lists_packages_domains_and_unpackaged(seeded_client):
     assert pkg["table_count"] == 0
     assert pkg["drilldown_url"] == f"/admin/data-packages/{pkg_id}"
     assert pkg["sharing"] == []
+
+
+def test_overview_fills_an_empty_description_as_the_card_does(seeded_client):
+    client, headers = seeded_client.client, seeded_client.admin_headers
+    r = client.post("/api/admin/data-packages", json={"name": "Bare"}, headers=headers)
+    assert r.status_code in (200, 201), r.text
+    pkg_id = r.json()["id"]
+    body = client.get("/api/admin/data-packages/overview", headers=headers).json()
+    pkg = next(p for p in body["packages"] if p["id"] == pkg_id)
+    assert pkg["description"] == (
+        "0 tables. Keep a local copy so `agnes pull` syncs the data to your workspace."
+    )
+
+
+def test_domain_description_falls_back_to_the_card_sentence():
+    from app.services.data_packages_overview import domain_description, package_description
+
+    assert domain_description(None, "Sales") == "Curated knowledge for the Sales domain."
+    assert domain_description("Own text", "Sales") == "Own text"
+    assert package_description("", 1).startswith("1 table. ")
 
 
 def test_overview_is_admin_only(seeded_client):
@@ -1726,6 +1985,20 @@ Expected: FAIL. `/overview` resolves as `/{pkg_id}` with `pkg_id="overview"` and
 - [ ] **Step 3: Implement the service** by moving the handler body. Put the models above in `app/services/data_packages_overview.py`, then:
 
 ```python
+def package_description(description: str | None, table_count: int) -> str:
+    """The package card's text: the stored description, or the sentence the
+    card has always shown for an empty one. The router adapter calls this too."""
+    return description or (
+        f"{table_count} table{'s' if table_count != 1 else ''}. "
+        "Keep a local copy so `agnes pull` syncs the data to your workspace."
+    )
+
+
+def domain_description(description: str | None, name: str) -> str:
+    """The memory-domain card's text, with the same fallback as the card."""
+    return description or f"Curated knowledge for the {name} domain."
+
+
 def build_data_packages_overview(conn, user: dict) -> DataPackagesOverview:
     """Every Data Package + Memory Domain on the instance, regardless of the
     admin's own grants — the audit inventory `/admin/data-packages` renders.
@@ -1753,7 +2026,9 @@ def build_data_packages_overview(conn, user: dict) -> DataPackagesOverview:
             OverviewPackage(
                 id=e.id,
                 name=e.name or "",
-                description=e.description,
+                description=package_description(
+                    e.description, pkg_meta.get(e.id, {}).get("table_count", 0)
+                ),
                 category=getattr(e, "category", None),
                 table_count=pkg_meta.get(e.id, {}).get("table_count", 0),
                 source_types=pkg_meta.get(e.id, {}).get("source_types", []),
@@ -1766,7 +2041,7 @@ def build_data_packages_overview(conn, user: dict) -> DataPackagesOverview:
             OverviewDomain(
                 id=e.id,
                 name=e.name or "",
-                description=e.description,
+                description=domain_description(e.description, e.name or ""),
                 items_count=dom_meta.get(e.id, {}).get("items_count", 0),
                 required_count=dom_meta.get(e.id, {}).get("required_count", 0),
                 drilldown_url=(
@@ -1855,7 +2130,7 @@ git commit -m "Add data-packages overview read model; the Jinja page renders fro
 - Modify: `app/web/templates/admin_data_packages.html` (the `head_extra` `<style>` block)
 
 - [ ] **Step 1:** Move the contents of the `<style>` block in `{% block head_extra %}` (lines 45–about 290) into `admin_data_packages.css` unchanged. Replace the block with `<link rel="stylesheet" href="{{ static_url('css/admin_data_packages.css') }}">`, placed after the existing `filter_toolbar.css` link.
-- [ ] **Step 2:** Run `.venv/bin/pytest tests/test_design_system_contract.py tests/test_web_admin_data_packages*.py -q` and `AGNES_GATES_PORT=8102 web/gates/serve.sh start && pnpm --dir web gates --grep "admin/data-packages$"`.
+- [ ] **Step 2:** Run `.venv/bin/pytest tests/test_design_system_contract.py tests/test_web_admin_data_packages*.py -q` and `AGNES_GATES_PORT=8103 web/gates/serve.sh start && AGNES_GATES_BASE_URL=http://127.0.0.1:8103 pnpm --dir web gates --grep "admin/data-packages$"`.
   Expected: PASS. The pixel parity on the Jinja page is unchanged.
 - [ ] **Step 3:** Commit: `git commit -am "Move admin data-packages page CSS to its own sheet"`.
 
@@ -1901,7 +2176,7 @@ git commit -m "Add data-packages overview read model; the Jinja page renders fro
 - `tier`: multi, the unique sorted set of `requirement` mapped `required → 'Automatic'` and `available → 'Optional'`, empty when unshared.
 - `cat`: packages only, `[category]` or `[]`.
 
-The search term matches the lowercased `name + ' ' + description + ' ' + category`. That is `data-search`.
+The search term matches the lowercased `name + ' ' + description + ' ' + category`. That is `data-search`. `description` here is the API value, which already carries the fallback sentence for an empty stored description (Task 5), exactly as the legacy `data-search` attribute is built from the adapter's value. So searching "keep a local copy" finds the same undescribed packages on both twins.
 
 - [ ] **Step 1: Write the failing test**
 
@@ -2169,7 +2444,7 @@ function DataPackagesIndexRoute() {
 }
 ```
 
-The three inline comments mark text to copy verbatim from the template before the test passes: the hero title and subtitle, the strip sentence and the packages empty-state paragraph. Every string in the test comes from the template, and the structure gate in Task 9 fails on any drift. The head readout (`meta`) is the unfiltered total, `admin_data_packages.html` lines 299 and 490; it renders while loading as `0 packages`, as the head renders before the list. Also check whether `+ New package` is in the admin tabs strip (`_admin_tabs.html`); the shell's admin chrome renders the tabs.
+The three inline comments mark text to copy verbatim from the template before the test passes: the hero title and subtitle, the strip sentence and the packages empty-state paragraph. Every string in the test comes from the template, and the structure gate in Task 9 fails on any drift. The head readout (`meta`) is the unfiltered total, `admin_data_packages.html` lines 299 and 490; it renders while loading as `0 packages`, as the head renders before the list. The tab strip comes from PR 1b: add `"section_tabs": true` to the `/admin/data-packages` entry in `web/spa-routes.json`, and pass `tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/data-packages')} />}` to `IndexPage`, with `bootstrap` from `Route.useRouteContext()`. Check in the template whether `+ New package` sits in the tab strip or in the section head, and put it where the template has it.
 
 Add the `web/spa-routes.json` entry:
 
@@ -2197,6 +2472,8 @@ git commit -m "Add React route for /admin/data-packages (not yet flipped)"
 
 ### Task 9: Flip, gates and scorecard
 
+PR 1b must be on `main` before this task. The structure gate compares everything under `.admin-main`, so it fails on the three missing `.admin-tabs` links when the strip is absent, which is what it should do.
+
 **Files:**
 - Modify: `web/spa-routes.json`: `"spa": true`
 - Modify: `tests/test_web_admin_data_packages*.py`, `tests/test_api_data_packages_overview.py::test_page_and_api_agree`: the HTML assertions move to `/_legacy/admin/data-packages`
@@ -2207,7 +2484,7 @@ git commit -m "Add React route for /admin/data-packages (not yet flipped)"
 
 - [ ] **Step 1: Flip** the entry to `"spa": true`. Re-point every Jinja HTML assertion to `/_legacy/admin/data-packages`. Find them with `grep -rln '"/admin/data-packages"' tests/`, and note that `/admin/data-packages/new` and `/{id}` stay as they are. Run `.venv/bin/pytest tests/test_spa_role_parity.py tests/test_spa_shell.py tests/test_web_admin_data_packages*.py -q`.
   Expected: PASS. Five roles get identical status codes and redirects on both twins, and the literal sibling `/admin/data-packages/new` still resolves to Jinja.
-- [ ] **Step 2: Gates, both with data and empty.** Run `AGNES_GATES_PORT=8102 web/gates/serve.sh start && pnpm --dir web gates`. The instance setup seeds one shared package, so the structure gate compares the filled page. Then compare the empty state once by hand: on a fresh `DATA_DIR` with no packages, open `/admin/data-packages` and `/_legacy/admin/data-packages` and compare the visible text.
+- [ ] **Step 2: Gates, both with data and empty.** Run `AGNES_GATES_PORT=8103 web/gates/serve.sh start && AGNES_GATES_BASE_URL=http://127.0.0.1:8103 pnpm --dir web gates`. The instance setup seeds one shared package, so the structure gate compares the filled page. Then compare the empty state once by hand: on a fresh `DATA_DIR` with no packages, open `/admin/data-packages` and `/_legacy/admin/data-packages` and compare the visible text.
   Expected: structure PASS, a11y no worse than legacy, and pixel advisory only.
 - [ ] **Step 3: Gate the filtered states.** The structure gate sees only the resting page, with the menu closed and nothing applied. A filtered or nothing-found state that drifts from legacy would pass it. Add a Playwright spec that drives both twins through the same steps and compares what they show:
 
@@ -2325,12 +2602,15 @@ Open PR 2 as ready.
   - Tables: `IndexBody`, reused.
   - Row actions: `packageRowActions`.
   - States: `sectionState` plus `empty`.
+  - The section tab strip: PR 1b (Task 4b), used in Task 8 and verified by the structure gate in Task 9. The detail page stays tabless, as its template says.
   - Not covered on purpose (YAGNI; this page has none): the view toggle, bulk selection and pagination. The inventory lists them for other Index pages, and each arrives with the first page that needs it, as its own pattern PR.
 - **Parity risks** are named where they bite:
   - chip markup (Task 2), section-head markup (Task 3);
   - the copied strings: hero, strip sentence, empty-state paragraph and head count (Task 8);
-  - the literal-sibling routing (Task 9).
+  - the literal-sibling routing (Task 9);
+  - the description fallback, which the Jinja adapters and the API share through `package_description`/`domain_description` (Task 5), so the card text and the search text agree on both twins.
 - **Type consistency.**
   - `Facet`, `FacetSelection` and `countText` are defined in Task 1 and used unchanged in Tasks 2, 3 and 8.
   - `IndexSectionProps.facets.list` (Task 3) is what Task 8 passes.
-  - The `Overview*` model names match between Task 5 (pydantic) and Task 7 (the generated types).
+  - The `Overview*` model names match between Task 5 (pydantic) and Task 7 (the generated types); `description` is `str` on both, never nullable.
+  - `SectionTab`, `SectionTabs`, `sectionTabsFor` and `IndexPageProps.tabs` are defined in Task 4b and used unchanged in Task 8.
