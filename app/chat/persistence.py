@@ -236,6 +236,16 @@ class ChatRepository:
         assert fetched is not None
         return fetched
 
+    @property
+    def profile_context_supported(self) -> bool:
+        """Whether this backend stores ``chat_sessions.profile_context`` — the
+        companion binding (0171). False on the frozen DuckDB app-state
+        backend, where no companion session can exist (``create_session``
+        refuses one with ``RequiresPostgresBackend``); a route that only
+        makes sense for a companion checks this first and answers the same
+        typed 501 rather than a misleading "not a companion"."""
+        return self._sessions_pg is not None
+
     def get_session(self, chat_id: str) -> Optional[ChatSession]:
         if self._sessions_pg is not None:
             return self._sessions_pg.get_session(chat_id)
@@ -1225,15 +1235,19 @@ class ChatRepository:
             return self._sessions_pg.release_profile_subject(profile_subject_id)
         return 0
 
-    def find_profile_session(self, user_email: str, profile: str, profile_subject_id: str) -> Optional[ChatSession]:
+    def find_profile_session(
+        self, user_email: str, profile: str, profile_subject_id: str, *, version: Optional[int] = None
+    ) -> Optional[ChatSession]:
         """The caller's live builder conversation for this subject, or None.
+        ``version`` narrows an ``artifact-companion`` lookup to the row bound
+        to that artifact version (``profile_context.version``).
 
         Always None on the frozen DuckDB app-state backend, which stores no
         marker: the builder then opens a fresh session exactly as it did
         before 0145 — degraded, not broken.
         """
         if self._sessions_pg is not None:
-            return self._sessions_pg.find_profile_session(user_email, profile, profile_subject_id)
+            return self._sessions_pg.find_profile_session(user_email, profile, profile_subject_id, version=version)
         return None
 
     def list_sessions_for_participant(self, user_email: str) -> list[ChatSession]:

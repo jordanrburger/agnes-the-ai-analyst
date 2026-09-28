@@ -785,6 +785,141 @@ def test_ws_stream_nacks_a_companion_refusal_as_companion_access(fake_provider_c
         assert frame["reason"] == "companion_access"
 
 
+def test_ws_stream_refuses_a_selection_on_a_plain_session(fake_provider_client: TestClient, monkeypatch):
+    """Ask Agnes phase 2 (C3): the `selection` field of a `user_msg` frame is
+    honoured only on an `artifact-companion` session. Anywhere else the
+    whole frame is refused — a nack naming `selection_unsupported`, nothing
+    persisted, the manager never asked — rather than the quote being
+    silently dropped from the question."""
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+    calls: list = []
+
+    async def _record(*args, **kwargs):
+        calls.append((args, kwargs))
+        return "msg-row-1"
+
+    monkeypatch.setattr(mgr, "send_user_message", _record)
+
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json(
+            {"type": "user_msg", "text": "why?", "client_msg_id": "submit-sel", "selection": {"exact": "grew 12 %"}}
+        )
+        frame = ws.receive_json()
+        while frame["type"] != "user_message_nack":
+            frame = ws.receive_json()
+        assert frame["client_msg_id"] == "submit-sel"
+        assert frame["reason"] == "selection_unsupported"
+        # A frame WITHOUT the field on the same socket still goes through.
+        ws.send_json({"type": "user_msg", "text": "why?", "client_msg_id": "submit-plain"})
+        frame = ws.receive_json()
+        while frame["type"] != "user_message_ack":
+            frame = ws.receive_json()
+        assert frame["client_msg_id"] == "submit-plain"
+    assert len(calls) == 1 and calls[0][0][1] == "why?"
+
+
+def test_compose_user_msg_grounds_a_companion_selection_and_audits_lengths_only(monkeypatch):
+    """The WS route's composer over a companion row: the persisted text is
+    the grounded block ahead of the question (`app/chat/artifact_selection`),
+    and the audit row carries the verdict and lengths, never the quote."""
+    import asyncio
+
+    from app.api import chat as chat_mod
+    from tests.test_artifact_selection_grounding import BINDING, _Service, _session
+    from tests.test_artifacts_companion_context import USER, _agent, _AgentsRepo, _ArtifactsRepo, _pub
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _ArtifactsRepo(_pub()))
+    monkeypatch.setattr("src.repositories.agents_repo", lambda: _AgentsRepo([_agent()]))
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read")
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    monkeypatch.setattr("src.artifacts.service.service", lambda: _Service())
+
+    class _Users:
+        def get_by_email(self, email):
+            return dict(USER) if email == USER["email"] else None
+
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _Users())
+    audits: list[dict] = []
+    monkeypatch.setattr(chat_mod, "log_safe", lambda **kw: audits.append(kw))
+
+    class _Repo:
+        def get_session(self, chat_id):
+            return _session() if chat_id == "chat-1" else None
+
+    ws = _RecordingWs()
+    selection = {"exact": "grew 12 %", "prefix": "the US ", "suffix": " year"}
+    text = asyncio.run(
+        chat_mod._compose_user_msg(ws, _Repo(), "chat-1", USER["email"], "Why?", selection, client_msg_id="s1")
+    )
+    assert text is not None and text.startswith("Selection from the document") and text.rstrip().endswith("Why?")
+    assert "grew 12 %" in text
+    assert ws.sent == []
+    assert len(audits) == 1
+    row = audits[0]
+    assert row["action"] == "chat.companion_selection"
+    assert row["resource"] == "session:chat-1"
+    assert row["params"] == {
+        "session_id": "chat-1",
+        "version": BINDING.version,
+        "verified": True,
+        "occurrences": 1,
+        "exact_chars": len("grew 12 %"),
+        "context_chars": len("the US ") + len(" year"),
+    }
+    assert "grew 12" not in repr(row)
+
+    # A bad shape on the companion row: nacked as `selection_invalid`, no
+    # audit row, nothing composed.
+    ws2 = _RecordingWs()
+    out = asyncio.run(
+        chat_mod._compose_user_msg(ws2, _Repo(), "chat-1", USER["email"], "Why?", {"exact": ""}, client_msg_id="s2")
+    )
+    assert out is None
+    assert ws2.sent == [{"type": "user_message_nack", "client_msg_id": "s2", "reason": "selection_invalid"}]
+    assert len(audits) == 1
+
+
+def test_compose_user_msg_answers_a_lost_reader_as_a_companion_refusal(monkeypatch):
+    """Grounding reads as the reader; a reader who can no longer see the
+    artifact gets the same `companion_access` frame + nack the per-turn
+    gate would answer, and the message is not persisted."""
+    import asyncio
+
+    from app.api import chat as chat_mod
+    from tests.test_artifact_selection_grounding import _Service, _session
+    from tests.test_artifacts_companion_context import USER, _agent, _AgentsRepo, _ArtifactsRepo, _pub
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _ArtifactsRepo(_pub()))
+    monkeypatch.setattr("src.repositories.agents_repo", lambda: _AgentsRepo([_agent()]))
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: None)
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    monkeypatch.setattr("src.artifacts.service.service", lambda: _Service())
+
+    class _Users:
+        def get_by_email(self, email):
+            return dict(USER)
+
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _Users())
+
+    class _Repo:
+        def get_session(self, chat_id):
+            return _session()
+
+    ws = _RecordingWs()
+    out = asyncio.run(
+        chat_mod._compose_user_msg(ws, _Repo(), "chat-1", USER["email"], "Why?", {"exact": "grew"}, client_msg_id="s3")
+    )
+    assert out is None
+    assert [f["type"] for f in ws.sent] == ["error", "user_message_nack"]
+    assert ws.sent[0]["kind"] == "companion_access"
+    assert ws.sent[1] == {"type": "user_message_nack", "client_msg_id": "s3", "reason": "companion_access"}
+
+
 def test_ws_stream_treats_a_marked_publish_failure_as_persisted(fake_provider_client: TestClient, monkeypatch):
     from app.chat import inbound
 

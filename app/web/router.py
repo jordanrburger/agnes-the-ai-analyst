@@ -15301,6 +15301,50 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
         except Exception:  # noqa: BLE001 — display only; the id still works
             pass
 
+    # "Ask Agnes" (spec §5.2 / §5.7). The Chat block renders only while the
+    # instance switch is on (absent from the markup, never CSS-hidden) and
+    # offers the VIEWER's own agents — a pin must be one the setting user
+    # owns — plus the current pin by name when it is another editor's, so a
+    # save that leaves it alone never re-sends it. The header's Ask button
+    # follows the reader menu's own guard: switch on, the artifact opted in,
+    # and the viewer able to start a chat (`user_may_start_chat`, the same
+    # predicate `_menu_tail` uses; it also refuses restricted principals).
+    # Both are read per call — the switch is editable at runtime.
+    from app.api.artifacts import _drop_manager_only
+    from app.api.chat import user_may_start_chat
+    from app.artifacts import pages as artifact_pages
+    from app.instance_config import artifact_chat_enabled
+
+    decorated = svc._decorated(pub)
+    if not at_least(level, "manage"):
+        # Same rule as the REST layer: the pin (id + resolved name) and the
+        # reminder recipient are manager-only and never reach a reader's
+        # template context, whatever the markup happens to print.
+        _drop_manager_only(decorated)
+    chat_switch = artifact_chat_enabled()
+    chat_agent_options: list[dict] = []
+    if chat_switch and at_least(level, "manage"):
+        chat_agent_options.append({"value": "", "label": "None"})
+        pinned = decorated.get("chat_agent_id") or ""
+        try:
+            from src.repositories import agents_repo
+
+            own = agents_repo().list_for_user(human_id(user))
+        except Exception:  # noqa: BLE001 — the picker degrades to "None" + the current pin
+            own = []
+        for agent in own:
+            label = str(agent.get("name") or agent.get("slug") or agent["id"])
+            if agent.get("slug"):
+                label = f"{label} ({agent['slug']})"
+            chat_agent_options.append({"value": agent["id"], "label": label})
+        if pinned and all(o["value"] != pinned for o in chat_agent_options):
+            name = decorated.get("chat_agent_name") or pinned
+            chat_agent_options.append({"value": pinned, "label": f"{name} — pinned by another editor"})
+    ask_url = None
+    if chat_switch and pub.get("chat_enabled") and user_may_start_chat(request.app, user):
+        # The same URL the reader menu's "Ask Agnes" opens, by share id.
+        ask_url = artifact_pages.ask_page_path(str(pub["share_id"]))
+
     owner_label = (owner or {}).get("name") or (owner or {}).get("email") or pub["owner_user_id"]
     shared_with = _artifact_shared_with(svc.repo, pub["id"])
     # A group outside the caller's own shareable set (an admin's or a
@@ -15389,7 +15433,10 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
         "artifact_detail.html",
         {
             **_chrome_ctx(request, user),
-            "pub": svc._decorated(pub),
+            "pub": decorated,
+            "artifact_chat_switch": chat_switch,
+            "chat_agent_options": chat_agent_options,
+            "ask_url": ask_url,
             "author_slides": author_slides,
             "level": level,
             "versions": versions,
@@ -15443,6 +15490,131 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             "cadence_choices": _ARTIFACT_CADENCE_CHOICES,
         },
     )
+
+
+#: The companion page's Content-Security-Policy. It REPLACES the middleware's
+#: default (`app/middleware/security_headers.py` applies its `_CSP` with
+#: `setdefault`), so the three clauses that default would have carried are
+#: restated first, then the two this page adds: `img-src 'self' data:` — an
+#: assistant answer is model output, and a Markdown image in it must never
+#: fetch a remote URL from the reader's browser (a tracking pixel needs no
+#: click) — and `frame-src <reader host>`, the one origin the page may frame.
+#: What the image policy costs on this page is the rail's OAuth avatar and an
+#: externally hosted favicon; both degrade to their built-in fallbacks in the
+#: route below rather than the policy widening for them.
+_ASK_PAGE_CSP_BASE = "frame-ancestors 'none'; object-src 'none'; base-uri 'self'; img-src 'self' data:"
+
+
+def _ask_page_csp(reader_origin: str) -> str:
+    return f"{_ASK_PAGE_CSP_BASE}; frame-src {reader_origin or "'none'"}"
+
+
+@router.get("/artifacts/{artifact_id}/ask", response_class=HTMLResponse)
+async def artifact_ask_page(
+    artifact_id: str,
+    request: Request,
+    v: str | None = Query(None, description="A published version to ask about (default: the head)"),
+    user: dict = Depends(get_current_user),
+):
+    """`/artifacts/{ref}/ask` — the "Ask Agnes" companion page (design
+    spec 2026-09-27 §5.7): the artifact framed on the left, a companion chat
+    grounded in it docked on the right.
+
+    ``ref`` is the artifact's internal id or its share id, resolved and
+    gated exactly as "Discuss in Agnes" is (``resolve_agent_artifact`` +
+    ``agent_read_level``): a grant, or — by the CURRENT share id only — a
+    public link a signed-in person may open on the reader host, so a rotated
+    link cuts the companion off with the link. Unreadable is the ordinary
+    404 page, never a 403 (the existence non-leak every artifact surface
+    keeps). Readable but not askable — the instance switch off, the artifact
+    not opted in, or a caller who may not start a chat (a restricted
+    principal, a user without the chat grant) — renders a plain refusal
+    with the way back, never the chat.
+    """
+    from app.instance_config import artifacts_config
+
+    cfg = artifacts_config()
+    if not cfg.get("enabled"):
+        return RedirectResponse(url="/", status_code=302)
+
+    from app.api.artifacts import _drop_manager_only, _service
+    from app.api.chat import user_may_start_chat
+    from app.artifacts import pages as artifact_pages
+    from app.artifacts.access import agent_read_level, at_least, effective_level, resolve_agent_artifact
+    from app.instance_config import artifact_chat_enabled
+
+    pub = resolve_agent_artifact(artifact_id)
+    level = agent_read_level(user, pub, artifact_id) if pub else None
+    if pub is None or level is None or not at_least(level, "read"):
+        raise HTTPException(status_code=404, detail={"error": "artifact_not_found"})
+    svc = _service()
+
+    versions = svc.repo.list_versions(pub["id"])
+    live = {int(row["number"]) for row in versions}
+    head = pub.get("head_version")
+    # `?v=N` must name a PUBLISHED version the reader can read; anything
+    # else — an unpublished number, a deleted one, garbage — is the same 404
+    # an unknown artifact gets. No `v` is the head.
+    if v is None:
+        number = int(head) if head is not None else None
+    else:
+        try:
+            number = int(v)
+        except ValueError:
+            number = None
+        if number is None or number not in live:
+            raise HTTPException(status_code=404, detail={"error": "version_not_found"})
+
+    host = (cfg.get("host") or "").strip().lower().rstrip(".")
+    reader_origin = f"https://{host}" if host else ""
+    decorated = svc._decorated(pub)
+    if not at_least(level, "manage"):
+        _drop_manager_only(decorated)
+    # The way back. A reader admitted only through the public link (no
+    # level of their own — `effective_level` is None) gets 404 from
+    # `/artifacts/{id}`, so their back links point at the reader host.
+    back_url = (
+        f"/artifacts/{pub['id']}" if effective_level(user, pub) is not None else (decorated.get("url") or "/artifacts")
+    )
+    may_chat = user_may_start_chat(request.app, user)
+    ask_available = bool(artifact_chat_enabled() and pub.get("chat_enabled") and may_chat and number is not None)
+
+    chrome = _chrome_ctx(request, user)
+    favicon = chrome.get("instance_favicon")
+    resp = templates.TemplateResponse(
+        request,
+        "artifact_ask.html",
+        {
+            **chrome,
+            # `img-src 'self' data:` (see `_ASK_PAGE_CSP_BASE`): an externally
+            # hosted favicon and the rail's OAuth avatar would render broken,
+            # so this page shows the built-in icon and initials instead.
+            "instance_favicon": favicon if isinstance(favicon, str) and favicon.startswith("/") else None,
+            "avatar_initials_only": True,
+            "pub": decorated,
+            "ref": artifact_id,
+            "back_url": back_url,
+            "level": level,
+            "version": number,
+            "head_version": head,
+            "ask_available": ask_available,
+            "reader_url": decorated.get("url") or "",
+            "reader_origin": reader_origin,
+            "latest_url": (
+                f"{artifact_pages.ask_page_path(artifact_id)}?v={int(head)}"
+                if head is not None and number is not None and int(head) != number
+                else None
+            ),
+            # The full-chat door, offered on the refusal state to a reader who
+            # could use it — the same link the reader menu's "Discuss in
+            # Agnes" carries, by share id.
+            "discuss_url": (
+                f"/chat?artifact={quote(str(pub['share_id']), safe='')}" if may_chat and pub.get("share_id") else None
+            ),
+        },
+    )
+    resp.headers["content-security-policy"] = _ask_page_csp(reader_origin)
+    return resp
 
 
 @router.get("/{full_path:path}", response_class=HTMLResponse, include_in_schema=False)

@@ -773,6 +773,12 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   transition: opacity var(--transition-fast);
 }
 .msg-user .msg-actions { justify-content: flex-end; }
+/* A user row that carries a grounded artifact selection (a companion's
+   question copied by "Open in full chat"): the quote as a chip, the
+   reader's own words below it — both plain text. */
+.msg-selection-quote { display: block; margin: 0 0 6px; padding: 4px 8px; border-left: 3px solid var(--ds-border);
+  color: var(--ds-text-muted); font-size: var(--ds-text-xs, 0.78rem); white-space: pre-wrap; }
+.msg-selection-question { white-space: pre-wrap; }
 /* User turns: the row hangs BELOW the bubble (absolute, pinned to its right
    edge) instead of renting a second row inside it — in flow, the opacity-0
    row still kept a one-line bubble two rows tall, and revealed it sat inside

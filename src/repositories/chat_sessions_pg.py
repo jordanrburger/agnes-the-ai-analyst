@@ -221,9 +221,14 @@ class ChatSessionPgRepository:
         return [_row_to_session(r) for r in rows]
 
     def find_profile_session(
-        self, user_email: str, profile: str, profile_subject_id: str
+        self, user_email: str, profile: str, profile_subject_id: str, *, version: Optional[int] = None
     ) -> Optional[ChatSession]:
         """The caller's live builder conversation for this subject, if any.
+
+        ``version`` (an ``artifact-companion`` lookup) keeps only the row
+        whose stored binding names that artifact version — a companion is
+        bound to ONE version, so a page showing an older version asks for
+        that version's conversation, not the newest one on the subject.
 
         Live, so an archived one is not resurrected under the reader — that is
         what archiving a builder conversation means here: start over.
@@ -235,16 +240,21 @@ class ChatSessionPgRepository:
         predating that rule, or written by another writer, still resolves to
         the most recent rather than an arbitrary one.
         """
+        params: dict = {"user_email": user_email, "profile": profile, "subject": profile_subject_id}
+        version_clause = ""
+        if version is not None:
+            version_clause = " AND (profile_context ->> 'version') = :version"
+            params["version"] = str(int(version))
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
                     sa.text(
                         "SELECT * FROM chat_sessions "
                         "WHERE user_email = :user_email AND profile = :profile "
-                        "AND profile_subject_id = :subject AND archived = FALSE "
+                        "AND profile_subject_id = :subject AND archived = FALSE" + version_clause + " "
                         "ORDER BY started_at DESC, id DESC LIMIT 1"
                     ),
-                    {"user_email": user_email, "profile": profile, "subject": profile_subject_id},
+                    params,
                 )
                 .mappings()
                 .first()

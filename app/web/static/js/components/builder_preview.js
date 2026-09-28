@@ -52,7 +52,12 @@
              /* True while `onAssistant` is turning the final reply into what
                 the transcript shows — the turn's `done` must not unlock the
                 pane under a reply that is still being processed. */
-             processing: false };
+             processing: false,
+             /* The server's kind behind `err` when a frame refused a turn
+                (`user_message_nack.reason`, `error.kind`) — what lets a page
+                tell a companion's terminal refusal (`companion_access`) from
+                a retryable failure. Cleared with `err`. */
+             errKind: null };
   }
 
   /* Engine errors arrive as internal kinds (`kai_integration_not_configured`,
@@ -98,6 +103,13 @@
     var msg = String(raw == null ? '' : raw).trim();
     var k = String(kind == null ? '' : kind).trim();
     var both = k + ' ' + msg;
+    /* A companion session (the artifact "Ask Agnes" page) is re-checked on
+       every turn against the reader's access and the artifact's chat
+       setting; the server refuses a turn — as a nack or an error — with
+       this kind when either is gone. Nothing to retry: say what changed. */
+    if (/companion_access/i.test(both)) {
+      return 'This conversation is closed — you no longer have access, or chat was turned off.';
+    }
     if (/not_configured|no_provider|provider_unavailable|integration/i.test(both)) {
       return who + ' needs a chat engine, and none is configured on this instance — ' +
         'an admin sets one up. Your work is saved either way.';
@@ -265,8 +277,9 @@
                   /* The status and the server's kind ride on the error: a
                      caller with a fallback has to tell "you may not chat" and
                      "chat is off here" (fall back) from "the engine is down"
-                     (say so, keep the transport). */
-                  e.status = r.status; e.kind = d.kind || '';
+                     (say so, keep the transport). A companion refusal names
+                     its reason as `error` rather than `kind`. */
+                  e.status = r.status; e.kind = d.kind || d.error || '';
                   throw e;
                 });
               }
@@ -294,6 +307,19 @@
               try { frame = JSON.parse(ev.data); } catch (e) { return; }
               if (frame.type === 'token') {
                 state.stream += (frame.text || ''); onUpdate();
+              } else if (frame.type === 'ready') {
+                /* The seat's first frame. `turn_in_flight` is the server's
+                   authoritative "an answer is being written right now" — a
+                   page that reconnects to a session it adopted (a reload
+                   mid-answer) paints the working state from it and the
+                   turn's own `assistant_message` / `done` then clear it. */
+                /* Either way the pane is repainted: an idle seat after a
+                   restore-only `connect()` is what re-enables the composer.
+                   The stream is KEPT — `_seat_sink` replays the turn's
+                   buffered tokens before this frame, and clearing it here
+                   threw that prefix away. */
+                if (frame.turn_in_flight === true) state.busy = true;
+                onUpdate();
               } else if (frame.type === 'assistant_message') {
                 var raw = frame.content || state.stream || '';
                 state.stream = '';
@@ -355,6 +381,17 @@
                 // them to.
                 console.error(label + ': preview engine error', frame);
                 state.err = errorCopy(frame.message, frame.kind, opts.noun);
+                state.errKind = String(frame.kind || '');
+                state.stream = ''; state.busy = false; onUpdate();
+              } else if (frame.type === 'user_message_nack') {
+                /* The server refused the turn before it ran (a companion
+                   session's access gate, a sender limit): the message the
+                   pane shows was never delivered, so unlock the composer and
+                   say why. `reason` is the nack's kind; `kind`/`message` are
+                   read too so a richer nack reads the same way an error does. */
+                console.error(label + ': message refused', frame);
+                state.err = errorCopy(frame.message, frame.reason || frame.kind, opts.noun);
+                state.errKind = String(frame.reason || frame.kind || '');
                 state.stream = ''; state.busy = false; onUpdate();
               }
             };
@@ -421,7 +458,12 @@
        with the open error (its `status`/`kind` set, see above) when no
        session could be started. A caller that only renders can ignore it —
        the pane state already says what happened. */
-    function send(text) {
+    /* `extra`, when given, is spread into the frame beside `text` — the
+       companion page adds a `selection` this way ({exact, prefix, suffix},
+       the quote the reader staged from the framed document, which the
+       server re-verifies). A call without it sends exactly the frame it
+       always did. */
+    function send(text, extra) {
       if (!text || state.busy) return Promise.resolve(false);
       return new Promise(function (resolve, reject) {
         open(function () {
@@ -432,9 +474,29 @@
           }
           // Frame shape is the web-chat protocol's, not this module's — see
           // app/api/notifications_ws.py and the chat page's own sender.
-          state.socket.send(JSON.stringify({ type: 'user_msg', text: text }));
+          state.socket.send(JSON.stringify(Object.assign({ type: 'user_msg', text: text }, extra || {})));
           state.msgs.push({ role: 'user', text: text });
-          state.draft = ''; state.busy = true; state.err = null; state.stream = '';
+          state.draft = ''; state.busy = true; state.err = null; state.errKind = null; state.stream = '';
+          onUpdate();
+          resolve(true);
+        }, reject);
+      });
+    }
+
+    /* Open the socket of the current session WITHOUT sending a turn — for
+       a page that adopted a session and wants what is still happening on it:
+       an answer being written (the seat's `ready` says so), a card parked on
+       it (the server replays pending approvals and questions to a new seat).
+       Without this an adopted session was a bare id until the next send, and
+       a reload mid-answer lost the rest of the answer and every pending card.
+       Resolves once the socket is open; rejects with the open error. */
+    function connect() {
+      return new Promise(function (resolve, reject) {
+        open(function () {
+          /* `open()` painted the pane busy while connecting and `onopen`
+             cleared the flag without a repaint — for a send that is fine
+             (it repaints busy again at once), for a restore-only connection
+             it left the composer disabled until the next frame. */
           onUpdate();
           resolve(true);
         }, reject);
@@ -491,6 +553,7 @@
         state.err = null;
       },
       open: open,
+      connect: connect,
       send: send,
       answerQuestion: answerQuestion,
       decideApproval: decideApproval,

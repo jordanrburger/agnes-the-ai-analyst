@@ -203,3 +203,23 @@ def test_a_reopened_companion_subject_shows_its_pinned_version_not_head(monkeypa
     assert subject_of(v3)["version"] == 3
     assert subject_of(discuss)["version"] == 9  # discuss shows the head
     assert (ARTIFACT_DISCUSS_SLUG, "art-1", None) in calls
+
+
+def test_open_in_full_chat_on_the_duckdb_backend_is_a_typed_501(api):
+    """A companion cannot exist on the frozen DuckDB app-state backend, so
+    the route that copies one into a full chat answers the typed 501 there
+    — never a 500, never a plain-chat copy of a plain chat."""
+    created = api["client"].post("/api/chat/sessions", json={"surface": "web"}, headers=_auth(api["token"]))
+    assert created.status_code == 201, created.text
+    resp = api["client"].post(
+        f"/api/chat/sessions/{created.json()['id']}/open-in-full-chat", headers=_auth(api["token"])
+    )
+    assert resp.status_code == 501, resp.text
+    assert resp.json()["error"] == "requires_postgres_backend"
+    assert "companion" in resp.json()["feature"]
+    assert len(_sessions_of(api, ANALYST["email"])) == 1
+    # An unknown session is the ordinary 404 before the backend is consulted.
+    assert (
+        api["client"].post("/api/chat/sessions/chat_nope/open-in-full-chat", headers=_auth(api["token"])).status_code
+        == 404
+    )

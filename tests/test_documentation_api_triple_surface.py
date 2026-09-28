@@ -2823,12 +2823,20 @@ _EXEMPT: dict[str, str] = {
     # Artifacts: every web-UI action is on CLI and MCP too (wave 3, item 3)
     # and sits in _COHORT above. What stays here is not an action a user
     # takes: the compare modal's frame credential and link resolution.
+    "/api/chat/sessions/{chat_id}/open-in-full-chat": (
+        "UI-only helper of the companion page (`/artifacts/{ref}/ask`): copies an "
+        "`artifact-companion` conversation into a new full-policy chat session and "
+        "answers the `/chat` URL the page navigates to. A companion exists only on the "
+        "interactive web surface (B4), so a CLI or MCP caller never holds one to copy; "
+        "the full chat itself is what `agnes chat` and the MCP session tools already reach"
+    ),
     "/api/artifacts/{artifact_id}/embed-codes": (
-        "UI-only helper for the compare modal's side-by-side frames: mints single-use "
-        "codes the reader host redeems instead of its session cookie, which a "
-        "cross-site frame never carries. Refused to agent principals by design; a CLI "
-        "or MCP caller reads a version through artifact show / the reader host with its "
-        "own credentials, so there is nothing to wrap"
+        "UI-only helper for the compare modal's side-by-side frames and the companion "
+        "page's ask frame (`purpose=ask`): mints single-use codes the reader host "
+        "redeems instead of its session cookie, which a cross-site frame never carries. "
+        "Refused to agent principals by design; a CLI or MCP caller reads a version "
+        "through artifact show / the reader host with its own credentials, so there is "
+        "nothing to wrap"
     ),
     "/api/artifacts/by-share/{share_id}": (
         "link resolution, not a feature of its own: every `agnes artifact ...` command and every "

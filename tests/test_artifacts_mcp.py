@@ -1336,6 +1336,22 @@ def test_settings_remind_agent_none_clears():
     assert client.patch.call_args[1]["json"] == {"expiry_reminder_agent_id": None}
 
 
+def test_settings_chat_enabled_and_agent():
+    """Ask Agnes (spec §5.2): `chat_enabled` and `chat_agent` (slug or id)
+    ride the same PATCH; the agent lands as `chat_agent_id`."""
+    result, client = _call(
+        "artifact_settings", REF, chat_enabled=True, chat_agent="companion-bot", responses={"patch": {"id": "P1"}}
+    )
+    assert client.patch.call_args[1]["json"] == {"chat_enabled": True, "chat_agent_id": "companion-bot"}
+    result, client = _call("artifact_settings", REF, chat_enabled=False, responses={"patch": {"id": "P1"}})
+    assert client.patch.call_args[1]["json"] == {"chat_enabled": False}
+
+
+def test_settings_chat_agent_none_clears():
+    result, client = _call("artifact_settings", REF, chat_agent="none", responses={"patch": {"id": "P1"}})
+    assert client.patch.call_args[1]["json"] == {"chat_agent_id": None}
+
+
 def test_share_get_resolves_group_names():
     state = {"visibility": "shared", "group_ids": ["g1"], "levels": {"g1": "manage"}}
     groups = [{"id": "g1", "name": "Finance", "is_everyone": False}]
