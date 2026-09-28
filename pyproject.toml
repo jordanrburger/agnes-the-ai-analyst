@@ -454,6 +454,13 @@ build-backend = "hatchling.build"
 [tool.hatch.build.targets.wheel]
 packages = ["app", "src", "connectors", "cli", "services", "config"]
 
+# `agnes docs api` runs from the installed wheel, which carries no `docs/`
+# directory. Mapped under `cli/` rather than a top-level `docs/` so it cannot
+# collide with another distribution's `docs` package in site-packages. Not a
+# duplicate of a packaged file, so the "second file" abort below does not apply.
+[tool.hatch.build.targets.wheel.force-include]
+"docs/api-reference.md" = "cli/_docs/api-reference.md"
+
 # `src/_bundled_seed/` (markdown templates + connector skill files) ships
 # inside the wheel automatically because hatch packages every file under
 # the listed `src` directory, not just Python sources. No `force-include`
