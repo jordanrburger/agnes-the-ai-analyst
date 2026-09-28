@@ -915,6 +915,14 @@ def _is_retryable(exc: BaseException) -> bool:
     )
 
 
+#: A 400 whose message says the provider's content filter blocked THIS
+#: request's output. It is about one page's content, not the credential or
+#: request shape, so it fails that page alone (``_PageFailed``) instead of
+#: pausing scan OCR for the rest of the run (#2954 — a live run hit one on a
+#: single scanned page and indexed every later scan with no text).
+_CONTENT_FILTER_MARKERS = ("content filtering policy", "output blocked by content")
+
+
 def _permanent_refusal_reason(exc: BaseException) -> Optional[str]:
     """One of the closed set of reasons the facts pass already recognizes as
     a whole-account/workspace/region refusal
@@ -931,9 +939,11 @@ def _permanent_refusal_reason(exc: BaseException) -> Optional[str]:
     finding this closes (TCRD-296 gap #68) was a 400 whose message the
     classifier happened to match, but scan OCR has no per-document
     "prompt is too long" failure mode the way facts extraction does (a
-    page image is never too long), so a 400/401/403 here is never
-    legitimately document-specific — it is always the provider refusing
-    the credential/request shape outright.
+    page image is never too long). The one page-specific 400 it does have
+    is the provider's content filter blocking a page's output
+    (:data:`_CONTENT_FILTER_MARKERS`) — that page alone fails; every other
+    400/401/403 is the provider refusing the credential/request shape
+    outright.
     """
     try:
         from connectors.sharepoint.facts_extraction import classify_provider_limit_error
@@ -945,6 +955,9 @@ def _permanent_refusal_reason(exc: BaseException) -> Optional[str]:
         return limit_reason
     status = getattr(exc, "status_code", None)
     if isinstance(status, int) and status in (400, 401, 403):
+        lowered = str(exc).lower()
+        if status == 400 and any(marker in lowered for marker in _CONTENT_FILTER_MARKERS):
+            return None
         return f"http_{status}"
     return None
 
