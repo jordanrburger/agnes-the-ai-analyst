@@ -1303,7 +1303,7 @@ class TestDocumentedServerConfigKeysAreWritable:
         assert kept == {"chat": {"max_session_tokens": 123456}}
         assert omitted == ["chat.api_token"]
 
-    def test_declared_defaults_match_the_registry(self):
+    def test_declared_defaults_match_the_registry(self, monkeypatch):
         """No second copy of a flag's default.
 
         `chat.approvals_enabled` was hand-declared as off while `FEATURE_FLAGS`
@@ -1318,11 +1318,16 @@ class TestDocumentedServerConfigKeysAreWritable:
         `_known_fields_resolved` — so `_KNOWN_FIELDS` froze whatever an earlier
         test in the worker had set when it first imported `app.api.admin`
         (`AGNES_GRAPH_ENABLED=1` in `tests/db_pg/test_graph_ingest_pg.py`), and
-        this failed on test order alone. Those are checked through the resolver
-        under this test's own environment.
+        this failed on test order alone. Those are checked through the resolver,
+        with every current and retired env spelling cleared, so the resolver
+        falls through to the registry default whatever the worker inherited.
         """
         from app.api.admin import _KNOWN_FIELDS, _renamed_knob_default
-        from app.instance_config import FEATURE_FLAGS, LEGACY_CONFIG_KEYS
+        from app.instance_config import FEATURE_FLAGS, LEGACY_CONFIG_KEYS, LEGACY_ENV_VARS
+
+        for current, retired in LEGACY_ENV_VARS.items():
+            monkeypatch.delenv(current, raising=False)
+            monkeypatch.delenv(retired, raising=False)
 
         mismatched = []
         for flag in FEATURE_FLAGS:
