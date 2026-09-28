@@ -143,7 +143,7 @@ export function IndexSection<T>({
             {...body}
             rows={rows}
             state={belowTable ? 'ready' : state}
-            footer={belowTable ? nothingFound : undefined}
+            footer={belowTable ? nothingFound : body.footer}
           />
         </>
       )}

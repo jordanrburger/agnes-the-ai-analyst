@@ -96,13 +96,22 @@ chips collapse past three values, and a facet with no values is left out of
 the menu. A chip's edit button opens the menu in single-category mode
 (`.fbar-menu--single`, `data-single-cat`, the category `is-single`, focus on
 its first option), as `openCategory(key, true)` does; closing drops the mode,
-so the Filter button always opens the full menu. The pure logic lives in
-`web/src/patterns/facets.ts`.
+so the Filter button always opens the full menu. A category with more than
+ten options grows its own search field (`.fbar-cat__search`), which narrows the
+options and never the rows; Escape with a query clears the query rather than
+closing the menu. The menu's height is clamped to the room below its button, so
+Clear/Done stay on screen, and the Filter button takes `is-active` while any
+facet is applied. The pure logic lives in `web/src/patterns/facets.ts`.
+
+`Facet` models the legacy toolbar's basic multi-select only. Its exclusive,
+default-selection, search-spanning and toggle modes are not there yet; the
+first page that needs one adds it to `web/src/patterns/` as a pattern change.
 
 When search or facets match nothing, the body's `messages.nothingFound` fills
 a row inside the table by default. Pass `nothingFound` instead to keep the
 header row and render the message under the table, inside `.data-table-wrap`,
-as the legacy `.adp-noresults` does.
+as the legacy `.adp-noresults` does; it takes
+the place of `body.footer` only while it shows.
 
 A page whose legacy table has its own classes passes them through the body
 rather than restyling: `tableExtraClassName` joins `data-table`, a column's

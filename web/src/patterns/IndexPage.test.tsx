@@ -252,4 +252,12 @@ describe('IndexPage with sections', () => {
     expect(container.querySelector('.index-toolbar')).toBeNull()
     expect(screen.getAllByRole('heading', { level: 2 })).toHaveLength(2)
   })
+
+  it('stays in sections mode while sections is undefined', () => {
+    const { container } = render(
+      <IndexPage header={{ title: 'Data Packages & Memory Domains' }} sections={undefined} />,
+    )
+    expect(screen.getByRole('heading', { level: 1 })).toBeTruthy()
+    expect(container.querySelector('.data-table-wrap')).toBeNull()
+  })
 })

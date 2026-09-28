@@ -1,5 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react'
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { describe, expect, it } from 'vitest'
 import { IndexSection } from './IndexSection'
 import type { FacetSelection } from './facets'
@@ -15,7 +15,15 @@ const rows: Row[] = [
   { id: '2', name: 'Churn', shared: 'Not shared' },
 ]
 
-function Harness({ data = rows, below = false }: { data?: Row[]; below?: boolean }) {
+function Harness({
+  data = rows,
+  below = false,
+  footer,
+}: {
+  data?: Row[]
+  below?: boolean
+  footer?: ReactNode
+}) {
   const [term, setTerm] = useState('')
   const [sel, setSel] = useState<FacetSelection>({})
   return (
@@ -58,6 +66,7 @@ function Harness({ data = rows, below = false }: { data?: Row[]; below?: boolean
           },
         ],
         tableExtraClassName: 'adp-table',
+        footer,
         rowKey: (r) => r.id,
         messages: {
           loading: 'Loading…',
@@ -107,6 +116,18 @@ describe('IndexSection', () => {
     expect(wrap.querySelector('table + .adp-noresults')).toBeTruthy()
     expect(wrap.querySelectorAll('tbody tr')).toHaveLength(0)
     expect(screen.getByRole('columnheader', { name: 'Package' })).toBeTruthy()
+  })
+
+  it("keeps the body's own footer, and yields it to nothingFound only while that shows", () => {
+    const { container } = render(
+      <Harness data={[rows[0]!]} below footer={<p className="pkg-foot">Footer</p>} />,
+    )
+    expect(container.querySelector('.data-table-wrap .pkg-foot')).toBeTruthy()
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: 'zzz' } })
+    expect(container.querySelector('.pkg-foot')).toBeNull()
+    expect(container.querySelector('.adp-noresults')).toBeTruthy()
+    fireEvent.change(screen.getByRole('searchbox'), { target: { value: '' } })
+    expect(container.querySelector('.pkg-foot')).toBeTruthy()
   })
 
   it('passes page class hooks through to the section, table, colgroup and headers', () => {

@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { appliedCount, chipValues, facetOptions, type Facet, type FacetSelection } from './facets'
 
 export interface FacetMenu {
@@ -101,6 +101,99 @@ function placeSubmenu(menu: HTMLElement | null, pop: HTMLElement | null) {
   pop.style.top = `${top}px`
 }
 
+const MENU_EDGE = 8 // kept clear of the viewport's bottom edge
+const MENU_FLOOR = 160 // never clamped below: a scrollable stub beats none
+
+/** The menu's inline max-height — `filter_toolbar.js`'s `clampMenuHeight`.
+    The stylesheet caps it at 60vh, which says nothing about where it
+    starts: a toolbar partway down the page can still push Clear/Done below
+    the fold. Returns the room below `top` when that is the smaller limit,
+    `null` (leave the CSS cap) otherwise. Only ever reduces the height. */
+export function menuMaxHeight(top: number, viewportH: number, cssMax: number): number | null {
+  const room = Math.round(viewportH - top - MENU_EDGE)
+  return room < cssMax ? Math.max(MENU_FLOOR, room) : null
+}
+
+function clampMenu(menu: HTMLElement | null, cssMax: { current: number | null }) {
+  if (!menu) return
+  // Read the stylesheet's cap once, while no inline value is set: clearing
+  // it to re-measure would drop the menu's scrollTop on every scroll tick.
+  if (cssMax.current === null) {
+    const declared = parseFloat(getComputedStyle(menu).maxHeight)
+    cssMax.current = Number.isFinite(declared) ? declared : Infinity
+  }
+  const h = menuMaxHeight(menu.getBoundingClientRect().top, window.innerHeight, cssMax.current)
+  menu.style.maxHeight = h === null ? '' : `${h}px`
+}
+
+// Past this many options a category grows its own search field.
+const CAT_SEARCH_MIN = 10
+
+interface CatOptionsProps {
+  label: string
+  options: string[]
+  picked: readonly string[]
+  onToggle: (value: string) => void
+  /** The options changed height; re-place them against the viewport. */
+  onFilter: () => void
+}
+
+/** One category's options — with `setupCatSearch`'s field when there are
+    more than ten. The field narrows the OPTIONS, never the rows; a miss is
+    `fbar-menu__opt--miss`, as in the legacy script. Escape with a query
+    clears it rather than closing the menu. */
+function CatOptions({ label, options, picked, onToggle, onFilter }: CatOptionsProps) {
+  const [q, setQ] = useState('')
+  const needle = q.trim().toLowerCase()
+  const searchable = options.length > CAT_SEARCH_MIN
+  const hit = (v: string) => !needle || v.toLowerCase().trim().includes(needle)
+  const shown = options.filter(hit).length
+
+  useLayoutEffect(() => {
+    onFilter()
+  }, [needle, onFilter])
+
+  return (
+    <>
+      {searchable && (
+        <div className="fbar-cat__search">
+          <input
+            type="search"
+            className="fbar-cat__searchinput"
+            placeholder="Search…"
+            autoComplete="off"
+            aria-label={`Search ${label} options`}
+            value={q}
+            onChange={(e) => setQ(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Escape' && q) {
+                e.stopPropagation()
+                setQ('')
+              }
+            }}
+          />
+        </div>
+      )}
+      {options.map((v) => (
+        <label
+          className={
+            searchable && !hit(v) ? 'fbar-menu__opt fbar-menu__opt--miss' : 'fbar-menu__opt'
+          }
+          key={v}
+        >
+          <input type="checkbox" checked={picked.includes(v)} onChange={() => onToggle(v)} />
+          <span className="fbar-menu__opt-text">{v}</span>
+        </label>
+      ))}
+      {searchable && (
+        <div className="fbar-cat__none" role="status" hidden={shown !== 0}>
+          No matches
+        </div>
+      )}
+    </>
+  )
+}
+
 function toggle(sel: FacetSelection, key: string, value: string): FacetSelection {
   const cur = sel[key] ?? []
   const next = cur.includes(value) ? cur.filter((v) => v !== value) : [...cur, value]
@@ -132,21 +225,40 @@ export function FacetFilter<T>({
   const popEl = useRef<HTMLDivElement>(null)
   const n = appliedCount(selection)
 
-  // Place the open category's options before paint, and again whenever the
-  // page scrolls or resizes under them (capture phase, as the legacy script).
-  useLayoutEffect(() => {
-    if (!open || openCat === null) return
-    const place = () => placeSubmenu(menuEl.current, popEl.current)
-    place()
-    window.addEventListener('resize', place)
-    window.addEventListener('scroll', place, true)
-    return () => {
-      window.removeEventListener('resize', place)
-      window.removeEventListener('scroll', place, true)
-    }
-  }, [open, openCat])
+  const cssMax = useRef<number | null>(null)
+  const place = useCallback(() => placeSubmenu(menuEl.current, popEl.current), [])
 
-  // A chip edit lands on the category's first option, as `openCategory` does.
+  // Before paint: clamp the menu to the room below its button and place the
+  // open category's options; again whenever the page scrolls or resizes
+  // under them (capture phase, as the legacy script). The menu's own
+  // scrolling re-places only — it cannot move a menu anchored to its button,
+  // and re-clamping on it is what fought the reader in the legacy script.
+  useLayoutEffect(() => {
+    if (!open) return
+    const node = menuEl.current
+    clampMenu(node, cssMax)
+    place()
+    const onResize = () => {
+      cssMax.current = null // the 60vh cap resolves differently now
+      clampMenu(node, cssMax)
+      place()
+    }
+    const onScroll = (e: Event) => {
+      if (!(e.target instanceof Node && node?.contains(e.target))) clampMenu(node, cssMax)
+      place()
+    }
+    window.addEventListener('resize', onResize)
+    window.addEventListener('scroll', onScroll, true)
+    node?.addEventListener('scroll', place)
+    return () => {
+      window.removeEventListener('resize', onResize)
+      window.removeEventListener('scroll', onScroll, true)
+      node?.removeEventListener('scroll', place)
+    }
+  }, [open, openCat, place])
+
+  // A chip edit lands on the category's search field, else its first option,
+  // as `openCategory` does.
   useEffect(() => {
     if (open && single) popEl.current?.querySelector('input')?.focus()
   }, [open, single, openCat])
@@ -171,7 +283,7 @@ export function FacetFilter<T>({
     <div className="fbar-filter" ref={root}>
       <button
         type="button"
-        className="fbar-filter__btn"
+        className={n > 0 ? 'fbar-filter__btn is-active' : 'fbar-filter__btn'}
         aria-haspopup="true"
         aria-expanded={open}
         onClick={() => setOpen(!open)}
@@ -243,16 +355,13 @@ export function FacetFilter<T>({
                 </button>
                 {catOpen && (
                   <div className="fbar-cat__pop" ref={popEl}>
-                    {options.map((v) => (
-                      <label className="fbar-menu__opt" key={v}>
-                        <input
-                          type="checkbox"
-                          checked={picked.includes(v)}
-                          onChange={() => onChange(toggle(selection, f.key, v))}
-                        />
-                        <span className="fbar-menu__opt-text">{v}</span>
-                      </label>
-                    ))}
+                    <CatOptions
+                      label={f.label}
+                      options={options}
+                      picked={picked}
+                      onToggle={(v) => onChange(toggle(selection, f.key, v))}
+                      onFilter={place}
+                    />
                   </div>
                 )}
               </div>

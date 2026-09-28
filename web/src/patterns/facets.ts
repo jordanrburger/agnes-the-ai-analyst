@@ -4,6 +4,10 @@
     The wording helpers copy that file's strings so a flipped page's count
     and chips read exactly as its `/_legacy` twin's. */
 
+/** One multi-select category of the Filter menu — deliberately only the
+    basic mode of `filter_toolbar.js`. Its exclusive (radio), default-selection,
+    search-spanning and toggle modes are not modelled; a page that needs one
+    adds it here as a pattern change, rather than working around this type. */
 export interface Facet<T> {
   key: string
   label: string

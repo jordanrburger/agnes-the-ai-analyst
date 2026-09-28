@@ -1,7 +1,13 @@
 import { fireEvent, render, screen } from '@testing-library/react'
 import { useState } from 'react'
 import { describe, expect, it } from 'vitest'
-import { FacetChips, FacetFilter, submenuPosition, useFacetMenu } from './FacetFilter'
+import {
+  FacetChips,
+  FacetFilter,
+  menuMaxHeight,
+  submenuPosition,
+  useFacetMenu,
+} from './FacetFilter'
 import type { Facet, FacetSelection } from './facets'
 
 interface Row {
@@ -18,7 +24,11 @@ const facets: Facet<Row>[] = [
   { key: 'empty', label: 'Never offered', values: () => [] },
 ]
 
-function Harness({ initial = {} }: { initial?: FacetSelection }) {
+// Eleven owners — one past the point where a category grows a search field.
+const OWNERS = ['Ada', 'Bo', 'Cy', 'Di', 'Ed', 'Fay', 'Gus', 'Hal', 'Ivy', 'Jo', 'Kim']
+const manyRows = OWNERS.map((o) => ({ shared: 'Shared', cat: o }))
+
+function Harness({ initial = {}, data = rows }: { initial?: FacetSelection; data?: Row[] }) {
   const [sel, setSel] = useState<FacetSelection>(initial)
   const menu = useFacetMenu()
   return (
@@ -26,7 +36,7 @@ function Harness({ initial = {} }: { initial?: FacetSelection }) {
       <FacetFilter
         label="Filter data packages"
         facets={facets}
-        rows={rows}
+        rows={data}
         selection={sel}
         onChange={setSel}
         menu={menu}
@@ -108,6 +118,60 @@ describe('FacetFilter', () => {
     expect(screen.queryByText('Sharing:')).toBeNull()
   })
 
+  it('marks the Filter button is-active while anything is applied', () => {
+    render(<Harness initial={{ shared: ['Shared'] }} />)
+    const btn = screen.getByRole('button', { name: /^Filter/ })
+    expect(btn.classList.contains('is-active')).toBe(true)
+    fireEvent.click(screen.getByRole('button', { name: 'Clear all' }))
+    expect(btn.classList.contains('is-active')).toBe(false)
+  })
+
+  it('gives a category of ten options no search field', () => {
+    render(<Harness data={manyRows.slice(0, 10)} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Category/ }))
+    expect(screen.queryByRole('searchbox', { name: 'Search Category options' })).toBeNull()
+  })
+
+  it('searches the options of a category with more than ten, never the rows', () => {
+    render(<Harness data={manyRows} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Category/ }))
+    const field = screen.getByRole('searchbox', { name: 'Search Category options' })
+    expect(field.className).toBe('fbar-cat__searchinput')
+    expect(field.parentElement?.className).toBe('fbar-cat__search')
+    fireEvent.change(field, { target: { value: ' i ' } })
+    const misses = document.querySelectorAll('.fbar-menu__opt--miss')
+    // Di, Ivy and Kim contain an "i"; the other eight are marked, not removed.
+    expect(misses).toHaveLength(8)
+    expect(document.querySelectorAll('.fbar-menu__opt')).toHaveLength(11)
+    expect(screen.getByRole('status', { hidden: true }).hidden).toBe(true)
+    fireEvent.change(field, { target: { value: 'zz' } })
+    expect(screen.getByRole('status').textContent).toBe('No matches')
+  })
+
+  it('clears the option search on Escape before closing the menu', () => {
+    render(<Harness data={manyRows} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
+    fireEvent.click(screen.getByRole('button', { name: /^Category/ }))
+    const field = screen.getByRole('searchbox', { name: 'Search Category options' })
+    fireEvent.change(field, { target: { value: 'zz' } })
+    fireEvent.keyDown(field, { key: 'Escape' })
+    expect(screen.getByRole('menu')).toBeTruthy()
+    expect((field as HTMLInputElement).value).toBe('')
+    expect(document.querySelectorAll('.fbar-menu__opt--miss')).toHaveLength(0)
+    fireEvent.keyDown(field, { key: 'Escape' })
+    expect(screen.queryByRole('menu')).toBeNull()
+  })
+
+  it('focuses the search field, not the first option, when a chip opens a long category', () => {
+    render(<Harness data={manyRows} initial={{ cat: ['Ada'] }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit filter — Category: Ada' }))
+    expect(document.activeElement).toBe(
+      screen.getByRole('searchbox', { name: 'Search Category options' }),
+    )
+  })
+
   it('closes on Escape and on a click outside', () => {
     render(<Harness />)
     fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
@@ -116,6 +180,20 @@ describe('FacetFilter', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Filter' }))
     fireEvent.mouseDown(document.body)
     expect(screen.queryByRole('menu')).toBeNull()
+  })
+})
+
+describe('menuMaxHeight', () => {
+  it('leaves the CSS cap when the room below is larger', () => {
+    expect(menuMaxHeight(100, 1000, 600)).toBeNull()
+  })
+
+  it('clamps to the room below the button, less the edge margin', () => {
+    expect(menuMaxHeight(500, 800, 480)).toBe(292)
+  })
+
+  it('never clamps below the floor', () => {
+    expect(menuMaxHeight(750, 800, 480)).toBe(160)
   })
 })
 

@@ -84,11 +84,10 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
         <PageHeader {...header} />
         {intro}
         {notice}
-        {props.sections !== undefined ? (
-          props.sections
-        ) : (
-          <SingleList {...(props as IndexPageSingle<T>)} />
-        )}
+        {/* The key, not its value: `sections={undefined}` (a page whose
+            sections are still loading) is sections mode, not a single list
+            with no query. */}
+        {'sections' in props ? props.sections : <SingleList {...(props as IndexPageSingle<T>)} />}
       </div>
       {children}
     </>
