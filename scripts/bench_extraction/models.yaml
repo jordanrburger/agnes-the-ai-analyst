@@ -24,3 +24,29 @@ models:
     checkpoint: numind/NuNER_Zero
     entity_confidence: 0.5
     attr_confidence: 0.5
+
+  # --- Jev stages -----------------------------------------------------------
+  # Jev (TypeSafe AI) is a JUDGE, not an extractor: each entry wraps a `base`
+  # model and rules on what it produced. Needs  uv pip install '.[jev]'  and
+  # TYPESAFE_API_KEY. See scripts/bench_extraction/stages/README.md for what
+  # these were measured to do before relying on them.
+  #
+  # Two design decisions are made here, visibly, rather than as defaults:
+  #   - The gate asks whether the cited document STATES an edge -- an explicit-
+  #     statement bar, stricter than an answer key that credits inference.
+  #   - Adjudication must declare `linkage`. Single linkage chains two distinct
+  #     entities through one ambiguous id; complete linkage does not.
+  haiku+jev-gate:
+    adapter: jev
+    base: haiku
+    stages: [gate]
+  haiku+jev-adjudicate:
+    adapter: jev
+    base: haiku
+    stages: [adjudicate]
+    linkage: complete
+  haiku+jev:
+    adapter: jev
+    base: haiku
+    stages: [gate, adjudicate]
+    linkage: complete
