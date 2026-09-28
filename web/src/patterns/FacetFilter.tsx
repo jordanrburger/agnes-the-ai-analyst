@@ -6,23 +6,35 @@ export interface FacetMenu {
   setOpen: (open: boolean) => void
   openCat: string | null
   setOpenCat: (key: string | null) => void
+  /** Opened from a chip: the menu shows that one category and nothing else
+      (`.fbar-menu--single`). Closing always drops it. */
+  single: boolean
   /** Open the menu with one category's options showing — what a chip does. */
   openAt: (key: string) => void
 }
 
 /** The Filter menu's open state, lifted so a chip (which sits outside the
-    menu, on the row below the toolbar) can reopen it at its own category. */
+    menu, on the row below the toolbar) can reopen it at its own category —
+    `filter_toolbar.js`'s `openCategory(key, true)`. */
 export function useFacetMenu(): FacetMenu {
-  const [open, setOpen] = useState(false)
+  const [open, setOpenState] = useState(false)
   const [openCat, setOpenCat] = useState<string | null>(null)
+  const [single, setSingle] = useState(false)
   return {
     open,
-    setOpen,
+    setOpen: (next) => {
+      setOpenState(next)
+      // The next opener decides the form: a menu left narrowed would answer
+      // the Filter button with one category.
+      if (!next) setSingle(false)
+    },
     openCat,
     setOpenCat,
+    single,
     openAt: (key) => {
-      setOpen(true)
+      setOpenState(true)
       setOpenCat(key)
+      setSingle(true)
     },
   }
 }
@@ -114,7 +126,7 @@ export function FacetFilter<T>({
   menu,
 }: FacetFilterProps<T>) {
   const own = useFacetMenu()
-  const { open, setOpen, openCat, setOpenCat } = menu ?? own
+  const { open, setOpen, openCat, setOpenCat, single } = menu ?? own
   const root = useRef<HTMLDivElement>(null)
   const menuEl = useRef<HTMLDivElement>(null)
   const popEl = useRef<HTMLDivElement>(null)
@@ -133,6 +145,11 @@ export function FacetFilter<T>({
       window.removeEventListener('scroll', place, true)
     }
   }, [open, openCat])
+
+  // A chip edit lands on the category's first option, as `openCategory` does.
+  useEffect(() => {
+    if (open && single) popEl.current?.querySelector('input')?.focus()
+  }, [open, single, openCat])
 
   useEffect(() => {
     if (!open) return
@@ -176,14 +193,26 @@ export function FacetFilter<T>({
         </span>
       </button>
       {open && (
-        <div className="fbar-menu fbar-menu--cats" role="menu" aria-label={label} ref={menuEl}>
+        <div
+          className={
+            single ? 'fbar-menu fbar-menu--cats fbar-menu--single' : 'fbar-menu fbar-menu--cats'
+          }
+          data-single-cat={single ? (openCat ?? undefined) : undefined}
+          role="menu"
+          aria-label={label}
+          ref={menuEl}
+        >
           {facets.map((f) => {
             const options = facetOptions(rows, f)
             if (options.length === 0) return null
             const picked = selection[f.key] ?? []
             const catOpen = openCat === f.key
             return (
-              <div className="fbar-cat" data-cat={f.key} key={f.key}>
+              <div
+                className={single && catOpen ? 'fbar-cat is-single' : 'fbar-cat'}
+                data-cat={f.key}
+                key={f.key}
+              >
                 <button
                   type="button"
                   className="fbar-cat__btn"

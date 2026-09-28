@@ -93,7 +93,11 @@ head always renders; when the query returns no rows, `empty` replaces the
 toolbar and table, as the legacy `{% if … %}{% else %}<div class="empty-state">`
 does. Facets follow `filter_toolbar.js`: AND across facets, OR within one,
 chips collapse past three values, and a facet with no values is left out of
-the menu. The pure logic lives in `web/src/patterns/facets.ts`.
+the menu. A chip's edit button opens the menu in single-category mode
+(`.fbar-menu--single`, `data-single-cat`, the category `is-single`, focus on
+its first option), as `openCategory(key, true)` does; closing drops the mode,
+so the Filter button always opens the full menu. The pure logic lives in
+`web/src/patterns/facets.ts`.
 
 When search or facets match nothing, the body's `messages.nothingFound` fills
 a row inside the table by default. Pass `nothingFound` instead to keep the

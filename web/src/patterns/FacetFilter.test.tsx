@@ -70,11 +70,26 @@ describe('FacetFilter', () => {
     expect(screen.getByRole('button', { name: 'Clear all' }).className).toBe('fbar-chips__clear')
   })
 
-  it('opens the menu at the chip category when a chip is edited', () => {
+  it('opens the menu in single-category mode when a chip is edited', () => {
     render(<Harness initial={{ shared: ['Shared'] }} />)
     fireEvent.click(screen.getByRole('button', { name: 'Edit filter — Sharing: Shared' }))
-    expect(screen.getByRole('menu')).toBeTruthy()
-    expect(screen.getByRole('checkbox', { name: 'Shared' })).toBeTruthy()
+    const menu = screen.getByRole('menu')
+    expect(menu.classList.contains('fbar-menu--single')).toBe(true)
+    expect(menu.getAttribute('data-single-cat')).toBe('shared')
+    expect(menu.querySelector('.fbar-cat.is-single')?.getAttribute('data-cat')).toBe('shared')
+    expect(menu.querySelectorAll('.fbar-cat.is-single')).toHaveLength(1)
+    expect(document.activeElement).toBe(menu.querySelector('.fbar-cat.is-single input'))
+  })
+
+  it('drops single mode on close, so the Filter button opens the full menu', () => {
+    render(<Harness initial={{ shared: ['Shared'] }} />)
+    fireEvent.click(screen.getByRole('button', { name: 'Edit filter — Sharing: Shared' }))
+    fireEvent.keyDown(document, { key: 'Escape' })
+    fireEvent.click(screen.getByRole('button', { name: /^Filter/ }))
+    const menu = screen.getByRole('menu')
+    expect(menu.classList.contains('fbar-menu--single')).toBe(false)
+    expect(menu.hasAttribute('data-single-cat')).toBe(false)
+    expect(menu.querySelector('.is-single')).toBeNull()
   })
 
   it('clears one facet from its chip and everything from Clear all', () => {
