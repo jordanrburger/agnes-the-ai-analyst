@@ -118,3 +118,22 @@ def test_entity_card_never_shows_the_id():
         ]
     )
     assert "client:acme-corp" not in str(J.entity_card(result, "client:acme-corp"))
+
+
+def test_a_merge_drops_the_edges_it_turns_into_self_loops():
+    """Review finding: `a possible_duplicate_of b`, once a and b merge, became a
+    claim that an entity duplicates itself. A self-loop the extractor emitted
+    itself is its own, and stays."""
+    result = ArmResult(
+        nodes=[_node("c:acme"), _node("c:acme-inc")],
+        edges=[
+            {"src": "c:acme", "type": "possible_duplicate_of", "dst": "c:acme-inc"},
+            {"src": "c:acme", "type": "owned_by", "dst": "s:redwater"},
+            {"src": "c:acme", "type": "possible_duplicate_of", "dst": "c:acme"},
+        ],
+    )
+    merged = J.apply_merges(result, {"c:acme": "c:acme-inc"})
+    assert [(e["src"], e["type"], e["dst"]) for e in merged.edges] == [
+        ("c:acme-inc", "owned_by", "s:redwater"),
+        ("c:acme-inc", "possible_duplicate_of", "c:acme-inc"),  # already a self-loop: the extractor's
+    ]

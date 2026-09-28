@@ -98,6 +98,16 @@ def edge_claims(result: ArmResult, docs: list[Document]) -> list[dict]:
     Judged against the CITED document, not the corpus: that makes this an
     evidence gate, consistent with the production verbatim gate. A true fact
     cited from a document that does not state it is dropped, not re-cited.
+
+    PRECONDITION: pass a single document's result. One claim is built per edge
+    key, against the key's FIRST cited document, and `apply_gate` applies that
+    verdict to every row sharing the key. On a corpus-merged result, a key that
+    several documents cite is judged against only the first -- so an edge that
+    document A does not state but document B does is dropped. The bench's
+    adapter gates per document, which is per-citation by construction. The
+    spike's recorded run gated the merged result: 4 of its 41 keys cited more
+    than one document, and per-citation gating scores it 0.421 edge F1 rather
+    than the recorded 0.429.
     """
     text_of = {d.doc_id: d.text for d in docs}
     seen: set[str] = set()
@@ -302,17 +312,26 @@ def merge_map(
 
 
 def apply_merges(result: ArmResult, mapping: dict[str, str]) -> ArmResult:
-    """Rewrite node ids and edge endpoints through `mapping`. Duplicates this
-    creates are left in place: the bench scorer deduplicates by key."""
+    """Rewrite node ids and edge endpoints through `mapping`.
+
+    An edge between two ids that turn out to be ONE entity no longer relates two
+    things -- `a possible_duplicate_of b`, once a and b merge, would claim an
+    entity is a duplicate of itself -- so it is dropped. An edge that was a
+    self-loop before merging is the extractor's and is left alone. Any other
+    duplicates the rewrite creates stay in place: the bench scorer deduplicates
+    by key.
+    """
 
     def canon(node_id: Any) -> Any:
         return mapping.get(node_id, node_id)
 
-    return replace(
-        result,
-        nodes=[{**n, "id": canon(n.get("id"))} for n in result.nodes],
-        edges=[{**e, "src": canon(e.get("src")), "dst": canon(e.get("dst"))} for e in result.edges],
-    )
+    edges = []
+    for edge in result.edges:
+        src, dst = canon(edge.get("src")), canon(edge.get("dst"))
+        if src == dst and edge.get("src") != edge.get("dst"):
+            continue
+        edges.append({**edge, "src": src, "dst": dst})
+    return replace(result, nodes=[{**n, "id": canon(n.get("id"))} for n in result.nodes], edges=edges)
 
 
 # --------------------------------------------------------------------------

@@ -14,7 +14,7 @@ import pytest
 
 from scripts.bench_extraction.adapters import jev as adapter_mod
 from scripts.bench_extraction.adapters.jev import JevAdapter, default_client
-from scripts.bench_extraction.arms.base import ArmResult
+from scripts.bench_extraction.arms.base import ArmResult, merge
 from scripts.bench_extraction.corpus import Document
 from scripts.bench_extraction.errors import BenchError
 from scripts.bench_extraction.stages import jev as J
@@ -188,3 +188,64 @@ def test_missing_key_fails_clean(monkeypatch):
 def test_thresholds_are_the_measured_ones():
     """Imported by the registry, not re-typed there -- so they cannot drift."""
     assert (adapter_mod.DEFAULT_GATE_THRESHOLD, adapter_mod.DEFAULT_MERGE_THRESHOLD) == (0.5, 0.75)
+
+
+class _FailingClient(_FakeClient):
+    async def system_one(self, state, questions, model=None):
+        raise ConnectionError("upstream unavailable")
+
+
+def test_a_failed_gate_call_is_a_crash_not_the_base_models_score():
+    """Review finding: apply_gate keeps what it was never asked about, so a gate
+    whose every call failed used to return the BASE model's edges unchanged --
+    scored and reported under the stage's name as if it had judged them."""
+    doc = _doc("d1", "Acme is owned by Redwater.")
+    base = _FakeBase(
+        {"d1": ArmResult(nodes=[_node("c:acme", "Acme", "d1")], edges=[_edge("c:acme", "owned_by", "s:r", "d1")])}
+    )
+    with pytest.raises(BenchError, match="refusing to score a stage whose judgments did not all happen"):
+        _adapter(base, _FailingClient(), stages=["gate"]).run(doc)
+
+
+def test_a_failed_adjudication_call_stops_the_run():
+    """merge_map makes no merge it has no verdict for, so a failed adjudication
+    used to leave every result unmerged -- again, the base model's numbers."""
+    d1, d2 = _doc("d1", "Acme Corp."), _doc("d2", "Acme Corporation.")
+    results = [
+        ArmResult(nodes=[_node("c:acme-corp", "Acme Corp", "d1")]),
+        ArmResult(nodes=[_node("c:acme-corporation", "Acme Corporation", "d2")]),
+    ]
+    arm = _adapter(_FakeBase({}), _FailingClient(), stages=["adjudicate"], linkage="complete")
+    with pytest.raises(BenchError, match="entity pairs"):
+        arm.finalize(results, [d1, d2])
+
+
+def test_the_same_edge_from_two_documents_is_gated_per_citation():
+    """Review finding: judged once per edge KEY, an edge document A does not
+    state but document B does was dropped everywhere. The adapter gates per
+    document, so each citation is judged against its own document and B's row
+    survives -- per-citation by construction."""
+    doc_a = _doc("dA", "Acme's pricing is attached.")
+    doc_b = _doc("dB", "Acme is owned by Redwater.")
+    same_edge = ("c:acme", "owned_by", "s:redwater")
+    base = _FakeBase(
+        {
+            d.doc_id: ArmResult(
+                nodes=[_node("c:acme", "Acme", d.doc_id), _node("s:redwater", "Redwater", d.doc_id, "sponsor")],
+                edges=[_edge(*same_edge, d.doc_id)],
+            )
+            for d in (doc_a, doc_b)
+        }
+    )
+
+    class _PerDocument(_FakeClient):
+        async def system_one(self, state, questions, model=None):
+            p = 0.95 if "owned by Redwater" in state["document"] else 0.05
+            return _Res(
+                {"model": model, "usage": {}, "answers": {"supported": {"noul": p}, "status": {"choice": "asserted"}}}
+            )
+
+    arm = _adapter(base, _PerDocument(), stages=["gate"])
+    per_doc = [arm.run(doc_a), arm.run(doc_b)]
+    assert [len(r.edges) for r in per_doc] == [0, 1], "A's citation dropped, B's kept"
+    assert {J.edge_key(e) for e in merge(per_doc).edges} == {"|".join(same_edge)}

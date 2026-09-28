@@ -62,8 +62,41 @@ def test_haiku_alone(run):
 
 
 def test_gate_at_the_pre_registered_threshold(run):
+    """As RECORDED: the spike gated the corpus-merged result, so each edge key
+    was judged against its first cited document only (see edge_claims)."""
     b = _board(run, J.apply_gate(run["base"], run["gate"], 0.5))
     assert (b.edge_precision, b.edge_recall, b.edge_f1) == pytest.approx((0.429, 0.429, 0.429), abs=5e-4)
+
+
+def test_gate_per_citation_as_the_adapter_applies_it(run):
+    """What the bench's adapter computes on this sample. It gates per document,
+    so every citation is judged against its own document. Four of the recorded
+    run's 41 edge keys cite more than one document; the recorded run judged each
+    only against its first, and the six citations it never judged are frozen in
+    gate_verdicts_other_citations.jsonl. One flips: an edge its first document
+    does not state (0.22) and another does (0.95) -- dropped as recorded, kept
+    per citation. That edge is counted false only because its id is spelled
+    differently from the answer key's (#2957), so precision dips and recall
+    holds."""
+    other = {
+        (r["key"], r["doc_id"]): r["supported"]
+        for r in map(
+            json.loads, (_FIX / "gate_verdicts_other_citations.jsonl").read_text(encoding="utf-8").splitlines()
+        )
+    }
+    first: dict[str, str | None] = {}
+    for e in run["base"].edges:
+        first.setdefault(J.edge_key(e), ((e.get("evidence") or [{}])[0]).get("doc_id"))
+
+    def own_verdict(e: dict) -> float:
+        key, doc = J.edge_key(e), ((e.get("evidence") or [{}])[0]).get("doc_id")
+        return run["gate"][key]["supported"] if doc == first[key] else other[(key, doc)]
+
+    kept = [e for e in run["base"].edges if own_verdict(e) >= 0.5]
+    b = _board(run, ArmResult(**{**run["base"].__dict__, "edges": kept}))
+    assert (b.edge_precision, b.edge_recall, b.edge_f1) == pytest.approx((0.414, 0.429, 0.421), abs=5e-4)
+    lines = (_FIX / "gate_verdicts_other_citations.jsonl").read_text(encoding="utf-8").splitlines()
+    assert {json.loads(line)["model"] for line in lines} == {J.MODEL}
 
 
 def _clusters(mapping: dict[str, str]) -> list[set[str]]:

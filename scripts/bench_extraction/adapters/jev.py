@@ -17,6 +17,9 @@ Cost: the scoreboard's ``cost_usd`` covers the BASE arm only. Jev is not in
 price them at the base model's rate. Jev's token usage is printed to stderr
 instead; wall-clock ``seconds`` do include it.
 
+A failed Jev call is never scored around: the stage raises instead, so it can
+never report its base model's numbers under its own name.
+
 The key comes from ``TYPESAFE_API_KEY``. The client is created lazily, so a
 model can be declared, and the registry tested, with neither the SDK nor a key.
 """
@@ -145,13 +148,25 @@ class JevAdapter:
                 return await J.judge(client, items, state=state, questions=questions(), parse=parse, model=self._model)
 
         verdicts = asyncio.run(go())
-        ok = [v for v in verdicts.values() if v.get("ok")]
-        usage = [v.get("usage") or {} for v in ok]
+        failed = [v for v in verdicts.values() if not v.get("ok")]
+        usage = [v.get("usage") or {} for v in verdicts.values() if v.get("ok")]
         print(
-            f"[bench] {self.name}: jev judged {len(ok)}/{len(verdicts)} {what} "
-            f"({len(verdicts) - len(ok)} failed, treated as not judged); "
+            f"[bench] {self.name}: jev judged {len(verdicts) - len(failed)}/{len(verdicts)} {what}; "
             f"{sum(u.get('input_tokens', 0) for u in usage)} in / "
             f"{sum(u.get('output_tokens', 0) for u in usage)} out tokens, not in cost_usd",
             file=sys.stderr,
         )
+        if failed:
+            # A stage whose judgments did not all happen must not be scored.
+            # apply_gate keeps what it was never asked about and merge_map makes
+            # no merge it has no verdict for -- both right as local rules, but
+            # together a stage whose every call failed silently reports its BASE
+            # model's score under the stage's name. The SDK has already retried.
+            # Raised from run() this is a per-document crash (a CRASHED row, and
+            # ModelFailedEverywhere if every document fails); from finalize() it
+            # stops the run with the reason.
+            raise BenchError(
+                f"model {self.name!r}: jev failed on {len(failed)} of {len(verdicts)} {what} "
+                f"(first: {failed[0].get('error')}); refusing to score a stage whose judgments did not all happen"
+            )
         return verdicts

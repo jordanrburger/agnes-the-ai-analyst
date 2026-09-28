@@ -35,6 +35,10 @@ declared extractor is built once and memoised per document, so every stage is
 scored on exactly the base output it judged. That is what makes the comparison
 paired — see *Results*.
 
+Each model's `cost_usd` and wall-clock `seconds` are what that model costs run
+**alone**, including its base — the figure to compare models by. They are not a
+breakdown of one run: rows sharing a base must not be summed.
+
 The scoreboard's `cost_usd` covers the base arm only. Jev isn't in
 `src/llm_pricing`, and folding its tokens in would price them at the base
 model's rate; its token usage is printed to stderr.
@@ -50,7 +54,8 @@ synthetic documents, 28 truth edges), `jev-1.13.0`, Haiku 4.5 as the base.
 | | P | R | edge F1 | node F1 |
 |---|---:|---:|---:|---:|
 | Haiku alone | 0.317 | 0.464 | 0.377 | 0.440 |
-| + gate (`supported ≥ 0.5`, fixed in advance) | 0.429 | 0.429 | **0.429** | 0.440 |
+| + gate (`supported ≥ 0.5`, fixed in advance), as recorded | 0.429 | 0.429 | 0.429 | 0.440 |
+| + gate, per citation — what the adapter computes | 0.414 | 0.429 | **0.421** | 0.440 |
 | + adjudicate, single linkage (fixed in advance) | 0.364 | 0.429 | 0.393 | 0.391 |
 | + adjudicate, complete linkage (chosen after the above) | 0.333 | 0.429 | 0.375 | 0.426 |
 
@@ -62,14 +67,21 @@ synthetic documents, 28 truth edges), `jev-1.13.0`, Haiku 4.5 as the base.
 | + gate | 0.433 | 0.464 | 0.448 | 0.400 |
 | + gate + adjudicate (complete) | 0.433 | 0.464 | 0.448 | 0.375 |
 
+The recorded run gated the corpus-merged result, judging each edge only
+against its *first* cited document; four of its 41 edges cite more than one.
+The adapter gates per document, so every citation is judged against its own —
+the per-citation row, which the replay test also pins (the six citations never
+judged in the recording are frozen beside it). The difference is one edge a
+later document states and the first does not.
+
 Cost is negligible: under a cent of Jev per corpus pass at TypeSafe's stated
 price, at ~0.27 s p50 per call.
 
 ### What that shows
 
-- **The gate reliably raises precision** (+0.112 and +0.044 across the two
-  samples); the F1 gain depends on the sample (+0.052, +0.010) because it
-  sometimes costs a true edge. It catches the right errors — "two names in one
+- **The gate reliably raises precision** (+0.097 and +0.044 across the two
+  samples, per citation); the F1 gain depends on the sample (+0.044, +0.010)
+  because it sometimes costs a true edge. It catches the right errors — "two names in one
   sentence" misattributions — and its probabilities rank edges well: precision
   rises monotonically with the threshold.
 - **The base model's own variance is larger than the gate's effect.** Haiku's

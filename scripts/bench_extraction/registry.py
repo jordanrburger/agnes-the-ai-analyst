@@ -62,6 +62,11 @@ class _SharedArm:
     Haiku arm's edge F1 moved 0.49 -> 0.38 between two runs of the same corpus),
     and every base pass was paid for again. A failure is memoised too, so every
     model sharing a base skips the same document rather than some retrying it.
+
+    Each model's reported `cost_usd` and `seconds` still include its base's:
+    they are what that model costs run ALONE, which is the figure to compare
+    models by. They are per-model figures, not a breakdown of one run -- rows
+    sharing a base must not be summed, or the base is counted once per row.
     """
 
     def __init__(self, arm: Arm) -> None:
