@@ -949,31 +949,47 @@ function _prefillArtifactStarter(artifactRef, commentId) {
     _setComposerText(ta, fold.text);
     autosizeComposer();
     ta.focus();
-    _setFoldCommentNote(askedFor, fold.label);
+    _setFoldCommentNote(askedFor, fold.label, fold.text);
   });
 }
 
 //: Which comment the fold request in the composer is about — `{chatId,
-//: label}` — for the reader's eyes only. The label is a commenter's text:
-//: it is shown as a text-only note in the "Discussing:" line and is never
-//: part of the request itself (chat_fold_comment.js explains why).
+//: label, text}` — for the reader's eyes only. The label is a commenter's
+//: text: it is shown as a text-only note in the "Discussing:" line and is
+//: never part of the request itself (chat_fold_comment.js explains why).
+//: `text` is the request as pre-filled: the note describes THAT text, and
+//: lives exactly as long as the composer still holds it.
 let _foldCommentNote = null;
 
-function _setFoldCommentNote(chatId, label) {
-  _foldCommentNote = chatId && typeof label === "string" && label ? { chatId, label } : null;
+function _setFoldCommentNote(chatId, label, text) {
+  _foldCommentNote =
+    chatId && typeof label === "string" && label && typeof text === "string" && text
+      ? { chatId, label, text: text.trim() }
+      : null;
   _syncFoldCommentNote();
 }
 
-/** Draw (or clear) the note — only in the conversation it was pinned to,
- *  so switching sessions never carries it along. textContent only. */
+/** Draw the note — or drop it for good. It is kept only while the
+ *  conversation it was pinned to is still current AND the composer holds
+ *  the pre-filled request verbatim; once the request is sent (the composer
+ *  is emptied), edited, replaced, or another conversation is opened, the
+ *  note is gone and does not come back. Called from every path that changes
+ *  the composer's text or the open session. textContent only. */
 function _syncFoldCommentNote() {
   const note = $("chat-subject-comment");
-  if (!note) return;
   const pinned = _foldCommentNote;
-  if (!pinned || pinned.chatId !== currentChatId) {
-    note.textContent = "";
+  if (!pinned) {
+    if (note) note.textContent = "";
     return;
   }
+  const ta = $("chat-input");
+  const holdsRequest = !!ta && ta.value.trim() === pinned.text;
+  if (pinned.chatId !== currentChatId || !holdsRequest) {
+    _foldCommentNote = null;
+    if (note) note.textContent = "";
+    return;
+  }
+  if (!note) return;
   let label = pinned.label.trim();
   if (label.length > SUBJECT_TITLE_MAX) label = label.slice(0, SUBJECT_TITLE_MAX - 1) + "…";
   note.textContent = `· incorporating comment “${label}”`;
@@ -2175,6 +2191,8 @@ let _composerSeed = null;
 function _setComposerText(ta, value) {
   ta.value = value;
   _composerSeed = null;
+  // A fold request replaced by anything else takes its note with it.
+  _syncFoldCommentNote();
 }
 
 /** Ask memory for a follow-up under the turn `article` carries and, if one
@@ -9990,6 +10008,8 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   if (ta && !keepComposer) {
     ta.value = "";
     autosizeComposer();
+    // A sent fold request is done with: its note goes with it.
+    _syncFoldCommentNote();
   }
   //    Part of that same synchronous feedback: if the newcomer coach-mark is
   //    up over this composer, take it down now. It sits BEFORE the socket
@@ -10520,6 +10540,8 @@ $("chat-input").addEventListener("input", () => {
   _historyBrowsing = false;
   autosizeComposer();
   _onSlashInputChanged();
+  // An edited fold request is the reader's own text now; drop its note.
+  _syncFoldCommentNote();
 });
 
 // ---------- Slash menu (skills/commands) ----------------------------------

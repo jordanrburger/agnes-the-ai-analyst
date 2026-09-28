@@ -1299,7 +1299,13 @@ the agent then reads the comment (`artifact_comment_get`), edits the current
 source (`artifact_read(representation="source")`, `base_version` = head),
 publishes (`artifact_update`) and marks the comment addressed
 (`artifact_comment_status`) — each write through the chat's usual approval
-card. No new write path. One caveat the persona knows: for an HTML artifact
+card. No new write path. The persona pages the source (`offset=next_offset`
+until `truncated` is false) and publishes only the complete text, and carries
+the head forward — the live-data `queries` bundle rebuilt from
+`artifact_data` (`name`, `sql`, `description`, `max_rows`; Editors see
+`sql`), `design_system` from `artifact_get`'s `design_system_ref`, and the
+summary/keywords — because a version stores only what `artifact_update` is
+given. One caveat the persona knows: for an HTML artifact
 published with a `markdown_source`, the source representation is the
 Markdown companion (`representation: source_markdown` on a version whose
 `source_type` is `html`), not the page — the agent says so and asks before

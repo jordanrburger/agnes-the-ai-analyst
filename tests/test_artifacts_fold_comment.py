@@ -486,6 +486,122 @@ def test_the_discuss_persona_knows_which_source_it_is_editing():
         assert "layout" in text
 
 
+def test_the_discuss_persona_pages_the_source_and_carries_the_version_forward():
+    """Two things a naive fold silently gets wrong: `artifact_read` returns at
+    most 40 000 characters per call, so the source must be paged with
+    `offset=next_offset` until `truncated` is false — publishing a partial
+    page would truncate the document; and `artifact_update` stores only what
+    it is given, so the head's live-data queries, design system and
+    summary/keywords must be re-sent or they are dropped."""
+    from app.chat.profiles import get_profile
+
+    p = get_profile("artifact-discuss")
+    for text in (p.claude_md, p.skill_body):
+        fold = text[text.index("Incorporat") :]
+        # Paging, and a refusal when the whole source cannot be assembled.
+        assert "next_offset" in fold and "truncated" in fold
+        assert "complete" in fold and "refuse" in fold
+        # Carry-forward, with the tool that exposes each piece.
+        assert "artifact_data" in fold and "queries" in fold
+        assert "design_system_ref" in fold and "design_system" in fold
+        assert "head_summary" in fold and "keywords" in fold
+        assert "artifact_update" in fold
+
+
+def test_the_generic_publish_guidance_has_the_same_carry_forward():
+    """The gap is not specific to folding a comment: every "publish a new
+    version" bullet in the persona must say a version is a complete
+    publication."""
+    from app.chat.profiles import get_profile
+
+    p = get_profile("artifact-discuss")
+    contribute = p.claude_md[p.claude_md.index("- To contribute") : p.claude_md.index("- Never change")]
+    editor = p.skill_body[p.skill_body.index("- Editor:") : p.skill_body.index("- Reader:")]
+    for text in (contribute, editor):
+        assert "queries" in text and "design_system" in text and "summary" in text
+        assert "artifact_data" in text and "artifact_get" in text
+
+
+def _note_harness(steps: str) -> dict:
+    """The shipped note functions + prefill under node, with a fake subject
+    span; `steps` runs after the fold request has landed."""
+    js = CHAT_JS.read_text(encoding="utf-8")
+
+    def fn(name: str) -> str:
+        src = js[js.index(f"function {name}(") :]
+        return src[: src.index("\n}\n") + 2]
+
+    script = "\n".join(
+        [
+            "let currentChatId = 's1';",
+            "const ta = { value: '', focus() {} };",
+            "const span = { textContent: '' };",
+            "const $ = (id) => (id === 'chat-input' ? ta : id === 'chat-subject-comment' ? span : null);",
+            "const ARTIFACT_STARTER_PROMPT = 'Summarize this artifact and its key numbers.';",
+            "const SUBJECT_TITLE_MAX = 120;",
+            "let _composerSeed = null;",
+            "function autosizeComposer() {}",
+            "let _foldCommentNote = null;",
+            "const REQUEST = 'Incorporate comment pct_1 into a new version of this document.';",
+            "function loadFoldCommentPrefill() { return Promise.resolve({ text: REQUEST, label: 'Round 1' }); }",
+            fn("_setComposerText"),
+            fn("_setFoldCommentNote"),
+            fn("_syncFoldCommentNote"),
+            fn("_prefillArtifactStarter"),
+            "_prefillArtifactStarter('shr_1', 'pct_1');",
+            "await new Promise((r) => setTimeout(r, 0));",
+            "const landed = { composer: ta.value, note: span.textContent, pinned: !!_foldCommentNote };",
+            steps,
+            "console.log(JSON.stringify({ landed, composer: ta.value, note: span.textContent, pinned: !!_foldCommentNote }));",
+        ]
+    )
+    return json.loads(_node(script))
+
+
+def test_the_note_is_drawn_while_the_composer_holds_the_request():
+    out = _note_harness("_syncFoldCommentNote();")
+    assert out["landed"]["note"] == "\u00b7 incorporating comment \u201cRound 1\u201d"
+    assert out["landed"]["pinned"] is True
+    assert out["note"] == out["landed"]["note"] and out["pinned"] is True
+
+
+def test_the_note_goes_when_the_request_is_sent():
+    """`submitUserMessage` empties the composer and re-syncs."""
+    out = _note_harness("ta.value = ''; _syncFoldCommentNote();")
+    assert out["landed"]["pinned"] is True
+    assert out["note"] == "" and out["pinned"] is False
+
+
+def test_the_note_goes_when_the_request_is_edited_or_replaced():
+    out = _note_harness("ta.value = REQUEST + ' Also fix the title.'; _syncFoldCommentNote();")
+    assert out["note"] == "" and out["pinned"] is False
+    out = _note_harness("_setComposerText(ta, 'Something else entirely');")
+    assert out["note"] == "" and out["pinned"] is False
+
+
+def test_the_note_goes_on_a_session_switch_and_does_not_come_back():
+    out = _note_harness(
+        "currentChatId = 's2'; _syncFoldCommentNote(); const away = span.textContent;"
+        " currentChatId = 's1'; _syncFoldCommentNote();"
+        " if (away !== '') throw new Error('note survived the switch');"
+    )
+    assert out["note"] == "" and out["pinned"] is False
+
+
+def test_every_composer_change_path_resyncs_the_note():
+    js = CHAT_JS.read_text(encoding="utf-8")
+    code = _code_only(js)
+    listener = code[code.index('$("chat-input").addEventListener("input"') :]
+    listener = listener[: listener.index("\n});\n")]
+    assert "_syncFoldCommentNote()" in listener
+    setter = code[code.index("function _setComposerText(") :]
+    setter = setter[: setter.index("\n}\n")]
+    assert "_syncFoldCommentNote()" in setter
+    submit = code[code.index("async function submitUserMessage(") :]
+    submit = submit[: submit.index("onboardingNoteComposerSubmitted();")]
+    assert "_syncFoldCommentNote()" in submit
+
+
 # ── docs ────────────────────────────────────────────────────────────────────
 
 
