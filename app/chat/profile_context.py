@@ -60,6 +60,24 @@ def profile_context_revalidates_access(profile: str) -> bool:
     return profile == ARTIFACT_DISCUSS_SLUG
 
 
+def profile_requires_context(profile: str) -> bool:
+    """Whether ``profile`` is unusable WITHOUT its rendered context — so a
+    failed rebuild (access revoked, the subject deleted, any other
+    unrenderable state) must drop the profile entirely rather than ship the
+    bare persona. ``artifact-discuss``'s persona talks about "this
+    conversation['s] artifact" and instructs the agent to read it with
+    ``artifact_read``; without the context naming that artifact the persona
+    text is actively misleading, unlike a context-less profile (the agent
+    builder), whose persona stands on its own and is meant to survive a
+    rebuild failure. Every profile answering True here also answers True on
+    :func:`profile_context_revalidates_access` today, but the two questions
+    are independent: this one is about whether the PERSONA reads sensibly
+    without the context, that one is about whether a CACHED context may be
+    reused. Checked by :func:`resolve_session_profile` after every rebuild
+    attempt (fresh, cached, or hinted)."""
+    return profile == ARTIFACT_DISCUSS_SLUG
+
+
 def profile_subject_is_exclusive(profile: str) -> bool:
     """Whether ``profile_subject_id`` names a subject only ONE conversation
     may ever be current about — the agent builder's draft, which has one
@@ -269,6 +287,13 @@ def resolve_session_profile(
     resolve instead rebuilds it fresh (re-checking access as of NOW), so a
     respawn after the caller has lost access never ships stale, still-scoped
     instructions.
+
+    A profile answering True on :func:`profile_requires_context` that ends up
+    with NO context at all (the rebuild failed — access revoked, subject
+    gone) resolves to ``None`` instead of the bare persona: its instructions
+    only make sense together with the context, so an unprofiled fallback (the
+    ordinary chat prompt) is the honest outcome, same as a session with no
+    profile at all.
     """
     chat_id = getattr(session, "id", None)
     if not slug and chat_id:
@@ -281,6 +306,8 @@ def resolve_session_profile(
         return None
     if profile_context_revalidates_access(slug) or not context:
         context = rebuild_profile_context(session, slug, owner)
+    if not context and profile_requires_context(slug):
+        return None
     if context:
         # A copy, not a mutation: profiles are shared module constants.
         profile = dataclasses.replace(profile, claude_md=profile.claude_md.rstrip() + "\n\n" + context.strip() + "\n")

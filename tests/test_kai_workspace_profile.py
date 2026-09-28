@@ -154,12 +154,22 @@ def test_agent_builder_persona_and_its_shared_context_reach_the_engine(seeded_ap
     assert "You are the revenue analyst." not in claude_md
 
 
-def test_a_context_that_cannot_render_leaves_the_persona_alone(seeded_app, readable_artifact, monkeypatch):
+def test_a_context_that_cannot_render_drops_the_profile_entirely(seeded_app, readable_artifact, monkeypatch):
+    """The `artifact-discuss` persona only reads sensibly together with the
+    context naming the artifact. Access revoked since spawn → the rebuild
+    fails → the whole profile is dropped, not just the context, so the
+    workspace falls back to the caller's ordinary agent persona — the SAME
+    CLAUDE.md an unprofiled session would get — never the bare, now-dangling
+    artifact-discuss instructions ("read it with artifact_read")."""
     monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, p: None)  # lost access → 404
 
     claude_md = _build(_session(profile=ARTIFACT_DISCUSS_SLUG, subject="art1"))["CLAUDE.md"].decode("utf-8")
 
-    assert claude_md == get_profile(ARTIFACT_DISCUSS_SLUG).claude_md
+    assert claude_md.startswith("You are the revenue analyst.")
+    assert claude_md != get_profile(ARTIFACT_DISCUSS_SLUG).claude_md
+    assert ".claude/skills/agnes-agent-context/SKILL.md" in _build(
+        _session(profile=ARTIFACT_DISCUSS_SLUG, subject="art1")
+    )
 
 
 def test_a_session_without_a_profile_is_unchanged(seeded_app, monkeypatch):
@@ -214,10 +224,10 @@ def test_a_cached_artifact_discuss_context_is_revalidated_not_reused(seeded_app,
     assert "stale cached context" not in prof.claude_md
 
     # Access revoked since spawn: the rebuild's access check now fails, and
-    # the cached string must NOT be shipped as a fallback either.
+    # the cached string must NOT be shipped as a fallback either. The whole
+    # profile is dropped (its persona is unusable without the context that
+    # names the artifact), so the session falls back to no profile at all —
+    # same as an unprofiled session, never the bare artifact-discuss persona.
     monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, p: None)
     revoked = resolve_session_profile(session, slug=ARTIFACT_DISCUSS_SLUG, context="stale cached context")
-    assert revoked is not None
-    assert "artifact with id art1" not in revoked.claude_md
-    assert "stale cached context" not in revoked.claude_md
-    assert revoked.claude_md == get_profile(ARTIFACT_DISCUSS_SLUG).claude_md
+    assert revoked is None
