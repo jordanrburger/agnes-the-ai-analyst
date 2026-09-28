@@ -9,4 +9,7 @@
 - A Discuss session profiled before its stale-persona cleanup existed also
   falls back correctly now: its session directory carries a real `CLAUDE.md`
   with no ownership marker, and that is now recognized and re-linked to the
-  default when access is revoked.
+  default when access is revoked. Its `.claude` tree is
+  deliberately left as it is: in a session without the marker it may hold an
+  agent's narrowed rules or a preview skill, and the profile skill it may
+  still carry contains no artifact identifier.
