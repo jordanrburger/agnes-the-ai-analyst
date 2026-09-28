@@ -60700,6 +60700,25 @@
             }
           },
           {
+            "description": "With profile=artifact-companion: the bound artifact version the conversation is about",
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With profile=artifact-companion: the bound artifact version the conversation is about",
+              "title": "Version"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,

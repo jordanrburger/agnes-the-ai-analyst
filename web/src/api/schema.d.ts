@@ -58273,6 +58273,8 @@ export interface operations {
                 profile?: string | null;
                 /** @description What that builder is building (an agent id) */
                 subject?: string | null;
+                /** @description With profile=artifact-companion: the bound artifact version the conversation is about */
+                version?: number | null;
             };
             header?: {
                 authorization?: string | null;

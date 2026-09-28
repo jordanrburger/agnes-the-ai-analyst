@@ -644,6 +644,24 @@ def _session_row(
     return row
 
 
+def _companion_refusal(s: Any, user: dict) -> str | None:
+    """The reason the companion gate would refuse a turn on row ``s`` as
+    ``user`` right now, or ``None`` when it would pass (or ``s`` is not a
+    companion). Synchronous: artifact + agent reads."""
+    from app.chat.artifact_companion import CompanionBinding, is_companion_session, validate_binding
+
+    if not is_companion_session(s):
+        return None
+    try:
+        validate_binding(user, CompanionBinding.from_stored(getattr(s, "profile_context", None)))
+    except CompanionRefused as refused:
+        return refused.reason
+    except Exception:  # noqa: BLE001 - a listing must not 500 on a validator blip; the turn gate decides
+        logger.warning("companion: could not validate row %s for the listing", getattr(s, "id", "?"), exc_info=True)
+        return "companion_validation_failed"
+    return None
+
+
 def _companion_bound_version(s: Any) -> int | None:
     """The version an ``artifact-companion`` row is bound to, from its
     persisted binding — ``None`` for any other row or a malformed one (the
@@ -735,6 +753,9 @@ async def list_sessions(
     cursor: str | None = Query(None),
     profile: str | None = Query(None, description="Find this builder's conversation instead of the history"),
     subject: str | None = Query(None, description="What that builder is building (an agent id)"),
+    version: int | None = Query(
+        None, ge=1, description="With profile=artifact-companion: the bound artifact version the conversation is about"
+    ),
     user: dict = Depends(require_chat_access),
 ):
     """The caller's conversations, pinned first then by last message.
@@ -766,11 +787,29 @@ async def list_sessions(
                     "hint": "profile and subject go together — name the builder and what it is building.",
                 },
             )
-        found = repo.find_profile_session(user["email"], profile, subject)
+        # `version` narrows a companion lookup to the conversation bound to
+        # that version: the finder alone answers the NEWEST per subject, so
+        # a page showing v3 never found v3's conversation once a v4 one
+        # existed. Ignored for any other profile (nothing is bound there).
+        bound = version if profile == ARTIFACT_COMPANION_SLUG else None
+        found = repo.find_profile_session(user["email"], profile, subject, version=bound)
         if found is None:
             return []
-        subject_map = await asyncio.to_thread(_resolve_session_subjects, [found], user)
-        return [_session_row(found, {}, _subject_resolver(subject_map))]
+
+        def _project() -> dict:
+            subject_map = _resolve_session_subjects([found], user)
+            row = _session_row(found, {}, _subject_resolver(subject_map))
+            # A companion row the per-turn gate would refuse (the pin moved,
+            # chat switched off, the version gone) is still THE row for
+            # this subject — but a page that adopts it is trapped: every
+            # send is refused. Say so, with the gate's own reason, so the
+            # page starts afresh instead. Same validator as every turn.
+            refused = _companion_refusal(found, user)
+            if refused is not None and isinstance(row.get("profile_context"), dict):
+                row["profile_context"]["refused"] = refused
+            return row
+
+        return [await asyncio.to_thread(_project)]
     agent_label_cache: dict[str, str] = {}
     paged = archived or all_ or limit is not None or cursor is not None
     if not paged:
@@ -887,6 +926,11 @@ async def open_in_full_chat(
         raise RequiresPostgresBackend("artifact companion chat (chat_sessions.profile_context)")
     if not is_companion_session(source):
         raise HTTPException(status_code=409, detail={"error": "not_a_companion_session"})
+    if _get_manager(request).is_turn_in_flight(chat_id):
+        # The answer being written is not persisted until the turn ends: a
+        # copy taken now would carry the question without its answer. The
+        # page disables the button while busy; this is the server's half.
+        raise HTTPException(status_code=409, detail={"error": "companion_busy"})
 
     def _validate():
         try:

@@ -7899,10 +7899,16 @@ class ChatManager:
         nothing the fallback title is used, so a session with a message ends
         up titled unless persisting the title itself fails or the task is
         cancelled mid-flight (TCRD-290)."""
+        from app.chat.artifact_selection import question_of
         from app.chat.auto_title import fallback_title, generate_title
 
         try:
             first_user = self._repo.get_first_user_message(live.chat_id)
+            if first_user:
+                # A companion's first row starts with the server-composed
+                # selection block (Ask Agnes): the title comes from the
+                # reader's question behind it, not from the block.
+                first_user = question_of(first_user)
             if not first_user:
                 # Fired before any user_msg row was visible (shouldn't
                 # happen — every trigger path persists first). Re-arm so

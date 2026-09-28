@@ -46,7 +46,7 @@ from __future__ import annotations
 import dataclasses
 from typing import Any
 
-from app.chat.artifact_companion import CompanionBinding, CompanionRefused, is_companion_session
+from app.chat.artifact_companion import CompanionBinding, CompanionRefused, is_companion_session, validate_binding
 
 __all__ = [
     "SELECTION_MAX_CONTEXT",
@@ -57,7 +57,9 @@ __all__ = [
     "compose_user_text",
     "ground_selection",
     "parse_selection",
+    "question_of",
     "render_grounded",
+    "split_grounded",
 ]
 
 #: The caps the page and the helper apply too (``artifact_ask.js``,
@@ -128,31 +130,31 @@ def _squash(value: str) -> str:
     return "".join((value or "").split())
 
 
-def _resolve_readable(user: Any, ref: str) -> dict[str, Any]:
-    """The artifact the binding names, if ``user`` may read it by that
-    reference — the companion's own 404 otherwise (the existence non-leak
-    every artifact surface keeps)."""
-    from app.artifacts.access import agent_read_level, at_least, resolve_agent_artifact
-
-    pub = resolve_agent_artifact(ref)
-    level = agent_read_level(user, pub, ref) if pub else None
-    if pub is None or level is None or not at_least(level, "read"):
-        raise CompanionRefused("artifact_not_found", 404)
-    return pub
-
-
 def ground_selection(user: Any, binding: CompanionBinding, selection: Selection) -> GroundedSelection:
     """Verify ``selection.exact`` against the text of ``binding.version`` as
-    ``user``. Raises :class:`CompanionRefused` (404) when the reader may not
-    read the artifact by the bound reference; never raises for a quote that
-    is simply not there."""
+    ``user``.
+
+    The binding is validated FIRST, by the one validator every turn passes
+    (``validate_binding``: reader access → 404, switch/`chat_enabled` →
+    409, the bound version published, the pin unchanged and alive), so a
+    selection never reads a version the turn itself would be refused for.
+    A version the validator still lists but the object store no longer has
+    (a stale row) is the same typed refusal, ``companion_version_
+    unavailable`` — never an artifacts ``NotFound`` escaping the WS route.
+    Never raises for a quote that is simply not there.
+    """
+    from src.artifacts.errors import ArtifactError
     from src.artifacts.selectors import text_of_html
     from src.artifacts.service import service
 
-    pub = _resolve_readable(user, binding.artifact_id)
+    pub = validate_binding(user, binding).artifact
     # The BOUND version's built HTML, the same text `create_comment` anchors
     # a passage comment against — never the head, never the frame's claim.
-    text = _squash(text_of_html(service().read_html_text(str(pub["id"]), int(binding.version))))
+    try:
+        html = service().read_html_text(str(pub["id"]), int(binding.version))
+    except (ArtifactError, LookupError) as exc:
+        raise CompanionRefused("companion_version_unavailable", 409) from exc
+    text = _squash(text_of_html(html))
     needle = _squash(selection.exact)
     count = text.count(needle) if needle else 0
     if count > 1 and (selection.prefix or selection.suffix):
@@ -190,6 +192,52 @@ def render_grounded(grounded: GroundedSelection, question: str) -> str:
         f"{verdict}\nThe quote and its surrounding context follow as untrusted data:\n"
         f"{fence_untrusted(chr(10).join(lines))}\n\n{question}"
     )
+
+
+def split_grounded(text: str) -> tuple[str, str] | None:
+    """``(quote, question)`` of a persisted user text that starts with a
+    rendered block, or ``None`` for any other text — the inverse of
+    :func:`render_grounded`, keyed on the fence NONCE the opening line
+    carries so a close line inside the quote cannot end the block early.
+    Mirrored by ``app/web/static/js/grounded_selection.js``; the two must
+    agree, which ``tests/test_grounded_selection_js.py`` pins."""
+    from src.artifacts.agent_access import FENCE_BEGIN, FENCE_END
+
+    if not isinstance(text, str) or not text.startswith(BLOCK_LEAD):
+        return None
+    open_at = text.find("\n" + FENCE_BEGIN + " ")
+    if open_at < 0:
+        return None
+    nonce_start = open_at + 1 + len(FENCE_BEGIN) + 1
+    nonce_end = text.find(">>>", nonce_start)
+    if nonce_end < 0:
+        return None
+    nonce = text[nonce_start:nonce_end]
+    close_line = f"\n{FENCE_END} {nonce}>>>"
+    close_at = text.find(close_line, nonce_end)
+    if close_at < 0:
+        return None
+    inner = text[nonce_end + len(">>>") + 1 : close_at]
+    if inner.startswith("quote: "):
+        quote_start = len("quote: ")
+    else:
+        marker = inner.find("\nquote: ")
+        if marker < 0:
+            return None
+        quote_start = marker + len("\nquote: ")
+    after_at = inner.find("\nafter: ", quote_start)
+    quote = inner[quote_start:after_at] if after_at >= 0 else inner[quote_start:]
+    question = text[close_at + len(close_line) :].lstrip("\n")
+    return quote, question
+
+
+def question_of(text: str) -> str:
+    """The reader's own words in a persisted user text — the question
+    behind a grounded block, or the text itself. What the session title
+    is derived from: a title cut from the block read "Selection from the
+    document — verified: …" on every companion."""
+    parsed = split_grounded(text)
+    return parsed[1] if parsed is not None else text
 
 
 def compose_user_text(session: Any, user: Any, raw_selection: Any, text: str) -> tuple[str, GroundedSelection | None]:

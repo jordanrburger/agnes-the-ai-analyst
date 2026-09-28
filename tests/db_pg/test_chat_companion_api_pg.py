@@ -308,3 +308,66 @@ def test_open_in_full_chat_is_for_the_owner_of_a_companion_only(api):
 
     api["client"].app.dependency_overrides[get_current_user] = lambda: other
     assert _open_full(api, companion_id).status_code == 404
+
+
+# ---------------------------------------------------------------------------
+# Review round: version-scoped finder, refused rows flagged, busy copy
+# ---------------------------------------------------------------------------
+
+
+def _find(api, ref: str, version: int | None = None):
+    url = f"/api/chat/sessions?profile=artifact-companion&subject={ref}"
+    if version is not None:
+        url += f"&version={version}"
+    return api["client"].get(url)
+
+
+def test_the_finder_takes_a_version_so_an_older_versions_session_is_found_again(api):
+    """Without it the finder answered the NEWEST companion per subject, so
+    `?v=3` never found v3's conversation once a v4 one existed."""
+    v2 = _post(api, {"artifact_id": "shr_cur", "version": 2}).json()["id"]
+    # A conversation with a message: creating another session archives the
+    # caller's EMPTY ones (`archive_empty_user_sessions`), which is the
+    # ordinary rule for every profile and not what this test is about.
+    api["repo"].append_message(session_id=v2, role="user", content="about v2", sender_email=READER["email"])
+    v3 = _post(api, {"artifact_id": "shr_cur", "version": 3}).json()["id"]
+    assert [r["id"] for r in _find(api, "shr_cur").json()] == [v3]
+    assert [r["id"] for r in _find(api, "shr_cur", 3).json()] == [v3]
+    assert [r["id"] for r in _find(api, "shr_cur", 2).json()] == [v2]
+    assert _find(api, "shr_cur", 1).json() == []
+    assert _find(api, "shr_cur", 2).json()[0]["profile_context"] == {"version": 2}
+    # The repository method takes it too, and the facade forwards it.
+    assert api["repo"].find_profile_session(READER["email"], "artifact-companion", "shr_cur", version=2).id == v2
+    assert api["repo"].find_profile_session(READER["email"], "artifact-companion", "shr_cur").id == v3
+
+
+def test_the_finder_flags_a_companion_row_the_server_would_refuse(api):
+    """A binding that no longer validates (pin cleared, chat off) traps a
+    reader who reloads: the page adopted the row and every send was
+    refused. The finder now says so — `profile_context.refused` names the
+    gate's reason — so the page starts a fresh conversation instead."""
+    sid = _post(api, {"artifact_id": "shr_cur", "version": 3}).json()["id"]
+    assert "refused" not in _find(api, "shr_cur", 3).json()[0]["profile_context"]
+    api["state"]["artifacts"] = _ArtifactsRepo(_pub(chat_agent_id=None))
+    rows = _find(api, "shr_cur", 3).json()
+    assert [r["id"] for r in rows] == [sid]
+    assert rows[0]["profile_context"] == {"version": 3, "refused": "companion_pin_changed"}
+    api["state"]["artifacts"] = _ArtifactsRepo(_pub())
+    api["state"]["switch"] = False
+    assert _find(api, "shr_cur", 3).json()[0]["profile_context"]["refused"] == "artifact_chat_disabled"
+
+
+def test_open_in_full_chat_refuses_while_a_turn_is_in_flight(api, monkeypatch):
+    """Copying mid-turn would carry a partial transcript: the answer being
+    written is not persisted yet. Refused with `409 companion_busy`; the
+    page's button is disabled while busy too, this is the server's half."""
+    created = _post(api, {"artifact_id": "shr_cur", "version": "latest"})
+    companion_id = created.json()["id"]
+    mgr = api["client"].app.state.chat_manager
+    monkeypatch.setattr(mgr, "is_turn_in_flight", lambda chat_id: chat_id == companion_id)
+    resp = _open_full(api, companion_id)
+    assert resp.status_code == 409, resp.text
+    assert resp.json()["detail"] == {"error": "companion_busy"}
+    assert not [a for a in api["state"]["audits"] if a["action"] == "chat.session.open_in_full_chat"]
+    monkeypatch.setattr(mgr, "is_turn_in_flight", lambda chat_id: False)
+    assert _open_full(api, companion_id).status_code == 201

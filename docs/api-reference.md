@@ -4137,7 +4137,12 @@ field ever being non-empty.
 
 - /api/chat/citation
 - /api/chat/journey
-- /api/chat/sessions — `GET`. `archived`/`all`/`limit`/`cursor` opt into the
+- /api/chat/sessions — `GET`. `profile` + `subject` find a builder's own
+  conversation instead of the history; with `profile=artifact-companion`,
+  `version=<n>` narrows it to the conversation bound to that artifact
+  version, and the row it answers carries `profile_context: {version}` plus
+  `refused: <reason>` when the companion validator would refuse it now.
+  `archived`/`all`/`limit`/`cursor` opt into the
   paged envelope `{sessions, next_cursor}`. The cursor is KEYSET over the
   list's own ordering (pinned, last message, start, id) and is resolved by
   the repository query, so one page costs one page rather than a scan of the
@@ -4167,7 +4172,8 @@ field ever being non-empty.
   with the `/chat?session=<id>` page to open. Owner-only; the companion's
   binding must still validate (the same `404 artifact_not_found` / `409`
   every companion turn answers); `409 not_a_companion_session` for any
-  other conversation. The companion session is left as it is. Postgres-only
+  other conversation; `409 companion_busy` while an answer is still being
+  written. The companion session is left as it is. Postgres-only
   (`501 requires_postgres_backend` on the frozen DuckDB app-state backend).
 - /api/chat/sessions/{chat_id}/files
 - /api/chat/sessions/{chat_id}/files/deck — `GET`. Renders a session-workspace
