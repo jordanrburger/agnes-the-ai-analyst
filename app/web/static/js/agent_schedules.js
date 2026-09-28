@@ -801,7 +801,22 @@
     t.dateTime = run.started_at || "";
     t.textContent = " " + (when(run.started_at) || "just now");
     cellEl.appendChild(t);
-    if (note) cellEl.appendChild(note);
+    // This run is the row's newest now, so the note counts every asking run
+    // but it: the run the badge used to describe has become an "earlier" one.
+    row.dataset.lastRunId = run.id || "";
+    var older = askingIds(row).filter(function (id) {
+      return id !== row.dataset.lastRunId;
+    }).length;
+    if (!older) return;
+    if (!note) {
+      note = document.createElement("span");
+      note.className = "act-attn-note";
+      note.setAttribute("data-attn-note", "");
+    }
+    note.textContent = older + " earlier need" + (older === 1 ? "s" : "") + " you";
+    note.title = older + " earlier run" + (older === 1 ? "" : "s") + " of this schedule still need" +
+      (older === 1 ? "s" : "") + " you. Open the row to see " + (older === 1 ? "it" : "them") + ".";
+    cellEl.appendChild(note);
   }
 
   var TERMINAL = { succeeded: 1, failed: 1, needs_attention: 1, cancelled: 1, expired: 1 };
@@ -858,6 +873,13 @@
         if (window.appToast) window.appToast({ msg: "Started " + name + ". Its result will show on this row.", kind: "info" });
         followRun(slug, res.body.run_id, function (run) {
           paintLastRun(row, run);
+          // A success clears the schedule's earlier failures on the server
+          // (they stay in its history as cleared), so the row, its Needs-you
+          // line and the badge follow here rather than on the next reload.
+          if (run.status === "succeeded") settleRowDismissed(row);
+          window.runStatus.refreshAttentionCount().then(function (n) {
+            if (typeof n === "number") setAttentionTotal(n);
+          });
           if (typeof row._reloadRuns === "function") row._reloadRuns();
           var ok = run.status === "succeeded";
           if (window.appToast) {

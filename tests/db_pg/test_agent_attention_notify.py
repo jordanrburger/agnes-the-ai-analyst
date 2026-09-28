@@ -15,13 +15,14 @@ _T0 = datetime(2026, 9, 10, 2, 0, tzinfo=UTC)
 
 @pytest.fixture
 def repos(pg_engine, monkeypatch):
-    from alembic import command
     from alembic.config import Config
+
+    from tests.db_pg._schema_replay import migrate_to_head
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     from src import repositories
     from src.repositories.agent_runs_pg import AgentRunsPgRepository

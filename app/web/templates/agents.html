@@ -3356,6 +3356,8 @@
               });
             }
             loadSchedules(a).then(refreshSchedulesRows);
+            // A success clears earlier failures server-side; the rail badge follows.
+            if (window.runStatus) window.runStatus.refreshAttentionCount();
           })
           .catch(function () { if (tries < 200) setTimeout(tick, 3000); else done(); });
       })();
