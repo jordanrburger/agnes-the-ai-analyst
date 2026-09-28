@@ -304,7 +304,7 @@
         text.appendChild(q);
       }
       text.appendChild(document.createTextNode(m.text || ""));
-    } else if (m.busy) {
+    } else if (m.busy || m.note) {
       text.textContent = m.text || "";
     } else {
       text.appendChild(window.AgnesIssueMarkdown.render(m.text || ""));
@@ -518,13 +518,21 @@
       var text = composer ? composer.value.trim() : "";
       if (!text || preview.state.busy) return;
       var sel = staged;
+      /* The draft stays in the composer until the turn is on the socket:
+         a session that fails to start (a refused creation, a ticket that
+         could not be minted) must not eat the question or its chip. */
       preview.send(text, staged ? { selection: staged } : undefined).then(function (ok) {
         if (!ok) return;
         quotes[restored.length + preview.state.msgs.length - 1] = sel;
+        if (composer) composer.value = "";
         clearStaged();
         render();
-      }, function () { /* the pane state already says what happened */ });
-      if (composer) composer.value = "";
+      }, function () {
+        /* The pane state already says what happened; the draft and the
+           staged chip are exactly where the reader left them. */
+        if (composer && !composer.value) composer.value = text;
+        if (sel && !staged) stage(sel);
+      });
     });
   }
   if (composer) {
@@ -538,9 +546,35 @@
 
   /* ---- continue the conversation ----------------------------------- */
 
+  /* The whole transcript, oldest first, through the PAGED route: the bare
+     route answers the OLDEST rows of a long conversation and stops, so a
+     companion past that bound restored its beginning and lost its tail.
+     Keyset paging (`limit` + `next_cursor`), one page per request, bounded
+     by MAX_RESTORE_PAGES; a transcript longer than that keeps its newest
+     pages and says so. */
+  var RESTORE_PAGE = 500;
+  var MAX_RESTORE_PAGES = 20;
+
   function fetchMessages(sid) {
-    return fetch("/api/chat/sessions/" + encodeURIComponent(sid) + "/messages", { credentials: "same-origin" })
-      .then(function (r) { return r.ok ? r.json() : null; });
+    var base = "/api/chat/sessions/" + encodeURIComponent(sid) + "/messages?limit=" + RESTORE_PAGE;
+    var all = [];
+    function page(cursor, n) {
+      var url = cursor ? base + "&cursor=" + encodeURIComponent(cursor) : base;
+      return fetch(url, { credentials: "same-origin" }).then(function (r) {
+        if (!r.ok) return null;
+        return r.json().then(function (body) {
+          var rows = body && Array.isArray(body.messages) ? body.messages : [];
+          all = all.concat(rows);
+          if (body && body.next_cursor && n + 1 < MAX_RESTORE_PAGES) return page(body.next_cursor, n + 1);
+          if (body && body.next_cursor) {
+            /* Bounded: keep what was fetched, flag the cut for the transcript. */
+            all.truncated = true;
+          }
+          return all;
+        });
+      });
+    }
+    return page(null, 0);
   }
 
   function restore() {
@@ -561,6 +595,9 @@
         return fetchMessages(row.id).then(function (msgs) {
           if (!Array.isArray(msgs) || preview.state.msgs.length) return;
           var rows_ = [];
+          if (msgs.truncated) {
+            rows_.push({ role: "assistant", text: "(This conversation is longer than what can be shown here; later messages follow.)", note: true });
+          }
           msgs.forEach(function (m) {
             var text = String((m && m.content) || "");
             if (!text || (m.role !== "user" && m.role !== "assistant")) return;

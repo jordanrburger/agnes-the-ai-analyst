@@ -5,8 +5,9 @@
  *
  * `app/chat/artifact_selection.py::render_grounded` persists a companion's
  * question as ONE text: a lead line ("Selection from the document — …"),
- * the quote and its context inside a nonce-fenced untrusted envelope, a
- * blank line, then the reader's own words. Both transcripts that show such
+ * the quote and its context as one JSON object `{before?, quote, after?}`
+ * inside a nonce-fenced untrusted envelope, a blank line, then the reader's
+ * own words. Both transcripts that show such
  * a row — the companion page and the full chat after "Open in full chat" —
  * show it as the chip it was sent with plus the question, never as the raw
  * block. This is the ONE parser they share; `split_grounded` on the server
@@ -40,18 +41,13 @@
     var close = text.indexOf(closeLine, nonceEnd);
     if (close < 0) return null;
     var inner = text.slice(nonceEnd + 3 + 1, close);
-    var quoteStart;
-    if (inner.indexOf("quote: ") === 0) {
-      quoteStart = 7;
-    } else {
-      var marker = inner.indexOf("\nquote: ");
-      if (marker < 0) return null;
-      quoteStart = marker + 8;
-    }
-    var afterAt = inner.indexOf("\nafter: ", quoteStart);
-    var quote = afterAt >= 0 ? inner.slice(quoteStart, afterAt) : inner.slice(quoteStart);
+    /* ONE JSON object — {before?, quote, after?} — so a quote or context
+       that itself contains a line like `after: …` is never cut. */
+    var payload;
+    try { payload = JSON.parse(inner); } catch (_) { return null; }
+    if (!payload || typeof payload !== "object" || typeof payload.quote !== "string") return null;
     var question = text.slice(close + closeLine.length).replace(/^\n+/, "");
-    return { quote: quote, question: question };
+    return { quote: payload.quote, question: question };
   }
 
   window.GroundedSelection = { split: split, BLOCK_LEAD: BLOCK_LEAD };

@@ -33,6 +33,12 @@ def _cases() -> list[str]:
         render_grounded(GroundedSelection(Selection("Total: 2,000"), 2, True, 3), "?"),
         render_grounded(GroundedSelection(Selection(forged, "p", "s"), 2, True, 1), "q"),
         render_grounded(GroundedSelection(Selection("quote: nested", "before: x"), 2, True, 1), "after: y"),
+        render_grounded(
+            GroundedSelection(
+                Selection("Q: what?\nafter: the merger\nquote: none\nbefore: 2024", "before: x", "after: y"), 2, True, 1
+            ),
+            "Explain",
+        ),
         "plain question",
         "Selection from the document — but no fence at all",
         "",
@@ -58,7 +64,8 @@ def test_the_client_parser_agrees_with_the_server_on_every_rendered_shape():
     got = json.loads(out.stdout.strip().splitlines()[-1])
     expected = [list(r) if (r := split_grounded(c)) is not None else None for c in cases]
     assert got == expected
-    assert expected[0] == ["grew 12 %", "Why did it grow?"] and expected[5] is None
+    assert expected[0] == ["grew 12 %", "Why did it grow?"] and expected[6] is None
+    assert expected[5] == ["Q: what?\nafter: the merger\nquote: none\nbefore: 2024", "Explain"]
 
 
 def test_both_transcripts_load_the_shared_parser_and_the_chat_renders_a_copied_row_as_text():

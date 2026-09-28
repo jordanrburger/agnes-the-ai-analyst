@@ -94,7 +94,10 @@ function message(data, over) {
 }
 function setMode(v) { IDS['ask-mode'].listeners.change.forEach((f) => f({ target: { name: 'ask-mode', value: v } })); }
 /* The fetch surface the page uses, routed by URL; tests override ROUTES. */
-const ROUTES = { sessions: [], messages: [], openFull: { status: 201, body: { id: 'new1', url: '/chat?session=new1' } } };
+const ROUTES = { sessions: [], messages: [], openFull: { status: 201, body: { id: 'new1', url: '/chat?session=new1' } },
+  /* The paged messages route: `pages` maps a cursor ('' = first page) to
+     {messages, next_cursor}; unset, ROUTES.messages is the single page. */
+  pages: null, create: { status: 201, body: { id: 'fresh1', ws_url: '/api/chat/sessions/fresh1/stream?ticket=t1' } } };
 const FETCHES = [];
 global.fetch = async (url, init) => {
   FETCHES.push({ url, method: (init && init.method) || 'GET' });
@@ -103,7 +106,12 @@ global.fetch = async (url, init) => {
   if (url.indexOf('/ticket') >= 0) return reply(201, { ws_url: '/api/chat/sessions/old1/stream?ticket=t2' });
   if (url.indexOf('/api/chat/sessions?profile=') === 0) return reply(200, ROUTES.sessions);
   if (url.indexOf('/open-in-full-chat') >= 0) return reply(ROUTES.openFull.status, ROUTES.openFull.body);
-  if (url.indexOf('/messages') >= 0) return reply(200, ROUTES.messages);
+  if (url.indexOf('/messages') >= 0) {
+    const m = /cursor=([^&]*)/.exec(url); const cursor = m ? decodeURIComponent(m[1]) : '';
+    if (ROUTES.pages) return reply(200, ROUTES.pages[cursor] || { messages: [], next_cursor: null });
+    return reply(200, { messages: ROUTES.messages, next_cursor: null });
+  }
+  if (url === '/api/chat/sessions' && init && init.method === 'POST') return reply(ROUTES.create.status, ROUTES.create.body);
   return reply(404, {});
 };
 /* The service, as the page sees it: state + recorded calls. */
@@ -406,12 +414,13 @@ function controls() {
 """
 
 
-def _run_real(body: str) -> dict:
+def _run_real(body: str, *, before: str = "") -> dict:
     return _node(
         _HARNESS
         + _REAL_SERVICE
         + PREVIEW.read_text()
         + "\n"
+        + before
         + SPLITTER.read_text()
         + "\n"
         + PAGE.read_text()
@@ -477,3 +486,103 @@ def test_a_mid_answer_reconnect_keeps_the_tokens_replayed_before_ready():
     assert "Because " in out["streaming"], "the replayed prefix must survive the ready frame"
     assert "Because enterprise closed." in out["transcript"]
     assert out["afterDone"] == {"composer": False, "send": False, "openFull": False, "slotHidden": False}
+
+
+# ---------------------------------------------------------------------------
+# Devin round: the whole transcript is restored, and a failed send keeps
+# the draft
+# ---------------------------------------------------------------------------
+
+
+def test_restore_walks_the_paged_messages_route_to_the_end():
+    """The bare messages route answers the OLDEST rows of a long conversation
+    and stops (500), so a companion past that bound restored its beginning
+    and lost its tail. The page pages with `limit` + `next_cursor`."""
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  console.log(JSON.stringify({ urls: FETCHES.filter((f) => f.url.indexOf('/messages') >= 0).map((f) => f.url),
+    transcript: transcriptText() }));
+})();
+""",
+        before=_SVC_BEFORE
+        + r"""
+ROUTES.sessions = [{ id: 'old1', profile_context: { version: 2 } }];
+ROUTES.pages = {
+  '': { messages: [{ role: 'user', content: 'first' }, { role: 'assistant', content: 'one' }], next_cursor: 'c1' },
+  'c1': { messages: [{ role: 'user', content: 'second' }, { role: 'assistant', content: 'two' }], next_cursor: 'c2' },
+  'c2': { messages: [{ role: 'user', content: 'third' }], next_cursor: null },
+};
+""",
+    )
+    assert out["urls"] == [
+        "/api/chat/sessions/old1/messages?limit=500",
+        "/api/chat/sessions/old1/messages?limit=500&cursor=c1",
+        "/api/chat/sessions/old1/messages?limit=500&cursor=c2",
+    ]
+    assert out["transcript"].split("|") == ["first", "one", "second", "two", "third"]
+
+
+def test_restore_is_bounded_and_says_so_when_it_stops_early():
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  const rows = transcriptText().split('|');
+  console.log(JSON.stringify({ pages: FETCHES.filter((f) => f.url.indexOf('/messages') >= 0).length, first: rows[0], count: rows.length, last: rows[rows.length - 1] }));
+})();
+""",
+        before=_SVC_BEFORE
+        + r"""
+ROUTES.sessions = [{ id: 'old1', profile_context: { version: 2 } }];
+/* An endless conversation: every page has a next one. */
+ROUTES.pages = new Proxy({}, { get: (_, cursor) => ({ messages: [{ role: 'user', content: 'page ' + (cursor || '0') }], next_cursor: 'c' + ((parseInt(String(cursor).slice(1) || '0', 10)) + 1) }) });
+""",
+    )
+    assert out["pages"] == 20, "bounded at MAX_RESTORE_PAGES"
+    assert "longer than what can be shown" in out["first"]
+    assert out["count"] == 21 and out["last"] == "page c19"
+
+
+def test_a_send_that_cannot_start_a_session_keeps_the_draft_and_the_chip():
+    """The composer used to be cleared the moment Send was pressed; a
+    session creation the server refused (or a ticket that failed) then
+    lost the question and the staged selection. Real service, scripted
+    fetch: the creation answers 409."""
+    out = _run_real(
+        r"""
+(async () => {
+  await settle();
+  setMode('text');
+  message({ type: 'ask-select', exact: 'grew 12 %' });
+  IDS['ask-composer'].value = 'Why did it grow?';
+  IDS['ask-form'].listeners.submit[0]({ preventDefault() {} });
+  await settle();
+  const failed = { composer: IDS['ask-composer'].value, chip: IDS['ask-selection-text'].textContent, chipHidden: IDS['ask-selection'].hidden,
+    err: STATE().err, busy: STATE().busy, sockets: SOCKETS.length };
+  ROUTES.create.status = 201;
+  IDS['ask-form'].listeners.submit[0]({ preventDefault() {} });
+  await settle();
+  const ws = SOCKETS[0]; ws.open(); await settle();
+  console.log(JSON.stringify({ failed, sent: ws.sent, composer: IDS['ask-composer'].value, chipHidden: IDS['ask-selection'].hidden }));
+})();
+""",
+        before=_SVC_BEFORE
+        + r"""
+ROUTES.sessions = [];
+ROUTES.create = { status: 409, body: { detail: { error: 'artifact_chat_disabled' } } };
+""",
+    )
+    assert out["failed"]["composer"] == "Why did it grow?"
+    assert out["failed"]["chip"] == "grew 12 %" and out["failed"]["chipHidden"] is False
+    assert out["failed"]["busy"] is False and out["failed"]["err"] and out["failed"]["sockets"] == 0
+    # Once the creation works, the same draft and chip go out, and are cleared.
+    assert out["sent"] == [
+        {
+            "type": "user_msg",
+            "text": "Why did it grow?",
+            "selection": {"exact": "grew 12 %", "prefix": "", "suffix": ""},
+        }
+    ]
+    assert out["composer"] == "" and out["chipHidden"] is True
