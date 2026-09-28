@@ -478,7 +478,7 @@ async def create_data_package(
 
 
 @router.get("/{pkg_id}/overview", response_model=PackageOverview)
-async def get_data_package_overview(
+def get_data_package_overview(
     pkg_id: str,
     from_: Optional[str] = Query(default=None, alias="from"),
     user_: Optional[str] = Query(default=None, alias="user"),

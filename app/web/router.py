@@ -8502,7 +8502,7 @@ async def admin_data_packages(
     include_in_schema=False,
 )
 @router.get("/admin/data-packages/{package_id}", response_class=HTMLResponse)
-async def admin_package_detail(
+def admin_package_detail(
     request: Request,
     package_id: str,
     user: dict = Depends(require_admin),

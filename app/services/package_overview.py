@@ -22,6 +22,7 @@ from typing import Literal, Optional
 
 from pydantic import BaseModel
 
+from src import grant_scopes
 from src.sync_state_key import sync_state_row_for_registry_row
 
 logger = logging.getLogger(__name__)
@@ -315,6 +316,12 @@ def build_package_overview(
             if g["resource_id"] != package_id:
                 continue
             grp = groups_by_id.get(g["group_id"], {})
+            # Whether THIS grant reaches every account is the grant's own
+            # `scope` on Postgres: an unscoped grant held by the Everyone
+            # group reaches only that group's members. The frozen DuckDB
+            # ladder has no `scope` column and spells an everyone-grant as a
+            # grant held by the carrier group, so it keeps the group test.
+            reaches_all = grant_scopes.is_everyone(g) if "scope" in g else grp.get("is_everyone", False)
             sharing.append(
                 OverviewShare(
                     grant_id=g["id"],
@@ -324,7 +331,7 @@ def build_package_overview(
                     # on the page — what each one DOES to a workspace.
                     requirement=g.get("requirement") or "available",
                     member_count=grp.get("member_count", 0),
-                    is_everyone=grp.get("is_everyone", False),
+                    is_everyone=reaches_all,
                 )
             )
     except Exception as e:  # noqa: BLE001
@@ -344,23 +351,22 @@ def build_package_overview(
         users_by_id = {u["id"]: u for u in users_repo().list_all() if u.get("active", True)}
         members_repo = user_group_members_repo()
 
-        def _people(group_ids: set[str]) -> set[str]:
-            """User ids reached by a set of groups. Everyone is auto-membership
-            — its junction rows may not exist — so it resolves to the whole
-            active roster rather than to an empty member list."""
+        def _people(shares: list[OverviewShare]) -> set[str]:
+            """User ids reached by a set of grants. An everyone-scoped grant
+            reaches the whole active roster whatever the carrier group's
+            junction rows say; any other grant reaches its group's members."""
             reached: set[str] = set()
-            for gid in group_ids:
-                if groups_by_id.get(gid, {}).get("is_everyone"):
-                    reached.update(users_by_id.keys())
-                    continue
+            for gid in {s.group_id for s in shares if not s.is_everyone}:
                 try:
                     reached.update(m["id"] for m in members_repo.list_members_for_group(gid))
                 except Exception:  # noqa: BLE001
                     pass
+            if any(s.is_everyone for s in shares):
+                reached.update(users_by_id.keys())
             return reached & users_by_id.keys()
 
-        auto = _people({s.group_id for s in sharing if s.requirement == "required"})
-        optional = _people({s.group_id for s in sharing if s.requirement != "required"})
+        auto = _people([s for s in sharing if s.requirement == "required"])
+        optional = _people([s for s in sharing if s.requirement != "required"])
         cutoff = now - timedelta(days=delivery.cutoff_days)
         pulled = sum(
             1

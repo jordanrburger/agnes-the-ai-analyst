@@ -180,3 +180,57 @@ class TestOverviewMatchesTheJinjaPage:
             assert api_body["package"]["name"] in html
         finally:
             resource_grants_repo().delete(grant_id)
+
+
+class TestDeliveryFollowsGrantScope:
+    """Whether a grant reaches every account is the grant's own ``scope``
+    on Postgres, not the name of the group holding it: an unscoped grant on
+    the Everyone group reaches that group's members only. Driven through
+    fakes so the Postgres row shape (which carries ``scope``) is exercised
+    on either test backend."""
+
+    @staticmethod
+    def _overview(monkeypatch, grant_scope):
+        import src.repositories as repos
+        from app.services.package_overview import build_package_overview
+
+        class _Fake:
+            def __init__(self, **methods):
+                for name, fn in methods.items():
+                    setattr(self, name, fn)
+
+        users = [{"id": f"u{i}", "active": True, "last_pull_at": None} for i in range(10)]
+        everyone = {"id": "g-everyone", "name": "Everyone", "is_system": True}
+        grant = {
+            "id": "gr1",
+            "group_id": "g-everyone",
+            "group_name": "Everyone",
+            "resource_id": "pkg1",
+            "requirement": "required",
+            "scope": grant_scope,
+        }
+        fakes = {
+            "data_packages_repo": _Fake(get=lambda _id: {"id": "pkg1", "name": "P"}, list_tables=lambda _id: []),
+            "table_registry_repo": _Fake(list_all=list),
+            "sync_state_repo": _Fake(get_all_states=list),
+            "user_groups_repo": _Fake(list_all=lambda: [everyone]),
+            "user_group_members_repo": _Fake(
+                count_members=lambda _gid: 3,
+                list_members_for_group=lambda _gid: [{"id": "u0"}, {"id": "u1"}, {"id": "u2"}],
+            ),
+            "resource_grants_repo": _Fake(list_all=lambda resource_type=None: [grant]),
+            "users_repo": _Fake(list_all=lambda: users),
+        }
+        for name, fake in fakes.items():
+            monkeypatch.setattr(repos, name, lambda fake=fake: fake)
+        return build_package_overview("pkg1")
+
+    def test_unscoped_grant_on_everyone_reaches_its_members(self, monkeypatch):
+        overview = self._overview(monkeypatch, grant_scope=None)
+        assert overview.sharing[0].is_everyone is False
+        assert overview.delivery.auto_people == 3
+
+    def test_everyone_scoped_grant_reaches_the_whole_roster(self, monkeypatch):
+        overview = self._overview(monkeypatch, grant_scope="everyone")
+        assert overview.sharing[0].is_everyone is True
+        assert overview.delivery.auto_people == 10
