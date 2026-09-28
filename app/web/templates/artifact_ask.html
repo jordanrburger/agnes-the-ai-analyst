@@ -117,9 +117,12 @@
       {% if latest_url %}<a href="{{ latest_url }}">Switch to latest</a>{% endif %}
     </span>
     <span class="ask-toolbar__spacer"></span>
-    {# Slot for "Open in full chat" — the next step adds the endpoint and
-       the button that copies this conversation into a full-policy session. #}
-    <span id="ask-open-full" class="ask-toolbar__slot" hidden></span>
+    {# Shown by the page script once there is a conversation to carry over:
+       copies it, whole, into a new full-policy session and opens /chat in
+       this tab. This companion session stays as it is. #}
+    <span id="ask-open-full" class="ask-toolbar__slot" hidden>
+      <button type="button" id="ask-open-full-btn" class="btn btn-sm btn-secondary">Open in full chat</button>
+    </span>
   </div>
 
   <div class="ask-layout">

@@ -43,11 +43,16 @@
  * `GET /api/chat/sessions?profile=artifact-companion&subject=<ref>` for the
  * reader's live companion session on this artifact and adopts it — with its
  * transcript — ONLY when the row says which version it is bound to
- * (`profile_context.version`) and that is this page's version; a companion
- * session is pinned to one version and switching version starts a new one.
- * The listing does not project `profile_context` yet, so until it does a
- * page load starts a fresh session; the check is what makes that safe to
- * turn on server-side without touching this file.
+ * (`profile_context.version`, the one thing of the binding the listing
+ * projects) and that is this page's version; a companion session is pinned
+ * to one version and switching version starts a new one. A restored user
+ * row that carries a server-grounded selection block (the persisted text
+ * is that block ahead of the question) is shown as the chip it was sent
+ * with, not as the raw block.
+ *
+ * "Open in full chat" (`POST /api/chat/sessions/{id}/open-in-full-chat`)
+ * copies this conversation, whole, into a NEW full-policy session and
+ * navigates there in the SAME tab; this companion session is left as it is.
  * ===================================================================== */
 
 (function () {
@@ -76,6 +81,8 @@
   var composer = $("ask-composer");
   var sendBtn = $("ask-send");
   var modeBox = $("ask-mode");
+  var openFullSlot = $("ask-open-full");
+  var openFullBtn = $("ask-open-full-btn");
 
   /* The same caps the helper applies (ask-helper.js) and the server verifies
      against; a message over them is dropped, never trimmed — a forged
@@ -141,7 +148,10 @@
     setStatus("Opening the document…");
     var res;
     try {
-      res = await postJSON("/api/artifacts/" + encodeURIComponent(artifactId) + "/embed-codes",
+      /* Minted by the ref this page was opened with — a public link's
+         share id opens the mint exactly as it opened the page, and a
+         rotated link cuts both off together. */
+      res = await postJSON("/api/artifacts/" + encodeURIComponent(ref) + "/embed-codes",
         { versions: [version], purpose: "ask" });
     } catch (_) {
       setStatus("Could not reach " + brand + " to open the document. Reload to try again.");
@@ -370,6 +380,71 @@
     return card;
   }
 
+  /* ---- open in full chat ------------------------------------------- */
+
+  function openInFullChat() {
+    var session = preview.state.session;
+    if (!session || !session.id || preview.state.busy) return;
+    if (openFullBtn) openFullBtn.disabled = true;
+    postJSON("/api/chat/sessions/" + encodeURIComponent(session.id) + "/open-in-full-chat", {})
+      .then(function (res) {
+        return res.json().catch(function () { return {}; }).then(function (body) {
+          if (res.ok && body && body.url) {
+            /* Same tab, like every door out of the reader host. */
+            window.location.assign(body.url);
+            return;
+          }
+          var detail = body && body.detail;
+          var code = (detail && (detail.error || detail.kind)) || body.error || ("HTTP " + res.status);
+          if (errorBox) {
+            errorBox.textContent = code === "artifact_chat_disabled" || code === "artifact_not_found"
+              ? "This conversation is closed — you no longer have access, or chat was turned off."
+              : "Could not open this conversation in full chat (" + code + ").";
+            errorBox.hidden = false;
+          }
+          if (openFullBtn) openFullBtn.disabled = false;
+        });
+      }, function () {
+        if (errorBox) {
+          errorBox.textContent = "Could not reach " + brand + " to open the full chat. Try again.";
+          errorBox.hidden = false;
+        }
+        if (openFullBtn) openFullBtn.disabled = false;
+      });
+  }
+
+  if (openFullBtn) openFullBtn.addEventListener("click", openInFullChat);
+
+  /* The server's grounded selection block, as persisted ahead of the
+     reader's question (app/chat/artifact_selection.py): a lead line, the
+     nonce-fenced quote, a blank line, the question. Parsed only to show a
+     restored row the way it was sent; a row that is not shaped like that
+     is shown as it is. */
+  var BLOCK_LEAD = "Selection from the document";
+  var FENCE_BEGIN = "<<<UNTRUSTED_ARTIFACT_CONTENT ";
+  var FENCE_END = "<<<END_UNTRUSTED_ARTIFACT_CONTENT ";
+
+  function splitGrounded(text) {
+    if (typeof text !== "string" || text.indexOf(BLOCK_LEAD) !== 0) return null;
+    var open = text.indexOf("\n" + FENCE_BEGIN);
+    if (open < 0) return null;
+    var nonceStart = open + 1 + FENCE_BEGIN.length;
+    var nonceEnd = text.indexOf(">>>", nonceStart);
+    if (nonceEnd < 0) return null;
+    var nonce = text.slice(nonceStart, nonceEnd);
+    var closeLine = "\n" + FENCE_END + nonce + ">>>";
+    var close = text.indexOf(closeLine, nonceEnd);
+    if (close < 0) return null;
+    var inner = text.slice(nonceEnd + 3 + 1, close);
+    var q = inner.indexOf("quote: ");
+    if (q !== 0 && inner.indexOf("\nquote: ") < 0) return null;
+    var quoteStart = q === 0 ? 7 : inner.indexOf("\nquote: ") + 8;
+    var afterAt = inner.indexOf("\nafter: ", quoteStart);
+    var quote = afterAt >= 0 ? inner.slice(quoteStart, afterAt) : inner.slice(quoteStart);
+    var question = text.slice(close + closeLine.length).replace(/^\n+/, "");
+    return { quote: quote, question: question };
+  }
+
   function render() {
     var st = preview.state;
     if (!transcript) return;
@@ -393,6 +468,9 @@
     }
     if (sendBtn) sendBtn.disabled = !!st.busy;
     if (composer) composer.disabled = !!st.busy;
+    /* Offered once there is a conversation to carry over. */
+    if (openFullSlot) openFullSlot.hidden = !(st.session && st.session.id);
+    if (openFullBtn) openFullBtn.disabled = !!st.busy;
     if (atBottom) transcript.scrollTop = transcript.scrollHeight;
   }
 
@@ -441,7 +519,11 @@
           var rows_ = [];
           msgs.forEach(function (m) {
             var text = String((m && m.content) || "");
-            if (text && (m.role === "user" || m.role === "assistant")) {
+            if (!text || (m.role !== "user" && m.role !== "assistant")) return;
+            var grounded = m.role === "user" ? splitGrounded(text) : null;
+            if (grounded) {
+              rows_.push({ role: "user", text: grounded.question, selection: { exact: grounded.quote } });
+            } else {
               rows_.push({ role: m.role, text: text });
             }
           });

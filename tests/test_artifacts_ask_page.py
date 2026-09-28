@@ -317,6 +317,10 @@ def test_page_js_talks_to_the_frame_with_a_wildcard_target_and_mints_ask_codes()
     # The sandboxed frame's origin is null: "*" is the only target that reaches it.
     assert 'postMessage({ type: "ask-mode", mode: mode }, "*")' in js
     assert '"/embed-codes"' in js and 'purpose: "ask"' in js
+    # Minted by the REF the page was opened with (a public link's share id
+    # opens the mint as it opened the page), never the internal id.
+    assert 'encodeURIComponent(ref) + "/embed-codes"' in js
+    assert 'encodeURIComponent(artifactId) + "/embed-codes"' not in js
     assert '"/embed?c="' in js and '"&ask=1"' in js
     assert "artifact_chat_disabled" in js or "409" in js
 
@@ -329,6 +333,29 @@ def test_page_js_opens_a_companion_session_and_renders_markdown_safely():
     assert "marked.parse" not in js
     # Reuse the reader's own conversation on reload, when the API can find it.
     assert "/api/chat/sessions?profile=artifact-companion&subject=" in js
+
+
+def test_page_js_opens_the_full_chat_in_the_same_tab_and_restores_grounded_rows():
+    js = _code(PAGE_JS)
+    assert '"/open-in-full-chat"' in js
+    # Same tab (a new tab would inherit the frame's sandbox story); the
+    # server's URL, never one the page builds from the id itself.
+    assert "window.location.assign(body.url)" in js
+    assert "window.open(" not in js and 'target="_blank"' not in js
+    # A restored user row that carries the server's grounded block shows the
+    # quote as the chip it was sent with; the parse keys on the fence nonce.
+    assert "function splitGrounded(text)" in js
+    assert 'FENCE_END + nonce + ">>>"' in js
+    assert "selection: { exact: grounded.quote }" in js
+
+
+def test_the_toolbar_carries_the_open_in_full_chat_button(web_client, owner_headers, fake_service, chat_on):
+    pub = _ask_pub(fake_service, "Framed doc")
+    text = web_client.get(f"/artifacts/{pub['share_id']}/ask", headers=owner_headers).text
+    assert 'id="ask-open-full-btn"' in text
+    assert "Open in full chat" in text
+    # Hidden until the page has a conversation to carry over.
+    assert 'id="ask-open-full" class="ask-toolbar__slot" hidden' in text
 
 
 def test_builder_preview_keeps_the_plain_send_frame_and_accepts_extras():
