@@ -247,6 +247,8 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
     # rows the Sessions view lists) so the picture and the table agree; every
     # day in the range is present, zero or not, so gaps read as gaps.
     daily: list[dict[str, Any]] = []
+    daily_available = False
+    by_day: dict[str, dict[str, int]] = {}
     # Uploaded sessions the usage processor has not indexed yet. They are in
     # the Sessions view already (`processed=False`), so the strip must not
     # call the period empty while the record below lists one; it reports them
@@ -257,7 +259,6 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
     try:
         from app.services import usage_stats
 
-        by_day: dict[str, dict[str, int]] = {}
         processed_rows = usage_stats.sessions_for_user(user_id)
         processed_names = {Path(str(r.get("session_file") or "")).name for r in processed_rows}
         pending_sessions = sum(
@@ -284,23 +285,27 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
             bucket = by_day.setdefault(key, {"sessions": 0, "prompts": 0})
             bucket["sessions"] += 1
             bucket["prompts"] += int(row.get("user_messages") or 0)
-        today = datetime.now(UTC).date()
-        for offset in range(period_days - 1, -1, -1):
-            date_ = today - timedelta(days=offset)
-            day = date_.isoformat()
-            bucket = by_day.get(day, {})
-            daily.append(
-                {
-                    "day": day,
-                    # "21 Sep" — the label the chart's hover and axis show.
-                    "label": f"{date_.day} {date_.strftime('%b')}",
-                    "sessions": bucket.get("sessions", 0),
-                    "prompts": bucket.get("prompts", 0),
-                }
-            )
+        daily_available = True
     except Exception:
         logger.warning("could not bucket sessions per day for %s", user_id, exc_info=True)
-        daily = []
+        by_day = {}
+
+    # Keep the UTC calendar even if session reads fail: the independent token
+    # request still needs every date. Unknown session/prompt counts stay hidden.
+    today = datetime.now(UTC).date()
+    for offset in range(period_days - 1, -1, -1):
+        date_ = today - timedelta(days=offset)
+        day = date_.isoformat()
+        bucket = by_day.get(day, {})
+        daily.append(
+            {
+                "day": day,
+                # "21 Sep" — the label the chart's hover and axis show.
+                "label": f"{date_.day} {date_.strftime('%b')}",
+                "sessions": bucket.get("sessions", 0),
+                "prompts": bucket.get("prompts", 0),
+            }
+        )
 
     start_date = since.date()
     end_date = datetime.now(UTC).date()
@@ -311,6 +316,7 @@ def build_activity_strip(user_id: str, period_days: int, username: str | None = 
         "sessions": sessions,
         "pending_sessions": pending_sessions,
         "daily": daily,
+        "daily_available": daily_available,
         "tools_explored": tools_explored,
         "top_tools": top_tools[:_TOOLKIT_TOP_N],
         "top_resources": top_resources,
@@ -460,7 +466,8 @@ def build_activity_leaderboard(current_user_id: str, period_days: int) -> dict |
             "rank": r["rank"],
             "user_id": r["user_id"],
             "display_name": _display_name(info, r["user_id"]),
-            "team_label": ", ".join(teams_for_user.get(r["user_id"], [])) or "No team",
+            "team_label": ", ".join(_team_display(name)[0] for name in teams_for_user.get(r["user_id"], []))
+            or "No team",
             "active_days": r["active_days"],
             "sessions": r["sessions"],
             "is_me": r["user_id"] == current_user_id,

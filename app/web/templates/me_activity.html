@@ -64,6 +64,7 @@
 .activity-page { display: flex; flex-direction: column; gap: 16px; }
 .activity-page .dsec { margin: 0; }
 .act-tablewrap { overflow-x: auto; }
+.activity-page .data-table th { color: var(--ds-text-secondary); }
 .act-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
 /* Section headings between panel groups — a rank below the page title,
@@ -147,8 +148,9 @@
 .act-tip strong { font-weight: 650; }
 
 .act-rhythm-controls { margin: 0 0 12px; padding: 0; border: 0; }
+.act-rhythm-controls .act-seg__item { color: var(--ds-text-secondary); }
 .act-rhythm-controls label { cursor: pointer; display: inline-flex; }
-.act-rhythm-controls input:checked + span { background: var(--ds-primary); border-color: var(--ds-primary); color: var(--ds-text-inverse); }
+.act-rhythm-controls input:checked + span { background: var(--ds-primary-dark); border-color: var(--ds-primary-dark); color: var(--ds-text-inverse); }
 .act-rhythm-controls input:focus-visible + span { outline: 2px solid var(--ds-primary); outline-offset: 3px; }
 .act-rhythm-panel, .act-rhythm-panel > [data-state="ready"] { flex: 1; display: flex; flex-direction: column; }
 .act-rhythm-panel[hidden], .act-rhythm-panel > [hidden] { display: none; }
@@ -181,9 +183,9 @@
 .act-tok-total .act-tok-cost strong { display: inline; font-size: 15px; }
 .act-kinds { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 8px; }
 .act-kind { padding: 8px 10px; border-radius: 8px; background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); }
-.act-kind span { display: block; font-size: 11px; color: var(--ds-text-muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.act-kind span { display: block; font-size: 11px; color: var(--ds-text-secondary); text-transform: uppercase; letter-spacing: 0.04em; }
 .act-kind strong { font-size: 14px; font-weight: 600; color: var(--ds-text-primary); font-variant-numeric: tabular-nums; }
-.act-more { display: inline-flex; align-items: center; gap: 4px; margin-top: 12px; font-size: 12.5px; font-weight: 600; color: var(--ds-primary); text-decoration: none; }
+.act-more { display: inline-flex; align-items: center; gap: 4px; margin-top: 12px; font-size: 12.5px; font-weight: 600; color: var(--ds-primary-dark); text-decoration: none; }
 .act-more:hover { text-decoration: underline; }
 .act-more svg { width: 13px; height: 13px; }
 
@@ -279,6 +281,14 @@
 .dl-link:hover { background: var(--ds-border-light); border-color: var(--ds-primary); color: var(--ds-primary); }
 .act-method { margin: 2px 0 0; font-size: 12px; color: var(--ds-text-muted); }
 </style>
+<noscript>
+  <style>
+    .act-rhythm-controls, #act-rhythm-description, #act-rhythm-tokens,
+    #act-tokens-kpi [data-token-value], #act-tokens-kpi [data-token-note],
+    .dsec[aria-labelledby="act-rhythm-h"] .act-chart__legend { display: none; }
+    #act-rhythm-sessions[hidden] { display: flex; }
+  </style>
+</noscript>
 {% endblock %}
 
 {# One bar per UTC day. Sessions and prompts are server-drawn; token values
@@ -366,10 +376,11 @@
   </div>
 
   <div class="act-metrics">
-    <div class="stat-card act-metric" id="act-tokens-kpi" aria-live="polite" aria-busy="true">
+    <div class="stat-card act-metric" id="act-tokens-kpi" aria-live="polite">
       <div class="act-metric__top"><span class="stat-card__label">Tokens</span><span class="act-metric__ico">{{ ico.icon('layers', 15) }}</span></div>
       <div class="stat-card__value" data-token-value>…</div>
       <p class="act-metric__note" data-token-note>Loading token usage…</p>
+      <noscript><div class="stat-card__value">—</div><p class="act-metric__note">Enable JavaScript for token usage</p></noscript>
     </div>
     <div class="stat-card act-metric">
       <div class="act-metric__top"><span class="stat-card__label">Active days</span><span class="act-metric__ico act-metric__ico--warm">{{ ico.icon('sparkle', 15) }}</span></div>
@@ -421,6 +432,9 @@
         <span class="act-chart__legend"><i></i><span id="act-rhythm-legend">Tokens</span></span>
       </div>
       <div class="dsec-body">
+        <noscript>
+          <p class="act-empty-line">Daily sessions are shown below. Enable JavaScript for token usage and metric selection.</p>
+        </noscript>
         <fieldset class="act-seg act-rhythm-controls" aria-describedby="act-rhythm-description">
           <legend class="act-sr">Your rhythm metric</legend>
           {% for metric in ['sessions', 'tokens', 'prompts'] %}
@@ -428,14 +442,16 @@
           {% endfor %}
         </fieldset>
         <div class="act-rhythm-panel" id="act-rhythm-sessions" hidden>
-          {{ day_bars(activity_strip.daily, 'sessions', 'sessions', 'sessions') }}
+          {% if activity_strip.daily_available %}{{ day_bars(activity_strip.daily, 'sessions', 'sessions', 'sessions') }}
+          {% else %}<p class="stats-error">Sessions data unavailable. Try reloading the page.</p>{% endif %}
         </div>
         <div class="act-rhythm-panel" id="act-rhythm-tokens" aria-live="polite" aria-busy="true">
           <div class="stats-loading" data-state="loading">Loading token usage…</div>
           <div data-state="ready" hidden>{{ day_bars(activity_strip.daily, 'tokens', 'tokens', 'rhythm-tokens', pending=True) }}</div>
         </div>
         <div class="act-rhythm-panel" id="act-rhythm-prompts" hidden>
-          {{ day_bars(activity_strip.daily, 'prompts', 'prompts', 'rhythm-prompts') }}
+          {% if activity_strip.daily_available %}{{ day_bars(activity_strip.daily, 'prompts', 'prompts', 'rhythm-prompts') }}
+          {% else %}<p class="stats-error">Prompts data unavailable. Try reloading the page.</p>{% endif %}
         </div>
       </div>
     </section>
@@ -470,7 +486,7 @@
           <div><strong>{{ activity_strip.prompts.prompted_sessions }}</strong><span>Prompted sessions</span></div>
           <div><strong>{{ activity_strip.prompts.per_session if activity_strip.prompts.per_session is not none else '–' }}</strong><span>Prompts per session</span></div>
         </div>
-        {% if activity_strip.daily and activity_strip.prompts.total %}{{ day_bars(activity_strip.daily, 'prompts', 'prompts', 'prompts', short=True) }}{% endif %}
+        {% if activity_strip.daily_available and activity_strip.prompts.total %}{{ day_bars(activity_strip.daily, 'prompts', 'prompts', 'prompts', short=True) }}{% endif %}
         <p class="act-def">A prompt is a message you typed, counted apart from tool activity and model calls. The average uses sessions that contain a prompt.</p>
       </div>
     </section>
@@ -593,7 +609,7 @@
           <div class="act-team">
             <div class="act-team__top">
               <span class="act-team__av act-team__av--{{ loop.index0 % 4 }}" aria-hidden="true">{{ team.initials }}</span>
-              <span class="act-team__name"><strong>{{ team.display_name }}</strong><span>{{ team.members }} {{ 'member' if team.members == 1 else 'members' }}</span></span>
+              <span class="act-team__name"><strong title="{{ team.name }}">{{ team.display_name }}</strong><span>{{ team.members }} {{ 'member' if team.members == 1 else 'members' }}</span></span>
               <span class="act-team__avg">{{ team.avg_active_days }}<small>days</small></span>
             </div>
             <div class="act-team__bar" aria-hidden="true"><span style="width: {{ ((team.avg_active_days / _top) * 100) | round(0) | int if _top else 0 }}%"></span></div>
@@ -771,6 +787,7 @@
     const root = document.querySelector('.activity-page');
     if (!root) return;
     const DAYS = root.dataset.days || '30';
+    document.getElementById('act-tokens-kpi').setAttribute('aria-busy', 'true');
 
     function fmtNum(n) {
         if (n == null) return '—';
@@ -931,6 +948,14 @@
     function rhythmFromUrl() {
         const value = new URL(window.location.href).searchParams.get('rhythm');
         return rhythmMetrics.includes(value) ? value : 'tokens';
+    }
+    function viewFromUrl() {
+        const params = new URL(window.location.href).searchParams;
+        const raw = (params.get('view') || params.get('tab') || '').trim().toLowerCase();
+        // Same legacy names as activity_summary.resolve_activity_view.
+        const aliases = { token: 'tokens', data: 'queries', syncs: 'sync' };
+        const name = Object.hasOwn(aliases, raw) ? aliases[raw] : raw;
+        return Object.hasOwn(loaders, name) ? name : 'sessions';
     }
     function syncActivityLinks(view) {
         document.querySelectorAll('.act-period a, .act-views [data-view], [data-open-view]').forEach((a) => {
@@ -1246,9 +1271,7 @@
 
     // Back / Forward restores both independent selections from the URL.
     window.addEventListener('popstate', () => {
-        const params = new URL(window.location.href).searchParams;
-        const name = params.get('view') || params.get('tab') || 'sessions';
-        activate(Object.hasOwn(loaders, name) ? name : 'sessions', false);
+        activate(viewFromUrl(), false);
         activateRhythm(rhythmFromUrl(), false);
     });
     // The summary panel needs the token read whichever view is open.

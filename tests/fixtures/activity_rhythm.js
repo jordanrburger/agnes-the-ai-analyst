@@ -57,6 +57,7 @@ function state() {
         description: q('#act-rhythm-description').textContent,
         charts: Object.fromEntries(['sessions', 'tokens', 'prompts'].map(m => {
             const p = q('#act-rhythm-' + m);
+            if (!p.querySelector('.act-chart')) return [m, null];
             return [m, {
                 values: p.querySelectorAll('.act-chart__track').map(t => Number(t.dataset.value)),
                 heights: p.querySelectorAll('.act-chart__bar').map(b => b.style.height),

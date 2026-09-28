@@ -272,3 +272,61 @@ def test_tooltip_escapes_labels(activity_page):
     state = run_page(page, [["metric", "sessions"], ["hover", "sessions"]])[-1]
     tooltip = state["charts"]["sessions"]["tooltip"]
     assert "&lt;img" in tooltip and "<img" not in tooltip
+
+
+@pytest.mark.parametrize("days", [7, 30, 90])
+def test_failed_session_read_keeps_page_and_independent_tokens_available(activity_page, monkeypatch, days):
+    from app.services import usage_stats
+
+    def unavailable(*args, **kwargs):
+        raise RuntimeError("session summary unavailable")
+
+    monkeypatch.setattr(usage_stats, "sessions_for_user", unavailable)
+    page = activity_page(days)
+    assert "Sessions data unavailable" in page.select_one("#act-rhythm-sessions").text
+    assert "Prompts data unavailable" in page.select_one("#act-rhythm-prompts").text
+    result = run_page(page, [["resolve", token_data(datetime.now(UTC).date().isoformat())]])[-1]
+    assert result["kpi"] == "1.6k" and result["ready"]
+    assert len(result["charts"]["tokens"]["values"]) == days
+    assert result["charts"]["sessions"] is None
+    assert result["charts"]["prompts"] is None
+
+
+@pytest.mark.parametrize("parameter", ["view", "tab"])
+@pytest.mark.parametrize("alias", [*act._LEGACY_VIEW_ALIASES, " ToKeN ", "invalid", "__proto__"])
+def test_history_matches_server_view_normalization(activity_page, parameter, alias):
+    from urllib.parse import urlencode
+
+    query = "&" + urlencode({parameter: alias, "rhythm": "prompts"})
+    states = run_page(activity_page(query=query), [["view", "sessions"], ["back"]], query=query)
+    assert states[-1]["view"] == act.resolve_activity_view(alias)
+    assert states[-1]["metric"] == "prompts"
+
+
+def test_team_labels_match_the_leaderboard_without_merging_identities(seeded_app, monkeypatch):
+    from src.db import get_system_db
+
+    conn = get_system_db()
+    for i, name in enumerate(["grp_workspace_tax@example.com", "grp_finance_tax@example.org"]):
+        conn.execute("INSERT INTO user_groups (id, name, is_system) VALUES (?, ?, FALSE)", [f"team-{i}", name])
+        conn.execute(
+            "INSERT INTO user_group_members (user_id, group_id, source) VALUES ('analyst1', ?, 'admin')", [f"team-{i}"]
+        )
+    conn.execute("""INSERT INTO usage_session_summary
+        (session_file, session_id, user_id, username, started_at, ended_at, processor_version)
+        VALUES ('team-labels', 'team-labels', 'analyst1', 'analyst@test.com', current_timestamp, current_timestamp, 2)""")
+    conn.close()
+    monkeypatch.setenv("AGNES_ACTIVITY_LEADERBOARD", "1")
+    response = seeded_app["client"].get(
+        "/me/activity", headers={"Authorization": f"Bearer {seeded_app['analyst_token']}"}
+    )
+    assert response.status_code == 200
+    page = BeautifulSoup(response.text, "html.parser")
+    row = page.select_one(".act-lb-you")
+    assert "Tax group" in row.text and "grp_workspace_" not in row.text
+    names = page.select(".act-team__name strong")
+    assert len([name for name in names if name.text == "Tax group"]) == 2
+    assert {name["title"] for name in names if name.text == "Tax group"} == {
+        "grp_workspace_tax@example.com",
+        "grp_finance_tax@example.org",
+    }
