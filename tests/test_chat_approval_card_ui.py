@@ -124,8 +124,10 @@ def test_reply_and_version_and_generic_writes():
                 "readable": True,
                 "artifact_title": "Infra cost review",
                 "artifact_url": "https://hub.example.com/p/S1",
-                "version": 3,
-                "new_version": 4,
+                "version": 5,
+                "new_version": 6,
+                "base_version": 3,
+                "base_stale": True,
                 "note": "Added September numbers",
                 "title": "Infra cost review — October",
                 "title_changed": True,
@@ -143,13 +145,6 @@ def test_reply_and_version_and_generic_writes():
                 "body_format": "html",
                 "change": {"new_chars": 10, "new_lines": 1, "base_bytes": None},
             },
-            "share": {
-                "kind": "other",
-                "tool": "artifact_share",
-                "readable": True,
-                "artifact_title": "Infra cost review",
-                "artifact_url": None,
-            },
         }
     )
     assert res["reply"]["headline"] == "Reply to a comment"
@@ -157,7 +152,8 @@ def test_reply_and_version_and_generic_writes():
 
     v = res["version"]
     assert v["headline"] == "Publish a new version"
-    assert _sentence_text(v) == "Agnes wants to publish version 4 of Infra cost review (replacing version 3)."
+    assert _sentence_text(v) == "Agnes wants to publish version 6 of Infra cost review (replacing version 5)."
+    assert v["baseNote"] == "Built on version 3; the current version is 5.", "a stale base is said, not hidden"
     assert v["note"] == "Added September numbers"
     assert v["title"] == "Infra cost review — October" and v["titleLabel"] == "New title"
     assert v["change"] == "The new version has 26 characters on 4 lines; the current one is 1.2 KB."
@@ -166,11 +162,12 @@ def test_reply_and_version_and_generic_writes():
     h = res["html_version"]
     assert h["bodyFormat"] == "html", "HTML content is shown as text, never rendered as Markdown"
     assert h["change"] == "The new version has 10 characters on 1 line."
+    assert h["baseNote"] is None
     assert _sentence_text(h) == "Agnes wants to publish version 2 of an artifact you cannot open (replacing version 1)."
 
-    s = res["share"]
-    assert s["headline"] == "Share (artifact)"
-    assert _sentence_text(s) == "Agnes wants to share on Infra cost review."
+    # Only the three kinds the server emits are drawn; anything else falls
+    # back to the plain card rather than a made-up sentence.
+    assert _describe({"o": {"kind": "other", "tool": "artifact_share", "readable": True}}) == {"o": None}
 
 
 def test_unreadable_artifact_is_named_as_such_and_never_linked():
@@ -333,7 +330,10 @@ def test_companion_card_uses_the_same_component():
     js = _read(ASK_JS)
     fn = js[js.index("function approvalCard(frame_)") : js.index("/* ---- open in full chat")]
     assert "var previewApi = window.AgnesApprovalPreview;" in fn
-    assert '"Allow: " + previewApi.headline(preview) + "?"' in fn
+    assert '"Allow: " + previewApi.headline(writePreview) + "?"' in fn
+    # The frame's payload never shadows the page-level `preview` controller
+    # the buttons decide through (review round 1, P2).
+    assert not re.search(r"\bvar preview\b", fn) and "preview.decideApproval(frame_.request_id" in fn
     assert 'classPrefix: "ask-preview"' in fn
     # The companion's Markdown renderer is the AST-based one (no innerHTML).
     assert "renderMarkdownNode: window.AgnesIssueMarkdown ? window.AgnesIssueMarkdown.render : null" in fn
@@ -357,3 +357,180 @@ def test_review_page_focuses_the_thread_named_in_the_fragment():
     assert re.search(r"/\^#rv-thread-\(\[A-Za-z0-9_-\]\+\)\$/", js), "the id charset is the token charset, nothing else"
     assert "loadVersions().then(loadThreads).then(focusThreadFromHash);" in js
     assert 'item.id = "rv-thread-" + thread.id;' in js, "the anchor the link targets"
+
+
+# ── a long body: say plainly what is not shown ──────────────────────────────
+
+
+def test_truncated_body_says_how_much_cannot_be_previewed():
+    """`command` is cut at 2 000 chars by both providers and the manager
+    strips `arguments`, so a body over the preview bound is inspectable
+    NOWHERE on the card. The notice must say so, with the count — not point
+    at a disclosure that does not hold it."""
+    res = _describe(
+        {
+            "t": {
+                "kind": "comment",
+                "tool": "artifact_comment",
+                "readable": False,
+                "body": "x" * 100,
+                "body_format": "markdown",
+                "body_truncated": True,
+                "body_total_chars": 20_145,
+            },
+            "whole": {
+                "kind": "comment",
+                "tool": "artifact_comment",
+                "readable": False,
+                "body": "x" * 100,
+                "body_format": "markdown",
+                "body_truncated": False,
+                "body_total_chars": 100,
+            },
+        }
+    )
+    assert res["t"]["truncated"] is True
+    assert res["t"]["truncatedNotice"] == (
+        "The comment is longer than shown here; the remaining 20,045 characters cannot be previewed."
+    )
+    assert res["whole"]["truncatedNotice"] is None
+    src = _read(COMPONENT)
+    code = src[src.index("(function (global)") :]
+    assert "Technical details" not in code, "the component never promises the disclosure holds the rest"
+    assert 'el(doc, "p", prefix + "-truncated", d.truncatedNotice)' in code
+
+
+# ── the companion's buttons reach the controller (node, stub DOM) ───────────
+
+
+_DOM_STUB = r"""
+function makeNode(tag) {
+  return {
+    tagName: String(tag).toLowerCase(), children: [], attrs: {}, listeners: {},
+    className: "", textContent: "", type: "", innerHTML: "",
+    appendChild: function (c) { this.children.push(c); return c; },
+    setAttribute: function (k, v) { this.attrs[k] = v; },
+    addEventListener: function (ev, fn) { (this.listeners[ev] = this.listeners[ev] || []).push(fn); },
+    click: function () { (this.listeners.click || []).forEach(function (f) { f(); }); },
+  };
+}
+globalThis.window = globalThis;
+globalThis.document = { createElement: makeNode, createTextNode: function (t) { return { text: String(t) }; } };
+function buttons(node, out) {
+  out = out || [];
+  if (node.tagName === "button") { out.push(node); }
+  (node.children || []).forEach(function (c) { buttons(c, out); });
+  return out;
+}
+"""
+
+
+def _companion_card_script(frame: dict) -> str:
+    js = _read(ASK_JS)
+    button_fn = js[js.index("  function button(label, cls, onClick)") : js.index("  function questionCard(frame_)")]
+    card_fn = js[js.index("  function approvalCard(frame_)") : js.index("  /* ---- open in full chat")]
+    return (
+        _DOM_STUB
+        + f"require({json.dumps(str(COMPONENT.resolve()))});\n"
+        + "const decisions = [];\n"
+        # The page-level controller the callbacks must reach — the name the
+        # module scope binds it to in artifact_ask.js.
+        + "var preview = { decideApproval: function (id, d) { decisions.push([id, d]); } };\n"
+        + button_fn
+        + card_fn
+        + f"const card = approvalCard({json.dumps(frame)});\n"
+        + "const found = buttons(card);\n"
+        + "found.forEach(function (b) { b.click(); });\n"
+        + "process.stdout.write(JSON.stringify({labels: found.map(function (b) { return b.textContent; }), "
+        + "decisions: decisions, head: card.children[0].textContent}));\n"
+    )
+
+
+def test_companion_buttons_decide_on_an_artifact_preview_card():
+    frame = {
+        "request_id": "call-9",
+        "tool": "mcp__agnes__artifact_comment",
+        "command": '{"artifact_id": "a1"}',
+        "reason": "Nothing is posted until you allow it.",
+        "preview": {
+            "kind": "comment",
+            "tool": "artifact_comment",
+            "readable": True,
+            "artifact_title": "Infra cost review",
+            "artifact_url": "https://hub.example.com/p/S1",
+            "version": 1,
+            "body": "Hi",
+            "body_format": "markdown",
+        },
+    }
+    res = json.loads(_node(_companion_card_script(frame)))
+    assert res["head"] == "Allow: Post a comment?"
+    assert res["labels"] == ["Allow once", "Deny"]
+    assert res["decisions"] == [["call-9", "allow"], ["call-9", "deny"]]
+
+
+def test_companion_buttons_decide_on_a_plain_card():
+    frame = {"request_id": "call-3", "tool": "Bash", "command": "ls", "reason": "hook asked"}
+    res = json.loads(_node(_companion_card_script(frame)))
+    assert res["head"] == "Allow Bash?"
+    assert res["decisions"] == [["call-3", "allow"], ["call-3", "deny"]]
+
+
+# ── render(): executed under node with a DOM shim, hostile input ─────────────
+
+
+def test_render_executes_with_hostile_input_and_only_text_nodes():
+    """The DOM half, RUN (adversarial review, #11): a hostile artifact title,
+    comment title, quote, note and body go in; every string comes out as a
+    text node (`textContent` on an element, or a `createTextNode`), the ONE
+    `innerHTML` assignment carries exactly the sanitiser's output for the
+    body, and with no renderer the body is text inside <pre><code>."""
+    hostile = HOSTILE_TITLE
+    preview = {
+        "kind": "comment",
+        "tool": "artifact_comment",
+        "readable": True,
+        "artifact_title": hostile,
+        "artifact_url": "https://hub.example.com/p/S1",
+        "version": 1,
+        "title": hostile,
+        "quote": hostile,
+        "note": hostile,
+        "body": "<img src=x onerror=alert(1)>",
+        "body_format": "markdown",
+        "body_truncated": True,
+        "body_total_chars": 999,
+    }
+    script = (
+        _DOM_STUB
+        + f"const api = require({json.dumps(str(COMPONENT.resolve()))});\n"
+        + f"const preview = {json.dumps(preview)};\n"
+        + "function walk(node, out) { out.push(node); (node.children || []).forEach(function (c) { walk(c, out); }); return out; }\n"
+        + "function strings(nodes) { return nodes.map(function (n) { return n.text !== undefined ? n.text : n.textContent; }).filter(Boolean); }\n"
+        + "const withRenderer = api.render(preview, { renderMarkdown: function (md) { return '<b>SANITISED:' + md.length + '</b>'; } });\n"
+        + "const nodesA = walk(withRenderer, []);\n"
+        + "const plain = api.render(preview, {});\n"
+        + "const nodesB = walk(plain, []);\n"
+        + "process.stdout.write(JSON.stringify({\n"
+        + "  a_strings: strings(nodesA),\n"
+        + "  a_inner: nodesA.filter(function (n) { return n.innerHTML; }).map(function (n) { return [n.className, n.innerHTML]; }),\n"
+        + "  a_hrefs: nodesA.filter(function (n) { return n.attrs && n.attrs.href; }).map(function (n) { return n.attrs.href; }),\n"
+        + "  b_inner: nodesB.filter(function (n) { return n.innerHTML; }).length,\n"
+        + "  b_pre: nodesB.filter(function (n) { return n.tagName === 'code'; }).map(function (n) { return n.textContent; }),\n"
+        + "}));\n"
+    )
+    res = json.loads(_node(script))
+    # Every hostile string arrived as a text node, verbatim (4 places: the
+    # sentence's title part, the note, the comment title, the quote).
+    assert res["a_strings"].count(hostile) == 4, res["a_strings"]
+    # The body never reached a text node in rendered mode — and the single
+    # innerHTML holds the sanitiser's output, nothing of the raw body.
+    assert "<img src=x onerror=alert(1)>" not in res["a_strings"]
+    assert res["a_inner"] == [["cloud-chat-approval-preview-body", "<b>SANITISED:28</b>"]]
+    assert res["a_hrefs"] == ["https://hub.example.com/p/S1", "https://hub.example.com/p/S1"]
+    assert any(
+        s.startswith("The comment is longer than shown here; the remaining 971 characters") for s in res["a_strings"]
+    )
+    # No renderer: no innerHTML at all; the body is text inside <pre><code>.
+    assert res["b_inner"] == 0
+    assert res["b_pre"] == ["<img src=x onerror=alert(1)>"]

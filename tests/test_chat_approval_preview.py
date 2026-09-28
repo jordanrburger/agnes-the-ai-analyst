@@ -23,7 +23,8 @@ ARTIFACT = {
     "id": "B2--MjhbConxTUNw5JPlEF1e",
     "share_id": "ShareTok_123",
     "title": "Infra cost review — September",
-    "head_version": 3,
+    "head_version": 5,
+    "next_version": 6,
     "status": "draft",
     "visibility": "instance",
 }
@@ -34,14 +35,14 @@ USER = {"id": "u-1", "email": "reader@example.com"}
 @pytest.fixture
 def readable(monkeypatch):
     monkeypatch.setattr(access, "resolve_agent_artifact", lambda ref: dict(ARTIFACT))
-    monkeypatch.setattr(access, "agent_read_level", lambda user, artifact, ref: "read")
+    monkeypatch.setattr(access, "effective_level", lambda user, artifact: "read")
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"host": "hub.example.com"})
 
 
 @pytest.fixture
 def unreadable(monkeypatch):
     monkeypatch.setattr(access, "resolve_agent_artifact", lambda ref: dict(ARTIFACT))
-    monkeypatch.setattr(access, "agent_read_level", lambda user, artifact, ref: None)
+    monkeypatch.setattr(access, "effective_level", lambda user, artifact: None)
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"host": "hub.example.com"})
 
 
@@ -50,17 +51,82 @@ def unreadable(monkeypatch):
 # ---------------------------------------------------------------------------
 
 
-def test_only_artifact_tools_get_a_preview():
+def test_only_the_three_readable_writes_get_a_preview():
+    """Comment, reply, version — and nothing else. A share / unshare /
+    password / rotate-link / trash / purge / version-delete call keeps the
+    engine's reason and its visible arguments: the recipients, level and
+    confirm flags ARE the decision, and Slack / AG-UI post the reason
+    verbatim (adversarial review, #7)."""
     assert ap.artifact_write_kind("mcp__agnes__artifact_comment") == "comment"
-    assert ap.artifact_write_kind("artifact_comment_reply") == "reply"
+    assert ap.artifact_write_kind("mcp__agnes__artifact_comment_reply") == "reply"
     assert ap.artifact_write_kind("mcp__agnes__artifact_update") == "version"
-    assert ap.artifact_write_kind("mcp__agnes__artifact_share") == "other"
-    assert ap.artifact_write_kind("mcp__agnes__artifact_trash") == "other"
+    for tool in (
+        "artifact_share",
+        "artifact_unshare",
+        "artifact_password",
+        "artifact_rotate_link",
+        "artifact_trash",
+        "artifact_purge",
+        "artifact_version_delete",
+        "artifact_settings",
+        "artifact_get",
+        "artifact_read",
+    ):
+        assert ap.artifact_write_kind(f"mcp__agnes__{tool}") is None, tool
     assert ap.artifact_write_kind("Bash") is None
     assert ap.artifact_write_kind("mcp__agnes__data_app_delete_draft") is None
-    # A foreign server's tool that happens to be called artifact_* is not
-    # ours: no artifact is resolved for it.
+
+
+def test_tool_names_are_matched_exactly_per_provider():
+    """Spoof-proof naming (adversarial review, #8). The native runner names
+    an Agnes foundation tool ``mcp__agnes__<tool>``; a proxied universal-MCP
+    source's tool is ``mcp__agnes__<source>.<tool>`` (a `.` in the name), and
+    a source slug like ``artifact_hub`` must never read as ours. The kai
+    engine registers the host under ``host`` (``mcp__host__<name>``), so on
+    that path ``mcp__agnes__…`` is some other server. A bare name is never
+    an MCP tool at all."""
+    # foreign server / passthrough shapes / bare names
     assert ap.artifact_write_kind("mcp__othersrv__artifact_comment") is None
+    assert ap.artifact_write_kind("mcp__agnes__artifact_hub.comment") is None
+    assert ap.artifact_write_kind("mcp__agnes__artifact_comment.x") is None
+    assert ap.artifact_write_kind("artifact_comment") is None
+    assert ap.artifact_write_kind("mcp__agnes__ARTIFACT_COMMENT") is None
+    assert ap.artifact_write_kind("mcp__agnes__artifact_comment_reply_") is None
+    # the engine's naming
+    assert ap.artifact_write_kind("mcp__host__artifact_comment", engine=True) == "comment"
+    assert ap.artifact_write_kind("mcp__host__artifact_update", engine=True) == "version"
+    assert ap.artifact_write_kind("mcp__host__artifact_comment", engine=False) is None
+    assert ap.artifact_write_kind("mcp__agnes__artifact_comment", engine=True) is None
+    assert ap.artifact_write_kind("mcp__host__artifact_hub.comment", engine=True) is None
+
+
+def test_engine_name_that_a_passthrough_source_also_exposes_gets_no_preview(monkeypatch):
+    """On the engine every host tool is a flat ``mcp__host__<name>``, so a
+    passthrough source exposing a tool literally named ``artifact_comment``
+    makes the name mean two things — the same rule ``tool_approvals`` applies
+    to session grants: ambiguous matches NEITHER. A failing index lookup is
+    ambiguous too (fail closed: no preview, never a wrong one)."""
+    from app.chat import tool_approvals
+
+    monkeypatch.setattr(tool_approvals, "_passthrough_index", lambda: [{"exposed_name": "artifact_comment"}])
+    assert ap.artifact_write_kind("mcp__host__artifact_comment", engine=True) is None
+    assert ap.artifact_write_kind("mcp__host__artifact_update", engine=True) == "version"
+    assert ap.artifact_write_kind("mcp__agnes__artifact_comment") == "comment", "the native name is namespaced"
+
+    def _boom():
+        raise RuntimeError("no db")
+
+    monkeypatch.setattr(tool_approvals, "_passthrough_index", _boom)
+    assert ap.artifact_write_kind("mcp__host__artifact_comment", engine=True) is None
+
+
+def test_the_engine_provider_names_the_host_server_the_preview_expects():
+    """Pin the engine's naming to the constant the grants module already
+    pins, so the two cannot drift apart silently."""
+    from app.chat import tool_approvals
+
+    assert ap.ENGINE_MCP_SERVER == tool_approvals.KAI_HOST_MCP_SERVER == "host"
+    assert ap.AGNES_MCP_SERVER == tool_approvals.AGNES_MCP_SERVER == "agnes"
 
 
 def test_non_artifact_tool_yields_no_preview(readable):
@@ -99,13 +165,14 @@ def test_unreadable_artifact_gets_no_title_and_no_link(unreadable):
     assert preview["readable"] is False
     assert preview["artifact_title"] is None
     assert preview["artifact_url"] is None
+    assert preview["version"] is None, "the head version is registry data too"
     # The comment text is still shown — it is what the user is deciding on.
     assert preview["body"] == "Hello"
 
 
 def test_unknown_artifact_gets_no_title(monkeypatch):
     monkeypatch.setattr(access, "resolve_agent_artifact", lambda ref: None)
-    monkeypatch.setattr(access, "agent_read_level", lambda *a: "read")
+    monkeypatch.setattr(access, "effective_level", lambda *a: "read")
     preview = ap.build_artifact_preview("mcp__agnes__artifact_comment", {"artifact_id": "nope", "body": "x"}, USER)
     assert preview["readable"] is False and preview["artifact_title"] is None
 
@@ -135,9 +202,7 @@ def test_the_artifact_may_be_addressed_by_reader_link(monkeypatch):
         return dict(ARTIFACT)
 
     monkeypatch.setattr(access, "resolve_agent_artifact", _resolve)
-    monkeypatch.setattr(
-        access, "agent_read_level", lambda user, artifact, ref: "read" if ref == "ShareTok_123" else None
-    )
+    monkeypatch.setattr(access, "effective_level", lambda user, artifact: "read")
     monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"host": "hub.example.com"})
     preview = ap.build_artifact_preview(
         "mcp__agnes__artifact_comment",
@@ -146,6 +211,21 @@ def test_the_artifact_may_be_addressed_by_reader_link(monkeypatch):
     )
     assert seen == ["ShareTok_123"]
     assert preview["artifact_title"] == ARTIFACT["title"]
+
+
+def test_readability_is_the_write_routes_predicate_not_the_public_link_rule(monkeypatch):
+    """A public artifact addressed by its share id opens for reading through
+    ``agent_read_level`` (Ask Agnes), but ``POST …/comments`` gates on
+    ``require_artifact_level("read")`` = ``effective_level`` — the run would
+    404. The card must not say "post a comment on T" for a call that cannot
+    run (adversarial review, #10)."""
+    monkeypatch.setattr(access, "resolve_agent_artifact", lambda ref: {**ARTIFACT, "visibility": "public"})
+    monkeypatch.setattr(access, "agent_read_level", lambda user, artifact, ref: "read")
+    monkeypatch.setattr(access, "effective_level", lambda user, artifact: None)
+    preview = ap.build_artifact_preview(
+        "mcp__agnes__artifact_comment", {"artifact_id": ARTIFACT["share_id"], "body": "x"}, USER
+    )
+    assert preview["readable"] is False and preview["artifact_title"] is None
 
 
 def test_a_malformed_reference_yields_an_unreadable_preview(readable):
@@ -166,7 +246,7 @@ def test_a_resolver_failure_never_breaks_the_preview(monkeypatch):
 
 def test_no_reader_host_means_no_link(monkeypatch):
     monkeypatch.setattr(access, "resolve_agent_artifact", lambda ref: dict(ARTIFACT))
-    monkeypatch.setattr(access, "agent_read_level", lambda *a: "read")
+    monkeypatch.setattr(access, "effective_level", lambda *a: "read")
     monkeypatch.setattr("app.instance_config.artifacts_config", dict)
     preview = ap.build_artifact_preview("mcp__agnes__artifact_comment", {"artifact_id": "x", "body": "hi"}, USER)
     assert preview["artifact_title"] == ARTIFACT["title"] and preview["artifact_url"] is None
@@ -185,7 +265,7 @@ def test_comment_defaults_to_the_head_version_and_carries_the_quote(readable):
     )
     assert preview["quote"] == "EUR 12 400" and preview["version"] == 2
     no_version = ap.build_artifact_preview("mcp__agnes__artifact_comment", {"artifact_id": ARTIFACT["id"]}, USER)
-    assert no_version["version"] == 3, "no version argument → the head the server knows"
+    assert no_version["version"] == 5, "no version argument → the head the server knows"
     assert no_version["quote"] is None
 
 
@@ -198,9 +278,15 @@ def test_reply_names_the_thread(readable):
     assert preview["kind"] == "reply" and preview["thread_id"] == "pct_1" and preview["body"] == "Agreed."
 
 
-def test_version_carries_note_new_title_and_a_bounded_change_summary(readable, monkeypatch):
+def test_version_numbers_are_the_artifacts_not_the_models(readable, monkeypatch):
+    """The service publishes ``next_version`` and only checks that
+    ``base_version`` is servable: head 5, base_version 3 → v6 is published.
+    A card saying "publish version 4 (replacing 3)" would describe a version
+    that never exists (adversarial review, #5). The card uses the artifact's
+    head/next, sizes the CURRENT version, and shows the model's base apart —
+    flagged when it is not the head."""
     repo = MagicMock()
-    repo.get_version.return_value = {"number": 3, "source_bytes": 1200, "html_bytes": 4000}
+    repo.get_version.return_value = {"number": 5, "source_bytes": 1200, "html_bytes": 4000}
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
     preview = ap.build_artifact_preview(
         "mcp__agnes__artifact_update",
@@ -214,12 +300,23 @@ def test_version_carries_note_new_title_and_a_bounded_change_summary(readable, m
         USER,
     )
     assert preview["kind"] == "version"
-    assert preview["version"] == 3 and preview["new_version"] == 4
+    assert preview["version"] == 5 and preview["new_version"] == 6
+    assert preview["base_version"] == 3 and preview["base_stale"] is True
     assert preview["note"] == "Added September numbers"
     assert preview["title"] == "Infra cost review — October" and preview["title_changed"] is True
     assert preview["body_format"] == "markdown" and preview["body"].startswith("# New")
     assert preview["change"] == {"new_chars": 26, "new_lines": 4, "base_bytes": 1200}
-    repo.get_version.assert_called_once_with(ARTIFACT["id"], 3)
+    repo.get_version.assert_called_once_with(ARTIFACT["id"], 5)
+
+    current = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "base_version": 5, "markdown": "x"}, USER
+    )
+    assert current["base_version"] == 5 and current["base_stale"] is False
+    no_base = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "markdown": "x"}, USER
+    )
+    assert no_base["base_version"] is None and no_base["base_stale"] is None
+    assert no_base["version"] == 5 and no_base["new_version"] == 6
 
 
 def test_version_with_html_only_is_not_rendered_as_markdown(readable, monkeypatch):
@@ -233,7 +330,7 @@ def test_version_with_html_only_is_not_rendered_as_markdown(readable, monkeypatc
     )
     assert preview["body_format"] == "html" and preview["body"] == "<h1>x</h1>"
     assert preview["change"] == {"new_chars": 10, "new_lines": 1, "base_bytes": None}
-    assert preview["title_changed"] is False
+    assert preview["title_changed"] is None, "no new title → nothing to compare"
 
 
 def test_version_same_title_is_not_a_rename(readable, monkeypatch):
@@ -246,13 +343,18 @@ def test_version_same_title_is_not_a_rename(readable, monkeypatch):
     assert preview["title_changed"] is False
 
 
-def test_other_artifact_writes_get_the_generic_shape(readable):
-    preview = ap.build_artifact_preview(
-        "mcp__agnes__artifact_share", {"artifact_id": ARTIFACT["id"], "group_id": "g1", "level": "read"}, USER
-    )
-    assert preview["kind"] == "other" and preview["tool"] == "artifact_share"
-    assert preview["artifact_title"] == ARTIFACT["title"]
-    assert preview["body"] is None
+def test_other_artifact_writes_keep_the_plain_card(readable):
+    frame = {
+        "type": "approval_request",
+        "tool": "mcp__agnes__artifact_share",
+        "command": '{"artifact_id": "x", "group_id": "g1", "level": "manage"}',
+        "reason": "The MCP tool 'artifact_share' is not declared read-only, so it can change state; confirm before it runs.",
+        "arguments": {"artifact_id": ARTIFACT["id"], "group_id": "g1", "level": "manage"},
+    }
+    assert ap.build_artifact_preview("mcp__agnes__artifact_share", frame["arguments"], USER) is None
+    ap.attach_artifact_preview(frame, USER)
+    assert "preview" not in frame and frame["reason"].startswith("The MCP tool 'artifact_share'")
+    assert frame["command"].startswith("{"), "the visible JSON stays"
 
 
 def test_text_fields_are_bounded(readable):
@@ -346,7 +448,13 @@ def test_pump_attaches_the_preview_before_fan_out(tmp_path, readable, monkeypatc
     from tests.chat_fakes import FakeWS
     from tests.test_chat_manager import _attach_fake_live_with_fake_handle
 
-    monkeypatch.setattr(ap, "lookup_user", lambda email: {**USER, "email": email})
+    seen: list[tuple] = []
+
+    def _principal(session, email):
+        seen.append((getattr(session, "id", None), email))
+        return {**USER, "email": email}
+
+    monkeypatch.setattr(ap, "lookup_principal", _principal)
     mgr = _manager(tmp_path)
 
     async def _run():
@@ -384,6 +492,9 @@ def test_pump_attaches_the_preview_before_fan_out(tmp_path, readable, monkeypatc
         assert "arguments" not in card
         # The pending registry (what a reconnect replays) holds the same envelope.
         assert live.pending_approvals["appr-1"]["preview"]["kind"] == "comment"
+        # Resolved for the SESSION (its row, so a co-session or scoped agent
+        # narrows), not for the owner's email alone.
+        assert seen == [(s.id, "u@x")]
 
     asyncio.run(_run())
 
@@ -396,7 +507,7 @@ def test_pump_survives_a_preview_failure(tmp_path, monkeypatch):
     def _boom(frame, user):
         raise RuntimeError("preview exploded")
 
-    monkeypatch.setattr(ap, "lookup_user", lambda email: USER)
+    monkeypatch.setattr(ap, "lookup_principal", lambda session, email: USER)
     monkeypatch.setattr(ap, "attach_artifact_preview", _boom)
     mgr = _manager(tmp_path)
 
@@ -430,13 +541,142 @@ def test_pump_survives_a_preview_failure(tmp_path, monkeypatch):
     asyncio.run(_run())
 
 
-def test_lookup_user_reads_the_session_owner(monkeypatch):
+def test_lookup_principal_resolves_the_sessions_effective_identity(monkeypatch):
+    """The same resolver the delivered-content and broker paths use
+    (`session_identity.content_principal`): the owner row for a solo session,
+    a restricted principal for a co-session or a narrowing agent session,
+    nothing when the identity cannot be resolved."""
+    from types import SimpleNamespace
+
     repo = MagicMock()
     repo.get_by_email.return_value = {"id": "u-9", "email": "o@x"}
     monkeypatch.setattr("src.repositories.users_repo", lambda: repo)
-    assert ap.lookup_user("o@x") == {"id": "u-9", "email": "o@x"}
+    sentinel = object()
+    calls: list = []
+
+    def _content_principal(session, owner):
+        calls.append((session, owner))
+        return sentinel
+
+    monkeypatch.setattr("app.chat.session_identity.content_principal", _content_principal)
+    session = SimpleNamespace(id="chat_1", agent_id="ag_1", is_co_session=False)
+    assert ap.lookup_principal(session, "o@x") is sentinel
+    assert calls == [(session, {"id": "u-9", "email": "o@x"})]
+
+    repo.get_by_email.return_value = None
+    assert ap.lookup_principal(session, "o@x") is None, "no owner row → nothing, not the email"
+    assert ap.lookup_principal(session, "") is None
+    repo.get_by_email.return_value = {"id": "u-9", "email": "o@x"}
     repo.get_by_email.side_effect = RuntimeError("no db")
-    assert ap.lookup_user("o@x") is None
+    assert ap.lookup_principal(session, "o@x") is None
+
+
+def _agent_principal(intersection: frozenset[str]):
+    from app.auth.session_principal import AgentPrincipal
+
+    return AgentPrincipal(
+        session_id="chat_1",
+        agent_id="ag_1",
+        owner_user_id=USER["id"],
+        owner_email=USER["email"],
+        intersection={"artifact": intersection},
+        caller_user_id=USER["id"],
+        caller_email=USER["email"],
+    )
+
+
+def test_a_scoped_agent_session_cannot_preview_what_only_its_owner_can_read(monkeypatch):
+    """Co-drive / scoped-agent sessions: the owner OWNS the artifact, but the
+    session's effective authority is the intersection. Resolving with the
+    owner's email would put the title and share link of an artifact outside
+    the intersection on a card every participant sees — for a call that
+    would then be refused. The real access check runs here (a principal's
+    level is pure); only the registry lookup is faked."""
+    owned = {**ARTIFACT, "owner_user_id": USER["id"]}
+    monkeypatch.setattr(access, "resolve_agent_artifact", lambda ref: dict(owned))
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"host": "hub.example.com"})
+
+    args = {"artifact_id": ARTIFACT["id"], "body": "Hello", "version": 2}
+    narrowed = ap.build_artifact_preview("mcp__agnes__artifact_comment", args, _agent_principal(frozenset()))
+    assert narrowed["readable"] is False
+    assert narrowed["artifact_title"] is None and narrowed["artifact_url"] is None
+    assert narrowed["version"] == 2, "the model's own argument is still shown; nothing from the registry is"
+
+    widened = ap.build_artifact_preview(
+        "mcp__agnes__artifact_comment", args, _agent_principal(frozenset({ARTIFACT["id"]}))
+    )
+    assert widened["readable"] is True and widened["artifact_title"] == ARTIFACT["title"]
+
+    # The owner themself (a solo session) reads it as before.
+    solo = ap.build_artifact_preview("mcp__agnes__artifact_comment", args, {"id": USER["id"], "email": USER["email"]})
+    assert solo["readable"] is True
+
+
+def test_a_co_session_cannot_preview_outside_its_intersection(monkeypatch):
+    from app.auth.session_principal import SessionPrincipal
+
+    owned = {**ARTIFACT, "owner_user_id": USER["id"]}
+    monkeypatch.setattr(access, "resolve_agent_artifact", lambda ref: dict(owned))
+    principal = SessionPrincipal(
+        session_id="chat_1",
+        participant_user_ids=[USER["id"], "u-2"],
+        participant_emails=[USER["email"], "b@example.com"],
+        intersection={"artifact": frozenset()},
+    )
+    preview = ap.build_artifact_preview("mcp__agnes__artifact_comment", {"artifact_id": ARTIFACT["id"]}, principal)
+    assert preview["readable"] is False and preview["artifact_title"] is None and preview["version"] is None
+
+
+# ---------------------------------------------------------------------------
+# access denied = nothing from the registry, not "no title"
+# ---------------------------------------------------------------------------
+
+
+def test_a_denied_artifact_leaks_no_metadata(unreadable, monkeypatch):
+    """When the artifact exists but the level is denied, the row must not
+    reach the preview at all: no head / next version, no current-version
+    sizes, no "is the title changed" comparison against the private title."""
+    repo = MagicMock()
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
+    comment = ap.build_artifact_preview(
+        "mcp__agnes__artifact_comment", {"artifact_id": ARTIFACT["id"], "body": "x"}, USER
+    )
+    assert comment["version"] is None, "the head version is registry data"
+
+    version = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update",
+        {"artifact_id": ARTIFACT["id"], "base_version": 3, "markdown": "# x", "title": "Guess"},
+        USER,
+    )
+    assert version["version"] is None and version["new_version"] is None
+    assert version["base_version"] == 3 and version["base_stale"] is None, "the model's own argument, unjudged"
+    assert version["title"] == "Guess" and version["title_changed"] is None, "unknown, not compared"
+    assert version["change"] == {"new_chars": 3, "new_lines": 1, "base_bytes": None}
+    repo.get_version.assert_not_called()
+
+
+def test_resolve_artifact_returns_nothing_on_denial(unreadable):
+    assert ap._resolve_artifact(ARTIFACT["id"], USER) is None
+
+
+# ---------------------------------------------------------------------------
+# a long body says how much is NOT shown — nothing else carries it
+# ---------------------------------------------------------------------------
+
+
+def test_a_truncated_body_reports_its_full_length(readable):
+    long_body = "x" * (ap.PREVIEW_TEXT_MAX_CHARS + 10)
+    preview = ap.build_artifact_preview(
+        "mcp__agnes__artifact_comment", {"artifact_id": ARTIFACT["id"], "body": long_body}, USER
+    )
+    assert preview["body_truncated"] is True
+    assert preview["body_total_chars"] == ap.PREVIEW_TEXT_MAX_CHARS + 10
+    short = ap.build_artifact_preview(
+        "mcp__agnes__artifact_comment", {"artifact_id": ARTIFACT["id"], "body": "hi"}, USER
+    )
+    assert short["body_truncated"] is False and short["body_total_chars"] == 2
+    none = ap.build_artifact_preview("mcp__agnes__artifact_comment", {"artifact_id": ARTIFACT["id"]}, USER)
+    assert none["body_total_chars"] is None
 
 
 # ---------------------------------------------------------------------------
@@ -491,5 +731,56 @@ def test_engine_provider_puts_the_arguments_on_the_request():
                 break
         await handle.kill()
         assert frame["arguments"] == {"artifact_id": "a1", "body": "Hi"}
+
+    asyncio.run(_run())
+
+
+def test_pump_tells_the_engine_provider_apart_by_its_credentials_flag(tmp_path, readable, monkeypatch):
+    """The kai engine names the host server ``host``; the manager passes
+    ``engine=True`` exactly when the provider provides its own credentials —
+    the same test ``_maybe_auto_allow`` uses for session grants."""
+    from app.chat.manager import Surface
+    from tests.chat_fakes import FakeWS
+    from tests.test_chat_manager import _attach_fake_live_with_fake_handle
+
+    seen: list[bool] = []
+    real = ap.attach_artifact_preview
+
+    def _spy(frame, user, *, engine=False):
+        seen.append(engine)
+        return real(frame, user, engine=engine)
+
+    monkeypatch.setattr(ap, "lookup_principal", lambda session, email: USER)
+    monkeypatch.setattr(ap, "attach_artifact_preview", _spy)
+    mgr = _manager(tmp_path)
+    mgr._provider.provides_own_credentials = True
+
+    async def _run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        live = _attach_fake_live_with_fake_handle(mgr, s.id, "u@x", ws)
+        pump = asyncio.create_task(mgr._pump_subprocess_to_ws(live))
+        live.handle.emit(
+            {
+                "type": "approval_request",
+                "request_id": "call-e",
+                "tool": "mcp__host__artifact_comment",
+                "command": "{}",
+                "reason": "engine",
+                "timeout_seconds": 300,
+                "arguments": {"artifact_id": ARTIFACT["id"], "body": "Hello"},
+            }
+        )
+        for _ in range(200):
+            if live.pending_approvals:
+                break
+            await asyncio.sleep(0.01)
+        pump.cancel()
+        try:
+            await pump
+        except asyncio.CancelledError:
+            pass
+        assert seen == [True]
+        assert live.pending_approvals["call-e"]["preview"]["kind"] == "comment"
 
     asyncio.run(_run())

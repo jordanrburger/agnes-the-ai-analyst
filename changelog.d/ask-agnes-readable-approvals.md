@@ -10,9 +10,16 @@
   a "Technical details" disclosure. The header copy reads "Nothing is posted
   until you allow it."; other tools keep their card unchanged, and so do the
   buttons and "Allow for session". The artifact companion draws the same card.
-  The `approval_request` frame carries the new `preview` object; both
-  providers put the call's `arguments` on the frame for the server to derive
-  it from, and the manager drops that key before any client sees the frame.
+  Only these three writes are previewed — a share, password, trash or purge
+  call keeps its reason and visible arguments. The title and link are
+  resolved for the session's effective identity (a co-session's or scoped
+  agent's intersection, never the owner's whole authority) under the write
+  route's own read predicate; an artifact the session cannot open contributes
+  nothing from the registry. The `approval_request` frame carries the new
+  `preview` object (web card and reconnect replay; the AG-UI stream forwards
+  its fixed field set and the plain reason only); both providers put the
+  call's `arguments` on the frame for the server to derive it from, and the
+  manager drops that key before any client sees the frame.
 - **A written comment says where it landed.** `POST /api/artifacts/{id}/comments`
   and `.../replies` (and the `artifact_comment` / `artifact_comment_reply`
   tools, `agnes artifact comment`) return `artifact_title` and `url` — the

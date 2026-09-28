@@ -1789,14 +1789,29 @@ to **post a comment** on *<title>* (version N)" — then the comment or version
 text as the document's readers would see it (title, quoted passage, note, a
 compact what-changes line for a version), a link to the current version, and
 the raw arguments behind a "Technical details" disclosure. The title and link
-are resolved by the SERVER as the session's user, through the same
-`resolve_agent_artifact` + `agent_read_level` pair as every agent read
-surface — never taken from the model's arguments, which can say anything; an
-artifact the user cannot open is named "an artifact you cannot open" and gets
-no link. `ChatManager._pump_frames` derives the `preview` in one place for
+are resolved by the SERVER for the session's **effective** identity — the
+same `content_principal` the delivered content and the broker's tool calls
+resolve for, so a co-session or a scoped agent sees its intersection, never
+the owner's whole authority — through the same `resolve_agent_artifact` +
+`agent_read_level` pair as every agent read surface; never taken from the
+model's arguments, which can say anything. An artifact the session cannot
+open is named "an artifact you cannot open", gets no link, and contributes
+nothing else from the registry (no head version, no size of the current
+version, no title comparison). A body longer than the preview bound is cut,
+and the card says how many characters cannot be previewed — the raw
+`command` is itself truncated, so it does not hold the rest. `ChatManager._pump_frames` derives the `preview` in one place for
 both providers (`app/chat/approval_preview.py`), so the native runner and the
 kai engine draw the same card, and the pending registry a reconnect replays
-carries it too. The arguments remain the truth of what runs; the preview is a
+carries it too; the AG-UI stream (`app/api/agent_sse.py`) forwards a fixed
+field set, so an `agnes chat` client gets the plain reason and the truncated
+`command` only. Exactly three tools are previewed — `artifact_comment`,
+`artifact_comment_reply`, `artifact_update`; a share, unshare, password,
+rotate-link, trash, purge or version-delete call keeps the engine's reason and
+its visible arguments, because the recipients, level and confirm flags are
+the decision there. A new version is described by the artifact's own numbers
+(`head_version` / `next_version` — the service publishes the next number
+whatever `base_version` the model built on), and a base that is not the head
+is said: "Built on version 3; the current version is 5." The arguments remain the truth of what runs; the preview is a
 reading aid derived from them. The companion chat draws the same card. After
 the write, the result's `artifact_title` and `url` (see [Comments](#comments))
 let the agent confirm "Your comment is on [<title>](<url>) (version 1)" — the

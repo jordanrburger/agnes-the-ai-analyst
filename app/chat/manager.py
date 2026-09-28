@@ -4648,16 +4648,26 @@ class ChatManager:
             if frame.get("type") == "approval_request":
                 # A readable card for an artifact write (#2983): the ONE seam
                 # both providers pass through, so the native runner and the
-                # kai engine draw the same card. Resolved as the session's
-                # owner — the title and link on the card are what the server
-                # vouches for, never what the model put in its arguments —
+                # kai engine draw the same card. Resolved for the session's
+                # EFFECTIVE identity (a co-session's or scoped agent's
+                # intersection, not the owner's whole authority) — the title
+                # and link on the card are what the server vouches for,
+                # never what the model put in its arguments —
                 # and BEFORE the fan-out, so the live card, the pending
                 # registry a reconnect replays and every other sink carry one
-                # envelope. Off the event loop: it reads the registry. A
-                # failing preview is a plain card, never a lost approval.
+                # envelope (the AG-UI stream forwards a fixed field set and
+                # carries no preview). Off the event loop: it reads the
+                # registry. A failing preview is a plain card, never a lost
+                # approval.
                 try:
-                    preview_user = await asyncio.to_thread(approval_preview.lookup_user, live.user_email)
-                    await asyncio.to_thread(approval_preview.attach_artifact_preview, frame, preview_user)
+                    principal = await asyncio.to_thread(
+                        lambda: approval_preview.lookup_principal(self._repo.get_session(live.chat_id), live.user_email)
+                    )
+                    # The engine names the host server `host`, the native
+                    # runner `agnes` — told apart the way `_maybe_auto_allow`
+                    # tells them apart for session grants.
+                    engine = getattr(self._provider, "provides_own_credentials", False) is True
+                    await asyncio.to_thread(approval_preview.attach_artifact_preview, frame, principal, engine=engine)
                 except Exception:
                     logger.warning("approval preview failed for session %s", live.chat_id, exc_info=True)
                     frame.pop("arguments", None)

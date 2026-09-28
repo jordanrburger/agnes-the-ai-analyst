@@ -400,14 +400,16 @@
        the body through the page's AST-based Markdown renderer, the raw
        arguments behind a disclosure. Anything else keeps the plain card. */
     var previewApi = window.AgnesApprovalPreview;
-    var preview = previewApi && frame_.preview && typeof frame_.preview === "object" && frame_.preview.kind
+    /* `preview` (module scope) is the BuilderPreview controller the buttons
+       below decide through — the frame's payload gets its own name. */
+    var writePreview = previewApi && frame_.preview && typeof frame_.preview === "object" && frame_.preview.kind
       ? frame_.preview : null;
-    head.textContent = preview
-      ? "Allow: " + previewApi.headline(preview) + "?"
+    head.textContent = writePreview
+      ? "Allow: " + previewApi.headline(writePreview) + "?"
       : "Allow " + String(frame_.tool || "this tool") + "?";
     card.appendChild(head);
-    if (preview) {
-      card.appendChild(previewApi.render(preview, {
+    if (writePreview) {
+      card.appendChild(previewApi.render(writePreview, {
         classPrefix: "ask-preview",
         renderMarkdownNode: window.AgnesIssueMarkdown ? window.AgnesIssueMarkdown.render : null,
       }));
@@ -416,7 +418,7 @@
       var cmd = document.createElement("pre");
       cmd.className = "ask-card__cmd";
       cmd.textContent = String(frame_.command);
-      if (preview) {
+      if (writePreview) {
         var details = document.createElement("details");
         details.className = "ask-card__details";
         var summary = document.createElement("summary");

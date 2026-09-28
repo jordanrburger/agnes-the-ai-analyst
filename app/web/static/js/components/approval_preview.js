@@ -39,12 +39,6 @@
 
   var UNREADABLE = "an artifact you cannot open";
 
-  function humanizeTool(tool) {
-    var words = String(tool || "").replace(/^artifact_/, "").replace(/[_-]+/g, " ").trim();
-    if (!words) { return "change an artifact"; }
-    return words;
-  }
-
   function isInt(value) {
     return typeof value === "number" && isFinite(value) && Math.floor(value) === value;
   }
@@ -63,10 +57,7 @@
   /** The card's header, after "Approval required · ". */
   function headline(preview) {
     if (!preview || typeof preview !== "object") { return ""; }
-    var fixed = KIND_HEADLINES[preview.kind];
-    if (fixed) { return fixed; }
-    var verb = humanizeTool(preview.tool);
-    return verb.charAt(0).toUpperCase() + verb.slice(1) + " (artifact)";
+    return KIND_HEADLINES[preview.kind] || "";
   }
 
   /** The one plain sentence, as parts: `{text, strong?, em?, href?}`. The
@@ -94,10 +85,6 @@
       parts.push({ text: " of " });
       parts.push(target);
       if (isInt(preview.version)) { parts.push({ text: " (replacing version " + preview.version + ")" }); }
-    } else {
-      parts.push({ text: humanizeTool(preview.tool), strong: true });
-      parts.push({ text: " on " });
-      parts.push(target);
     }
     parts.push({ text: "." });
     return parts;
@@ -115,9 +102,36 @@
     return text + ".";
   }
 
+  /** What a body over the server's bound says about the rest. Honest on
+   *  purpose: `command` is cut at 2 000 chars by both providers and the
+   *  manager strips `arguments`, so the remainder is inspectable NOWHERE on
+   *  the card — the notice must not point at a disclosure that lacks it. */
+  function truncatedNotice(preview) {
+    if (!preview || preview.body_truncated !== true) { return null; }
+    var shown = typeof preview.body === "string" ? preview.body.length : 0;
+    var total = isInt(preview.body_total_chars) ? preview.body_total_chars : null;
+    var what = preview.kind === "version" ? "The new version" : "The comment";
+    if (total === null || total <= shown) {
+      return what + " is longer than shown here; the rest cannot be previewed.";
+    }
+    var remaining = (total - shown).toLocaleString("en-US");
+    return what + " is longer than shown here; the remaining " + remaining + " characters cannot be previewed.";
+  }
+
+  /** The model built its version on `base_version`; the artifact's head is
+   *  `version`. Said when they differ — the service still publishes the
+   *  next number, so the reader should know the base was not current. */
+  function baseNote(preview) {
+    if (!preview || preview.kind !== "version" || preview.base_stale !== true) { return null; }
+    if (!isInt(preview.base_version) || !isInt(preview.version)) { return null; }
+    return "Built on version " + preview.base_version + "; the current version is " + preview.version + ".";
+  }
+
   /** Everything the card says, as data — what the node tests exercise. */
   function describe(preview) {
-    if (!preview || typeof preview !== "object" || !preview.kind) { return null; }
+    // Only the three kinds the server emits; an unknown kind falls back to
+    // the plain card rather than a made-up sentence.
+    if (!preview || typeof preview !== "object" || !KIND_HEADLINES[preview.kind]) { return null; }
     var out = {
       kind: preview.kind,
       headline: headline(preview),
@@ -129,7 +143,9 @@
       body: typeof preview.body === "string" && preview.body ? preview.body : null,
       bodyFormat: preview.body_format === "html" ? "html" : "markdown",
       truncated: preview.body_truncated === true,
+      truncatedNotice: truncatedNotice(preview),
       change: changeSummary(preview),
+      baseNote: baseNote(preview),
       link: preview.readable && preview.artifact_url ? String(preview.artifact_url) : null,
       linkLabel: preview.kind === "version" ? "Open current version" : "Open the artifact",
     };
@@ -189,6 +205,7 @@
       titleLine.appendChild(doc.createTextNode(d.title));
       root.appendChild(titleLine);
     }
+    if (d.baseNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.baseNote)); }
     if (d.change) { root.appendChild(el(doc, "p", prefix + "-meta", d.change)); }
 
     if (d.title && !d.titleLabel || d.quote || d.body) {
@@ -210,8 +227,8 @@
         }
         card.appendChild(body);
       }
-      if (d.truncated) {
-        card.appendChild(el(doc, "p", prefix + "-truncated", "Shown in part — the full text is in Technical details."));
+      if (d.truncatedNotice) {
+        card.appendChild(el(doc, "p", prefix + "-truncated", d.truncatedNotice));
       }
       root.appendChild(card);
     }
@@ -226,7 +243,10 @@
     return root;
   }
 
-  var api = { describe: describe, headline: headline, sentence: sentence, changeSummary: changeSummary, render: render };
+  var api = {
+    describe: describe, headline: headline, sentence: sentence, changeSummary: changeSummary,
+    truncatedNotice: truncatedNotice, render: render,
+  };
   global.AgnesApprovalPreview = api;
   if (typeof module === "object" && module && module.exports) { module.exports = api; }
 })(typeof window !== "undefined" ? window : globalThis);
