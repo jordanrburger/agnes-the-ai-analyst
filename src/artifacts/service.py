@@ -179,8 +179,19 @@ _SETTINGS_FIELDS = frozenset(
         "expiry_reminder_days",
         "expiry_remind_editors",
         "expiry_reminder_agent_id",
+        # "Ask Agnes" chat settings (migration 0170, spec §5.2): the
+        # per-artifact opt-in and the optional pinned agent.
+        "chat_enabled",
+        "chat_agent_id",
     }
 )
+
+#: Settings that are stored but not yet shown: nothing per-artifact about
+#: the companion chat is user-visible before its reader-side surfaces ship,
+#: so :meth:`ArtifactsService._public` drops these from every artifact it
+#: returns (REST, MCP and CLI all read through it) and no PATCH body, MCP
+#: argument or CLI flag accepts them. The surfaces PR deletes this set.
+_UNRELEASED_SETTINGS_FIELDS = frozenset({"chat_enabled", "chat_agent_id"})
 
 #: Days an explicit ``expiry_reminder_days`` may hold; ``0`` is "off",
 #: ``None`` is "use the instance default" and is not in this range check.
@@ -939,6 +950,31 @@ class ArtifactsService:
                         hint="ask the owner to set it; the agent runs under the owner's identity",
                     )
                 patch["expiry_reminder_agent_id"] = agent_id
+            elif name in ("chat_enabled", "chat_agent_id"):
+                # "Ask Agnes" (spec §5.2). The instance switch gates the
+                # whole feature and is read on every call: while it is off
+                # neither setting moves — not even to "off"/"clear" — so the
+                # stored row stays exactly as it was while the feature is
+                # dark. Editor level is what the settings route requires,
+                # and that is the level both settings take.
+                self._require_chat_switch()
+                if name == "chat_enabled":
+                    patch["chat_enabled"] = bool(value)
+                    continue
+                # The pinned agent lends its INSTRUCTIONS to a companion that
+                # runs as the reader, so the rule is ownership by the person
+                # making this call — not the artifact owner's agents, not one
+                # merely granted to the setter. A restricted principal
+                # (agent / co-session / data-app viewer) is not a person who
+                # owns agents and may neither set nor clear the pin.
+                if self._restricted(actor):
+                    raise ArtifactError(
+                        "chat_agent_not_owned",
+                        403,
+                        "only a signed-in person can choose the artifact's chat agent",
+                        hint="ask an Editor to set it; the agent must be one they own",
+                    )
+                patch["chat_agent_id"] = None if value is None else self._resolve_chat_agent(actor, value)
         if "instance_audience" not in patch:
             return self._decorated(self._write_settings(artifact_id, patch, bump=False, actor=actor))
         # A change of reach: same per-artifact lock as sharing and the data
@@ -975,9 +1011,7 @@ class ArtifactsService:
         """
         from app.artifacts.access import at_least
 
-        fresh = (
-            {k: v for k, v in actor.items() if k not in ("level", "is_admin")} if isinstance(actor, dict) else actor
-        )
+        fresh = {k: v for k, v in actor.items() if k not in ("level", "is_admin")} if isinstance(actor, dict) else actor
         level = self._level(fresh, artifact)
         if at_least(level, required):
             return
@@ -2431,6 +2465,8 @@ class ArtifactsService:
         row["has_password"] = bool(row.pop("password_hash", None))
         row["effective_expiry_reminder_days"] = self.effective_reminder_days(row)
         row["expiry_reminder_enforced"] = bool(self.config.get("expiry_reminders_enforce"))
+        for name in _UNRELEASED_SETTINGS_FIELDS:
+            row.pop(name, None)
         return row
 
     def effective_reminder_days(self, artifact: dict) -> int:
@@ -2462,6 +2498,57 @@ class ArtifactsService:
                 422,
                 f"no agent '{ref}' that the artifact's owner may run",
                 hint="list the owner's agents with `agnes agent list`; a shared agent is named by its id",
+            )
+        return str(agent["id"])
+
+    @staticmethod
+    def _require_chat_switch() -> None:
+        """``409 artifact_chat_disabled`` unless ``artifacts.chat.enabled`` is
+        on — read here, per call, never cached on the service (spec §5.2:
+        "read on every call")."""
+        from app.instance_config import artifact_chat_enabled
+
+        if not artifact_chat_enabled():
+            raise ArtifactError(
+                "artifact_chat_disabled",
+                409,
+                "Ask Agnes is off for this instance",
+                hint="an admin turns it on with artifacts.chat.enabled in /admin/server-config",
+            )
+
+    def _resolve_chat_agent(self, actor: Any, ref: Any) -> str:
+        """The stored ``agent_id`` for a ``chat_agent_id`` write — an agent
+        the SETTING user owns, by slug or id (spec §5.2: "an agent the
+        setting user owns"). Deliberately not
+        :meth:`_resolve_reminder_agent`: that one keys on the artifact's
+        owner and accepts granted agents, because the reminder later runs
+        AS the owner. ``422 invalid_chat_agent`` when nothing live resolves,
+        ``403 chat_agent_not_owned`` when it resolves to someone else's."""
+        from src.repositories import agents_repo
+
+        user_id = self._user_id(actor)
+        if not isinstance(ref, str) or not ref.strip():
+            raise ArtifactError("invalid_chat_agent", 422, "chat_agent_id needs an agent slug or id")
+        ref = ref.strip()
+        repo = agents_repo()
+        agent = repo.get_by_slug(user_id, ref)
+        if agent is None:
+            agent = repo.get_by_id(ref)
+            if agent is not None and agent.get("deleted_at") is not None:
+                agent = None
+        if agent is None:
+            raise ArtifactError(
+                "invalid_chat_agent",
+                422,
+                f"no agent '{ref}' among yours",
+                hint="list your agents with `agnes agent list`; name one by its slug or id",
+            )
+        if str(agent.get("owner_user_id") or "") != str(user_id):
+            raise ArtifactError(
+                "chat_agent_not_owned",
+                403,
+                f"agent '{ref}' is not yours",
+                hint="the artifact's chat agent must be one the person setting it owns",
             )
         return str(agent["id"])
 

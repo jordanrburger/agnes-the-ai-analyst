@@ -1746,6 +1746,28 @@ opens shows "Discussing: <title> (vN)" above the conversation (again when it
 is reopened), with a link back to the artifact, and pre-fills — never sends —
 a first question.
 
+#### Companion chat (in progress)
+
+Phase 2 of the same design — a companion chat opened from the reader menu and
+grounded in the artifact — is landing in pieces, storage first. What exists
+today: the instance switch `artifacts.chat.enabled` (`/admin/server-config`,
+default off, read on every call — see
+[`docs/feature-flags.md`](feature-flags.md) → *`artifacts.chat.enabled`*) and
+two per-artifact settings on the row (migration `0170`, Postgres-only):
+`chat_enabled` (the artifact's own opt-in, off by default) and `chat_agent_id`
+(an optional agent whose instructions the companion adopts). Both are written
+only through `ArtifactsService.update_settings`, at Editor level; while the
+instance switch is off every such write answers `409 artifact_chat_disabled`.
+`chat_agent_id` must name, by slug or id, a live agent the **setting** user
+owns — not one merely granted to them, and not the artifact owner's (`403
+chat_agent_not_owned`, `422 invalid_chat_agent`); an agent, co-session or
+data-app principal can neither set nor clear it. Deleting the agent clears
+the pin on every artifact naming it (the agent-delete cascade; the column has
+no foreign key because agents are soft-deleted). The settings are not yet
+shown or accepted anywhere — no API response, `PATCH` field, MCP argument, CLI
+flag or panel — until the companion profile and the reader-side surfaces
+ship; a `PATCH` that names them today ignores them.
+
 ### `artifact-publisher` skill
 
 Ported from the Hub's own skill, bundled in the built-in marketplace

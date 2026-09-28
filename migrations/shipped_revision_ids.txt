@@ -223,3 +223,4 @@
 0167_artifact_user_grants
 0168_artifact_expiry_telemetry
 0169_usage_telemetry_state
+0170_artifact_chat

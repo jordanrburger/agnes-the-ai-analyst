@@ -39,7 +39,7 @@ _PUB_COLS = (
     "comments_visible, reader_menu, design_system_ref, data_mode, data_identity_user_id, refresh_min_interval_s, "
     "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, expires_at, "
     "presentation, expiry_reminder_days, expiry_remind_editors, expiry_reminder_agent_id, expiry_revision, "
-    "created_at, updated_at"
+    "chat_enabled, chat_agent_id, created_at, updated_at"
 )
 
 #: The data settings that decide WHICH authority produces an artifact's live
@@ -97,6 +97,12 @@ _SETTINGS_WHITELIST = frozenset(
         "expiry_reminder_days",
         "expiry_remind_editors",
         "expiry_reminder_agent_id",
+        # "Ask Agnes" chat settings (migration 0170, spec §5.2). Validated
+        # by ``ArtifactsService.update_settings`` (instance switch, agent
+        # ownership); the service strips both from every returned artifact
+        # until the reader-side surfaces ship.
+        "chat_enabled",
+        "chat_agent_id",
     }
 )
 
@@ -735,6 +741,25 @@ class ArtifactsPgRepository:
             return
         statement, params = _settings_update(fields)
         conn.execute(statement, {**params, "__id": artifact_id})
+
+    def clear_chat_agent(self, agent_id: str) -> int:
+        """Unpin ``agent_id`` from every artifact whose ``chat_agent_id`` names
+        it; returns how many rows moved.
+
+        The agent-delete cascade's half of "cleared automatically if the
+        agent is deleted" (spec §5.2): the column is FK-less and agents are
+        soft-deleted, so no constraint ever does this. Exact match on the
+        stored id only — the service stores ids, never slugs.
+        """
+        with self._engine.begin() as conn:
+            result = conn.execute(
+                sa.text(
+                    "UPDATE artifacts SET chat_agent_id = NULL, updated_at = current_timestamp "
+                    "WHERE chat_agent_id = :agent_id"
+                ),
+                {"agent_id": agent_id},
+            )
+        return int(result.rowcount or 0)
 
     def rotate_share_id(self, artifact_id: str) -> str:
         """Burn the public URL and mint a new one. Returns the new share id."""

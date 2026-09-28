@@ -104,6 +104,8 @@ class FakeArtifactsRepo:
             "trashed_at": None,
             "expires_at": None,
             "presentation": "available",
+            "chat_enabled": False,
+            "chat_agent_id": None,
             "head_mode": "latest",
             "head_version": None,
             "next_version": 1,
@@ -578,6 +580,33 @@ def test_create_and_read_roundtrip(client: TestClient, fake_service, auth_header
     assert "password_hash" not in body and body["has_password"] is False
     r2 = client.get(f"/api/artifacts/{body['id']}", headers=auth_headers)
     assert r2.status_code == 200 and r2.json()["title"] == "Q3"
+
+
+def test_chat_settings_are_stored_but_never_shown_or_accepted_over_the_api(
+    client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch
+):
+    """Ask Agnes phase 2 groundwork (migration 0170): the two per-artifact
+    chat columns exist on the row but nothing per-artifact is user-visible
+    yet — no response carries them and the PATCH body ignores them, even
+    with the instance switch on."""
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    fake_repo._pubs[created_pub["id"]].update({"chat_enabled": True, "chat_agent_id": "agt-1"})
+    for body in (
+        created_pub,
+        client.get(f"/api/artifacts/{created_pub['id']}", headers=auth_headers).json(),
+        *client.get("/api/artifacts", headers=auth_headers).json()["data"],
+    ):
+        assert "chat_enabled" not in body and "chat_agent_id" not in body
+    r = client.patch(
+        f"/api/artifacts/{created_pub['id']}",
+        json={"title": "Renamed", "chat_enabled": False, "chat_agent_id": None},
+        headers=auth_headers,
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["title"] == "Renamed"
+    assert "chat_enabled" not in r.json() and "chat_agent_id" not in r.json()
+    row = fake_repo._pubs[created_pub["id"]]
+    assert row["chat_enabled"] is True and row["chat_agent_id"] == "agt-1"
 
 
 def test_non_visible_artifact_is_404_not_403(client: TestClient, other_user_headers, created_pub):
