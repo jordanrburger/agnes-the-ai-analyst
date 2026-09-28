@@ -8,12 +8,20 @@ from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
-from fastapi import FastAPI
+from fastapi import APIRouter, FastAPI
 from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
 from app.branding import DEFAULT_BRAND_PATH
 from app.web import spa
+from app.web.spa import (
+    ENTITIES,
+    EntityLookup,
+    SpaRoute,
+    anchor_param_routes,
+    build_spa_router,
+    load_spa_routes,
+)
 
 
 def _brand(path: Path) -> SimpleNamespace:
@@ -32,6 +40,8 @@ ROUTES = (
     spa.SpaRoute(path="/admin/gated", spa=True, title="Gated", guard="always_off"),
     spa.SpaRoute(path="/me", spa=True, title="Me", chrome="app", admin=False),
     spa.SpaRoute(path="/admin/still-jinja", spa=False, title="Jinja"),
+    spa.SpaRoute(path="/admin/things/{thing_id}", spa=True, title="Thing", entity="always_exists"),
+    spa.SpaRoute(path="/admin/other-things/{thing_id}", spa=True, title="Other thing", entity="never_exists"),
 )
 
 
@@ -84,6 +94,81 @@ def test_load_spa_routes_rejects_duplicate_paths(tmp_path: Path) -> None:
     p.write_text(json.dumps({"routes": [{"path": "/x", "spa": True}, {"path": "/x", "spa": False}]}))
     with pytest.raises(ValueError, match="duplicate path"):
         spa.load_spa_routes(p)
+
+
+# ---------------------------------------------------------------- path parameters
+
+
+def test_param_route_requires_entity(tmp_path: Path) -> None:
+    p = tmp_path / "routes.json"
+    p.write_text(json.dumps({"routes": [{"path": "/admin/things/{thing_id}", "spa": True}]}))
+    with pytest.raises(ValueError, match="entity"):
+        load_spa_routes(p)
+
+
+def test_param_route_allows_one_parameter_only(tmp_path: Path) -> None:
+    p = tmp_path / "routes.json"
+    p.write_text(json.dumps({"routes": [{"path": "/a/{x}/b/{y}", "spa": True, "entity": "data_package"}]}))
+    with pytest.raises(ValueError, match="one path parameter"):
+        load_spa_routes(p)
+
+
+def test_unknown_entity_is_rejected(tmp_path: Path) -> None:
+    p = tmp_path / "routes.json"
+    p.write_text(json.dumps({"routes": [{"path": "/a/{x}", "spa": True, "entity": "nope"}]}))
+    with pytest.raises(ValueError, match="entity"):
+        load_spa_routes(p)
+
+
+def test_param_handler_name_is_an_identifier() -> None:
+    route = SpaRoute(path="/admin/data-packages/{package_id}", spa=True, entity="data_package")
+    (api_route,) = build_spa_router([route]).routes
+    assert api_route.endpoint.__name__.isidentifier()
+
+
+def test_anchor_puts_param_route_after_literal_siblings() -> None:
+    from fastapi.responses import PlainTextResponse
+
+    web = APIRouter()
+
+    @web.get("/admin/things/new", response_class=PlainTextResponse)
+    def new():
+        return "builder"
+
+    @web.get("/admin/things/{thing_id}", response_class=PlainTextResponse)
+    def detail(thing_id: str):
+        return "jinja"
+
+    route = SpaRoute(path="/admin/things/{thing_id}", spa=True, entity="always_exists")
+    app = FastAPI()
+    app.include_router(build_spa_router([route]))
+    app.include_router(web)
+    anchor_param_routes(app)
+    paths = [getattr(r, "path", None) for r in app.router.routes]
+    spa_at = next(i for i, r in enumerate(app.router.routes) if getattr(r, "name", "").startswith("spa:"))
+    # The spa route and its jinja twin share the identical `.path` string
+    # ("/admin/things/{thing_id}"), so `paths.index(...)` on that value alone
+    # cannot tell them apart — it always resolves to whichever comes first.
+    # Find the jinja twin by name instead to check both halves of the
+    # ordering: the literal sibling wins first (still reachable, never
+    # shadowed), and the spa route sits immediately before its own twin.
+    jinja_at = next(i for i, r in enumerate(app.router.routes) if getattr(r, "name", "") == "detail")
+    assert paths.index("/admin/things/new") < spa_at < jinja_at
+
+
+def test_missing_id_answers_the_same_404_as_jinja(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(ENTITIES, "always_exists", EntityLookup(lambda _id: True, "x_not_found"))
+    monkeypatch.setitem(ENTITIES, "never_exists", EntityLookup(lambda _id: False, "thing_not_found"))
+    r = shell_app.get("/admin/other-things/gone")
+    assert r.status_code == 404
+    assert r.json()["detail"] == "thing_not_found"
+
+
+def test_existing_id_renders_the_shell(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setitem(ENTITIES, "always_exists", EntityLookup(lambda _id: True, "x_not_found"))
+    monkeypatch.setitem(ENTITIES, "never_exists", EntityLookup(lambda _id: False, "thing_not_found"))
+    r = shell_app.get("/admin/things/pkg_1")
+    assert r.status_code == 200
 
 
 # ---------------------------------------------------------------- brand tokens
@@ -237,8 +322,46 @@ def test_build_bootstrap_shape(monkeypatch: pytest.MonkeyPatch) -> None:
             {"path": "/admin/gated", "spa": True},
             {"path": "/me", "spa": True},
             {"path": "/admin/still-jinja", "spa": False},
+            {"path": "/admin/things/{thing_id}", "spa": True, "literal_siblings": []},
+            {"path": "/admin/other-things/{thing_id}", "spa": True, "literal_siblings": []},
         ],
     }
+
+
+def test_literal_siblings_lists_only_literal_get_paths_the_template_matches() -> None:
+    from fastapi.responses import PlainTextResponse
+
+    web = APIRouter()
+
+    @web.get("/admin/things/new", response_class=PlainTextResponse)
+    def new():
+        return "builder"
+
+    @web.post("/admin/things/bulk", response_class=PlainTextResponse)
+    def bulk():
+        return "post only"
+
+    @web.get("/admin/things/{thing_id}/edit", response_class=PlainTextResponse)
+    def edit(thing_id: str):
+        return "two segments"
+
+    @web.get("/admin/things/{thing_id}", response_class=PlainTextResponse)
+    def detail(thing_id: str):
+        return "jinja twin"
+
+    app = FastAPI()
+    app.include_router(web)
+    assert spa.literal_siblings(app.router.routes, "/admin/things/{thing_id}") == ["/admin/things/new"]
+
+
+def test_build_bootstrap_carries_literal_siblings_for_a_param_route(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spa, "get_instance_name", lambda: "Acme Analyst")
+    data = spa.build_bootstrap(
+        PLAIN_USER, "tok", ROUTES[2], list(ROUTES), {"/admin/things/{thing_id}": ["/admin/things/new"]}
+    )
+    by_path = {r["path"]: r for r in data["routes"]}
+    assert by_path["/admin/things/{thing_id}"]["literal_siblings"] == ["/admin/things/new"]
+    assert "literal_siblings" not in by_path["/me"]
 
 
 # ---------------------------------------------------------------- shell rendering
@@ -356,9 +479,34 @@ def test_an_unusable_dev_server_falls_back_to_the_built_bundle(
 def test_real_route_list_is_valid() -> None:
     routes = spa.load_spa_routes()
     assert any(r.path == "/admin/knowledge-digests" for r in routes)
-def test_dev_server_is_ignored_outside_local_dev_mode(
-    shell_app: TestClient, monkeypatch: pytest.MonkeyPatch
-) -> None:
+
+
+def test_real_app_keeps_every_literal_sibling_ahead_of_its_param_route(seeded_app) -> None:
+    """No new `create_app()`: reuses the session-shared app `seeded_app` already
+    built, and checks the anchoring `anchor_param_routes` does at startup — the
+    guard that keeps a path like `/admin/data-packages/new` reachable forever
+    once a sibling `spa: true` param route exists."""
+    routes = seeded_app["client"].app.router.routes
+    for i, route in enumerate(routes):
+        # `.name`/`.path` are present-but-None on some route types (e.g. a
+        # `Mount`), which a bare `getattr(..., default)` does not catch.
+        name = getattr(route, "name", "") or ""
+        path = getattr(route, "path", None)
+        if not (name.startswith("spa:") and path and "{" in path):
+            continue
+        # A LITERAL sibling the template would swallow (`/x/new` under `/x/{id}`).
+        # The Jinja twin shares the template itself, so it is not literal and sits
+        # after the SPA route by design: that is what the flip is.
+        for later in routes[i + 1 :]:
+            later_path = getattr(later, "path", None)
+            if not later_path or "{" in later_path or "GET" not in (getattr(later, "methods", None) or ()):
+                continue
+            assert not route.path_regex.fullmatch(later_path), (
+                f"literal route {later_path!r} comes after the spa: route {path!r} that would swallow it"
+            )
+
+
+def test_dev_server_is_ignored_outside_local_dev_mode(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
     """The variable names the origin the page loads its scripts from. A deployed
     instance has no Vite server to point at, so the value is not read there at
     all — the built bundle answers, as if it had never been set."""

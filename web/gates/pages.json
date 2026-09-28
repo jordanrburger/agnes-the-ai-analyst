@@ -550,6 +550,12 @@
       "path": "/whats-new",
       "maxDiffRatio": 0.001,
       "masks": []
+    },
+    {
+      "path": "/admin/data-packages/{package_id}",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "seed": "data-package"
     }
   ]
 }
