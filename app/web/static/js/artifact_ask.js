@@ -399,7 +399,7 @@
        same readable block /chat draws (components/approval_preview.js),
        the body through the page's AST-based Markdown renderer, the raw
        arguments behind a disclosure. Anything else keeps the plain card. */
-    var previewApi = window.AgnesApprovalPreview;
+    var previewApi = window.ArtifactApprovalPreview;
     /* `preview` (module scope) is the BuilderPreview controller the buttons
        below decide through — the frame's payload gets its own name. */
     var writePreview = previewApi && frame_.preview && typeof frame_.preview === "object" && frame_.preview.kind
@@ -411,6 +411,7 @@
     if (writePreview) {
       card.appendChild(previewApi.render(writePreview, {
         classPrefix: "ask-preview",
+        brand: window.AGNES_BRAND_SHORT,
         renderMarkdownNode: window.AgnesIssueMarkdown ? window.AgnesIssueMarkdown.render : null,
       }));
     }

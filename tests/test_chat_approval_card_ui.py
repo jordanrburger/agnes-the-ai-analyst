@@ -149,10 +149,29 @@ def test_reply_and_version_and_generic_writes():
     )
     assert res["reply"]["headline"] == "Reply to a comment"
     assert _sentence_text(res["reply"]) == "Agnes wants to reply to a comment on Infra cost review."
+    named = _describe(
+        {
+            "r": {
+                "kind": "reply",
+                "tool": "artifact_comment_reply",
+                "readable": True,
+                "artifact_title": "Infra cost review",
+                "artifact_url": None,
+                "thread_id": "pct_1",
+                "thread_label": "Round 1 <b>x</b>",
+                "body": "Agreed.",
+                "body_format": "markdown",
+            }
+        }
+    )["r"]
+    assert _sentence_text(named) == "Agnes wants to reply to the comment “Round 1 <b>x</b>” on Infra cost review."
+    label = next(p for p in named["sentence"] if p.get("quote"))
+    assert label["text"] == "Round 1 <b>x</b>", "the thread label is its own text part, never markup"
 
     v = res["version"]
     assert v["headline"] == "Publish a new version"
     assert _sentence_text(v) == "Agnes wants to publish version 6 of Infra cost review (replacing version 5)."
+    assert v["sourceNote"] is None
     assert v["baseNote"] == "Built on version 3; the current version is 5.", "a stale base is said, not hidden"
     assert v["note"] == "Added September numbers"
     assert v["title"] == "Infra cost review — October" and v["titleLabel"] == "New title"
@@ -254,7 +273,7 @@ def test_render_puts_every_preview_string_in_a_text_node():
 
 def test_component_exposes_one_global_and_works_without_a_window():
     src = _read(COMPONENT)
-    assert "global.AgnesApprovalPreview = api" in src
+    assert "global.ArtifactApprovalPreview = api" in src
     assert 'typeof window !== "undefined" ? window : globalThis' in src
 
 
@@ -268,11 +287,11 @@ def _render_approval_request() -> str:
 
 def test_chat_card_headlines_the_write_and_renders_the_preview():
     fn = _render_approval_request()
-    assert "const previewApi = window.AgnesApprovalPreview;" in fn
+    assert "const previewApi = window.ArtifactApprovalPreview;" in fn
     assert "`Approval required · ${previewApi.headline(preview)}`" in fn
     # The body goes through the SAME sanitising renderer as assistant text.
-    assert fn.count("previewApi.render(preview, { renderMarkdown: renderMarkdownSafe })") == 2, (
-        "with and without a command block"
+    assert fn.count("previewApi.render(preview, { renderMarkdown: renderMarkdownSafe, brand: _brandName() })") == 2, (
+        "with and without a command block; the brand comes from chat.js's own seam"
     )
     # A plan card is untouched: the preview branch is gated on `!planText`.
     assert "!planText && previewApi && frame.preview" in fn
@@ -329,12 +348,13 @@ def test_chat_css_styles_the_preview_with_tokens_only():
 def test_companion_card_uses_the_same_component():
     js = _read(ASK_JS)
     fn = js[js.index("function approvalCard(frame_)") : js.index("/* ---- open in full chat")]
-    assert "var previewApi = window.AgnesApprovalPreview;" in fn
+    assert "var previewApi = window.ArtifactApprovalPreview;" in fn
     assert '"Allow: " + previewApi.headline(writePreview) + "?"' in fn
     # The frame's payload never shadows the page-level `preview` controller
     # the buttons decide through (review round 1, P2).
     assert not re.search(r"\bvar preview\b", fn) and "preview.decideApproval(frame_.request_id" in fn
     assert 'classPrefix: "ask-preview"' in fn
+    assert "brand: window.AGNES_BRAND_SHORT" in fn, "the companion reads the page's stamped brand"
     # The companion's Markdown renderer is the AST-based one (no innerHTML).
     assert "renderMarkdownNode: window.AgnesIssueMarkdown ? window.AgnesIssueMarkdown.render : null" in fn
     assert 'summary.textContent = "Technical details";' in fn
@@ -534,3 +554,64 @@ def test_render_executes_with_hostile_input_and_only_text_nodes():
     # No renderer: no innerHTML at all; the body is text inside <pre><code>.
     assert res["b_inner"] == 0
     assert res["b_pre"] == ["<img src=x onerror=alert(1)>"]
+
+
+# ── brand seam, pinned head, HTML + source ──────────────────────────────────
+
+
+def test_sentence_uses_the_instance_brand():
+    """White-labelled instances never introduce the agent as "Agnes": the
+    caller hands in the brand from its own seam (`_brandName()` in chat.js,
+    `window.AGNES_BRAND_SHORT` on the companion page)."""
+    script = (
+        f"const api = require({json.dumps(str(COMPONENT.resolve()))});\n"
+        "const p = {kind: 'comment', tool: 'artifact_comment', readable: false, version: 1};\n"
+        "process.stdout.write(JSON.stringify([api.describe(p, {brand: 'Zenith Analytics'}).sentence[0].text, "
+        "api.describe(p, {}).sentence[0].text, api.describe(p, {brand: ''}).sentence[0].text]));\n"
+    )
+    assert json.loads(_node(script)) == ["Zenith Analytics wants to ", "Agnes wants to ", "Agnes wants to "]
+    src = _read(COMPONENT)
+    assert "global.ArtifactApprovalPreview = api" in src and "AgnesApprovalPreview" not in src
+    assert "AgnesApprovalPreview" not in _read(CHAT_JS) and "AgnesApprovalPreview" not in _read(ASK_JS)
+    html = _read(ASK_HTML)
+    assert "window.AGNES_BRAND_SHORT = {{ (instance_brand_short or 'Agnes') | tojson }};" in html
+
+
+def test_pinned_head_and_markdown_source_are_said():
+    res = _describe(
+        {
+            "pinned": {
+                "kind": "version",
+                "tool": "artifact_update",
+                "readable": True,
+                "artifact_title": "Infra cost review",
+                "artifact_url": None,
+                "version": 3,
+                "new_version": 6,
+                "head_pinned": True,
+                "base_version": 3,
+                "base_stale": False,
+                "body": "x",
+                "body_format": "markdown",
+            },
+            "html": {
+                "kind": "version",
+                "tool": "artifact_update",
+                "readable": True,
+                "artifact_title": "Infra cost review",
+                "artifact_url": None,
+                "version": 5,
+                "new_version": 6,
+                "head_pinned": False,
+                "body": "<h1>x</h1>",
+                "body_format": "html",
+                "markdown_source_provided": True,
+            },
+        }
+    )
+    assert _sentence_text(res["pinned"]) == (
+        "Agnes wants to publish version 6 of Infra cost review (readers keep seeing pinned version 3)."
+    )
+    assert _sentence_text(res["html"]) == "Agnes wants to publish version 6 of Infra cost review (replacing version 5)."
+    assert res["html"]["sourceNote"] == "HTML page; the Markdown source is kept alongside it."
+    assert res["html"]["bodyFormat"] == "html"

@@ -361,12 +361,19 @@ def test_text_fields_are_bounded(readable):
     long_body = "x" * (ap.PREVIEW_TEXT_MAX_CHARS + 10)
     preview = ap.build_artifact_preview(
         "mcp__agnes__artifact_comment",
-        {"artifact_id": ARTIFACT["id"], "body": long_body, "title": "t" * 500, "quote": "q" * 5000},
+        {"artifact_id": ARTIFACT["id"], "body": long_body, "title": "t" * 600, "quote": "q" * 5000},
         USER,
     )
     assert len(preview["body"]) == ap.PREVIEW_TEXT_MAX_CHARS and preview["body_truncated"] is True
-    assert len(preview["title"]) == 200
-    assert len(preview["quote"]) == 1000
+    # The caps are the INPUT limits (VersionSubmit title 500, selector quote
+    # 2 000): anything longer is refused by the route, so nothing a run
+    # would accept is ever cut silently (Devin #4).
+    assert len(preview["title"]) == 500 and preview["title_truncated"] is True
+    assert len(preview["quote"]) == 2000 and preview["quote_truncated"] is True
+    ok = ap.build_artifact_preview(
+        "mcp__agnes__artifact_comment", {"artifact_id": ARTIFACT["id"], "title": "t" * 500, "quote": "q" * 2000}, USER
+    )
+    assert ok["title_truncated"] is False and ok["quote_truncated"] is False
 
 
 def test_non_string_arguments_are_ignored_not_crashed(readable):
@@ -656,7 +663,7 @@ def test_a_denied_artifact_leaks_no_metadata(unreadable, monkeypatch):
 
 
 def test_resolve_artifact_returns_nothing_on_denial(unreadable):
-    assert ap._resolve_artifact(ARTIFACT["id"], USER) is None
+    assert ap._resolve_artifact(ARTIFACT["id"], USER) == (None, None)
 
 
 # ---------------------------------------------------------------------------
@@ -782,5 +789,161 @@ def test_pump_tells_the_engine_provider_apart_by_its_credentials_flag(tmp_path, 
             pass
         assert seen == [True]
         assert live.pending_approvals["call-e"]["preview"]["kind"] == "comment"
+
+    asyncio.run(_run())
+
+
+# ---------------------------------------------------------------------------
+# Devin round: what is published, pinned heads, the reply's target thread
+# ---------------------------------------------------------------------------
+
+
+def test_html_with_markdown_source_previews_the_html_that_is_published(readable, monkeypatch):
+    """`artifact_update(html=…, markdown_source=…)` publishes the HTML; the
+    Markdown is kept alongside as source. Previewing the Markdown would show
+    readers something they never get (Devin #1)."""
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: MagicMock(get_version=lambda *a: None))
+    preview = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update",
+        {"artifact_id": ARTIFACT["id"], "base_version": 5, "html": "<h1>Published</h1>", "markdown_source": "# Source"},
+        USER,
+    )
+    assert preview["body_format"] == "html" and preview["body"] == "<h1>Published</h1>"
+    assert preview["markdown_source_provided"] is True
+    assert preview["change"]["new_chars"] == len("<h1>Published</h1>")
+    md_only = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "markdown": "# Only"}, USER
+    )
+    assert md_only["body_format"] == "markdown" and md_only["markdown_source_provided"] is False
+
+
+def test_a_pinned_head_is_reported_so_the_card_does_not_promise_a_replacement(monkeypatch):
+    pinned = {**ARTIFACT, "head_mode": "pinned", "head_version": 3, "next_version": 6}
+    monkeypatch.setattr(access, "resolve_agent_artifact", lambda ref: dict(pinned))
+    monkeypatch.setattr(access, "effective_level", lambda user, artifact: "read")
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"host": "hub.example.com"})
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: MagicMock(get_version=lambda *a: None))
+    preview = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "base_version": 3, "markdown": "x"}, USER
+    )
+    assert preview["version"] == 3 and preview["new_version"] == 6 and preview["head_pinned"] is True
+    assert preview["base_stale"] is False
+    latest = {**ARTIFACT, "head_mode": "latest"}
+    monkeypatch.setattr(access, "resolve_agent_artifact", lambda ref: dict(latest))
+    preview = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "markdown": "x"}, USER
+    )
+    assert preview["head_pinned"] is False
+    unreadable = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update", {"artifact_id": "nope!", "markdown": "x"}, USER
+    )
+    assert unreadable["head_pinned"] is None
+
+
+def test_a_reply_names_the_thread_it_answers(readable, monkeypatch):
+    """A reply card must say WHICH comment: the thread's title, else the
+    first words of its body — resolved by the server as the session's
+    principal through the service's own visibility rule (Devin #3)."""
+    seen: list[tuple] = []
+
+    def _load(artifact, user, level, thread_id):
+        seen.append((artifact["id"], user, level, thread_id))
+        return {"id": thread_id, "title": None, "body": "The **total** for August looks off by a lot, see row 4 " * 3}
+
+    monkeypatch.setattr(ap, "_load_thread", _load)
+    preview = ap.build_artifact_preview(
+        "mcp__agnes__artifact_comment_reply",
+        {"artifact_id": ARTIFACT["id"], "thread_id": "pct_1", "body": "Agreed."},
+        USER,
+    )
+    assert seen == [(ARTIFACT["id"], USER, "read", "pct_1")]
+    assert preview["thread_label"].startswith("The **total** for August looks off")
+    assert len(preview["thread_label"]) <= ap.THREAD_LABEL_MAX_CHARS + 1
+    assert preview["thread_label"].endswith("…")
+
+    monkeypatch.setattr(ap, "_load_thread", lambda *a: {"id": "pct_2", "title": "Round 1", "body": "long"})
+    titled = ap.build_artifact_preview(
+        "mcp__agnes__artifact_comment_reply", {"artifact_id": ARTIFACT["id"], "thread_id": "pct_2", "body": "x"}, USER
+    )
+    assert titled["thread_label"] == "Round 1"
+
+    monkeypatch.setattr(ap, "_load_thread", lambda *a: None)
+    unknown = ap.build_artifact_preview(
+        "mcp__agnes__artifact_comment_reply", {"artifact_id": ARTIFACT["id"], "thread_id": "pct_3", "body": "x"}, USER
+    )
+    assert unknown["thread_label"] is None and unknown["thread_id"] == "pct_3"
+
+
+def test_the_thread_is_not_looked_up_for_an_unreadable_artifact(unreadable, monkeypatch):
+    calls: list = []
+    monkeypatch.setattr(ap, "_load_thread", lambda *a: calls.append(a) or {"id": "x", "title": "T"})
+    preview = ap.build_artifact_preview(
+        "mcp__agnes__artifact_comment_reply", {"artifact_id": ARTIFACT["id"], "thread_id": "pct_1"}, USER
+    )
+    assert calls == [] and preview["thread_label"] is None
+
+
+def test_load_thread_goes_through_the_service_as_the_principal(monkeypatch):
+    """The visibility rule is the service's (`get_comment` → 404 for a
+    hidden thread), never a raw repository read."""
+    svc = MagicMock()
+    svc.get_comment.return_value = {"id": "pct_1", "title": "T", "body": "b"}
+    monkeypatch.setattr("src.artifacts.service.service", lambda: svc)
+    principal = _agent_principal(frozenset({ARTIFACT["id"]}))
+    row = ap._load_thread(dict(ARTIFACT), principal, "read", "pct_1")
+    assert row == {"id": "pct_1", "title": "T", "body": "b"}
+    actor = svc.get_comment.call_args.kwargs["actor"]
+    assert actor["principal"] is principal and actor["level"] == "read" and actor["id"] == USER["id"]
+    assert svc.get_comment.call_args.kwargs == {"actor": actor, "artifact_id": ARTIFACT["id"], "thread_id": "pct_1"}
+
+    svc.get_comment.side_effect = RuntimeError("hidden")
+    assert ap._load_thread(dict(ARTIFACT), principal, "read", "pct_1") is None
+
+
+# ---------------------------------------------------------------------------
+# CI: the pump never pays the identity lookups for a non-artifact tool
+# ---------------------------------------------------------------------------
+
+
+def test_pump_skips_the_identity_lookups_for_non_artifact_tools(tmp_path, monkeypatch):
+    """A Bash approval used to trigger a session + user lookup (two thread
+    hops) before the card was registered — pure cost, and under CI load it
+    pushed the registration past what waiting tests allow."""
+    from app.chat.manager import Surface
+    from tests.chat_fakes import FakeWS
+    from tests.test_chat_manager import _attach_fake_live_with_fake_handle
+
+    calls: list = []
+    monkeypatch.setattr(ap, "lookup_principal", lambda session, email: calls.append(email))
+    mgr = _manager(tmp_path)
+
+    async def _run():
+        s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
+        ws = FakeWS()
+        live = _attach_fake_live_with_fake_handle(mgr, s.id, "u@x", ws)
+        pump = asyncio.create_task(mgr._pump_subprocess_to_ws(live))
+        live.handle.emit(
+            {
+                "type": "approval_request",
+                "request_id": "appr-b",
+                "tool": "Bash",
+                "command": "rm -rf build",
+                "reason": "hook asked",
+                "timeout_seconds": 300,
+                "arguments": {"command": "rm -rf build"},
+            }
+        )
+        for _ in range(200):
+            if live.pending_approvals:
+                break
+            await asyncio.sleep(0.01)
+        pump.cancel()
+        try:
+            await pump
+        except asyncio.CancelledError:
+            pass
+        card = live.pending_approvals["appr-b"]
+        assert "arguments" not in card and "preview" not in card and card["reason"] == "hook asked"
+        assert calls == [], "no identity lookup for a Bash approval"
 
     asyncio.run(_run())

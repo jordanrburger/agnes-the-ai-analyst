@@ -38,6 +38,10 @@
   };
 
   var UNREADABLE = "an artifact you cannot open";
+  /* The product name comes from the caller's brand seam (`_brandName()` in
+     chat.js, the page's `window.AGNES_BRAND_SHORT` on the companion): a
+     white-labelled instance never introduces its agent as Agnes. */
+  var DEFAULT_BRAND = "Agnes";
 
   function isInt(value) {
     return typeof value === "number" && isFinite(value) && Math.floor(value) === value;
@@ -60,12 +64,13 @@
     return KIND_HEADLINES[preview.kind] || "";
   }
 
-  /** The one plain sentence, as parts: `{text, strong?, em?, href?}`. The
+  /** The one plain sentence, as parts: `{text, strong?, em?, quote?, href?}`. The
    *  artifact title is ALWAYS its own part (never concatenated into another
    *  string), which is what lets `render` put it in a text node and the
    *  tests assert that a hostile title never becomes markup. */
-  function sentence(preview) {
-    var parts = [{ text: "Agnes wants to " }];
+  function sentence(preview, brand) {
+    var who = typeof brand === "string" && brand.trim() ? brand.trim() : DEFAULT_BRAND;
+    var parts = [{ text: who + " wants to " }];
     var kind = preview.kind;
     var target = preview.readable && preview.artifact_title
       ? { text: String(preview.artifact_title), em: true, href: preview.artifact_url || null }
@@ -77,14 +82,31 @@
       if (isInt(preview.version)) { parts.push({ text: " (version " + preview.version + ")" }); }
     } else if (kind === "reply") {
       parts.push({ text: "reply", strong: true });
-      parts.push({ text: " to a comment on " });
+      var threadLabel = typeof preview.thread_label === "string" && preview.thread_label ? preview.thread_label : null;
+      if (threadLabel) {
+        // The label is its OWN part (text node), like the title: it is
+        // author-written comment text.
+        parts.push({ text: " to the comment \u201c" });
+        parts.push({ text: threadLabel, quote: true });
+        parts.push({ text: "\u201d on " });
+      } else {
+        parts.push({ text: " to a comment on " });
+      }
       parts.push(target);
     } else if (kind === "version") {
       var label = isInt(preview.new_version) ? "publish version " + preview.new_version : "publish a new version";
       parts.push({ text: label, strong: true });
       parts.push({ text: " of " });
       parts.push(target);
-      if (isInt(preview.version)) { parts.push({ text: " (replacing version " + preview.version + ")" }); }
+      if (isInt(preview.version)) {
+        // A pinned head keeps serving the pinned version: publishing does
+        // NOT replace what readers see, and the card must not say it does.
+        parts.push({
+          text: preview.head_pinned === true
+            ? " (readers keep seeing pinned version " + preview.version + ")"
+            : " (replacing version " + preview.version + ")",
+        });
+      }
     }
     parts.push({ text: "." });
     return parts;
@@ -128,14 +150,18 @@
   }
 
   /** Everything the card says, as data — what the node tests exercise. */
-  function describe(preview) {
+  function describe(preview, opts) {
+    opts = opts || {};
     // Only the three kinds the server emits; an unknown kind falls back to
     // the plain card rather than a made-up sentence.
     if (!preview || typeof preview !== "object" || !KIND_HEADLINES[preview.kind]) { return null; }
     var out = {
       kind: preview.kind,
       headline: headline(preview),
-      sentence: sentence(preview),
+      sentence: sentence(preview, opts.brand),
+      sourceNote: preview.kind === "version" && preview.body_format === "html" && preview.markdown_source_provided === true
+        ? "HTML page; the Markdown source is kept alongside it."
+        : null,
       title: typeof preview.title === "string" && preview.title ? preview.title : null,
       titleLabel: null,
       quote: typeof preview.quote === "string" && preview.quote ? preview.quote : null,
@@ -169,7 +195,7 @@
     opts = opts || {};
     var doc = opts.document || global.document;
     var prefix = opts.classPrefix || "cloud-chat-approval-preview";
-    var d = describe(preview);
+    var d = describe(preview, opts);
     var root = el(doc, "div", prefix);
     if (!d) { return root; }
     root.setAttribute("data-approval-preview-kind", d.kind);
@@ -184,6 +210,8 @@
         node.setAttribute("rel", "noopener");
       } else if (part.strong) {
         node = el(doc, "strong", null, part.text);
+      } else if (part.quote) {
+        node = el(doc, "span", prefix + "-thread", part.text);
       } else if (part.em) {
         node = el(doc, "em", null, part.text);
       } else {
@@ -206,6 +234,7 @@
       root.appendChild(titleLine);
     }
     if (d.baseNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.baseNote)); }
+    if (d.sourceNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.sourceNote)); }
     if (d.change) { root.appendChild(el(doc, "p", prefix + "-meta", d.change)); }
 
     if (d.title && !d.titleLabel || d.quote || d.body) {
@@ -247,6 +276,6 @@
     describe: describe, headline: headline, sentence: sentence, changeSummary: changeSummary,
     truncatedNotice: truncatedNotice, render: render,
   };
-  global.AgnesApprovalPreview = api;
+  global.ArtifactApprovalPreview = api;
   if (typeof module === "object" && module && module.exports) { module.exports = api; }
 })(typeof window !== "undefined" ? window : globalThis);

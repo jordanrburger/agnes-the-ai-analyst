@@ -61,9 +61,16 @@ ARTIFACT_APPROVAL_REASON = "Nothing is posted until you allow it."
 #: Bound on the comment / version text carried by the preview. The full
 #: arguments still run; the card says how much it does not show.
 PREVIEW_TEXT_MAX_CHARS = 20_000
-_TITLE_MAX_CHARS = 200
-_QUOTE_MAX_CHARS = 1_000
+#: The INPUT limits of the routes being previewed (``VersionSubmit.title``
+#: 500, ``CommentCreate.title`` 200, a selector's ``exact`` 2 000, a version
+#: ``note`` 500): anything longer is refused by the run, so nothing a run
+#: would accept is cut here — and a cut is reported, never silent.
+_TITLE_MAX_CHARS = 500
+_QUOTE_MAX_CHARS = 2_000
 _NOTE_MAX_CHARS = 500
+#: A reply card names the thread it answers: its title, else the first
+#: words of its body, cut with an ellipsis.
+THREAD_LABEL_MAX_CHARS = 80
 
 #: MCP server segments, per provider — pinned equal to the grants module's
 #: constants by a test so the two cannot drift: the native runner spawns
@@ -139,15 +146,15 @@ def _int(value: Any) -> int | None:
     return None
 
 
-def _resolve_artifact(ref: Any, user: Any) -> dict | None:
-    """The artifact the ``artifact_id`` argument names — an id, a share id
-    or a reader link, exactly what the tools accept — IF the session may
-    read it under the write route's own predicate; else ``None``. A row is
-    returned only when readable, so nothing derived from it can leak, and
-    every failure reads as "cannot open": the preview must never break the
-    approval."""
+def _resolve_artifact(ref: Any, user: Any) -> tuple[dict | None, str | None]:
+    """``(artifact, level)`` for the ``artifact_id`` argument — an id, a
+    share id or a reader link, exactly what the tools accept — IF the
+    session may read it under the write route's own predicate; else
+    ``(None, None)``. A row is returned only when readable, so nothing
+    derived from it can leak, and every failure reads as "cannot open": the
+    preview must never break the approval."""
     if user is None or not isinstance(ref, str) or not ref.strip():
-        return None
+        return None, None
     try:
         from app.artifacts import access
         from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
@@ -155,20 +162,53 @@ def _resolve_artifact(ref: Any, user: Any) -> dict | None:
         try:
             _kind, token = parse_artifact_ref(ref)
         except ArtifactRefError:
-            return None
+            return None, None
         artifact = access.resolve_agent_artifact(token)
         if not artifact:
-            return None
+            return None, None
         # `effective_level`, not `agent_read_level`: the comment / version
         # routes gate with `require_artifact_level("read")`, which never
         # opens a public artifact by its share id the way the read surfaces
         # do — a card must not promise a write that the run then refuses.
-        if access.effective_level(user, artifact) is None:
-            return None
-        return artifact
+        level = access.effective_level(user, artifact)
+        if level is None:
+            return None, None
+        return artifact, level
     except Exception:
         logger.debug("artifact approval preview: resolution failed", exc_info=True)
+        return None, None
+
+
+def _load_thread(artifact: dict, user: Any, level: str | None, thread_id: str) -> dict | None:
+    """The thread a reply answers, through the service's own visibility rule
+    (``get_comment`` refuses a thread this principal may not see) — never a
+    raw repository read. ``None`` on anything but a visible thread."""
+    try:
+        from app.api.artifacts import _actor
+        from src.artifacts.service import service
+
+        return service().get_comment(
+            actor=_actor(user, level=level), artifact_id=str(artifact["id"]), thread_id=thread_id
+        )
+    except Exception:
+        logger.debug("artifact approval preview: thread lookup failed", exc_info=True)
         return None
+
+
+def _thread_label(thread: dict | None) -> str | None:
+    if not thread:
+        return None
+    title = thread.get("title")
+    if isinstance(title, str) and title.strip():
+        text = " ".join(title.split())
+    else:
+        body = thread.get("body")
+        if not isinstance(body, str) or not body.strip():
+            return None
+        text = " ".join(body.split())
+    if len(text) > THREAD_LABEL_MAX_CHARS:
+        return text[:THREAD_LABEL_MAX_CHARS].rstrip() + "…"
+    return text
 
 
 def _reader_url(artifact: dict) -> str | None:
@@ -210,7 +250,7 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
     if kind is None:
         return None
     args = arguments if isinstance(arguments, dict) else {}
-    artifact = _resolve_artifact(args.get("artifact_id"), user)
+    artifact, level = _resolve_artifact(args.get("artifact_id"), user)
     readable = artifact is not None
     head = _int(artifact.get("head_version")) if artifact else None
     preview: dict[str, Any] = {
@@ -223,28 +263,35 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         "new_version": None,
         "base_version": None,
         "base_stale": None,
+        "head_pinned": (artifact.get("head_mode") == "pinned") if artifact else None,
         "thread_id": None,
+        "thread_label": None,
         "title": None,
+        "title_truncated": False,
         "title_changed": None,
         "body": None,
         "body_truncated": False,
         "body_total_chars": None,
         "body_format": None,
         "quote": None,
+        "quote_truncated": False,
         "note": None,
+        "markdown_source_provided": False,
         "change": None,
     }
     if kind == "comment":
         wanted = _int(args.get("version"))
         preview["version"] = wanted if wanted is not None else head
-        preview["title"], _ = _text(args.get("title"), _TITLE_MAX_CHARS)
+        preview["title"], preview["title_truncated"] = _text(args.get("title"), _TITLE_MAX_CHARS)
         preview["body"], preview["body_truncated"] = _text(args.get("body"), PREVIEW_TEXT_MAX_CHARS)
         preview["body_total_chars"] = len(args["body"]) if preview["body"] else None
         preview["body_format"] = "markdown" if preview["body"] else None
-        preview["quote"], _ = _text(args.get("quote"), _QUOTE_MAX_CHARS)
+        preview["quote"], preview["quote_truncated"] = _text(args.get("quote"), _QUOTE_MAX_CHARS)
     elif kind == "reply":
         preview["version"] = head
         preview["thread_id"], _ = _text(args.get("thread_id"), _TITLE_MAX_CHARS)
+        if artifact and preview["thread_id"]:
+            preview["thread_label"] = _thread_label(_load_thread(artifact, user, level, preview["thread_id"]))
         preview["body"], preview["body_truncated"] = _text(args.get("body"), PREVIEW_TEXT_MAX_CHARS)
         preview["body_total_chars"] = len(args["body"]) if preview["body"] else None
         preview["body_format"] = "markdown" if preview["body"] else None
@@ -259,20 +306,25 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         if preview["base_version"] is not None and head is not None:
             preview["base_stale"] = preview["base_version"] != head
         preview["note"], _ = _text(args.get("note"), _NOTE_MAX_CHARS)
-        preview["title"], _ = _text(args.get("title"), _TITLE_MAX_CHARS)
+        preview["title"], preview["title_truncated"] = _text(args.get("title"), _TITLE_MAX_CHARS)
         # Compared only against a title the session may read AND only when a
         # new title is given; otherwise "unknown" (None), never a verdict
         # computed from a private title.
         if preview["title"] and artifact and artifact.get("title"):
             preview["title_changed"] = preview["title"] != str(artifact["title"])
-        # Prefer the representation a person can read; HTML only when it is
-        # all there is, and then flagged so the client shows it as text.
+        # Preview what is PUBLISHED. `html` is the page readers get (its
+        # `markdown_source`, when sent, is kept alongside as source and is
+        # said so); `markdown` alone is rendered by the service. HTML is
+        # flagged so the client shows it as text, never rendered.
         content = None
         fmt = None
-        for key, key_fmt in (("markdown", "markdown"), ("markdown_source", "markdown"), ("html", "html")):
-            if isinstance(args.get(key), str) and args[key]:
-                content, fmt = args[key], key_fmt
-                break
+        if isinstance(args.get("html"), str) and args["html"]:
+            content, fmt = args["html"], "html"
+            preview["markdown_source_provided"] = isinstance(args.get("markdown_source"), str) and bool(
+                args["markdown_source"]
+            )
+        elif isinstance(args.get("markdown"), str) and args["markdown"]:
+            content, fmt = args["markdown"], "markdown"
         preview["body"], preview["body_truncated"] = _text(content, PREVIEW_TEXT_MAX_CHARS)
         preview["body_total_chars"] = len(content) if preview["body"] else None
         preview["body_format"] = fmt if preview["body"] else None
@@ -347,6 +399,7 @@ __all__ = [
     "ARTIFACT_APPROVAL_REASON",
     "ENGINE_MCP_SERVER",
     "PREVIEW_TEXT_MAX_CHARS",
+    "THREAD_LABEL_MAX_CHARS",
     "artifact_write_kind",
     "attach_artifact_preview",
     "bare_tool_name",

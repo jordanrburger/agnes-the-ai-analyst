@@ -1792,9 +1792,12 @@ the raw arguments behind a "Technical details" disclosure. The title and link
 are resolved by the SERVER for the session's **effective** identity — the
 same `content_principal` the delivered content and the broker's tool calls
 resolve for, so a co-session or a scoped agent sees its intersection, never
-the owner's whole authority — through the same `resolve_agent_artifact` +
-`agent_read_level` pair as every agent read surface; never taken from the
-model's arguments, which can say anything. An artifact the session cannot
+the owner's whole authority — through `resolve_agent_artifact` and the write
+route's own predicate, `effective_level` (what `require_artifact_level("read")`
+applies to `POST …/comments` and `POST …/versions`; NOT `agent_read_level`,
+which opens a public artifact by its share id for reading and would preview a
+write the run then refuses); never taken from the model's arguments, which can
+say anything. An artifact the session cannot
 open is named "an artifact you cannot open", gets no link, and contributes
 nothing else from the registry (no head version, no size of the current
 version, no title comparison). A body longer than the preview bound is cut,
@@ -1811,7 +1814,12 @@ its visible arguments, because the recipients, level and confirm flags are
 the decision there. A new version is described by the artifact's own numbers
 (`head_version` / `next_version` — the service publishes the next number
 whatever `base_version` the model built on), and a base that is not the head
-is said: "Built on version 3; the current version is 5." The arguments remain the truth of what runs; the preview is a
+is said: "Built on version 3; the current version is 5." A pinned head is
+said too — "readers keep seeing pinned version 3" — because publishing then
+replaces nothing a reader sees; an `html` + `markdown_source` submission
+previews the HTML that is published and notes the retained source; a reply
+names the comment it answers (the thread's title or first words, resolved
+through the service's own visibility rule). The arguments remain the truth of what runs; the preview is a
 reading aid derived from them. The companion chat draws the same card. After
 the write, the result's `artifact_title` and `url` (see [Comments](#comments))
 let the agent confirm "Your comment is on [<title>](<url>) (version 1)" — the

@@ -7784,7 +7784,7 @@ function renderApprovalRequest(frame) {
   // disclosure — see components/approval_preview.js. Branching on the
   // FIELD, like the plan card, so a tool that gains a preview needs no
   // change here.
-  const previewApi = window.AgnesApprovalPreview;
+  const previewApi = window.ArtifactApprovalPreview;
   const preview =
     !planText && previewApi && frame.preview && typeof frame.preview === "object" && frame.preview.kind
       ? frame.preview
@@ -7838,7 +7838,7 @@ function renderApprovalRequest(frame) {
       // away. The body goes through the same sanitising renderer as
       // assistant text (never raw innerHTML); every other preview string
       // is a text node inside the component.
-      wrap.appendChild(previewApi.render(preview, { renderMarkdown: renderMarkdownSafe }));
+      wrap.appendChild(previewApi.render(preview, { renderMarkdown: renderMarkdownSafe, brand: _brandName() }));
       const details = document.createElement("details");
       details.className = "cloud-chat-approval-details";
       const summary = document.createElement("summary");
@@ -7850,7 +7850,7 @@ function renderApprovalRequest(frame) {
       wrap.appendChild(pre);
     }
   } else if (preview) {
-    wrap.appendChild(previewApi.render(preview, { renderMarkdown: renderMarkdownSafe }));
+    wrap.appendChild(previewApi.render(preview, { renderMarkdown: renderMarkdownSafe, brand: _brandName() }));
   }
 
   // The engine's approval request_id IS the toolCallId, so when the tool
