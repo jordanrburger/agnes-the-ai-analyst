@@ -12,8 +12,10 @@
   opens beside the row at both rail widths.
 - **Your setup progress is an ordinary row.** It was a two-line tinted card
   whose checklist floated above the column, covering your conversations; it is
-  now a single-line row on the same ladder as Library and Agents, and its
-  checklist opens beside the sidebar, the same way the Help menu does.
+  now a single-line row on the same ladder as Library and Agents — the same
+  checklist icon, name and steps-left count the admin's "Finish setup" row
+  has, so the two read as one kind of thing — and its checklist opens beside
+  the sidebar, the same way the Help menu does.
 - **Your setup progress sits directly above the account block**, with the other
   thing in the column that is about you, instead of against Admin.
 - **Sidebar navigation is grouped instead of flat.** The rail now reads as three

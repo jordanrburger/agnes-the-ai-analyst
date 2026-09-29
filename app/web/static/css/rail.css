@@ -612,7 +612,8 @@ html[data-ui-layout="rail"] .rail-i-count {
    is a real row leading to a real destination, and dressing it up would put a
    second accent in a column whose one tint means "where you are". What marks
    it as temporary is that it is not always there. */
-html[data-ui-layout="rail"] .rail-setup .rail-i-count {
+html[data-ui-layout="rail"] .rail-setup .rail-i-count,
+html[data-ui-layout="rail"] .rail-getstarted-btn .rail-i-count {
     /* Slightly stronger ink than the neutral default: here the number is the
        row's payload rather than a decoration on someone else's row. */
     color: var(--ds-text);
@@ -1757,129 +1758,16 @@ html[data-ui-layout="rail"] .rail-getstarted.is-complete {
     display: none;
 }
 
-/* Nothing beyond `.rail-i` (reused directly on the button in the markup)
-   plus the popover's own position:relative anchor above — kept as a class
-   hook for the ring/body children's selectors and any future onboarding-
-   specific tweak, not because the row needs its own chrome. */
-/* Nothing of its own: it is a `.rail-i`, and now that the ring is the icon
-   column's width and the label is one line, it is exactly one. The 11px gap
-   here was compensating for a 28px graphic. */
-html[data-ui-layout="rail"] .rail-getstarted-btn {
-    gap: var(--rail-icon-gap);
-}
-
-/* The row's icon — a circular progress meter, nothing inside it. Sized
-   larger than the plain 18px nav icons (an arc needs diameter to be read as
-   an arc) but otherwise just this row's `.rail-i` leading icon — always
-   visible, collapsed or expanded, at a CONSTANT size, which is what keeps
-   the row's own height from changing between icon mode's two states. */
-html[data-ui-layout="rail"] .rail-getstarted-ring {
-    position: relative;
-    /* The icon column's width, so this row is exactly a row. It was 28px —
-       sized as a card's leading graphic, which made the row 40px against a
-       34px ladder and left it standing 6px proud of every neighbour. An arc
-       reads perfectly well at 18px; what it needed diameter for was being a
-       card's centrepiece, and it is not one any more. */
-    width: var(--rail-icon);
-    height: var(--rail-icon);
-    flex-shrink: 0;
-    display: grid;
-    place-items: center;
-}
-
-html[data-ui-layout="rail"] .rail-getstarted-ring-svg {
-    grid-area: 1 / 1;
-    width: 100%;
-    height: 100%;
-    /* Starts the arc at 12 o'clock instead of SVG's default 3 o'clock. */
-    transform: rotate(-90deg);
-}
-
-/* Stroke width is in viewBox units (36 wide, rendered at 28px), so 4 here is
-   ~3.1 real px — deliberately heavy relative to the 28px diameter. A hairline
-   ring at this size reads as a decorative circle; a thick one reads as a
-   meter, which is the whole job of this element. */
-html[data-ui-layout="rail"] .rail-getstarted-ring-track {
-    fill: none;
-    stroke: var(--ds-border);
-    stroke-width: 4;
-}
-
-/* `stroke-dasharray` is written by chat_onboarding.js's
-   `updateGetStartedIndicator` — "<filled length> <circumference>". r=15 on
-   the 36×36 viewBox above, so the circumference (2πr ≈ 94.2) is the
-   constant that write uses. */
-html[data-ui-layout="rail"] .rail-getstarted-ring-fill {
-    fill: none;
-    stroke: var(--ds-primary);
-    stroke-width: 4;
-    stroke-linecap: round;
-    stroke-dasharray: 0 94.2;
-    transition: stroke-dasharray var(--ds-motion-med, 0.24s) var(--ds-ease-standard, ease);
-}
-
-@media (prefers-reduced-motion: reduce) {
-    html[data-ui-layout="rail"] .rail-getstarted-ring-fill {
-        transition: none;
-    }
-}
-
-/* No `.is-complete` styling for the ring: at 5/5 the arc is a full lap of
-   `--ds-primary`, which reads as done on its own. The class is still toggled
-   by chat_onboarding.js and still meaningful to other consumers — it just
-   doesn't need to swap a glyph any more, because there is no glyph. */
-
-/* ONE LINE, like every other row in this column.
-   It was two — a title over "3 of 6 steps complete" — inside a tinted block,
-   which made the single most transient thing in the sidebar (it deletes itself
-   at 6/6) the loudest. Everything else here is a flat single-line row; a card
-   among rows reads as something that landed rather than something that was
-   drawn. The count keeps its own element and simply sits at the trailing edge
-   now, muted, the way a counter does. */
-html[data-ui-layout="rail"] .rail-getstarted-body {
-    display: flex;
-    align-items: center;
-    flex: 1 1 auto;
-    min-width: 0;
-}
-
-/* "Set up Agnes" → "Continue setup" after the first step. Carries the weight of
-   a heading against the row labels around it, without their size. */
-html[data-ui-layout="rail"] .rail-getstarted-title {
-    flex: 1 1 auto;
-    font-size: 13.5px;
-    /* 500, the row weight — not 650. The heading weight was carrying the card;
-       without the card it just makes one row shout. */
-    font-weight: 500;
-    line-height: 1.2;
-    color: var(--ds-text-primary);
-    overflow: hidden;
-    text-overflow: ellipsis;
-    white-space: nowrap;
-}
-
-/* "N of 5 steps complete" — written whole by chat_onboarding.js, empty until
-   the journey resolves (so the line simply isn't there rather than lying). */
-/* "3 of 6 steps complete" — kept in the DOM, not drawn in the row.
-   The RING beside the label already reports progress, and a progress meter with
-   the same fact spelled out next to it is one signal twice. Drawn, it also did
-   not fit: at 11px the sentence is ~110px, which in a 240px column left the
-   title truncating or the counter reading "0 of 6 ste…".
-   Screen-reader box rather than `display: none`, because the scripts keep
-   writing this string and it IS the accessible statement of progress — the
-   arc cannot be read aloud. (The row's own `aria-label` carries the same
-   sentence; this is what keeps the two from drifting, since one function
-   writes both.) */
-html[data-ui-layout="rail"] .rail-getstarted-sub {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
-}
-
-html[data-ui-layout="rail"] .rail-getstarted-sub:empty {
+/* The row is a `.rail-i` and nothing more — the same anatomy as the admin's
+   "Finish setup" row: the shared checklist glyph, a `.rail-i-label`, and a
+   `.rail-i-count` of steps left. It had a progress ring and a two-line body of
+   its own for a while; beside the setup row that read as two different kinds
+   of thing, and a ring next to a word does not say "this opens" the way a row
+   with a number does. Everything it needs comes from `.rail-i` and the count
+   pill's rules above. */
+html[data-ui-layout="rail"] .rail-getstarted-btn .rail-i-count:empty {
+    /* An unreadable journey renders the count empty for the script to fill;
+       an empty pill would be a dot. */
     display: none;
 }
 
@@ -2426,7 +2314,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-txt,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-full,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-label,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-getstarted-body,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-txt,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-chev,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-help-chev,
@@ -2504,7 +2391,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-logo-txt,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-logo-full,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-i-label,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-getstarted-body,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-user-txt,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-user-chev,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-help-chev,
@@ -2530,7 +2416,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):focus-within .rail-logo-txt,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):focus-within .rail-logo-full,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):focus-within .rail-i-label,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):focus-within .rail-getstarted-body,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):focus-within .rail-user-txt,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):focus-within .rail-user-chev,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):focus-within .rail-help-chev,
@@ -2877,7 +2762,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
        hidden conversation list refuse clicks). Nothing here animates, so
        nothing here needs it. */
     html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only .rail-i-label,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only .rail-getstarted-body,
     html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only .rail-user-txt {
         position: absolute;
         width: 1px;
@@ -2933,13 +2817,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     }
 
     html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only .rail-i:hover .rail-i-label,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only .rail-i:focus-visible .rail-i-label,
-    /* The Setup row IS a `.rail-i`, but its label is `.rail-getstarted-body`
-       (title + "N of 5 steps"), not `.rail-i-label` — so it was the one row in
-       the strip whose glyph named nothing on hover (Devin Review on #2074).
-       Same chip, same trigger. */
-    html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only .rail-i:hover .rail-getstarted-body,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only .rail-i:focus-visible .rail-getstarted-body {
+    html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only .rail-i:focus-visible .rail-i-label {
         position: absolute;
         /* Off the row's own right edge (40px of content inside the 56px strip),
            so the chip clears the rail's hairline by the same 6px the rows are
@@ -3436,7 +3314,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
        still fading (and still stepping `visibility` behind it). */
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-logo-txt,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-i-label,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-getstarted-body,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-txt,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-user-chev,
     html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-help-chev,
@@ -3450,7 +3327,6 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-history,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-logo-txt,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-i-label,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-getstarted-body,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-user-txt,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-user-chev,
     html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-help-chev,
@@ -3461,9 +3337,7 @@ html[data-ui-layout="rail"] .cloud-chat-journey-finish:focus-visible {
        `.rail-i-label` entry above: the chip rule carries an extra class and a
        `:hover`, so it outranks that one and would keep fading on its own. */
     html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only .rail-i:hover .rail-i-label,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only .rail-i:focus-visible .rail-i-label,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only .rail-i:hover .rail-getstarted-body,
-    html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only .rail-i:focus-visible .rail-getstarted-body {
+    html[data-ui-layout="rail"] .rail.rail-icon-mode.rail-strip-only .rail-i:focus-visible .rail-i-label {
         transition: none;
     }
 }
@@ -3708,14 +3582,9 @@ html[data-ui-layout="rail"] .rail-overflow {
        children only — did not catch it; that sweep now descends. */
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-toggle,
     html[data-ui-layout="rail"] .rail.rail-topbar .rail-collapse-toggle,
-    html[data-ui-layout="rail"] .rail.rail-topbar .rail-user-txt,
-    html[data-ui-layout="rail"] .rail.rail-topbar .rail-getstarted-sub {
+    html[data-ui-layout="rail"] .rail.rail-topbar .rail-user-txt {
         display: none;
     }
-    /* NOT `.rail-getstarted-title`. Hidden, the launcher was a bare ring between
-       Help and the avatar, and a bare ring in a toolbar reads as a spinner. The
-       title is two words; the progress sentence (`-sub`) is what the bar has no
-       room for. */
     /* NOT `.rail-setupchain`. The admin setup chain shares the onboarding
        launcher's anatomy — a `.rail-i` toggle with the progress ring, the
        step list inside the same `.rail-getstarted-panel` popover — so it

@@ -1541,37 +1541,23 @@
                same function ("Continue setup — 4 of 5 steps complete"), so
                the meaning survives in icon mode where the label beside it
                is hidden, and for screen readers on every rail page. #}
-            <span class="rail-getstarted-ring" aria-hidden="true">
-                <svg viewBox="0 0 36 36" class="rail-getstarted-ring-svg" id="rail-getstarted-ring-svg">
-                    <circle class="rail-getstarted-ring-track" cx="18" cy="18" r="15"></circle>
-                    <circle class="rail-getstarted-ring-fill" id="rail-getstarted-ring-fill"
-                            cx="18" cy="18" r="15"{% if _journey %} style="stroke-dasharray: {{ '%.2f'|format(_jpct) }} 94.248"{% endif %}></circle>
-                </svg>
-            </span>
-            <span class="rail-getstarted-body">
-                {# "Getting started", never "Set up {brand}" or "Continue setup".
+            {# SAME anatomy as the admin's "Finish setup" row above: the
+               checklist glyph, the name, and a count of what is left. It was a
+               progress ring with the count hidden in a screen-reader-only line,
+               and next to the setup row that read as two different things —
+               and a ring beside a word does not say "click me" the way a row
+               with a number does. The count is steps LEFT, like the setup
+               row's, so the two numbers mean the same thing. It reaches zero
+               and the row retires (`.is-complete`).
 
-                   The name is the whole fix for a real collision. On /chat an
-                   admin mid-setup sees the hero's INSTANCE chain ("Set up
-                   Agnes — 3 of 6", the door to /admin) and this row's PERSONAL
-                   checklist at the same time. Both used to be called some
-                   variant of "setup", with different totals, and nothing on
-                   screen said whose job either was — so the product hid one of
-                   them and called that a fix, which cost an analyst-admin their
-                   own onboarding entirely.
-
-                   Two names solve what hiding was papering over. "Set up
-                   Agnes" is what an admin does to the instance; "Getting
-                   started" is what anyone does with the product. They can now
-                   sit on one screen and be told apart at a glance. #}
-                <span class="rail-getstarted-title" id="rail-getstarted-title">Getting started</span>
-                {# The caller's real count ("3 of 6 steps complete"), the
-                   sentence chat_onboarding.js writes — rendered here so the
-                   line is there on the first paint rather than appearing a
-                   beat later and growing the row (`.rail-getstarted-sub:empty`
-                   is `display: none`). Empty only when the read failed. #}
-                <span class="rail-getstarted-sub" id="rail-getstarted-count">{% if _journey %}{{ _journey.done }} of {{ _journey.total }} steps complete{% endif %}</span>
-            </span>
+               `rail-getstarted-title` and `rail-getstarted-count` stay as
+               classes on the label and the count: the vocabulary catalog and
+               chat_onboarding.js address them by those names. The sentence
+               ("N of M steps complete") lives in the button's `aria-label`,
+               written by the same script that writes the number. #}
+            <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m3 6.5 1.8 1.8L8 5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/><path d="M11 7h10M3 12.5h5m3 0h10M3 18h5m3 0h10" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/></svg>
+            <span class="rail-i-label rail-getstarted-title" id="rail-getstarted-title">Getting started</span>
+            <span class="rail-i-count rail-getstarted-count" id="rail-getstarted-count" aria-hidden="true">{% if _journey %}{{ _journey.total - _journey.done }}{% endif %}</span>
         </button>
         <div class="rail-getstarted-panel" id="rail-getstarted-panel"
              role="region" aria-label="Getting started">

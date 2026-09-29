@@ -137,10 +137,10 @@ def test_a_finished_journey_paints_the_card_already_retired(chat_rail, admin_coo
     assert "is-complete" in _opening_tag(card), (
         "a caller who has finished onboarding must not see the card for one paint on every page"
     )
-    assert ">3 of 3 steps complete<" in card
+    assert ">0</span>" in card, "nothing left — the count says so even while the row is retired"
 
 
-def test_a_journey_in_progress_paints_its_count_title_and_arc(chat_rail, admin_cookie):
+def test_a_journey_in_progress_paints_its_count_and_title(chat_rail, admin_cookie):
     # `explored_stack` is deliberately NOT one of the two: it is no longer a
     # counted step, so seeding it must leave the count alone — which is the
     # cheapest proof that the retired flags really are uncounted rather than
@@ -149,9 +149,9 @@ def test_a_journey_in_progress_paints_its_count_title_and_arc(chat_rail, admin_c
     card = _card(chat_rail, admin_cookie)
     assert "is-complete" not in _opening_tag(card)
     assert ">Getting started<" in card
-    assert ">2 of 3 steps complete<" in card
-    # Same 2πr the script draws (r=15 → 94.248), same fraction.
-    assert 'style="stroke-dasharray: 62.83 94.248"' in card
+    # The visible count is steps LEFT — the same fact the admin's "Finish setup"
+    # row shows — so 2 of 3 done paints as 1.
+    assert 'id="rail-getstarted-count" aria-hidden="true">1</span>' in card
     # The row's accessible name is the same sentence the script writes.
     assert 'aria-label="Getting started — 2 of 3 steps complete"' in card
 
@@ -164,8 +164,8 @@ def test_an_untouched_journey_paints_zero_of_three(chat_rail, admin_cookie):
     card = _card(chat_rail, admin_cookie, path="/agents")
     assert "is-complete" not in _opening_tag(card)
     assert ">Getting started<" in card
-    assert ">0 of 3 steps complete<" in card
-    assert 'style="stroke-dasharray: 0.00 94.248"' in card
+    assert 'id="rail-getstarted-count" aria-hidden="true">3</span>' in card
+    assert 'aria-label="Getting started — 0 of 3 steps complete"' in card
 
 
 def test_a_page_that_lands_a_step_counts_it_in_its_own_first_paint(chat_rail, admin_cookie):
@@ -181,22 +181,22 @@ def test_a_page_that_lands_a_step_counts_it_in_its_own_first_paint(chat_rail, ad
     card = _card(chat_rail, admin_cookie, path="/how-it-works")
     assert "is-complete" not in _opening_tag(card)
     assert ">Getting started<" in card
-    assert ">1 of 3 steps complete<" in card
-    assert 'style="stroke-dasharray: 31.42 94.248"' in card
+    assert 'id="rail-getstarted-count" aria-hidden="true">2</span>' in card
 
 
 def test_an_unreadable_journey_falls_back_to_the_blank_the_script_fills(chat_rail, admin_cookie, monkeypatch):
     """A failed read is "we could not check", never "you are done" — the card
-    renders exactly as it did before this change (empty count, zero arc, not
-    retired) and the script resolves it, the honest fallback direction."""
+    renders exactly as it did before this change (empty count, not retired) and the script resolves it, the honest fallback direction."""
     import app.web.router as _router
 
     monkeypatch.setitem(_router.templates.env.globals, "journey_rail", lambda user_id: None)
     _seed_journey(**ALL_STEPS)
     card = _card(chat_rail, admin_cookie)
     assert "is-complete" not in _opening_tag(card)
-    assert '<span class="rail-getstarted-sub" id="rail-getstarted-count"></span>' in card
-    assert "stroke-dasharray" not in card
+    assert 'id="rail-getstarted-count" aria-hidden="true"></span>' in card
+    # No sentence on the button either — the panel's own `aria-label` is a
+    # different element and stays.
+    assert 'aria-label="Getting started —' not in card
 
 
 def test_the_journey_is_read_once_per_page_and_never_on_an_admin_page(chat_rail, admin_cookie, monkeypatch):

@@ -678,22 +678,14 @@ function wireRestartOnboardingMenuItem() {
   });
 }
 
-// Reflect journey progress on the rail's onboarding row (the "Set up Agnes"
-// destination above the bottom nav that opens this checklist as a popover) —
-// specifically its leading icon, a circular progress ring (`.rail-getstarted-
-// ring`) that IS the row's icon on every rail page, not an admin-only stand-
-// in. Every write is a no-op when its element is absent — on topnav the
-// journey stays inline in the chat sidebar and none of these exist.
-//
-// The title names the job differently depending on where you are: "Set up
-// Agnes" for someone who hasn't started (it has to say what the row is FOR),
-// "Continue setup" once any step has landed (they know; the accurate word is
-// "continue"). At 5/5 the title stops mattering: `.is-complete` retires the
-// whole row (rail.css), which is the outcome "Skip onboarding" — it lands all
-// five steps — promises in its toast. restartJourney() clears the steps and
-// the row comes back.
-const RING_R = 15;
-const RING_CIRCUMFERENCE = 2 * Math.PI * RING_R;
+// Reflect journey progress on the rail's onboarding row — the "Getting
+// started" row in the foot, which shares the admin "Finish setup" row's
+// anatomy: a checklist glyph, the name, and a count of steps LEFT. Every
+// write is a no-op when its element is absent (on the chat page the journey
+// also renders inline, and none of these exist there). The title never moves;
+// at 3/3 the count is 0 and `.is-complete` retires the whole row (rail.css),
+// which is what "Skip onboarding" — it lands every step — promises in its
+// toast. restartJourney() clears the steps and the row comes back.
 
 // ── The product name is an operator setting ─────────────────────────────────
 // Every string this module renders that NAMES the product has to come from
@@ -733,27 +725,17 @@ function updateGetStartedIndicator(done, total, complete) {
   // sentence, and the element renders empty server-side so nothing states a
   // wrong number before the journey resolves.
   const countText = `${done} of ${total} steps complete`;
+  // The visible number is what is LEFT — the same fact the setup row's count
+  // carries — and the sentence goes on the button's accessible name below.
   const count = document.getElementById("rail-getstarted-count");
-  if (count) count.textContent = countText;
+  if (count) count.textContent = String(Math.max(total - done, 0));
 
   // The ring's arc, drawn as stroke-dasharray "filled remainder" so the
   // unfilled portion of the circle stays the track colour underneath.
-  const pct = total ? Math.round((done / total) * 100) : 0;
-  const ringFill = document.getElementById("rail-getstarted-ring-fill");
-  if (ringFill) {
-    const filled = (pct / 100) * RING_CIRCUMFERENCE;
-    ringFill.style.strokeDasharray = `${filled} ${RING_CIRCUMFERENCE}`;
-  }
-
-  // The row's accessible name is this one sentence — a screen reader gets it
-  // from `aria-label` regardless of whether the label beside the ring is
-  // showing, and `title` gives a mouse user the same text as a tooltip
-  // (useful in icon mode, where the label is hidden).
   const toggle = document.getElementById("rail-getstarted-toggle");
   if (toggle) {
     const sentence = `${titleText} — ${countText}`;
     toggle.setAttribute("aria-label", sentence);
-    toggle.title = sentence;
   }
 
   const wrap = document.getElementById("railGetStarted");

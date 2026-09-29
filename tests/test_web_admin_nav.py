@@ -943,12 +943,11 @@ class TestRailCollapsePreference:
         # which an admin page needs as much as any other.
         assert "js/rail_history.js" in text
 
-        # Intact on an app page, ring and all.
+        # Intact on an app page, count and all.
         lib_text = c.get("/library", headers=self._auth(seeded_app["admin_token"])).text
         for anchor in (
             'id="railGetStarted"',
             'id="rail-getstarted-toggle"',
-            'id="rail-getstarted-ring-fill"',
             'id="rail-getstarted-title"',
             'id="rail-getstarted-count"',
         ):
@@ -1375,25 +1374,15 @@ class TestRailCollapseCss:
         assert not re.search(r"\.rail-icon-mode \.rail-getstarted\s*\{[^}]*height:", RAIL_CSS)
         assert not re.search(r":is\([^)]*\)\s*\.rail-getstarted\s*\{[^}]*height:", RAIL_CSS)
 
-    def test_onboarding_row_label_hides_via_the_shared_label_mechanism(self) -> None:
-        """`.rail-getstarted-body` (the row's two-line label) must sit in the
-        SAME collapse/expand selector lists as `.rail-i-label` — same
-        mechanism as every other row, not a bespoke rule of its own."""
-        block = self._desktop_block()
-        # Matched on the SELECTOR LIST, never on the property doing the hiding.
-        # This test has now been rewritten twice for changes that kept its actual
-        # invariant — one shared mechanism — perfectly intact: once when the rules
-        # gained an opacity pair, and again when the mechanism moved off `display`
-        # onto `visibility` (see test_hidden_content_stays_in_flow). The selector
-        # list is the invariant; the declaration is an implementation detail.
-        collapsed = re.search(r"\.rail-icon-mode \.rail-logo-txt,(.*?)\{[^}]*visibility: hidden;[^}]*\}", block, re.S)
-        assert collapsed and "rail-getstarted-body" in collapsed.group(1)
-        revealed = re.search(
-            r":is\(:hover\S*, :focus-within\) \.rail-logo-txt,(.*?)\{[^}]*visibility: visible;[^}]*\}",
-            block,
-            re.S,
-        )
-        assert revealed and "rail-getstarted-body" in revealed.group(1)
+    def test_onboarding_row_label_is_the_shared_label_element(self) -> None:
+        """The row's label IS `.rail-i-label`, so it collapses and reveals by the
+        one mechanism every other row uses. It used to be a two-line body of
+        its own (`.rail-getstarted-body`) that had to be listed beside
+        `.rail-i-label` in every collapse/expand selector list; the shared
+        anatomy makes that bookkeeping impossible to forget."""
+        assert 'class="rail-i-label rail-getstarted-title"' in RAIL_HTML
+        assert "rail-getstarted-body" not in RAIL_HTML
+        assert re.search(r"\.rail-getstarted-body\b(?![^{]*\*/)", re.sub(r"/\*.*?\*/", "", RAIL_CSS, flags=re.S)) is None
 
     def test_hidden_content_stays_in_flow(self) -> None:
         """The collapsed rail hides its labels and conversation list with
@@ -1456,20 +1445,15 @@ class TestRailCollapseCss:
             for prop in ("justify-content:", "position:", "display:", "inset:"):
                 assert prop not in body, f"discrete property {prop} flips on peek: {body!r}"
 
-    def test_onboarding_row_icon_is_a_constant_size_ring_in_both_states(self) -> None:
-        """The ring's own box (`.rail-getstarted-ring`) must be an unconditional
-        rule, not one that changes width/height between collapsed and
-        peeked-open — that constancy is what keeps the row's own height from
-        ever differing between the two."""
-        assert not re.search(r":is\([^)]*\)\s*\.rail-getstarted-ring\s*\{[^}]*(width|height):", RAIL_CSS)
-        ring = RAIL_CSS.split('html[data-ui-layout="rail"] .rail-getstarted-ring {', 1)[1].split("}", 1)[0]
-        # The ICON COLUMN's width, not a size of its own. It was a literal 28px
-        # while this row was a card whose leading graphic it was; as an ordinary
-        # row the ring is simply that row's icon, and taking the value from the
-        # grid is what keeps it from drifting off the column the other nine
-        # glyphs sit on.
-        assert "width: var(--rail-icon)" in ring
-        assert "height: var(--rail-icon)" in ring
+    def test_onboarding_row_uses_the_setup_rows_glyph_and_count(self) -> None:
+        """One anatomy for both onboarding rows: the checklist glyph the
+        admin's "Finish setup" row draws, and a `.rail-i-count` of steps left.
+        Compared by markup, so the two cannot drift apart one path at a time."""
+        setup = RAIL_HTML.split('class="rail-i rail-setup"', 1)[1].split("</button>", 1)[0]
+        member = RAIL_HTML.split('class="rail-i rail-getstarted-btn"', 1)[1].split("</button>", 1)[0]
+        glyph = re.search(r"<svg[^>]*>.*?</svg>", setup, re.S).group(0)
+        assert glyph in member, "the Getting started row draws a different icon from Finish setup"
+        assert 'class="rail-i-count' in member
 
     def test_completed_onboarding_retires_from_the_rail(self) -> None:
         """`.is-complete` hides the row: at 5/5 there is nothing left to
@@ -1479,29 +1463,6 @@ class TestRailCollapseCss:
         assert ".rail-getstarted.is-complete {" in RAIL_CSS
         block = RAIL_CSS.split(".rail-getstarted.is-complete {", 1)[1].split("}", 1)[0]
         assert "display: none" in block
-
-    def test_the_ring_is_a_bare_progress_meter(self) -> None:
-        """Track + arc and NOTHING inside.
-
-        A glyph centred in the ring was tried and rejected: at 28px an icon
-        and an arc compete for the same pixels, the icon wins, and the row
-        reads as "a checklist icon" instead of "you are N of M done". This
-        guards against it creeping back — the meter's legibility is the whole
-        reason the element exists.
-        """
-        assert "rail-getstarted-ring-glyph" not in RAIL_CSS
-        assert "rail-getstarted-ring-glyph" not in RAIL_HTML
-
-        # Both strokes present, equal, and heavy enough to read as a meter
-        # rather than as a decorative circle at this diameter.
-        track = RAIL_CSS.split(".rail-getstarted-ring-track {", 1)[1].split("}", 1)[0]
-        fill = RAIL_CSS.split(".rail-getstarted-ring-fill {", 1)[1].split("}", 1)[0]
-        assert "stroke-width: 4" in track
-        assert "stroke-width: 4" in fill
-        assert "stroke-linecap: round" in fill
-        # The arc is the brand action colour, never Kai's identity accent.
-        assert "stroke: var(--ds-primary)" in fill
-        assert "--ds-kai" not in fill
 
     def test_onboarding_row_height_cannot_differ_between_collapse_states(self) -> None:
         """The invariant, not the mechanism.

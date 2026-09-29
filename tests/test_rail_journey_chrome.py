@@ -435,19 +435,12 @@ def test_focusing_the_home_link_does_not_hide_it():
         )
 
 
-def test_the_setup_row_gets_a_label_chip_like_every_other_strip_row():
+def test_the_onboarding_rows_label_is_the_shared_chip_element():
     """On the peekless strip a row's name appears as a hover/focus chip built
-    from its label element. The Setup row is a `.rail-i` whose label is
-    `.rail-getstarted-body`, not `.rail-i-label`, so it was the one glyph in
-    the strip that named nothing (Devin Review on #2074)."""
-    chip_rules = [
-        r
-        for r in _rail_css_rules()
-        if ".rail-strip-only .rail-i:hover .rail-i-label" in r
-    ]
-    assert chip_rules, "expected the strip's label-chip rules to exist"
-    for rule in chip_rules:
-        assert ".rail-i:hover .rail-getstarted-body" in rule, (
-            "the Setup row's label element must be listed wherever the chip is, "
-            "including the reduced-motion block that turns its transition off"
-        )
+    from its `.rail-i-label`. The Getting started row's label IS that element
+    now (it was a `.rail-getstarted-body` of its own once, and the one glyph in
+    the strip that named nothing — Devin Review on #2074), so the chip rules
+    cover it without a line of their own."""
+    html = _rail_template()
+    assert 'class="rail-i-label rail-getstarted-title"' in html
+    assert "rail-getstarted-body" not in html

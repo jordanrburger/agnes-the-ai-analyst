@@ -789,9 +789,10 @@ class TestRailChatHistory:
         # and rail_history.js bind to, so they outlive the relabelling.
         assert 'id="rail-getstarted-toggle"' in text
         assert 'id="rail-getstarted-panel"' in text
-        # Row anatomy: the ring (icon) + title + progress sentence.
-        assert 'id="rail-getstarted-ring-fill"' in text
-        assert 'id="rail-getstarted-title"' in text
+        # Row anatomy: the same as the admin's "Finish setup" row — the
+        # checklist glyph, a `.rail-i-label`, a `.rail-i-count` of steps left.
+        assert "rail-getstarted-ring" not in text
+        assert 'class="rail-i-label rail-getstarted-title" id="rail-getstarted-title"' in text
         # "Set up Agnes", not "Continue setup": this caller has done nothing
         # yet. It used to read "Continue" here because opening /library landed
         # the "Explore your Library" step before the page rendered — that flag
@@ -806,7 +807,7 @@ class TestRailChatHistory:
         # real number is what removes the flash instead, since an empty line
         # that fills in a beat later grew the row and moved every row above it
         # (tests/test_rail_onboarding_first_paint.py).
-        assert '<span class="rail-getstarted-sub" id="rail-getstarted-count">0 of 3 steps complete</span>' in text
+        assert '<span class="rail-i-count rail-getstarted-count" id="rail-getstarted-count" aria-hidden="true">3</span>' in text
         # Retired anatomy: the horizontal bar and the chevron are gone — the
         # ring carries progress now, and this row navigates via the same
         # click as always rather than "expanding".
@@ -848,13 +849,10 @@ class TestRailChatHistory:
         css = web_client.get("/static/css/rail.css").text
         # No card chrome left on the button — it relies on `.rail-i` (added
         # directly in the markup) for its background/padding/hover treatment.
-        btn = css.split('html[data-ui-layout="rail"] .rail-getstarted-btn {', 1)[1].split("}", 1)[0]
-        assert "background" not in btn
-        assert "--ds-accent-info-bg" not in btn
-        fill = css.split('html[data-ui-layout="rail"] .rail-getstarted-ring-fill {', 1)[1].split("}", 1)[0]
-        assert "stroke: var(--ds-primary)" in fill
-        track = css.split('html[data-ui-layout="rail"] .rail-getstarted-ring-track {', 1)[1].split("}", 1)[0]
-        assert "stroke: var(--ds-border)" in track
+        assert 'html[data-ui-layout="rail"] .rail-getstarted-btn {' not in css, "the row has chrome of its own again"
+        assert "rail-getstarted-ring" not in css
+        # The count pill shares the setup row's (slightly stronger) ink.
+        assert '.rail-setup .rail-i-count,\nhtml[data-ui-layout="rail"] .rail-getstarted-btn .rail-i-count {' in css
         # ...and it retires itself at 5/5 — nothing left to continue.
         assert ".rail-getstarted.is-complete {" in css
         assert "display: none" in css.split(".rail-getstarted.is-complete {", 1)[1].split("}", 1)[0]
@@ -2411,7 +2409,9 @@ class TestRailChatsDestination:
         )
         rail = web_client.get("/library", cookies=admin_cookie).text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
         assert 'href="/admin"' in rail
-        assert "rail-i-count" not in rail
+        assert 'class="rail-i rail-setup"' not in rail and ">Finish setup<" not in rail
+        # (The Getting started row that takes the slot carries its OWN count —
+        # steps left on the analyst checklist — which is a different number.)
 
 
 class TestRailAdminIsOnePlainLink:
