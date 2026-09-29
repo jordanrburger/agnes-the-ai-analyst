@@ -218,7 +218,7 @@ artifact_update(
     note="Corrected the EMEA total",
     summary="Q3 revenue by region, EMEA total corrected.", keywords=["q3", "revenue"],
     design_system="ds_abc123@3",   # only if the artifact carries one: resend it
-    queries=current_queries,       # only if it has live data: resend them
+    # queries: omit to keep the base version's live data; queries=[] removes it
 )
 ```
 
@@ -229,13 +229,16 @@ CLI: `agnes artifact update ID --base-version 4 --html report.html
 What a new version does NOT inherit, so send it again every time:
 
 - `markdown_source` (with `html`), `summary`, `keywords`.
-- `queries` — omitting them (or sending `[]`) publishes a version with no
-  live data. Keep your `queries.json`; an Editor can also read each
-  query's `name`, `sql`, `description` and `max_rows` back from
-  `artifact_data`.
 - `design_system` — a version published without it clears the artifact's
   design-system provenance. Send the current value (`design_system_ref`
   from `artifact_get`, or `design_system` from the reader host's `/meta`).
+
+What it DOES inherit: `queries`. Omitted (or `null`), the base version's
+live-data bundle is kept — carried forward unchanged, even while
+`data_mode` is `none` and `artifact_data` shows no queries. Send `queries`
+only to change it: a list replaces the bundle, `queries=[]` removes the
+live data. (An Editor can read each query's `name`, `sql`, `description`
+and `max_rows` back from `artifact_data` when they do want to edit it.)
 
 `base_version` records which version you edited; it must be an existing
 live version. It does NOT reject a stale edit: if `head_version` moved

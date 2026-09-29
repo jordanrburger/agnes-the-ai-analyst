@@ -3743,7 +3743,10 @@ document comment); comments need `read` plus the service's own
 retained alongside an HTML publish so `/export/markdown` on the reader host
 can return the author's own source instead of a converted one.
 `base_version` is **required** on `POST …/versions` (the version the
-edit was made against). Every response that returns an
+edit was made against). `queries` on `POST …/versions`: omitted or `null`
+keeps the base version's bundle (carried forward unchanged, re-serialized
+canonically); `[]` removes it; a list replaces it — the same rule as
+`agnes artifact update` and MCP `artifact_update`. Every response that returns an
 artifact carries `url`/`raw_url`/`meta_url`/`versions_url`/`review_url`
 built from `artifacts.host` — callers never compose reader URLs by hand;
 they are omitted (`{}`) when the host is unset. `PATCH

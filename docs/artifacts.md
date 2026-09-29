@@ -1308,8 +1308,10 @@ versions together) and publishes only the complete text, and carries
 the head forward — `design_system` from `artifact_get`'s `design_system_ref`
 and the summary/keywords, because a version stores only what
 `artifact_update` is given. The live-data `queries` bundle is the one thing
-the server carries forward by itself: a submit that OMITS `queries` inherits
-its base version's `queries.json` byte for byte
+the server carries forward by itself: a submit that OMITS `queries` (or
+sends `null`) inherits its base version's `queries.json` unchanged
+(re-serialized canonically, so the stored bytes and hash match a canonical
+original)
 (`ArtifactsService._inherited_queries`), so the persona never sends it —
 `artifact_data` shows nothing while `data_mode` is `none`, and a bundle
 rebuilt from that would have erased queries the agent could not see; `[]` is
@@ -1766,8 +1768,8 @@ readership summary; `artifact_webhook_add` registers a change webhook and
 returns its signing secret once; `admin_artifacts_audience` reads, sets or
 clears a service account's live-data audience. `artifact_create`/`artifact_update`
 also accept a `queries` argument for the `queries.json` bundle (see [Live
-data](#live-data)); an `artifact_update` that omits it carries the base
-version's bundle forward, and `[]` removes it — the same rule as
+data](#live-data)); an `artifact_update` that omits it (or sends `null`)
+carries the base version's bundle forward unchanged, and `[]` removes it — the same rule as
 `POST …/versions` and `agnes artifact update`. The `artifact_comment*` tools write, list, read and
 decide on [comments](#comments). Every tool that names one artifact accepts
 its id, its share id or the reader link.

@@ -1636,7 +1636,8 @@ def _submit(svc, pub, **over):
 
 def test_a_version_published_without_queries_keeps_the_base_versions_bundle(svc, store, catalog):
     """Omitting ``queries`` means "unchanged", not "none": the base version's
-    ``queries.json`` is carried forward byte for byte. An Editor fixing a
+    ``queries.json`` is carried forward unchanged (re-serialized canonically,
+    so a canonical original comes out identical). An Editor fixing a
     typo — or an agent folding in a comment, which cannot even see the
     bundle while ``data_mode`` is ``none`` — never erases the live data."""
     pub = _create(svc, queries=_QUERIES)

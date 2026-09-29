@@ -718,6 +718,7 @@ def _note_harness(steps: str) -> dict:
             "let _composerInputGen = 0;",
             "let _sessionHasTurns = false;",
             "let _turnInFlight = false;",
+            "let _composerHeld = false;",
             f"const REQUEST = {json.dumps(REQUEST_TEXT)};",
             "function loadFoldCommentPrefill() { return Promise.resolve({ text: REQUEST, label: 'Round 1' }); }",
             fn("_setComposerText"),
@@ -813,6 +814,45 @@ def test_every_composer_change_path_resyncs_the_note():
 
 
 # ── docs ────────────────────────────────────────────────────────────────────
+
+
+_SHIPPED_QUERY_GUIDANCE = [
+    REPO / "src/_builtin_marketplace/plugins/artifact-publisher/skills/artifact-publisher/SKILL.md",
+    REPO / "src/_builtin_marketplace/plugins/artifact-publisher/skills/artifact-live-data/SKILL.md",
+    REPO / "src/_builtin_marketplace/plugins/artifact-publisher/skills/artifact-publisher/references/errors-and-limits.md",
+    REPO / "app/api/mcp/foundation_tools.py",
+    REPO / "cli/commands/artifact.py",
+    REPO / "app/chat/profiles.py",
+    REPO / "app/user_docs/artifacts.md",
+    REPO / "docs/artifacts.md",
+    REPO / "docs/api-reference.md",
+]
+
+
+def test_no_shipped_text_says_omitting_queries_removes_them():
+    """A version published without `queries` inherits its base version's
+    bundle; only `[]` removes it. Every shipped instruction — the
+    artifact-publisher plugin's skills, the MCP tool docstring, the CLI help,
+    the persona, the guides — must say so; the old "omit to drop" wording
+    would make an assistant publish a version that keeps the very live data
+    it was asked to remove, or resend a bundle the server already keeps."""
+    stale = [
+        "omit to carry no",
+        "omitting them (or sending `[]`)",
+        "without `queries` (or with `[]`) has no live data",
+        "must send the queries again",
+        "only if it has live data: resend them",
+        "rebuild the bundle from `artifact_data`",
+    ]
+    for path in _SHIPPED_QUERY_GUIDANCE:
+        text = path.read_text(encoding="utf-8")
+        for phrase in stale:
+            assert phrase not in text, f"{path.relative_to(REPO)} still says {phrase!r}"
+    publisher = _SHIPPED_QUERY_GUIDANCE[0].read_text(encoding="utf-8")
+    live = _SHIPPED_QUERY_GUIDANCE[1].read_text(encoding="utf-8")
+    for text in (publisher, live):
+        assert "queries=[]" in text and "removes" in text
+        assert "base version" in text and ("kept" in text or "carried forward" in text or "keeps" in text)
 
 
 def test_the_docs_describe_the_button():

@@ -25008,6 +25008,7 @@
                 "type": "null"
               }
             ],
+            "description": "Live-data bundle for this version. Omitted or null keeps the base version's bundle (carried forward unchanged); [] removes it; a list replaces it.",
             "title": "Queries"
           },
           "summary": {

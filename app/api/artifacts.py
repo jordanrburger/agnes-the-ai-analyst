@@ -183,7 +183,14 @@ class VersionSubmit(BaseModel):
     note: str | None = Field(default=None, max_length=500)
     base_version: int
     design_system: str | None = None
-    queries: list[dict] | None = None
+    queries: list[dict] | None = Field(
+        default=None,
+        description=(
+            "Live-data bundle for this version. Omitted or null keeps the base "
+            "version's bundle (carried forward unchanged); [] removes it; a list "
+            "replaces it."
+        ),
+    )
     # Wave 3: the version's summary and keywords (``src/artifacts/summaries.py``
     # enforces the bounds and normalization; the loose caps here only stop an
     # absurd body before it reaches the service).

@@ -10826,11 +10826,11 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   } else if (ta && !keepComposer) {
     ta.value = "";
     autosizeComposer();
-    // A sent fold request is done with: its note goes with it.
-    _syncFoldCommentNote();
     // The box is empty but the message has not left the tab yet: keep the
     // draft until the socket settles, so a reload in that window loses nothing.
     _saveComposerDraft(text);
+    // A sent fold request is done with: its note goes with it.
+    _syncFoldCommentNote();
   }
   //    Part of that same synchronous feedback: if the newcomer coach-mark is
   //    up over this composer, take it down now. It sits BEFORE the socket

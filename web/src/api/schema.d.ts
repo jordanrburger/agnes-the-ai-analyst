@@ -34472,7 +34472,10 @@ export interface components {
             markdown_source?: string | null;
             /** Note */
             note?: string | null;
-            /** Queries */
+            /**
+             * Queries
+             * @description Live-data bundle for this version. Omitted or null keeps the base version's bundle (carried forward unchanged); [] removes it; a list replaces it.
+             */
             queries?: {
                 [key: string]: unknown;
             }[] | null;

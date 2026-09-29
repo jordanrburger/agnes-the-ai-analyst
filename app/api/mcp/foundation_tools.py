@@ -6979,11 +6979,12 @@ def register_foundation_tools(
                               ``artifact_get`` / its meta).
             queries:         Optional live-data bundle replacing this
                               version's ``queries.json`` (see
-                              ``artifact_create``). Omit it to carry the
-                              base version's bundle forward unchanged —
-                              also while ``data_mode`` is ``none`` and
-                              ``artifact_data`` shows no queries; send
-                              ``[]`` to remove the queries.
+                              ``artifact_create``). Omitted (or null), the
+                              base version's bundle is carried forward
+                              unchanged — also while ``data_mode`` is
+                              ``none`` and ``artifact_data`` shows no
+                              queries; ``[]`` removes the queries; a list
+                              replaces them.
             summary:         One or two plain sentences saying what this
                               version is and who it is for (max 2000
                               characters). ALWAYS send it: it is what the

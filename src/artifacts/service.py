@@ -1334,8 +1334,9 @@ class ArtifactsService:
     def _inherited_queries(self, base: dict) -> Manifest | None:
         """The bundle a version published WITHOUT ``queries`` carries: its
         base version's (``base`` is the row ``_check_base_version`` already
-        read — never looked up again here), byte for byte, or ``None`` when
-        that had none.
+        read — never looked up again here), unchanged — re-serialized
+        canonically, so a canonical original stores and hashes identically
+        — or ``None`` when that had none.
 
         Omitting ``queries`` means "unchanged", not "none" — a text fix must
         not erase the live data, and an Editor (or an agent folding in a
