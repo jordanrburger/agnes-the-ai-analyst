@@ -40,10 +40,56 @@ logger = logging.getLogger(__name__)
 # HTML sanitization
 # ---------------------------------------------------------------------------
 
-_RE_SCRIPT = re.compile(r"<script[\s\S]*?</script>", re.IGNORECASE)
-_RE_IFRAME = re.compile(r"<iframe[\s\S]*?(?:</iframe>|/>)", re.IGNORECASE)
+#: `<script>`/`<iframe>` openers, matched separately from their closers
+#: (see `_strip_blocks`) instead of `<tag[\s\S]*?(closer)` (an unbounded
+#: lazy body): that shape is quadratic on a tag an admin's override never
+#: closes, because every occurrence of the opener triggers a fresh scan to
+#: the end of the document (searching for its own closer) before the whole
+#: match attempt fails, and `.sub()` then retries at the next occurrence.
+#: `render_agent_prompt_banner` runs this on every anonymous `GET /setup`
+#: request once an override is saved, and the override's only validation is
+#: a 200,000-character length cap (`app/api/prompts.py`), not a shape check.
+#: `re` holds the GIL for the whole match, so a worker thread does not help.
+#: Kept as regexes: both are plain literals (no quantifier, no
+#: backtracking), or -- for `_IFRAME_CLOSE_RE` -- a two-branch alternation of
+#: plain literals.
+_SCRIPT_OPEN_RE = re.compile(r"<script", re.IGNORECASE)
+_SCRIPT_CLOSE_RE = re.compile(r"</script>", re.IGNORECASE)
+_IFRAME_OPEN_RE = re.compile(r"<iframe", re.IGNORECASE)
+_IFRAME_CLOSE_RE = re.compile(r"</iframe>|/>", re.IGNORECASE)
+#: Both measured safe at the system's own 200,000-character cap (many
+#: separate hostile units, not just one long run) and left unchanged:
+#: `_RE_ON_EVENT`'s leading `\s+` confines each attempt's `\w+` backtracking
+#: to its own word-run (unlike designs.py's boundary-free `on\w+\s*=`, which
+#: let a LATER "on" retry the SAME long run); `_RE_JS_URI`'s `\s*` sits
+#: directly next to a required literal on both sides, the same bounded shape
+#: as the closer patterns in selectors.py/designs.py.
 _RE_ON_EVENT = re.compile(r"\s+on\w+\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s>]+)", re.IGNORECASE)
 _RE_JS_URI = re.compile(r"""(?:href|src|action)\s*=\s*(?:"|')(javascript:|data:)""", re.IGNORECASE)
+
+
+def _strip_blocks(html: str, open_re: re.Pattern[str], close_re: re.Pattern[str]) -> str:
+    """``html`` with every ``<tag ...>...(closer)`` span removed.
+
+    An opener with no closer anywhere after it is not a block; no LATER
+    opener can have one either (its search window for the closer is a
+    subset), so the scan stops there instead of retrying -- the old pattern
+    retried the same failed backtrack at every occurrence of the opener,
+    quadratic on a long run of unclosed ones.
+    """
+    out = []
+    pos = 0
+    while True:
+        opener = open_re.search(html, pos)
+        if not opener:
+            break
+        closer = close_re.search(html, opener.end())
+        if not closer:
+            break
+        out.append(html[pos : opener.start()])
+        pos = closer.end()
+    out.append(html[pos:])
+    return "".join(out)
 
 
 def _sanitize_banner_html(html: str) -> str:
@@ -58,8 +104,8 @@ def _sanitize_banner_html(html: str) -> str:
     - on*= event handler attributes (onclick=, onload=, etc.)
     - javascript: / data: URI schemes in href/src/action attributes
     """
-    html = _RE_SCRIPT.sub("", html)
-    html = _RE_IFRAME.sub("", html)
+    html = _strip_blocks(html, _SCRIPT_OPEN_RE, _SCRIPT_CLOSE_RE)
+    html = _strip_blocks(html, _IFRAME_OPEN_RE, _IFRAME_CLOSE_RE)
     html = _RE_ON_EVENT.sub("", html)
     html = _RE_JS_URI.sub(lambda m: m.group(0).replace(m.group(1), "#"), html)
     return html

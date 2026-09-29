@@ -1,5 +1,9 @@
 """Unit tests for the agent-setup-prompt renderer."""
 
+import random
+import re
+import time
+
 import pytest
 
 from src.repositories.welcome_template import WelcomeTemplateRepository
@@ -231,6 +235,167 @@ def test_sanitize_allows_safe_html():
     assert "<p>" in result
     assert "<a href" in result
     assert "support" in result
+
+
+# ---------------------------------------------------------------------------
+# _sanitize_banner_html is linear (ReDoS hardening)
+# ---------------------------------------------------------------------------
+#
+# `_RE_SCRIPT` (`<script[\s\S]*?</script>`) and `_RE_IFRAME`
+# (`<iframe[\s\S]*?(?:</iframe>|/>)`) both go quadratic on ordinary content
+# with no closing tag: every occurrence of the opener triggers a fresh scan
+# to the end of the document before the whole match attempt fails, and
+# `.sub()` retries at the next occurrence. `render_agent_prompt_banner` runs
+# this on EVERY anonymous `GET /setup` request (`Depends(get_optional_user)`)
+# whenever an admin has saved an "install prompt" override, and that
+# override's only validation is a 200,000-character length cap
+# (`app/api/prompts.py` `ContentField`) -- no shape check. `re` holds the GIL
+# for the whole match, so a worker thread does not help.
+#
+# `_RE_ON_EVENT` and `_RE_JS_URI` were measured too (many separate hostile
+# units, up to the 200,000-char cap) and stay in the millisecond range:
+# `_RE_ON_EVENT` requires a leading `\s+` before "on", which -- unlike
+# designs.py's boundary-free `on\w+\s*=` -- confines each attempt's `\w+`
+# backtracking to its own word-run instead of letting later "on" occurrences
+# retry the same long run; `_RE_JS_URI`'s `\s*` sits directly next to a
+# required literal on both sides, the same bounded shape as the closer
+# patterns in selectors.py/designs.py. Left as regexes.
+
+_N = 200_000  # the system's own enforced cap (ContentField max_length)
+
+
+class TestSanitizeBannerHtmlIsLinear:
+    def test_many_unclosed_script_tags_stay_linear(self):
+        started = time.monotonic()
+        result = _sanitize_banner_html("<script " * _N)
+        elapsed = time.monotonic() - started
+        assert elapsed < 2.0, f"{elapsed:.1f}s"
+        assert result == "<script " * _N
+
+    def test_many_unclosed_iframe_tags_stay_linear(self):
+        started = time.monotonic()
+        result = _sanitize_banner_html("<iframe " * _N)
+        elapsed = time.monotonic() - started
+        assert elapsed < 2.0, f"{elapsed:.1f}s"
+        assert result == "<iframe " * _N
+
+    def test_a_real_script_tag_after_many_unclosed_ones_is_still_caught_and_stays_linear(self):
+        # The first unclosed "<script " has no tag-nesting awareness, so its
+        # own (lazy, DOTALL) body extends all the way to the ONE real
+        # "</script>" at the very end, swallowing the real tag along with
+        # everything before it -- same as the old regex, confirmed at small
+        # scale. Not a design endorsement, just the behaviour to preserve.
+        started = time.monotonic()
+        result = _sanitize_banner_html("<script " * _N + "<script>evil()</script>tail")
+        elapsed = time.monotonic() - started
+        assert elapsed < 2.0, f"{elapsed:.1f}s"
+        assert result == "tail"
+
+
+# ---------------------------------------------------------------------------
+# The replacement sanitizes exactly as the old regexes did
+# ---------------------------------------------------------------------------
+
+_OLD_RE_SCRIPT = re.compile(r"<script[\s\S]*?</script>", re.IGNORECASE)
+_OLD_RE_IFRAME = re.compile(r"<iframe[\s\S]*?(?:</iframe>|/>)", re.IGNORECASE)
+_OLD_RE_ON_EVENT = re.compile(r"\s+on\w+\s*=\s*(?:\"[^\"]*\"|'[^']*'|[^\s>]+)", re.IGNORECASE)
+_OLD_RE_JS_URI = re.compile(r"""(?:href|src|action)\s*=\s*(?:"|')(javascript:|data:)""", re.IGNORECASE)
+
+
+def _old_sanitize_banner_html(html: str) -> str:
+    html = _OLD_RE_SCRIPT.sub("", html)
+    html = _OLD_RE_IFRAME.sub("", html)
+    html = _OLD_RE_ON_EVENT.sub("", html)
+    html = _OLD_RE_JS_URI.sub(lambda m: m.group(0).replace(m.group(1), "#"), html)
+    return html
+
+
+_SANITIZE_EDGE_CASES = [
+    "",
+    "<script></script>",
+    "<script>x</script>",
+    "<script>x</SCRIPT>",
+    "<SCRIPT>x</script>",
+    "<script type='text/javascript'>x</script>",
+    "<script",
+    "<script>",
+    "<script>x",
+    "</script>",
+    "<scriptx>x</scriptx>",
+    "<script>a</script>b<script>c</script>",
+    "<iframe></iframe>",
+    "<iframe src='x'></iframe>",
+    "<iframe src='x'/>",
+    "<iframe src='x' />",
+    "<iframe src='x'>",
+    "<iframe",
+    "<iframe>",
+    "<iframe>x",
+    "</iframe>",
+    "<iframe><iframe></iframe></iframe>",
+    "<iframe/><script>x</script>",
+    "<script><iframe></iframe></script>",
+    "<iframe><script>x</script></iframe>",
+    # Crossed/overlapping tags (not valid HTML, but valid as flat text): the
+    # stripping order genuinely changes the result, since each pass's
+    # closer search does not know it is "inside" the other tag. Locks in
+    # script-then-iframe, the order both the old code and this fix use.
+    "<script><iframe></script></iframe>",
+    "<iframe><script></iframe></script>",
+    '<button onclick="evil()">Click</button>',
+    "<img onload=steal() alt=x>",
+    '<a href="javascript:alert(1)">x</a>',
+    "<a href='data:text/html,x'>x</a>",
+    "<p>ordinary safe html</p>",
+    "no tags at all",
+]
+
+
+class TestSanitizeBannerHtmlMatchesTheOldRegexes:
+    """Removing the unbounded `[\\s\\S]*?` bodies was a change of algorithm,
+    not of behaviour, so the OLD patterns are the oracle: the edge cases
+    above, plus 10,000 mostly-well-formed documents (real script/iframe/
+    event-handler/URI shapes, sometimes left unclosed or corrupted) and
+    4,000 pure-soup ones."""
+
+    def test_sanitize_matches_the_old_regexes(self):
+        rng = random.Random(60117)
+        structured = [_sanitize_candidate(rng) for _ in range(10_000)]
+        soup_alphabet = ["<", ">", "script", "iframe", "on", "href", "=", "'", '"', " ", "/", "click", "x"]
+        soup = ["".join(rng.choice(soup_alphabet) for _ in range(rng.randint(0, 25))) for _ in range(4_000)]
+
+        changed = 0
+        for html in _SANITIZE_EDGE_CASES + structured + soup:
+            expected = _old_sanitize_banner_html(html)
+            changed += expected != html
+            assert _sanitize_banner_html(html) == expected, repr(html)
+        assert changed > 500, "the generator stopped producing sanitizable html; the comparison proves little"
+
+
+def _sanitize_candidate(rng: random.Random) -> str:
+    """A mix of script/iframe/event-handler/js-uri shapes, sometimes
+    well-formed, sometimes unclosed or corrupted, sometimes nested."""
+    kind = rng.choice(["script", "iframe", "on_event", "js_uri", "plain"])
+    if kind == "script":
+        content = "".join(rng.choice(["a", "<iframe>", "</iframe>", " "]) for _ in range(rng.randint(0, 4)))
+        closer = "</script>" if rng.random() < 0.8 else rng.choice(["", "</scriptx>"])
+        return f"<script{rng.choice(['', ' type=x'])}>{content}{closer}"
+    if kind == "iframe":
+        content = "".join(rng.choice(["a", "<script>", "</script>", " "]) for _ in range(rng.randint(0, 4)))
+        closer = rng.choice(["</iframe>", "/>", " />", "", "</iframex>"])
+        return f"<iframe{rng.choice(['', ' src=x'])}>{content}{closer}"
+    if kind == "on_event":
+        pad = rng.choice([" ", "  ", "\t"])
+        word = rng.choice(["click", "load", "error", ""])
+        val = rng.choice(['"x"', "'x'", "x", ""])
+        eq = "=" if rng.random() < 0.7 else ""
+        return f"<a{pad}on{word}{pad}{eq}{pad}{val}>"
+    if kind == "js_uri":
+        attr = rng.choice(["href", "src", "action"])
+        scheme = rng.choice(["javascript:", "data:", "https:", ""])
+        quote = rng.choice(['"', "'"])
+        return f"<a {attr}={quote}{scheme}x{quote}>"
+    return "".join(rng.choice(["a", "b", " ", "<p>", "</p>"]) for _ in range(rng.randint(0, 6)))
 
 
 # ---------------------------------------------------------------------------
