@@ -49,7 +49,7 @@ messages, and CHANGELOG stay English.
    bullets, see `changelog.d/README.md`) for any user-visible behavior. Never
    edit `CHANGELOG.md` itself. When running as one of several parallel tasks
    under `/agnes-build`, the integrator writes the fragment: report the bullet instead of writing it, and
-   report any doc note (target file + change) instead of editing its target.
+   report each doc note (target file + change, one per file) instead of editing its target.
 6. **No customer-specific content in what ships.** No customer names, project
    IDs, hostnames, service-account emails, instance slugs or secrets in code,
    config defaults, comments, templates or root files — the Docker image carries
@@ -83,7 +83,7 @@ Read the one `agnes-conventions/references/*.md` that fits the task:
 Report, in a compact block: what changed · repo backend (PG-only new / both
 sides for an existing pair) · migration (Alembic only; the DuckDB ladder is
 frozen) · changelog bullet (fragment written, or the bullet reported for the
-integrator under `/agnes-build`) · doc note (target file + change, or none) ·
+integrator under `/agnes-build`) · doc notes (target file + change for each, or none) ·
 tests run + result · could not do
 (anything in scope you did not finish, and why) · next step.
 If a repo change is genuinely new app-state and you find yourself writing a

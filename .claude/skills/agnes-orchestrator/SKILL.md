@@ -32,14 +32,17 @@ Every table has a `query_mode` in its `_meta` row:
 - `local` — batch-pulled to parquet, queried locally. Parquets live under
   `/data/extracts/<source>/data/`. Synced via `agnes pull`.
 - `remote` — queried against the upstream (e.g., BigQuery) at query time.
-  No parquet on disk. Requires a `_remote_attach` row in `extract.duckdb`.
+  No parquet on disk. A table served through a DuckDB ATTACH view requires a
+  `_remote_attach` row in `extract.duckdb`; an engine that ships each
+  statement to the upstream (Databricks, dispatched by `src/remote_engines.py`)
+  writes one only for its optional ATTACH.
 - `materialized` — admin-registered SQL run by the scheduler. Result lands as
   a parquet under `/data/extracts/<source>/data/`. Distributed like `local`.
 
 ## `_remote_attach` mechanism
 
-For `query_mode='remote'` tables, the extractor writes a `_remote_attach`
-table in `extract.duckdb` with columns:
+For `query_mode='remote'` tables served through an ATTACH view, the extractor
+writes a `_remote_attach` table in `extract.duckdb` with columns:
 
 | column | meaning |
 |---|---|

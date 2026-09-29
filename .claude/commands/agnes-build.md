@@ -18,7 +18,7 @@ Spawn `agnes-decomposer` (`subagent_type=agnes-decomposer`) with the plan/descri
 If the decomposer returns a single task (work didn't parallelize), just run it
 inline via `agnes-builder` and skip the team — don't pay orchestration overhead.
 With no integrator, that builder writes its own `changelog.d/` fragment and
-applies its own doc note, as in a standalone run.
+applies its own doc notes, as in a standalone run.
 
 ## 2. Build in parallel worktrees
 
@@ -29,13 +29,13 @@ TeamCreate(team_name="agnes-build", description="Parallel build")
 For each task, spawn an `agnes-builder` via the Task tool with
 `subagent_type=agnes-builder`, `team_name="agnes-build"`, `isolation="worktree"`,
 `run_in_background=true`. Prompt = the task's full record from the decomposer
-(title, files, `changelog_bullet_hint`, `doc_note` hint), the worktree's absolute
-path, the union of every task's `doc_note` target files (reserved for the
+(title, files, `changelog_bullet_hint`, `doc_notes`), the worktree's absolute
+path, the union of every task's `doc_notes` target files (reserved for the
 integrator), and these rules: "Your first command prints `pwd` and
 `git branch --show-current`; stop and report if either is wrong. Commit your
 work in this worktree. Leave `CHANGELOG.md`, the root `CLAUDE.md`, `changelog.d/`
-and every reserved `doc_note` target untouched; report your changelog bullet and
-doc note instead." Honor `depends_on` (don't start a task until its deps finish). If the
+and every reserved `doc_notes` target untouched; report your changelog bullet and
+doc notes instead." Honor `depends_on` (don't start a task until its deps finish). If the
 harness's worktree isolation proves unreliable, pre-create the worktrees and
 follow the `agnes-autonomous-runs` skill.
 

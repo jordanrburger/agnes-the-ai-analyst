@@ -23,14 +23,14 @@ commit per task), passed by the parent.
    target branch (e.g. `git cherry-pick <range>` or `git merge --no-ff` the task
    branch). A clean apply -> continue.
 3. **Merge magnets.** Implementers did NOT edit `CHANGELOG.md`, the root
-   `CLAUDE.md`, `changelog.d/`, or any file named as a `doc_note` target. Collect
-   the changelog bullet from each builder report (passed to you by `/agnes-build`) (the decomposer's
+   `CLAUDE.md`, `changelog.d/`, or any file named as a `doc_notes` target. Collect
+   the changelog bullet from each builder report (passed to you by `/agnes-build`; the decomposer's
    `changelog_bullet_hint` is the seed) into one fragment
    `changelog.d/<plan-slug>.md` (`### <Group>` + bullets, see
    `changelog.d/README.md`); never write into `CHANGELOG.md`'s `[Unreleased]`.
-   Apply the doc note from each builder report (seeded by the decomposer's
-   `doc_note` hint; the builder's report wins where they differ) to the file it
-   names, the area's canonical home (the doc or skill the root `CLAUDE.md`
+   Apply every doc note from each builder report (seeded by the decomposer's
+   `doc_notes`; the builder's report wins where they differ, and a task may
+   name several target files) to the file each names, the area's canonical home (the doc or skill the root `CLAUDE.md`
    routing map points to). You are the single writer of each target file, so
    group notes that share a target into one edit. Edit the root `CLAUDE.md` only when routing changes: a
    new area, a new path pattern, or a new hard rule. The root file is a router,

@@ -45,9 +45,11 @@ Derived from the sync-map — surfaces that must change together go in ONE task:
 `changelog.d/` fragments). Documentation homes — the doc or skill the root
 `CLAUDE.md` routing map points to for an area, and the root `CLAUDE.md` itself —
 collide when edited in parallel worktrees. Give every task a
-`changelog_bullet_hint` and, where documentation changes, a `doc_note` that
-names its target file and the change. `/agnes-build` passes each builder its
-task record and reserves every `doc_note` target for the integrator; builders
+`changelog_bullet_hint` and, where documentation changes, `doc_notes`: one
+entry per target file (an area reference and an end-user page are two
+entries), each naming the file and the change. `/agnes-build` passes each
+builder its task record and reserves every `doc_notes` target for the
+integrator; builders
 report their bullet and doc note rather than editing these files. The
 integrator writes one fragment, applies the doc notes from the builder reports
 (seeded by these hints) as each target's single writer, and edits the root
@@ -59,7 +61,7 @@ integrator writes one fragment, applies the doc notes from the builder reports
        {"id": "t1", "title": "...", "files": ["..."],
         "depends_on": [], "is_migration": false,
         "changelog_bullet_hint": "...",
-        "doc_note": null | {"file": "docs/<home>.md", "change": "..."}}
+        "doc_notes": [{"file": "docs/<home>.md", "change": "..."}]}
      ],
      "migration_task_id": "t3" | null,
      "notes": "anything that could not be cleanly parallelized -> keep in one task"}

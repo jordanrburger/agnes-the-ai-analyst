@@ -154,7 +154,7 @@ Only guidance text changes; shipped analyst prompts are out of scope.
 
 The build team's contract changes with it: `/agnes-build`, the decomposer and
 the integrator collected a `claude_md_note` per task and folded them into the
-root file, which would regrow it within weeks. The field becomes a `doc_note`
+root file, which would regrow it within weeks. The field becomes `doc_notes` (one entry per target file)
 aimed at the area's home; the root file changes only when routing does (a new
 area, path pattern or hard rule).
 
