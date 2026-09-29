@@ -18,7 +18,7 @@ import logging
 import json
 import secrets
 import threading
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -1240,18 +1240,35 @@ class ChatRepository:
         return 0
 
     def find_profile_session(
-        self, user_email: str, profile: str, profile_subject_id: str, *, version: Optional[int] = None
+        self,
+        user_email: str,
+        profile: str,
+        profile_subject_id: str,
+        *,
+        version: Optional[int] = None,
+        subject_aliases: Sequence[str] = (),
+        artifact_bound: bool = False,
     ) -> Optional[ChatSession]:
         """The caller's live builder conversation for this subject, or None.
         ``version`` narrows an ``artifact-companion`` lookup to the row bound
-        to that artifact version (``profile_context.version``).
+        to that artifact version (``profile_context.version``);
+        ``artifact_bound`` asks for the newest artifact-bound Discuss
+        conversation, matching ``profile_subject_id`` or any of
+        ``subject_aliases`` — see the Postgres repository.
 
         Always None on the frozen DuckDB app-state backend, which stores no
         marker: the builder then opens a fresh session exactly as it did
         before 0145 — degraded, not broken.
         """
         if self._sessions_pg is not None:
-            return self._sessions_pg.find_profile_session(user_email, profile, profile_subject_id, version=version)
+            return self._sessions_pg.find_profile_session(
+                user_email,
+                profile,
+                profile_subject_id,
+                version=version,
+                subject_aliases=subject_aliases,
+                artifact_bound=artifact_bound,
+            )
         return None
 
     def list_sessions_for_participant(self, user_email: str) -> list[ChatSession]:

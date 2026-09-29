@@ -566,7 +566,24 @@ def test_an_audit_write_failure_does_not_turn_the_409_into_a_500(env, monkeypatc
     assert r.status_code == 409, r.text
 
 
-def test_a_companion_session_never_writes_a_notebook(env, monkeypatch):
+#: The artifact-bound rows these refusals cover (#2983): a companion, and an
+#: `artifact-discuss` conversation bound to the artifact's chat settings.
+_ARTIFACT_BOUND_ROWS = [
+    pytest.param(
+        "artifact-companion",
+        {"artifact_id": "shr_1", "version": 1, "agent_id": None, "pin_fingerprint": None},
+        id="companion",
+    ),
+    pytest.param(
+        "artifact-discuss",
+        {"kind": "artifact_chat", "artifact_id": "shr_1", "agent_id": None, "pin_fingerprint": None},
+        id="bound_discuss",
+    ),
+]
+
+
+@pytest.mark.parametrize(("profile", "context"), _ARTIFACT_BOUND_ROWS)
+def test_a_companion_session_never_writes_a_notebook(env, monkeypatch, profile, context):
     """B1: a companion runs as the reader's default agent (``propose``/
     ``auto`` by default), so without this a companion turn could propose
     into the reader's own notebook on the artifact author's say-so. Refused
@@ -585,9 +602,9 @@ def test_a_companion_session_never_writes_a_notebook(env, monkeypatch):
             if row is not None and sid == session_id:
                 return dataclasses.replace(
                     row,
-                    profile="artifact-companion",
+                    profile=profile,
                     profile_subject_id="shr_1",
-                    profile_context={"artifact_id": "shr_1", "version": 1, "agent_id": None, "pin_fingerprint": None},
+                    profile_context=context,
                 )
             return row
 

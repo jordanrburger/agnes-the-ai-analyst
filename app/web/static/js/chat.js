@@ -616,6 +616,14 @@ function _maybeOpenInitialSession() {
   });
 }
 
+/** Whether the open conversation is about an artifact (`artifact-discuss` /
+ *  `artifact-companion`) — the session row projects `artifact_chat` for those
+ *  profiles only. */
+function _isArtifactConversation() {
+  const meta = currentChatId ? _sessionsCache.find(s => s.id === currentChatId) : null;
+  return Boolean(meta && meta.artifact_chat);
+}
+
 /** Re-read the open conversation's title/agent from the sidebar cache.
  *
  *  The early deep-link restore runs BEFORE `loadSidebar()` resolves, so it has
@@ -4987,6 +4995,7 @@ async function newChat(agentSlug, artifactId) {
     paused: false,
     status: null,
     subject: created.subject || null,
+    artifact_chat: created.artifact_chat || null,
   });
   // A pending `chat_new` is this create's; the open below claims it.
   _journeyTag("chat_new", "opening");
@@ -8840,7 +8849,13 @@ function renderApprovalRequest(frame) {
     actions.appendChild(mkBtn("Deny", "deny", "is-deny"));
   } else {
     actions.appendChild(mkBtn("Allow once", "allow", "is-allow"));
-    actions.appendChild(mkBtn("Allow for session", "allow_session", "is-allow"));
+    // A conversation about an artifact asks for every write: the server
+    // honours "Allow for session" there as a one-off allow (#2983), and says
+    // so on the frame itself (`allow_session: false`) — always present,
+    // unlike a listing row, which a deep-linked companion does not have.
+    if (frame.allow_session !== false && !_isArtifactConversation()) {
+      actions.appendChild(mkBtn("Allow for session", "allow_session", "is-allow"));
+    }
     actions.appendChild(mkBtn("Deny", "deny", "is-deny"));
   }
   wrap.appendChild(actions);

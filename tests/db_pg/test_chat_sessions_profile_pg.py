@@ -369,3 +369,78 @@ def test_the_corpus_export_skips_companion_conversations(repo):
     rows = repo.list_completed_between(now - timedelta(hours=1), now + timedelta(hours=1))
 
     assert [r["id"] for r in rows] == [plain.id]
+
+
+# ---------------------------------------------------------------------------
+# #2983: the artifact-bound Discuss lookup — aliases + newest bound row
+# ---------------------------------------------------------------------------
+
+DISCUSS = "artifact-discuss"
+
+
+def _bound_discuss(repo, *, user="reader@x", subject="shr_abc", binding=None):
+    return repo.create_session(
+        user_email=user,
+        surface=Surface.WEB,
+        title="Discuss",
+        profile=DISCUSS,
+        profile_subject_id=subject,
+        profile_context=binding
+        or {"kind": "artifact_chat", "artifact_id": subject, "agent_id": None, "pin_fingerprint": None},
+    )
+
+
+def test_the_bound_lookup_matches_any_alias_and_answers_the_newest(repo):
+    older = _bound_discuss(repo, subject="shr_abc")
+    newer = _bound_discuss(repo, subject="art-1")
+    for subject, aliases in (("shr_abc", ["art-1"]), ("art-1", ["shr_abc"])):
+        found = repo.find_profile_session("reader@x", DISCUSS, subject, subject_aliases=aliases, artifact_bound=True)
+        assert found is not None and found.id == newer.id
+    only_share = repo.find_profile_session("reader@x", DISCUSS, "shr_abc", artifact_bound=True)
+    assert only_share is not None and only_share.id == older.id
+
+
+def test_the_bound_lookup_skips_unbound_rows_and_other_readers(repo):
+    repo.create_session(
+        user_email="reader@x", surface=Surface.WEB, title="Discuss", profile=DISCUSS, profile_subject_id="shr_abc"
+    )
+    _bound_discuss(repo, user="someone.else@x")
+    assert repo.find_profile_session("reader@x", DISCUSS, "shr_abc", artifact_bound=True) is None
+    # The unbound row is still what the plain lookup finds.
+    assert repo.find_profile_session("reader@x", DISCUSS, "shr_abc") is not None
+
+
+def test_the_bound_lookup_skips_an_archived_row(repo):
+    s = _bound_discuss(repo)
+    repo.archive_session(s.id)
+    assert repo.find_profile_session("reader@x", DISCUSS, "shr_abc", artifact_bound=True) is None
+
+
+@pytest.mark.parametrize("stored", ["'[]'::jsonb", "'\"shr_abc\"'::jsonb", "'42'::jsonb", "'true'::jsonb"])
+def test_a_non_object_binding_is_refused_never_read_as_unbound(repo, pg_engine, stored):
+    """A discuss row whose ``profile_context`` holds JSON that is not an
+    object must not read back as ``None`` — that is an UNBOUND Discuss
+    conversation, which would then spawn without its artifact's gates. It
+    reads back as a malformed binding, which every seam refuses."""
+    from app.chat.artifact_chat import is_artifact_bound, validate_bound_session
+    from app.chat.artifact_companion import CompanionRefused
+    from app.chat.profile_context import resolve_session_profile
+
+    s = _bound_discuss(repo)
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text(f"UPDATE chat_sessions SET profile_context = {stored} WHERE id = :id"), {"id": s.id})
+    row = repo.get_session(s.id)
+    assert row.profile_context is not None
+    assert is_artifact_bound(row) is True
+    with pytest.raises(CompanionRefused) as refused:
+        validate_bound_session(row)
+    assert refused.value.reason == "artifact_chat_context_malformed"
+    with pytest.raises(CompanionRefused):
+        resolve_session_profile(row)
+
+
+def test_a_sql_null_binding_still_reads_as_none(repo):
+    s = repo.create_session(
+        user_email="reader@x", surface=Surface.WEB, title="Discuss", profile=DISCUSS, profile_subject_id="shr_abc"
+    )
+    assert repo.get_session(s.id).profile_context is None

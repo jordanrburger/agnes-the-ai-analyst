@@ -2314,9 +2314,16 @@ menu and the detail page never disagree on its shape; the share id, like
   the same conditions for the viewing user.
 
 Ask-mode embed codes (`POST .../embed-codes` with `purpose: "ask"`) are
-minted only under the same two gates — `409 artifact_chat_disabled`
-otherwise — so a code and the companion session are refused by one rule.
-Who may mint one is the rule the companion page and the binding use
+minted only while the instance switch is on — `409 artifact_chat_disabled`
+otherwise. The artifact's own `chat_enabled` is **not** a gate on the frame
+(issue #2983): an ask frame is a live view of an artifact the caller can
+already read, so a conversation may dock any readable artifact beside it,
+with its live data and selection helper. The per-artifact toggle keeps
+governing the Ask Agnes entry point, the pinned agent and the suggested
+questions — the conversation's own binding checks it. Everything else about
+the code is unchanged: single use, 120 s, one version, bound to the minting
+credential, and the reader host re-checks the caller's access and the
+instance switch when it is spent. Who may mint one is the rule the companion page and the binding use
 (`resolve_agent_artifact` + `agent_read_level`): a grant, or — by the
 CURRENT share id only — a signed-in reader of a public link with no grant
 of their own; the page therefore mints by the ref it was opened with, and a
@@ -2436,11 +2443,11 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   the iframe to `<reader url>/v/<n>/embed?c=<code>&ask=1`, the way the
   compare modal builds its frames; a reload mints afresh, and a `409
   artifact_chat_disabled` from the mint turns the page into the refusal in
-  place. The reader host re-checks both chat gates when the code is
-  redeemed: a code minted before the instance switch or the artifact's
-  `chat_enabled` went off renders the plain read-only preview (no data
-  tail, no selection helper), exactly as a request that never asked for
-  ask mode. The frame is `sandbox="allow-scripts"` (no `allow-same-origin`), so
+  place. The reader host re-checks the instance switch when the code is
+  redeemed: a code minted before the switch went off renders the plain
+  read-only preview (no data tail, no selection helper), exactly as a
+  request that never asked for ask mode. The artifact's own `chat_enabled`
+  is not re-checked there (see *Ask-mode embed codes* above). The frame is `sandbox="allow-scripts"` (no `allow-same-origin`), so
   the author's document runs in an opaque origin.
 - *Selection.* The toolbar's *Select* mode is Text (default), Off, Pick or
   Region: highlighting a passage stages it at once, Off is the toggle for a
@@ -2699,6 +2706,86 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   the companion as it was. Postgres-only, like
   the companion (`501 requires_postgres_backend` on the frozen DuckDB
   app-state backend).
+
+#### Artifact-bound Discuss conversations (server side of #2983)
+
+Ask Agnes and "Discuss in Agnes" are being unified into ONE conversation
+about an artifact, held in the full chat. The server half is in place; no
+page sends the opt-in yet, so nothing a reader sees has changed.
+
+An `artifact-discuss` session is **bound** when it is created with
+`POST /api/chat/sessions`, `profile: "artifact-discuss"` and
+`profile_context: {"artifact_id": <id or share id>, "ask": true}`. Without
+`ask` the session is the unbound Discuss conversation described above,
+unchanged. A bound conversation is created under the companion's rules —
+web surface only, never with an `agent_slug`, the context exactly those two
+keys (a client-sent `agent_id` or `version` is `400
+profile_context_invalid`), `404 artifact_not_found` for a reader who cannot
+see the artifact, `409 artifact_chat_disabled` while the instance switch or
+the artifact's `chat_enabled` is off, and the typed `501
+requires_postgres_backend` on the frozen DuckDB app-state backend. The
+server stores a binding in `chat_sessions.profile_context` (the 0171 column,
+no new migration): `{"kind": "artifact_chat", "artifact_id", "agent_id",
+"pin_fingerprint"}` — the reference as given, the pin read from the same
+artifact snapshot and a hash of its instructions. No version is bound: the
+conversation follows the head (`app/chat/artifact_chat.py`).
+
+What it runs as: the Discuss persona (write-capable — comment, publish, pin
+the head, each through its approval card), then the pinned agent's
+instructions in the same nonce-fenced third-party block as the companion,
+then the companion's fixed rules **minus** the read-only one, then a session
+context naming identifiers only. The pin lends instructions only: no
+memories are materialized (neither the pin owner's nor the reader's default
+agent's), no memory writes (`403 companion_memory_writes_disabled`), no
+delegation, no co-presence invite (`409 companion_session`), and the token
+API answers `404 session_not_found` for it — the same privacy the
+companion has.
+
+Every seam that re-validates a companion re-validates a bound conversation,
+through one predicate (`is_artifact_bound`): session creation, every turn
+(both ingress paths), delivery, spawn, resume, reconnect, the crash respawn,
+an affirmative approval or answer, and the kai-agent workspace fetch. The
+validator runs the companion's order without the version check — readable
+(404) → instance switch and `chat_enabled` (409) → pin unchanged → pinned
+agent alive. When chat is turned off or the pin changes, the conversation
+**closes** with the typed refusal (`companion_access`), exactly as a
+companion does; it is never downgraded to an unbound Discuss conversation or
+a plain chat.
+
+Listing rows and the create response carry `artifact_chat: {"bound": bool}`
+for every `artifact-discuss` / `artifact-companion` row (absent on any other
+row); nothing of the binding itself leaves the server. `GET
+/api/chat/sessions?profile=artifact-discuss&subject=<ref>` answers the
+caller's NEWEST live bound conversation about that artifact, matching the
+subject by the internal id AND the current share id, and adds
+`artifact_chat.refused: <reason>` when the per-turn gate would refuse it now
+— so a page adopts the conversation or starts a new one.
+
+**Approvals in any artifact conversation** (companion or Discuss, bound or
+not): "Allow for session" is honoured as a one-off *allow* (downgraded by
+`ChatManager.deliver_approval_decision` before the audit row and before any
+cross-gateway publish, and again where a forwarded decision is delivered),
+and a reader's standing unattended approvals never answer a card. Every
+`approval_request` frame of such a conversation carries `allow_session:
+false`, and the web chat's card then offers no "Allow for session". The
+`chat.approvals_enabled` kill-switch applies to these conversations like to
+every other chat: switched off, the runner's gate denies every gated tool
+instantly — no card, and nothing runs unasked.
+
+**Selections** on a bound conversation name their target:
+`selection.target = {"artifact": <ref>, "version": <n>}` on the `user_msg`
+frame, any kind (text, pick, region). The conversation's own binding is
+validated first; then the sender must be the conversation's owner
+(`selection_sender_not_owner`), the target readable by them
+(`artifact_not_found`, the same answer whether it exists or not), the
+instance switch on (`artifact_chat_disabled`) and the version live
+(`selection_version_unavailable`). The target's own `chat_enabled` is **not**
+checked: a reader may do in the conversation whatever they could do through
+the API with an artifact they can read. Only the conversation's subject
+lends a persona — a docked artifact's pin contributes nothing. The grounded
+block names the target (`… version 2 of the artifact <ref>`) and the audit
+row `chat.companion_selection` records its reference. On a companion a
+`target`, when sent, must name exactly its bound artifact and version.
 
 ### `artifact-publisher` skill
 

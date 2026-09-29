@@ -348,6 +348,14 @@ def resolve_session_profile(
         if row_profile != ARTIFACT_COMPANION_SLUG:
             raise CompanionRefused("companion_context_missing")
         return resolve_companion(session, owner)[0]
+    # An artifact-bound Discuss conversation (#2983) is routed exactly like
+    # the companion: its persisted binding decides, and a binding that no
+    # longer holds is the typed refusal — never the unbound Discuss persona,
+    # never the plain-chat fallback below.
+    from app.chat.artifact_chat import is_artifact_bound, resolve_bound_session
+
+    if is_artifact_bound(session):
+        return resolve_bound_session(session, owner)[0]
     if not slug and chat_id:
         slug, shared_ctx = recall_shared_profile(str(chat_id))
         context = context or shared_ctx

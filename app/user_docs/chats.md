@@ -38,7 +38,8 @@ Some actions pause and ask you first. The request appears in the
 conversation with buttons such as **Allow once**, **Allow for session** and
 **Deny** (or **Approve plan** / **Deny** for a proposed plan). Read what it
 wants to do before approving. Denying is always safe: {{ brand }} stops that
-action and tells you.
+action and tells you. In a conversation about an artifact, every write asks
+for approval; there is no **Allow for session**.
 
 When {{ brand }} uses its built-in artifact tools to write to an
 [artifact](/documentation/artifacts) — posting a comment, replying to one,

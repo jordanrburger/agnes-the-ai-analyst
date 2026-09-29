@@ -54,8 +54,16 @@ import logging
 import math
 from typing import Any
 
-from app.chat.artifact_companion import CompanionBinding, validate_binding
-from app.chat.artifact_selection import BLOCK_LEAD, SelectionRefused, bound_version_text, squash
+from app.chat.artifact_companion import CompanionBinding
+from app.chat.artifact_selection import (
+    BLOCK_LEAD,
+    SelectionRefused,
+    SelectionTarget,
+    artifact_phrase,
+    bound_version_text,
+    squash,
+    target_of_binding,
+)
 from src.artifacts.errors import ArtifactError
 
 logger = logging.getLogger(__name__)
@@ -186,11 +194,14 @@ class GroundedRich:
     #: ``version`` on a companion bound to an older version, and the block
     #: says so instead of calling the rows "version N's numbers".
     live_data_version: int | None = None
+    #: The target's reference when the block names it (an artifact-bound
+    #: Discuss conversation's docked artifact); ``None`` otherwise.
+    artifact_ref: str | None = None
 
     def audit_params(self, session_id: str) -> dict[str, Any]:
         """Counts and lengths only — nothing the reader or the author wrote."""
         sel = self.selection
-        return {
+        params: dict[str, Any] = {
             "session_id": session_id,
             "kind": sel.kind,
             "version": self.version,
@@ -201,6 +212,9 @@ class GroundedRich:
             "rows": sum(len(d.rows) for d in self.data),
             "keys": len(sel.keys),
         }
+        if self.artifact_ref is not None:
+            params["artifact_ref"] = self.artifact_ref
+        return params
 
 
 # ---------------------------------------------------------------------------
@@ -422,8 +436,10 @@ def _bound(rows: list[list[Any]]) -> tuple[list[list[Any]], bool, bool, int]:
 
 
 def _resolve_queries(
-    user: Any, pub: dict, binding: CompanionBinding, sel: RichSelection
+    user: Any, pub: dict, binding: Any, sel: RichSelection
 ) -> tuple[list[QueryData], list[dict[str, str]]]:
+    """``binding`` is anything with the reader's ``artifact_id``/``ref`` and a
+    ``version`` — a companion's binding or a :class:`SelectionTarget`."""
     from app.artifacts.access import agent_read_level
     from src.artifacts.agent_access import read_query
 
@@ -441,7 +457,8 @@ def _resolve_queries(
     # The level for the ref the companion was opened with (the CURRENT
     # share id for a public-link reader) — the same function and the same
     # stored ref ``validate_binding`` resolved, never the internal id.
-    level = agent_read_level(user, pub, binding.artifact_id)
+    ref = binding.ref if isinstance(binding, SelectionTarget) else binding.artifact_id
+    level = agent_read_level(user, pub, ref)
     from src.artifacts.live_data import live_data_service
 
     live = _NoRefresh(live_data_service())
@@ -494,23 +511,25 @@ def _resolve_queries(
     return resolved, dropped
 
 
-def ground_rich(user: Any, binding: CompanionBinding, sel: RichSelection) -> GroundedRich:
+def ground_rich(user: Any, binding: Any, sel: RichSelection) -> GroundedRich:
     """Verify and resolve — as the reader, against the BOUND version.
-    Raises :class:`CompanionRefused` (binding no longer valid — checked
-    FIRST, before any read). Writes nothing."""
-    resolution = validate_binding(user, binding)
-    pub = resolution.artifact
-    text = bound_version_text(pub, binding)
+    ``binding`` is a companion's :class:`CompanionBinding` — validated
+    FIRST, before any read (:class:`CompanionRefused`) — or an
+    already-checked :class:`SelectionTarget`. Writes nothing."""
+    target = binding if isinstance(binding, SelectionTarget) else target_of_binding(user, binding)
+    pub = target.artifact
+    text = bound_version_text(pub, target)
     verified = sel.has_text and squash(sel.text) in text
-    data, dropped = _resolve_queries(user, pub, binding, sel)
+    data, dropped = _resolve_queries(user, pub, target, sel)
     head = pub.get("head_version")
     return GroundedRich(
         selection=sel,
-        version=int(binding.version),
+        version=int(target.version),
         verified=verified,
         data=data,
         dropped=dropped,
         live_data_version=int(head) if data and head is not None else None,
+        artifact_ref=target.ref if target.named else None,
     )
 
 
@@ -556,24 +575,25 @@ def render_rich(grounded: GroundedRich, question: str) -> str:
 
     sel = grounded.selection
     what = "a picked element" if sel.kind == "pick" else "a dragged region"
+    of = artifact_phrase(grounded.artifact_ref)
     if not sel.has_text:
         verdict = (
-            f"{BLOCK_LEAD} — {what}, no text: what the reader selected in version {grounded.version} of the "
-            "artifact is a chart element and/or bound data, described below."
+            f"{BLOCK_LEAD} — {what}, no text: what the reader selected in version {grounded.version} of "
+            f"{of} is a chart element and/or bound data, described below."
         )
     elif grounded.verified:
-        verdict = f"{BLOCK_LEAD} — {what}, verified: its text occurs in version {grounded.version} of the artifact."
+        verdict = f"{BLOCK_LEAD} — {what}, verified: its text occurs in version {grounded.version} of {of}."
     else:
         verdict = (
             f"{BLOCK_LEAD} — {what}, unverified: this is what the reader saw on screen; its text was not "
-            f"found in version {grounded.version} of the artifact (a chart label, a rendered value or "
+            f"found in version {grounded.version} of {of} (a chart label, a rendered value or "
             "dynamic text). Treat it as the reader's report of the screen."
         )
     lines = [verdict]
     if grounded.live_data_version is not None and grounded.live_data_version != grounded.version:
         lines.append(
-            f"Live data on this page is served from the current version (v{grounded.live_data_version}) of the "
-            f"artifact — the rows below are what the reader's page displays, not version {grounded.version}'s own "
+            f"Live data on this page is served from the current version (v{grounded.live_data_version}) of "
+            f"{of} — the rows below are what the reader's page displays, not version {grounded.version}'s own "
             "numbers; answer about version-specific figures from the document text."
         )
     # Fixed, server-authored text only outside the fence: nothing derived
@@ -611,12 +631,24 @@ def render_rich(grounded: GroundedRich, question: str) -> str:
     return "\n".join(lines) + f"\n{body}\n\n{question}"
 
 
-def compose_rich(session: Any, user: Any, raw_selection: dict[str, Any], text: str) -> tuple[str, GroundedRich]:
-    """What the WS route persists for a ``pick``/``region`` frame on a
-    companion session (the caller has checked the session kind): parse →
-    ground (binding validated first) → render. Synchronous: artifact and
-    snapshot reads — call it off the event loop."""
-    sel = parse_rich_selection(raw_selection)
-    binding = CompanionBinding.from_stored(getattr(session, "profile_context", None))
+def compose_rich(
+    session: Any,
+    user: Any,
+    raw_selection: Any,
+    text: str,
+    *,
+    target: SelectionTarget | None = None,
+) -> tuple[str, GroundedRich]:
+    """What the WS route persists for a ``pick``/``region`` frame on an
+    artifact-bound session (the caller has checked the session kind): parse
+    → ground (binding validated first) → render. ``raw_selection`` may
+    arrive already parsed; ``target`` is the checked target
+    (``artifact_selection.resolve_selection_target``), else the companion's
+    binding. Synchronous: artifact and snapshot reads — call it off the
+    event loop."""
+    sel = raw_selection if isinstance(raw_selection, RichSelection) else parse_rich_selection(raw_selection)
+    binding: Any = target
+    if binding is None:
+        binding = CompanionBinding.from_stored(getattr(session, "profile_context", None))
     grounded = ground_rich(user, binding, sel)
     return render_rich(grounded, text), grounded

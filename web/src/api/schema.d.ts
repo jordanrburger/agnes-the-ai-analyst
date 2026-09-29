@@ -12374,7 +12374,8 @@ export interface paths {
          *     default) or ``ask``: the companion page's frame, which the reader host
          *     renders with the reading page's live-data tail and the selection helper
          *     — see ``version_embed``. An ``ask`` code names exactly one version and
-         *     passes ``_ask_embed_allowed`` (``409 artifact_chat_disabled`` otherwise).
+         *     passes ``_ask_embed_allowed`` — the instance switch, not the artifact's
+         *     own chat opt-in (``409 artifact_chat_disabled`` otherwise).
          *
          *     The reader host re-checks the caller's CURRENT access and that the
          *     artifact is not trashed when the code is spent, so a code outlives
@@ -59543,7 +59544,7 @@ export interface operations {
                 cursor?: string | null;
                 /** @description Find this builder's conversation instead of the history */
                 profile?: string | null;
-                /** @description What that builder is building (an agent id) */
+                /** @description What that builder is building (an agent id); for profile=artifact-discuss the artifact, by its id or share id — the newest conversation bound to it is returned */
                 subject?: string | null;
                 /** @description With profile=artifact-companion: the bound artifact version the conversation is about */
                 version?: number | null;
