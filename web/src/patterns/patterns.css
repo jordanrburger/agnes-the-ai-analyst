@@ -74,6 +74,16 @@
   flex-shrink: 0;
 }
 
+/* `section_card.css` sets only the size of `.dsec-head h3` and leaves the
+   weight to the UA default; `@keboola/design`'s base layer sets every `h3`
+   to 500, which wins over that default and thinned every section title.
+   Pinned to the section heading the Jinja twin renders (600, 16px/1.3). */
+.dsec-head h3 {
+  font-size: 16px;
+  font-weight: 600;
+  line-height: 1.3;
+}
+
 .detail-page__section-footer {
   margin: 16px 0 0;
   font-size: 12.5px;
