@@ -154,7 +154,7 @@ class Artifact(Base):
     # cleared by the agent-delete cascade rather than a constraint.
     chat_enabled: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("false"))
     chat_agent_id: Mapped[str | None] = mapped_column(String, nullable=True)
-    # -- migration 0172 -- per-item reader-menu deny-list (``src/artifacts/
+    # -- migration 0173 -- per-item reader-menu deny-list (``src/artifacts/
     # reader_menu.py``): the item keys the author hides. Empty list (the
     # default) is today's full menu. Hiding a shortcut is discoverability,
     # never access control.

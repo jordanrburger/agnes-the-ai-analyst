@@ -18,4 +18,4 @@
   `PATCH /api/artifacts/{id}`, with `agnes artifact settings
   --reader-menu-hide`, and through the MCP `artifact_settings` tool. Hiding a
   shortcut does not restrict access through its URL; the status block cannot
-  be hidden. Postgres migration `0172`.
+  be hidden. Postgres migration `0173`.

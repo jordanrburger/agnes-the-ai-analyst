@@ -1770,4 +1770,9 @@ def test_menu_live_data_line_keeps_the_exact_refresh_time():
     """Devin review on #3022: ``stale_seconds`` is as of the last manifest,
     so the status line also shows the exact ``refreshed_at``."""
     js = _code(STATIC / "reader-menu.js")
-    assert "info.refreshed_at" in js
+    assert "info.oldest_refreshed_at || info.refreshed_at" in js
+    # ...the refresh time of the stalest query, so it never contradicts the
+    # age beside it when several queries refreshed at different times.
+    helper = _code(STATIC / "agnes-artifact.js")
+    assert "oldest_refreshed_at: stalest" in helper
+    assert "stalest = q.refreshed_at || null;" in helper

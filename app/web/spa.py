@@ -45,6 +45,7 @@ from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user, is_local_dev_mode
 from app.branding import brand_spa_tokens_css, get_brand, is_operator_brand
 from app.instance_config import get_instance_name, get_knowledge_digests_ui_enabled
+from app.web.admin_nav import resolve_section_tabs
 from app.web.router import _build_context, _get_or_mint_web_csrf, _set_web_csrf_cookie, templates
 
 log = logging.getLogger(__name__)
@@ -96,6 +97,7 @@ class SpaRoute:
     admin: bool = True
     stylesheets: tuple[str, ...] = ()
     entity: str | None = None
+    section_tabs: bool = False
 
 
 # Every field an entry may carry. A key outside this set is refused rather than
@@ -106,7 +108,9 @@ class SpaRoute:
 # gets the default behaviour while reading a file that says they asked for
 # something else, and the first symptom is somewhere downstream: the gates
 # visiting a twin the route no longer keeps, a stylesheet the page never loads.
-_ROUTE_KEYS: Final = frozenset({"path", "spa", "title", "chrome", "guard", "admin", "stylesheets", "entity"})
+_ROUTE_KEYS: Final = frozenset(
+    {"path", "spa", "title", "chrome", "guard", "admin", "stylesheets", "entity", "section_tabs"}
+)
 
 # A `{name}` path parameter: FastAPI's own spelling, so the template a route
 # declares here is the exact string web/src/routePattern.ts translates to
@@ -193,6 +197,7 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
             admin=_typed(raw, "admin", bool, True, where),
             stylesheets=tuple(stylesheets),
             entity=entity,
+            section_tabs=_typed(raw, "section_tabs", bool, False, where),
         )
         if not route.path.startswith("/"):
             raise ValueError(f"spa-routes.json: path must start with '/': {route.path!r}")
@@ -407,6 +412,11 @@ def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str
     entry: dict[str, Any] = {"path": route.path, "spa": route.spa}
     if "{" in route.path:
         entry["literal_siblings"] = list(siblings.get(route.path, []))
+    if route.section_tabs:
+        # The strip `_admin_tabs.html` renders on the Jinja twin, resolved for
+        # this entry's own path. Opt-in, because a page below its section's
+        # lenses (a package's detail) leaves the strip out on purpose.
+        entry["section_tabs"] = resolve_section_tabs(route.path)
     return entry
 
 

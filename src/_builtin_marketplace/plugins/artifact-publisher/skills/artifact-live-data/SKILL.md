@@ -154,8 +154,10 @@ document.addEventListener("DOMContentLoaded", async () => {
   const rev = await Agnes.data("revenue_by_region");
 
   // Freshness for the "Data as of" line and the Refresh button:
-  // { refreshed_at, stale_seconds, mode, can_refresh, next_allowed_at, last_error,
-  //   truncated, held, disconnected, queries }
+  // { refreshed_at, stale_seconds, oldest_refreshed_at, mode, can_refresh,
+  //   next_allowed_at, last_error, truncated, held, disconnected, queries }
+  // With several queries `refreshed_at` is the newest and `stale_seconds` the
+  // stalest; pair the age with `oldest_refreshed_at`, never with `refreshed_at`.
   const f = Agnes.freshness();
 
   // Register a render function: called once the data manifest has loaded, after

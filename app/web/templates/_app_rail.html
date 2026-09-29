@@ -1419,6 +1419,13 @@
                 <div class="app-user-menu-sep" role="separator"></div>
                 <a class="app-user-menu-item {% if _path == '/how-it-works' %}is-active{% endif %}"
                    role="menuitem" href="/how-it-works">How {{ instance_brand_short }} works</a>
+                {# The user guide shipped with the instance (app/user_docs/,
+                   /documentation). Same group, same job — getting your
+                   bearings — and the same no-gate rule: every signed-in
+                   caller can read it, and a page whose feature is off here
+                   is simply not listed. #}
+                <a class="app-user-menu-item {% if _path.startswith('/documentation') and not _path.startswith('/documentation/api') %}is-active{% endif %}"
+                   role="menuitem" href="/documentation">Documentation</a>
                 {# Same door as the rail-foot button (#rail-report-issue), for
                    the ≤1024px bar where the foot's own copy collapses to a
                    glyph strip and for anyone who reaches for the account menu

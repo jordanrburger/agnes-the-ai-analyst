@@ -527,7 +527,7 @@ def test_update_settings_validates_and_refuses_unknown_fields(svc):
     assert exc.value.code == "invalid_content"
 
 
-# -- reader-menu per-item deny-list (migration 0172) ----------------------
+# -- reader-menu per-item deny-list (migration 0173) ----------------------
 
 
 def test_create_defaults_reader_menu_hidden_to_empty(svc):

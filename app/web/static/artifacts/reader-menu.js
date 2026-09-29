@@ -539,9 +539,12 @@ html.agnes-presenting .pubmenu { display: none; }
     freshLine.hidden = false;
     /* `stale_seconds` is as of the last manifest, so on a document left
        open the relative age can lag; the exact refresh time next to it
-       never does. */
+       never does. Both describe the SAME (stalest) query --
+       `oldest_refreshed_at`, not `refreshed_at`, which is the newest of
+       several and would contradict the age beside it. */
+    var shownAt = info.oldest_refreshed_at || info.refreshed_at;
     freshLine.textContent = "Data updated " + ago(info.stale_seconds) +
-      (info.refreshed_at ? " (" + info.refreshed_at + ")" : "") +
+      (shownAt ? " (" + shownAt + ")" : "") +
       (info.mode === "viewer" ? " — computed for you" : "");
     var notes = [];
     if (info.last_error) { notes.push("Last refresh reported: " + info.last_error); }
