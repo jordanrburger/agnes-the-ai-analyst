@@ -4665,11 +4665,15 @@ a.news-cta:hover { background: #0056A3; }
        colour. A shorthand referencing the shadowed name substitutes an
        invalid <color> and drops the WHOLE shorthand — width and style too,
        not just color (#3039). Longhands confine the fallout to
-       border-color alone. */
+       border-color alone, and the `#agnes-spa` rule below gives that one
+       longhand a token the design system does not shadow — an invalid
+       border-color would otherwise fall back to currentColor (a dark
+       outline). `--ds-border` is what `--border` resolves to on Jinja pages. */
     border-width: 1px;
     border-style: solid;
     border-color: var(--border);
 }
+#agnes-spa .btn-secondary { border-color: var(--ds-border); }
 .btn-secondary:hover,
 .btn-secondary-v2:hover,
 .modal-btn:not(.primary):not(.danger):hover {

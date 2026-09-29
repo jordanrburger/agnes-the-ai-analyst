@@ -275,7 +275,7 @@ def _dev_server_base(dev_server: str) -> str | None:
     return str(escape(url)) + SPA_PUBLIC_BASE
 
 
-def _collect_css(manifest: Mapping[str, Any], key: str, _seen: set[str] | None = None) -> list[str] | None:
+def _collect_css(manifest: Mapping[str, Any], key: str) -> list[str] | None:
     """CSS hrefs for one manifest entry AND everything it (transitively) imports.
 
     Vite only lists a stylesheet under the ``css`` key of the chunk it was
@@ -291,33 +291,38 @@ def _collect_css(manifest: Mapping[str, Any], key: str, _seen: set[str] | None =
     own layout classes (flex, items-center, sizing, spacing, its own
     border/background) entirely missing from the page.
 
-    ``_seen`` guards a manifest with a cyclic ``imports`` graph (Vite's own
-    output never has one, but a hand-edited or corrupted manifest could).
+    The walk is iterative with a visited set: a hand-edited or corrupted
+    manifest may hold a cyclic ``imports`` graph, or an acyclic chain deep
+    enough to exhaust the recursion limit, and either must take the fail-soft
+    path rather than raise on every request. Order is depth-first, imports
+    before the importing chunk's own sheets.
     """
-    seen = _seen if _seen is not None else set()
-    if key in seen:
-        return []
-    seen.add(key)
-    entry = manifest.get(key)
-    if not isinstance(entry, dict):
-        return None
-    css = entry.get("css", [])
-    if not isinstance(css, list) or any(type(sheet) is not str for sheet in css):
-        return None
-    imports = entry.get("imports", [])
-    if not isinstance(imports, list) or any(type(imported) is not str for imported in imports):
-        return None
     collected: list[str] = []
-    for imported in imports:
-        nested = _collect_css(manifest, imported, seen)
-        if nested is None:
+    seen = {key}
+    # (chunk key, index of the next import to visit)
+    stack: list[tuple[str, int]] = [(key, 0)]
+    while stack:
+        current, index = stack[-1]
+        entry = manifest.get(current)
+        if not isinstance(entry, dict):
             return None
-        for sheet in nested:
+        css = entry.get("css", [])
+        if not isinstance(css, list) or any(type(sheet) is not str for sheet in css):
+            return None
+        imports = entry.get("imports", [])
+        if not isinstance(imports, list) or any(type(imported) is not str for imported in imports):
+            return None
+        if index < len(imports):
+            stack[-1] = (current, index + 1)
+            imported = imports[index]
+            if imported not in seen:
+                seen.add(imported)
+                stack.append((imported, 0))
+            continue
+        stack.pop()
+        for sheet in css:
             if sheet not in collected:
                 collected.append(sheet)
-    for sheet in css:
-        if sheet not in collected:
-            collected.append(sheet)
     return collected
 
 

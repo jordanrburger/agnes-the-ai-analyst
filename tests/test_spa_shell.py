@@ -274,6 +274,27 @@ def test_asset_tags_dedupes_css_shared_by_more_than_one_import() -> None:
     )
 
 
+def test_asset_tags_survives_an_import_chain_deeper_than_the_recursion_limit() -> None:
+    """A corrupted manifest with a long acyclic `imports` chain must not raise
+    RecursionError — every SPA page renders its tags from this walk."""
+    depth = 5000
+    manifest: dict[str, dict[str, object]] = {
+        "src/main.tsx": {"file": "assets/main-abc.js", "imports": ["_0.js"]},
+    }
+    for i in range(depth):
+        chunk: dict[str, object] = {"file": f"assets/{i}.js"}
+        if i + 1 < depth:
+            chunk["imports"] = [f"_{i + 1}.js"]
+        else:
+            chunk["css"] = ["assets/deepest.css"]
+        manifest[f"_{i}.js"] = chunk
+    html = str(spa.asset_tags(manifest))
+    assert html == (
+        '<link rel="stylesheet" href="/static/spa/assets/deepest.css">'
+        '<script type="module" src="/static/spa/assets/main-abc.js"></script>'
+    )
+
+
 @pytest.mark.parametrize(
     "entry",
     [
