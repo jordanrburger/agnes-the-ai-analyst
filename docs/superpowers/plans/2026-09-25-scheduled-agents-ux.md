@@ -1,5 +1,7 @@
 # Scheduled Agents UX (Plan) — Implementation Plan
 
+> **Status (2026-09-29):** shipped as #3066, stacked on #3065. #3065 replaces #2512 and #3066 replaces #2931; both closed when their branches were renamed to `ek/…`. References to #2512 below mean #3065.
+
 > **For agentic workers:** implement task by task, in order. Each task lists
 > what the user sees, the files, the tests to write FIRST, and the regression
 > guards it must keep green. Steps use checkbox (`- [ ]`) syntax for tracking.
