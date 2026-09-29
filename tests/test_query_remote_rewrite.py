@@ -720,6 +720,23 @@ class TestOnlyParsedTableReferencesAreRewritten:
         out = _bq_rewrite("SELECT * FROM ds.orders JOIN orders ON TRUE", {"orders": "`p.d.orders`"})
         assert out == "SELECT * FROM ds.orders JOIN `p.d.orders` ON TRUE"
 
+    def test_parse_miss_after_join_keeps_case_keyword_after_select_comma(self):
+        """sqlglot drops ``JOIN select`` from its parse, so the lexical rules
+        decide the whole statement — and those must not read the select-list
+        comma before ``CASE`` as a comma join either (Devin review, #2913)."""
+        out = _bq_rewrite(
+            "SELECT id, CASE WHEN x THEN 1 END FROM account JOIN select ON TRUE",
+            {"account": "`p.d.account`", "case": "`p.d.case`", "select": "`p.d.select`"},
+        )
+        assert out == "SELECT id, CASE WHEN x THEN 1 END FROM `p.d.account` JOIN `p.d.select` ON TRUE"
+
+    def test_lexical_fallback_tells_a_table_list_comma_from_a_select_list_comma(self):
+        out = _bq_rewrite(
+            "SELECT id, CASE WHEN x THEN 1 END, f(a, b) FROM UNNEST(arr), case WHERE ((",
+            {"case": "`p.d.case`"},
+        )
+        assert out == "SELECT id, CASE WHEN x THEN 1 END, f(a, b) FROM UNNEST(arr), `p.d.case` WHERE (("
+
     def test_unparseable_sql_falls_back_to_the_lexical_rewrite(self):
         """When sqlglot cannot parse the statement the old position rules
         still apply, so a real reference is never left bare."""

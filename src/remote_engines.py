@@ -150,12 +150,62 @@ TABLE_REF_PREFIX_RE = re.compile(
 )
 
 
-def _in_table_ref_position(text: str, pos: int, *, comma: bool = True) -> bool:
+# Words that open a new clause of a SELECT. `_table_list_commas` needs only
+# to know whether the clause a comma sits in is a FROM / JOIN table list, so
+# any other clause word just ends that list.
+_CLAUSE_WORDS = frozenset(
+    """
+    select from join on using where group having qualify window order limit
+    offset union intersect except with values
+    """.split()
+)
+_CLAUSE_TOKEN = re.compile(r"[(),]|[A-Za-z_][A-Za-z0-9_]*")
+
+
+def _table_list_commas(masked: str) -> frozenset[int]:
+    """Offsets of the commas that separate tables in a FROM / JOIN list.
+
+    A comma also separates select-list items and function arguments, and a
+    table named after a keyword (``case``) was substituted for the keyword
+    after any of them (``SELECT id, CASE …``). One forward pass tracks, per
+    parenthesis depth, which clause the scan is in; a word straight after
+    ``FROM`` / ``JOIN`` / a table-list comma is a table name, never a clause
+    change, so a table named ``select`` does not end the list it sits in.
+
+    ``masked`` must have literals, comments and backticked segments blanked,
+    so a keyword inside one cannot change the clause.
+    """
+    commas: set[int] = set()
+    clauses: list[str | None] = [None]
+    table_position = False
+    for token in _CLAUSE_TOKEN.finditer(masked):
+        word = token.group(0).lower()
+        if word == "(":
+            clauses.append(None)
+            table_position = False
+        elif word == ")":
+            if len(clauses) > 1:
+                clauses.pop()
+            table_position = False
+        elif word == ",":
+            table_position = clauses[-1] in ("from", "join")
+            if table_position:
+                commas.add(token.start())
+        elif table_position:
+            table_position = False
+        else:
+            if word in _CLAUSE_WORDS:
+                clauses[-1] = word
+            table_position = word in ("from", "join")
+    return frozenset(commas)
+
+
+def _in_table_ref_position(text: str, pos: int, *, table_list_commas: frozenset[int] | None = None) -> bool:
     """``TABLE_REF_PREFIX_RE.search(text[:pos])`` without searching the prefix.
 
-    ``comma=False`` accepts only ``FROM`` / ``JOIN``: a comma also separates
-    select-list items (``SELECT id, CASE …``), so it is the one ambiguous
-    anchor.
+    ``table_list_commas`` narrows the one ambiguous anchor: a comma counts
+    only when its offset is in the set (``_table_list_commas``), and an empty
+    set accepts ``FROM`` / ``JOIN`` alone. ``None`` accepts every comma.
 
     ``text`` must already have its comments blanked to spaces — the regex
     steps over comments, this walk only over whitespace. Each walk covers the
@@ -168,7 +218,7 @@ def _in_table_ref_position(text: str, pos: int, *, comma: bool = True) -> bool:
     if i < 0:
         return False
     if text[i] == ",":
-        return comma
+        return table_list_commas is None or i in table_list_commas
     start = i - 3
     return (
         start >= 0
@@ -273,7 +323,8 @@ def rewrite_bare_names(sql: str, name_to_target: Dict[str, str], *, dialect: str
     - **Keyword-named tables anchor to a table-reference position** — the
       lexical fallback when the statement does not parse. A table named
       ``order`` otherwise matches the keyword half of ``ORDER BY`` and
-      corrupts the statement (issue #1322). The anchor reads a copy with only
+      corrupts the statement (issue #1322). A comma anchors only inside a
+      FROM / JOIN list (``_table_list_commas``), never in a select list. The anchor reads a copy with only
       COMMENTS blanked: with literals and backticked paths blanked as well,
       ``FROM `p.d.t` LEFT`` would read as ``FROM left``.
 
@@ -313,10 +364,13 @@ def rewrite_bare_names(sql: str, name_to_target: Dict[str, str], *, dialect: str
     matches = list(re.finditer(pattern, masked, flags=re.IGNORECASE))
     parsed = _parsed_reference_offsets(sql, dialect) if dialect is not None else None
     if parsed is not None and any(
-        m.start(1) not in parsed.tables and _in_table_ref_position(anchor_text, m.start(1), comma=False)
+        m.start(1) not in parsed.tables
+        and _in_table_ref_position(anchor_text, m.start(1), table_list_commas=frozenset())
         for m in matches
     ):
         parsed = None
+
+    table_list_commas = _table_list_commas(masked) if parsed is None else frozenset()
 
     pieces: List[str] = []
     cursor = 0
@@ -327,7 +381,7 @@ def rewrite_bare_names(sql: str, name_to_target: Dict[str, str], *, dialect: str
             start = m.start(1)
             if start not in parsed.tables and (reserved or start not in parsed.qualifiers):
                 continue
-        elif reserved and not _in_table_ref_position(anchor_text, m.start(1)):
+        elif reserved and not _in_table_ref_position(anchor_text, m.start(1), table_list_commas=table_list_commas):
             continue
         pieces.append(sql[cursor : m.start(1)])
         pieces.append(name_to_target[matched.lower()])
