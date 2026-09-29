@@ -70,7 +70,6 @@ _SCRIPT_OPEN_RE = re.compile(r"<script\b", re.IGNORECASE)
 _SCRIPT_CLOSE_RE = re.compile(r"</script\s*>", re.IGNORECASE)
 _STYLE_OPEN_RE = re.compile(r"<style\b", re.IGNORECASE)
 _STYLE_CLOSE_RE = re.compile(r"</style\s*>", re.IGNORECASE)
-_TAG_RE = re.compile(r"<[^>]+>")
 
 
 @dataclass

@@ -402,7 +402,7 @@ def _strip_tags(value: str) -> str:
     search window is a subset), so the scan stops there instead of retrying
     -- the old pattern retried the same failed backtrack at every ``<``,
     quadratic on a long run of unclosed openers (``"<a" * 200_000`` took over
-    a minute).
+    20 seconds).
     """
     out = []
     pos = 0
