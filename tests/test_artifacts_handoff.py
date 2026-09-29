@@ -288,6 +288,16 @@ def test_handoff_uses_server_url_when_public_url_is_unset(hosts, monkeypatch):
     assert _sign_in_url(response).startswith(f"{MAIN_URL}/artifacts/handoff?share=")
 
 
+def test_handoff_is_unavailable_for_a_schemeless_server_url(hosts, monkeypatch):
+    """Never a relative sign-in link: a bare ``host:port`` fails loud like unset."""
+    monkeypatch.delenv("PUBLIC_URL", raising=False)
+    monkeypatch.delenv("AGNES_BASE_URL", raising=False)
+    monkeypatch.setenv("SERVER_URL", MAIN_URL.removeprefix("https://"))
+    response = hosts["reader"].get(f"/p/{SHARE}", headers=_browser(), follow_redirects=False)
+    assert response.status_code == 503
+    assert response.json()["error"] == "artifacts_handoff_unconfigured"
+
+
 # -- a code is bound to the credential, issue time and view-as it was minted under
 
 

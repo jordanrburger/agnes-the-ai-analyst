@@ -61,6 +61,29 @@ def test_server_url_is_the_fallback(fresh_env, monkeypatch):
     assert get_public_url() == "https://agnes.example.com"
 
 
+def test_schemeless_server_url_is_not_used(fresh_env, monkeypatch):
+    """A bare ``host:port`` does not say which transport it serves; guessing
+    would put a wrong origin into links and trusted-origin checks."""
+    monkeypatch.setenv("SERVER_URL", "agnes.example.com:8000")
+    from app.instance_config import get_public_url
+
+    assert get_public_url() == ""
+
+
+def test_http_server_url_keeps_its_scheme(fresh_env, monkeypatch):
+    monkeypatch.setenv("SERVER_URL", "http://localhost:8000")
+    from app.instance_config import get_public_url
+
+    assert get_public_url() == "http://localhost:8000"
+
+
+def test_explicit_public_url_is_not_normalized(fresh_env, monkeypatch):
+    monkeypatch.setenv("PUBLIC_URL", "agnes.example.com")
+    from app.instance_config import get_public_url
+
+    assert get_public_url() == "agnes.example.com"
+
+
 def test_agnes_base_url_wins_over_server_url(fresh_env, monkeypatch):
     monkeypatch.setenv("AGNES_BASE_URL", "https://connector.example.com")
     monkeypatch.setenv("SERVER_URL", "https://agnes.example.com")
