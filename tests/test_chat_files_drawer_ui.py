@@ -576,6 +576,23 @@ def test_a_deck_saved_again_under_its_path_is_shown_again():
     assert res["chipped"] == ["outputs/report.pptx"], "the re-saving answer gets the rewritten deck's chip"
 
 
+def test_a_listing_that_switches_source_is_not_a_new_save():
+    """Live engine entries carry no ``modified_at``; the harvested fallback
+    does. A deck that merely moved from one to the other is the same save."""
+    res = _run_scenario(
+        """
+        currentChatId = "c1";
+        _nextFiles = () => [{ path: "outputs/report.pptx", modified_at: null, size_bytes: 100 }];
+        await fire("agnes:session-open", { chatId: "c1", switching: true });
+        _nextFiles = () => [{ path: "outputs/report.pptx", modified_at: "2026-09-29T10:00:00Z", size_bytes: 100 }];
+        await fire("agnes:turn-end");
+        process.stdout.write(JSON.stringify({ deckOpens, chipped }));
+        """
+    )
+    assert res["deckOpens"] == []
+    assert res["chipped"] == []
+
+
 def test_an_engine_listing_without_mtimes_still_notices_a_resaved_deck():
     """The engine's listing has no ``modified_at``: the size stands in, or a
     deck the agent saved again would never be shown again."""

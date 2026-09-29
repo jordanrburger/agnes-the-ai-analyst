@@ -484,9 +484,13 @@ def test_a_reopened_chat_puts_file_chips_back_on_the_answers() -> None:
     )
     out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
-    # Both files on the answer that delivered them; the later mention of q3 and
-    # the file nobody named get nothing; a non-deliverable is never chipped.
-    assert json.loads(out.stdout) == [[1, ["outputs/q3.pptx", "outputs/notes.md"]]]
+    # Both files on the answer that delivered them, q3 again on the answer that
+    # saved it again (live delivery chips both); `old-q3.pptx` is not q3, the
+    # file nobody named gets nothing, and a non-deliverable is never chipped.
+    assert json.loads(out.stdout) == [
+        [1, ["outputs/q3.pptx", "outputs/notes.md"]],
+        [2, ["outputs/q3.pptx"]],
+    ]
 
 
 def test_deck_chips_open_the_preview_from_their_name_and_mark_the_open_deck() -> None:

@@ -119,11 +119,18 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   the conversation. A diagram can be expanded, its source copied, or
   downloaded as an SVG image.
 - **As a file:** spreadsheets, CSV exports, Word documents, slide decks and
-  PDFs go to the conversation's **Files** panel. The panel opens by itself
-  when a new file arrives, and you can reopen it with the **Files** button
-  at the top of the conversation. From there you can **Preview** a file,
-  **Download** it, or **Save to Library** so you keep it after the
-  conversation.
+  PDFs appear as a file chip under the answer that made them, with
+  **Download** and **Save to Library** (so you keep it after the
+  conversation). Every file of the conversation is also in the **Files**
+  panel, opened with the **Files** button at the top of the conversation,
+  where you can **Preview** a file too.
+- **As slides:** a PowerPoint deck opens by itself in a pane next to the
+  conversation, showing the slides. Click a slide to enlarge it, use the
+  arrow keys to page, and **Present** for full screen; Esc steps back. If
+  you close the pane, that deck stays closed, but the next deck still opens.
+  Reopen a deck any time by clicking its name in the chip. When a
+  conversation has several decks, switch between them in the pane's title.
+  On a phone the pane opens only when you tap the deck.
 - **As a published page:** if your instance has Artifacts turned on, an
   HTML or Markdown file in the Files panel also has a **Publish** action that
   turns it into a page with its own link. See

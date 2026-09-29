@@ -360,6 +360,9 @@ export function DeckPreviewPane({
 
   const onKeyDown = (e: KeyboardEvent) => {
     if (isTypingTarget(e.target)) return
+    // Modified keys are the browser's and the OS's (Shift+arrows select text),
+    // the same rule the page-level handler follows; Shift+Tab still traps.
+    if (e.altKey || e.ctrlKey || e.metaKey || (e.shiftKey && e.key !== 'Tab')) return
     if (e.key === 'ArrowRight' || e.key === 'PageDown') {
       e.preventDefault()
       go(current + 1)

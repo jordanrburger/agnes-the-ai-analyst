@@ -14253,18 +14253,30 @@ if (_recoveredDraftAttachments.length) {
     return typeof f.path === "string" && f.path.startsWith(OUTPUTS_PREFIX);
   }
 
-  // The deliverables seen so far, each path mapped to its `modified_at`. A
-  // deck the agent saves again keeps its path, and only the stamp moving says
-  // its slides changed.
+  // The deliverables seen so far, each path mapped to what says which save it
+  // is. A deck the agent saves again keeps its path, and only these moving
+  // say its slides changed.
   function knownFrom(files) {
-    return new Map(files.filter(isDeliverable).map((f) => [f.path, saveStamp(f)]));
+    return new Map(
+      files.filter(isDeliverable).map((f) => [f.path, { mtime: f.modified_at || null, size: f.size_bytes }]),
+    );
   }
 
-  // Which save of a file this is. The host listing carries `modified_at`; the
-  // engine's carries none, so there the size stands in — without it a deck the
-  // agent saved again never looked rewritten, and never came back on screen.
+  // Saved again since `known`? The host listing carries `modified_at`; the
+  // engine's live listing carries none (its harvested fallback does), so a
+  // stamp is compared only when both sides have one — a listing switching
+  // source is not a new save — and the size, which every listing carries,
+  // catches the rest. Without it a re-saved deck on an engine instance never
+  // looked rewritten and never came back on screen.
+  function savedAgain(known, f) {
+    if (known.mtime && f.modified_at && known.mtime !== f.modified_at) return true;
+    return typeof known.size === "number" && typeof f.size_bytes === "number" && known.size !== f.size_bytes;
+  }
+
+  // Which save of a deck, for "the user closed this one": the size, which
+  // every listing carries, so the key holds when the listing switches source.
   function saveStamp(f) {
-    return f.modified_at || (typeof f.size_bytes === "number" ? "size:" + f.size_bytes : undefined);
+    return typeof f.size_bytes === "number" ? "size:" + f.size_bytes : undefined;
   }
 
   // The chat's decks, in listing order, for the pane's deck switcher.
@@ -14363,7 +14375,7 @@ if (_recoveredDraftAttachments.length) {
     // on the answer that first made it), but its slides changed, so it is
     // shown again.
     const rewritten = deliverables.filter(
-      (f) => isDeck(f) && _knownOutputs.has(f.path) && _knownOutputs.get(f.path) !== saveStamp(f),
+      (f) => isDeck(f) && _knownOutputs.has(f.path) && savedAgain(_knownOutputs.get(f.path), f),
     );
     _knownOutputs = knownFrom(files);
     _chatDecks = decksFrom(files);
@@ -14403,7 +14415,7 @@ if (_recoveredDraftAttachments.length) {
   // its files but the drawer, under an answer still saying "the preview is
   // open on the right". Nothing records which turn wrote which file (the
   // engine listing has no mtime), but the answer that delivers a file names
-  // it, so each deliverable goes back on the FIRST answer that mentions it.
+  // it, so each deliverable goes back on every answer that names it.
   // One named nowhere gets no chip; the drawer still lists it.
   let _openListing = null;
 
@@ -14414,12 +14426,15 @@ if (_recoveredDraftAttachments.length) {
     const byBubble = new Map();
     for (const f of files.filter(isDeliverable)) {
       // The whole name, not a substring: `deck.pptx` must not land on an
-      // answer about `old-deck.pptx`.
+      // answer about `old-deck.pptx`. Every answer that names it gets the
+      // chip, as live delivery gives one to the first answer and to each that
+      // saved the deck again.
       const named = mentionPattern(f.name);
-      const i = texts.findIndex((t) => t.includes(f.path) || named.test(t));
-      if (i < 0) continue;
-      if (!byBubble.has(i)) byBubble.set(i, []);
-      byBubble.get(i).push(f);
+      texts.forEach((t, i) => {
+        if (!t.includes(f.path) && !named.test(t)) return;
+        if (!byBubble.has(i)) byBubble.set(i, []);
+        byBubble.get(i).push(f);
+      });
     }
     for (const [i, list] of byBubble) attachFileChips(bubbles[i], chatId, list);
   }

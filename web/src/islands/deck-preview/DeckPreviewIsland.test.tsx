@@ -106,6 +106,16 @@ describe('DeckPreviewIsland', () => {
     expect(calls[1]).toContain(`key=${KEY}`)
   })
 
+  it('leaves Shift+arrows alone inside the pane', async () => {
+    const user = userEvent.setup()
+    renderIsland()
+    open()
+    await screen.findByRole('img', { name: 'Slide 1 of 3' })
+    screen.getByRole('heading', { name: 'q3.pptx' }).focus()
+    await user.keyboard('{Shift>}{ArrowRight}{/Shift}')
+    expect(screen.getByRole('img', { name: 'Slide 1 of 3' })).toBeInTheDocument()
+  })
+
   it('pages with the buttons and the arrow keys', async () => {
     const user = userEvent.setup()
     renderIsland()
