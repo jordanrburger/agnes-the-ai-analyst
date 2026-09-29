@@ -123,6 +123,16 @@ def test_legacy_theme_dark_palette_is_complete(mod, theme):
     assert set(brand["theme"]["colorsDark"]) == set(brand["theme"]["colors"])
 
 
+@pytest.mark.parametrize("theme", ["navy", "blue"])
+def test_legacy_theme_dark_fill_labels_read_on_their_fill(mod, theme):
+    """Each dark fill's label clears 4.5:1 on it — a constant label (white)
+    carried over onto a lightened dark fill does not. The light palette is not
+    asserted: it is the theme's own chrome, copied, not picked here."""
+    palette = mod.build_legacy_brand(theme, mod.TOKENS_CSS_PATH.read_text(encoding="utf-8"))["theme"]["colorsDark"]
+    for fill, label in mod._DARK_FILL_LABELS:
+        assert mod._contrast(palette[label], palette[fill]) >= 4.5, (theme, fill, label)
+
+
 def test_navy_is_the_bare_root_cascade(mod):
     brand = mod.build_legacy_brand("navy", mod.TOKENS_CSS_PATH.read_text(encoding="utf-8"))
     assert brand["theme"]["colors"]["primary"] == mod.hex_to_rgb_triplet("#2ea877")

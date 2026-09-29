@@ -432,6 +432,24 @@ def legacy_registry_colors(
     return colors
 
 
+def legacy_dark_fill_labels(colors_dark: dict[str, str]) -> dict[str, str]:
+    """``colors_dark`` with every constant fill label re-picked for its dark fill.
+
+    A label whose ``PAPER_TO_REGISTRY`` source is a constant (``#ffffff``) is
+    the same colour in both modes, while its fill is lightened for dark
+    surfaces — white on the dark destructive fill reads at ~2:1. Such a label
+    becomes whichever of the constant and the dark background reads better on
+    the dark fill, the same choice ``add_dark_fill_labels`` makes for paper. A
+    label the stylesheet redeclares for dark mode (``--ds-primary-ink``) is
+    kept as written."""
+    out = dict(colors_dark)
+    background = out["background"]
+    for fill, label in _DARK_FILL_LABELS:
+        if PAPER_TO_REGISTRY[label].startswith("#"):
+            out[label] = max((out[label], background), key=lambda c: _contrast(c, out[fill]))
+    return out
+
+
 def build_legacy_brand(theme: str, css_text: str, style_custom_css_text: str | None = None) -> dict:
     """The bundled brand for the ``navy`` or ``blue`` theme — what the SPA paints
     on an instance that sets ``instance.theme`` to one of them and names no
@@ -445,7 +463,9 @@ def build_legacy_brand(theme: str, css_text: str, style_custom_css_text: str | N
     light = cascade_declarations(css_text, cascades["light"])
     dark = cascade_declarations(css_text, cascades["dark"])
     colors = legacy_registry_colors(light, legacy, strict=True, theme=theme)
-    colors_dark = legacy_registry_colors(dark, legacy, strict=False, theme=f"{theme} dark")
+    colors_dark = legacy_dark_fill_labels(
+        legacy_registry_colors(dark, legacy, strict=False, theme=f"{theme} dark")
+    )
     font_family = light.get("--ds-font")
     if font_family is None:
         raise SystemExit(f"the {theme} theme in {TOKENS_CSS_PATH} declares no --ds-font token")

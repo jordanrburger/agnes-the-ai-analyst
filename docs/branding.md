@@ -118,8 +118,9 @@ the schema's `cssValue` (no `<`, `;`, `{`, `}` or `"`), which
 `theme:` block can.
 
 The SPA mount is unconditional — `app/web/spa.py::brand_tokens_css()` calls
-`app/branding.py::brand_spa_tokens_css()` on the resolved brand whether it is
-an operator file or the bundled default, deriving every `--*` name the way
+`app/branding.py::brand_spa_tokens_css()` on an operator brand, and otherwise
+`spa_theme_tokens_css()` on the bundled theme `bundled_spa_theme()` picks for
+`instance.theme` (below). Both derive every `--*` name the way
 `@keboola/design`'s own (unexported) `tokensToCssVars` does
 (`app/branding.py::spa_theme_css_vars`, cross-checked against the real
 `ThemeProvider` in `web/src/theme/spa-brand-css-vars.contract.test.tsx` via a
@@ -198,4 +199,7 @@ every bare `:root` block of `design-tokens.css`, blue adds its
 `style-custom.css`'s legacy `--primary` family that blue repoints
 `--ds-primary` at, and an `rgba()` tint is flattened onto that theme's own
 `--ds-bg`. Their dark palettes are the dark blocks over the bare ones (plus
-`[data-theme-variant="blue"]` for blue) and, unlike paper's, complete.
+`[data-theme-variant="blue"]` for blue) and, unlike paper's, complete. A
+fill label the stylesheet never redeclares for dark mode (the destructive
+button's white) becomes whichever of it and the dark background reads better
+on the lightened dark fill (`legacy_dark_fill_labels`).
