@@ -798,7 +798,10 @@ const SECTION_META = {
   email: { title: "Email (SMTP)", help: "SMTP relay for magic-link login. Leave blank to disable." },
   telegram: { title: "Telegram", help: "Bot credentials for notifications." },
   theme: { title: "Theme", help: "Brand colors and typography." },
-  server: { title: "Server", help: "Hostname and host. Changing these can break OAuth callbacks." },
+  server: {
+    title: "Server",
+    help: "Hostname and host can break OAuth login callbacks if changed carelessly. public_url is lower-stakes — it only affects the MCP catalog's OAuth connect flow and a few outbound links.",
+  },
   auth: { title: "Authentication", help: "Allowed sign-in domain and Google OAuth keys. Misconfiguration can lock everyone out." },
   ai: { title: "AI / LLM", help: "Provider + API key for the corporate-memory extractor. provider=anthropic|openai_compat; api_key uses ${ENV_VAR} so the secret stays in .env." },
   corporate_memory: {
