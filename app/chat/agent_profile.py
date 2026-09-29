@@ -86,6 +86,7 @@ from typing import Any
 from uuid import uuid4
 
 from app.chat.profiles import ChatProfile
+from app.chat.types import Surface
 from src.chat_upload_types import accepted_extensions
 
 logger = logging.getLogger(__name__)
@@ -830,8 +831,42 @@ def _context_skill(agent_row: dict, *, advertise_memory_write: bool = True) -> s
     return "".join(lines)
 
 
+#: Surfaces whose client shows the agent's ``greeting`` on an empty session
+#: (web chat and the builder preview render it client-side, never persisted).
+#: Only there is the model told it greeted (ADR-PV-2 in
+#: ``docs/superpowers/specs/2026-09-25-agent-builder-preview-pane-design.md``):
+#: on a surface that never showed it, the user's first message is not a reply
+#: to anything. A surface that starts showing the greeting joins this set in
+#: the same change.
+GREETING_SURFACES: frozenset[Surface] = frozenset({Surface.WEB})
+
+#: Stored default of ``agents.tone`` (the repositories' ``COALESCE``).
+_DEFAULT_TONE = "concise"
+
+
+def _tone_and_greeting(agent_row: dict, surface: Surface) -> str:
+    """The persona lines that sit between the authored instructions and the
+    rails: the tone on every surface, the greeting only on
+    :data:`GREETING_SURFACES`. ``role`` is deliberately absent — it describes
+    the agent to the people choosing it and is never passed to the model."""
+    tone = (agent_row.get("tone") or "").strip() or _DEFAULT_TONE
+    out = f"\n\nTone: {tone}.\n"
+    greeting = (agent_row.get("greeting") or "").strip()
+    if greeting and surface in GREETING_SURFACES:
+        out += (
+            "\nYou opened this conversation with the following greeting, which "
+            f"the user has already read: «{greeting}». Treat the user's first "
+            "message as a reply to it.\n"
+        )
+    return out
+
+
 def build_profile(
-    agent_row: dict, *, advertise_memory_write: bool = True, user_email: str | None = None
+    agent_row: dict,
+    *,
+    surface: Surface | str,
+    advertise_memory_write: bool = True,
+    user_email: str | None = None,
 ) -> ChatProfile | None:
     """Build a dynamic ``ChatProfile`` from an ``agents`` row.
 
@@ -841,7 +876,10 @@ def build_profile(
     any), so the default agent (always an empty prompt) never changes web
     chat's generic rails.
 
-    The returned ``claude_md`` is the authored persona followed by
+    The returned ``claude_md`` is the authored persona, then the agent's
+    ``Tone:`` line and — on :data:`GREETING_SURFACES` only — the paragraph
+    telling the model which greeting it opened with (see
+    :func:`_tone_and_greeting`), followed by
     :data:`DATA_ACCESS_RAILS` — see that constant for why a persona must
     never be able to silently drop the platform's data-access floor — then
     :data:`WRITING_LOCALE_RAILS` (the spelling convention, ungated — see
@@ -867,6 +905,9 @@ def build_profile(
     to the remember endpoint (the embedded kai-agent engine's workspace
     tarball, ``app/api/kai.py``).
 
+    ``surface`` is the session's surface, required: only the caller knows
+    whether the user saw the greeting. A string must be a ``Surface`` value.
+
     ``user_email`` threads into :func:`_semantic_layer_section` for the
     RBAC-filtered model summary — omit it (or pass ``None``) where the
     caller has no session identity handy; the persona still builds, just
@@ -877,11 +918,14 @@ def build_profile(
     # way the stored prompt is the fallback — never an empty persona.
     from src.initial_workspace import resolve_agent_prompt
 
+    surface = Surface(surface)
     system_prompt = (resolve_agent_prompt(agent_row) or agent_row.get("system_prompt") or "").strip()
+    # Tone and greeting alone make no persona: without instructions the agent
+    # keeps the full workspace prompt, which a tone line cannot replace.
     if not system_prompt:
         return None
     slug = agent_row.get("slug") or agent_row.get("id") or "agent"
-    claude_md = system_prompt + DATA_ACCESS_RAILS
+    claude_md = system_prompt + _tone_and_greeting(agent_row, surface) + DATA_ACCESS_RAILS
     claude_md += WRITING_LOCALE_RAILS
     claude_md += PERIOD_BOUND_RAILS
     if _facts_rails_enabled():
