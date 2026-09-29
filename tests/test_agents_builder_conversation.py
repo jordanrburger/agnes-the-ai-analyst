@@ -93,7 +93,11 @@ class TestTheConversationWritesTheConfiguration:
         assert "method: 'PUT'" in body
         assert "/api/v1/agents/" in body
         assert "if (updated && updated.slug) a.slug = updated.slug;" in body
-        assert "setBaseline();" in body, "a successful save does not reset the dirty baseline"
+        # The baseline resets to what the request SENT, so an edit typed
+        # during the PUT stays unsaved (behaviour pinned in
+        # test_agents_preview_is_a_live_chat.py::test_an_edit_during_the_save_stays_unsaved).
+        assert "var sentSnap = snapshot(a);" in body
+        assert "if (current() === a) baseline = sentSnap;" in body, "a successful save does not reset the dirty baseline"
 
     def test_the_history_sent_excludes_the_message_being_answered(self, markup):
         """`conv` already has the new turn pushed onto it; sending it whole
@@ -410,5 +414,15 @@ console.log(JSON.stringify({ focused }));
         assert json.loads(out.stdout.strip().splitlines()[-1]) == {"focused": ["box"]}
 
     def test_the_send_and_stop_clicks_refocus_the_box(self, markup):
-        assert markup.count("focusComposer(") >= 3, "the helper plus the Send and Stop branches"
+        stop = re.search(r"if \(t\.hasAttribute\('data-ag-stop'\)\) \{(.*?)\n    \}", markup, re.DOTALL)
+        send = re.search(r"if \(t\.hasAttribute\('data-ag-send'\)\) \{(.*?)\n    \}", markup, re.DOTALL)
+        assert stop and "focusComposer(stopKind);" in stop.group(1)
+        assert send and "focusComposer(t.getAttribute('data-ag-send'));" in send.group(1)
+
+    def test_a_landed_reply_ends_the_turn_before_the_merge_repaints(self, markup):
+        """`mergePatch` → `touch()` can repaint the pane; the busy row must
+        already be gone, or the kept stream and the final row both render."""
+        fn = re.search(r"function engineReplyText\(a, raw\) \{(.*?)\n  \}", markup, re.DOTALL)
+        ok = fn.group(1).split("}, function (err) {")[0]
+        assert ok.index("convBusy = false;") < ok.index("mergePatch(a, body.patch || {}, sent);")
 

@@ -217,7 +217,11 @@ announced — streamed text is never hidden to make room for a label.
 - The preview session is keyed by the agent's id, not its slug. A draft
   rename re-derives the slug; the server binds the session to the id, so the
   next send keeps the session it was built with and the banner stays up
-  until Restart.
+  until Restart. One known inexactness, older than this design: when a reused
+  session's sandbox is re-spawned (a failed resume, a reaped sandbox, a
+  protocol re-spawn), the spawn re-reads the agent row by id and runs the
+  LATEST saved configuration, so the banner can call it older than it is. It
+  errs toward a false "changed", and Restart resolves it.
 - The snapshot is taken when a session is actually opened fresh, not when
   one is reused: the page computes the fingerprint while resolving the slug
   and commits it when the service reports a fresh session. A reconnect that

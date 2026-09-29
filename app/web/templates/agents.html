@@ -364,6 +364,10 @@
   function saveAgent() {
     var a = current();
     if (!a || !a.id) return Promise.resolve(null);
+    /* What this request sends, taken now: an edit typed while the PUT is in
+       flight never reaches the server, so it must still read as unsaved
+       when the save resolves (see the baseline below). */
+    var sentSnap = snapshot(a);
     saving = true; syncHeaderState();
     // `PUT /api/v1/agents/{id}` — re-pointed from this page's own now-deleted
     // `PATCH /api/agents/{id}` (Task C1.2). v1 takes the same builder wire
@@ -390,7 +394,12 @@
       // Saving is what turns a placeholder into an agent the owner owns:
       // from here on, leaving no longer throws it away.
       isNewAgent = false;
-      setBaseline();
+      /* The baseline is what was SENT, not the live object: re-snapshotting
+         here marked an edit made during the PUT as saved. `snapshot` covers
+         the editable fields only, so the slug the server re-derived does not
+         read as a change. Only for the agent this save was for — the owner
+         may have opened another one meanwhile. */
+      if (current() === a) baseline = sentSnap;
       return updated;
     }).catch(function (e) {
       console.error('agents: save failed', e);
@@ -1664,16 +1673,21 @@
       var sent = deepCopy(a);
       return saveAgent().then(function (saved) {
         /* `saveAgent` resolves null on failure, and the server is then still
-           on the previous configuration — a preview opened on it would run
-           that while the pane shows the new one. Fail the open instead; the
-           message comes back to the composer. */
-        if (!saved) throw new Error('The configuration could not be saved, so the preview did not start.');
+           on the previous configuration — a preview OPENED on it would run
+           that while the pane shows the new one, so a fresh open fails and
+           the message comes back to the composer. A session that is already
+           running keeps taking messages: it runs its own snapshot anyway,
+           and the stale banner already says the edits are not in it. Its
+           snapshot is left as it was, so a later re-open errs toward stale. */
+        if (!saved && !preview.state.session) throw new Error('The configuration could not be saved, so the preview did not start.');
         /* The slug is the one the save returned (a draft's is re-derived
            from its name). The snapshot is only COMMITTED when the service
            reports a fresh session (`onSession`): a send on a live session
            must not move what the banner compares against. */
-        sent.slug = a.slug;
-        pendingConfigKey = runtimeFingerprint(sent);
+        if (saved) {
+          sent.slug = a.slug;
+          pendingConfigKey = runtimeFingerprint(sent);
+        }
         return a.slug;
       });
     },
@@ -1869,13 +1883,17 @@
       var shown = BuilderShell.clipMsg(body.reply || '');
       conv.push({ role: 'assistant', text: shown });
       conv = BuilderShell.trimHistory(conv);
+      /* Before the merge, not after: `mergePatch` → `touch()` repaints the
+         pane when it withdraws a turn card, and the service keeps the
+         streamed text through `processing` — a repaint while still busy
+         would draw this final row AND the busy row with the same text. */
+      convBusy = false;
       mergePatch(a, body.patch || {}, sent);
       noteIfFileTurnChangedNothing();
       /* What the session actually saw this turn: the dispatched draft plus
          its own writes — NOT an edit the owner made meanwhile, which the
          next hand-edit note therefore relays. */
       lastSentCfg = deepCopy(sent); turnSent = null;
-      convBusy = false;
       return shown;
     }, function (err) {
       /* The reply reached the page and only its parsing failed: show it as
@@ -3301,7 +3319,9 @@
       mergePatch(a, body.patch || {}, sent);
       noteIfFileTurnChangedNothing();
     }).catch(function (err) {
-      console.error('agents: builder turn failed', err);
+      /* A Stop is the author's own doing (kind `stopped`), not a failure:
+         nothing for the console. The message still comes back below. */
+      if (err.kind !== 'stopped') console.error('agents: builder turn failed', err);
       if (err.kind === 'llm_unavailable') llmUnavailable = true;
       convErr = err.message;
       /* The author's own doing, not a failure to report back at them — the

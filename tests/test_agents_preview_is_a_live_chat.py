@@ -362,7 +362,49 @@ class TestTheSnapshotIsWhatTheServerRuns:
         no banner; the open now fails and the message comes back."""
         body = self._preview_block(markup)
         assert "return saveAgent().then(function (saved) {" in body
-        assert "if (!saved) throw new Error(" in body
+        assert "if (!saved && !preview.state.session) throw new Error(" in body
+
+    def test_an_edit_during_the_save_stays_unsaved(self, markup):
+        """`saveAgent` re-snapshotted the LIVE object on success, so a field
+        typed while the PUT was in flight read as saved. The baseline is now
+        what the request sent."""
+        def fn(name):
+            m = re.search(r"(  function " + name + r"\(.*?\n  \})", markup, re.DOTALL)
+            assert m, name
+            return m.group(1) + "\n"
+        editable = re.search(r"var EDITABLE = (\[.*?\]);", markup).group(1)
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node not available")
+        script = (
+            f"var EDITABLE = {editable};\n"
+            "var baseline = null, saving = false, isNewAgent = false;\n"
+            "const window = {};\n"
+            "const a = { id: 'x', name: 'Sales', role: '', instructions: 'i', tone: 'concise', greeting: 'Hi',"
+            " knowledge: [], plugins: [], surfaces: {}, status: 'draft', slug: 'sales' };\n"
+            "const current = () => a; const syncHeaderState = () => {}; const agentPayload = (x) => x;\n"
+            "let finish; global.fetch = () => new Promise((r) => { finish = r; });\n"
+            + fn("snapshot") + fn("isDirty") + fn("saveAgent")
+            + r"""
+(async () => {
+  baseline = snapshot(a);
+  a.greeting = 'Hello';
+  let p = saveAgent();
+  a.greeting = 'Welcome';                        // typed while the PUT is pending
+  finish({ ok: true, json: async () => ({ slug: 'sales-2' }) });
+  await p;
+  const dirtyAfterEdit = isDirty();
+  p = saveAgent();
+  finish({ ok: true, json: async () => ({ slug: 'sales-3' }) });
+  await p;
+  console.log(JSON.stringify({ dirtyAfterEdit, cleanAfterPlainSave: !isDirty(), slug: a.slug }));
+})();
+"""
+        )
+        out = subprocess.run([node, "-e", script], capture_output=True, text=True)
+        assert out.returncode == 0, out.stderr
+        got = json.loads(out.stdout.strip().splitlines()[-1])
+        assert got == {"dirtyAfterEdit": True, "cleanAfterPlainSave": True, "slug": "sales-3"}
 
     def test_the_fingerprint_is_of_what_the_save_sent(self, markup):
         """An edit made while the PUT is in flight never reached the server,
@@ -373,13 +415,6 @@ class TestTheSnapshotIsWhatTheServerRuns:
         assert "sent.slug = a.slug;" in body
         assert "pendingConfigKey = runtimeFingerprint(sent);" in body
 
-    def test_the_session_is_keyed_by_agent_not_slug(self, markup):
-        """A draft rename re-derives its slug. Keyed by slug, the next send
-        opened a second session under the first one's transcript and cleared
-        the banner. A session is bound to the agent's id server-side, so the
-        id is the stable key: a send while stale keeps its session."""
-        body = self._preview_block(markup)
-        assert "sessionKey: function () { var a = current(); return a ? a.id : ''; }," in body
 
 
 class TestAnOversizedMessageIsNotLost:

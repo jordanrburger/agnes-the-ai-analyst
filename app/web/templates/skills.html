@@ -2682,7 +2682,9 @@
         flashFields(applied);
       }
     }).catch(function (err) {
-      console.error('skills: builder turn failed', err);
+      /* A Stop is the author's own doing (kind `stopped`), not a failure:
+         nothing for the console. The message still comes back below. */
+      if (err.kind !== 'stopped') console.error('skills: builder turn failed', err);
       if (err.kind === 'llm_unavailable') llmUnavailable = true;
       convErr = err.message;
       /* A `stopped` turn is the author's own doing, not a failure to report

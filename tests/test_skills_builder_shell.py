@@ -392,5 +392,23 @@ console.log(JSON.stringify({ focused }));
         assert json.loads(out.stdout.strip().splitlines()[-1]) == {"focused": ["box"]}
 
     def test_the_send_and_stop_clicks_refocus_the_box(self, markup):
-        assert markup.count("focusComposer(") >= 3, "the helper plus the Send and Stop branches"
+        stop = re.search(r"else if \(t\.hasAttribute\('data-ag-stop'\)\) \{(.*?)\n    \}", markup, re.DOTALL)
+        send = re.search(r"else if \(t\.hasAttribute\('data-ag-send'\)\) \{(.*?)\n    \}", markup, re.DOTALL)
+        assert stop and "focusComposer(t.getAttribute('data-ag-stop'));" in stop.group(1)
+        assert send and "focusComposer(builderTab);" in send.group(1)
+
+
+class TestAStopIsNotAnError:
+    """A Stop on the one-shot Create turn rejects with kind `stopped`
+    (BuilderShell.turn). It was logged as "builder turn failed"; the author
+    stopped it, so it is not an error — and the message still comes back."""
+
+    @pytest.mark.parametrize("page, label", [(SKILLS, "skills"), (AGENTS, "agents")])
+    def test_a_stopped_turn_logs_nothing_and_hands_the_text_back(self, page, label):
+        text = page.read_text(encoding="utf-8")
+        line = f"if (err.kind !== 'stopped') console.error('{label}: builder turn failed', err);"
+        assert line in text
+        catch = text[text.index(line):][:1600]
+        assert "if (err.kind === 'stopped') convErr = null;" in catch
+        assert "if (text" in catch, "the message is still handed back after a Stop"
 

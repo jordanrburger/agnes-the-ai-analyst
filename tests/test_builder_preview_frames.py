@@ -12,6 +12,7 @@ would have to race to reproduce; here the socket is scripted.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -1036,6 +1037,93 @@ def test_an_abandoned_open_whose_post_failed_archives_nothing():
 """
     )
     assert out["calls"] == ["POST /api/chat/sessions"]
+
+
+# ── The agent builder's preview key ───────────────────────────────────────
+# /agents keys its preview by agent id (`sessionKey`). A draft rename
+# re-derives the slug; keyed by slug, the next send opened a second session
+# under the first one's transcript and the first was never archived.
+
+_RENAME = r"""
+const CALLS = [];
+let n = 0;
+global.fetch = async (url, init) => {
+  const m = (init && init.method) || 'GET';
+  CALLS.push(m + ' ' + url);
+  if (m === 'DELETE') return { ok: true, status: 200 };
+  n++;
+  return { ok: true, status: 201, json: async () => ({ id: 's' + n, ws_url: '/s' + n }) };
+};
+(async () => {
+  let slug = 'draft-a';
+  const p = P(Object.assign({ resolveSlug: () => slug }, KEYOPT));
+  const s1 = p.send('one'); await tick(); await tick(); SOCKETS[0].open(); await s1;
+  SOCKETS[0].frame({ type: 'done' });
+  slug = 'draft-b';
+  const s2 = p.send('two'); await tick(); await tick(); await tick();
+  if (SOCKETS.length > 1) SOCKETS[SOCKETS.length - 1].open();
+  await s2; SOCKETS[SOCKETS.length - 1].frame({ type: 'done' });
+  p.restart(); await tick();
+  console.log(JSON.stringify({ posts: CALLS.filter((c) => c === 'POST /api/chat/sessions').length,
+    sockets: SOCKETS.length, deletes: CALLS.filter((c) => c.startsWith('DELETE')) }));
+})();
+"""
+
+
+def test_an_id_keyed_preview_keeps_its_session_across_a_rename():
+    out = _run(_RENAME.replace("KEYOPT", "{ sessionKey: () => 'agent-1' }"))
+    assert out == {"posts": 1, "sockets": 1, "deletes": ["DELETE /api/chat/sessions/s1"]}
+
+
+def test_a_slug_keyed_preview_would_split_the_session():
+    """The contrast that makes the key worth having on /agents: two sessions,
+    and Restart archives only the second."""
+    out = _run(_RENAME.replace("KEYOPT", "{}"))
+    assert out == {"posts": 2, "sockets": 2, "deletes": ["DELETE /api/chat/sessions/s2"]}
+
+
+AGENTS = ROOT / "app" / "web" / "templates" / "agents.html"
+
+
+def _agents_resolve_slug() -> str:
+    m = re.search(r"    resolveSlug: (function \(\) \{\n      var a = current\(\); if \(!a\) return null;.*?\n    \}),\n",
+                  AGENTS.read_text(encoding="utf-8"), re.DOTALL)
+    assert m, "the preview's resolveSlug not found in agents.html"
+    return m.group(1)
+
+
+def test_a_failing_save_does_not_silence_a_live_preview():
+    """/agents saves before every send. A failed save refuses a FRESH open
+    (the server would run the previous configuration under the new one's
+    snapshot), but a session that is already running keeps taking messages:
+    the stale banner already says the edits are not in it."""
+    out = _run(
+        r"""
+let saveOk = true, pendingConfigKey = null, preview;
+const a = { id: 'agent-1', slug: 'sales', name: 'Sales' };
+const current = () => a;
+const deepCopy = (v) => JSON.parse(JSON.stringify(v));
+const runtimeFingerprint = (x) => JSON.stringify(x);
+const saveAgent = () => Promise.resolve(saveOk ? { slug: a.slug } : null);
+const agentsResolve = RESOLVE;
+(async () => {
+  preview = P({ resolveSlug: agentsResolve, sessionKey: () => a.id });
+  const s1 = preview.send('one'); await tick(); await tick(); await tick(); SOCKETS[0].open(); await s1;
+  SOCKETS[0].frame({ type: 'done' });
+  saveOk = false;
+  const s2 = preview.send('two'); await tick(); await tick(); await tick(); await s2;
+  const live = { sockets: SOCKETS.length, sent: SOCKETS[0].sent.filter((f) => f.type === 'user_msg').map((f) => f.text) };
+  preview.restart(); await tick();
+  let refused = null;
+  const s3 = preview.send('three').catch((e) => { refused = e.message; });
+  await tick(); await tick(); await tick(); await s3;
+  console.log(JSON.stringify({ live, refused, sockets: SOCKETS.length }));
+})();
+""".replace("RESOLVE", _agents_resolve_slug())
+    )
+    assert out["live"] == {"sockets": 1, "sent": ["one", "two"]}, "the live session takes the message"
+    assert out["refused"] and "could not be saved" in out["refused"]
+    assert out["sockets"] == 1, "a failed save opens nothing fresh"
 
 
 def test_reset_never_archives():
