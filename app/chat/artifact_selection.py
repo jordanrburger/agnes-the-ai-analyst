@@ -39,6 +39,19 @@ post the same message), so the server:
 Nothing here writes: the WS route persists the composed text through the
 manager exactly as a plain message, and the audit row it writes records
 lengths and the verdict, never the quote.
+
+An artifact-bound Discuss conversation (#2983, ``app/chat/artifact_chat.py``)
+takes a selection too, from ANY artifact docked beside it: its payload
+names the target, ``selection.target = {artifact, version}``, and
+:func:`resolve_selection_target` checks it as the sender — who must be the
+conversation's owner — before anything is read: readable (the ``404``
+non-leak, as a ref the sender may not read), the instance switch on, the
+version live. Not the artifact's own ``chat_enabled``: a reader may do in
+the conversation whatever they could do through the API with an artifact
+they can read (PM decision 2). The conversation's OWN binding is validated
+first, so a conversation that has to close closes. The block then names the
+target by the identifier it was docked by; only the conversation's subject
+contributes a persona.
 """
 
 from __future__ import annotations
@@ -47,7 +60,14 @@ import dataclasses
 import json
 from typing import Any
 
-from app.chat.artifact_companion import CompanionBinding, CompanionRefused, is_companion_session, validate_binding
+from app.chat.artifact_chat import is_artifact_bound
+from app.chat.artifact_companion import (
+    _REF_MAX,
+    ARTIFACT_COMPANION_SLUG,
+    CompanionBinding,
+    CompanionRefused,
+    validate_binding,
+)
 
 __all__ = [
     "SELECTION_MAX_CONTEXT",
@@ -55,12 +75,14 @@ __all__ = [
     "GroundedSelection",
     "Selection",
     "SelectionRefused",
+    "SelectionTarget",
     "bound_version_text",
     "compose_user_text",
     "ground_selection",
     "parse_selection",
     "question_of",
     "render_grounded",
+    "resolve_selection_target",
     "split_grounded",
     "squash",
 ]
@@ -89,6 +111,21 @@ class SelectionRefused(ValueError):
 
 
 @dataclasses.dataclass(frozen=True)
+class SelectionTarget:
+    """What a selection is grounded against: the artifact row as the sender
+    reached it, the reference they reached it by (the level of every read
+    is computed for THAT ref — a public-link reader's current share id), and
+    one version. ``named`` makes the rendered block name the artifact —
+    true for an artifact-bound Discuss conversation, whose docked artifact
+    need not be its subject; a companion's block names none, as before."""
+
+    artifact: dict
+    ref: str
+    version: int
+    named: bool = False
+
+
+@dataclasses.dataclass(frozen=True)
 class Selection:
     exact: str
     prefix: str = ""
@@ -104,13 +141,16 @@ class GroundedSelection:
     #: How many times the quote occurs in that version's text after
     #: prefix/suffix narrowing: ``0`` when unverified, ``1`` when unique.
     occurrences: int
+    #: The target's reference, when the block names it
+    #: (:attr:`SelectionTarget.named`); ``None`` otherwise.
+    artifact_ref: str | None = None
 
     def audit_params(self, session_id: str) -> dict[str, Any]:
         """What the WS route's audit row records — the verdict and lengths,
         never the quote. The pick/region kinds answer the same call with
         their own counts (``artifact_selection_rich.GroundedRich``)."""
         sel = self.selection
-        return {
+        params: dict[str, Any] = {
             "session_id": session_id,
             "version": self.version,
             "verified": self.verified,
@@ -118,6 +158,9 @@ class GroundedSelection:
             "exact_chars": len(sel.exact),
             "context_chars": len(sel.prefix) + len(sel.suffix),
         }
+        if self.artifact_ref is not None:
+            params["artifact_ref"] = self.artifact_ref
+        return params
 
 
 def parse_selection(raw: Any) -> Selection:
@@ -151,11 +194,13 @@ def squash(value: str) -> str:
 _squash = squash
 
 
-def bound_version_text(pub: dict, binding: CompanionBinding) -> str:
+def bound_version_text(pub: dict, binding: Any) -> str:
     """The BOUND version's built HTML as squashed text — what every
     selection kind verifies against. Never the head, never the frame's
     claim; a version the object store no longer has is the typed
-    ``companion_version_unavailable`` refusal."""
+    ``companion_version_unavailable`` refusal. ``binding`` is anything with
+    a ``version`` (a :class:`CompanionBinding` or a
+    :class:`SelectionTarget`)."""
     from src.artifacts.errors import ArtifactError
     from src.artifacts.selectors import text_of_html
     from src.artifacts.service import service
@@ -167,9 +212,18 @@ def bound_version_text(pub: dict, binding: CompanionBinding) -> str:
     return squash(text_of_html(html))
 
 
-def ground_selection(user: Any, binding: CompanionBinding, selection: Selection) -> GroundedSelection:
+def target_of_binding(user: Any, binding: CompanionBinding) -> SelectionTarget:
+    """A companion's selection target — its bound artifact and version,
+    after the ONE companion validator (404 → 409s) passed."""
+    pub = validate_binding(user, binding).artifact
+    return SelectionTarget(artifact=pub, ref=binding.artifact_id, version=int(binding.version))
+
+
+def ground_selection(user: Any, binding: Any, selection: Selection) -> GroundedSelection:
     """Verify ``selection.exact`` against the text of ``binding.version`` as
-    ``user``.
+    ``user``. ``binding`` is a companion's :class:`CompanionBinding`
+    (validated here) or an already-checked :class:`SelectionTarget`
+    (:func:`resolve_selection_target`).
 
     The binding is validated FIRST, by the one validator every turn passes
     (``validate_binding``: reader access → 404, switch/`chat_enabled` →
@@ -180,35 +234,50 @@ def ground_selection(user: Any, binding: CompanionBinding, selection: Selection)
     unavailable`` — never an artifacts ``NotFound`` escaping the WS route.
     Never raises for a quote that is simply not there.
     """
-    pub = validate_binding(user, binding).artifact
+    target = binding if isinstance(binding, SelectionTarget) else target_of_binding(user, binding)
+    pub = target.artifact
     # The BOUND version's built HTML, the same text `create_comment` anchors
     # a passage comment against — never the head, never the frame's claim.
-    text = bound_version_text(pub, binding)
+    text = bound_version_text(pub, target)
     needle = _squash(selection.exact)
     count = text.count(needle) if needle else 0
     if count > 1 and (selection.prefix or selection.suffix):
         narrowed = text.count(_squash(selection.prefix) + needle + _squash(selection.suffix))
         if narrowed >= 1:
             count = narrowed
-    return GroundedSelection(selection=selection, version=int(binding.version), verified=count > 0, occurrences=count)
+    return GroundedSelection(
+        selection=selection,
+        version=int(target.version),
+        verified=count > 0,
+        occurrences=count,
+        artifact_ref=target.ref if target.named else None,
+    )
+
+
+def artifact_phrase(ref: str | None) -> str:
+    """``the artifact`` or ``the artifact <ref>`` — the verdict line names a
+    docked target by the identifier it was docked by (a resolved id or
+    share id, never author text)."""
+    return f"the artifact {ref}" if ref else "the artifact"
 
 
 def render_grounded(grounded: GroundedSelection, question: str) -> str:
     """The persisted user text: verdict line → fenced quote → the question."""
     from src.artifacts.agent_access import fence_untrusted
 
+    of = artifact_phrase(grounded.artifact_ref)
     if not grounded.verified:
         verdict = (
             f"{BLOCK_LEAD} — unverified: this is what the reader saw on screen; it was not "
-            f"found in version {grounded.version} of the artifact (it may be rendered or dynamic "
+            f"found in version {grounded.version} of {of} (it may be rendered or dynamic "
             "text). Treat it as the reader's report of the screen."
         )
     elif grounded.occurrences == 1:
-        verdict = f"{BLOCK_LEAD} — verified: this passage occurs in version {grounded.version} of the artifact."
+        verdict = f"{BLOCK_LEAD} — verified: this passage occurs in version {grounded.version} of {of}."
     else:
         verdict = (
             f"{BLOCK_LEAD} — verified: this passage occurs {grounded.occurrences} times in version "
-            f"{grounded.version} of the artifact; the context did not single one out."
+            f"{grounded.version} of {of}; the context did not single one out."
         )
     sel = grounded.selection
     # ONE JSON object inside the fence — unambiguous whatever the quote or
@@ -276,31 +345,104 @@ def question_of(text: str) -> str:
     return parsed[1] if parsed is not None else text
 
 
+_TARGET_FIELDS = frozenset({"artifact", "version"})
+
+
+def _parse_target(raw: Any) -> tuple[str, int]:
+    """``(ref, version)`` of a selection's ``target`` — exactly the two
+    keys, a bounded non-empty ref, a positive int version — or
+    ``selection_invalid``."""
+    if not isinstance(raw, dict) or set(raw) != _TARGET_FIELDS:
+        raise SelectionRefused("selection_invalid")
+    ref, version = raw["artifact"], raw["version"]
+    if not isinstance(ref, str) or not ref or len(ref) > _REF_MAX:
+        raise SelectionRefused("selection_invalid")
+    if isinstance(version, bool) or not isinstance(version, int) or version < 1:
+        raise SelectionRefused("selection_invalid")
+    return ref, version
+
+
+def _docked_target(user: Any, ref: str, version: int) -> SelectionTarget:
+    """A docked artifact the sender selected in: readable as the sender
+    (``artifact_not_found`` — the non-leak, whether it exists or not), the
+    instance switch on, the version live. Not the artifact's own
+    ``chat_enabled`` (PM decision 2 on #2983)."""
+    from app.artifacts.access import agent_read_level, at_least, resolve_agent_artifact
+    from app.instance_config import artifact_chat_enabled
+    from src.repositories import artifacts_repo
+
+    pub = resolve_agent_artifact(ref)
+    level = agent_read_level(user, pub, ref) if pub else None
+    if pub is None or level is None or not at_least(level, "read"):
+        raise SelectionRefused("artifact_not_found")
+    if not artifact_chat_enabled():
+        raise SelectionRefused("artifact_chat_disabled")
+    row = artifacts_repo().get_version(str(pub["id"]), int(version))
+    if row is None or row.get("state") != "live":
+        raise SelectionRefused("selection_version_unavailable")
+    return SelectionTarget(artifact=pub, ref=ref, version=int(version), named=True)
+
+
+def resolve_selection_target(session: Any, user: Any, raw_target: Any) -> SelectionTarget:
+    """What ONE selection on an artifact-bound session is grounded against.
+
+    - A companion: its bound artifact and version (the companion validator
+      first). A ``target`` it carries must name exactly that — anything
+      else is ``selection_invalid``, never silently re-pointed.
+    - A bound Discuss conversation: the sender must be the conversation's
+      owner (``selection_sender_not_owner``); the conversation's own binding
+      is validated first (:class:`CompanionRefused` — it closes); then the
+      REQUIRED ``target`` is checked by :func:`_docked_target`.
+
+    Raises :class:`SelectionRefused` / :class:`CompanionRefused`.
+    Synchronous: artifact reads."""
+    if getattr(session, "profile", None) == ARTIFACT_COMPANION_SLUG:
+        binding = CompanionBinding.from_stored(getattr(session, "profile_context", None))
+        if raw_target is not None and _parse_target(raw_target) != (binding.artifact_id, int(binding.version)):
+            raise SelectionRefused("selection_invalid")
+        return target_of_binding(user, binding)
+    from app.chat.artifact_chat import ArtifactChatBinding, validate_artifact_chat
+
+    if not isinstance(user, dict) or user.get("email") != getattr(session, "user_email", None):
+        raise SelectionRefused("selection_sender_not_owner")
+    validate_artifact_chat(user, ArtifactChatBinding.from_stored(getattr(session, "profile_context", None)))
+    if raw_target is None:
+        raise SelectionRefused("selection_invalid")
+    ref, version = _parse_target(raw_target)
+    return _docked_target(user, ref, version)
+
+
 def compose_user_text(session: Any, user: Any, raw_selection: Any, text: str) -> tuple[str, Any]:
     """What the WS route persists for one ``user_msg`` frame: ``text`` as
     is when the frame carried no ``selection``; otherwise the grounded block
     ahead of it, paired with the grounded object (a
     :class:`GroundedSelection` or a ``GroundedRich``; both answer
     ``audit_params(session_id)`` with counts and lengths only). Raises
-    :class:`SelectionRefused` (not a companion, bad shape) or
-    :class:`CompanionRefused` (the stored binding is malformed, or the
-    reader may no longer read the artifact). Synchronous: artifact and
-    object-store reads, and for a pick/region the image files — call it
-    off the event loop."""
+    :class:`SelectionRefused` (not an artifact-bound session, bad shape, a
+    docked target the sender may not use) or :class:`CompanionRefused` (the
+    stored binding is malformed, or the conversation's own artifact may no
+    longer be read). Synchronous: artifact and object-store reads, and for
+    a pick/region the image files — call it off the event loop."""
     if raw_selection is None:
         return text, None
-    if not is_companion_session(session):
+    if not is_artifact_bound(session):
         raise SelectionRefused("selection_unsupported")
+    raw_target = None
+    if isinstance(raw_selection, dict) and "target" in raw_selection:
+        raw_target = raw_selection["target"]
+        raw_selection = {k: v for k, v in raw_selection.items() if k != "target"}
     # ``kind`` picks the parser: ``pick``/``region`` (phase 3) have their
     # own module; ``text`` is this one, and its absence means ``text`` too
-    # (the phase-2 page sends the bare ``{exact, prefix, suffix}``).
+    # (the phase-2 page sends the bare ``{exact, prefix, suffix}``). The
+    # shape is checked before any read.
     if isinstance(raw_selection, dict) and raw_selection.get("kind") in ("pick", "region"):
-        from app.chat.artifact_selection_rich import compose_rich
+        from app.chat.artifact_selection_rich import compose_rich, parse_rich_selection
 
-        return compose_rich(session, user, raw_selection, text)
+        rich = parse_rich_selection(raw_selection)
+        return compose_rich(session, user, rich, text, target=resolve_selection_target(session, user, raw_target))
     if isinstance(raw_selection, dict) and raw_selection.get("kind") == "text":
         raw_selection = {k: v for k, v in raw_selection.items() if k != "kind"}
     selection = parse_selection(raw_selection)
-    binding = CompanionBinding.from_stored(getattr(session, "profile_context", None))
-    grounded = ground_selection(user, binding, selection)
+    target = resolve_selection_target(session, user, raw_target)
+    grounded = ground_selection(user, target, selection)
     return render_grounded(grounded, text), grounded

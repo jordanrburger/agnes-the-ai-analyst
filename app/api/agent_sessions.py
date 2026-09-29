@@ -95,6 +95,7 @@ from app.auth.access import can_access, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.chat.artifact_chat import is_artifact_bound
 from app.chat.manager import (
     APPROVAL_DECISIONS,
     CANCEL_TURN_CHANGED,
@@ -104,7 +105,6 @@ from app.chat.manager import (
     SessionNotFound,
     get_current_chat_manager,
 )
-from app.chat.profiles import ARTIFACT_COMPANION_SLUG
 from app.chat.streaming_sink import StreamingSink
 from app.chat.structured_output import schema_directive
 from app.chat.types import Surface
@@ -813,12 +813,13 @@ async def _event_stream(
 
 
 def _refuse_companion(principal: SessionRuntimePrincipal) -> None:
-    """An `artifact-companion` conversation lives on the interactive web
-    surface only (Ask Agnes phase 2, B4): a turn or an affirmative
-    continuation driven through this API by a token would bypass the
-    companion's human-in-the-loop posture. The route's own non-leak 404,
-    so a caller learns nothing about what kind of session they named."""
-    if getattr(principal.session, "profile", None) == ARTIFACT_COMPANION_SLUG:
+    """An artifact-bound conversation — an `artifact-companion`, or an
+    `artifact-discuss` one bound to the artifact's chat settings (#2983) —
+    lives on the interactive web surface only (Ask Agnes phase 2, B4): a
+    turn or an affirmative continuation driven through this API by a token
+    would bypass its human-in-the-loop posture. The route's own non-leak
+    404, so a caller learns nothing about what kind of session they named."""
+    if is_artifact_bound(principal.session):
         raise HTTPException(status_code=404, detail={"code": "session_not_found"})
 
 

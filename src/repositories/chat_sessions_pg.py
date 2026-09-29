@@ -15,7 +15,7 @@ from __future__ import annotations
 
 import json
 import secrets
-from collections.abc import Collection
+from collections.abc import Collection, Sequence
 from datetime import datetime, timezone
 from typing import Any, Optional
 
@@ -230,7 +230,14 @@ class ChatSessionPgRepository:
         return [_row_to_session(r) for r in rows]
 
     def find_profile_session(
-        self, user_email: str, profile: str, profile_subject_id: str, *, version: Optional[int] = None
+        self,
+        user_email: str,
+        profile: str,
+        profile_subject_id: str,
+        *,
+        version: Optional[int] = None,
+        subject_aliases: Sequence[str] = (),
+        artifact_bound: bool = False,
     ) -> Optional[ChatSession]:
         """The caller's live builder conversation for this subject, if any.
 
@@ -255,21 +262,36 @@ class ChatSessionPgRepository:
         first message is empty and newer — on reload the reader must get the
         conversation they were having back, not an empty row hiding it. An
         only-empty row is still found (there is nothing else to continue).
+
+        ``artifact_bound`` (an artifact-bound ``artifact-discuss`` lookup,
+        #2983) keeps only rows carrying the ``artifact_chat`` binding and
+        answers the NEWEST of them by start — "New conversation" creates a
+        fresh bound row, and adopting it (empty or not) is the point.
+        ``subject_aliases`` are further identifiers of the same subject (an
+        artifact's internal id and current share id — the row stores the
+        reference it was opened by), matched like ``profile_subject_id``.
         """
-        params: dict = {"user_email": user_email, "profile": profile, "subject": profile_subject_id}
+        subjects = [profile_subject_id, *[str(a) for a in subject_aliases if a]]
+        params: dict = {"user_email": user_email, "profile": profile, "subjects": subjects}
         version_clause = ""
         if version is not None:
             version_clause = " AND (profile_context ->> 'version') = :version"
             params["version"] = str(int(version))
+        order = (
+            "ORDER BY EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = chat_sessions.id) DESC, "
+            "started_at DESC, id DESC LIMIT 1"
+        )
+        if artifact_bound:
+            version_clause += " AND (profile_context ->> 'kind') = :bound_kind"
+            params["bound_kind"] = "artifact_chat"
+            order = "ORDER BY started_at DESC, id DESC LIMIT 1"
         with self._engine.connect() as conn:
             row = (
                 conn.execute(
                     sa.text(
                         "SELECT * FROM chat_sessions "
                         "WHERE user_email = :user_email AND profile = :profile "
-                        "AND profile_subject_id = :subject AND archived = FALSE" + version_clause + " "
-                        "ORDER BY EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = chat_sessions.id) DESC, "
-                        "started_at DESC, id DESC LIMIT 1"
+                        "AND profile_subject_id = ANY(:subjects) AND archived = FALSE" + version_clause + " " + order
                     ),
                     params,
                 )

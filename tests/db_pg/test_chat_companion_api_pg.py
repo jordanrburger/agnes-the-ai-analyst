@@ -647,3 +647,95 @@ def test_open_in_full_chat_does_not_let_the_empty_session_sweep_archive_a_releas
     assert kills == [(companion_id, "open_in_full_chat", False)]
     row = api["repo"].get_session(companion_id)
     assert row is not None and row.archived is False
+
+
+# ---------------------------------------------------------------------------
+# artifact-discuss bound to the artifact's chat settings (#2983)
+# ---------------------------------------------------------------------------
+
+
+def _post_bound(api, ref: str = "shr_cur"):
+    return api["client"].post(
+        "/api/chat/sessions",
+        json={"surface": "web", "profile": "artifact-discuss", "profile_context": {"artifact_id": ref, "ask": True}},
+    )
+
+
+def _find_bound(api, ref: str):
+    listed = api["client"].get(f"/api/chat/sessions?profile=artifact-discuss&subject={ref}")
+    assert listed.status_code == 200, listed.text
+    return listed.json()
+
+
+def test_a_bound_discuss_session_stores_the_server_owned_binding(api):
+    resp = _post_bound(api)
+    assert resp.status_code == 201, resp.text
+    body = resp.json()
+    row = api["repo"].get_session(body["id"])
+    assert row.profile == "artifact-discuss" and row.profile_subject_id == "shr_cur"
+    assert row.profile_context == {
+        "kind": "artifact_chat",
+        "artifact_id": "shr_cur",
+        "agent_id": PIN_ID,
+        "pin_fingerprint": PIN_FP,
+    }
+    assert body["artifact_chat"] == {"bound": True}
+    # The reader's own default agent, never the pin.
+    assert body["agent_id"] == "reader-default-agent" == row.agent_id
+    # A bound Discuss conversation follows the head.
+    assert body["subject"]["version"] == 3
+
+
+def test_the_finder_matches_the_subject_by_share_id_and_internal_id(api):
+    """PM decision 3: adopt the newest bound conversation — whichever ref the
+    page was opened by, a conversation started by the other one is found."""
+    by_share = _post_bound(api, "shr_cur")
+    assert by_share.status_code == 201, by_share.text
+    for ref in ("shr_cur", "art1"):
+        rows = _find_bound(api, ref)
+        assert [r["id"] for r in rows] == [by_share.json()["id"]]
+        assert rows[0]["artifact_chat"] == {"bound": True}
+        assert "profile_context" not in rows[0], "nothing of the binding leaves the server"
+
+    by_id = _post_bound(api, "art1")
+    assert by_id.status_code == 201, by_id.text
+    for ref in ("shr_cur", "art1"):
+        assert [r["id"] for r in _find_bound(api, ref)] == [by_id.json()["id"]], "the newest wins"
+
+
+def test_the_finder_never_adopts_an_unbound_discuss_conversation(api):
+    plain = api["client"].post(
+        "/api/chat/sessions",
+        json={"surface": "web", "profile": "artifact-discuss", "profile_context": {"artifact_id": "shr_cur"}},
+    )
+    assert plain.status_code == 201, plain.text
+    assert plain.json()["artifact_chat"] == {"bound": False}
+    assert _find_bound(api, "shr_cur") == []
+
+
+def test_a_bound_row_the_gate_would_refuse_says_why(api):
+    resp = _post_bound(api)
+    assert resp.status_code == 201, resp.text
+    api["state"]["artifacts"] = _ArtifactsRepo(_pub(chat_agent_id=None))
+    rows = _find_bound(api, "shr_cur")
+    assert rows[0]["artifact_chat"] == {"bound": True, "refused": "companion_pin_changed"}
+
+
+def test_a_bound_discuss_session_stays_in_the_rail(api):
+    """Unlike a companion, a bound Discuss conversation is an ordinary chat
+    in the rail — the rail exclusion stays the companion's alone."""
+    resp = _post_bound(api)
+    assert resp.status_code == 201, resp.text
+    rows = api["client"].get("/api/chat/sessions").json()
+    row = next(r for r in rows if r["id"] == resp.json()["id"])
+    assert row["artifact_chat"] == {"bound": True}
+
+
+def test_another_readers_bound_conversation_is_never_found(api):
+    first = _post_bound(api)
+    assert first.status_code == 201
+    other = {"id": "pgreader2", "email": "pg-reader2@test.com", "is_admin": False}
+    from app.auth.dependencies import get_current_user
+
+    api["client"].app.dependency_overrides[get_current_user] = lambda: other
+    assert _find_bound(api, "shr_cur") == []

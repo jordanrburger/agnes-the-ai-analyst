@@ -418,19 +418,19 @@ def test_a_restricted_principal_gets_no_code_of_either_purpose(hosts, shared_app
     assert response.json()["detail"]["error"] == "embed_codes_interactive_only"
 
 
-def test_ask_mint_needs_the_switch_and_the_artifacts_opt_in(hosts, instance_artifact, chat_switch):
-    """``_ask_embed_allowed`` is the ONE place the chat gates join: the
-    instance switch ``artifacts.chat.enabled`` AND the artifact's own
-    ``chat_enabled``. Either off → ``409 artifact_chat_disabled`` (the same
-    code the companion session answers); a plain (compare) code is never
-    touched by it."""
+def test_ask_mint_needs_the_switch_but_not_the_artifacts_opt_in(hosts, instance_artifact, chat_switch):
+    """``_ask_embed_allowed`` is the ONE place the ask gate lives: the
+    instance switch ``artifacts.chat.enabled``. The artifact's own
+    ``chat_enabled`` does NOT gate the frame — a reader who can read the
+    artifact may dock it live beside a conversation (#2983, PM decision 2).
+    Switch off → ``409 artifact_chat_disabled``; a plain (compare) code is
+    never touched by it."""
     from app.api import artifacts as artifacts_api
 
     instance_artifact["chat_enabled"] = False
     response = _mint_ask(hosts["main"], [1])
-    assert response.status_code == 409, response.text
-    assert response.json()["detail"]["error"] == "artifact_chat_disabled"
-    assert artifacts_api._ask_embed_allowed(instance_artifact, {"id": OWNER}) is False
+    assert response.status_code == 200, response.text
+    assert artifacts_api._ask_embed_allowed(instance_artifact, {"id": OWNER}) is True
 
     instance_artifact["chat_enabled"] = True
     chat_switch["on"] = False
@@ -704,10 +704,9 @@ def test_a_plain_embed_code_keeps_the_narrower_rule(hosts, public_link):
     assert _mint_by(hosts["main"], PUB, "embed").status_code == 404
 
 
-def test_an_ask_code_by_share_id_still_needs_the_opt_in(hosts, public_link, chat_switch):
+def test_an_ask_code_by_share_id_needs_the_switch_not_the_opt_in(hosts, public_link, chat_switch):
     public_link["chat_enabled"] = False
-    response = _mint_by(hosts["main"], SHARE, "ask")
-    assert response.status_code == 409 and response.json()["detail"]["error"] == "artifact_chat_disabled"
+    assert _mint_by(hosts["main"], SHARE, "ask").status_code == 200
     public_link["chat_enabled"] = True
     chat_switch["on"] = False
     assert _mint_by(hosts["main"], SHARE, "ask").status_code == 409
@@ -724,13 +723,15 @@ def test_a_granted_reader_keeps_minting_ask_codes_by_either_ref(hosts, instance_
 
 
 def test_an_ask_code_minted_before_chat_was_turned_off_opens_a_plain_embed(hosts, live_artifact, chat_switch):
-    """A code lives 120 s and is checked at redemption: the switch and the
-    artifact's opt-in are re-read then, and either off renders the plain
-    read-only preview — no data tail, no selection helper — exactly as a
-    request that never asked for ask mode."""
+    """A code lives 120 s and is checked at redemption: the instance switch
+    is re-read then, and off renders the plain read-only preview — no data
+    tail, no selection helper — exactly as a request that never asked for
+    ask mode. The artifact's own chat opt-in is not a gate on the frame
+    (#2983, PM decision 2): turning it off keeps the live frame."""
     code = _ask_code(hosts["main"])
     live_artifact["chat_enabled"] = False
-    _assert_plain_embed(_ask(hosts["reader"], code))
+    response = _ask(hosts["reader"], code)
+    assert response.status_code == 200 and b"ask-helper.js" in response.content
 
     live_artifact["chat_enabled"] = True
     code = _ask_code(hosts["main"])

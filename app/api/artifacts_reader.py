@@ -2211,15 +2211,16 @@ def _embed_code_context(
         return None
     if password_active(artifact) and not at_least(level, "manage") and not _password_satisfied(request, artifact):
         return None
-    # Ask mode needs BOTH gates to hold NOW, not only when the code was
-    # minted: a code lives 120 s, and chat turned off (the instance switch
-    # or the artifact's opt-in) in between renders the plain preview —
-    # no data tail, no selection helper — exactly as a non-ask request.
+    # Ask mode needs the gate to hold NOW, not only when the code was
+    # minted: a code lives 120 s, and the instance switch turned off in
+    # between renders the plain preview — no data tail, no selection helper
+    # — exactly as a non-ask request. The artifact's own chat opt-in is NOT
+    # a gate here (the mint's `_ask_embed_allowed`, #2983 PM decision 2): a
+    # reader who can read the artifact may dock it live beside a
+    # conversation; the level re-checked above is what bounds them.
     from app.instance_config import artifact_chat_enabled
 
-    ask_mode = (
-        bool(ask) and ticket.get("purpose") == "ask" and bool(artifact.get("chat_enabled")) and artifact_chat_enabled()
-    )
+    ask_mode = bool(ask) and ticket.get("purpose") == "ask" and artifact_chat_enabled()
     if not ask_mode:
         return ReaderContext(
             artifact=artifact, actor={"id": human_id(user), "level": level}, level=level, read_only=True

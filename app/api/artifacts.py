@@ -923,19 +923,23 @@ class EmbedCodesBody(BaseModel):
 def _ask_embed_allowed(artifact: dict, user: Any) -> bool:
     """May ``user`` mint an ``ask`` code for ``artifact``?
 
-    The ONE place the ask-mode gates live, so that a code and the companion
-    session are refused by the same rule: the instance switch
-    ``artifacts.chat.enabled`` (read per call, never cached) AND the
-    artifact's own ``chat_enabled`` opt-in (spec §5.2). Who may ask at all is
-    settled before this is called — the caller has passed
+    The ONE place the ask-mode gate lives: the instance switch
+    ``artifacts.chat.enabled`` (read per call, never cached). NOT the
+    artifact's own ``chat_enabled`` opt-in: an ask frame is a live view of
+    an artifact the caller can already read — its data and its text are
+    theirs through the API anyway — so a conversation may dock ANY readable
+    artifact beside it (#2983, PM decision 2). The per-artifact toggle keeps
+    governing the Ask Agnes entry point, the pinned agent and the suggested
+    questions, which the conversation's own binding checks. Who may ask at
+    all is settled before this is called — the caller has passed
     ``_embed_read_ctx`` and the restricted-principal refusal — so ``user``
-    is not consulted here; it stays in the signature for the rule that will
-    narrow it.
+    and ``artifact`` are not consulted here; they stay in the signature for
+    the rule that will narrow it.
     """
     from app.instance_config import artifact_chat_enabled
 
-    del user
-    return bool(artifact.get("chat_enabled")) and artifact_chat_enabled()
+    del user, artifact
+    return artifact_chat_enabled()
 
 
 def _embed_read_ctx(request: Request, user: Any, ref: str, purpose: str) -> tuple[Any, dict, str]:
@@ -982,7 +986,8 @@ def mint_embed_codes(artifact_id: str, request: Request, body: EmbedCodesBody, u
     default) or ``ask``: the companion page's frame, which the reader host
     renders with the reading page's live-data tail and the selection helper
     — see ``version_embed``. An ``ask`` code names exactly one version and
-    passes ``_ask_embed_allowed`` (``409 artifact_chat_disabled`` otherwise).
+    passes ``_ask_embed_allowed`` — the instance switch, not the artifact's
+    own chat opt-in (``409 artifact_chat_disabled`` otherwise).
 
     The reader host re-checks the caller's CURRENT access and that the
     artifact is not trashed when the code is spent, so a code outlives
