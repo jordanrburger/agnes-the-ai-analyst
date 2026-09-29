@@ -2176,6 +2176,21 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "An admin read the workspace usage-telemetry delivery status (backlog, last success/error, paused).",
     ),
+    "observability.otlp_headers.set": AuditEvent(
+        "observability.otlp_headers.set",
+        "mutation",
+        "The OTLP trace collector's auth headers were set/rotated in the vault.",
+    ),
+    "observability.otlp_headers.clear": AuditEvent(
+        "observability.otlp_headers.clear",
+        "mutation",
+        "The OTLP trace collector's auth headers were cleared from the vault.",
+    ),
+    "observability.otlp_headers.read": AuditEvent(
+        "observability.otlp_headers.read",
+        "read",
+        "The OTLP trace collector's auth headers' presence was read (never a value).",
+    ),
 }
 
 

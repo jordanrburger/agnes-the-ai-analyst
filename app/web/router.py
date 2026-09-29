@@ -443,19 +443,26 @@ def _artifacts_nav_enabled() -> bool:
 
 def _issue_reporting_available() -> bool:
     """Whether the "Report a problem" rail/user-menu entry and dialog should
-    render. Issue reports (``issue_reports``/``issue_comments``) are a
-    Postgres-only table pair (A3 PG-first ratchet) — a DuckDB-backed instance
-    shows no button rather than one that 501s. Read live (never cached at
-    import time), same reasoning as ``_data_apps_nav_enabled`` above: an
-    instance's app-state backend does not flip mid-process today, but the
-    live read costs nothing and keeps this in step with the source of truth
-    rather than a snapshot of it."""
-    try:
-        from src.repositories import use_pg
+    render.
 
-        return bool(use_pg())
+    Off by default (TCRD-396): the feature shipped ahead of an agreed support
+    channel and was never finished, so it went out to every instance with no
+    way to withhold it. `issue_reports` (the switch, `app/switches.py`)
+    follows the same shape as `news` /
+    `store_moderation` / the other admin-cleanup switches: OFF everywhere
+    until an admin opts an instance in via `/admin/server-config`, live, no
+    restart. Issue reports (``issue_reports``/``issue_comments``, the TABLES)
+    remain a Postgres-only pair (A3 PG-first ratchet) underneath — both
+    conditions must hold, so a DuckDB-backed instance still shows no button
+    even if it opts in."""
+    from app.switches import switch_value
+    from src.repositories import use_pg
+
+    try:
+        pg = bool(use_pg())
     except Exception:
-        return False
+        pg = False
+    return bool(switch_value("issue_reports")) and pg
 
 
 def _support_tracker_categorizes() -> bool:
@@ -8182,7 +8189,9 @@ async def documentation_index(
         }
 
     query = (q or "").strip()[:200]
-    results = [_card(p, snip) for p, _score, snip in documentation.search(query, brand=brand, limit=50)] if query else []
+    results = (
+        [_card(p, snip) for p, _score, snip in documentation.search(query, brand=brand, limit=50)] if query else []
+    )
     sections = [
         (name, [_card(p) for p in pages]) for name, pages in documentation.sections(documentation.visible_pages())
     ]
@@ -15536,6 +15545,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             "pub": decorated,
             "artifact_chat_switch": chat_switch,
             "chat_agent_options": chat_agent_options,
+            "chat_questions_limits": _chat_questions_limits(),
             "ask_url": ask_url,
             "fold_url": fold_url,
             "author_slides": author_slides,
@@ -15617,6 +15627,14 @@ _ASK_PAGE_CSP_BASE = "frame-ancestors 'none'; object-src 'none'; base-uri 'self'
 def _ask_page_csp(reader_origin: str) -> str:
     frame_src = reader_origin or "'none'"
     return f"{_ASK_PAGE_CSP_BASE}; frame-src {frame_src}"
+
+
+def _chat_questions_limits() -> dict[str, int]:
+    """The suggested-questions caps the Ask Agnes panel states in its hint
+    (issue #2983) — read from the service so the words and the 422 agree."""
+    from src.artifacts.service import CHAT_QUESTION_MAX_CHARS, CHAT_QUESTIONS_MAX
+
+    return {"max": CHAT_QUESTIONS_MAX, "max_chars": CHAT_QUESTION_MAX_CHARS}
 
 
 @router.get("/artifacts/{artifact_id}/ask", response_class=HTMLResponse)

@@ -1,4 +1,4 @@
-"""A delegate child's depth survives on its row (migration 0176, Postgres-only).
+"""A delegate child's depth survives on its row (migration 0177, Postgres-only).
 
 Postgres twin of ``tests/test_formal_chat_turn_delegation_depth.py``: there
 the DuckDB app-state backend has no column and a rebuild in a new process
@@ -114,7 +114,7 @@ def test_a_delegate_child_rebuilt_by_a_new_process_reads_its_depth_back(chat_rep
     assert plain_result[0] == 0 and plain_result[1].startswith("passed_guards"), plain_result
 
 
-def test_a_pre_0176_row_of_unknown_depth_is_refused_only_if_it_could_be_a_child(chat_repo, pg_engine):
+def test_a_pre_0177_row_of_unknown_depth_is_refused_only_if_it_could_be_a_child(chat_repo, pg_engine):
     from app.chat.config import ChatConfig
     from app.chat.manager import _MAX_DELEGATION_DEPTH, ChatManager
 

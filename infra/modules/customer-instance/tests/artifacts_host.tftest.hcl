@@ -4,7 +4,9 @@
 # `artifacts_host` written onto every VM would have prod and dev both claim
 # one hostname. It applies to prod only; a dev VM names its own.
 #
-# `command = plan` + mock_provider, so the runs need no credentials.
+# mock_provider, so the runs need no credentials. A run that reads the
+# startup script applies, because the bucket name in it is known only then;
+# those runs come last, since the applied state carries into later runs.
 
 mock_provider "google" {}
 mock_provider "random" {}
@@ -29,40 +31,6 @@ variables {
       name = "agnes-other"
     },
   ]
-}
-
-run "reader_host_and_prefix_are_per_vm" {
-  command = plan
-
-  assert {
-    condition     = strcontains(google_compute_instance.vm["agnes-prod"].metadata_startup_script, "AGNES_ARTIFACTS_HOST=hub.agnes.example.com\n")
-    error_message = "prod must get the module-wide artifacts_host"
-  }
-
-  assert {
-    condition     = strcontains(google_compute_instance.vm["agnes-prod"].metadata_startup_script, "AGNES_ARTIFACTS_OBJECT_STORE_PREFIX=agnes/artifacts/agnes-prod\n")
-    error_message = "prod's object prefix must carry its VM name"
-  }
-
-  assert {
-    condition     = strcontains(google_compute_instance.vm["agnes-dev"].metadata_startup_script, "AGNES_ARTIFACTS_HOST=hub.dev.agnes.example.com\n")
-    error_message = "a dev VM with its own artifacts_host must get it"
-  }
-
-  assert {
-    condition     = strcontains(google_compute_instance.vm["agnes-dev"].metadata_startup_script, "AGNES_ARTIFACTS_OBJECT_STORE_PREFIX=agnes/artifacts/agnes-dev\n")
-    error_message = "the dev VM's object prefix must differ from prod's"
-  }
-
-  assert {
-    condition     = !strcontains(google_compute_instance.vm["agnes-other"].metadata_startup_script, "AGNES_ARTIFACTS_ENABLED=")
-    error_message = "a dev VM without its own artifacts_host must not inherit prod's"
-  }
-
-  assert {
-    condition     = output.artifacts_hosts["agnes-other"] == ""
-    error_message = "the per-VM output must report Artifacts off on a VM with no host"
-  }
 }
 
 run "shared_host_is_refused" {
@@ -100,5 +68,63 @@ run "disabled_writes_nothing" {
   assert {
     condition     = !strcontains(google_compute_instance.vm["agnes-prod"].metadata_startup_script, "AGNES_ARTIFACTS_HOST=")
     error_message = "artifacts_enabled = false must write no Artifacts env lines"
+  }
+}
+
+run "reader_host_and_prefix_are_per_vm" {
+  command = apply
+
+  assert {
+    condition     = strcontains(google_compute_instance.vm["agnes-prod"].metadata_startup_script, "AGNES_ARTIFACTS_HOST=hub.agnes.example.com\n")
+    error_message = "prod must get the module-wide artifacts_host"
+  }
+
+  assert {
+    condition     = strcontains(google_compute_instance.vm["agnes-prod"].metadata_startup_script, "AGNES_ARTIFACTS_OBJECT_STORE_PREFIX=agnes/artifacts/agnes-prod\n")
+    error_message = "prod's object prefix must carry its VM name"
+  }
+
+  assert {
+    condition     = strcontains(google_compute_instance.vm["agnes-dev"].metadata_startup_script, "AGNES_ARTIFACTS_HOST=hub.dev.agnes.example.com\n")
+    error_message = "a dev VM with its own artifacts_host must get it"
+  }
+
+  assert {
+    condition     = strcontains(google_compute_instance.vm["agnes-dev"].metadata_startup_script, "AGNES_ARTIFACTS_OBJECT_STORE_PREFIX=agnes/artifacts/agnes-dev\n")
+    error_message = "the dev VM's object prefix must differ from prod's"
+  }
+
+  assert {
+    condition     = !strcontains(google_compute_instance.vm["agnes-other"].metadata_startup_script, "AGNES_ARTIFACTS_ENABLED=")
+    error_message = "a dev VM without its own artifacts_host must not inherit prod's"
+  }
+
+  assert {
+    condition     = output.artifacts_hosts["agnes-other"] == ""
+    error_message = "the per-VM output must report Artifacts off on a VM with no host"
+  }
+}
+
+run "bucket_name_carries_a_random_suffix" {
+  command = apply
+
+  assert {
+    condition     = google_storage_bucket.artifacts[0].name == "agnes-example-artifacts-${random_id.artifacts_bucket[0].hex}"
+    error_message = "the bucket name must be agnes-<customer_name>-artifacts-<random hex>"
+  }
+
+  assert {
+    condition     = random_id.artifacts_bucket[0].byte_length == 4
+    error_message = "the suffix must stay 8 hex characters so the longest customer_name still fits the 63-character bucket-name limit"
+  }
+
+  assert {
+    condition     = output.artifacts_bucket_name == google_storage_bucket.artifacts[0].name
+    error_message = "the artifacts_bucket_name output must report the suffixed name"
+  }
+
+  assert {
+    condition     = strcontains(google_compute_instance.vm["agnes-prod"].metadata_startup_script, "AGNES_ARTIFACTS_OBJECT_STORE_BUCKET=${google_storage_bucket.artifacts[0].name}\n")
+    error_message = "the VM's .env must carry the suffixed bucket name"
   }
 }

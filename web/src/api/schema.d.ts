@@ -5102,6 +5102,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/observability/otlp-headers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Otlp Headers
+         * @description Presence only — never a value.
+         */
+        get: operations["get_otlp_headers_api_admin_observability_otlp_headers_get"];
+        /**
+         * Set Otlp Headers
+         * @description Store (or rotate) the vault row. Write-only: ``value`` is never echoed
+         *     back or logged. A value with no ``key=value`` pair, a key that is not an
+         *     HTTP token, or a value that is not printable ASCII without surrounding
+         *     space (a pasted ``%0D%0A`` decodes to a real CRLF) is refused before
+         *     anything is stored.
+         */
+        put: operations["set_otlp_headers_api_admin_observability_otlp_headers_put"];
+        post?: never;
+        /** Delete Otlp Headers */
+        delete: operations["delete_otlp_headers_api_admin_observability_otlp_headers_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/observability/views": {
         parameters: {
             query?: never;
@@ -6391,7 +6420,7 @@ export interface paths {
          *     defaults to 90 days: its rows hold only timings, never content or a
          *     user id, so a bounded default is the safer one. ``audit_log`` has its own
          *     standalone job (``run-audit-prune`` above, unchanged); ``usage_events``
-         *     keeps its own standalone job (``POST /api/admin/usage/prune``) — see
+         *     keeps its own standalone job (``POST /api/admin/telemetry/prune``) — see
          *     ``src/audit_retention.py``'s module docstring for why those two aren't
          *     folded into this sweep. ``llm_calls`` is Postgres-only (the LLM
          *     observability ledger, design 2026-09-08); its pruner reports nothing
@@ -11290,6 +11319,11 @@ export interface paths {
          *     see ``app.instance_config.get_usage_events_retention_days``. Default
          *     retention: unset or ``0`` → no pruning (forever). Daily rollup tables
          *     untouched — they're tiny and lossy-by-design.
+         *
+         *     On the DuckDB app-state backend one call deletes at most a fixed number of
+         *     expired rows, oldest first; ``capped`` is true in the response when it
+         *     stopped at that limit, and the daily job carries on with the rest on its
+         *     next runs. Postgres deletes every expired row in one call.
          */
         post: operations["prune_usage_api_admin_telemetry_prune_post"];
         delete?: never;
@@ -13115,7 +13149,8 @@ export interface paths {
          *
          *     Accepts ONLY the ``kai_otlp`` scope — the ticket ``/api/kai/tickets`` mints
          *     for the relay's ``otlp`` scope, and only while this instance exports OTLP
-         *     itself (``OTEL_EXPORTER_OTLP_ENDPOINT``); an ``llm``/``main`` ticket is
+         *     itself (``observability.otlp.endpoint``, or the deprecated
+         *     ``OTEL_EXPORTER_OTLP_ENDPOINT``); an ``llm``/``main`` ticket is
          *     refused with the usual scope-mismatch audit. Without a configured
          *     collector the route answers ``503 otlp_export_not_configured`` so a
          *     misordered rollout (engine env set before the export) fails loudly per
@@ -26505,6 +26540,8 @@ export interface components {
             chat_available?: boolean | null;
             /** Chat Enabled */
             chat_enabled?: boolean | null;
+            /** Chat Suggested Questions */
+            chat_suggested_questions?: string[] | null;
             /** Comments Open */
             comments_open?: boolean | null;
             /** Comments Visible */
@@ -26656,6 +26693,8 @@ export interface components {
             chat_available?: boolean | null;
             /** Chat Enabled */
             chat_enabled?: boolean | null;
+            /** Chat Suggested Questions */
+            chat_suggested_questions?: string[] | null;
             /** Comments Open */
             comments_open?: boolean | null;
             /** Comments Visible */
@@ -26808,6 +26847,8 @@ export interface components {
             chat_available?: boolean | null;
             /** Chat Enabled */
             chat_enabled?: boolean | null;
+            /** Chat Suggested Questions */
+            chat_suggested_questions?: string[] | null;
             /** Comments Open */
             comments_open?: boolean | null;
             /** Comments Visible */
@@ -27821,6 +27862,8 @@ export interface components {
              * @default true
              */
             apply: boolean;
+            /** Attachments */
+            attachments?: components["schemas"]["BuilderAttachment"][];
             /** Config */
             config?: {
                 [key: string]: unknown;
@@ -29113,10 +29156,16 @@ export interface components {
          *
          *     ``rendering`` carries ``key`` and ``retry_after_ms``: poll again with
          *     ``key`` and the server answers from its cache without re-reading the
-         *     file. ``failed`` carries a human ``reason``; the client offers the text
-         *     preview (``…/files/preview``) instead.
+         *     file. ``failed`` and ``too_large`` carry a human ``reason``, plus whether
+         *     asking again with ``retry`` can succeed (``can_retry``) and whether the
+         *     text preview (``…/files/preview``) can read the file (``text_preview``).
          */
         DeckPreviewResponse: {
+            /**
+             * Can Retry
+             * @default false
+             */
+            can_retry: boolean;
             /** Key */
             key?: string | null;
             /** Name */
@@ -29142,6 +29191,11 @@ export interface components {
              * @enum {string}
              */
             status: "rendering" | "ready" | "failed" | "too_large";
+            /**
+             * Text Preview
+             * @default false
+             */
+            text_preview: boolean;
             /**
              * Truncated
              * @default false
@@ -31347,6 +31401,16 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** OtlpHeadersBody */
+        OtlpHeadersBody: {
+            /** Value */
+            value: string;
+        };
+        /** OtlpHeadersStatus */
+        OtlpHeadersStatus: {
+            /** Has Value */
+            has_value: boolean;
+        };
         /** OverviewDelivery */
         OverviewDelivery: {
             /** Auto People */
@@ -33026,6 +33090,8 @@ export interface components {
             chat_agent_id?: string | null;
             /** Chat Enabled */
             chat_enabled?: boolean | null;
+            /** Chat Suggested Questions */
+            chat_suggested_questions?: string[] | null;
             /** Comments Open */
             comments_open?: boolean | null;
             /** Comments Visible */
@@ -44749,6 +44815,141 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_otlp_headers_api_admin_observability_otlp_headers_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OtlpHeadersStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_otlp_headers_api_admin_observability_otlp_headers_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OtlpHeadersBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_otlp_headers_api_admin_observability_otlp_headers_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {
@@ -59680,6 +59881,8 @@ export interface operations {
                 path: string;
                 /** @description The key a previous call returned; lets a poll skip re-reading the file while it renders. */
                 key?: string | null;
+                /** @description Forget a recent failure of the host (can_retry) and render the deck again. */
+                retry?: boolean;
             };
             header?: {
                 authorization?: string | null;

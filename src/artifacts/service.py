@@ -187,8 +187,76 @@ _SETTINGS_FIELDS = frozenset(
         # per-artifact opt-in and the optional pinned agent.
         "chat_enabled",
         "chat_agent_id",
+        # Suggested questions for the companion chat (migration 0176,
+        # issue #2983): a short list an Editor writes for readers.
+        "chat_suggested_questions",
     }
 )
+
+#: Suggested questions (issue #2983): how many an artifact may carry and how
+#: long each may be, after trimming. Small on purpose — they are rendered
+#: as one-click chips above a composer, not as a FAQ.
+CHAT_QUESTIONS_MAX = 5
+CHAT_QUESTION_MAX_CHARS = 200
+#: Every separator ``str.splitlines`` recognises — a chip is ONE line, and a
+#: separator at either end is still a break the composer would render.
+_LINE_SEPARATORS = "\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"
+
+
+def normalize_chat_questions(value: Any) -> list[str] | None:
+    """The stored form of a ``chat_suggested_questions`` write, or ``None``
+    when the write clears the list.
+
+    ``None`` and an empty list both clear. Otherwise the value must be a
+    list of strings; each is trimmed, a blank line is dropped (a textarea
+    with one question per line produces them), a duplicate (compared
+    case-insensitively, first spelling kept) is dropped, and what remains
+    must be at most :data:`CHAT_QUESTIONS_MAX` items of at most
+    :data:`CHAT_QUESTION_MAX_CHARS` characters with no line break — a chip
+    is one line. Anything else is ``422 invalid_chat_questions``. The text
+    is author-controlled and shown to readers: it is stored as text and
+    rendered as text (``textContent``), never as HTML; a chip a reader
+    clicks only prefills the composer — the reader sends it as their own
+    message, with no special treatment by the agent.
+    """
+    if value is None:
+        return None
+    if not isinstance(value, list | tuple):
+        raise ArtifactError("invalid_chat_questions", 422, "chat_suggested_questions must be a list of strings")
+    seen: set[str] = set()
+    questions: list[str] = []
+    for item in value:
+        if not isinstance(item, str):
+            raise ArtifactError("invalid_chat_questions", 422, "chat_suggested_questions must be a list of strings")
+        text = item.strip()
+        if not text:
+            continue
+        # One line means one line to ``str.splitlines`` — not only LF/CR but
+        # NEL, VT, FF, U+2028/U+2029 and the C0 separators too — so a chip
+        # can never carry a break the composer would render as two lines.
+        # Checked on the ORIGINAL item: ``strip`` eats a leading or trailing
+        # separator, so ``"Why?\n"`` looked like one line after trimming.
+        if any(ch in _LINE_SEPARATORS for ch in item):
+            raise ArtifactError(
+                "invalid_chat_questions", 422, "a suggested question is one line", hint="one question per item"
+            )
+        if len(text) > CHAT_QUESTION_MAX_CHARS:
+            raise ArtifactError(
+                "invalid_chat_questions",
+                422,
+                f"a suggested question may have at most {CHAT_QUESTION_MAX_CHARS} characters",
+            )
+        key = text.casefold()
+        if key in seen:
+            continue
+        seen.add(key)
+        questions.append(text)
+    if len(questions) > CHAT_QUESTIONS_MAX:
+        raise ArtifactError(
+            "invalid_chat_questions", 422, f"at most {CHAT_QUESTIONS_MAX} suggested questions per artifact"
+        )
+    return questions or None
+
 
 #: Days an explicit ``expiry_reminder_days`` may hold; ``0`` is "off",
 #: ``None`` is "use the instance default" and is not in this range check.
@@ -415,6 +483,11 @@ class ArtifactsService:
             raise TooLarge(
                 f"built HTML is {len(html_bytes)} bytes, over the {self.limits['max_html_bytes']} byte limit",
                 hint="split the document, or raise artifacts.limits.max_html_bytes in /admin/server-config",
+            )
+        if source_bytes is not None and len(source_bytes) > self.limits["max_html_bytes"]:
+            raise TooLarge(
+                f"source is {len(source_bytes)} bytes, over the {self.limits['max_html_bytes']} byte limit",
+                hint="shorten the markdown source, or raise artifacts.limits.max_html_bytes in /admin/server-config",
             )
         self._check_retention(artifact_id, state)
 
@@ -983,6 +1056,16 @@ class ArtifactsService:
                         hint="ask the owner to set it; the agent runs under the owner's identity",
                     )
                 patch["expiry_reminder_agent_id"] = agent_id
+            elif name == "chat_suggested_questions":
+                # Same gate as the other Ask Agnes settings for SETTING a list:
+                # nothing new while the instance switch is off. Clearing is
+                # always allowed — an Editor must be able to take back what
+                # readers would be offered the moment the switch is on again.
+                # Editor level, like the opt-in.
+                questions = normalize_chat_questions(value)
+                if questions:
+                    self._require_chat_switch()
+                patch["chat_suggested_questions"] = questions
             elif name in ("chat_enabled", "chat_agent_id"):
                 # "Ask Agnes" (spec §5.2). The instance switch gates the
                 # whole feature and is read on every call: while it is off
@@ -2567,6 +2650,19 @@ class ArtifactsService:
         # page's Ask button) never has to know about the switch.
         row["chat_enabled"] = bool(row.get("chat_enabled"))
         row["chat_available"] = row["chat_enabled"] and artifact_chat_enabled()
+        # The Editor's suggested questions, for EVERY reader (they are what
+        # the reader is offered): always a list, empty when none are set.
+        # Not gated on the artifact's `chat_enabled` opt-in — "Discuss in
+        # Agnes" offers them without it (`profile_subject_summary`) — but
+        # gated on the INSTANCE switch like every chat surface: while it is
+        # off nothing renders chat, so nothing offers questions either (the
+        # stored list is kept, and back the moment the switch is on).
+        questions = row.get("chat_suggested_questions")
+        row["chat_suggested_questions"] = (
+            [q for q in questions if isinstance(q, str)]
+            if isinstance(questions, list) and artifact_chat_enabled()
+            else []
+        )
         # The pin is a manager-only field: the list route drops it from a
         # Reader's row BEFORE decorating, and a dropped pin must stay
         # dropped — never re-added as ``None``, which would read as "unset".

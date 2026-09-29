@@ -79,12 +79,40 @@ _STATIC_BASE_SLOT = "__STATIC_BASE__"
 # Regular expressions
 # --------------------------------------------------------------------------
 
-_TITLE_TAG_RE = re.compile(r"<title[^>]*>(.*?)</title>", re.IGNORECASE | re.DOTALL)
-_H1_TAG_RE = re.compile(r"<h1[^>]*>(.*?)</h1>", re.IGNORECASE | re.DOTALL)
-_TAG_RE = re.compile(r"<[^>]+>")
+#: Title/H1 openers, matched separately from their closers (see `_tag_body`)
+#: instead of `<tag[^>]*>(.*?)</tag>` (DOTALL): that pattern is quadratic on a
+#: tag an author never closes (a `<title>`/`<h1>` opener with no closing tag
+#: anywhere in a large document), because every position of the run between
+#: opener and end-of-document is tried as a possible body/closer split before
+#: the whole match attempt fails, and `.search()` then retries the same scan
+#: at the next occurrence of the opener. `ArtifactsService._build` derives
+#: the title BEFORE the byte-size cap is checked, and every publish path
+#: (POST /api/artifacts, MCP `artifact_create`, chat publish, collection-file
+#: publish) runs it. `re` holds the GIL for the whole match, so a worker
+#: thread does not help. Plain literal patterns (no unbounded quantifier) are
+#: kept as regexes rather than lowered to `str.find`, so `IGNORECASE` keeps
+#: folding `İ`/`ı` onto `i` -- `str.casefold()` does not.
+_TITLE_OPEN_RE = re.compile(r"<title", re.IGNORECASE)
+_TITLE_CLOSE_RE = re.compile(r"</title>", re.IGNORECASE)
+_H1_OPEN_RE = re.compile(r"<h1", re.IGNORECASE)
+_H1_CLOSE_RE = re.compile(r"</h1>", re.IGNORECASE)
+#: `\A`-anchored, so `.match()` only ever tries ONE starting position -- the
+#: quadratic-by-repetition shape above needs `.search()` retrying at many
+#: occurrences of a literal opener, which cannot happen here. Left as a
+#: regex.
 _FRONT_MATTER_RE = re.compile(r"\A---[ \t]*\r?\n(.*?)\r?\n---[ \t]*(?:\r?\n|\Z)", re.DOTALL)
-_FRONT_MATTER_TITLE_RE = re.compile(r"^[ \t]*title[ \t]*:[ \t]*(.+?)[ \t]*$", re.IGNORECASE | re.MULTILINE)
-_MD_H1_RE = re.compile(r"^[ \t]{0,3}#[ \t]+(.+?)[ \t]*#*[ \t]*$", re.MULTILINE)
+#: The `title:` marker only -- matched once per candidate line by
+#: `_front_matter_title_value`, which does the `(.+?)[ \t]*$` part (the tail
+#: that used to be quadratic on a run of whitespace inside the value) as a
+#: slice plus `str.strip()` instead.
+_FRONT_MATTER_TITLE_HEAD_RE = re.compile(r"^[ \t]*title[ \t]*:", re.IGNORECASE | re.MULTILINE)
+#: The `#` marker only, bounded to 0-3 leading `[ \t]`. `_title_from_markdown_h1`
+#: does the rest: the required `[ \t]+` before content, and the trailing
+#: `[ \t]*#*[ \t]*$` decoration that made the old pattern (`(.+?)[ \t]*#*[ \t]*$`)
+#: CUBIC on a run of whitespace followed by a run of `#` -- the lazy body and
+#: both trailing quantifiers each have their own backtracking freedom, and
+#: they compound.
+_MD_H1_MARK_RE = re.compile(r"^[ \t]{0,3}#", re.MULTILINE)
 
 
 class BuildError(Exception):
@@ -366,24 +394,113 @@ def _clean(value: str | None) -> str | None:
 
 
 def _strip_tags(value: str) -> str:
-    return html_lib.unescape(_TAG_RE.sub("", value))
+    """``value`` with every ``<...>`` tag removed.
+
+    A tag is ``<`` plus the first ``>`` after it, with at least one character
+    between (``<>`` is not a tag, same as the old ``<[^>]+>``): once a ``<``
+    has no ``>`` anywhere after it, no LATER ``<`` can have one either (its
+    search window is a subset), so the scan stops there instead of retrying
+    -- the old pattern retried the same failed backtrack at every ``<``,
+    quadratic on a long run of unclosed openers (``"<a" * 200_000`` took over
+    20 seconds).
+    """
+    out = []
+    pos = 0
+    cursor = 0
+    while True:
+        lt = value.find("<", cursor)
+        if lt == -1:
+            break
+        gt = value.find(">", lt + 1)
+        if gt == -1:
+            break
+        if gt == lt + 1:
+            # "<>": no character in between, so this one is not a tag -- keep
+            # scanning for a later "<" rather than giving up entirely.
+            cursor = lt + 1
+            continue
+        out.append(value[pos:lt])
+        pos = gt + 1
+        cursor = pos
+    out.append(value[pos:])
+    return html_lib.unescape("".join(out))
+
+
+def _tag_body(html: str, open_re: re.Pattern[str], close_re: re.Pattern[str]) -> str | None:
+    """First ``<tag ...>...</tag>`` body (case-insensitive), or ``None``.
+
+    An opener is ``open_re`` plus the first ``>`` after it (so ``<titlefoo>``
+    counts, same as the old ``<title[^>]*>``); if that has no ``>``, or the
+    literal closer is never found after it, no LATER opener can do better
+    either (their search windows are subsets of this one), so checking only
+    the first occurrence is exact -- matching ``.search()``'s leftmost-first
+    semantics without ever backtracking over an unclosed tag.
+    """
+    opener = open_re.search(html)
+    if not opener:
+        return None
+    gt = html.find(">", opener.end())
+    if gt == -1:
+        return None
+    closer = close_re.search(html, gt + 1)
+    if not closer:
+        return None
+    return html[gt + 1 : closer.start()]
 
 
 def _title_from_html(html: str) -> str | None:
-    match = _TITLE_TAG_RE.search(html)
-    if match:
-        found = _clean(html_lib.unescape(match.group(1)))
+    body = _tag_body(html, _TITLE_OPEN_RE, _TITLE_CLOSE_RE)
+    if body is not None:
+        found = _clean(html_lib.unescape(body))
         if found:
             return found
-    match = _H1_TAG_RE.search(html)
-    if match:
-        return _clean(_strip_tags(match.group(1)))
+    body = _tag_body(html, _H1_OPEN_RE, _H1_CLOSE_RE)
+    if body is not None:
+        return _clean(_strip_tags(body))
     return None
 
 
 def _front_matter_block(md_text: str) -> str | None:
     match = _FRONT_MATTER_RE.match(md_text)
     return match.group(1) if match else None
+
+
+def _leading_ws_run(value: str) -> int:
+    """Length of ``value``'s leading run of spaces/tabs."""
+    return len(value) - len(value.lstrip(" \t"))
+
+
+def _front_matter_title_value(block: str) -> str | None:
+    """The rest of the first ``title:`` line in ``block`` with a non-empty
+    value, or ``None``.
+
+    The gap between the colon and the value is ``[ \t]*`` -- optional, unlike
+    the required ``[ \t]+`` gap in a Markdown H1 marker -- so the only
+    requirement is at least one character after the colon. A candidate line
+    with nothing at all after it (``(.+?)``'s one-character minimum has
+    nothing to work with) is not a match, and the search continues to the
+    NEXT ``title:`` line, same as ``.search()`` moving on past a failed
+    starting position rather than stopping at the first line that merely
+    starts with the word.
+    """
+    pos = 0
+    while True:
+        head = _FRONT_MATTER_TITLE_HEAD_RE.search(block, pos)
+        if not head:
+            return None
+        line_end = block.find("\n", head.end())
+        if line_end == -1:
+            line_end = len(block)
+        tail = block[head.end() : line_end]
+        if len(tail) >= 1:
+            # The old pattern's `[ \t]*` gap (greedy) consumes every leading
+            # [ \t] it can, UNLESS that would leave nothing for `(.+?)`'s
+            # one-character minimum -- in which case it gives back exactly
+            # one.
+            lead = _leading_ws_run(tail)
+            ws_consumed = lead - 1 if lead == len(tail) else lead
+            return tail[ws_consumed:]
+        pos = head.end()
 
 
 def _title_from_front_matter(md_text: str) -> str | None:
@@ -395,13 +512,47 @@ def _title_from_front_matter(md_text: str) -> str | None:
     block = _front_matter_block(md_text)
     if block is None:
         return None
-    match = _FRONT_MATTER_TITLE_RE.search(block)
-    if not match:
+    raw = _front_matter_title_value(block)
+    if raw is None:
         return None
-    raw = match.group(1).strip()
+    raw = raw.strip()
     if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":
         raw = raw[1:-1]
     return _clean(raw)
+
+
+def _md_h1_core(rest: str) -> str:
+    """``rest`` stripped of trailing ``[ \t]* #* [ \t]*`` decoration.
+
+    Never emptied out: the old pattern's capture group required at least one
+    character, so a line that is nothing but decoration after the marker
+    (``### ###``) keeps its first character rather than being reduced to "".
+    """
+    stripped = rest.rstrip(" \t").rstrip("#").rstrip(" \t")
+    return stripped if stripped else rest[:1]
+
+
+def _title_from_markdown_h1(body: str) -> str | None:
+    """First Markdown ATX H1 (``# heading``) in ``body``, or ``None``.
+
+    Same "empty value moves on to the next candidate line" rule as
+    :func:`_front_matter_title_value` -- here the combined minimum is the
+    required ``[ \t]+`` plus ``(.+?)``'s one character.
+    """
+    pos = 0
+    while True:
+        mark = _MD_H1_MARK_RE.search(body, pos)
+        if not mark:
+            return None
+        line_end = body.find("\n", mark.end())
+        if line_end == -1:
+            line_end = len(body)
+        tail = body[mark.end() : line_end]
+        lead = _leading_ws_run(tail)
+        if lead >= 1 and len(tail) >= 2:
+            ws_consumed = lead - 1 if lead == len(tail) else lead
+            return _md_h1_core(tail[ws_consumed:])
+        pos = mark.end()
 
 
 def _title_from_markdown(md_text: str) -> str | None:
@@ -414,9 +565,9 @@ def _title_from_markdown(md_text: str) -> str | None:
         match = _FRONT_MATTER_RE.match(md_text)
         assert match is not None
         body = md_text[match.end() :]
-    match = _MD_H1_RE.search(body)
-    if match:
-        return _clean(_strip_tags(match.group(1)))
+    core = _title_from_markdown_h1(body)
+    if core is not None:
+        return _clean(_strip_tags(core))
     return None
 
 

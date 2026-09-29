@@ -1185,6 +1185,17 @@ def settings(
         help="SLUG (or id) of an agent YOU own whose instructions the companion adopts, or 'none' to clear. "
         "The agent lends only its instructions; the reader's own access applies.",
     ),
+    chat_question: list[str] | None = typer.Option(
+        None,
+        "--chat-question",
+        help="A suggested question readers are offered as a chip on the Ask Agnes page and in a Discuss "
+        "conversation (a click puts it in the composer for them to send). Repeatable, up to 5; one line, "
+        "at most 200 characters each. Replaces the list. Refused (409 artifact_chat_disabled) while the "
+        "instance's artifacts.chat.enabled switch is off; readers are offered none while it is off.",
+    ),
+    no_chat_questions: bool = typer.Option(
+        False, "--no-chat-questions", help="Clear the suggested questions (allowed even while the chat switch is off)."
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Show or change an artifact's settings (People & access, Lifecycle and Ask Agnes on the detail page).
@@ -1249,6 +1260,14 @@ def settings(
     if chat_agent is not None:
         # Same 'none' sentinel: an explicit JSON null clears the pin.
         fields["chat_agent_id"] = None if chat_agent.strip().lower() == "none" else chat_agent
+    if chat_question and no_chat_questions:
+        typer.echo("Error: --chat-question and --no-chat-questions cannot be combined", err=True)
+        raise typer.Exit(2)
+    if no_chat_questions:
+        # An empty list clears; the server treats it like an explicit null.
+        fields["chat_suggested_questions"] = []
+    elif chat_question:
+        fields["chat_suggested_questions"] = list(chat_question)
     row: dict | None = None
     if visibility is not None:
         resp = api_put(f"{_BASE}/{artifact_id}/visibility", json={"visibility": visibility})
@@ -1290,6 +1309,7 @@ def settings(
         "chat_available",
         "chat_agent_id",
         "chat_agent_name",
+        "chat_suggested_questions",
     ):
         if key in row:
             typer.echo(f"{key}={row[key]}")

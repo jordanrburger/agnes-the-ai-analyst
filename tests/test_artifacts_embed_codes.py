@@ -26,6 +26,10 @@ from app.artifacts.reader_auth import EMBED_CODE_TTL_SECONDS, VIEWER_COOKIE
 from src.artifacts.secrets import embed_code_key
 from tests.artifacts import reader_fixtures as _fx
 
+# The reader host is served over https in these tests, where every reader-host
+# cookie travels under its `__Host-` name (see reader_auth.cookie_name).
+VIEWER_COOKIE = "__Host-" + VIEWER_COOKIE
+
 HOST = _fx.HOST
 BASE_URL = _fx.BASE_URL
 MAIN_URL = _fx.MAIN_URL

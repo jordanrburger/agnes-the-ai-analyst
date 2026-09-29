@@ -7,9 +7,11 @@
  *
  * WHY A VIEW LIBRARY AND NOT A COMPONENT
  * --------------------------------------
- * Every function here is pure: arguments in, HTML string out. Nothing reads
- * page state, nothing touches the DOM, nothing registers a listener. The
- * host page keeps owning its own state and its own event delegation.
+ * Every view function here is pure: arguments in, HTML string out. Nothing
+ * reads page state, nothing registers a listener. The host page keeps owning
+ * its own state and its own event delegation. The few helpers that DO touch
+ * the DOM (`prefillComposer`, `setComposerBusy`, `renderTranscript`,
+ * `keepFocus`, `keepCfgScroll`) take the node to act on and nothing else.
  *
  * The alternative — a stateful `new BuilderShell(...)` that owns the
  * transcript, the dirty flag and the open section — was rejected because the
@@ -30,7 +32,9 @@
  * -------
  * Synchronously, BEFORE the page's own script — a builder page renders on
  * boot, so a `defer`ed load would leave `BuilderShell` undefined at first
- * paint. Same reason modal.js is loaded the way it is.
+ * paint. Same reason modal.js is loaded the way it is. After
+ * vendor/marked.min.js and markdown_safe.js: an assistant row renders
+ * through `AgnesMarkdown.render`.
  *
  * ESCAPING
  * --------
@@ -39,7 +43,9 @@
  * one of them to be weaker, and everything flowing through here — model
  * replies, entity names, ids from a catalogue — is untrusted. Every
  * interpolation below is escaped except the ones documented as pre-built
- * HTML the caller assembled (`body`, `head`, `left`, `right`).
+ * HTML the caller assembled (`body`, `head`, `left`, `right`), and a
+ * message row flagged `markdown`, which goes through the app's one
+ * markdown sanitizer (markdown_safe.js) instead.
  * ===================================================================== */
 
 (function (window) {
@@ -119,9 +125,28 @@
     );
   }
 
+  var SLOW_HINT = 'still working — the first start on an instance is the slow one';
+
+  /* A transcript as every builder shows it: the assistant's rows as
+     markdown, the owner's as the text they typed. One rule in one place, so
+     the seven shell pages cannot disagree about which rows are rendered. */
+  function replies(rows) {
+    return (rows || []).map(function (m) {
+      return m.role === 'assistant' ? Object.assign({ markdown: true }, m) : m;
+    });
+  }
+
   /* One turn. Owner and assistant are told apart by alignment and surface,
-     never by colour alone. Text only — `white-space: pre-wrap` in the sheet
-     keeps the newlines, and a model reply is never trusted as HTML. */
+     never by colour alone.
+
+     `markdown: true` renders the row through `AgnesMarkdown.render` — the
+     app's one markdown sanitizer, shared with /chat — into `.msg-body`, the
+     chat's own typography; anything else is escaped text kept by
+     `white-space: pre-wrap`. A flag per ROW, not a rule per role, because the
+     busy row is sometimes the model's streamed prose and sometimes a phase
+     label the page wrote. The owner's own rows are always escaped: they are
+     what somebody typed, and rendering them would change what they said.
+     `pending` mutes an owner row whose frame is not on the socket yet. */
   /* A page-authored line under an assistant message saying what that turn did
      to the configuration. It rides the ROW, not a single variable, so turn
      three's effect is still readable after turn seven — scrolling back
@@ -129,18 +154,29 @@
      and the model's own prose about itself cannot do that. */
   function message(m) {
     if (m.role === 'user') {
-      return '<div class="ag-msg ag-msg--me"><div class="ag-msg-text">' + esc(m.text) + '</div></div>';
+      return '<div class="ag-msg ag-msg--me' + (m.pending ? ' ag-msg--pending' : '') + '">' +
+        '<div class="ag-msg-text">' + esc(m.text) + '</div></div>';
     }
+    var md = m.markdown === true;
     return (
       '<div class="ag-msg' + (m.busy ? ' ag-msg--busy' : '') +
         (m.page ? ' ag-msg--page' : '') + '">' +
         '<span class="ag-msg-dot" aria-hidden="true"></span>' +
-        '<div class="ag-msg-text">' + esc(m.text) +
+        '<div class="ag-msg-text' + (md ? ' msg-body' : '') + '">' +
+          (md ? window.AgnesMarkdown.render(m.text) : esc(m.text)) +
           /* `note` is the PAGE's account of what the turn did, not the
              model's. Muted and one step smaller so it reads as a margin note
              on the message rather than a second sentence from the
              assistant. */
           (m.note ? '<span class="ag-msg-note">' + esc(m.note) + '</span>' : '') +
+          /* What the turn is doing NOW, under text it already streamed — a
+             tool running after the model spoke. A line of its own, escaped:
+             it is the page's status, not the model's prose. */
+          (m.phase ? '<span class="ag-msg-phase">' + esc(m.phase) + '</span>' : '') +
+          /* Revealed by the sheet after 8 s (`.ag-msg-slow`), not by a timer:
+             the row is rebuilt whenever the phase changes, so the delay
+             restarts with it for free. */
+          (m.slow ? '<span class="ag-msg-slow">' + SLOW_HINT + '</span>' : '') +
         '</div>' +
       '</div>'
     );
@@ -304,8 +340,8 @@
     );
   }
 
-  /* Chips + input. `chips` are suggested replies; they are shown only when
-     there is something to suggest and the shell is not mid-turn. */
+  /* Chips + input. `chips` are suggested replies, shown only when there is
+     something to suggest. */
   /* The paperclip. Ghost, inside the input box and mirrored against the send
      button, so a composer with nothing attached is exactly as tall as one
      without the feature — the pane below a transcript cannot afford a
@@ -338,16 +374,19 @@
     '</div>';
   }
 
-  function composer(o) {
-    var chips = '';
+  /* The row above the input, in a container of its own that is ALWAYS
+     rendered (empty when there is nothing to offer) — so a page can swap
+     this row alone, by `data-ag-chips`, without touching the textarea the
+     author may be typing in. An attached file replaces the chips. Both are
+     "what happens next" under one input, and stacking them is how this pane
+     ends up taller than the transcript it belongs to. */
+  function composerChips(o) {
     var att = o.attach || null;
-    /* An attached file replaces the chip row. Both are "what happens next"
-       under one input, and stacking them is how this pane ends up taller
-       than the transcript it belongs to. */
+    var inner = '';
     if (att && att.file) {
-      chips = attachedChip({ name: att.file.name, meta: att.file.meta, note: att.file.note, kind: o.kind });
+      inner = attachedChip({ name: att.file.name, meta: att.file.meta, note: att.file.note, kind: o.kind });
     } else if (o.chips && o.chips.length) {
-      chips = '<div class="ag-chips">' + o.chips.map(function (c) {
+      inner = o.chips.map(function (c) {
         /* The accessible name says it fills the box rather than sends it —
            the visible label is the sentence itself, which on its own reads
            like a command. Unconditional now: every builder pre-fills. It used
@@ -359,30 +398,62 @@
         return '<button type="button" class="ag-chip" data-ag-chip="' + esc(c) + '"' +
           ' aria-label="Put \u201c' + esc(c) + '\u201d in the message box"' +
           '>' + esc(c) + '</button>';
-      }).join('') + '</div>';
+      }).join('');
     }
-    var off = o.busy ? ' disabled' : '';
-    /* `readOnly` is the "you cannot send, but this is still your text" state:
-       a DISABLED textarea is not selectable in Chrome, so a message restored
-       into one after a failure is visible and impossible to copy back out.
-       Send is disabled either way. */
-    var ro = o.readOnly && !o.busy;
-    /* Disabled while a turn is in flight AND while one file is already
-       attached: the turn carries one (MAX_ATTACHMENTS server-side), and a
-       control that opens a picker whose result is then dropped is worse than
-       one that says it is full. */
+    return '<div class="ag-chips" data-ag-chips="' + esc(o.kind) + '">' + inner + '</div>';
+  }
+
+  /* The composer is in ONE of four states, never a combination of flags:
+
+       idle      — type and send.
+       busy      — a turn is in flight. The textarea stays ENABLED (the author
+                   can write the next message while the agent works; Enter
+                   does nothing until the turn ends, which is the page's
+                   rule) and Send becomes Stop.
+       locked    — there is nothing to talk to yet (an un-named agent, an
+                   empty skill body): disabled, with the reason as the
+                   placeholder.
+       readonly  — "you cannot send, but this is still your text": a
+                   DISABLED textarea is not selectable in Chrome, so a message
+                   restored into one after a failure would be visible and
+                   impossible to copy back out. Send is disabled.
+
+     It used to be `busy` + `readOnly` + `stoppable`, and `busy` carried two
+     meanings — "a turn is running" and "not usable yet" — which is why
+     `stoppable` had to exist to keep a Stop button off a pane with nothing to
+     stop. An unknown state throws: a typo would otherwise render a live
+     composer on a pane that must not send. */
+  var COMPOSER_STATES = ['idle', 'busy', 'locked', 'readonly'];
+
+  function composer(o) {
+    var state = o.state;
+    if (COMPOSER_STATES.indexOf(state) < 0) {
+      throw new Error('BuilderShell.composer: unknown state ' + JSON.stringify(state) +
+        ' (one of ' + COMPOSER_STATES.join(', ') + ')');
+    }
+    var att = o.attach || null;
+    var noSend = state === 'locked' || state === 'readonly';
+    /* Off while a turn is in flight AND while one file is already attached:
+       the turn carries one (MAX_ATTACHMENTS server-side), and a control that
+       opens a picker whose result is then dropped is worse than one that says
+       it is full. */
     var clip = att
       ? '<button type="button" class="ag-attach" data-ag-attach="' + esc(o.kind) + '"' +
-          (off || ro || att.file ? ' disabled' : '') +
+          (state !== 'idle' || att.file ? ' disabled' : '') +
           ' aria-label="' + esc(att.label || 'Attach a file') + '"' +
           ' title="' + esc(att.file ? 'One file at a time' : (att.label || 'Attach a file')) + '">' +
           CLIP_SVG + '</button>'
       : '';
     return (
-      '<div class="ag-comp"><div class="ag-comp-in">' + chips +
-        '<div class="ag-comp-box">' + clip +
+      '<div class="ag-comp"><div class="ag-comp-in">' + composerChips(o) +
+        /* `data-busy` selects which of the two buttons shows (builder.css).
+           Both are always in the markup so a turn starting or ending is one
+           attribute (`setComposerBusy`), never a rebuild of the box the
+           author is typing in. */
+        '<div class="ag-comp-box"' + (state === 'busy' ? ' data-busy' : '') + '>' + clip +
           '<textarea rows="1" data-ag-comp="' + esc(o.kind) + '" ' +
-            'placeholder="' + esc(o.placeholder) + '"' + off + (ro ? ' readonly' : '') + '>' +
+            'placeholder="' + esc(o.placeholder) + '"' +
+            (state === 'locked' ? ' disabled' : '') + (state === 'readonly' ? ' readonly' : '') + '>' +
             esc(o.value || '') + '</textarea>' +
           /* The chat's own send control: a circular icon button carrying the
              up-arrow glyph, with the name on `aria-label` rather than in
@@ -393,25 +464,151 @@
              a disabled Send plus a separate Stop elsewhere would be two
              answers to "can I get out of this", and the author is looking at
              this corner already. */
-          /* `stoppable`, not `busy`. Two callers use `busy: true` to mean
-             "this composer is not usable yet" rather than "a turn is in the
-             air" — the Preview tab with nothing written yet is one — and
-             gating on `busy` alone put a Stop button in a state with nothing
-             to stop. Only a caller whose turn actually goes through
-             `BuilderShell.turn` can offer to abort it. */
-          (o.busy && o.stoppable
-            ? '<button type="button" class="ag-send ag-send--stop" data-ag-stop="' + esc(o.kind) + '" ' +
-              'aria-label="Stop">' +
-              '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
-              '<rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg></button>'
-            : '<button type="button" class="ag-send" data-ag-send="' + esc(o.kind) + '"' +
-              (off || (ro ? ' disabled' : '')) + ' aria-label="Send">' +
-              '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
-              '<path d="M12 19V5M6 11l6-6 6 6" stroke="currentColor" stroke-width="2.2" ' +
-              'stroke-linecap="round" stroke-linejoin="round"/></svg></button>') +
+          '<button type="button" class="ag-send ag-send--stop" data-ag-stop="' + esc(o.kind) + '" ' +
+            'aria-label="Stop">' +
+            '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+            '<rect x="7" y="7" width="10" height="10" rx="2" fill="currentColor"/></svg></button>' +
+          '<button type="button" class="ag-send" data-ag-send="' + esc(o.kind) + '"' +
+            (noSend ? ' disabled' : '') + ' aria-label="Send">' +
+            '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true">' +
+            '<path d="M12 19V5M6 11l6-6 6 6" stroke="currentColor" stroke-width="2.2" ' +
+            'stroke-linecap="round" stroke-linejoin="round"/></svg></button>' +
         '</div>' +
       '</div></div>'
     );
+  }
+
+  /* A turn started or ended: flip which button shows, and nothing else. The
+     textarea — and whatever the author has typed into it, and the caret —
+     is not touched. */
+  function setComposerBusy(root, kind, busy) {
+    var el = (root || document).querySelector('[data-ag-comp="' + kind + '"]');
+    var box = el && el.closest('.ag-comp-box');
+    if (box) box.toggleAttribute('data-busy', !!busy);
+  }
+
+  /* Swap one element — a transcript, a note line — for freshly rendered
+     markup, in place. The update path of a live pane: a streamed token
+     replaces the transcript and leaves the composer beside it alone. A pane
+     that is not mounted is not an error; the next full render draws it. */
+  function renderTranscript(root, id, html) {
+    var el = (root || document).querySelector('[id="' + id + '"]');
+    if (el) el.outerHTML = html;
+  }
+
+  /* Run a full re-render without taking the caret. A tab or agent switch,
+     or a late load landing, rebuilds a pane wholesale; if the author was in
+     a composer or a configuration field, the same control in the new markup
+     gets the focus and the selection back. Identity is the control's
+     `data-ag-comp` / `data-ag-field`, since the node itself is new. */
+  var FOCUS_KEYS = ['data-ag-comp', 'data-ag-field'];
+  function keepFocus(fn) {
+    var el = document.activeElement;
+    var sel = null;
+    for (var i = 0; el && el.getAttribute && i < FOCUS_KEYS.length; i++) {
+      var v = el.getAttribute(FOCUS_KEYS[i]);
+      if (v !== null) { sel = '[' + FOCUS_KEYS[i] + '="' + v + '"]'; break; }
+    }
+    var start = sel ? el.selectionStart : null, end = sel ? el.selectionEnd : null;
+    var out = fn();
+    if (sel && !document.contains(el)) {
+      var next = document.querySelector(sel);
+      if (next && !next.disabled) {
+        next.focus();
+        if (typeof start === 'number') {
+          try { next.setSelectionRange(start, end); } catch (e) { /* not a text input */ }
+        }
+      }
+    }
+    return out;
+  }
+
+  /* ── The Preview pane ──
+     ONE view for every page that previews a live session — /agents and
+     /skills rendered near-copies of it, and every fix had to be made twice.
+     `pv` is a BuilderPreview's state; the page supplies only what it alone
+     knows. Returns the three parts separately because they update
+     separately: `transcriptHtml` (id `o.id`) and `noteHtml` (id
+     `o.id + '-note'`) are swapped on every update through
+     `renderTranscript`, while `composerHtml` is mounted once and only ever
+     flipped with `setComposerBusy`.
+
+       o.id          transcript element id
+       o.icon        pre-built SVG for the empty state
+       o.emptyText   what an empty, unlocked preview says
+       o.greeting    the agent's authored greeting ('' for none) — rendered
+                     as the transcript's first assistant row, never sent and
+                     never in `pv.msgs` (the model is told it greeted, server
+                     side; see build_profile)
+       o.noteText    the note line's sentence about what this session is
+       o.stale       the configuration changed since this session opened
+       o.placeholder the composer's placeholder
+       o.locked      null, or {text, placeholder} when there is nothing to
+                     preview yet — the composer is locked and says why */
+  function previewPane(o) {
+    var pv = o.pv;
+    if (o.locked) {
+      return {
+        transcriptHtml: conversationEmpty({ id: o.id, icon: o.icon, text: o.locked.text }),
+        noteHtml: '',
+        composerHtml: composer({ kind: 'preview', value: '', placeholder: o.locked.placeholder, state: 'locked' }),
+      };
+    }
+    var rows = [];
+    if (o.greeting.trim()) rows.push({ role: 'assistant', text: o.greeting, markdown: true });
+    pv.msgs.forEach(function (m) {
+      rows.push(m.role === 'user'
+        ? { role: 'user', text: m.text, pending: !!m.pending }
+        : { role: 'assistant', text: m.text, markdown: true });
+    });
+    /* One streaming convention for every pane: the stream shows IN the busy
+       row, and until it starts the row says which phase the turn is in. A
+       tool that starts after the model has already said something keeps its
+       label, as a status line under the text — a turn that writes a sentence
+       and then runs a query must not look idle while the query runs. */
+    if (pv.busy) {
+      var streamed = visibleStream(pv.stream);
+      var label = window.BuilderPreview.phaseLabel(pv.phase);
+      rows.push(streamed
+        ? { role: 'assistant', text: streamed, markdown: true, busy: true,
+            phase: pv.phase.kind === 'tool' ? label : '' }
+        : { role: 'assistant', text: label, busy: true, slow: true });
+    }
+    var transcript = rows.length || pv.err
+      ? conversation({ id: o.id, rows: rows, err: pv.err })
+      : conversationEmpty({ id: o.id, icon: o.icon, text: o.emptyText });
+    return {
+      transcriptHtml: transcript,
+      noteHtml: previewNote(o),
+      composerHtml: composer({
+        kind: 'preview', value: pv.draft, placeholder: o.placeholder, state: pv.busy ? 'busy' : 'idle',
+      }),
+    };
+  }
+
+  /* The line under the preview transcript. Both of its sentences are ALWAYS
+     in the markup, stacked in one grid cell, and `data-stale` picks which is
+     visible — so the line is as tall as the taller of the two whichever
+     shows, and the banner appearing on a keystroke in the configuration can
+     never shift the transcript above it. Restart sits in both: the stale
+     sentence's only answer is to restart.
+
+     The answers render here as markdown, but the full chat page still has
+     the rest of the renderer — tool cards, charts, result previews — so the
+     link opens the same session there rather than reimplementing it. */
+  function previewNote(o) {
+    var pv = o.pv;
+    var restart = '<button type="button" class="ag-live-restart" data-ag-restart="preview">Restart preview</button>';
+    var restartable = !!(pv.session || pv.msgs.length);
+    var full = pv.session
+      ? ' <a href="/chat?session=' + encodeURIComponent(pv.session.id) + '">Open in full chat →</a>'
+      : '';
+    /* The link rides both sentences: the session it opens is the same one,
+       stale or not, and a banner is no reason to lose the way to it. */
+    return '<p class="ag-live-note" id="' + esc(o.id) + '-note"' + (o.stale ? ' data-stale' : '') + '>' +
+      '<span class="ag-live-note-std">' + esc(o.noteText) + full + (restartable ? ' ' + restart : '') + '</span>' +
+      '<span class="ag-live-note-stale">Configuration changed since this preview started.' + full + ' ' + restart + '</span>' +
+    '</p>';
   }
 
   /* The Create | Preview switch. */
@@ -767,6 +964,7 @@
     section: section,
     toolbar: toolbar,
     message: message,
+    replies: replies,
     about: about,
     TICK_SVG: TICK_SVG,
     keepCfgScroll: keepCfgScroll,
@@ -777,6 +975,11 @@
     approval: approval,
     fallbackNotice: fallbackNotice,
     composer: composer,
+    composerChips: composerChips,
+    setComposerBusy: setComposerBusy,
+    renderTranscript: renderTranscript,
+    keepFocus: keepFocus,
+    previewPane: previewPane,
     prefillComposer: prefillComposer,
     abortTurn: abortTurn,
     tabs: tabs,
