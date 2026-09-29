@@ -211,10 +211,18 @@
     --username-preview-color: #64748b;
 }
 
-* {
-    box-sizing: border-box;
-    margin: 0;
-    padding: 0;
+/* The reset sits in a cascade layer so it ranks below `@keboola/design`'s own
+   layers (base, utilities) on SPA pages. Unlayered, it beat every DS utility
+   regardless of specificity and stripped the padding off SearchInput and
+   friends. This file loads first, so `agnes-reset` is the lowest layer
+   declared; it still overrides UA defaults and, having zero specificity,
+   already lost to every other legacy rule, so Jinja pages render as before. */
+@layer agnes-reset {
+    * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+    }
 }
 
 body {
