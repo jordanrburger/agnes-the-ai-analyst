@@ -9,6 +9,7 @@ import {
 } from "./chat_onboarding.js";
 import { initChatDashboard, showSuggestionFailure, updateDashboardSuggestions } from "./chat_dashboard.js";
 import { applyInlineIcons, iconEl } from "./chat_icons.js";
+import { loadFoldCommentPrefill } from "./chat_fold_comment.js";
 import {
   chatErrorCopy,
   chatErrorTone,
@@ -1268,6 +1269,8 @@ function _syncSubjectLine(subject) {
   const link = $("chat-subject-link");
   const version = $("chat-subject-version");
   if (!line || !link || !version) return;
+  // The fold-request note rides on this line and is pinned per session.
+  _syncFoldCommentNote();
   if (!subject || subject.kind !== "artifact" || typeof subject.title !== "string") {
     line.hidden = true;
     // No subject, no starter chips (issue #2983): every reset path — a
@@ -1405,10 +1408,8 @@ function _artifactsFromHistory(history) {
 //: The first question a Discuss conversation is pre-filled with — when the
 //: artifact's Editor wrote no suggested questions of their own.
 const ARTIFACT_STARTER_PROMPT = "Summarize this artifact and its key numbers.";
-//: Advanced by every `input` event on the composer — "has the reader typed
-//: since X" is a comparison against the value X recorded.
-let _composerInputGen = 0;
-//: The generation the generic starter was inserted at, null when it was not
+//: The composer's input generation (`_composerInputGen`, declared with the
+//: composer state below) the generic starter was inserted at, null when it was not
 //: (or was already replaced). Chips arriving later replace the starter only
 //: while this still equals `_composerInputGen`.
 let _starterPrefillGen = null;
@@ -1476,17 +1477,111 @@ function _artifactStarterChipsShown() {
   return !!box && !box.hidden;
 }
 
-/** Pre-fill — never send — the composer of a conversation opened by
- *  `/chat?artifact=`, and focus it. A GET never sends a message on the
- *  reader's behalf; the reader decides. A composer already holding text (a
- *  recovered draft) is left alone. */
-function _prefillArtifactStarter() {
+/** Pre-fill — never send — the composer of the conversation `sessionId`
+ *  opened by `/chat?artifact=`, and focus it. A GET never sends a message on
+ *  the reader's behalf; the reader decides. A composer already holding text
+ *  (a recovered draft) is left alone.
+ *
+ *  `sessionId` is the session `newChat` created — captured before its first
+ *  await, and what it resolves with. `newChat` goes on to await the agent
+ *  list and a sidebar refresh AFTER the session is open, and the reader can
+ *  click another conversation meanwhile; reading `currentChatId` here would
+ *  then name THAT one, and the starter (and the request below) would land
+ *  in a conversation about something else. If the created session is no
+ *  longer current, nothing is touched.
+ *
+ *  With `&comment=<thread id>` (the detail page's "Incorporate into a new
+ *  version" on an open comment, #2983) the prefill is that request instead,
+ *  built by chat_fold_comment.js from the comment it fetches as the current
+ *  user — the URL never carries the text. The starter goes in first so the
+ *  page is never blank while the comment loads; the request replaces it
+ *  only if the person has not typed meanwhile — counted from the moment the
+ *  starter went in (`_composerInputGen`), because the text alone cannot
+ *  tell an untouched starter from a draft edited and undone back to the
+ *  same words. A comment that cannot be read yields no request, and the
+ *  starter simply stays. */
+function _prefillArtifactStarter(artifactRef, commentId, sessionId, inputGenAtStart) {
+  if (!sessionId || currentChatId !== sessionId) return;
+  // `newChat` awaited the agent list and a sidebar refresh with the
+  // composer live: a conversation that already has a turn, a send in
+  // flight, or a composer touched since `newChat` started (its input
+  // generation moved past `inputGenAtStart`, captured before the call) is
+  // the person's — nothing is pre-filled over it.
+  if (_sessionHasTurns || _turnInFlight) return;
+  if (Number.isInteger(inputGenAtStart) && _composerInputGen !== inputGenAtStart) return;
   const ta = $("chat-input");
   if (!ta || ta.value.trim()) return;
+  // The Editor's suggested questions (issue #2983) stand in for the generic
+  // starter: none is inserted when their chips are showing or the created
+  // row already carries questions (the chips come with the history fetch,
+  // which may be after `newChat` resolved). A fold request is the person's
+  // explicit ask and is pre-filled regardless — the chips then leave it be.
+  if (!commentId && (_artifactStarterChipsShown() || _sessionCarriesSuggestedQuestions())) return;
   _setComposerText(ta, ARTIFACT_STARTER_PROMPT);
-  _starterPrefillGen = _composerInputGen;
+  _starterPrefillGen = commentId ? null : _composerInputGen;
   autosizeComposer();
   ta.focus();
+  if (!commentId) return;
+  const untouched = _composerInputGen;
+  loadFoldCommentPrefill(artifactRef, commentId).then((fold) => {
+    // Still the conversation the request was asked for, still untouched,
+    // still not under way.
+    if (!fold || currentChatId !== sessionId) return;
+    if (_sessionHasTurns || _turnInFlight) return;
+    if (_composerInputGen !== untouched) return;
+    if (ta.value.trim() !== ARTIFACT_STARTER_PROMPT) return;
+    _setComposerText(ta, fold.text);
+    autosizeComposer();
+    ta.focus();
+    _setFoldCommentNote(sessionId, fold.label, fold.text);
+  });
+}
+
+//: Which comment the fold request in the composer is about — `{chatId,
+//: label, text}` — for the reader's eyes only. The label is a commenter's
+//: text: it is shown as a text-only note in the "Discussing:" line and is
+//: never part of the request itself (chat_fold_comment.js explains why).
+//: `text` is the request as pre-filled: the note describes THAT text, and
+//: lives exactly as long as the composer still holds it.
+let _foldCommentNote = null;
+
+function _setFoldCommentNote(chatId, label, text) {
+  _foldCommentNote =
+    chatId && typeof label === "string" && label && typeof text === "string" && text
+      ? { chatId, label, text: text.trim(), inputGen: _composerInputGen }
+      : null;
+  _syncFoldCommentNote();
+}
+
+/** Draw the note — or drop it for good. It is kept only while the
+ *  conversation it was pinned to is still current, the person has not typed
+ *  in the composer since the request was pre-filled (`inputGen`, the
+ *  composer's input-event count when the note was set — an edit undone back
+ *  to the same words is still their text now), AND the composer holds the
+ *  pre-filled request verbatim (a programmatic replacement fires no input
+ *  event). Once the request is sent (the composer is emptied), edited,
+ *  replaced, or another conversation is opened, the note is gone and does
+ *  not come back. Called from every path that changes the composer's text
+ *  or the open session. textContent only. */
+function _syncFoldCommentNote() {
+  const note = $("chat-subject-comment");
+  const pinned = _foldCommentNote;
+  if (!pinned) {
+    if (note) note.textContent = "";
+    return;
+  }
+  const ta = $("chat-input");
+  const typed = _composerInputGen !== pinned.inputGen;
+  const holdsRequest = !!ta && ta.value.trim() === pinned.text;
+  if (pinned.chatId !== currentChatId || typed || !holdsRequest) {
+    _foldCommentNote = null;
+    if (note) note.textContent = "";
+    return;
+  }
+  if (!note) return;
+  let label = pinned.label.trim();
+  if (label.length > SUBJECT_TITLE_MAX) label = label.slice(0, SUBJECT_TITLE_MAX - 1) + "…";
+  note.textContent = `· incorporating comment “${label}”`;
 }
 
 // ---------- Mermaid diagrams ----------------------------------------------
@@ -2768,6 +2863,12 @@ function renderFactsScopeLine(bubble) {
 //: suggestion.
 let _composerSeed = null;
 
+//: How many `input` events the composer has seen — bumped by its listener,
+//: never by a programmatic assignment. A deferred prefill compares it with
+//: the value it captured to learn whether the person typed meanwhile,
+//: which the text alone cannot say (edit, undo: same words, but theirs).
+let _composerInputGen = 0;
+
 /** Replace the composer's text programmatically — history recall, a slash
  *  pick, a landing starter. None of these came from a suggestion chip, so
  *  whatever seed the composer held is dropped: sending the recalled prompt
@@ -2777,6 +2878,8 @@ function _setComposerText(ta, value) {
   if (_composerHeld) return;
   ta.value = value;
   _composerSeed = null;
+  // A fold request replaced by anything else takes its note with it.
+  _syncFoldCommentNote();
 }
 
 //: True while a submit is waiting for an existing conversation's socket to come
@@ -3685,6 +3788,24 @@ function _takeArtifactIdFromUrl() {
     const id = url.searchParams.get("artifact");
     if (!id) return null;
     url.searchParams.delete("artifact");
+    window.history.replaceState({}, "", url.toString());
+    return id;
+  } catch (_) {
+    return null;
+  }
+}
+
+/** `&comment=<thread id>` next to `?artifact=` — the detail page's
+ * "Incorporate into a new version" on an open comment (#2983). Only the ID is
+ * read; the request it pre-fills is built from the comment the page fetches
+ * (chat_fold_comment.js), never from anything else in the URL. Consumed and
+ * stripped the same way as `?artifact=`, so a reload never re-seeds it. */
+function _takeFoldCommentIdFromUrl() {
+  try {
+    const url = new URL(window.location.href);
+    const id = url.searchParams.get("comment");
+    if (!id) return null;
+    url.searchParams.delete("comment");
     window.history.replaceState({}, "", url.toString());
     return id;
   } catch (_) {
@@ -4970,6 +5091,10 @@ async function newChat(agentSlug, artifactId) {
   } catch (err) {
     console.warn("chat: sidebar refresh failed after opening new session", err);
   }
+  // The session this call created — NOT `currentChatId`, which the reader
+  // may have re-pointed during the two awaits above. A caller that wants to
+  // act on the new conversation (the `/chat?artifact=` prefill) pins to this.
+  return created.id;
 }
 
 /** A chat_id for an upload that may fire before any session exists (paste,
@@ -10532,7 +10657,10 @@ export function fillComposer(text, opts) {
   const el = $("chat-input");
   // A held composer's text is the message waiting to go out (TEAG-205).
   if (!el || _composerHeld) return;
-  el.value = text;
+  // Through the one setter every programmatic assignment uses: it drops a
+  // chip seed the reader did not send and the fold-request note, which
+  // otherwise kept describing a request this text has just replaced.
+  _setComposerText(el, text);
   autosizeComposer();
   el.focus();
   // `select` is the span of a starter's blank — "…in [period]" — so the next
@@ -10808,6 +10936,8 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // The box is empty but the message has not left the tab yet: keep the
     // draft until the socket settles, so a reload in that window loses nothing.
     _saveComposerDraft(text);
+    // A sent fold request is done with: its note goes with it.
+    _syncFoldCommentNote();
   }
   //    Part of that same synchronous feedback: if the newcomer coach-mark is
   //    up over this composer, take it down now. It sits BEFORE the socket
@@ -11524,6 +11654,8 @@ $("chat-input").addEventListener("input", () => {
   _historyBrowsing = false;
   autosizeComposer();
   _onSlashInputChanged();
+  // An edited fold request is the reader's own text now; drop its note.
+  _syncFoldCommentNote();
 });
 
 // ---------- Slash menu (skills/commands) ----------------------------------
@@ -14798,16 +14930,23 @@ if (_recoveredDraftAttachments.length) {
   // conversation.
   const _agentSlug = _takeAgentSlugFromUrl();
   const _artifactId = _takeArtifactIdFromUrl();
+  // `&comment=<thread id>` — "Incorporate into a new version" on an open
+  // comment: the same session, a different pre-filled (never sent) request.
+  const _foldCommentId = _takeFoldCommentIdFromUrl();
   if ((_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession) {
     hideCapabilities();
+    // Captured before `newChat` starts: anything typed or sent during its
+    // awaits moves the composer's input generation, and the prefill below
+    // then stands down instead of overwriting the person's conversation.
+    const _composerGenAtStart = _composerInputGen;
     newChat(_artifactId ? null : _agentSlug || null, _artifactId || null)
-      // The conversation is open and its "Discussing" line drawn. The
-      // Editor's suggested questions become chips once the history fetch
-      // proves the conversation empty — which may be after this resolves
-      // (`newChat` awaits the sidebar, not the history) — so a row that
-      // carries questions gets no generic starter at all; without any,
-      // offer the fixed first question in the composer without sending it.
-      .then(() => { if (_artifactId && currentChatId && !_artifactStarterChipsShown() && !_sessionCarriesSuggestedQuestions()) _prefillArtifactStarter(); })
+      // The conversation is open and its "Discussing" line drawn (from the
+      // created row); offer the first question without sending it.
+      // Pinned to the session `newChat` created, not to whatever is current
+      // once its awaits settle — the reader may have opened another chat.
+      // (Whether the Editor's suggested questions stand in for the generic
+      // starter is `_prefillArtifactStarter`'s own decision, issue #2983.)
+      .then((sessionId) => { if (_artifactId && sessionId) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId, _composerGenAtStart); })
       .catch((err) => {
         console.error("chat: could not start a session for this deep link", err);
         if (!handleExpiredSession(err) && window.appToast) {

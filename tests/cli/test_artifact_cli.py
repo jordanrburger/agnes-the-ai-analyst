@@ -562,6 +562,20 @@ def test_update_with_queries_file(runner, api, tmp_path):
     assert api.calls[-1][2]["json"]["queries"] == [{"name": "rev", "sql": "SELECT 1"}]
 
 
+def test_update_require_head_sends_the_flag(runner, api, tmp_path):
+    html = tmp_path / "r.html"
+    html.write_text("<h1>hi</h1>")
+    api.route("POST", "/api/artifacts/p1/versions", httpx.Response(201, json={"number": 2, "state": "live"}))
+    result = runner.invoke(
+        app, ["artifact", "update", "p1", "--html", str(html), "--base-version", "1", "--require-head"]
+    )
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"]["require_head"] is True
+    result = runner.invoke(app, ["artifact", "update", "p1", "--html", str(html), "--base-version", "1"])
+    assert result.exit_code == 0, result.output
+    assert "require_head" not in api.calls[-1][2]["json"]
+
+
 def test_data_shows_manifest(runner, api):
     api.route(
         "GET",

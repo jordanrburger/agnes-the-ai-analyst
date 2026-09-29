@@ -163,7 +163,12 @@ in two places:
   shows only the query chip). Click a chip to open the artifact. When
   {{ brand }} mentions an artifact by its id in the answer text, that id is
   shown as a link with the title too, as long as it is one of the answer's
-  own sources.
+  own sources. An artifact the answer names without having read it shows
+  as an **unverified** source (the same warning any unverified source
+  gets — see the page linked above); one you cannot open is not shown at
+  all, not even its id. If your instance has no reader host for
+  artifacts, {{ brand }} cites an artifact as plain text, `title (vN)`,
+  instead of a link.
 - **The "Artifacts in this conversation" strip.** At the head of the
   conversation, above the messages (below the *Discussing:* line when the
   chat was opened from an artifact), a strip lists every artifact this
@@ -176,7 +181,10 @@ in two places:
   Writes come first. Past two artifacts the strip folds into an **N
   artifacts** button; click it to see them all. The strip covers the most
   recent 500 messages of the conversation and updates as each answer
-  completes, and it looks the same after you reload.
+  completes, and it looks the same after you reload. It empties — and
+  disappears — once those recent messages no longer touch any artifact,
+  except in a conversation opened from an artifact, which always keeps
+  that artifact as **discussed**.
 
 Both only ever show an artifact you are allowed to open. In a shared
 (co-drive) conversation an artifact appears only if everyone in it can read

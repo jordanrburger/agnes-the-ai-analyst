@@ -244,6 +244,10 @@ let currentChatId = "c1";
 // The history for the open conversation has loaded (and, in these tests,
 // shown no turns) unless a test says otherwise.
 let _historyLoadedFor = "c1";
+let _sessionsCache = [];
+let _turnInFlight = false;
+function loadFoldCommentPrefill() { return Promise.resolve(null); }
+function _syncFoldCommentNote() {}
 let _composerSeed = { text: "stale dashboard chip", turnId: "t1" };
 const fills = [];
 const sends = [];
@@ -337,7 +341,7 @@ def test_a_failed_first_send_hands_the_chips_back():
     got = _run_chat(
         f"""
         currentChatId = "c1";
-        let _sessionsCache = [{json.dumps(_META)}];
+        _sessionsCache = [{json.dumps(_META)}];
         function _syncAgentIdentity() {{}}
         function setThreadTitle() {{}}
         function _syncSessionUrl() {{}}
@@ -363,7 +367,7 @@ def test_no_chips_before_the_sessions_history_has_loaded():
     history for THAT session to have loaded and shown zero turns."""
     got = _run_chat(
         f"""
-        let _sessionsCache = [{json.dumps(_META)}];
+        _sessionsCache = [{json.dumps(_META)}];
         let _currentAgentId = null;
         function _syncAgentIdentity() {{}}
         function setThreadTitle() {{}}
@@ -460,7 +464,7 @@ def test_chips_arriving_after_the_generic_starter_replace_it():
     clear a composer that still holds exactly that starter, untouched."""
     got = _run_chat_with_starter(
         f"""
-        _prefillArtifactStarter();
+        _prefillArtifactStarter("a1", null, "c1", _composerInputGen);
         const before = els["chat-input"].value;
         const n = _syncArtifactStarterChips({json.dumps(_META)});
         process.stdout.write(JSON.stringify({{ before, n, value: els["chat-input"].value, shown: _artifactStarterChipsShown() }}));
@@ -480,7 +484,7 @@ def test_chips_arriving_after_the_generic_starter_replace_it():
 def test_a_starter_the_reader_has_typed_into_is_kept_when_chips_arrive(edit):
     got = _run_chat_with_starter(
         f"""
-        _prefillArtifactStarter();
+        _prefillArtifactStarter("a1", null, "c1", _composerInputGen);
         {edit}
         const value = els["chat-input"].value;
         const n = _syncArtifactStarterChips({json.dumps(_META)});
@@ -497,7 +501,7 @@ def test_no_generic_starter_when_the_session_row_already_carries_questions():
     got = _run_chat_with_starter(
         f"""
         currentChatId = "c1";
-        let _sessionsCache = [{json.dumps(_META)}];
+        _sessionsCache = [{json.dumps(_META)}];
         const withQuestions = _sessionCarriesSuggestedQuestions();
         _sessionsCache = [{{ ...{json.dumps(_META)}, subject: {{ kind: "artifact", title: "Q3", suggested_questions: [] }} }}];
         const without = _sessionCarriesSuggestedQuestions();
@@ -508,11 +512,13 @@ def test_no_generic_starter_when_the_session_row_already_carries_questions():
     )
     assert got == {"withQuestions": True, "without": False, "unknown": False}
     src = _chat()
-    deep_link = _slice(src, "const _artifactId = _takeArtifactIdFromUrl();", "initChatOnboarding(")
-    assert (
-        "if (_artifactId && currentChatId && !_artifactStarterChipsShown() && !_sessionCarriesSuggestedQuestions()) _prefillArtifactStarter();"
-        in deep_link
+    # The decision lives in `_prefillArtifactStarter` itself (the deep link's
+    # `.then` is the fold-comment flow's, tests/test_artifacts_fold_comment.py);
+    # a fold request is the person's explicit ask and is never stood down.
+    assert "if (!commentId && (_artifactStarterChipsShown() || _sessionCarriesSuggestedQuestions())) return;" in _fn(
+        "_prefillArtifactStarter"
     )
+    assert "_starterPrefillGen = commentId ? null : _composerInputGen;" in _fn("_prefillArtifactStarter")
     # The composer's input listener is what advances the generation.
     listener = _slice(src, '$("chat-input").addEventListener("input", () => {', "\n});\n")
     assert "_composerInputGen += 1;" in listener
@@ -524,7 +530,8 @@ def test_the_fixed_starter_prefill_stays_the_fallback():
     src = _chat()
     deep_link = _slice(src, "const _artifactId = _takeArtifactIdFromUrl();", "initChatOnboarding(")
     assert (
-        "!_artifactStarterChipsShown() && !_sessionCarriesSuggestedQuestions()) _prefillArtifactStarter();" in deep_link
+        "if (_artifactId && sessionId) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId, _composerGenAtStart);"
+        in deep_link
     )
     assert "Summarize this artifact and its key numbers." in src
     assert "!box.hidden" in _fn("_artifactStarterChipsShown")
@@ -565,7 +572,7 @@ def test_reopening_an_empty_discuss_session_redraws_the_chips_from_the_sidebar_c
     got = _run_chat(
         f"""
         currentChatId = "c1";
-        let _sessionsCache = [{json.dumps(_META)}];
+        _sessionsCache = [{json.dumps(_META)}];
         let _currentAgentId = null;
         function _syncAgentIdentity() {{}}
         function setThreadTitle() {{}}

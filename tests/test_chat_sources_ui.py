@@ -1538,6 +1538,39 @@ def test_an_empty_or_missing_list_hides_the_strip():
         assert out["strip"]["hidden"] is True and out["list"]["children"] == []
 
 
+def test_an_explicit_empty_list_clears_a_drawn_strip_and_the_live_frame_applies_it():
+    """Review on #3017: when the last artifact use leaves the window the
+    server now stamps `[]` on the final assistant frame; the client must
+    treat that as "clear", not "leave alone" — the strip drawn by the
+    previous answer goes, as a reload would show."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    js = _read(CHAT_JS)
+    fn = js[js.index("const _ARTIFACTS_VISIBLE") : js.index("// ---------- end artifacts strip")]
+    fn += js[js.index("function _artifactHref") : js.index("function _artifactName")]
+    script = (
+        _STRIP_DOM
+        + fn
+        + f"""
+_syncArtifactsStrip({json.dumps([_ROW, dict(_ROW, artifact_id="a3", title="Three"), dict(_ROW, artifact_id="a4", title="Four")])});
+const drawn = {{ hidden: IDS["chat-artifacts"].hidden, rows: IDS["chat-artifacts-list"].toJSON().children.length, more: IDS["chat-artifacts-more"].hidden }};
+_syncArtifactsStrip([]);
+const cleared = {{ hidden: IDS["chat-artifacts"].hidden, rows: IDS["chat-artifacts-list"].toJSON().children.length, more: IDS["chat-artifacts-more"].hidden }};
+process.stdout.write(JSON.stringify({{ drawn, cleared }}));
+"""
+    )
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    res = json.loads(out.stdout)
+    assert res["drawn"] == {"hidden": False, "rows": 2, "more": False}
+    assert res["cleared"] == {"hidden": True, "rows": 0, "more": True}
+    # The live `assistant_message` handler hands ANY array to the strip —
+    # an empty one included; only a frame WITHOUT the field leaves it alone.
+    assert "if (frame && Array.isArray(frame.artifacts)) _syncArtifactsStrip(frame.artifacts);" in js
+    assert "frame.artifacts.length" not in js, "an empty list is a clear, never skipped for being empty"
+
+
 def test_a_non_http_link_leaves_the_title_unlinked():
     out = _run_strip([dict(_ROW, url="javascript:alert(1)", comment_url="data:text/html,x")])
     (row,) = out["list"]["children"]
@@ -1557,7 +1590,7 @@ def test_the_strip_markup_and_hooks_exist():
 
 
 def test_the_strip_says_which_window_it_covers():
-    """Devin on #3017: the strip covers the conversation's newest
+    """review on #3017: the strip covers the conversation's newest
     ARTIFACTS_WINDOW messages, not necessarily all of it — the label's
     tooltip says so, pinned to the server's number."""
     from app.api.chat import ARTIFACTS_WINDOW
