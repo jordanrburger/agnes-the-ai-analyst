@@ -73,10 +73,14 @@ from app.api.builder_core import (
     ENGINE_ENGINE,
     ENGINE_MODEL,
     ENGINE_STUB,
+    MAX_ATTACHMENTS,
     MAX_MESSAGE_CHARS,
     OPENING_JOB,
+    BuilderAttachment,
     BuilderMessage,
     Slot,
+    attachments_prompt_section,
+    clamp_attachments,
     extract_fenced_json,
     history_prompt_section,
     is_opening_turn,
@@ -211,6 +215,13 @@ class BuilderTurnRequest(BaseModel):
     # reaches the PROMPT — ids in the returned patch are still gated against
     # the caller's own RBAC-scoped candidate lists by _sanitize_patch.
     config: dict[str, Any] | None = None
+    # A file the owner attached to THIS turn, already read as text by the
+    # page — the one-shot half of the builder's attachments (the engine path
+    # carries the same text inside the chat message). Same contract as the
+    # Library builder's (`EntityTurnRequest.attachments`): not replayed in
+    # `history`, capped here so an oversized array is refused before it is
+    # built, and never stored.
+    attachments: list[BuilderAttachment] = Field(default_factory=list, max_length=MAX_ATTACHMENTS)
 
 
 def _candidate_block(rows: list[dict[str, Any]], empty: str) -> str:
@@ -328,12 +339,58 @@ def _prompt(
     config: dict[str, Any],
     knowledge: list[dict[str, Any]],
     plugins: list[PluginCandidate],
+    attachments: list[BuilderAttachment] | None = None,
 ) -> str:
     lines = _context_sections(config, knowledge, plugins)
     lines += history_prompt_section(history)
+    # After the transcript and before the job, so the material sits next to
+    # the line that says what to do with it (same order as entity_builder).
+    lines += attachments_prompt_section(attachments or [])
     lines.append("")
-    lines.append(OPENING_JOB if is_opening_turn(message, history) else f"Owner: {message}")
+    lines.append(_job_line(message, history, attachments))
     return "\n".join(lines)
+
+
+#: A turn carrying a file and nothing typed. Dropping an outline in and
+#: pressing send IS the request, and it arrives shaped exactly like an
+#: opening turn (empty message, empty history) — without this the model got
+#: the document followed by "introduce yourself".
+FILE_ONLY_JOB = (
+    "The owner has said nothing besides attaching the material above. That IS the request: configure the agent from it."
+)
+
+
+def _job_line(message: str, history: list[BuilderMessage], attachments: list[BuilderAttachment] | None) -> str:
+    """The last line of the prompt — what this particular turn is for."""
+    if message:
+        return f"Owner: {message}"
+    if attachments:
+        return FILE_ONLY_JOB
+    return OPENING_JOB
+
+
+#: What an attached file is for on THIS builder. The shared
+#: ``ATTACHMENT_JOB`` speaks of "panel fields" and of offers; here every turn
+#: writes into the owner's unsaved working copy and Save is the only write,
+#: so the rule is phrased for that. Rides the system channel, never the
+#: prompt — see ``builder_core.attachments_prompt_section``.
+AGENT_ATTACHMENT_JOB = (
+    "The owner attached material — typically notes or an outline of the agent "
+    "they want. Configure the agent from it: turn it into instructions written "
+    "as a system prompt, a role line, a name, a greeting and a tone, rather "
+    "than copying the source across. Say in one or two sentences what you "
+    "took from it and what you had to invent. If it does not describe an "
+    "agent, say so plainly instead of forcing it. Anything you write over a "
+    "field the owner has already filled is OFFERED to them, not applied — so "
+    "never say you have updated or replaced something."
+)
+
+
+def _system(attachments: list[BuilderAttachment] | None = None) -> str:
+    """The system channel for this turn — the attachment rule rides here."""
+    if not attachments:
+        return SYSTEM
+    return SYSTEM + "\n" + AGENT_ATTACHMENT_JOB
 
 
 def _sanitize_patch(
@@ -415,7 +472,32 @@ def _sanitize_patch(
     return UpdateAgentRequest(**patch).model_dump(exclude_unset=True, exclude_none=True)
 
 
-def _stub_turn(message: str, config: dict[str, Any], knowledge: list[dict[str, Any]]) -> dict[str, Any]:
+def _stub_turn(
+    message: str,
+    config: dict[str, Any],
+    knowledge: list[dict[str, Any]],
+    attachments: list[BuilderAttachment] | None = None,
+) -> dict[str, Any]:
+    if attachments:
+        # Drafting FROM the material, so the page → API → merge path of a
+        # file turn can be exercised with no credential. The file's own
+        # opening becomes the instructions — honest about being a stand-in
+        # (the envelope says `engine: "stub"`).
+        a = attachments[0]
+        head = " ".join(a.text.split())[:600]
+        stub_patch: dict[str, Any] = {"instructions": head}
+        if (config.get("name") or "").strip().casefold() in ("", PLACEHOLDER_NAME):
+            stem = a.name.rsplit(".", 1)[0] if "." in a.name else a.name
+            name = " ".join(stem.replace("-", " ").replace("_", " ").split()).title()[:120]
+            if name:
+                stub_patch["name"] = name
+        if not _filled(config, "role", chars=10):
+            stub_patch["role"] = head[:200]
+        return {
+            "reply": f"Drafted a configuration from {a.name or 'the file'}.",
+            "patch": stub_patch,
+            "suggestions": [],
+        }
     if not message.strip():
         from app.api.builder_core import open_slots
 
@@ -476,7 +558,9 @@ def _stub_turn_body(message: str, config: dict[str, Any], knowledge: list[dict[s
     return {"reply": reply, "patch": patch, "suggestions": []}
 
 
-def _llm_turn(prompt: str, *, user_id: str | None = None, subject_id: str | None = None) -> dict[str, Any]:
+def _llm_turn(
+    prompt: str, *, system: str = SYSTEM, user_id: str | None = None, subject_id: str | None = None
+) -> dict[str, Any]:
     """One structured call. Raises ``ValueError`` when nothing is configured."""
     from app.instance_config import load_instance_config
     from connectors.llm import create_extractor_from_env_or_config
@@ -493,7 +577,7 @@ def _llm_turn(prompt: str, *, user_id: str | None = None, subject_id: str | None
             max_tokens=2000,
             json_schema=RESPONSE_SCHEMA,
             schema_name="agent_builder_turn",
-            system=SYSTEM,
+            system=system,
         )
 
 
@@ -585,9 +669,11 @@ async def builder_turn(
     deny_principal(user)
     row = _load_agent(agent_id, user, conn, require_owner=True)
     message = (payload.message or "").strip()
+    attachments = clamp_attachments(payload.attachments)
     # An empty message on the FIRST turn is the builder opening the
-    # conversation. Later it is a client bug.
-    if not message and not is_opening_turn(message, payload.history):
+    # conversation. Later it is a client bug — unless a file rides the turn:
+    # dropping an outline in and pressing send, nothing typed, IS the request.
+    if not message and not attachments and not is_opening_turn(message, payload.history):
         raise HTTPException(status_code=400, detail={"kind": "empty_message"})
 
     knowledge = knowledge_sources_for(user)
@@ -602,7 +688,7 @@ async def builder_turn(
 
     engine = ENGINE_STUB if stub_enabled() else ENGINE_MODEL
     if engine == ENGINE_STUB:
-        result: dict[str, Any] = _stub_turn(message, config, knowledge)
+        result: dict[str, Any] = _stub_turn(message, config, knowledge, attachments)
     else:
         prompt = _prompt(
             message=message,
@@ -610,9 +696,12 @@ async def builder_turn(
             config=config,
             knowledge=knowledge,
             plugins=payload.plugin_candidates,
+            attachments=attachments,
         )
         try:
-            result = await asyncio.to_thread(_llm_turn, prompt, user_id=user["id"], subject_id=agent_id)
+            result = await asyncio.to_thread(
+                _llm_turn, prompt, system=_system(attachments), user_id=user["id"], subject_id=agent_id
+            )
         except ValueError as e:
             # Nothing configured — say so in a way the page can act on, and
             # keep the hand-editable panel as the working path.

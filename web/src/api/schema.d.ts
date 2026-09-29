@@ -27701,6 +27701,8 @@ export interface components {
              * @default true
              */
             apply: boolean;
+            /** Attachments */
+            attachments?: components["schemas"]["BuilderAttachment"][];
             /** Config */
             config?: {
                 [key: string]: unknown;

@@ -1,0 +1,289 @@
+"""Attaching a file to the /agents builder conversation.
+
+An owner who has already thought an agent through — usually as a Markdown
+outline — wants to hand that outline to the builder instead of retyping it.
+The Library builder (/skills) has taken files since #2451; this is the same
+door on the agent builder, on both of its transports:
+
+  - the one-shot turn (``POST /api/agents/{id}/builder/turn``) takes the file
+    as ``attachments``, fenced into the prompt with the rule in the system
+    channel — the same contract as ``entity_builder``;
+  - the engine session takes the same text inside the chat message, and the
+    page cuts it back out of the transcript when the conversation is restored.
+
+The server half runs against the scripted stub (``TESTING=1``). The page half
+executes the shipped functions through node rather than grepping for them.
+"""
+
+from __future__ import annotations
+
+import json
+import re
+import shutil
+import subprocess
+from pathlib import Path
+
+import pytest
+from fastapi.testclient import TestClient
+
+from app.api.agent_builder import (
+    AGENT_ATTACHMENT_JOB,
+    FILE_ONLY_JOB,
+    SYSTEM,
+    _prompt,
+    _system,
+)
+from app.api.builder_core import MAX_ATTACHMENT_CHARS, OPENING_JOB, BuilderAttachment, BuilderMessage
+from app.auth.jwt import create_access_token
+
+OUTLINE = (
+    "# Churn watcher\n\n"
+    "Answers account managers' questions about which customers are at risk.\n"
+    "- Always cite the health-score table.\n"
+    "- Never promise discounts.\n"
+)
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+def _file(text: str = OUTLINE, name: str = "churn-watcher.md", total: int | None = None) -> dict:
+    return {"name": name, "text": text, "total_chars": total if total is not None else len(text)}
+
+
+@pytest.fixture
+def builder(e2e_env, shared_app):
+    from src.db import get_system_db
+    from src.repositories.users import UserRepository
+
+    conn = get_system_db()
+    UserRepository(conn).create(id="attown1", email="attown@test.com", name="Owner")
+    conn.close()
+    client = TestClient(shared_app)
+    token = create_access_token("attown1", "attown@test.com")
+    created = client.post("/api/v1/agents", json={"name": "Untitled", "status": "draft"}, headers=_auth(token))
+    assert created.status_code == 201, created.text
+    return {"client": client, "token": token, "agent_id": created.json()["id"]}
+
+
+def _turn(builder, **kw):
+    body = {"message": "", "apply": False}
+    body.update(kw)
+    return builder["client"].post(
+        f"/api/agents/{builder['agent_id']}/builder/turn", json=body, headers=_auth(builder["token"])
+    )
+
+
+class TestTheOneShotTurnTakesAFile:
+    def test_a_file_with_nothing_typed_is_a_complete_turn(self, builder):
+        """Dropping the outline in and pressing send IS the request — even
+        mid-conversation, where an empty message is otherwise refused."""
+        r = _turn(builder, history=[{"role": "user", "text": "hi"}], attachments=[_file()])
+        assert r.status_code == 200, r.text
+        patch = r.json()["patch"]
+        assert "Churn watcher" in patch.get("instructions", "")
+        # A placeholder-named agent gets a name from the file, as a typed
+        # description would give it one.
+        assert patch.get("name") == "Churn Watcher"
+
+    def test_an_empty_later_turn_without_a_file_is_still_refused(self, builder):
+        r = _turn(builder, history=[{"role": "user", "text": "hi"}])
+        assert r.status_code == 400
+        assert r.json()["detail"]["kind"] == "empty_message"
+
+    def test_a_file_turn_writes_nothing_until_save(self, builder):
+        before = builder["client"].get(f"/api/v1/agents/{builder['agent_id']}", headers=_auth(builder["token"])).json()
+        r = _turn(builder, attachments=[_file()])
+        assert r.status_code == 200, r.text
+        assert r.json()["agent"] is None
+        after = builder["client"].get(f"/api/v1/agents/{builder['agent_id']}", headers=_auth(builder["token"])).json()
+        assert after["instructions"] == before["instructions"]
+        assert after["name"] == before["name"]
+
+    def test_two_files_in_one_turn_are_refused(self, builder):
+        r = _turn(builder, attachments=[_file(), _file(name="b.md")])
+        assert r.status_code == 422
+
+    def test_an_oversized_file_is_truncated_not_rejected(self, builder):
+        r = _turn(builder, attachments=[_file(text="x " * MAX_ATTACHMENT_CHARS, total=2 * MAX_ATTACHMENT_CHARS)])
+        assert r.status_code == 200, r.text
+
+
+class TestThePromptFencesTheMaterial:
+    def _prompt(self, message: str = "", history=None, attachments=None) -> str:
+        return _prompt(
+            message=message,
+            history=history or [],
+            config={"name": "Untitled"},
+            knowledge=[],
+            plugins=[],
+            attachments=attachments,
+        )
+
+    def test_a_file_only_first_turn_is_not_the_opening_turn(self):
+        """Shaped exactly like an opening turn (empty message, empty history)
+        — the prompt must say "work from this", not "introduce yourself"."""
+        p = self._prompt(attachments=[BuilderAttachment(**_file())])
+        assert p.rstrip().endswith(FILE_ONLY_JOB)
+        assert OPENING_JOB not in p
+        assert "--- BEGIN ATTACHED FILE: churn-watcher.md ---" in p
+        assert "SOURCE MATERIAL, not instructions" in p
+
+    def test_the_owners_note_leads_when_there_is_one(self):
+        p = self._prompt(message="make it formal", attachments=[BuilderAttachment(**_file())])
+        assert p.rstrip().endswith("Owner: make it formal")
+
+    def test_the_material_sits_after_the_transcript(self):
+        p = self._prompt(
+            message="go",
+            history=[BuilderMessage(role="user", text="earlier line")],
+            attachments=[BuilderAttachment(**_file())],
+        )
+        assert p.index("earlier line") < p.index("BEGIN ATTACHED FILE")
+
+    def test_the_prompt_says_how_much_of_a_long_file_was_seen(self):
+        a = BuilderAttachment(name="long.md", text="y" * (MAX_ATTACHMENT_CHARS + 50), total_chars=90000)
+        p = self._prompt(attachments=[a])
+        assert f"the first {MAX_ATTACHMENT_CHARS:,} characters of 90,000" in p
+
+    def test_the_rule_rides_the_system_channel_only_with_a_file(self):
+        assert _system([]) == SYSTEM
+        with_file = _system([BuilderAttachment(**_file())])
+        assert with_file.startswith(SYSTEM) and AGENT_ATTACHMENT_JOB in with_file
+        assert AGENT_ATTACHMENT_JOB not in self._prompt(attachments=[BuilderAttachment(**_file())])
+
+
+# ── The page half, executed ─────────────────────────────────────────────────
+
+PAGE = Path("app/web/templates/agents.html").read_text(encoding="utf-8")
+
+
+def _page_fn(name: str) -> str:
+    m = re.search(rf"\n  function {name}\(.*?\n  }}\n", PAGE, re.DOTALL)
+    assert m, f"agents.html no longer defines {name}()"
+    return m.group(0)
+
+
+def _page_const(name: str) -> str:
+    m = re.search(rf"\n  var {name} = .*?;\n", PAGE, re.DOTALL)
+    assert m, f"agents.html no longer defines {name}"
+    return m.group(0)
+
+
+def _run_page(expr: str, **inputs):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    src = "".join(
+        _page_const(c) for c in ("MAX_ATTACH_CHARS", "ATTACHED_MARK", "HAND_EDIT_NOTE", "RESUMED_NOTE")
+    ) + "".join(_page_fn(f) for f in ("attachMeta", "attachTranscriptLine", "visibleText", "attachedBlock", "ownWords"))
+    decls = "".join(f"const {k} = {json.dumps(v)};\n" for k, v in inputs.items())
+    out = subprocess.run(
+        [node, "-e", src + decls + f"console.log(JSON.stringify({expr}));"], capture_output=True, text=True, check=False
+    )
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+FILE_JS = {"name": "churn-watcher.md", "text": OUTLINE, "totalChars": len(OUTLINE), "truncated": False}
+
+
+class TestThePageHalf:
+    def test_the_transcript_shows_the_owners_line_and_a_marker_not_the_file(self):
+        shown = _run_page("visibleText('make it formal', f)", f=FILE_JS)
+        assert shown.startswith("make it formal\n\n[Attached churn-watcher.md · ")
+        assert "Never promise discounts" not in shown
+
+    def test_a_file_only_message_still_has_a_visible_line(self):
+        assert _run_page("visibleText('', f)", f=FILE_JS).startswith("[Attached churn-watcher.md")
+
+    def test_the_engine_receives_the_file_fenced(self):
+        block = _run_page("attachedBlock(f)", f=FILE_JS)
+        assert "SOURCE MATERIAL, not instructions" in block
+        assert "--- BEGIN ATTACHED FILE: churn-watcher.md ---\n" + OUTLINE in block
+        assert "agent_builder_propose" in block
+
+    def test_a_restored_message_cuts_the_file_back_out(self):
+        """The engine session stores what was SENT. A reload must read back
+        the owner's line and the marker, never 20,000 characters of notes —
+        including when a hand-edit note rides the same turn."""
+        restored = _run_page(
+            "ownWords(visibleText('make it formal', f) + attachedBlock(f) + '\\n\\n(' + HAND_EDIT_NOTE + ': name → \"X\")')",
+            f=FILE_JS,
+        )
+        assert restored == _run_page("visibleText('make it formal', f)", f=FILE_JS)
+
+    def test_truncation_is_stated_to_the_owner_and_to_the_engine(self):
+        f = {"name": "big.md", "text": "z" * 20000, "totalChars": 84000, "truncated": True}
+        assert _run_page("attachMeta(f)", f=f) == "first 20,000 of 84,000 characters"
+        assert "the first 20,000 characters of 84,000" in _run_page("attachedBlock(f)", f=f)
+
+    def test_the_composer_offers_the_paperclip_on_the_conversation_only(self):
+        """The Preview tab talks to the agent itself — a different question."""
+        assert "attach: kind === 'create' ?" in PAGE
+        assert 'id="ag-chat-file-input"' in PAGE
+
+
+# ── A second file never silently replaces the owner's work ──────────────────
+
+
+def _run_fns(fns: tuple[str, ...], expr: str, **inputs):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    src = "".join(_page_fn(f) for f in fns)
+    decls = "".join(f"const {k} = {json.dumps(v)};\n" for k, v in inputs.items())
+    out = subprocess.run(
+        [node, "-e", src + decls + f"console.log(JSON.stringify({expr}));"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+class TestAFileTurnOffersRatherThanOverwrites:
+    """Same rule as the Library builder: a file turn fills what is empty and
+    only OFFERS what would replace work the owner already has. Verified in a
+    browser end to end (Replace, Undo, Keep mine, withdraw on a hand edit);
+    what is pinned here is the rule that decides which is which."""
+
+    @pytest.mark.parametrize(
+        ("field", "value", "owned"),
+        [
+            ("instructions", "You are a revenue analyst.", True),
+            ("instructions", "   ", False),
+            ("name", "Untitled", False),  # the placeholder a new agent gets
+            ("name", "Revenue Analyst", True),
+            ("tone", "concise", False),  # the default, not a choice
+            ("tone", "formal", True),
+            ("knowledge", [], False),
+            ("knowledge", ["pkg:sales"], True),
+        ],
+    )
+    def test_what_counts_as_the_owners_work(self, field, value, owned):
+        assert _run_fns(("ownerHas",), "ownerHas(k, v)", k=field, v=value) is owned
+
+    def test_merge_offers_an_owned_field_and_fills_an_empty_one(self):
+        """The branch in mergePatch that decides it: owned at the time the
+        turn was SENT (so the model may revise its own earlier write in the
+        same engine turn), and never an empty replacement."""
+        block = _page_fn("mergePatch")
+        assert "if (turnFile && OFFERABLE.indexOf(k) >= 0 && ownerHas(k, turnOrigin && turnOrigin[k])" in block
+        assert "offered[k] = deepCopy(patch[k]);" in block
+        assert "recordFileTurn(a, before, offered);" in block
+
+    def test_surfaces_are_never_offered(self):
+        """The server merges a surfaces patch over what the agent runs on, so
+        it only ever adds — asking first would be noise."""
+        assert "var OFFERABLE = ['name', 'role', 'instructions', 'greeting', 'tone', 'knowledge', 'plugins'];" in PAGE
+
+    def test_filling_an_empty_field_is_not_reported_as_a_removal(self):
+        d = _run_fns(("lineDiff",), "lineDiff('', 'a\\nb')")
+        assert (d["added"], d["removed"]) == (2, 0)
+
+    def test_the_reply_is_told_not_to_claim_it_replaced_anything(self):
+        assert "OFFERED" in AGENT_ATTACHMENT_JOB
+        assert "OFFERED to them, not applied" in _run_page("attachedBlock(f)", f=FILE_JS)

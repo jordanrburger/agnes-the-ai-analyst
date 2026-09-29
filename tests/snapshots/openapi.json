@@ -6916,6 +6916,14 @@
             "title": "Apply",
             "type": "boolean"
           },
+          "attachments": {
+            "items": {
+              "$ref": "#/components/schemas/BuilderAttachment"
+            },
+            "maxItems": 1,
+            "title": "Attachments",
+            "type": "array"
+          },
           "config": {
             "anyOf": [
               {

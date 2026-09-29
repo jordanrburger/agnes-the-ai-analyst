@@ -33,7 +33,19 @@ added from the [Library](/library) show up in that list.
 The builder pairs a conversation with the configuration. Describe what you
 need ("an agent that answers revenue questions from our sales data") and it
 fills in the configuration for you, grounded in things you can actually
-access. The configuration panel is always editable by hand. Its sections:
+access. The configuration panel is always editable by hand.
+
+Already written it down? Attach your notes instead of retyping them: use the
+paperclip in the conversation, drop the file on it, or paste it in. The builder
+reads Markdown, plain text, CSV, JSON, YAML, SQL and log files up to 512 KB
+(the first 20,000 characters of a longer file) and drafts the configuration
+from them. The file is only read, never stored, and nothing is saved until you
+press **Save**. A file fills in what is still empty; where you have already
+written something, such as your instructions, the builder shows what the file
+would change and asks: **Replace** or **Keep mine**. Anything it wrote can be
+undone from the same card.
+
+The configuration panel's sections:
 
 | Section | What you set |
 |---|---|
