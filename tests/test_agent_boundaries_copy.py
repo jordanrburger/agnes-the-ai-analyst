@@ -43,36 +43,66 @@ def _call(fn: str, *args) -> object:
 
 AGENT = {"model": None, "token_budget_monthly": None}
 
+#: The page-load moment and "now" on the same UTC day, as epoch ms for `nowMs`.
+AS_OF = "2026-09-29T10:00:00+00:00"
+NOW = 1790683200000  # 2026-09-29T12:00:00Z
+NEXT_DAY = NOW + 24 * 3600 * 1000
+
+
+def _limits(cap, spent, reached):
+    return {"daily_cap_usd": cap, "spent_today_usd": spent, "limit_reached": reached, "as_of": AS_OF}
+
 
 def test_the_daily_limit_is_shown_with_what_the_viewer_has_used():
-    body = _call("body", AGENT, {"daily_cap_usd": 7.5, "spent_today_usd": 3.2})
+    body = _call("body", AGENT, _limits(7.5, 3.2, False), NOW)
     assert "Your daily AI spend" in body
     assert "$3.20 of $7.50 used today" in body
-    assert _call("summary", AGENT, {"daily_cap_usd": 7.5, "spent_today_usd": 3.2}) == "$3.20 of $7.50 today"
+    assert "as of when you opened this page" in body
+    assert _call("summary", AGENT, _limits(7.5, 3.2, False), NOW) == "$3.20 of $7.50 today"
 
 
 def test_a_used_up_limit_says_so_and_when_it_comes_back():
     """The state the report was written from: the reader must learn it is the
     DAILY limit and that it resets tonight, not wait for next month."""
-    limits = {"daily_cap_usd": 7.5, "spent_today_usd": 7.5}
-    body = _call("body", AGENT, limits)
+    limits = _limits(7.5, 7.5, True)
+    body = _call("body", AGENT, limits, NOW)
     assert "Used up — resets at midnight UTC" in body
-    assert _call("summary", AGENT, limits) == "Daily limit reached"
+    assert _call("summary", AGENT, limits, NOW) == "Daily limit reached"
+
+
+def test_cents_that_round_up_to_the_cap_are_not_used_up():
+    """Only the server's unrounded verdict says "used up": $7.496 shows as
+    $7.50 while the gate still admits a turn (Devin review on #3048)."""
+    limits = _limits(7.5, 7.5, False)
+    assert "$7.50 of $7.50 used today" in _call("body", AGENT, limits, NOW)
+    assert _call("summary", AGENT, limits, NOW) == "$7.50 of $7.50 today"
+
+
+def test_yesterdays_figure_is_dropped_after_midnight_utc():
+    """A tab left open past midnight UTC: the counter has cleared, so neither
+    yesterday's amount nor yesterday's "used up" is shown."""
+    for limits in (_limits(7.5, 3.2, False), _limits(7.5, 7.5, True)):
+        body = _call("body", AGENT, limits, NEXT_DAY)
+        assert "$7.50 a day" in body
+        assert "used today" not in body and "Used up" not in body
+        assert _call("summary", AGENT, limits, NEXT_DAY) == "$7.50 a day"
 
 
 def test_the_limit_is_named_as_the_admins_and_per_person():
-    body = _call("body", AGENT, {"daily_cap_usd": 7.5, "spent_today_usd": 0})
+    body = _call("body", AGENT, _limits(7.5, 0, False), NOW)
     assert "own daily AI spend limit of $7.50, set by your admin" in body
 
 
 def test_an_unreadable_spend_still_names_the_limit():
-    limits = {"daily_cap_usd": 7.5, "spent_today_usd": None}
-    assert "$7.50 a day" in _call("body", AGENT, limits)
-    assert _call("summary", AGENT, limits) == "$7.50 a day"
+    limits = {"daily_cap_usd": 7.5, "spent_today_usd": None, "limit_reached": None, "as_of": None}
+    body = _call("body", AGENT, limits, NOW)
+    assert "$7.50 a day" in body
+    assert "as of when you opened" not in body
+    assert _call("summary", AGENT, limits, NOW) == "$7.50 a day"
 
 
 def test_a_disabled_daily_limit_reads_as_none():
-    limits = {"daily_cap_usd": 0, "spent_today_usd": None}
+    limits = {"daily_cap_usd": 0, "spent_today_usd": None, "limit_reached": False, "as_of": None}
     body = _call("body", AGENT, limits)
     assert "No daily limit" in body
     assert "set by your admin" not in body

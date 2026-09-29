@@ -15,9 +15,15 @@
  *     named. A builder refused by it read "Monthly tokens: No cap" here.
  *
  * `limits` is the page's `ag-limits-data` (app/web/router.py
- * `_daily_spend_limit`): `{daily_cap_usd, spent_today_usd}`, `null` when the
- * process has no chat config. `daily_cap_usd: 0` is "no daily limit";
- * `spent_today_usd: null` is "could not read it", never "nothing spent".
+ * `_daily_spend_limit`): `{daily_cap_usd, spent_today_usd, limit_reached,
+ * as_of}`, `null` when the process has no chat config. `daily_cap_usd: 0` is
+ * "no daily limit"; `spent_today_usd: null` is "could not read it", never
+ * "nothing spent". `limit_reached` is the server's verdict on the UNROUNDED
+ * spend — the only thing that may say "used up", because the cents shown can
+ * round up to the cap while the gate still admits a turn. The figure is a
+ * page-load snapshot for the UTC day in `as_of`; once that day is over it is
+ * dropped, and the page flips `limit_reached` itself when the gate refuses a
+ * turn (agents.html, `agnes:daily-limit-reached`).
  *
  * A separate file so tests/test_agent_boundaries_copy.py can run the shipped
  * copy under node; agents.html only composes it into BuilderShell.section.
@@ -40,20 +46,28 @@
     return cap > 0 ? cap : 0;
   }
 
-  function spentToday(limits) {
-    var s = limits ? limits.spent_today_usd : null;
-    return s == null ? null : Number(s);
+  function utcDay(ms) { return new Date(ms).toISOString().slice(0, 10); }
+
+  /* `{spent, reached}` as they stand for TODAY (UTC). A figure read on an
+     earlier UTC day belongs to a counter that has since cleared, so it — and
+     a "used up" read with it — no longer says anything about today. */
+  function today(limits, nowMs) {
+    var asOf = limits && limits.as_of ? Date.parse(limits.as_of) : NaN;
+    var now = nowMs == null ? Date.now() : nowMs;
+    if (isNaN(asOf) || utcDay(asOf) !== utcDay(now)) return { spent: null, reached: false };
+    var s = limits.spent_today_usd;
+    return { spent: s == null ? null : Number(s), reached: limits.limit_reached === true };
   }
 
   /* The value of the "Your daily AI spend" row; `null` = no row at all. */
-  function dailyValue(limits) {
+  function dailyValue(limits, nowMs) {
     if (!limits) return null;
     var cap = dailyCap(limits);
     if (!cap) return 'No daily limit';
-    var spent = spentToday(limits);
-    if (spent == null) return usd(cap) + ' a day';
-    if (spent >= cap) return 'Used up — resets at midnight UTC';
-    return usd(spent) + ' of ' + usd(cap) + ' used today';
+    var t = today(limits, nowMs);
+    if (t.reached) return 'Used up — resets at midnight UTC';
+    if (t.spent == null) return usd(cap) + ' a day';
+    return usd(t.spent) + ' of ' + usd(cap) + ' used today';
   }
 
   function note() { return 'limits it runs within'; }
@@ -64,13 +78,13 @@
   }
 
   /* The collapsed section's one-line answer: the limit most likely to bite. */
-  function summary(agent, limits) {
+  function summary(agent, limits, nowMs) {
     var cap = dailyCap(limits);
     if (cap) {
-      var spent = spentToday(limits);
-      if (spent == null) return usd(cap) + ' a day';
-      if (spent >= cap) return 'Daily limit reached';
-      return usd(spent) + ' of ' + usd(cap) + ' today';
+      var t = today(limits, nowMs);
+      if (t.reached) return 'Daily limit reached';
+      if (t.spent == null) return usd(cap) + ' a day';
+      return usd(t.spent) + ' of ' + usd(cap) + ' today';
     }
     var a = agent || {};
     return a.token_budget_monthly ? tokens(a.token_budget_monthly) + ' tokens a month' : 'No caps';
@@ -81,10 +95,11 @@
       '<span class="ag-bnd-v">' + esc(v) + '</span></div>';
   }
 
-  function body(agent, limits) {
+  function body(agent, limits, nowMs) {
     var a = agent || {};
-    var daily = dailyValue(limits);
+    var daily = dailyValue(limits, nowMs);
     var cap = dailyCap(limits);
+    var t = today(limits, nowMs);
     /* Model and budget read from the row rather than asserted — both are
        settable through the API and were once displayed as unset whatever
        they held. */
@@ -98,7 +113,9 @@
       (cap
         ? '<div class="ag-note">Everyone who chats here — with this agent, its preview, or anything else — ' +
           'has their own daily AI spend limit of ' + esc(usd(cap)) + ', set by your admin. ' +
-          'It resets at midnight UTC.</div>'
+          'It resets at midnight UTC.' +
+          (t.spent != null && !t.reached ? ' The amount used is as of when you opened this page.' : '') +
+          '</div>'
         : '') +
       /* "Scoped to each user's permissions" was false, and false in the
          direction that matters: scope resolves against the GRANTER's access,

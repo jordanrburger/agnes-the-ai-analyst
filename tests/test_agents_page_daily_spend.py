@@ -49,6 +49,15 @@ def _limits(body: str):
     return json.loads(m.group(1))
 
 
+def _today_utc(limits: dict) -> dict:
+    """``limits`` without ``as_of``, after checking it dates the figure to today (UTC)."""
+    from datetime import UTC, datetime
+
+    as_of = datetime.fromisoformat(limits["as_of"])
+    assert as_of.tzinfo is not None and as_of.astimezone(UTC).date() == datetime.now(UTC).date()
+    return {k: v for k, v in limits.items() if k != "as_of"}
+
+
 def _spend_tokens(email: str, tokens_in: int, tokens_out: int) -> None:
     """Record spend the way a finished turn does: the per-day coordination counters."""
     from app.chat.manager import _DAILY_TOKENS_TTL_SEC, ChatManager
@@ -83,7 +92,7 @@ def test_page_embeds_the_daily_cap_and_the_viewers_spend(seeded_app):
     resp = client.get("/agents", headers=_auth(seeded_app["analyst_token"]))
 
     assert resp.status_code == 200, resp.text
-    assert _limits(resp.text) == {"daily_cap_usd": 7.5, "spent_today_usd": 7.5}
+    assert _today_utc(_limits(resp.text)) == {"daily_cap_usd": 7.5, "spent_today_usd": 7.5, "limit_reached": True}
 
 
 def test_the_page_and_the_send_gate_agree_on_what_was_spent(seeded_app):
@@ -95,10 +104,26 @@ def test_the_page_and_the_send_gate_agree_on_what_was_spent(seeded_app):
     _spend_tokens(ANALYST_EMAIL, 1_000_000, 100_000)
 
     limits = _limits(client.get("/agents", headers=_auth(seeded_app["analyst_token"])).text)
-    assert limits["spent_today_usd"] >= limits["daily_cap_usd"]
+    assert limits["limit_reached"] is True
 
     with pytest.raises(RuntimeError, match="daily_budget_exhausted"):
         asyncio.run(enforce_sender_limits(client.app.state.chat_repo, config, ANALYST_EMAIL, "chat-1"))
+
+
+def test_cents_rounded_up_to_the_cap_are_not_reported_as_reached(seeded_app):
+    """$7.496 displays as $7.50, but the gate still admits a turn — so the
+    verdict must come from the unrounded figure (Devin review on #3048)."""
+    from app.chat.manager import enforce_sender_limits
+
+    client = seeded_app["client"]
+    config = _chat_state(client, 7.5)
+    _spend_tokens(ANALYST_EMAIL, 1_499_200, 0)  # 1 499 200 x $5/MTok = $7.496
+
+    limits = _limits(client.get("/agents", headers=_auth(seeded_app["analyst_token"])).text)
+
+    assert limits["spent_today_usd"] == 7.5
+    assert limits["limit_reached"] is False
+    asyncio.run(enforce_sender_limits(client.app.state.chat_repo, config, ANALYST_EMAIL, "chat-1"))
 
 
 def test_spend_is_the_viewers_own(seeded_app):
@@ -109,7 +134,7 @@ def test_spend_is_the_viewers_own(seeded_app):
 
     limits = _limits(client.get("/agents", headers=_auth(seeded_app["analyst_token"])).text)
 
-    assert limits == {"daily_cap_usd": 7.5, "spent_today_usd": 0.0}
+    assert _today_utc(limits) == {"daily_cap_usd": 7.5, "spent_today_usd": 0.0, "limit_reached": False}
 
 
 def test_a_disabled_cap_reads_as_no_limit_and_is_not_metered(seeded_app, monkeypatch):
@@ -125,7 +150,7 @@ def test_a_disabled_cap_reads_as_no_limit_and_is_not_metered(seeded_app, monkeyp
 
     limits = _limits(client.get("/agents", headers=_auth(seeded_app["analyst_token"])).text)
 
-    assert limits == {"daily_cap_usd": 0.0, "spent_today_usd": None}
+    assert limits == {"daily_cap_usd": 0.0, "spent_today_usd": None, "limit_reached": False, "as_of": None}
 
 
 def test_an_unreadable_counter_still_renders_the_page(seeded_app, monkeypatch):
@@ -142,7 +167,7 @@ def test_an_unreadable_counter_still_renders_the_page(seeded_app, monkeypatch):
     resp = client.get("/agents", headers=_auth(seeded_app["analyst_token"]))
 
     assert resp.status_code == 200, resp.text
-    assert _limits(resp.text) == {"daily_cap_usd": 7.5, "spent_today_usd": None}
+    assert _limits(resp.text) == {"daily_cap_usd": 7.5, "spent_today_usd": None, "limit_reached": None, "as_of": None}
 
 
 def test_a_chat_config_without_the_cap_leaves_the_readout_out(seeded_app):

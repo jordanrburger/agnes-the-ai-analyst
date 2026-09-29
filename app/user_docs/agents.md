@@ -48,12 +48,14 @@ access. The configuration panel is always editable by hand. Its sections:
 Try it in **Preview** before you finish. Preview is a real conversation with
 the agent, using the configuration as it stands.
 
-Preview and the builder's own conversation count against **your daily AI
-spend limit** — one limit per person, set by your admin for the whole
-workspace, covering every chat you have here. When it is used up, both stop
-answering until it resets at midnight UTC; **Boundaries** shows how much of it
-you have used today. It is not the agent's monthly token cap, which is set on
-the agent itself.
+Preview and the builder's own conversation run as chats whenever you have
+chat access, and then count against **your daily AI spend limit** — one limit
+per person, set by your admin for the whole workspace, covering every chat you
+have here. (Without chat access the builder answers through a simpler
+assistant that this limit does not meter.) When the limit is used up, both
+stop answering until it resets at midnight UTC; **Boundaries** shows how much
+of it you had used when you opened the page. It is not the agent's monthly
+token cap, which is set on the agent itself.
 
 When you are happy, **Mark ready**. An agent needs a name and a role before
 it can be marked ready. Marking it ready does two things: it puts the agent

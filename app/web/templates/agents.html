@@ -1261,6 +1261,17 @@
      `ag-limits-data`. */
   function boundariesBody() { return AgentBoundaries.body(current(), LIMITS); }
 
+  /* The gate refused a turn on the daily limit (builder_preview.js raises
+     this from the `daily_budget` frame). LIMITS is a page-load snapshot that
+     may still show headroom — take the gate's word and redraw, so the page
+     never promises a turn the gate has just refused. */
+  window.addEventListener('agnes:daily-limit-reached', function () {
+    if (!LIMITS || !(Number(LIMITS.daily_cap_usd) > 0)) return;
+    LIMITS.limit_reached = true;
+    LIMITS.as_of = new Date().toISOString();
+    renderCfgPane();
+  });
+
   /* ── Schedules — unattended runs on a cadence. CRUD rides the agent-schedules
      API (session-cookie auth, same-origin); the sweep + job machinery live
      server-side, this panel only edits the rows. */

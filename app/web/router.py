@@ -3526,7 +3526,9 @@ def _daily_spend_limit(request: Request, email: str) -> dict[str, Any] | None:
     an admin may have saved since. `None` when this process has no readable
     chat config; a cap of `0` is off and is not metered, exactly as the gate
     skips it; a failed read keeps the cap and drops the figure, because a
-    courtesy readout must not take the page down.
+    courtesy readout must not take the page down. The figure is a page-load
+    snapshot: the page redraws it as reached when the gate refuses a turn
+    (`agnes:daily-limit-reached`, js/components/builder_preview.js).
     """
     raw_cap = getattr(getattr(request.app.state, "chat_config", None), "daily_anthropic_spend_usd", None)
     try:
@@ -3534,17 +3536,29 @@ def _daily_spend_limit(request: Request, email: str) -> dict[str, Any] | None:
     except (TypeError, ValueError):
         return None
     if cap <= 0:
-        return {"daily_cap_usd": 0.0, "spent_today_usd": None}
+        return {"daily_cap_usd": 0.0, "spent_today_usd": None, "limit_reached": False, "as_of": None}
     spent: float | None = None
     repo = getattr(request.app.state, "chat_repo", None)
     if repo is not None and email:
         from app.chat import manager as chat_manager
 
         try:
-            spent = round(chat_manager.daily_spend_usd(repo, email), 2)
+            spent = chat_manager.daily_spend_usd(repo, email)
         except Exception:
             logger.warning("agents page: daily spend read failed for %s", email, exc_info=True)
-    return {"daily_cap_usd": cap, "spent_today_usd": spent}
+    if spent is None:
+        return {"daily_cap_usd": cap, "spent_today_usd": None, "limit_reached": None, "as_of": None}
+    return {
+        "daily_cap_usd": cap,
+        # Cents are for display only. Whether the limit is reached is decided
+        # on the unrounded figure with the gate's own comparison: $7.496 of a
+        # $7.50 cap reads "$7.50" and is still admitted.
+        "spent_today_usd": round(spent, 2),
+        "limit_reached": spent >= cap,
+        # The day the figure belongs to — the counter clears at midnight UTC,
+        # so a tab left open past it must stop showing yesterday's spend.
+        "as_of": datetime.now(UTC).isoformat(timespec="seconds"),
+    }
 
 
 @router.get("/skills", response_class=HTMLResponse)
