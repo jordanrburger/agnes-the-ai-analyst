@@ -126,6 +126,14 @@ describe('DataPackagesIndexRoute', () => {
     expect(screen.queryByText(/in no package/)).toBeNull()
   })
 
+  it('says so in both sections when the overview request fails', async () => {
+    mount({
+      'GET /api/admin/data-packages/overview': () => json({ detail: 'boom' }, 500),
+    })
+    const failed = await screen.findAllByText(/^Failed to load: /)
+    expect(failed).toHaveLength(2)
+  })
+
   it('titles both sections', async () => {
     mount()
     await screen.findByText('Revenue')

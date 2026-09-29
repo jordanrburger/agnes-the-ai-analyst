@@ -25,8 +25,8 @@ function headCount(n: number, noun: string): string {
   return `${n} ${noun}${n === 1 ? '' : 's'}`
 }
 
-// The React twin of admin_data_packages.html (not yet served; web/spa-routes.json
-// keeps this route `spa: false` until Task 9 flips it). One IndexPage in
+// The React twin of admin_data_packages.html, which keeps serving at
+// /_legacy/admin/data-packages for comparison. One IndexPage in
 // `sections` mode: Data Packages and Memory Domains, each its own IndexSection,
 // with the "tables outside a package" strip above both, exactly as the Jinja
 // page's `.apg-strip--warn`.
@@ -52,6 +52,9 @@ function DataPackagesIndexRoute() {
     error: q.error,
   }
   const unpackaged = q.data?.unpackaged_tables ?? []
+  // One request feeds both lists, so a failure reads in both — without it a
+  // failed load would look like an instance with nothing on it.
+  const failed = q.error ? 'Failed to load: ' + q.error.message : undefined
 
   return (
     <IndexPage
@@ -137,7 +140,7 @@ function DataPackagesIndexRoute() {
               pinnedActions: true,
               tableExtraClassName: 'adp-table',
               actionsColumn: PACKAGE_ACTIONS_COLUMN,
-              messages: { loading: 'Loading data packages…', empty: '' },
+              messages: { loading: 'Loading data packages…', empty: '', failed },
             }}
           />
           <IndexSection
@@ -175,7 +178,7 @@ function DataPackagesIndexRoute() {
               columns: DOMAIN_COLUMNS,
               rowKey: (r) => r.id,
               tableExtraClassName: 'adp-table',
-              messages: { loading: 'Loading memory domains…', empty: '' },
+              messages: { loading: 'Loading memory domains…', empty: '', failed },
             }}
           />
         </>
