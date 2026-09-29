@@ -47,6 +47,7 @@ import json
 import logging
 import math
 import re
+from collections.abc import Iterator
 from typing import Any, NamedTuple
 
 import jsonschema
@@ -180,10 +181,58 @@ _BROKEN_STRING_CONTENT_MSGS = ("Invalid control character", "Invalid \\escape", 
 #: unrelated text later" (``1e5x``), which stays the ordinary scalar-with-trailing-junk case.
 _DANGLING_NUMBER_SUFFIX_RE = re.compile(r"[.eE][+-]?\Z")
 
-#: What :func:`_inside_open_structure` counts: a bracket, or a whole JSON string (which is
-#: on one line, so a stray quote in prose cannot swallow the rest of the text) so that a
-#: bracket inside one is not a bracket.
-_BRACKET_OR_STRING_RE = re.compile(r'"(?:[^"\\\n]|\\.)*"|[\[\]{}]')
+
+def _bracket_or_string_tokens(text: str) -> Iterator[tuple[int, str]]:
+    """The brackets of ``text``, and where a whole JSON string closes, front to back: what
+    :class:`_OpenStructures` counts, so a bracket inside a string is not a bracket. A JSON
+    string is on one line (a raw ``\\n`` cannot be inside one, only an escaped ``\\n``), so a
+    stray quote in prose cannot swallow the rest of the text -- yielded as ``(position, '"')``,
+    the same as a bracket is ``(position, "[")`` etc.; the caller does not need the string's
+    own text, only that one sits there.
+
+    Used to be ``"(?:[^"\\\\\\\\n]|\\\\\\\\.)*"|[\\\\[\\\\]{}]`` matched with ``finditer`` --
+    correct, but quadratic: an answer with many escaped quotes and no genuine closer (Devin
+    Review) makes every one of them its OWN failed match attempt, each rescanning the same
+    remaining text. This scans once. The key fact that makes one pass enough: if a quote
+    fails to find a bare closer before a raw newline or the end of the text, EVERY quote
+    between it and that wall fails for the identical reason (that is exactly why the first one
+    failed) -- so once a wall is found, a quote already behind it is skipped without a new
+    scan, while the walk still visits each character once, in order, so a bracket sitting
+    inside that doomed span is still found, exactly as the regex found it too.
+    """
+    n = len(text)
+    i = 0
+    wall = -1  # up to here (exclusive), already proven: no bare closing quote exists
+    while i < n:
+        ch = text[i]
+        if ch in "[]{}":
+            yield i, ch
+            i += 1
+            continue
+        if ch != '"':
+            i += 1
+            continue
+        if i < wall:
+            i += 1
+            continue
+        j = i + 1
+        while j < n:
+            c = text[j]
+            if c == '"' or c == "\n":
+                break
+            if c == "\\":
+                if j + 1 < n and text[j + 1] != "\n":
+                    j += 2
+                    continue
+                break
+            j += 1
+        if j < n and text[j] == '"':
+            yield i, '"'
+            i = j + 1
+        else:
+            wall = j
+            i += 1
+
 
 #: How many unclosed brackets :class:`_OpenStructures` remembers (the innermost), and how many
 #: of those it judges per candidate. Both bound the work per candidate.
@@ -324,17 +373,17 @@ class _OpenStructures:
 
     def __init__(self, text: str) -> None:
         self._text = text
-        self._tokens = _BRACKET_OR_STRING_RE.finditer(text)
+        self._tokens = _bracket_or_string_tokens(text)
         self._next = next(self._tokens, None)
         self._open: list[int] = []
         self._verdicts: dict[int, tuple[str, int]] = {}
         self._budget = 6 * len(text) + 65536  # characters the forward parses may read in all
 
     def holds(self, position: int) -> bool:
-        while self._next is not None and self._next.start() < position:
-            token = self._next.group()
+        while self._next is not None and self._next[0] < position:
+            start, token = self._next
             if token in ("[", "{"):
-                self._open.append(self._next.start())
+                self._open.append(start)
                 del self._open[:-_OPEN_STRUCTURES_KEPT]
             elif token in ("]", "}") and self._open:
                 self._open.pop()

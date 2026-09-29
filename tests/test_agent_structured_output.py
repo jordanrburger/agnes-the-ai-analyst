@@ -2245,6 +2245,24 @@ def test_validate_does_not_go_quadratic_on_a_fence_that_is_never_closed():
     assert "not valid JSON" in err
 
 
+def test_validate_does_not_go_quadratic_on_repeated_escaped_quotes():
+    """Devin round 16: `_OpenStructures`'s own bracket/string scan used to be
+    `"(?:[^"\\\\\n]|\\\\.)*"|[\\[\\]{}]` matched with `finditer` -- correct, but quadratic. An
+    answer with many escaped quotes and no genuine closer makes every one of them its own
+    failed match attempt, each rescanning the same remaining text: 32,000 pairs took 15+
+    seconds pre-fix (measured), where the scan this replaced it with reads the same text
+    once. The shape: a value that opens its own line (round 15's own signal) and then holds
+    nothing but escaped quotes, never closing -- the scan still has to walk it looking for
+    the genuine close that never comes."""
+    answer = 'Working.\n{\n"pending": [\n' + ('a\\"' * 50_000)
+    started = time.monotonic()
+    ok, parsed, _ = validate(answer, _RESPONSE_FORMAT)
+    elapsed = time.monotonic() - started
+
+    assert elapsed < 2.0
+    assert ok is False and parsed is None
+
+
 @pytest.mark.parametrize(
     "answer",
     [
