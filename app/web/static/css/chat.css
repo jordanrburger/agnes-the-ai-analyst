@@ -856,6 +856,19 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
 .msg-selection-quote { display: block; margin: 0 0 6px; padding: 4px 8px; border-left: 3px solid var(--ds-border);
   color: var(--ds-text-muted); font-size: var(--ds-text-xs, 0.78rem); white-space: pre-wrap; }
 .msg-selection-question { white-space: pre-wrap; }
+/* A user row that carries attached artifacts ("+ → Artifact", #2983 PR D):
+   one text-only chip per document (title · vN) above the sender's words. */
+.msg-artifact-chips { display: flex; flex-wrap: wrap; gap: var(--space-1); margin: 0 0 6px; }
+.msg-artifact-chip { display: inline-flex; align-items: center; gap: 4px; max-width: 260px; padding: 2px 8px;
+  border: 1px solid var(--ds-border); border-radius: var(--ds-radius-pill); background: var(--ds-surface);
+  color: var(--ds-text-secondary); font-size: var(--ds-text-xs, 0.78rem); white-space: nowrap; overflow: hidden;
+  text-overflow: ellipsis; }
+.msg-artifact-chip > span { overflow: hidden; text-overflow: ellipsis; }
+.msg-artifact-chip-icon { flex: 0 0 auto; width: 12px; height: 12px; }
+/* The raw persisted text behind a split row, closed by default. */
+.msg-artifact-original { margin-top: 6px; font-size: var(--ds-text-xs, 0.78rem); color: var(--ds-text-muted); }
+.msg-artifact-original summary { cursor: pointer; }
+.msg-artifact-original__text { white-space: pre-wrap; margin: 4px 0 0; font: inherit; color: var(--ds-text-secondary); }
 /* User turns: the row hangs BELOW the bubble (absolute, pinned to its right
    edge) instead of renting a second row inside it — in flow, the opacity-0
    row still kept a one-line bubble two rows tall, and revealed it sat inside
@@ -4413,6 +4426,21 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   outline: var(--ds-focus-outline);
   outline-offset: var(--ds-focus-outline-offset);
 }
+
+/* A staged artifact ("+ → Artifact", #2983 PR D) reuses the attachment chip;
+   the thumb holds the document icon rather than a preview. */
+.cloud-chat-artifact-chip .cloud-chat-attachment-thumb svg { width: 14px; height: 14px; }
+.cloud-chat-artifact-chip .cloud-chat-attachment-name { max-width: 180px; }
+
+/* The picker's rows and search box (Dialog 5) share the previous-uploads
+   list layout; the search input follows the design-system field look. */
+.cloud-chat-artifact-search-label { display: block; margin: var(--space-2) 0 var(--space-1); font-size: var(--text-sm);
+  color: var(--ds-text-secondary); }
+.cloud-chat-artifact-search { width: 100%; box-sizing: border-box; padding: 8px 10px; border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-btn); background: var(--ds-surface); color: var(--ds-text-primary);
+  font: inherit; margin-bottom: var(--space-2); }
+.cloud-chat-artifact-search:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
+.cloud-chat-artifact-row .cloud-chat-existing-upload-meta { color: var(--ds-text-muted); }
 
 /* A file too large to reach an already-running engine-backed sandbox
    (TEAG-95). `flex: 1 0 100%` puts it on its own line under the strip's

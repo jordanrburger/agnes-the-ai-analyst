@@ -43,7 +43,10 @@ class TestOnboardingResubmitDoesNotEchoTwice:
         # …and hands the card's own bubble back in as the echo, so a failed
         # send marks that one rather than drawing the text again (Devin Review
         # on #2701, rounds 12-13).
-        assert "resubmit: (text, el) => submitUserMessage(text, { echo: false, el: el || null })," in _js()
+        assert (
+            "resubmit: (text, el, artifacts) => submitUserMessage(text, { echo: false, el: el || null, submitId: _submitIdCarrying(artifacts) }),"
+            in _js()
+        )
 
     def test_the_resolver_still_resubmits(self):
         # If the CTA stopped resubmitting, `echo: false` would be dead and the

@@ -823,6 +823,155 @@ def test_ws_stream_refuses_a_selection_on_a_plain_session(fake_provider_client: 
     assert len(calls) == 1 and calls[0][0][1] == "why?"
 
 
+def _attachable_world(monkeypatch, readable: bool):
+    """One artifact, `art_ok`/`shr_ok`, readable by grant or not at all."""
+    from tests.test_artifacts_companion_context import USER, _pub
+
+    pub = _pub(id="art_ok", share_id="shr_ok", head_version=2, title="Quarterly report")
+
+    class _Artifacts:
+        def get(self, ref):
+            return dict(pub) if ref == "art_ok" else None
+
+        def get_by_share_id(self, ref):
+            return dict(pub) if ref == "shr_ok" else None
+
+    class _Users:
+        def get_by_email(self, email):
+            return dict(USER, email=email)
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Artifacts())
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _Users())
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read" if readable else None)
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"external_access": "allow"})
+
+
+def test_ws_stream_attaches_artifacts_on_a_plain_session(fake_provider_client: TestClient, monkeypatch):
+    """ "+ → Artifact" (#2983 PR D): the `artifacts` field of a `user_msg`
+    frame is honoured on a plain session — the manager receives the
+    server-composed block ahead of the question, never the bare text or the
+    client's list."""
+    from app.chat.artifact_attachments import split_attached
+
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+    _attachable_world(monkeypatch, readable=True)
+    calls: list = []
+
+    async def _record(*args, **kwargs):
+        calls.append((args, kwargs))
+        return "msg-row-1"
+
+    monkeypatch.setattr(mgr, "send_user_message", _record)
+
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json(
+            {"type": "user_msg", "text": "summarize", "client_msg_id": "submit-art", "artifacts": [{"ref": "shr_ok"}]}
+        )
+        frame = ws.receive_json()
+        while frame["type"] != "user_message_ack":
+            assert frame["type"] != "user_message_nack", frame
+            frame = ws.receive_json()
+        assert frame["client_msg_id"] == "submit-art"
+    assert len(calls) == 1
+    parsed = split_attached(calls[0][0][1])
+    assert parsed is not None
+    assert parsed[0] == [{"ref": "shr_ok", "version": 2, "title": "Quarterly report"}] and parsed[1] == "summarize"
+
+
+def test_ws_stream_refuses_an_unreadable_artifact_without_persisting(fake_provider_client: TestClient, monkeypatch):
+    """A ref the sender may not read refuses the WHOLE message: an `error`
+    frame naming the submit (so the text goes back to the composer) that
+    names no artifact, a nack, and the manager never asked."""
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+    _attachable_world(monkeypatch, readable=False)
+    calls: list = []
+
+    async def _record(*args, **kwargs):
+        calls.append((args, kwargs))
+        return "msg-row-1"
+
+    monkeypatch.setattr(mgr, "send_user_message", _record)
+
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json(
+            {"type": "user_msg", "text": "summarize", "client_msg_id": "submit-bad", "artifacts": [{"ref": "art_ok"}]}
+        )
+        frames = []
+        frame = ws.receive_json()
+        while frame["type"] != "user_message_nack":
+            frames.append(frame)
+            frame = ws.receive_json()
+        assert frame == {"type": "user_message_nack", "client_msg_id": "submit-bad", "reason": "artifact_not_found"}
+        errors = [f for f in frames if f["type"] == "error"]
+        assert len(errors) == 1
+        assert errors[0]["kind"] == "artifact_not_found" and errors[0]["client_msg_id"] == "submit-bad"
+        assert errors[0]["persisted"] is False
+        assert "art_ok" not in errors[0]["message"] and "Quarterly" not in errors[0]["message"]
+        # A frame WITHOUT the field on the same socket still goes through.
+        ws.send_json({"type": "user_msg", "text": "plain", "client_msg_id": "submit-plain"})
+        frame = ws.receive_json()
+        while frame["type"] != "user_message_ack":
+            frame = ws.receive_json()
+    assert len(calls) == 1 and calls[0][0][1] == "plain"
+
+
+def test_ws_stream_answers_a_typed_501_frame_for_artifacts_on_the_duckdb_backend(
+    fake_provider_client: TestClient, monkeypatch
+):
+    """Review P2: on the frozen DuckDB app-state backend `artifacts_repo()`
+    raises `RequiresPostgresBackend`; uncaught on an accepted socket it
+    closed the conversation. Answered instead as an `error` naming the
+    submit (`requires_postgres_backend`, `persisted: false`) plus a nack;
+    the socket stays, a plain frame still goes through."""
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+    calls: list = []
+
+    async def _record(*args, **kwargs):
+        calls.append((args, kwargs))
+        return "msg-row-1"
+
+    mgr.send_user_message = _record  # type: ignore[method-assign]
+
+    # The sender has a user row (the resolver reads as them); the artifacts
+    # repo is the REAL factory, PG-only, which is what raises here.
+    class _Users:
+        def get_by_email(self, email):
+            return {"id": "u-alice", "email": email, "is_admin": False}
+
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _Users())
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json({"type": "user_msg", "text": "x", "client_msg_id": "s-pg", "artifacts": [{"ref": "art_1"}]})
+        frames = []
+        frame = ws.receive_json()
+        while frame["type"] != "user_message_nack":
+            frames.append(frame)
+            frame = ws.receive_json()
+        assert frame == {"type": "user_message_nack", "client_msg_id": "s-pg", "reason": "requires_postgres_backend"}
+        err = [f for f in frames if f["type"] == "error"]
+        assert len(err) == 1 and err[0]["kind"] == "requires_postgres_backend" and err[0]["persisted"] is False
+        assert "Postgres" in err[0]["message"]
+        ws.send_json({"type": "user_msg", "text": "plain", "client_msg_id": "s-plain"})
+        frame = ws.receive_json()
+        while frame["type"] != "user_message_ack":
+            frame = ws.receive_json()
+    assert len(calls) == 1 and calls[0][0][1] == "plain"
+
+
 def test_compose_user_msg_grounds_a_companion_selection_and_audits_lengths_only(monkeypatch):
     """The WS route's composer over a companion row: the persisted text is
     the grounded block ahead of the question (`app/chat/artifact_selection`),

@@ -313,22 +313,28 @@ def test_a_session_the_server_no_longer_has_is_replaced_by_a_fresh_one():
     assert out["sid"] == "s2" and out["sockets"] == 2
 
 
-def test_send_without_extras_sends_exactly_the_frame_it_always_did():
+def test_send_without_extras_sends_the_frame_it_always_did_plus_a_submit_id():
     """`send(text, extra)` grew a second argument for the artifact companion
-    page; a caller that passes none must put the byte-identical frame on the
-    socket — the two builder pages and their tests depend on it."""
+    page; a caller that passes none must put the same frame on the socket —
+    plus `client_msg_id`, the opaque per-submit id the web chat sends too,
+    which is what lets the server NAME its refusal of this submit (a
+    sender-limit nack is sent only for a frame that carries one)."""
     out = _run(
         r"""
 (async () => {
   const p = BuilderPreview({ resolveSlug: () => '' });
   const sent = p.send('hello'); await tick(); await tick();
   const ws = SOCKETS[0]; ws.open(); await sent; await tick();
-  console.log(JSON.stringify({ raw: JSON.stringify(ws.sent[0]), keys: Object.keys(ws.sent[0]) }));
+  ws.frame({ type: 'assistant_message', content: 'hi' }); await tick();
+  const again = p.send('again'); await again; await tick();
+  console.log(JSON.stringify({ frame: ws.sent[0], keys: Object.keys(ws.sent[0]), second: ws.sent[1].client_msg_id }));
 })();
 """
     )
-    assert out["raw"] == '{"type":"user_msg","text":"hello"}'
-    assert out["keys"] == ["type", "text"]
+    assert out["keys"] == ["type", "text", "client_msg_id"]
+    cmid = out["frame"].pop("client_msg_id")
+    assert isinstance(cmid, str) and 8 <= len(cmid) <= 128 and cmid != out["second"]
+    assert out["frame"] == {"type": "user_msg", "text": "hello"}
 
 
 def test_send_with_a_selection_puts_it_on_the_user_msg_frame():
@@ -343,12 +349,100 @@ def test_send_with_a_selection_puts_it_on_the_user_msg_frame():
 })();
 """
     )
+    assert isinstance(out["frame"].pop("client_msg_id"), str)
     assert out["frame"] == {
         "type": "user_msg",
         "text": "why so high?",
         "selection": {"exact": "US revenue", "prefix": "the ", "suffix": " bar"},
     }
     assert out["shown"] == ["why so high?"]
+
+
+# ---------------------------------------------------------------------------
+# A submit the server refused BEFORE persisting it comes back to the page
+# ---------------------------------------------------------------------------
+
+_REFUSAL_PAGE = r"""
+const REFUSED = [];
+const p = BuilderPreview({ resolveSlug: () => '', onRefused: (text, extra) => REFUSED.push([text, extra || null]) });
+const sel = { exact: 'US revenue', prefix: '', suffix: '' };
+const sent = p.send('why so high?', { selection: sel }); await tick(); await tick();
+const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+const cmid = ws.sent[0].client_msg_id;
+const shownAfterSend = p.state.msgs.map((m) => m.text);
+"""
+
+
+def test_a_sender_limit_nack_takes_the_undelivered_row_back_and_hands_the_draft_to_the_page():
+    """The row pushed at send time stood for a message the server never
+    persisted: after the nack it is gone from the transcript, the text is
+    the pane's draft again and `onRefused` gets text + extra so the page can
+    put the composer and its staged chip back. The composer is unlocked."""
+    out = _run(
+        "(async () => {"
+        + _REFUSAL_PAGE
+        + r"""
+  ws.frame({ type: 'user_message_nack', client_msg_id: cmid, reason: 'sender_limit' });
+  console.log(JSON.stringify({ shownAfterSend, shown: p.state.msgs.map((m) => m.text), draft: p.state.draft,
+    refused: REFUSED, err: p.state.err, errKind: p.state.errKind, busy: p.state.busy }));
+})();
+"""
+    )
+    assert out["shownAfterSend"] == ["why so high?"] and out["shown"] == []
+    assert out["draft"] == "why so high?"
+    assert out["refused"] == [["why so high?", {"selection": {"exact": "US revenue", "prefix": "", "suffix": ""}}]]
+    assert out["errKind"] == "sender_limit" and out["busy"] is False
+    assert "limit" in out["err"].lower()
+
+
+def test_the_specific_error_frame_is_not_overridden_by_the_generic_nack_that_follows():
+    """A sender limit arrives as TWO frames: the manager's `error` naming the
+    limit (`daily_budget`), then the route's nack naming only `sender_limit`.
+    The sentence the reader keeps is the specific one; the row is taken back
+    exactly once and the page told once."""
+    out = _run(
+        "(async () => {"
+        + _REFUSAL_PAGE
+        + r"""
+  ws.frame({ type: 'error', kind: 'daily_budget', message: 'Daily spend cap of $10.00 reached. Try again tomorrow.' });
+  const afterError = { shown: p.state.msgs.map((m) => m.text), err: p.state.err, refused: REFUSED.length };
+  ws.frame({ type: 'user_message_nack', client_msg_id: cmid, reason: 'sender_limit' });
+  console.log(JSON.stringify({ afterError, shown: p.state.msgs.map((m) => m.text), err: p.state.err,
+    errKind: p.state.errKind, refused: REFUSED.length, draft: p.state.draft }));
+})();
+"""
+    )
+    assert out["afterError"]["shown"] == [] and out["afterError"]["refused"] == 1
+    assert "Today's chat spending limit" in out["afterError"]["err"]
+    assert out["err"] == out["afterError"]["err"] and out["errKind"] == "daily_budget"
+    assert out["shown"] == [] and out["refused"] == 1 and out["draft"] == "why so high?"
+
+
+def test_an_error_naming_the_submit_before_persist_takes_it_back_but_a_turn_error_does_not():
+    """`persisted: false` + this submit's id (the artifact-attachment
+    refusal, `delivery_failed` before the row) means the message never
+    landed. An engine error mid-turn — no submit id, or the row persisted —
+    is about the answer, and the question stays in the transcript."""
+    out = _run(
+        "(async () => {"
+        + _REFUSAL_PAGE
+        + r"""
+  ws.frame({ type: 'error', kind: 'artifact_not_found', client_msg_id: cmid, persisted: false, message: 'One of the attached artifacts could not be found.' });
+  const takenBack = { shown: p.state.msgs.map((m) => m.text), refused: REFUSED.length, err: p.state.err };
+  const sent2 = p.send('second'); await sent2; await tick();
+  ws.frame({ type: 'error', kind: 'engine_error', message: 'the model failed mid-answer' });
+  const midTurn = { shown: p.state.msgs.map((m) => m.text), refused: REFUSED.length };
+  const sent3 = p.send('third'); await sent3; await tick();
+  ws.frame({ type: 'error', kind: 'delivery_failed', client_msg_id: ws.sent[2].client_msg_id, persisted: true, message: 'x' });
+  const persisted = { shown: p.state.msgs.map((m) => m.text), refused: REFUSED.length };
+  console.log(JSON.stringify({ takenBack, midTurn, persisted }));
+})();
+"""
+    )
+    assert out["takenBack"]["shown"] == [] and out["takenBack"]["refused"] == 1
+    assert out["takenBack"]["err"] == "One of the attached artifacts could not be found."
+    assert out["midTurn"]["shown"] == ["second"] and out["midTurn"]["refused"] == 1
+    assert out["persisted"]["shown"] == ["second", "third"] and out["persisted"]["refused"] == 1
 
 
 def test_a_companion_access_refusal_reads_as_a_closed_conversation():
@@ -486,3 +580,34 @@ def test_an_assistant_frame_keeps_its_sources_on_the_message():
         },
         {"role": "assistant", "text": "Two."},
     ]
+
+
+def test_a_late_nack_for_an_earlier_submit_does_not_retract_the_current_one():
+    """Devin: `takeBack` ignored the nack's `client_msg_id`, so a nack for
+    submit A arriving after B was sent retracted B. A nack naming another
+    submit is ignored; one naming the pending submit — or carrying no id
+    (an older server) — takes it back."""
+    out = _run(
+        r"""
+(async () => {
+  const REFUSED = [];
+  const p = BuilderPreview({ resolveSlug: () => '', onRefused: (t) => REFUSED.push(t) });
+  const sent = p.send('first'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  const idA = ws.sent[0].client_msg_id;
+  ws.frame({ type: 'assistant_message', content: 'ok' }); await tick();
+  const sent2 = p.send('second'); await sent2; await tick();
+  const idB = ws.sent[1].client_msg_id;
+  ws.frame({ type: 'user_message_nack', client_msg_id: idA, reason: 'sender_limit' });
+  const afterStale = { shown: p.state.msgs.map((m) => m.text), refused: REFUSED.slice(), pending: !!p.state.pending };
+  ws.frame({ type: 'user_message_nack', client_msg_id: idB, reason: 'sender_limit' });
+  const afterOwn = { shown: p.state.msgs.map((m) => m.text), refused: REFUSED.slice() };
+  const sent3 = p.send('third'); await sent3; await tick();
+  ws.frame({ type: 'user_message_nack', reason: 'companion_access' });
+  console.log(JSON.stringify({ afterStale, afterOwn, noId: { shown: p.state.msgs.map((m) => m.text), refused: REFUSED } }));
+})();
+"""
+    )
+    assert out["afterStale"] == {"shown": ["first", "ok", "second"], "refused": [], "pending": True}
+    assert out["afterOwn"] == {"shown": ["first", "ok"], "refused": ["second"]}
+    assert out["noId"] == {"shown": ["first", "ok"], "refused": ["second", "third"]}

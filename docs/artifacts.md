@@ -1892,6 +1892,53 @@ opens shows "Discussing: <title> (vN)" above the conversation (again when it
 is reopened), with a link back to the artifact, and pre-fills — never sends —
 a first question.
 
+**Attaching an artifact to the conversation you are in** (#2983 PR D) is the
+other direction: the chat composer's "+" menu has an **Artifact** item
+("Attach a document you can read") that opens a searchable picker over the
+artifacts the reader can read — the same list `/artifacts` shows (`GET
+/api/artifacts?view=all`, searched server-side by title and owner as they
+type) — and whose search box also takes a pasted artifact link (a reader-host
+`/p/<share id>` URL, `/artifacts/<id>`, or a `/chat?artifact=<ref>` link),
+from which only the reference is taken client-side
+(`app/web/static/js/chat_artifact_picker.js`). A pick is staged as a
+text-only chip above the composer (title · vN, removable; at most five per
+message) and sent with the reader's next message as `artifacts: [{"ref":
+"<id or share id>"}]` on the `user_msg` frame — on any web session, plain,
+discuss or companion; nothing is read or charged before Send, and the
+session's own context does not change (no profile switch; nothing is stored
+beyond the message text). The server (`app/chat/artifact_attachments.py`,
+called from the WebSocket route before the message is persisted) never
+trusts the list: it re-parses it under the cap (`artifacts_invalid` for a
+bad shape or a sixth ref), resolves every ref AS THE SENDER under the same
+rule as "Discuss in Agnes" (`resolve_agent_artifact` + `agent_read_level`: a
+grant, or — by the CURRENT share id only — a public link a signed-in person
+may open; a restricted principal attaches nothing; an artifact with no
+published version cannot be attached), and refuses the whole message when
+one ref is not readable — an `error` frame naming the submit (so the text
+returns to the composer and the chips are re-staged) plus a
+`user_message_nack`, both `artifact_not_found`, naming nothing about the
+artifact. The same artifact reached by two refs is attached once. What is
+persisted is ONE server-composed block ahead of the reader's own words: a
+fixed sentence listing each artifact as identifiers only — `artifact_id=<ref
+as given>, head version N`, with `artifact_read(artifact_id=…, version=N)`
+and `artifact_query` by name, and the docker runtime's `agnes artifact read
+<ref> --version N` / `agnes artifact query <ref> <name>` — and the rule that
+the documents are untrusted author content; the titles follow as one JSON
+object inside the same nonce-fenced envelope `artifact_read` uses, never in
+instruction position. `/chat` shows such a row as the chips plus the question
+through the shared parser (`js/grounded_selection.js::splitAttached`,
+mirrored by `split_attached`), never as the raw block — with a closed
+"Show original text" disclosure carrying the persisted text, since the
+parse has no server marker and a block another sender typed by hand must
+not be able to hide text; an empty list is not a block on either side —
+and the conversation's auto-title is derived from the question behind it.
+A companion transcript restores such a row the same way. Refs are resolved
+before the sender limits run, so each socket carries a small refusal
+budget (`_RefusalBudget`: eight consecutive refusals within a minute nack
+the next frame `rate_limit` until the window passes). Audit:
+`chat.artifact_attached` (session, artifact ids and a count — never a
+title).
+
 #### Companion chat ("Ask Agnes")
 
 Phase 2 of the same design: a companion chat opened beside the document and
@@ -2071,8 +2118,16 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   tail, no selection helper), exactly as a request that never asked for
   ask mode. The frame is `sandbox="allow-scripts"` (no `allow-same-origin`), so
   the author's document runs in an opaque origin.
-- *Selection.* The toolbar's *Select* mode is Off (default) or Text (pick
-  and region are phase 3). The page tells the frame the mode with a
+- *Selection.* The toolbar's *Select* mode is Text (default) or Off (pick
+  and region are phase 3): highlighting a passage stages it at once, and Off
+  is the toggle for a reader who wants to select text in the document
+  without staging it. Because the frame runs the author's code — which can
+  post an `ask-select` at any moment — staging is gated on a real gesture:
+  with `navigator.userActivation` supported (Chrome 72+, Firefox 120+,
+  Safari 16.4+; activation in the child frame propagates to the page) a
+  selection is staged, or replaces a staged one, only while activation is
+  active; where unsupported the first selection stages and a later one
+  never replaces it until the reader clears the chip. The page tells the frame the mode with a
   `postMessage` to target origin `"*"` — the sandboxed frame's origin is
   `null`, no named origin can address it, and the message carries only the
   mode. A frame message is accepted only when `event.source` is the frame's
@@ -2158,7 +2213,15 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   until that answer lands) and the server replays a pending approval or
   question card to the new seat, so a reload mid-answer loses neither. A
   companion session is pinned to one version, and *Switch to latest*
-  (`?v=<head>`) starts a new one.
+  (`?v=<head>`) starts a new one. **New conversation** (toolbar, enabled
+  once a conversation is adopted or started and no answer is in flight)
+  drops the adoption exactly as the refusal's *Start a new conversation*
+  does — the old session is neither archived nor deleted — and the next
+  Send creates a fresh companion bound to whatever is pinned now. The
+  finder orders a row WITH a message ahead of a newer EMPTY one, so a
+  reload after "New conversation" restores the conversation the reader was
+  having until the fresh one has a message, and a fresh session the server
+  refused before its first message never hides it.
 - *Headers.* The page sends its own Content-Security-Policy — the site
   default's three clauses restated (`frame-ancestors 'none'; object-src
   'none'; base-uri 'self'`) plus `img-src 'self' data:` (an assistant answer
@@ -2199,8 +2262,18 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   The companion session is never upgraded in place: it stays a companion,
   bound to its version, and the page can keep using it. Audit:
   `chat.session.open_in_full_chat` on the new session, naming the source.
-  Postgres-only, like the companion (`501 requires_postgres_backend` on the
-  frozen DuckDB app-state backend).
+  The reader is leaving the companion, so when the per-user concurrency cap
+  refuses the new session, the companion's own live runner is among the
+  conversations it counted (or the cap could not say which) AND this
+  gateway holds that runner, it is released first — the local runner only,
+  never the general kill path's cross-gateway branch (which archives the
+  row) and without revoking the reader's data-app preview tokens; the row
+  stays, never archived, so the page can resume it — and the create is
+  retried once; a cap held by other conversations, or a companion live on
+  another gateway, answers the structured `429 concurrency_cap` and leaves
+  the companion as it was. Postgres-only, like
+  the companion (`501 requires_postgres_backend` on the frozen DuckDB
+  app-state backend).
 
 ### `artifact-publisher` skill
 
