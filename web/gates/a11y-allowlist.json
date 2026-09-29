@@ -1713,11 +1713,6 @@
     ],
     "/admin/studio": [
       {
-        "id": "button-name",
-        "target": "#userMenuTrigger",
-        "reason": "the rail's icon-only user-menu button has no accessible name — same shared nav-rail markup as the collapsed rail links, and the same one-place fix."
-      },
-      {
         "id": "color-contrast",
         "target": ".app-avatar",
         "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
