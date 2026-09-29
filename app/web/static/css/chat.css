@@ -736,6 +736,10 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   font-size: 0.85em;
 }
 .msg-unsent__label { font-weight: 600; }
+/* A Restore that could not go through says why, on the row. */
+.msg-unsent__note { color: var(--ds-accent-warn-ink); }
+/* The artifact strip over its cap (a restore that dropped nothing): the sentence that says what to remove. */
+.cloud-chat-artifact-overcap { color: var(--ds-accent-warn-ink); font-size: 0.85em; align-self: center; }
 
 .msg-body :first-child { margin-top: 0; }
 .msg-body :last-child  { margin-bottom: 0; }

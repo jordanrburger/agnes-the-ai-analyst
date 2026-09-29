@@ -2000,10 +2000,12 @@ rule as "Discuss in Agnes" (`resolve_agent_artifact` + `agent_read_level`: a
 grant, or — by the CURRENT share id only — a public link a signed-in person
 may open; a restricted principal attaches nothing; an artifact with no
 published version cannot be attached), and refuses the whole message when
-one ref is not readable — an `error` frame naming the submit (so the text
-returns to the composer and the chips are re-staged) plus a
-`user_message_nack`, both `artifact_not_found`, naming nothing about the
-artifact. The same artifact reached by two refs is attached once. What is
+one ref is not readable — an `error` frame naming the submit (the page
+keeps the message as a *Not sent* row that owns its text, chips and files,
+with **Restore** — all or nothing, never over the caps beside what is
+staged since — and **Discard**; nothing moves into the composer on its own)
+plus a `user_message_nack`, both `artifact_not_found`, naming nothing about
+the artifact. The same artifact reached by two refs is attached once. What is
 persisted is ONE server-composed block ahead of the reader's own words: a
 fixed sentence listing each artifact as identifiers only — `artifact_id=<ref
 as given>, head version N`, with `artifact_read(artifact_id=…, version=N)`
