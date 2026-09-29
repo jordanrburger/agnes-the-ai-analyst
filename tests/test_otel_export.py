@@ -251,6 +251,8 @@ def test_clearing_the_instance_endpoint_falls_back_to_the_environment(runtime_ot
         "https://user:pass@collector.example",
         "https://collector.example/base?key=v",
         "https://collector.example/base#frag",
+        "https://[invalid",
+        "https://collector.example:99999",
     ],
 )
 def test_an_endpoint_the_instance_cannot_send_to_is_off(runtime_otel, endpoint):

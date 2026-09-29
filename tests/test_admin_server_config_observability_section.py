@@ -94,6 +94,8 @@ def test_everything_but_the_endpoint_is_refused(seeded_app, patch):
         "https://user:pass@collector.example.com",
         "https://collector.example.com/base?key=v",
         "https://collector.example.com/base#frag",
+        "http://[invalid",
+        "https://collector.example.com:99999",
     ],
 )
 def test_an_endpoint_that_is_not_an_http_url_is_refused(seeded_app, endpoint):

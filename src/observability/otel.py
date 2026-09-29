@@ -184,9 +184,15 @@ def _vault_headers() -> str:
 def endpoint_refusal(url: str) -> str | None:
     """Why ``url`` cannot be the instance's collector, or ``None``. It must be
     an https URL with a host and no credentials, query or fragment: the vault
-    headers are sent to it, and ``/v1/<signal>`` is appended to its path."""
-    parts = urlsplit(url)
-    if parts.scheme != "https" or not parts.hostname:
+    headers are sent to it, and ``/v1/<signal>`` is appended to its path.
+    Never raises: a URL the parser rejects is refused like any other."""
+    try:
+        parts = urlsplit(url)
+        host = parts.hostname
+        _ = parts.port
+    except ValueError:
+        return "is not a valid URL"
+    if parts.scheme != "https" or not host:
         return "must be an https URL with a host"
     if parts.username is not None or parts.password is not None:
         return "must not carry credentials; the auth headers are a vault secret"
