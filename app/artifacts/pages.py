@@ -1122,6 +1122,16 @@ def versions_page(
 # ---------------------------------------------------------------------------
 
 
+#: The iframe ``sandbox`` of the two reader-host pages that embed
+#: ``/review/frame`` (review, visual diff). ``allow-popups`` +
+#: ``allow-popups-to-escape-sandbox`` let a link in the document open as an
+#: ordinary new tab (``review-helper.js`` sends every non-fragment link
+#: there): a link navigating the frame itself lands on a page that refuses
+#: to be framed. Never ``allow-same-origin`` — that would hand author script
+#: this page's DOM and the reader's session.
+REVIEW_FRAME_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox"
+
+
 def review_page(
     share_id: str,
     title: str,
@@ -1165,7 +1175,7 @@ def review_page(
 <div class="rv-body">
 <div class="rv-doc">
 <iframe id="rv-frame" title="{html.escape(title, quote=True)}"
-  sandbox="allow-scripts" src="{frame_src}"></iframe>
+  sandbox="{REVIEW_FRAME_SANDBOX}" src="{frame_src}"></iframe>
 </div>
 <aside class="rv-side" id="rv-side">
 <h2>who you are</h2>
@@ -1256,7 +1266,7 @@ def visual_diff_page(
             '<section class="vd-pane">'
             f'<div class="vd-head">{_badge(f"v{number}", "version")}'
             f'<span class="vd-title">{html.escape(title or "untitled")}</span></div>'
-            f'<iframe id="vd-{side}" name="{side}" sandbox="allow-scripts" '
+            f'<iframe id="vd-{side}" name="{side}" sandbox="{REVIEW_FRAME_SANDBOX}" '
             f'title="{html.escape(f"v{number} — {title}", quote=True)}" '
             f'src="/p/{safe_id}/review/frame?v={int(number)}"></iframe>'
             "</section>"

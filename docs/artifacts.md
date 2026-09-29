@@ -46,7 +46,13 @@ a second, host-routed router answers `/p/{share_id}` and friends on
 
 - `google_storage_bucket.artifacts` — versioned, uniform bucket-level
   access, 30-day soft-delete, a lifecycle rule purging noncurrent object
-  versions after 30 days.
+  versions after 30 days. Named
+  `agnes-<customer_name>-artifacts-<8 random hex characters>` (read it from
+  the `artifacts_bucket_name` output): bucket names are one global namespace,
+  so a name derived from `customer_name` alone could already be held by
+  another deployment or a third party, and the apply would fail with `409`.
+  A bucket created before module `infra-v1.40.0` keeps its unsuffixed name —
+  the module ignores name changes on it rather than replacing it.
 - `google_storage_hmac_key.artifacts` — an S3-compatible (SigV4) key pair
   on the VM's own service account, scoped to that bucket only
   (`roles/storage.objectAdmin` on the bucket, nothing project-wide).
@@ -1442,7 +1448,12 @@ loop, and the reader host's `/context` (`comments` and `roles` sections) and
   once and accept the certificate.
 - The retention cap (`max_live_versions` 50) never evicts silently — a write past the cap is `409 retention_full` with a hint.
 - **Review**: `/p/{share_id}/review` embeds the requested version live,
-  scripts running, inside a sandboxed same-host iframe. Its side list shows
+  scripts running, inside a sandboxed same-host iframe
+  (`allow-scripts allow-popups allow-popups-to-escape-sandbox`, never
+  `allow-same-origin`). A link in the document opens in a new tab —
+  `review-helper.js` sends every http(s) link that is not a same-document
+  fragment there, because a link navigating the frame lands on a page that
+  refuses to be framed; the visual diff's two frames behave the same. Its side list shows
   both kinds of comment with their status (Editors get *Addressed in vN* /
   *Dismiss* / *Reopen*, an author *Withdraw*), plus a box for a document
   comment. Selecting text posts `{exact, prefix, suffix}` up to the parent
@@ -2000,10 +2011,12 @@ rule as "Discuss in Agnes" (`resolve_agent_artifact` + `agent_read_level`: a
 grant, or — by the CURRENT share id only — a public link a signed-in person
 may open; a restricted principal attaches nothing; an artifact with no
 published version cannot be attached), and refuses the whole message when
-one ref is not readable — an `error` frame naming the submit (so the text
-returns to the composer and the chips are re-staged) plus a
-`user_message_nack`, both `artifact_not_found`, naming nothing about the
-artifact. The same artifact reached by two refs is attached once. What is
+one ref is not readable — an `error` frame naming the submit (the page
+keeps the message as a *Not sent* row that owns its text, chips and files,
+with **Restore** — all or nothing, never over the caps beside what is
+staged since — and **Discard**; nothing moves into the composer on its own)
+plus a `user_message_nack`, both `artifact_not_found`, naming nothing about
+the artifact. The same artifact reached by two refs is attached once. What is
 persisted is ONE server-composed block ahead of the reader's own words: a
 fixed sentence listing each artifact as identifiers only — `artifact_id=<ref
 as given>, head version N`, with `artifact_read(artifact_id=…, version=N)`
@@ -2695,7 +2708,7 @@ reader response that carries author content (verbatim, `app/artifacts/
 headers.py::CONTENT_CSP`):
 
 ```
-Content-Security-Policy: sandbox allow-scripts allow-popups allow-downloads; default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+Content-Security-Policy: sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads; default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
 X-Frame-Options: DENY
 X-Content-Type-Options: nosniff
 X-DNS-Prefetch-Control: off
@@ -2718,16 +2731,32 @@ main session cookie is scoped to the parent domain, so a request the
 document causes towards the main origin does carry an Admin reader's
 `access_token` (`SameSite=Lax` treats a sibling sub-domain as same-site).
 It still cannot change anything: the document cannot submit a form
-(`sandbox` without `allow-forms`, `form-action 'none'`; popups inherit the
-sandbox) or `fetch` the main origin (`connect-src`), so the only request it
-can cause there is a top-level GET navigation, and main-origin GETs do not
+(`sandbox` without `allow-forms`, `form-action 'none'`) or `fetch` the main
+origin (`connect-src`), so the only request it can cause there is a GET
+navigation, and main-origin GETs do not
 mutate (logout is GET-confirm / POST-act; the MCP OAuth callback checks a
 signed, single-use, user-bound state). Every cookie-authenticated
 `POST`/`PUT`/`PATCH`/`DELETE` that a browser labels `Sec-Fetch-Site:
 same-site|cross-site` (or carries a foreign `Origin`) is refused by
 `CsrfOriginMiddleware` before any route runs, and HTML form POSTs also need
 the double-submit `web_csrf` token. Pinned by
-`tests/test_artifacts_reader_host_cannot_csrf_main_origin.py`. Keep the
+`tests/test_artifacts_reader_host_cannot_csrf_main_origin.py`, which sweeps
+every mutating route the app registers.
+
+A tab the document opens (`target="_blank"`, `window.open`) is an ordinary
+tab: `allow-popups-to-escape-sandbox` (2026-09-29). Before it the new tab
+inherited the opaque origin, so an Agnes page opened from an artifact could
+not reach its own API ("Couldn't load your conversations") and a reader-host
+page refused to open at all (its `Cross-Origin-Opener-Policy` against a
+sandboxed opener). The trade is deliberate: the 2026-09-24 audit's "not even
+a popup can submit a form" no longer holds, so a page opened from an artifact
+is exactly as capable as a link the reader follows from an e-mail, and the
+origin gate above is what refuses a cookie-borne state change from it. It
+widens no data channel — the sandboxed document could always navigate a tab
+to a URL carrying data. A separate registrable domain for author content
+(what claude.ai does with `*.claudeusercontent.com`) would make the browser
+itself keep the session cookie off such requests; it is the recorded target
+if artifacts ever gain write actions or forms. Keep the
 reader host out of `CORS_ORIGINS` and `AGNES_CSRF_ORIGIN_ENFORCE` on — either
 would reopen this.
 

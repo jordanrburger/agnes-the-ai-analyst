@@ -52,7 +52,7 @@ def test_content_routes_carry_sandbox_csp(reader_client, path):
     response = reader_client.get(path.format(s=SHARE))
     assert response.status_code == 200, response.text
     csp = response.headers["content-security-policy"]
-    assert csp.startswith("sandbox allow-scripts allow-popups allow-downloads;")
+    assert csp.startswith("sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads;")
     # The absence of allow-same-origin is the whole mechanism: without it
     # every document gets an opaque origin and cannot read its neighbours'
     # DOM, cookies or storage despite sharing a hostname.
