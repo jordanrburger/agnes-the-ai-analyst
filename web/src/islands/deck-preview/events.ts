@@ -1,6 +1,8 @@
 /** The host contract with the Jinja chat page (ADR-FE-7 rule 2). chat.js
- *  dispatches OPEN / CLOSE; the island answers with SHOWN; the rest are events
- *  the page already emits. */
+ *  dispatches OPEN / CLOSE; the island answers with SHOWN and asks the page's
+ *  file preview for a deck's text with FILE_PREVIEW; the rest are events the
+ *  page already emits. The island never reaches into the page's globals or
+ *  classes: what the page does about an event is the page's. */
 export const OPEN = 'agnes:deck-preview-open'
 export const CLOSE = 'agnes:deck-preview-close'
 /** island → host: which deck the pane shows now (`{ chatId, path }`), or
@@ -8,6 +10,9 @@ export const CLOSE = 'agnes:deck-preview-close'
 export const SHOWN = 'agnes:deck-preview-shown'
 /** host → island: the chat's decks changed (a turn wrote one), `{ chatId, decks }`. */
 export const DECK_LIST = 'agnes:deck-list'
+/** island → host: open this file in the page's file-preview modal
+ *  (app/web/static/js/file_preview.js), detail = that modal's options. */
+export const FILE_PREVIEW = 'agnes:file-preview-open'
 export const TURN_END = 'agnes:turn-end'
 export const SESSION_OPEN = 'agnes:session-open'
 export const SIDE_PANEL_OPEN = 'chat:side-panel-open'

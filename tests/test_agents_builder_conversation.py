@@ -14,7 +14,10 @@ server-side half — what a turn is allowed to write — is
 
 from __future__ import annotations
 
+import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -90,7 +93,11 @@ class TestTheConversationWritesTheConfiguration:
         assert "method: 'PUT'" in body
         assert "/api/v1/agents/" in body
         assert "if (updated && updated.slug) a.slug = updated.slug;" in body
-        assert "setBaseline();" in body, "a successful save does not reset the dirty baseline"
+        # The baseline resets to what the request SENT, so an edit typed
+        # during the PUT stays unsaved (behaviour pinned in
+        # test_agents_preview_is_a_live_chat.py::test_an_edit_during_the_save_stays_unsaved).
+        assert "var sentSnap = snapshot(a);" in body
+        assert "if (current() === a) baseline = sentSnap;" in body, "a successful save does not reset the dirty baseline"
 
     def test_the_history_sent_excludes_the_message_being_answered(self, markup):
         """`conv` already has the new turn pushed onto it; sending it whole
@@ -379,3 +386,43 @@ class TestTheHeaderVerbsFollowTheAgentsLife:
         the first time."""
         sel = re.search(r"var t = e\.target\.closest\('([^']*)'\)", markup)
         assert sel and "[data-ag-save]" in sel.group(1)
+
+
+class TestASendClickKeepsTheBoxFocused:
+    """#2823 item 4: the text box lost focus while the agent was thinking. A
+    click on Send or Stop focuses that button, which the busy toggle then
+    hides (`data-busy`), so the focus fell to the page body. Enter never moved
+    it; a click now hands it back to the composer."""
+
+    def test_focus_composer_focuses_an_enabled_box_only(self, markup):
+        fn = re.search(r"(  function focusComposer\(kind\) \{.*?\n  \})", markup, re.DOTALL)
+        assert fn, "focusComposer not found"
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node not available")
+        script = fn.group(1) + r"""
+const focused = [];
+let box = { disabled: false, focus() { focused.push('box'); } };
+const builderView = { querySelector: (sel) => (sel.indexOf('data-ag-comp') >= 0 ? box : null) };
+focusComposer('create');
+box.disabled = true; focusComposer('create');
+box = null; focusComposer('create');
+console.log(JSON.stringify({ focused }));
+"""
+        out = subprocess.run([node, "-e", script], capture_output=True, text=True)
+        assert out.returncode == 0, out.stderr
+        assert json.loads(out.stdout.strip().splitlines()[-1]) == {"focused": ["box"]}
+
+    def test_the_send_and_stop_clicks_refocus_the_box(self, markup):
+        stop = re.search(r"if \(t\.hasAttribute\('data-ag-stop'\)\) \{(.*?)\n    \}", markup, re.DOTALL)
+        send = re.search(r"if \(t\.hasAttribute\('data-ag-send'\)\) \{(.*?)\n    \}", markup, re.DOTALL)
+        assert stop and "focusComposer(stopKind);" in stop.group(1)
+        assert send and "focusComposer(t.getAttribute('data-ag-send'));" in send.group(1)
+
+    def test_a_landed_reply_ends_the_turn_before_the_merge_repaints(self, markup):
+        """`mergePatch` → `touch()` can repaint the pane; the busy row must
+        already be gone, or the kept stream and the final row both render."""
+        fn = re.search(r"function engineReplyText\(a, raw\) \{(.*?)\n  \}", markup, re.DOTALL)
+        ok = fn.group(1).split("}, function (err) {")[0]
+        assert ok.index("convBusy = false;") < ok.index("mergePatch(a, body.patch || {}, sent);")
+
