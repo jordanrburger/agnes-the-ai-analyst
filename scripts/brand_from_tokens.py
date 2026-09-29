@@ -13,6 +13,18 @@ Key responsibilities:
 - Project those tokens onto the brand-registry colour vocabulary
   (``PAPER_TO_REGISTRY``) as "R G B" triplets and carry every hex token
   verbatim under ``extensions.agnes.tokens``.
+- Do the same for the two ``:root[data-theme="dark"]`` blocks (a small
+  resource-kind-colour block and the shared dark palette) to build
+  ``theme.colorsDark`` — partially: a registry colour whose dark source does
+  not resolve to a clean hex (or is not redeclared at all, so the cascade
+  would inherit the light value anyway) is simply left out, which
+  ``colorSetPartial`` in brand.schema.json allows by design.
+- Pull ``theme.typography``, ``theme.shadows`` (light-mode) straight out of
+  the paper block's own declarations, and ``theme.typography.fontMono`` from
+  the theme-independent base block (declared once, no per-theme override).
+  ``theme.radii`` comes from style-custom.css's ``--radius-*`` — a different
+  file because the radius scale predates ``design-tokens.css`` and still
+  lives with the Jinja chrome's own stylesheet.
 - Write ``app/brand_assets/agnes-paper.json`` deterministically, or verify it
   with ``--check`` (exit 1 when stale).
 
@@ -21,12 +33,15 @@ Design constraints:
   ``brand_to_ds_overrides()`` on this file reproduces the paper values
   exactly (tests/test_branding.py::test_default_brand_is_identity_over_paper_tokens).
 - Non-hex values (rgba shadows, the font stack, ``var()`` aliases) are
-  deliberately left out — they have no registry counterpart and the chrome
-  keeps reading them from the stylesheet. A token the REGISTRY maps is the
-  exception: if its winning declaration is not a plain hex, generation fails
-  loudly rather than falling back to an earlier hex the browser ignores,
-  which would let ``--check`` pass against a colour nothing renders.
-- Never edit the generated file by hand; change the stylesheet or this
+  deliberately left out of ``colors``/``colorsDark`` — they have no registry
+  counterpart there and the chrome keeps reading them from the stylesheet. A
+  token the REGISTRY maps is the exception for `colors` (light): if its
+  winning declaration is not a plain hex, generation fails loudly rather than
+  falling back to an earlier hex the browser ignores, which would let
+  ``--check`` pass against a colour nothing renders. `colorsDark` is partial
+  by contract, so the same situation there is a silent omission, not a
+  failure — see ``build_colors_dark``.
+- Never edit the generated file by hand; change the stylesheet(s) or this
   mapping and regenerate.
 """
 
@@ -40,14 +55,19 @@ from pathlib import Path
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 TOKENS_CSS_PATH = REPO_ROOT / "app" / "web" / "static" / "css" / "design-tokens.css"
+STYLE_CUSTOM_CSS_PATH = REPO_ROOT / "app" / "web" / "static" / "style-custom.css"
 DEFAULT_BRAND_PATH = REPO_ROOT / "app" / "brand_assets" / "agnes-paper.json"
 
 _PAPER_BLOCK_RE = re.compile(r':root\[data-theme="paper"\]\s*\{(.*?)\}', re.DOTALL)
+_DARK_BLOCK_RE = re.compile(r':root\[data-theme="dark"\]\s*\{(.*?)\}', re.DOTALL)
 #: One custom-property declaration. The leading anchor is load-bearing: without
 #: it ``--old--ds-primary`` matches as ``--ds-primary``, and the brand then
 #: claims a colour the stylesheet never assigns to that name.
 _DECL_RE = re.compile(r"(?:^|[;{])\s*(--ds-[a-z0-9-]+)\s*:\s*([^;]+?)\s*(?=;|$)", re.MULTILINE)
 _HEX_RE = re.compile(r"^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$")
+_VAR_REF_RE = re.compile(r"^var\((--ds-[a-z0-9-]+)\)$")
+_FONT_MONO_RE = re.compile(r"--ds-font-mono:\s*([^;]+);")
+_RADIUS_RE = {key: re.compile(rf"--radius-{key}:\s*([^;]+);") for key in ("sm", "md", "lg")}
 
 # Registry colour → the paper token it is derived from. A literal hex value
 # (starts with "#") is a constant the paper theme has no token for.
@@ -119,7 +139,123 @@ def paper_hex_tokens(css_text: str) -> dict[str, str]:
     return {name: hex_value for name, hex_value in resolved if hex_value is not None}
 
 
-def build_default_brand(css_text: str) -> dict:
+def dark_declarations(css_text: str) -> dict[str, str]:
+    """``{--ds-token: winning value}`` across every ``:root[data-theme="dark"]``
+    block (a small resource-kind-colour block, then the shared dark palette),
+    in file order, last wins — the paper block does NOT apply here, since
+    ``data-theme`` cannot be both ``"paper"`` and ``"dark"`` at once.
+    """
+    stripped = re.sub(r"/\*.*?\*/", "", css_text, flags=re.DOTALL)
+    merged: dict[str, str] = {}
+    for match in _DARK_BLOCK_RE.finditer(stripped):
+        merged.update(_DECL_RE.findall(match.group(1)))
+    return merged
+
+
+def _resolve_self_aliases(declarations: dict[str, str]) -> dict[str, str]:
+    """Resolve one level of ``var(--ds-x)`` — a declaration that merely
+    repoints to another ``--ds-*`` custom property resolves to THAT
+    property's own winning value, the way the cascade actually does it.
+    ``--ds-info-ink`` in the dark block is exactly this: ``var(--ds-accent-
+    info-ink)``, not a literal hex.
+    """
+    resolved: dict[str, str] = {}
+    for name, value in declarations.items():
+        match = _VAR_REF_RE.match(value.strip())
+        resolved[name] = declarations[match.group(1)] if match and match.group(1) in declarations else value
+    return resolved
+
+
+def dark_hex_tokens(css_text: str) -> dict[str, str]:
+    """``{--ds-token: #rrggbb}`` for every dark-block token that resolves,
+    directly or through one ``var()`` alias, to a plain hex colour."""
+    resolved_decls = _resolve_self_aliases(dark_declarations(css_text))
+    resolved = ((name, _normalized_hex(value)) for name, value in resolved_decls.items())
+    return {name: hex_value for name, hex_value in resolved if hex_value is not None}
+
+
+def build_colors_dark(css_text: str) -> dict[str, str]:
+    """Registry colours whose dark-mode source cleanly resolves to hex,
+    projected as "R G B" triplets. A registry colour whose dark source is
+    not redeclared, or resolves to something other than a plain hex (e.g.
+    ``accent``'s dark source is an rgba tint), is left out entirely rather
+    than guessed at — ``colorSetPartial`` in brand.schema.json allows the
+    omission by design, and the SPA falls back to the light value through
+    the CSS cascade for anything colorsDark does not carry. A literal-hex
+    registry source (``destructiveForeground``) is scheme-independent by
+    definition, so it is skipped here too: it is already in `colors` and an
+    identical override in `colorsDark` would just be redundant.
+    """
+    tokens = dark_hex_tokens(css_text)
+    colors: dict[str, str] = {}
+    for registry_name, source in PAPER_TO_REGISTRY.items():
+        if source.startswith("#"):
+            continue
+        if source in tokens:
+            colors[registry_name] = hex_to_rgb_triplet(tokens[source])
+    return colors
+
+
+def _as_css_value(raw: str) -> str:
+    """Normalize a font-stack literal to brand.schema.json's ``cssValue``
+    pattern, which allows a single quote but not a double one (the pattern
+    is what stops a brand value from closing a ``<style>`` declaration early
+    — see brand.schema.json's ``cssValue``). CSS treats both quote styles
+    identically in a string, so this is a lossless rewrite."""
+    return raw.replace('"', "'")
+
+
+def build_typography(css_text: str) -> dict[str, str]:
+    """``theme.typography`` — the paper font stack plus the theme-independent
+    monospace stack (declared once in design-tokens.css, no per-theme
+    override, so it is read from the whole file rather than the paper
+    block)."""
+    font_family = paper_declarations(css_text).get("--ds-font")
+    if font_family is None:
+        raise SystemExit(f'the paper block in {TOKENS_CSS_PATH} declares no --ds-font token')
+    stripped = re.sub(r"/\*.*?\*/", "", css_text, flags=re.DOTALL)
+    mono_match = _FONT_MONO_RE.search(stripped)
+    if mono_match is None:
+        raise SystemExit(f"{TOKENS_CSS_PATH} declares no --ds-font-mono token")
+    return {
+        "fontFamily": _as_css_value(font_family),
+        "fontMono": _as_css_value(mono_match.group(1).strip()),
+    }
+
+
+def build_shadows(css_text: str) -> dict[str, str]:
+    """``theme.shadows`` (light) straight from the paper block's own
+    ``--ds-shadow-{sm,md,lg}`` declarations — shadows have no registry hex
+    counterpart, so they are carried verbatim rather than projected."""
+    declarations = paper_declarations(css_text)
+    shadows: dict[str, str] = {}
+    for key in ("sm", "md", "lg"):
+        token = f"--ds-shadow-{key}"
+        value = declarations.get(token)
+        if value is None:
+            raise SystemExit(f"the paper block in {TOKENS_CSS_PATH} declares no {token} token")
+        shadows[key] = value
+    return shadows
+
+
+def build_radii(style_custom_css_text: str) -> dict[str, str]:
+    """``theme.radii`` from style-custom.css's ``--radius-{sm,md,lg})`` — a
+    different file and a different variable family than design-tokens.css,
+    because the radius scale predates it and still lives with the Jinja
+    chrome's own stylesheet; theme-independent, so this is a single global
+    read, not a per-theme block."""
+    radii: dict[str, str] = {}
+    for key, pattern in _RADIUS_RE.items():
+        match = pattern.search(style_custom_css_text)
+        if match is None:
+            raise SystemExit(f"{STYLE_CUSTOM_CSS_PATH} declares no --radius-{key} token")
+        radii[key] = match.group(1).strip()
+    return radii
+
+
+def build_default_brand(css_text: str, style_custom_css_text: str | None = None) -> dict:
+    if style_custom_css_text is None:
+        style_custom_css_text = STYLE_CUSTOM_CSS_PATH.read_text(encoding="utf-8")
     declarations = paper_declarations(css_text)
     tokens = paper_hex_tokens(css_text)
     colors: dict[str, str] = {}
@@ -144,7 +280,13 @@ def build_default_brand(css_text: str) -> dict:
         "$schema": "brand.schema.json",
         "id": "agnes-paper",
         "name": "Agnes (paper)",
-        "theme": {"colors": colors},
+        "theme": {
+            "colors": colors,
+            "colorsDark": build_colors_dark(css_text),
+            "typography": build_typography(css_text),
+            "radii": build_radii(style_custom_css_text),
+            "shadows": build_shadows(css_text),
+        },
         "shell": "sidebar",
         "extensions": {"agnes": {"tokens": tokens}},
     }

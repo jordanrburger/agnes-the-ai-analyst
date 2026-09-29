@@ -26,6 +26,41 @@
       "success": "15 118 110",
       "warning": "161 98 7",
       "info": "28 57 148"
+    },
+    "colorsDark": {
+      "primary": "78 192 150",
+      "background": "12 18 36",
+      "foreground": "243 246 255",
+      "card": "20 26 48",
+      "cardForeground": "243 246 255",
+      "popover": "20 26 48",
+      "popoverForeground": "243 246 255",
+      "muted": "28 36 64",
+      "mutedForeground": "185 193 216",
+      "secondary": "26 32 56",
+      "secondaryForeground": "243 246 255",
+      "accentForeground": "46 168 119",
+      "border": "40 50 85",
+      "input": "40 50 85",
+      "ring": "78 192 150",
+      "destructive": "255 155 155",
+      "success": "134 225 163",
+      "warning": "255 217 112",
+      "info": "168 193 255"
+    },
+    "typography": {
+      "fontFamily": "'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Helvetica, Arial, sans-serif",
+      "fontMono": "ui-monospace, 'SF Mono', Menlo, Consolas, monospace"
+    },
+    "radii": {
+      "sm": "4px",
+      "md": "6px",
+      "lg": "8px"
+    },
+    "shadows": {
+      "sm": "0 1px 2px rgba(15, 23, 42, 0.05)",
+      "md": "0 8px 20px rgba(0, 0, 0, 0.06)",
+      "lg": "0 12px 34px rgba(37, 99, 235, 0.08)"
     }
   },
   "shell": "sidebar",

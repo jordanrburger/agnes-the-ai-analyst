@@ -1,0 +1,20 @@
+### Changed
+- **The React SPA now always renders the effective brand's full theme, not
+  just colours.** `theme.colors`, `theme.colorsDark`, `theme.typography`,
+  `theme.radii` and `theme.shadows` from the resolved brand file (an operator
+  brand, or the bundled default) drive `@keboola/design`'s own CSS custom
+  properties on the SPA mount, scoped so they never leak into the Jinja
+  chrome. Previously only colours were passed through, and only for an
+  operator-supplied brand; the bundled default rendered no SPA overrides at
+  all. The bundled default (`app/brand_assets/agnes-paper.json`) now also
+  carries a dark palette, typography and shape tokens, generated
+  deterministically from the same `paper` stylesheet blocks as its colours
+  (`scripts/brand_from_tokens.py`).
+
+### Internal
+- A new cross-language contract test
+  (`web/src/theme/spa-brand-css-vars.contract.test.tsx`) mounts the real
+  `@keboola/design` `ThemeProvider` against a shared fixture and asserts it
+  against the same values `app/branding.py::spa_theme_css_vars` computes, so a
+  future `@keboola/design` upgrade that renames or drops a token fails on the
+  JS side rather than silently diverging from the Python mirror.

@@ -192,6 +192,82 @@ def test_spa_tokens_are_kebab_case_rgb_triplets():
     assert css.endswith(" }")
 
 
+def test_brand_spa_theme_passes_through_the_registry_groups_the_spa_consumes():
+    doc = json.loads(json.dumps(VALID))
+    doc["theme"]["colorsDark"] = {"background": "0 0 0"}
+    doc["theme"]["typography"] = {"fontFamily": "Inter, sans-serif"}
+    doc["theme"]["radii"] = {"sm": "4px", "md": "6px", "lg": "8px"}
+    doc["theme"]["shadows"] = {"sm": "0 1px 2px rgba(0,0,0,0.1)"}
+    doc["theme"]["spacing"] = {"gutter": "16px"}  # not yet mapped to a var — passed through, unused
+    brand = branding.Brand.from_dict(doc, Path("/x/brand.json"))
+    theme = branding.brand_spa_theme(brand)
+    assert theme["colorsDark"] == {"background": "0 0 0"}
+    assert theme["typography"] == {"fontFamily": "Inter, sans-serif"}
+    assert theme["radii"] == {"sm": "4px", "md": "6px", "lg": "8px"}
+    assert theme["shadows"] == {"sm": "0 1px 2px rgba(0,0,0,0.1)"}
+    assert "spacing" not in theme
+
+
+def test_spa_theme_css_vars_maps_typography_radii_shadows():
+    theme = {
+        "colors": {"primary": "1 2 3"},
+        "typography": {"fontFamily": "Inter, sans-serif", "fontMono": "monospace"},
+        "radii": {"sm": "4px", "md": "6px", "lg": "8px"},
+        "shadows": {"sm": "0 1px 2px black", "lift": "0 2px 4px black"},
+    }
+    css_vars = branding.spa_theme_css_vars(theme)
+    assert css_vars["--primary"] == "1 2 3"
+    assert css_vars["--font-sans"] == "Inter, sans-serif"
+    assert css_vars["--font-mono"] == "monospace"
+    assert css_vars["--radius-sm"] == "4px"
+    assert css_vars["--radius-md"] == "6px"
+    assert css_vars["--radius-lg"] == "8px"
+    assert css_vars["--shadow-sm"] == "0 1px 2px black"
+    assert css_vars["--shadow-lift"] == "0 2px 4px black"
+
+
+def test_spa_theme_css_vars_dark_scheme_reads_colors_dark():
+    theme = {"colors": {"primary": "1 2 3"}, "colorsDark": {"primary": "9 9 9"}}
+    assert branding.spa_theme_css_vars(theme, "light")["--primary"] == "1 2 3"
+    assert branding.spa_theme_css_vars(theme, "dark")["--primary"] == "9 9 9"
+
+
+def test_spa_theme_css_vars_without_dark_colours_is_empty_for_dark_scheme():
+    theme = {"colors": {"primary": "1 2 3"}}
+    assert branding.spa_theme_css_vars(theme, "dark") == {}
+
+
+def test_brand_spa_tokens_css_emits_a_scoped_dark_block_when_colors_dark_is_set(tmp_path):
+    doc = json.loads(json.dumps(VALID))
+    doc["theme"]["colorsDark"] = {"primary": "9 9 9"}
+    brand = branding.Brand.from_dict(doc, Path("/x/brand.json"))
+    css = branding.brand_spa_tokens_css(brand)
+    assert f'[data-theme="dark"] {branding.SPA_TOKEN_SELECTOR}' in css
+    assert "--primary: 9 9 9;" in css
+
+
+def test_default_brand_spa_tokens_css_carries_a_dark_block():
+    """agnes-paper.json ships colorsDark, so the bundled default's SPA CSS
+    switches with <html data-theme="dark"> exactly like the Jinja chrome."""
+    css = branding.brand_spa_tokens_css(branding.get_brand())
+    assert '[data-theme="dark"]' in css
+    assert "--font-sans:" in css
+    assert "--radius-sm: 4px;" in css
+
+
+def test_spa_theme_css_vars_matches_the_shared_ds_contract_fixture():
+    """The other half of the contract: web/src/theme/spa-brand-css-vars.contract.
+    test.tsx mounts the real @keboola/design ThemeProvider on the SAME fixture
+    and asserts the same expected*Vars — proving this function is not a guess
+    at the design system's (unexported) internal tokensToCssVars."""
+    fixture_path = (
+        Path(__file__).resolve().parent.parent / "web" / "src" / "theme" / "spa-brand-theme.fixture.json"
+    )
+    fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+    assert branding.spa_theme_css_vars(fixture["theme"], "light") == fixture["expectedLightVars"]
+    assert branding.spa_theme_css_vars(fixture["theme"], "dark") == fixture["expectedDarkVars"]
+
+
 def _specificity(compound: str) -> tuple[int, int]:
     """``(ids, classes-and-attributes)`` — neither selector names an element type."""
     return (compound.count("#"), compound.count(".") + compound.count("["))

@@ -44,6 +44,7 @@ import logging
 import os
 import re
 import threading
+from collections.abc import Mapping
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -379,7 +380,7 @@ def brand_css_overrides() -> dict[str, str]:
 
 
 # --------------------------------------------------------------------------
-# SPA mount: scoped "R G B" tokens (Plan C consumes these)
+# SPA mount: the brand's whole theme, scoped
 # --------------------------------------------------------------------------
 
 # Where the design system's own tokens land: web/src/build-plugins/scope-design-
@@ -399,6 +400,23 @@ def _kebab(name: str) -> str:
     return re.sub(r"(?<!^)(?=[A-Z])", "-", name).lower()
 
 
+#: The registry's own vocabulary for non-colour groups doesn't kebab-case onto
+#: the same variable name @keboola/design writes (``typography.fontFamily``
+#: becomes ``--font-sans``, not ``--font-family``; ``radii.sm`` becomes
+#: ``--radius-sm``, not ``--sm``) — this is the same mapping the design
+#: system's own (unexported) ``tokensToCssVars`` uses, mirrored here because
+#: nothing importable does it for us. ``tests/test_branding.py`` and
+#: ``web/src/theme/spa-brand-css-vars.contract.test.tsx`` read the same JSON
+#: fixture and prove this mirror agrees with the real component, so a future
+#: @keboola/design upgrade that renames a token is caught here rather than
+#: drifting silently.
+_TYPOGRAPHY_VAR_NAMES: Final[dict[str, str]] = {
+    "fontFamily": "--font-sans",
+    "fontDisplay": "--font-display",
+    "fontMono": "--font-mono",
+}
+
+
 def brand_spa_tokens(brand: Brand) -> dict[str, str]:
     """``{"--background": "243 246 250", ...}`` — the custom properties the React
     design system's theme layer reads as ``rgb(var(--background))``, one per
@@ -406,14 +424,67 @@ def brand_spa_tokens(brand: Brand) -> dict[str, str]:
     return {f"--{_kebab(name)}": triplet for name, triplet in brand.colors.items()}
 
 
+def brand_spa_theme(brand: Brand) -> dict[str, Any]:
+    """``brand``'s ``theme`` object verbatim, filtered to the groups the SPA
+    consumes (colours, dark colours, typography, radii, shadows) — a
+    pass-through of the registry-shaped JSON, not a new derivation. ``chart``/
+    ``sidebar`` sub-palettes and ``spacing``/``motion``/``gradient`` are
+    accepted by the schema but not yet mapped to a CSS variable below; a brand
+    setting them sees no effect, same as it silently would for
+    :attr:`Brand.colors` today."""
+    theme = brand.raw.get("theme", {})
+    return {key: theme[key] for key in ("colors", "colorsDark", "typography", "radii", "shadows") if key in theme}
+
+
+def spa_theme_css_vars(theme: Mapping[str, Any], scheme: str = "light") -> dict[str, str]:
+    """The CSS custom properties for one colour scheme of ``theme`` (as returned
+    by :func:`brand_spa_theme`) — colours, typography, radii, shadows.
+
+    Mirrors @keboola/design's internal ``tokensToCssVars`` (in
+    ``ThemeProvider``), var-for-var. That function is not part of the
+    package's public export (only ``ThemeProvider``/``ThemeScope`` are), so it
+    cannot be called directly from Python or from a Python test; the contract
+    test mounts the real component instead and diffs its computed styles
+    against this function's output for a shared fixture.
+    """
+    colors: Mapping[str, Any] = (theme.get("colorsDark") if scheme == "dark" else theme.get("colors")) or {}
+    typography: Mapping[str, Any] = theme.get("typography") or {}
+    radii: Mapping[str, Any] = theme.get("radii") or {}
+    shadows: Mapping[str, Any] = theme.get("shadows") or {}
+
+    out: dict[str, str] = {}
+    for name, value in colors.items():
+        if isinstance(value, str) and value.strip():
+            out[f"--{_kebab(name)}"] = value
+    for name, value in typography.items():
+        var = _TYPOGRAPHY_VAR_NAMES.get(name)
+        if var is not None and isinstance(value, str) and value.strip():
+            out[var] = value
+    for name, value in radii.items():
+        if isinstance(value, str) and value.strip():
+            out[f"--radius-{_kebab(name)}"] = value
+    for name, value in shadows.items():
+        if isinstance(value, str) and value.strip():
+            out[f"--shadow-{_kebab(name)}"] = value
+    return out
+
+
 def brand_spa_tokens_css(brand: Brand, selector: str = SPA_TOKEN_SELECTOR) -> str:
-    """One CSS rule scoping the SPA tokens to ``selector`` — never ``:root``, so the
-    Jinja chrome's own variables are untouched."""
-    tokens = brand_spa_tokens(brand)
-    if not tokens:
-        return ""
-    body = " ".join(f"{name}: {value};" for name, value in tokens.items())
-    return f"{selector} {{ {body} }}"
+    """CSS scoping ``brand``'s whole SPA theme — light and (if present) dark —
+    to ``selector``, never ``:root``, so the Jinja chrome's own variables are
+    untouched. Colour scheme follows ``<html data-theme="dark">``, matching
+    how the Jinja chrome itself switches (`design-tokens.css`)."""
+    theme = brand_spa_theme(brand)
+    light = spa_theme_css_vars(theme, "light")
+    dark = spa_theme_css_vars(theme, "dark")
+    parts = []
+    if light:
+        body = " ".join(f"{name}: {value};" for name, value in light.items())
+        parts.append(f"{selector} {{ {body} }}")
+    if dark:
+        body = " ".join(f"{name}: {value};" for name, value in dark.items())
+        parts.append(f':root[data-theme="dark"] {selector}, [data-theme="dark"] {selector} {{ {body} }}')
+    return "\n".join(parts)
 
 
 # --------------------------------------------------------------------------
