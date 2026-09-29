@@ -355,18 +355,21 @@ _journeyStart("chat_load", { at: 0 });
 // tests/test_chat_answer_provenance_and_charts.py runs this block under node
 // with the vendored marked, so it may reach for `marked` but not the DOM.
 const _SVG_FENCE_LANGS = new Set(["svg", "xml", "html"]);
-// What may stand ahead of the root — matplotlib writes all three — and the
-// string that ends each. Skipped by index, never by a regex: this runs on
-// every streaming tick, and the first version's `(?:<!--[\s\S]*?-->\s*)*`
-// backtracked across every way of splitting a comment run (22 comments took
-// 17 ms and each two more roughly tripled it).
-const _SVG_FENCE_PREAMBLE = [["<?xml", "?>"], ["<!doctype", ">"], ["<!--", "-->"]];
-// An end tag as XML spells it: whitespace may stand before the `>`. Sticky,
-// so each try is anchored where the scan stands and costs only the spaces.
-const _SVG_CLOSE_RE = /<\/svg\s*>/iy;
-// The only places XML lets a literal </svg> — or a comment opener — stand
-// without meaning markup: `<` is not allowed in attribute values or text.
-const _SVG_OPAQUE = [["<!--", "-->"], ["<![cdata[", "]]>"], ["<?", "?>"]];
+// Every rule below mirrors the HTML parser, because that is what finally reads
+// the chart (renderMarkdownSafe parses into a <template>), not an XML parser:
+// where the two disagree — a `<?…` runs to its first `>` in HTML, a comment
+// also ends at `--!>` — the scan must see the document the browser will see.
+// A disagreement could only mis-shape a chart, never unsafe it: whatever this
+// accepts still goes through the sanitizer. Scanned by index, never by a
+// backtracking regex: this runs on every streaming tick, and the first
+// version's `(?:<!--[\s\S]*?-->\s*)*` took 17 ms at 22 comments and roughly
+// tripled with each two more.
+// A root start tag: `<svg` then whitespace, `/` or `>` — not `<svg-chart`.
+const _SVG_ROOT_RE = /^<svg[\s/>]/i;
+// An end tag the way HTML reads one: the name, then anything up to `>`.
+// Sticky, so each try is anchored where the scan stands.
+const _SVG_CLOSE_RE = /<\/svg(?=[\s/>])[^>]*>/iy;
+const _SVG_COMMENT_END_RE = /--!?>/g;
 
 /** Whether `text` has the ASCII `prefix` at `at`, ignoring case. Compares a
  *  prefix-sized slice, never a lowercased copy of the whole text: lowercasing
@@ -376,19 +379,43 @@ function _svgHasAt(text, prefix, at) {
   return text.slice(at, at + prefix.length).toLowerCase() === prefix;
 }
 
-/** Index just past the first </svg> in `text` at or after `from` that is
- *  outside a comment, CDATA section or processing instruction, or -1. One
- *  pass over the `<`s. */
+/** Where the HTML parser ends the comment, CDATA section, processing
+ *  instruction or other `<!…>` markup that opens at `lt`: the index just past
+ *  it, -1 when it is still open (streaming in, or never closed), or null when
+ *  none opens there. None of them can close the root. */
+function _svgSkipMarkup(text, lt) {
+  if (text.startsWith("<!--", lt)) {
+    const body = lt + 4;
+    if (text.startsWith(">", body)) return body + 1; // <!-->
+    if (text.startsWith("->", body)) return body + 2; // <!--->
+    _SVG_COMMENT_END_RE.lastIndex = body;
+    const end = _SVG_COMMENT_END_RE.exec(text);
+    return end ? end.index + end[0].length : -1;
+  }
+  // CDATA is case-sensitive; any other `<!…` — and every `<?…` — is a bogus
+  // comment to HTML, ended by its first `>`.
+  if (text.startsWith("<![CDATA[", lt)) {
+    const end = text.indexOf("]]>", lt + 9);
+    return end < 0 ? -1 : end + 3;
+  }
+  if (text.startsWith("<!", lt) || text.startsWith("<?", lt)) {
+    const end = text.indexOf(">", lt + 2);
+    return end < 0 ? -1 : end + 1;
+  }
+  return null;
+}
+
+/** Index just past the first </svg> in `text` at or after `from` that is not
+ *  inside skipped markup, or -1. One pass over the `<`s. */
 function _svgEndTagEnd(text, from) {
   let at = from;
   for (;;) {
     const lt = text.indexOf("<", at);
     if (lt < 0) return -1;
-    const opaque = _SVG_OPAQUE.find(([open]) => _svgHasAt(text, open, lt));
-    if (opaque) {
-      const end = text.indexOf(opaque[1], lt + opaque[0].length);
-      if (end < 0) return -1; // still streaming in, or never closed
-      at = end + opaque[1].length;
+    const skipped = _svgSkipMarkup(text, lt);
+    if (skipped === -1) return -1;
+    if (skipped !== null) {
+      at = skipped;
       continue;
     }
     _SVG_CLOSE_RE.lastIndex = lt;
@@ -403,18 +430,19 @@ function svgFenceDocument(infostring, body) {
   const lang = String(infostring || "").trim().split(/\s+/)[0].toLowerCase();
   if (!_SVG_FENCE_LANGS.has(lang)) return null;
   const text = String(body || "").trim();
+  // Ahead of the root: whatever markup matplotlib writes there — an XML
+  // declaration, a doctype, comments — and nothing else.
   let at = 0;
   for (;;) {
     while (at < text.length && /\s/.test(text[at])) at++;
-    const skip = _SVG_FENCE_PREAMBLE.find(([open]) => _svgHasAt(text, open, at));
-    if (!skip) break;
-    const end = text.indexOf(skip[1], at + skip[0].length);
-    if (end < 0) return null; // an unterminated prolog or comment is not a document
-    at = end + skip[1].length;
+    const skipped = _svgSkipMarkup(text, at);
+    if (skipped === null) break;
+    if (skipped === -1) return null;
+    at = skipped;
   }
-  if (!/^<svg\b/i.test(text.slice(at, at + 5))) return null;
-  // ONE document: its root's </svg> is the first in the fence (outside
-  // comments, CDATA and PIs) and the last thing in it. A second document, prose
+  if (!_SVG_ROOT_RE.test(text.slice(at, at + 5))) return null;
+  // ONE document: its root's </svg> is the first in the fence outside
+  // skipped markup, and the last thing in it. A second document, prose
   // between two, or a nested <svg> closes one earlier and stays code; one
   // still streaming in has none yet.
   return _svgEndTagEnd(text, at) === text.length ? text.slice(at) : null;

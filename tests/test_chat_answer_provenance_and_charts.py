@@ -982,10 +982,10 @@ def test_any_valid_spelling_of_the_root_end_tag_renders(close):
     ],
 )
 def test_an_end_tag_inside_a_comment_or_cdata_does_not_close_the_root(inner):
-    """In XML a literal ``</svg>`` — or a comment opener — can only stand
-    inside a comment, a CDATA section or a processing instruction: ``<`` is
-    not allowed in attribute values or text. None of them closes anything, so
-    the root's own end tag is the first one OUTSIDE them."""
+    """A literal ``</svg>`` inside a comment, a CDATA section or a processing
+    instruction closes nothing — to the HTML parser that reads the chart, a
+    ``<?…`` runs to its first ``>``, which here is the one ending ``</svg>``
+    itself. The root's own end tag is the first one OUTSIDE them."""
     html = _render_answer(f'```svg\n<svg viewBox="0 0 10 10">{inner}<circle r="5"/></svg>\n```\n')
     assert html.startswith('<svg viewBox="0 0 10 10">'), f"expected the chart, got:\n{html}"
 
@@ -1033,6 +1033,25 @@ def test_a_matplotlib_file_fenced_as_xml_renders_without_its_prolog():
             id="two-documents-back-to-back",
         ),
         pytest.param('```svg\n<!-- a note\n<svg viewBox="0 0 10 10"></svg>\n```\n', id="unterminated-comment"),
+        # The HTML parser, not an XML one, reads the chart — each of these ends
+        # the root early there, so the fence is not one document to it.
+        pytest.param(
+            '```svg\n<svg viewBox="0 0 10 10"><?pi a > </svg> ?><circle r="5"/></svg>\n```\n',
+            id="pi-ended-by-its-first-bracket",
+        ),
+        pytest.param(
+            '```svg\n<svg viewBox="0 0 10 10"><!-- a --!> </svg> <circle r="5"/> --></svg>\n```\n',
+            id="comment-ended-by-bang-bracket",
+        ),
+        pytest.param(
+            '```svg\n<svg viewBox="0 0 10 10"><!--></svg><circle r="5"/><!-- --></svg>\n```\n',
+            id="abruptly-closed-comment",
+        ),
+        pytest.param(
+            '```svg\n<svg viewBox="0 0 10 10"></svg x><circle r="5"/></svg>\n```\n',
+            id="end-tag-with-junk-attribute",
+        ),
+        pytest.param('```svg\n<svg-chart viewBox="0 0 10 10"></svg>\n```\n', id="root-is-another-element"),
     ],
 )
 def test_a_fence_that_is_not_one_svg_document_stays_code(fence):
