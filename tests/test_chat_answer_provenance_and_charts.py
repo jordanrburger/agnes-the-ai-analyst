@@ -978,12 +978,14 @@ def test_any_valid_spelling_of_the_root_end_tag_renders(close):
     [
         pytest.param("<!-- example: </svg > -->", id="in-a-comment"),
         pytest.param("<text><![CDATA[a </svg> b]]></text>", id="in-cdata"),
+        pytest.param("<?label <!-- </svg> ?>", id="in-a-processing-instruction"),
     ],
 )
 def test_an_end_tag_inside_a_comment_or_cdata_does_not_close_the_root(inner):
-    """In XML a literal ``</svg>`` can only stand inside a comment or a CDATA
-    section — ``<`` is not allowed in attribute values or text. Neither closes
-    anything, so the root's own end tag is the first one OUTSIDE them."""
+    """In XML a literal ``</svg>`` — or a comment opener — can only stand
+    inside a comment, a CDATA section or a processing instruction: ``<`` is
+    not allowed in attribute values or text. None of them closes anything, so
+    the root's own end tag is the first one OUTSIDE them."""
     html = _render_answer(f'```svg\n<svg viewBox="0 0 10 10">{inner}<circle r="5"/></svg>\n```\n')
     assert html.startswith('<svg viewBox="0 0 10 10">'), f"expected the chart, got:\n{html}"
 
