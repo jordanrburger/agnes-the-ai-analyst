@@ -54,7 +54,8 @@ def _hold_block() -> str:
 def _submit_head() -> str:
     js = _read()
     start = js.index("async function submitUserMessage")
-    return js[start : js.index("ChatAttachments.restore(pendingAttachments);", start)]
+    catch = js.index("} catch (err) {", js.index("await ensureWsReady(swapAgent, releaseLeaving);", start))
+    return js[start : js.index("ChatAttachments.restore(pendingAttachments);", catch)]
 
 
 def _node(script: str) -> dict:
@@ -223,7 +224,65 @@ def test_a_cleared_first_message_keeps_its_draft_until_the_socket_settles():
     head = _submit_head()
     clear = head.index('    ta.value = "";\n    autosizeComposer();\n    // The box is empty but')
     assert head.index("_saveComposerDraft(text);", clear) > clear
-    assert "else if (ta && !keepComposer) _saveComposerDraft(ta.value);" in head
+    # Once the socket is up the draft still holds the typed text — unless the
+    # reader has typed something new meanwhile — because the runner may be
+    # booting and the message has not left the tab yet.
+    assert "if (ta && !keepComposer && !ta.value.trim()) _saveComposerDraft(draftText);" in head
+
+
+def _submit_body() -> str:
+    js = _read()
+    start = js.index("async function submitUserMessage")
+    return js[start : js.index("\n}\n", js.index("ws.send(JSON.stringify({ type: \"user_msg\"", start))]
+
+
+def test_the_draft_is_dropped_only_once_the_message_is_taken_over():
+    """Dropping it at the socket settling lost a message sitting behind a
+    booting runner on reload. It goes when the message leaves, or when a
+    not-sent row, the onboarding card or another conversation's queue takes it
+    over — and only while it is still that message's."""
+    body = _submit_body()
+    assert "if (!keepComposer && _readComposerDraft() === draftText) _saveComposerDraft(\"\");" in body
+    send = body.index('ws.send(JSON.stringify({ type: "user_msg"')
+    assert body.index("_dropDraft();", send) > send
+    never_left = body.index("const _neverLeft = () => {")
+    assert body.index("_dropDraft();", never_left) - never_left < 60
+    switched = body.index("if (currentChatId !== submitChatId) {")
+    assert body.index("_dropDraft();", switched) - switched < 60
+    onboarding = body.index("if (await onboardingOnUserMessage(")
+    assert body.index("_dropDraft();", onboarding) - onboarding < 200
+
+
+def test_a_conversation_switch_during_the_hold_sends_nothing_and_unlocks():
+    head = _submit_head()
+    assert "const heldChatId = currentChatId;" in head
+    ready = head.index("await ensureWsReady(swapAgent, releaseLeaving);")
+    bail = head.index("if (holdComposer && submitChatId !== heldChatId) {")
+    assert ready < head.index("submitChatId = currentChatId;") < bail
+    assert bail < head.index("if (holdComposer) _releaseComposer(ta, text);")
+    branch = head[bail : head.index("return;", bail)]
+    assert "_releaseComposer(ta, null);" in branch
+    js = _read()
+    assert 'if (_switchingSession) _releaseComposer($("chat-input"), null);' in js
+
+
+def test_nothing_else_writes_into_a_held_composer():
+    js = _read()
+    set_text = js[js.index("function _setComposerText(ta, value) {") :]
+    assert set_text.index("if (_composerHeld) return;") < set_text.index("ta.value = value;")
+    fill = js[js.index("export function fillComposer(") :]
+    assert fill.index("_composerHeld) return;") < fill.index("el.value = text;")
+    assert '(e.key === "ArrowUp" || e.key === "ArrowDown") && !_composerHeld' in js
+    head = _submit_head()
+    assert head.index("if (_composerHeld && !keepComposer) return;") < head.index("const submitId =")
+
+
+def test_an_ask_link_wins_over_the_tab_draft():
+    js = _read()
+    restore = js.index("const _savedDraft = _readComposerDraft();")
+    block = js[restore : js.index("\n}\n", restore)]
+    assert 'new URLSearchParams(window.location.search).get("q")' in block
+    assert "&& !_linkedQuestion" in block
 
 
 def test_enter_on_a_held_composer_does_not_send_twice():

@@ -41,9 +41,11 @@ attachments; if you had already started typing the next one, it is marked
 **Not sent** with a **Restore** button instead, so you can put it back into
 the box when you are ready, or **Discard** it. When you send into a
 conversation that is still reconnecting, your text stays in the message box,
-dimmed, until the connection is back; if it does not come back, the text is
-still there to send again. What you are typing is also kept if you reload the
-page in the same browser tab.
+dimmed, until the connection is back; if it does not come back, or you open
+another conversation meanwhile, the text is still there to send again. What you
+are typing is also kept if you reload the page in the same browser tab, until
+the message has actually gone out; opening a link that starts the chat with a
+question puts that question in the box instead.
 
 ## The chats list
 
