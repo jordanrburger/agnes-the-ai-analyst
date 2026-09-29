@@ -2215,3 +2215,56 @@ def test_cancelling_a_sharded_parent_cancels_its_live_shard_jobs(tmp_path, monke
     assert repo.get(hung_run)["status"] == "interrupted"
     jobs.cancel(other["id"])
     assert _shard_children_still_live(conn_id) is False
+
+
+def test_cancel_cascades_even_before_the_planner_set_shards_total(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import jobs_repo
+
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    conn_id = _connection(client, token, name="sp-cancel-planning")
+    jobs, repo = jobs_repo(), _repo()
+    planner = jobs.enqueue("corpus-extraction", {"connection_id": conn_id})
+    parent_id = repo.start(connection_id=conn_id, job_id=planner["id"], phase="planning")  # no shards_total yet
+    early = jobs.enqueue(
+        "corpus-extraction-shard",
+        {"connection_id": conn_id, "parent_run_id": parent_id, "shard_index": 1},
+        idempotency_key=f"corpus-extraction-shard:{conn_id}:3:1",
+    )
+
+    r = client.post(f"{CANCEL_URL}/{parent_id}/cancel", headers=_auth(token))
+
+    assert r.status_code == 200, r.text
+    assert jobs.get(early["id"])["status"] == "failed"
+
+
+def test_a_partial_shard_cancel_leaves_the_parent_open_for_a_retry(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import jobs_repo
+
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    conn_id = _connection(client, token, name="sp-cancel-partial")
+    planner = jobs_repo().enqueue("corpus-extraction", {"connection_id": conn_id})
+    parent_id = _repo().start(connection_id=conn_id, job_id=planner["id"], phase="plan", shards_total=2)
+    monkeypatch.setattr(
+        "connectors.sharepoint.crawler.cancel_shard_children",
+        lambda cid, pid: {"jobs_cancelled": 1, "jobs_failed": 1, "child_runs_closed": 0},
+    )
+
+    r = client.post(f"{CANCEL_URL}/{parent_id}/cancel", headers=_auth(token))
+
+    assert r.status_code == 503, r.text
+    assert r.json()["detail"]["error"] == "shard_cancel_incomplete"
+    assert _repo().get(parent_id)["status"] == "running"  # still cancellable
+
+
+def test_a_late_finalize_cannot_overwrite_a_cancelled_row(tmp_path, monkeypatch, pg_engine):
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    conn_id = _connection(client, token, name="sp-late-finish")
+    repo = _repo()
+    run_id = repo.start(connection_id=conn_id)
+    repo.finish(run_id, status="interrupted", error="cancelled by admin")
+
+    wrote = repo.finish(run_id, status="done", expected_status="running")
+
+    assert wrote is False
+    row = repo.get(run_id)
+    assert row["status"] == "interrupted" and row["error"] == "cancelled by admin"

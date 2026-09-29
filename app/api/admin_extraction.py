@@ -1590,11 +1590,30 @@ def cancel_extraction_run(
     # A sharded parent's children are separate jobs: one stuck in a file
     # keeps heartbeating and would block every later trigger for this
     # connection (`_PreviousRunStillDraining`) unless cancelled with it.
-    shard_counts: Dict[str, int] = {"jobs_cancelled": 0, "child_runs_closed": 0}
-    if connection_id and run.get("shards_total") is not None:
+    # Any top-level run: a planner still enqueueing has no `shards_total`
+    # yet but may already have children (its own enqueue loop also fences
+    # on this row's status and sweeps what it created after the cancel).
+    shard_counts: Dict[str, int] = {"jobs_cancelled": 0, "jobs_failed": 0, "child_runs_closed": 0}
+    if connection_id and not run.get("parent_run_id"):
         from connectors.sharepoint.crawler import cancel_shard_children
 
         shard_counts = cancel_shard_children(connection_id, run_id)
+    if shard_counts["jobs_failed"]:
+        # Leave the parent open, so repeating the cancel can finish the job:
+        # a closed parent would answer 409 while the survivors keep blocking
+        # every new trigger for this connection.
+        raise HTTPException(
+            status_code=503,
+            detail={
+                "error": "shard_cancel_incomplete",
+                "message": (
+                    f"cancelled {shard_counts['jobs_cancelled']} shard job(s) but could not cancel "
+                    f"{shard_counts['jobs_failed']}; the run is left open — retry the cancel"
+                ),
+                "shard_jobs_cancelled": shard_counts["jobs_cancelled"],
+                "shard_jobs_failed": shard_counts["jobs_failed"],
+            },
+        )
 
     existing_report = dict(run.get("report") or {})
     existing_report["interrupted"] = True

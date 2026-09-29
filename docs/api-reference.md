@@ -2653,9 +2653,15 @@ loop on its own, the next `heartbeat()` call re-checks `status = 'running'`,
 finds it false, and stops extending, no separate worker-side mechanism
 required; (3) closes the `extraction_runs` row immediately as `interrupted`
 with `interrupted_reason: "cancelled"` — never waiting on the crawl to
-notice; (4) for a sharded parent, also force-finalizes every queued/running
+notice; (4) for a top-level run, including a planner that has not yet
+recorded its shard count, also force-finalizes every queued/running
 `corpus-extraction-shard` job whose payload names this run and closes its
-still-running child rows the same way. Without this, one shard stuck in a
+still-running child rows the same way. The planner's own enqueue loop stops
+at the next shard once the parent is no longer running and sweeps anything
+it created after the cancel. A late finalize from a handler the worker
+could not kill never overwrites the cancelled row. If any shard job cannot
+be cancelled, the call answers `503 shard_cancel_incomplete` and leaves the
+parent open, so repeating the cancel finishes the job. Without this, one shard stuck in a
 single file kept heartbeating, and the next trigger for the connection
 (webhook-driven ones included) was refused as "previous run still draining"
 until the worker was restarted. A zombie handler thread may keep running a while longer (Python
