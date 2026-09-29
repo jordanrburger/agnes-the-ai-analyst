@@ -23,10 +23,20 @@ upload or a SharePoint crawl can produce), and Python's `re` holds the GIL for t
 match, so a worker thread does not save the caller (security playbook, section 5). Both image
 alternatives are now matched by `_image_link_markers`, which lists every `]` position once
 and looks up each `![`'s own closer with a bisection instead of a fresh scan each time — the
-same idea as `_strip_emphasis` in `app/api/builder_core.py`. That also fixes a shape a plain
-`str.find` in the regex's place would not: many `![` sharing ONE distant `]` still re-walks
-the gap from every earlier occurrence with `str.find`, but costs only `O(log n)` per lookup
-against a precomputed list.
+same "list valid closers once, then bisect" idea PR #2929 used for `_strip_emphasis` in
+`app/api/builder_core.py`. That also fixes a shape a plain `str.find` in the regex's place
+would not: many `![` sharing ONE distant `]` still re-walks the gap from every earlier
+occurrence with `str.find`, but costs only `O(log n)` per lookup against a precomputed list.
+
+A second, less obvious repeat-scan lurks past the bisection: when that shared `]` IS followed
+by `(`, every one of those `![` also lands on the SAME tail position for the `_B64_TAIL_RE`/
+`_JPGNAME_TAIL_RE` check — and unlike the bracket search, `\\w+`/`[\\w./+-]*` inside those two
+patterns are ordinary backtracking quantifiers, so a long run that doesn't end in `.jpg)`/
+`;base64...)` costs as much per attempt as the old `[^\\]]*` did (adversarial review finding:
+16,000 of them sharing a 16,000-character non-matching tail — 0.54 s; 32,000 — 2.2 s). The tail
+check is memoized by its own start position for the same reason the bracket search is bisected
+against a precomputed list: once any one `![` has paid for that backtrack, every other one
+sharing the same position gets the answer for free.
 """
 
 from __future__ import annotations
@@ -131,6 +141,23 @@ class TestDiscloseImagePlaceholdersIsLinear:
         """The heading branch, `^#{1,6}[ \\t]+[^\\n]+$` — also not the problem piece, also
         cheap to lock in here."""
         hostile = "#\n" * _N  # no space after '#': the branch fails immediately, every line
+
+        started = time.monotonic()
+        out, count = convert._disclose_image_placeholders(hostile)
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 2.0, f"{elapsed:.1f} s"
+        assert (out, count) == (hostile, 0)
+
+    def test_many_image_openers_sharing_one_far_closer_with_a_long_non_matching_tail_stays_linear(self):
+        """Every `![` bisects to the SAME `]`, which IS followed by `(` — so unlike
+        `test_many_image_openers_sharing_one_distant_closer_stay_linear` above, the tail-match
+        attempt (`_B64_TAIL_RE`, then `_JPGNAME_TAIL_RE`) is actually reached. Neither matches
+        (no `data:`, and `\\w+` never reaches `.jpg)`), but `\\w+` backtracking through the `w`
+        run before giving up is exactly as expensive per attempt as the old `[^\\]]*` was — and
+        every one of the `n` openers reaches the SAME `tail_start`, so repeating that attempt
+        `n` times is quadratic all over again unless it is cached per `tail_start`."""
+        hostile = "![" * _N + "](" + "w" * _N + ")"
 
         started = time.monotonic()
         out, count = convert._disclose_image_placeholders(hostile)

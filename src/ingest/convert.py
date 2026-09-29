@@ -663,7 +663,8 @@ class _Marker:
 def _bracket_close_positions(text: str) -> list[int]:
     """Every index of ``]`` in ``text``, in order — listed once so each ``![`` in
     :func:`_image_link_markers` can find its own closer by bisection instead of a fresh scan
-    (the same idea as ``_strip_emphasis`` in ``app/api/builder_core.py``)."""
+    (the same "list valid closers once, then bisect" idea PR #2929 used for the reply-emphasis
+    parser, ``_strip_emphasis`` in ``app/api/builder_core.py``)."""
     positions: list[int] = []
     at = text.find("]")
     while at != -1:
@@ -697,8 +698,33 @@ def _image_link_markers(text: str) -> list[_Marker]:
     the character the literal after it requires, so there was only ever ONE place it could
     stop (the first ``]``, or nowhere). That is what makes a bisected lookup exactly
     equivalent: there was never a second candidate closer for it to fall back to.
+
+    Many ``![`` sharing one distant ``]`` is not the only way to reach that closer many times:
+    when it IS followed by ``(``, every one of those ``![`` also reaches the SAME position for
+    the tail check (``_B64_TAIL_RE``/``_JPGNAME_TAIL_RE``) — and unlike the bracket itself,
+    ``\\w+`` and ``[\\w./+-]*`` in those two patterns are ordinary greedy quantifiers that DO
+    backtrack, at a cost bounded by the run they matched, every time a run this long doesn't
+    end in ``.jpg)``/``;base64...)``: `n` of them sharing one non-matching tail of length `n`
+    is quadratic again (adversarial review finding, live: 16,000 — 0.54 s; 32,000 — 2.2 s).
+    ``_tail_matches`` below is keyed by ``tail_start`` and memoized for exactly this reason —
+    every distinct position pays for its own backtrack at most once, however many ``![`` reach
+    it, and distinct positions' backtrack runs never overlap (each is bounded by the next ``]``
+    /``(``-shaped character, which none of ``\\w``/``[\\w./+-]`` is), so the total stays
+    bounded by the length of ``text``.
     """
     close_positions = _bracket_close_positions(text)
+    tail_matches: dict[int, tuple[str, int] | None] = {}
+
+    def _tail_match(tail_start: int) -> tuple[str, int] | None:
+        if tail_start not in tail_matches:
+            m = _B64_TAIL_RE.match(text, tail_start)
+            kind = "b64"
+            if m is None:
+                m = _JPGNAME_TAIL_RE.match(text, tail_start)
+                kind = "jpgname"
+            tail_matches[tail_start] = (kind, m.end()) if m is not None else None
+        return tail_matches[tail_start]
+
     out: list[_Marker] = []
     pos = 0
     n = len(text)
@@ -713,15 +739,11 @@ def _image_link_markers(text: str) -> list[_Marker]:
         close = close_positions[idx]
         after_bracket = close + 1
         if after_bracket < n and text[after_bracket] == "(":
-            tail_start = after_bracket + 1
-            m = _B64_TAIL_RE.match(text, tail_start)
-            kind = "b64"
-            if m is None:
-                m = _JPGNAME_TAIL_RE.match(text, tail_start)
-                kind = "jpgname"
-            if m is not None:
-                out.append(_Marker(start, m.end(), kind, ""))
-                pos = m.end()
+            found = _tail_match(after_bracket + 1)
+            if found is not None:
+                kind, end = found
+                out.append(_Marker(start, end, kind, ""))
+                pos = end
                 continue
         pos = start + 2  # not a match: keep looking for the next '!['
 
