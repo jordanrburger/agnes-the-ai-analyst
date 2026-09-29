@@ -670,16 +670,11 @@ function wireRestartOnboardingMenuItem() {
       wrap.classList.add("is-open");
     }
     if (gsToggle) gsToggle.setAttribute("aria-expanded", "true");
-    if (wrap) {
-      toast("Onboarding restarted");
-    } else {
-      // No card to open: an admin whose instance still has setup left sees
-      // the "Finish setup" row in the slot instead (`_setup_pending`,
-      // _app_rail.html). The record IS reset — that is what they asked for —
-      // so the toast says when the checklist it re-armed will show up rather
-      // than announcing a restart with nothing on screen to prove it.
-      toast("Onboarding restarted — Getting started will appear once setup is finished");
-    }
+    // The card is always on the page when this entry renders: while setup
+    // holds the slot the Help menu offers "Show setup steps" instead
+    // (_app_rail.html), so there is no "reset with nothing to show" case left
+    // for a second message to cover.
+    toast("Onboarding restarted");
   });
 }
 

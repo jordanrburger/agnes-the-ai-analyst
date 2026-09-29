@@ -2359,14 +2359,24 @@ class TestRailChatsDestination:
         rail = _rail_now()
         assert 'class="rail-i rail-setup"' in rail
         assert 'id="railGetStarted"' not in rail, "both occupants are on screen at once"
-        # "Start over onboarding" stays in the Help menu even now, with no card
-        # to reveal: a menu that changes shape with who you are and how far
-        # setup has got reads as broken. The click is made honest instead
-        # (chat_onboarding.js resets the record and says when the checklist
-        # will appear), so the module that wires it must load here too.
-        assert 'id="rail-restart-onboarding"' in rail
+        # The Help menu's onboarding entry keeps its slot but follows what
+        # onboarding IS for this reader: with setup holding the slot it is
+        # "Show setup steps", opening the Finish setup panel, never a "Start
+        # over" that would reset a record with nothing on screen to show for
+        # it. rail_setupchain.js wires it; the analyst module is not loaded.
+        assert 'id="rail-show-setup"' in rail
+        show_tag = rail.split('id="rail-show-setup"', 1)[1].split(">", 1)[0]
+        assert 'aria-controls="rail-setupchain-panel"' in show_tag, "the entry does not name the panel it opens"
+        assert ">Show setup steps<" in rail
+        assert 'id="rail-restart-onboarding"' not in rail
         page = web_client.get("/library", cookies=admin_cookie).text
-        assert "js/chat_onboarding.js" in page, "the entry renders but nothing wires it"
+        assert "rail_setupchain.js" in page, "the entry renders but nothing wires it"
+        assert "js/chat_onboarding.js" not in page, "the analyst module has nothing to mount into here"
+        # …and on an admin page too, where the setup card also renders.
+        # `<nav class="rail` without the closing quote: admin pages add the
+        # icon-strip classes to the same tag.
+        admin_rail = web_client.get("/admin/users", cookies=admin_cookie).text.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
+        assert 'id="rail-show-setup"' in admin_rail
 
         # Setup done → the analyst checklist takes the slot. It is not lost,
         # which is the difference between sequencing the two and hiding one.
@@ -2379,6 +2389,7 @@ class TestRailChatsDestination:
         assert 'id="railGetStarted"' in rail
         assert "rail-setup" not in rail
         assert 'id="rail-restart-onboarding"' in rail
+        assert 'id="rail-show-setup"' not in rail
 
         # …and never again by the two-card switch, which had no second card to
         # switch to and simply hid the one that was left.

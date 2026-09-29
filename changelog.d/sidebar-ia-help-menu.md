@@ -25,11 +25,11 @@
 - **Support has one home: the Help row.** Its menu holds "Report a problem" and
   "My reports", then — behind a divider — "How Agnes works", "Documentation",
   "What's new", "News" and "Start over onboarding".
-- **"Start over onboarding" is always in the Help menu** while onboarding is
-  on. It used to disappear for an admin whose instance still had setup left,
-  so the menu changed shape with who you were. Now it stays; if setup still
-  holds the sidebar slot, the reset happens and the confirmation says Getting
-  started will appear once setup is finished.
+- **The Help menu's onboarding entry follows what onboarding is for you.**
+  While your instance still has setup left it reads "Show setup steps" and
+  opens the Finish setup panel; otherwise it is "Start over onboarding" and
+  reopens the Getting started checklist from the beginning. It used to vanish
+  for an admin mid-setup, and then to reset a checklist you could not yet see.
 - **The account menu opens beside the sidebar**, like Help and Getting started,
   instead of upward over your conversations.
 - **Conversation titles get the whole row.** The row's "⋮" menu no longer

@@ -95,15 +95,16 @@ def test_restart_reuses_the_existing_patch_journey_helper():
     assert "patchJourney({" in handler
 
 
-def test_restart_with_no_card_on_screen_says_when_it_will_appear():
-    """The Help menu's "Start over onboarding" is present for an admin whose
-    setup still holds the slot, so there is no Getting started card for the
-    reset to open. The record is reset all the same (that is the request), and
-    the feedback names the moment the re-armed checklist will show up, instead
-    of announcing a restart with nothing on screen to prove it."""
+def test_restart_never_promises_a_checklist_for_later():
+    """While setup holds the sidebar slot the Help menu offers "Show setup
+    steps" instead of "Start over onboarding" (rail_setupchain.js opens the
+    setup panel), so the restart handler is only ever wired with a Getting
+    started card on the page. It therefore has one receipt, and never the
+    "will appear once setup is finished" promise it carried for one build —
+    a verb attached to a thing that does not exist yet can only apologise
+    after the click."""
     js = _js()
     handler = js.split("function wireRestartOnboardingMenuItem()", 1)[1].split("\n}\n", 1)[0]
     assert "restartJourney();" in handler
-    assert "Getting started will appear once setup is finished" in handler
-    # The plain confirmation stays for the case with a card to open.
     assert '"Onboarding restarted"' in handler
+    assert "once setup is finished" not in handler

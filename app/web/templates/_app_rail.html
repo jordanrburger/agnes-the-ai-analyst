@@ -1213,30 +1213,44 @@
             <a class="rail-help-item {% if _path.startswith('/news') %}is-active{% endif %}"
                role="menuitem" href="/news">News</a>
             {% endif %}
-            {# "Start over onboarding" — the way back to the checklist once
-               the onboarding card has retired itself, taking its own
-               "Start over" button with it.
+            {# ── The onboarding entry: one slot, and the label follows what
+               onboarding IS for this reader right now.
 
-               `can_chat` because the card is chat's; `not _admin_page`
-               because the analyst checklist is not an admin's job and
-               chat_onboarding.js — which owns this click — is not loaded
-               there, so the entry would reset journey state and show nothing;
-               `onboarding_enabled()` because with the feature off there is no
-               checklist to start over.
+               For an admin whose instance is not set up, onboarding is the
+               setup chain — already in the sidebar as "Finish setup" and not
+               something that can be "started over", because it reads live
+               instance state. So the entry says "Show setup steps" and opens
+               that panel. For everyone else, and for an admin once setup is
+               done, onboarding is the Getting started checklist, and the entry
+               is the way back to it after it has retired itself: "Start over
+               onboarding" resets the record and opens the card.
 
-               NOT gated on `_setup_pending`. It was, on the argument that while
-               setup holds the slot there is no card for the reset to reveal.
-               That made the Help menu change shape with who you are and how
-               far the instance has got — and a menu that changes shape reads
-               as broken to exactly the people who open it. So the entry is
-               always here while a checklist exists at all, and the click is
-               made honest instead: chat_onboarding.js resets the record and,
-               when there is no card on screen to open, says that Getting
-               started will appear once setup is finished.
+               It was ONE verb for a while — "Start over onboarding" whatever
+               the state — and that failed twice over. Hidden while setup held
+               the slot, the menu changed shape with who you were. Shown, the
+               click reset a record with nothing on screen to show for it and
+               left a toast promising a checklist "once setup is finished". A
+               verb attached to a thing that does not exist yet can only
+               apologise after the click; attaching it to what does exist is
+               the fix. Same slot, same kind of row, a label that tells the
+               truth — the way Pin/Unpin does.
 
-               Still a <button> with no href: with the module absent it is
-               inert rather than broken. #}
-            {% if can_chat and not _admin_page and onboarding_enabled() %}
+               Gates: `_setup_pending` first, because the setup chain is the
+               admin's onboarding wherever they are (admin pages included — the
+               Finish setup card renders there too, so the entry has something
+               to open). Otherwise `can_chat` because the card is chat's,
+               `not _admin_page` because the analyst card is not rendered on
+               admin pages and chat_onboarding.js — which owns the click — is
+               not loaded there, `onboarding_enabled()` because with the
+               feature off there is no checklist to start over.
+
+               Both are <button>s with no href: with the wiring absent they are
+               inert rather than broken. rail_setupchain.js wires the first,
+               chat_onboarding.js the second. #}
+            {% if _setup_pending %}
+            <button type="button" class="rail-help-item" role="menuitem"
+                    id="rail-show-setup" aria-controls="rail-setupchain-panel">Show setup steps</button>
+            {% elif can_chat and not _admin_page and onboarding_enabled() %}
             <button type="button" class="rail-help-item" role="menuitem"
                     id="rail-restart-onboarding">Start over onboarding</button>
             {% endif %}
@@ -1753,13 +1767,11 @@
    own too (the flag is stamped in _app_scripts.html) — this just saves the
    fetch.
 
-   Same gate as the Help menu's "Start over onboarding", and deliberately not
-   narrower: this module is what wires that entry, so it has to load wherever
-   the entry renders — including for an admin whose setup still holds the
-   slot and who therefore has no card. One /api/chat/journey read on those
-   pages is the price of a menu entry that works; a menu entry that does
-   nothing was the bug. #}
-{% if can_chat and not _admin_page and onboarding_enabled() %}
+   Same gate as the Help menu's "Start over onboarding", which this module
+   wires: while setup holds the slot that entry is "Show setup steps" instead
+   (wired by rail_setupchain.js), there is no card to mount into, and loading
+   this would only spend a /api/chat/journey read to paint nothing. #}
+{% if can_chat and not _admin_page and onboarding_enabled() and not _setup_pending %}
 <script type="module">
   if (!document.body.classList.contains("chat-page-body")) {
     import("{{ static_url('js/chat_onboarding.js') }}")
