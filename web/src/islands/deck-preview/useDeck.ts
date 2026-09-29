@@ -11,8 +11,9 @@ export const READY_REFRESH_MS = 60 * 60 * 1000
  *  the previous answer carried, so the server skips re-reading the file.
  *  `revision` bumps on every open and every turn end: the file may have been
  *  rewritten, and a new query key has no cached answer, so that fetch goes
- *  without a key and the server re-reads the file. */
-export function useDeck(api: DeckApi, target: DeckTarget | null, revision: number) {
+ *  without a key and the server re-reads the file. `retry` asks the server to
+ *  forget a recent failure of its own (a timeout, a crashed render) first. */
+export function useDeck(api: DeckApi, target: DeckTarget | null, revision: number, retry = false) {
   const queryClient = useQueryClient()
   const queryKey = ['deck-preview', target?.chatId, target?.path, revision] as const
   return useQuery({
@@ -21,7 +22,9 @@ export function useDeck(api: DeckApi, target: DeckTarget | null, revision: numbe
     queryFn: () => {
       if (!target) throw new Error('no deck selected')
       const known = queryClient.getQueryData<DeckPreview>(queryKey)?.key ?? undefined
-      return fetchDeck(api, target.chatId, target.path, known)
+      // Only the first fetch of a retry revision asks; its polls must not keep
+      // clearing the render they are waiting on.
+      return fetchDeck(api, target.chatId, target.path, known, retry && !known)
     },
     refetchInterval: (query) => {
       const data = query.state.data

@@ -302,6 +302,13 @@
     label: "ask",
     noun: "The companion",
     resolveSlug: function () { return ""; },
+    /* resolveSlug has nothing to do here; the label shows for a tick. */
+    resolveLabel: "Opening the conversation…",
+    /* The submit handler below keeps the draft and the staged chip in place
+       until the turn is on the socket and restores both itself when the send
+       rejects, so a message the service hands back is already where the
+       reader left it. */
+    onHandBack: function () {},
     sessionExtras: function () {
       return {
         profile: "artifact-companion",
