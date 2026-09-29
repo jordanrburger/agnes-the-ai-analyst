@@ -195,6 +195,16 @@ def resync_user(user_id: str, email: str, *, min_age_seconds: float, trigger: st
         _defer_until_window_ends(user_id, state_repo)
         return "fresh"
 
+    # Fetch + write under a per-user lock shared by every thread and replica:
+    # without it a background sync that fetched BEFORE a Workspace change
+    # could write its older snapshot AFTER a self-heal applied the newer one,
+    # silently undoing a grant. The lock orders the writes the same way as the
+    # fetches, so the last fetch always wins.
+    with state_repo.serialized(user_id):
+        return _fetch_and_apply(user_id, email, trigger)
+
+
+def _fetch_and_apply(user_id: str, email: str, trigger: str) -> str:
     from app.auth.group_sync import apply_user_groups
 
     before = _google_sync_names(user_id)

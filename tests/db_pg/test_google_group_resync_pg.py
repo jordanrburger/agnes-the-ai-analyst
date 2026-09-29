@@ -379,3 +379,57 @@ def test_deleting_the_user_deletes_the_clock(alice, google, pg_instance):
         conn.execute(sa.text("DELETE FROM user_group_members WHERE user_id = :u"), {"u": alice["id"]})
         conn.execute(sa.text("DELETE FROM users WHERE id = :u"), {"u": alice["id"]})
     assert _state(alice["id"]) is None
+
+
+def test_an_older_background_fetch_cannot_overwrite_a_newer_self_heal(alice, google, pg_instance, monkeypatch):
+    """The background sync fetches BEFORE a Workspace grant and pauses; a
+    self-heal on a denial fetches AFTER it. Without per-user serialization
+    the self-heal wrote first and the background task then overwrote it with
+    its older snapshot, undoing the grant. With it, the self-heal waits, runs
+    last, and its newer answer is what stays."""
+    import threading
+
+    import app.auth.group_sync as gs
+    from app.auth.group_resync import resync_user
+    from app.auth.group_sync import apply_user_groups
+
+    google.groups = ["analysts@example.com"]
+    apply_user_groups(alice["id"], alice["email"], None)
+    _age_clock(pg_instance, alice["id"], INTERVAL + 5)
+
+    bg_fetched = threading.Event()
+    release_bg = threading.Event()
+    heal_fetched = threading.Event()
+
+    def fetch(email):
+        if threading.current_thread().name == "bg":
+            bg_fetched.set()
+            assert release_bg.wait(30)
+            return ["analysts@example.com"]  # the older snapshot
+        heal_fetched.set()
+        return ["analysts@example.com", "finance@example.com"]  # after the grant
+
+    monkeypatch.setattr(gs, "fetch_user_groups", fetch)
+    out: dict[str, str] = {}
+    bg = threading.Thread(
+        name="bg",
+        target=lambda: out.__setitem__(
+            "bg", resync_user(alice["id"], alice["email"], min_age_seconds=INTERVAL, trigger="freshness")
+        ),
+    )
+    heal = threading.Thread(
+        name="heal",
+        target=lambda: out.__setitem__(
+            "heal", resync_user(alice["id"], alice["email"], min_age_seconds=60, trigger="self_heal")
+        ),
+    )
+    bg.start()
+    assert bg_fetched.wait(30)
+    heal.start()
+    # The self-heal must be held behind the background sync, not race it.
+    assert not heal_fetched.wait(2), "self-heal fetched while the background sync held the user"
+    release_bg.set()
+    bg.join(60)
+    heal.join(60)
+    assert out == {"bg": "applied", "heal": "applied"}
+    assert _synced(alice["id"]) == {"analysts@example.com", "finance@example.com"}

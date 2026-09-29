@@ -102,7 +102,8 @@ What the OAuth callback does with the list returned by `fetch_user_groups`:
      `google_group_sync_state` (`attempted_at` on every attempt, `synced_at`
      when it applied), shared by all replicas: one conditional upsert claims
      the user, so replicas never call Google twice for the same user in the
-     window. Skipped for service/system accounts, agent credentials, and
+     window, and a per-user Postgres advisory lock serializes each sync's
+     fetch + write, so an older fetch can never overwrite a newer one. Skipped for service/system accounts, agent credentials, and
      accounts that never synced from Google (no sync-state row and no
      `google_sync` membership). A sync that changes memberships writes an
      `auth.refresh_groups` audit row with `trigger: freshness` and the
