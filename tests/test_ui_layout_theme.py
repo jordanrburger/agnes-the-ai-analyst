@@ -1796,6 +1796,8 @@ class TestRailHelpMenuAndAccountMenu:
         the dialog this menu's own "Report a problem" just opened."""
         js = Path("app/web/static/js/rail_menu.js").read_text()
         shortcut = js.split('if (e.key !== "?"', 1)[1].split("});", 1)[0]
+        # Code only: the guard's own comment quotes the selector it replaced.
+        shortcut = "\n".join(ln for ln in shortcut.splitlines() if not ln.strip().startswith("//"))
         assert "isTyping(document.activeElement)" in shortcut
         # "Open" is a STATE. #issue-dialog is a `<div role="dialog">` that sits
         # in the DOM closed, without `hidden`, shown off `.is-open` — so a guard
