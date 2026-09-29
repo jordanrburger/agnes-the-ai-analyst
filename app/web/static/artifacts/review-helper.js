@@ -321,8 +321,10 @@
      scrolls in place, and anything that is not http(s) is left alone. */
   function linkOf(node) {
     while (node && node !== document) {
-      if (node.nodeType === 1 && (node.nodeName === "A" || node.nodeName === "AREA") &&
-          node.hasAttribute("href")) {
+      /* SVG anchors report a lower-case `nodeName`. */
+      var name = node.nodeType === 1 ? String(node.nodeName).toLowerCase() : "";
+      if ((name === "a" || name === "area") &&
+          (node.hasAttribute("href") || node.hasAttribute("xlink:href"))) {
         return node;
       }
       node = node.parentNode;
@@ -331,15 +333,25 @@
   }
 
   function opensInNewTab(link) {
-    var raw = String(link.getAttribute("href") || "");
+    var raw = String(link.getAttribute("href") || link.getAttribute("xlink:href") || "");
     if (!raw || raw.charAt(0) === "#" || link.hasAttribute("download")) { return false; }
-    var url = String(link.href || "");
+    /* Resolved here rather than read from `link.href`, which is an
+       SVGAnimatedString on an SVG anchor. */
+    var url;
+    try { url = String(new URL(raw, document.baseURI)); } catch (err) { return false; }
     if (url.indexOf("https:") !== 0 && url.indexOf("http:") !== 0) { return false; }
     var here = String(document.URL || "").split("#")[0];
     return !(url.split("#")[0] === here && url.indexOf("#") >= 0);
   }
 
   document.addEventListener("click", function (event) {
+    /* The link first: a link inside a highlighted quote both opens its
+       thread and follows — in a new tab, never inside this frame. */
+    var link = linkOf(event.target);
+    if (link && opensInNewTab(link)) {
+      link.setAttribute("target", "_blank");
+      link.setAttribute("rel", "noopener noreferrer");
+    }
     var node = event.target;
     while (node && node !== document) {
       if (node.nodeType === 1 && node.hasAttribute && node.hasAttribute(ATTR)) {
@@ -347,11 +359,6 @@
         return;
       }
       node = node.parentNode;
-    }
-    var link = linkOf(event.target);
-    if (link && opensInNewTab(link)) {
-      link.setAttribute("target", "_blank");
-      link.setAttribute("rel", "noopener noreferrer");
     }
   });
 

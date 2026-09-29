@@ -951,10 +951,13 @@ def test_review_helper_opens_document_links_in_a_new_tab():
     assert 'link.setAttribute("target", "_blank")' in js
     assert 'raw.charAt(0) === "#"' in js
     assert 'url.indexOf("https:") !== 0 && url.indexOf("http:") !== 0' in js
-    # The highlight click wins: a click on a highlighted quote opens its
-    # thread and never also follows a link.
+    # SVG anchors (lower-case nodeName, SVGAnimatedString `href`) count too.
+    assert "String(node.nodeName).toLowerCase()" in js
+    assert '"xlink:href"' in js
+    # A link inside a highlighted quote is rewritten BEFORE the highlight
+    # branch returns, or it would still navigate the frame.
     click = js[js.index('document.addEventListener("click"') :]
-    assert click.index('post({ type: "pub-open"') < click.index("linkOf(event.target)")
+    assert click.index("linkOf(event.target)") < click.index('post({ type: "pub-open"')
 
 
 def test_review_helper_never_reads_a_credential():
