@@ -49,10 +49,10 @@ def test_text_names_number_kind_title_page_version_and_links(monkeypatch):
 
 
 def test_show_line_drops_the_dead_admin_link_when_the_page_is_gated(monkeypatch):
-    """TCRD-396 (Devin review): with `issue_reports` off (its default), the
-    API this notifier fires from keeps accepting reports, but `/admin/issues`
-    302s home — a mirrored link an operator cannot follow. The CLI command
-    needs neither the switch nor a Postgres-backed UI, so it stays."""
+    """TCRD-396: with `issue_reports` off (its default), the API this
+    notifier fires from keeps accepting reports, but `/admin/issues` 302s
+    home — a mirrored link an operator cannot follow. The CLI command needs
+    neither the switch nor a Postgres-backed UI, so it stays."""
     monkeypatch.setattr(n, "_issue_reporting_page_available", lambda: False)
     text = n.build_text(_row(), public_base_url="https://agnes.example.com")
     show = next(line for line in text.splitlines() if line.startswith("Show: "))
