@@ -184,6 +184,7 @@
         " — review before allowing.";
     }
     var current = isInt(ld.current) ? ld.current : 0;
+    var carried = isInt(ld.inherited_from) ? "Live data is carried forward from version " + ld.inherited_from + ": " : null;
     var added = Array.isArray(ld.added) ? ld.added : [];
     var removed = Array.isArray(ld.removed) ? ld.removed : [];
     var changed = Array.isArray(ld.changed) ? ld.changed : [];
@@ -196,7 +197,12 @@
         "); the current version has none.";
     }
     if (!added.length && !removed.length && !changed.length) {
+      if (carried) { return carried + "the same " + formatCount(submitted, "query", "queries") + " as the current version."; }
       return "Live data is unchanged: the same " + formatCount(submitted, "query", "queries") + " as the current version.";
+    }
+    if (carried) {
+      // A carried bundle that differs from the head's: the base was not the head.
+      return carried + formatCount(submitted, "query", "queries") + "; the current version has " + current + ".";
     }
     var parts = [];
     if (added.length) { parts.push("adds " + (added.length === 1 ? "the query " : "the queries ") + names(added)); }
@@ -257,6 +263,14 @@
   }
 
   var KIND_NOUNS = { comment: "comment", reply: "reply", version: "version" };
+
+  /** `require_head`: the write refuses itself if the base is no longer the
+   *  latest — said, so the approver knows a stale base is caught. */
+  function requireHeadNote(preview) {
+    if (!preview || preview.kind !== "version" || preview.require_head !== true) { return null; }
+    var base = isInt(preview.base_version) ? "version " + preview.base_version : "the version it was built on";
+    return "Publishes only if " + base + " is still the latest; otherwise the write is refused.";
+  }
 
   /** The server's own validators, run on the effective payload at preview
    *  time, said the write would be refused: say so plainly, up top, so an
@@ -421,6 +435,7 @@
       markdownSourceLabel: markdownSourceLabel(preview),
       markdownSourceNote: markdownSourceNote(preview),
       refusal: refusal(preview),
+      requireHeadNote: requireHeadNote(preview),
       listing: listing(preview),
       listingNote: listingNote(preview),
       extras: extras(preview),
@@ -488,6 +503,7 @@
       root.appendChild(titleLine);
     }
     if (d.baseNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.baseNote)); }
+    if (d.requireHeadNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.requireHeadNote)); }
     if (d.sourceNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.sourceNote)); }
     if (d.change) { root.appendChild(el(doc, "p", prefix + "-meta", d.change)); }
 

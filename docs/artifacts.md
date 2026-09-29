@@ -2072,7 +2072,14 @@ and the card renders that; raw input is shown only alongside a refusal.
 `tests/artifacts/test_service.py::test_the_approval_card_agrees_with_the_
 real_*_write` pins the two on the REAL write path over a table of accepted
 and refused payloads: refusals exactly when the write raises, and every
-shown value equal to the stored one. A version
+shown value equal to the stored one. The publish rules from #3020 are in
+the same dry run: `require_head` is checked against the newest version the
+registry knows (`_refuse_stale_base`, the one function the write's
+transactional check also calls) and a stale base is a refusal on the card;
+a version submitted WITHOUT `queries` shows the BASE version's bundle
+carried forward (`live_data.inherited_from`, through the service's own
+`_inherited_queries`, whose refusals for a missing or unreadable bundle
+reach the card too), and the card says when the `require_head` rule is on. A version
 also says what it does to **live data** and the **design system**, because
 both are published with it and the truncated raw `command` hides them after
 a long body: the submitted `queries` are compared BY NAME with the head's

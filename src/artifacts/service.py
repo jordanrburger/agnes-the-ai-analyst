@@ -447,24 +447,49 @@ class ArtifactsService:
         content: Any,
         queries: Any = None,
         remote_allowed: bool = False,
+        require_head: bool = False,
+        base_version: int | None = None,
+        latest_version: int | None = None,
     ) -> dict:
         """The input checks of :meth:`submit_version`: title, note, the
-        content's shape, the summary / keyword normalisers and the FULL
+        content's shape, the summary / keyword normalisers, the FULL
         live-data bundle validation (``validate_manifest`` — structure, SQL
         rules, remote-table rule against the catalog; ``remote_allowed`` is
-        the artifact's setting). Raises the ``ArtifactError`` the write
-        would; returns the NORMALISED effective input as the write stores
-        it — ``{"summary", "keywords", "queries": Manifest | None}`` — which
-        is what the approval card shows. (The design system, ``base_version``
+        the artifact's setting), and the ``require_head`` rule against the
+        ``latest_version`` the caller knows (the write re-checks it inside
+        its transaction, where it is authoritative). Raises the
+        ``ArtifactError`` the write would; returns the NORMALISED effective
+        input as the write stores it — ``{"summary", "keywords", "queries":
+        Manifest | None}`` — which is what the approval card shows. (The
+        design system, ``base_version``'s existence, the inherited bundle
         and the build itself are checked against the artifact by the write.)"""
         cls._check_title(title)
         cls._check_note(note)
         cls._content_kind(content)
+        if require_head and base_version is not None and latest_version is not None:
+            cls._refuse_stale_base(int(base_version), int(latest_version))
         return {
             "summary": normalize_summary(summary),
             "keywords": normalize_keywords(keywords),
             "queries": cls._validate_queries(queries, remote_allowed=remote_allowed),
         }
+
+    @staticmethod
+    def _refuse_stale_base(base_version: int, newest: int) -> None:
+        """The ``require_head`` refusal, in ONE place for the dry run and the
+        write's transactional check."""
+        if newest > base_version:
+            raise BaseNotHead(
+                f"base_version v{base_version} is no longer the latest: v{newest} was published meanwhile",
+                hint="re-read the current head, re-apply your change on it and publish against that version",
+                extra={"head_version": newest, "base_version": base_version},
+            )
+
+    def _latest_version_number(self, artifact_id: str) -> int | None:
+        """The newest live or in-flight version number — the pre-transaction
+        view a dry run can check ``require_head`` against."""
+        numbers = [int(v["number"]) for v in self.repo.list_versions(artifact_id, states=("live", "reserved"))]
+        return max(numbers) if numbers else None
 
     @staticmethod
     def _parse_selector_or_refuse(selector: Any) -> Selector:
@@ -534,12 +559,8 @@ class ArtifactsService:
                 # publish has either committed (its row is visible, live or
                 # still reserved) or waits behind this transaction.
                 newest = self.repo.newest_version_number(conn, artifact_id, states=("live", "reserved"))
-                if newest is not None and newest > int(base_version):
-                    raise BaseNotHead(
-                        f"base_version v{base_version} is no longer the latest: v{newest} was published meanwhile",
-                        hint="re-read the current head, re-apply your change on it and publish against that version",
-                        extra={"head_version": newest, "base_version": int(base_version)},
-                    )
+                if newest is not None:
+                    self._refuse_stale_base(int(base_version), newest)
             html_key = f"artifacts/{artifact_id}/v{number}/index.html"
             source_key = f"artifacts/{artifact_id}/v{number}/{source_name}" if source_name else None
             queries_key = f"artifacts/{artifact_id}/v{number}/queries.json" if queries else None
@@ -824,6 +845,9 @@ class ArtifactsService:
             content=content,
             queries=queries,
             remote_allowed=bool(artifact.get("remote_allowed")),
+            require_head=require_head,
+            base_version=base_version,
+            latest_version=self._latest_version_number(artifact_id) if require_head else None,
         )
         # ONE read of the base row: the row that passed validation is the row
         # whose bundle is inherited below. A second lookup could miss a

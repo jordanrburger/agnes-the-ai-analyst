@@ -1110,3 +1110,40 @@ def test_render_puts_the_refusal_and_export_label_in_text_nodes():
     assert ("This version will be refused: the note is longer than 500 characters " + hostile + ".") in res["strings"]
     assert "cloud-chat-approval-preview-refused" in res["classes"]
     assert ".cloud-chat-approval-preview-refused" in _read(CHAT_CSS) and ".ask-preview-refused" in _read(ASK_HTML)
+
+
+# ── #3020 folded in: require_head and the carried-forward bundle ─────────────
+
+
+def test_require_head_and_a_carried_forward_bundle_are_said():
+    ld = {
+        "submitted": 2,
+        "current": 2,
+        "comparable": True,
+        "added": [],
+        "removed": [],
+        "changed": [],
+        "queries": [],
+        "queries_omitted": 0,
+        "inherited_from": 5,
+    }
+    res = _describe(
+        {
+            "guarded": _version(base_version=5, require_head=True),
+            "unguarded": _version(base_version=5, require_head=False),
+            "carried": _version(live_data=ld),
+            "carried_from_older": _version(live_data={**ld, "inherited_from": 3, "current": 3, "removed": ["x"]}),
+        }
+    )
+    assert res["guarded"]["requireHeadNote"] == (
+        "Publishes only if version 5 is still the latest; otherwise the write is refused."
+    )
+    assert res["unguarded"]["requireHeadNote"] is None
+    assert res["carried"]["liveDataNote"] == (
+        "Live data is carried forward from version 5: the same 2 queries as the current version."
+    )
+    assert res["carried_from_older"]["liveDataNote"] == (
+        "Live data is carried forward from version 3: 2 queries; the current version has 3."
+    )
+    src = _read(COMPONENT)
+    assert 'el(doc, "p", prefix + "-meta", d.requireHeadNote)' in src

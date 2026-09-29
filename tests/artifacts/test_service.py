@@ -2241,3 +2241,33 @@ def test_the_approval_card_agrees_with_the_real_version_write(svc, monkeypatch, 
     assert shown == (stored_queries or [])
     if "markdown_source" in args:
         assert card["markdown_source"] == svc._source_markdown(stored)
+
+
+def test_the_approval_card_agrees_with_the_real_write_on_require_head_and_the_inherited_bundle(svc, monkeypatch):
+    """#3020 folded into the parity rule: a stale base under `require_head`
+    is refused on the card exactly as by the write, and a version submitted
+    without `queries` shows — and stores — the base version's bundle."""
+    pub = _create(svc, content={"html": "<p>a</p>"}, queries=[{"name": "a", "sql": "SELECT 1", "max_rows": 7}])
+    _submit(svc, pub, content={"html": "<p>b</p>"})  # v2: the head moves past v1
+    stale = _card(
+        monkeypatch, svc, pub, "artifact_update", {"base_version": 1, "markdown": "# x", "require_head": True}
+    )
+    assert stale["refusals"] == ["base_version v1 is no longer the latest: v2 was published meanwhile"]
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub, content={"markdown": "# x"}, base_version=1, require_head=True)
+    assert exc.value.code == "base_not_head"
+
+    carried = _card(
+        monkeypatch, svc, pub, "artifact_update", {"base_version": 2, "markdown": "# y", "require_head": True}
+    )
+    assert carried["refusals"] == []
+    assert carried["live_data"]["inherited_from"] == 2
+    assert [q["name"] for q in carried["live_data"]["queries"]] == ["a"]
+    version = _submit(svc, pub, content={"markdown": "# y"}, base_version=2, require_head=True)
+    stored = svc.repo.get_version(pub["id"], version["number"])
+    stored_queries = (svc._stored_queries(stored) or {}).get("queries")
+    shown = [
+        {"name": q["name"], "sql": q["sql"], "description": q["description"], "max_rows": q["max_rows"]}
+        for q in carried["live_data"]["queries"]
+    ]
+    assert shown == stored_queries == [{"name": "a", "sql": "SELECT 1", "description": None, "max_rows": 7}]

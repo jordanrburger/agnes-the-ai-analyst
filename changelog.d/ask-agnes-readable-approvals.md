@@ -37,8 +37,11 @@
   a live-data query the server would not run or a bundle over the query cap.
   What the card shows is what the server stores — a trimmed summary,
   lower-cased de-duplicated keywords, a comment title with its whitespace
-  collapsed — never the raw input. A Markdown source kept beside an HTML page
-  is shown even when it equals the page. The readable card appears when the assistant uses its built-in
+  collapsed — never the raw input. A version published without a live-data
+  bundle shows the bundle it carries forward from its base version, a publish
+  that asks to be refused when its base is no longer the latest says so and
+  is refused on the card when that is already the case. A Markdown source
+  kept beside an HTML page is shown even when it equals the page. The readable card appears when the assistant uses its built-in
   artifact tools; a run of the `agnes artifact` command is approved as the
   command it is. The header copy reads "Nothing is posted
   until you allow it."; other tools keep their card unchanged, and so do the

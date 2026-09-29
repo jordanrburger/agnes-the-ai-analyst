@@ -315,7 +315,10 @@ def test_version_numbers_are_the_artifacts_not_the_models(readable, monkeypatch)
     assert preview["title"] == "Infra cost review — October" and preview["title_changed"] is True
     assert preview["body_format"] == "markdown" and preview["body"].startswith("# New")
     assert preview["change"] == {"new_chars": 26, "new_lines": 4, "base_bytes": 1200, "base_format": "markdown"}
-    repo.get_version.assert_called_once_with(ARTIFACT["id"], 5)
+    # The head row once (sizes, the comparison), and — because `queries` is
+    # omitted and the base is NOT the head — the base row once, for the
+    # bundle the write carries forward (#3020).
+    assert [c.args for c in repo.get_version.call_args_list] == [(ARTIFACT["id"], 5), (ARTIFACT["id"], 3)]
 
     current = ap.build_artifact_preview(
         "mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "base_version": 5, "markdown": "x"}, USER
@@ -1128,6 +1131,7 @@ def test_live_data_that_cannot_be_compared_is_flagged_for_review(readable, monke
         "queries": [],
         "queries_omitted": 0,
         "invalid": [],
+        "inherited_from": None,
     }
     # Unreadable JSON in the store reads as "unknown" too, never a crash.
     monkeypatch.setattr("src.artifacts.service.service", lambda: MagicMock(store=_store_with(None)))
@@ -1287,6 +1291,7 @@ _SAMPLES = {
     "queries": [{"name": "q_sample", "sql": "SELECT 'SQL-sample'"}],
     "summary": "SUMMARY-sample",
     "keywords": ["keyword-sample", "second"],
+    "require_head": True,
 }
 
 
@@ -1692,6 +1697,22 @@ def test_the_service_dry_run_refuses_what_the_write_refuses():
     assert ArtifactsService.validate_version_input(
         title=None, note=None, summary=" S ", keywords=["B", "b"], content={"markdown": "m"}
     ) == {"summary": "S", "keywords": ["b"], "queries": None}
+    from src.artifacts.errors import BaseNotHead
+
+    with pytest.raises(BaseNotHead):
+        ArtifactsService.validate_version_input(
+            title=None,
+            note=None,
+            summary=None,
+            keywords=None,
+            content={"markdown": "m"},
+            require_head=True,
+            base_version=1,
+            latest_version=2,
+        )
+    ArtifactsService.validate_version_input(
+        title=None, note=None, summary=None, keywords=None, content={"markdown": "m"}, base_version=1, latest_version=2
+    )
     with pytest.raises(InvalidQueries):
         ArtifactsService.validate_version_input(
             title=None,
@@ -1839,3 +1860,72 @@ def test_the_card_shows_the_normalised_values_the_write_stores(readable, monkeyp
     )
     assert refused["refusals"] == ["keywords: Input should be a valid string"], "the route's model refuses first"
     assert refused["keywords"] == ["Budget"], "raw, as given — and refused"
+
+
+# ---------------------------------------------------------------------------
+# #3020 folded in: require_head and the inherited bundle
+# ---------------------------------------------------------------------------
+
+
+def test_require_head_refuses_a_stale_base_on_the_card(readable, monkeypatch):
+    """`require_head=True` makes the write refuse a base that is no longer
+    the latest (`409 base_not_head`); the dry run checks it against the
+    newest version the registry knows, so the card says so BEFORE the
+    approval — and says the rule is on when the base is current."""
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: MagicMock(get_version=lambda *a: _head_row()))
+
+    def version(**args):
+        return ap.build_artifact_preview(
+            "mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "markdown": "m", **args}, USER
+        )
+
+    stale = version(base_version=3, require_head=True)
+    assert stale["require_head"] is True
+    assert stale["refusals"] == ["base_version v3 is no longer the latest: v5 was published meanwhile"]
+    assert version(base_version=5, require_head=True)["refusals"] == []
+    assert version(base_version=3)["refusals"] == [] and version(base_version=3)["require_head"] is False
+
+
+def test_an_omitted_bundle_shows_the_base_versions_queries_carried_forward(readable, monkeypatch):
+    """Since #3020 a version published WITHOUT `queries` carries its base
+    version's bundle forward. The card shows THAT bundle (through the
+    service's own `_inherited_queries`), never "no live data"; a base whose
+    bundle the service would refuse to inherit is a refusal on the card."""
+    from src.artifacts.errors import ArtifactError
+    from src.artifacts.queries import Manifest, Query
+
+    repo = MagicMock()
+    repo.get_version.return_value = _head_row(queries_key="artifacts/x/v5/queries.json")
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
+    bundle = Manifest(queries=(Query(name="revenue", sql="SELECT 1", description=None, max_rows=10),))
+    svc = MagicMock(store=_store_with({"schema": 1, "queries": [q.as_dict() for q in bundle.queries]}))
+    svc._inherited_queries.return_value = bundle
+    monkeypatch.setattr("src.artifacts.service.service", lambda: svc)
+    preview = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "base_version": 5, "markdown": "m"}, USER
+    )
+    svc._inherited_queries.assert_called_once_with(repo.get_version.return_value)
+    ld = preview["live_data"]
+    assert ld["inherited_from"] == 5 and ld["submitted"] == 1 and ld["comparable"] is True
+    assert ld["added"] == [] and ld["removed"] == [] and ld["changed"] == []
+    assert ld["queries"][0]["name"] == "revenue" and preview["refusals"] == []
+
+    svc._inherited_queries.side_effect = ArtifactError(
+        "invalid_queries", 422, "v5's queries.json is recorded but declares no queries"
+    )
+    refused = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "base_version": 5, "markdown": "m"}, USER
+    )
+    assert refused["refusals"] == ["v5's queries.json is recorded but declares no queries"]
+    assert refused["live_data"]["inherited_from"] is None
+
+    # An explicit bundle is never "inherited"; `[]` removes the queries.
+    svc._inherited_queries.side_effect = None
+    svc._inherited_queries.reset_mock()
+    explicit = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update",
+        {"artifact_id": ARTIFACT["id"], "base_version": 5, "markdown": "m", "queries": []},
+        USER,
+    )
+    svc._inherited_queries.assert_not_called()
+    assert explicit["live_data"]["inherited_from"] is None and explicit["live_data"]["removed"] == ["revenue"]

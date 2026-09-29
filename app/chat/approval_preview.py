@@ -163,6 +163,7 @@ PREVIEWED_ARGUMENTS: dict[str, frozenset[str]] = {
             "queries",
             "summary",
             "keywords",
+            "require_head",
         }
     ),
 }
@@ -413,7 +414,13 @@ def _head_queries(row: dict | None) -> list[dict] | None:
         return None
 
 
-def _live_data(new: list[dict] | None, invalid: list[dict], head_row: dict | None, readable: bool) -> dict | None:
+def _live_data(
+    new: list[dict] | None,
+    invalid: list[dict],
+    head_row: dict | None,
+    readable: bool,
+    inherited_from: int | None = None,
+) -> dict | None:
     """What the version does to live data. A submitted ``queries`` list
     REPLACES the version's bundle and an omitted one publishes a version
     with none — so over a head that has queries, omitting them is a removal.
@@ -441,6 +448,9 @@ def _live_data(new: list[dict] | None, invalid: list[dict], head_row: dict | Non
         "queries": [],
         "queries_omitted": max(0, len(new or []) - LIVE_DATA_MAX_QUERIES),
         "invalid": invalid,
+        # The version was submitted WITHOUT `queries`: the bundle shown is
+        # the base version's, carried forward by the write.
+        "inherited_from": inherited_from,
     }
     if comparable:
         cur_map = {q["name"]: q for q in current or []}
@@ -604,7 +614,9 @@ def _reply_refusals(body: Any) -> list[str]:
     return list(dict.fromkeys(out))
 
 
-def _version_dry_run(payload: dict, *, remote_allowed: bool) -> tuple[dict | None, list[str]]:
+def _version_dry_run(
+    payload: dict, *, remote_allowed: bool, latest_version: int | None
+) -> tuple[dict | None, list[str]]:
     """``(normalised input as the write stores it, refusals)`` for ``POST
     …/versions``: the route's request model first, then the service's own
     dry run (:meth:`ArtifactsService.validate_version_input`: title, note,
@@ -626,8 +638,35 @@ def _version_dry_run(payload: dict, *, remote_allowed: bool) -> tuple[dict | Non
         content=content,
         queries=payload.get("queries"),
         remote_allowed=remote_allowed,
+        require_head=payload.get("require_head") is True,
+        base_version=_int(payload.get("base_version")),
+        latest_version=latest_version,
     )
     return (checked if isinstance(checked, dict) else None), list(dict.fromkeys(out))
+
+
+def _inherited_bundle(base_row: dict | None) -> tuple[list[dict] | None, list[str]]:
+    """The bundle a version published WITHOUT ``queries`` carries — its base
+    version's, through the service's own :meth:`_inherited_queries` (the
+    write's rule, including its refusals for a bundle that is missing or
+    unreadable) — as ``(queries as published, refusals)``; ``(None, [])``
+    when the base has none or is unknown."""
+    from src.artifacts.errors import ArtifactError
+    from src.artifacts.queries import Manifest
+    from src.artifacts.service import service
+
+    if not base_row or not base_row.get("queries_key"):
+        return None, []
+    try:
+        manifest = service()._inherited_queries(base_row)
+    except ArtifactError as exc:
+        return None, [_plain_refusal(exc.message)]
+    except Exception:
+        logger.debug("artifact approval preview: inherited bundle failed", exc_info=True)
+        return None, ["the base version's live-data bundle could not be checked — review it before allowing"]
+    if not isinstance(manifest, Manifest):
+        return None, []
+    return [q.as_dict() for q in manifest.queries], []
 
 
 def _design_system(args: dict, artifact: dict | None) -> dict | None:
@@ -698,6 +737,7 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         "change": None,
         "live_data": None,
         "design_system": None,
+        "require_head": False,
         "extra": _extra_arguments(args, kind),
         # Arguments the TOOL drops before the write (the card previews the
         # effective payload, built by the tool's own builder): said, never
@@ -820,8 +860,17 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
             if args.get(key) is not None:
                 full[key] = args[key]
         _artifact_summary_payload(full, args.get("summary"), args.get("keywords"))
+        preview["require_head"] = args.get("require_head") is True
+        if preview["require_head"]:
+            full["require_head"] = True
+        # The newest version the registry knows (`next_version` is the next
+        # number to allocate, live or in flight) — what `require_head` is
+        # checked against here; the write re-checks inside its transaction.
+        next_number = _int(artifact.get("next_version")) if artifact else None
         checked, preview["refusals"] = _version_dry_run(
-            full, remote_allowed=bool(artifact.get("remote_allowed")) if artifact else False
+            full,
+            remote_allowed=bool(artifact.get("remote_allowed")) if artifact else False,
+            latest_version=(next_number - 1) if next_number is not None else None,
         )
         if checked is not None:
             preview["summary"], preview["summary_truncated"] = _text(checked["summary"], limits["summary"])
@@ -848,7 +897,18 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         # Live data and the design system are published with the version
         # too, and the raw `command` (cut at 2 000 chars) hides them after a
         # long body: said here, by name, or flagged as unverifiable.
-        preview["live_data"] = _live_data(submitted, invalid, head_row, readable)
+        # `queries` omitted: the write carries the BASE version's bundle
+        # forward (#3020) — shown, from the same service rule, so the card
+        # never says "no live data" about a version that keeps it.
+        inherited_from = None
+        if checked is not None and submitted is None and artifact:
+            base_number = preview["base_version"] if preview["base_version"] is not None else head
+            base_row = head_row if base_number == head else _head_version_row(str(artifact["id"]), base_number)
+            inherited, inherited_refusals = _inherited_bundle(base_row)
+            if inherited is not None:
+                submitted, inherited_from = inherited, base_number
+            preview["refusals"] = list(dict.fromkeys(preview["refusals"] + inherited_refusals))
+        preview["live_data"] = _live_data(submitted, invalid, head_row, readable, inherited_from)
         preview["design_system"] = _design_system(args, artifact)
     return preview
 
