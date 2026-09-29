@@ -201,10 +201,10 @@ def fix_for(row: Mapping[str, Any], agent_id: str | None = None) -> dict[str, An
     def builder(section: str | None) -> str | None:
         if not agent:
             return None
-        return f"/agents?open={agent}" + (f"&section={section}" if section else "")
+        return f"/agents?open={quote(str(agent), safe='')}" + (f"&section={section}" if section else "")
 
     if status == "needs_input" and session:
-        return {"kind": "conversation", "label": "Answer it", "href": f"/chat?session={session}"}
+        return {"kind": "conversation", "label": "Answer it", "href": f"/chat?session={quote(str(session), safe='')}"}
     if status == "needs_attention":
         href = builder("approvals")
         tool = row.get("attention_tool")
@@ -217,10 +217,10 @@ def fix_for(row: Mapping[str, Any], agent_id: str | None = None) -> dict[str, An
         kind, label, section = action
         href = builder(section) if kind == "section" else None
         if kind == "retry" and row.get("error_code") == "wait_exhausted" and session:
-            return {"kind": "conversation", "label": label, "href": f"/chat?session={session}"}
+            return {"kind": "conversation", "label": label, "href": f"/chat?session={quote(str(session), safe='')}"}
         return {"kind": kind, "label": label, "href": href}
     if session:
-        return {"kind": "conversation", "label": "Open the conversation", "href": f"/chat?session={session}"}
+        return {"kind": "conversation", "label": "Open the conversation", "href": f"/chat?session={quote(str(session), safe='')}"}
     return {"kind": "agent", "label": "Open the agent", "href": builder(None)}
 
 

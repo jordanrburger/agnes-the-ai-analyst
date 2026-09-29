@@ -90,3 +90,10 @@ def test_the_denied_tool_is_recorded_only_for_a_flagged_run():
     assert unattended_denied_tool(result, "needs_attention") == "write_file"
     assert unattended_denied_tool(result, "failed") is None
     assert unattended_denied_tool({"unattended_denied_tool": "unknown_tool"}, "needs_attention") is None
+
+
+def test_link_parts_from_run_metadata_are_escaped():
+    fix = fix_for({"status": "needs_input", "agent_id": "a1", "session_id": "s/1&x=2"})
+    assert fix["href"] == "/chat?session=s%2F1%26x%3D2"
+    agent = fix_for({"status": "failed", "error_code": "run_budget_exhausted", "agent_id": "a b"})
+    assert agent["href"].startswith("/agents?open=a%20b&section=")

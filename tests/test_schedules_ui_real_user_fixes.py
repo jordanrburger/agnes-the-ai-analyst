@@ -120,3 +120,12 @@ def test_saving_a_schedule_keeps_how_its_runs_went():
     assert "function withOutcome(updated, prev)" in page
     assert page.count("return s.id === id ? withOutcome(updated, s) : s;") == 2
     assert "return s.id === id ? updated : s;" not in page
+
+
+def test_a_run_that_asks_settles_the_follow_loops():
+    """`needs_input` is a settled state: polling it as Running for ten minutes
+    hid the question (Devin Review on #3066)."""
+    js = (ROOT / "app/web/static/js/agent_schedules.js").read_text(encoding="utf-8")
+    assert "needs_input: 1" in js[js.index("var TERMINAL = {") :][:200]
+    page = (ROOT / "app/web/templates/agents.html").read_text(encoding="utf-8")
+    assert "['succeeded', 'failed', 'needs_attention', 'needs_input', 'cancelled', 'expired']" in page

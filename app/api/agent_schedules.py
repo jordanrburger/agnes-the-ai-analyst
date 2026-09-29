@@ -319,11 +319,13 @@ async def update_schedule(
     cadence_changed = "schedule" in updates and updates["schedule"] != row["schedule"]
     if updates:
         try:
-            repo.update(schedule_id, **updates)
+            # One statement: the cadence and its new anchor together. Written
+            # apart, a sweep between the two read the new cadence against the
+            # old anchor and fired the very catch-up run the re-anchor exists
+            # to prevent (Devin Review on #3066).
+            repo.update(schedule_id, reanchor_at=datetime.now(timezone.utc) if cadence_changed else None, **updates)
         except (duckdb.ConstraintException, sa_exc.IntegrityError):
             raise _err(409, "schedule_name_taken", "schedule name is already in use for this agent")
-        if cadence_changed:
-            repo.reanchor(schedule_id, datetime.now(timezone.utc))
         _audit(user["id"], "agent_schedule.update", schedule_id, {"fields": sorted(updates)})
 
     updated = repo.get(schedule_id)
@@ -408,15 +410,27 @@ async def run_schedule_now(
         )
     owner = users_repo().get_by_id(agent["owner_user_id"]) or user
     now = datetime.now(timezone.utc)
-    # Per-second: a double-click lands on the same job at the jobs table and,
-    # below, on the same run — never two runs for one press.
-    idempotency_key = f"agent-schedule-manual:{row['id']}:{int(now.timestamp())}"
+    # One key per SCHEDULE, not per second: the jobs table de-duplicates a key
+    # while its job is still queued or running, in the insert itself — so two
+    # presses (or two tabs) at once land on ONE job, and so does a retry after
+    # a run row that failed to record, which the run check above cannot see.
+    # Once that job finishes the key is free again (Devin Review on #3066).
+    idempotency_key = f"agent-schedule-manual:{row['id']}"
     try:
         job = _enqueue_schedule_job(row, agent, owner, idempotency_key=idempotency_key, manual=True)
     except Exception:
         logger.exception("agent_schedule %s: Run now enqueue failed", row["id"])
         raise _err(503, "enqueue_failed", "Could not start the run — try again in a moment.")
     existing = runs.get_by_job_id(job["id"])
+    if job.get("deduped"):
+        raise HTTPException(
+            status_code=409,
+            detail={
+                "code": "run_in_progress",
+                "message": "This schedule is already running. Wait for that run to finish.",
+                "run_id": existing["id"] if existing else None,
+            },
+        )
     run_id = existing["id"] if existing else _open_run_for_schedule(
         row, agent, job["id"], now, triggered_by_user_id=user["id"]
     )

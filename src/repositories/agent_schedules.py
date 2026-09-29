@@ -159,7 +159,7 @@ class AgentSchedulesRepository:
         ).fetchall()
         return self._rows_to_dicts(rows)
 
-    def update(self, id: str, **fields: Any) -> None:
+    def update(self, id: str, *, reanchor_at: Optional[datetime] = None, **fields: Any) -> None:
         # `response_format` is a real, whitelisted field on the PG sibling
         # but has no column here (see the module docstring's A3 note). A
         # non-null value is refused up front — before any other field is
@@ -175,6 +175,13 @@ class AgentSchedulesRepository:
             return
         set_clauses = [f"{col} = ?" for col in fields]
         params: List[Any] = list(fields.values())
+        # `reanchor_at`: move the cadence anchor in the SAME statement as a
+        # cadence edit (see `reanchor`). Two statements left a window where a
+        # sweep read the new cadence against the old anchor and fired a
+        # catch-up run.
+        if reanchor_at is not None:
+            set_clauses.append("last_run_at = ?")
+            params.append(reanchor_at)
         set_clauses.append("updated_at = ?")
         params.append(datetime.now(timezone.utc))
         params.append(id)

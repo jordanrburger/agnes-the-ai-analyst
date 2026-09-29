@@ -50,3 +50,11 @@ def test_anything_else_comes_back_verbatim(expr):
 @pytest.mark.parametrize("expr", [None, "", "daily 25:00", "nonsense"])
 def test_an_invalid_or_empty_cadence_is_not_described(expr):
     assert describe_schedule(expr) == (expr or "")
+
+
+def test_a_month_step_that_does_not_divide_the_year_stays_an_expression():
+    """`*/5` fires in Jan, Jun and Nov, then Jan two months later."""
+    from src.scheduler import describe_schedule
+
+    assert describe_schedule("cron 0 9 1 */5 *") == "cron 0 9 1 */5 *"
+    assert describe_schedule("cron 0 9 1 */3 *") == "Every 3 months on the 1st at 09:00 UTC"

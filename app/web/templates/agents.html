@@ -4288,7 +4288,7 @@
         fetch('/api/v1/agents/' + encodeURIComponent(a.slug) + '/runs/' + encodeURIComponent(res.body.run_id), { credentials: 'same-origin' })
           .then(function (r) { return r.ok ? r.json() : null; })
           .then(function (run) {
-            var terminal = run && ['succeeded', 'failed', 'needs_attention', 'cancelled', 'expired'].indexOf(run.status) >= 0;
+            var terminal = run && ['succeeded', 'failed', 'needs_attention', 'needs_input', 'cancelled', 'expired'].indexOf(run.status) >= 0;
             if (!terminal) { if (tries < 200) setTimeout(tick, 3000); else done(); return; }
             done();
             var ok = run.status === 'succeeded';

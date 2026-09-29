@@ -879,7 +879,9 @@
     cellEl.appendChild(note);
   }
 
-  var TERMINAL = { succeeded: 1, failed: 1, needs_attention: 1, cancelled: 1, expired: 1 };
+  // `needs_input` settles too: the run is waiting on a person, and polling it
+  // as "Running" for ten minutes hid the question it asked.
+  var TERMINAL = { succeeded: 1, failed: 1, needs_attention: 1, needs_input: 1, cancelled: 1, expired: 1 };
 
   /** Poll one run until it lands, then say how it went. Every 3 seconds, for
    *  up to ten minutes — past that the row keeps "Running" and the reader can

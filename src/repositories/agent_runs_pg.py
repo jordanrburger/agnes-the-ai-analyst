@@ -562,6 +562,36 @@ class AgentRunsPgRepository:
             )
         return _decode(row) if row else None
 
+    def newest_attention_by_schedule(self, owner_user_id: str) -> dict[str, dict[str, Any]]:
+        """The newest asking run of EVERY schedule that has one, keyed by
+        schedule id — the same predicate as :meth:`list_attention_for_owner`,
+        without its cap. The Schedules page's per-schedule summary (what went
+        wrong, and the one next step) reads from this: under the capped
+        owner-wide list, one schedule's burst of new failures pushed another
+        schedule's older problem off the page, and its line kept a count with
+        no message and no next step."""
+        with self._engine.connect() as conn:
+            rows = (
+                conn.execute(
+                    sa.text(
+                        f"SELECT DISTINCT ON (trigger_ref) {_COLS} FROM agent_runs "
+                        f"WHERE owner_user_id = :o AND status IN ({_ATTENTION_STATUSES_SQL}) "
+                        "AND acknowledged_at IS NULL "
+                        f"AND {_ATTENTION_SQL} "
+                        "ORDER BY trigger_ref, started_at DESC, id DESC"
+                    ),
+                    {"o": owner_user_id},
+                )
+                .mappings()
+                .all()
+            )
+        out: dict[str, dict[str, Any]] = {}
+        for r in rows:
+            d = _decode(r)
+            if d is not None and d.get("trigger_ref"):
+                out[d["trigger_ref"]] = d
+        return out
+
     def list_attention_for_owner(self, owner_user_id: str, *, limit: int = 50) -> list[dict[str, Any]]:
         """Unacknowledged questions and failures across one owner's agents —
         from runs the activity page can show.

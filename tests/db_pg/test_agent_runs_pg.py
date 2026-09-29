@@ -606,6 +606,25 @@ class TestDismissingManyAtOnce:
         assert repo.get("run_1")["acknowledged_by"] == "u_owner"
 
 
+class TestNewestAskingRunPerSchedule:
+    def test_every_asking_schedule_gets_its_newest_run_uncapped(self, repo, pg_engine):
+        """Under the capped owner-wide list, one schedule's burst pushed
+        another's older problem off the page (Devin Review on #3066)."""
+        import sqlalchemy as sa
+
+        with pg_engine.begin() as c:
+            c.execute(sa.text("INSERT INTO agents (id, owner_user_id, name, slug, status, created_at, updated_at) VALUES ('ag_n','u_owner','n','n','ready',now(),now()) ON CONFLICT DO NOTHING"))
+            for sid in ("s_old", "s_burst"):
+                c.execute(sa.text("INSERT INTO agent_schedules (id, agent_id, name, schedule, prompt, enabled, created_at, updated_at) VALUES (:i,'ag_n',:i,'every 1h','p',true,now(),now()) ON CONFLICT DO NOTHING"), {"i": sid})
+        for rid, ref, hours in (("old_1", "s_old", 50), ("burst_1", "s_burst", 2), ("burst_2", "s_burst", 1)):
+            repo.open_run(id=rid, agent_id="ag_n", owner_user_id="u_owner", trigger_kind="schedule", prompt="p",
+                          trigger_ref=ref, started_at=_T0 + timedelta(hours=100 - hours))
+            repo.close_run(rid, "failed", error_code="boom")
+        newest = repo.newest_attention_by_schedule("u_owner")
+        assert newest["s_old"]["id"] == "old_1"
+        assert newest["s_burst"]["id"] == "burst_2"
+
+
 class TestListing:
     def test_runs_come_back_newest_first_for_one_agent_only(self, repo):
         for i in range(3):

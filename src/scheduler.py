@@ -803,7 +803,9 @@ def describe_schedule(schedule: str | None) -> str:
     at = _hhmm(int(hour), int(minute))
     if month != "*":
         step = re.fullmatch(r"\*/(\d+)", month)
-        if step and dom.isdigit() and dow == "*" and int(step.group(1)) > 1:
+        # Only a step that divides the year: `*/5` fires in Jan, Jun and Nov,
+        # then Jan again two months later, so "every 5 months" would be false.
+        if step and dom.isdigit() and dow == "*" and int(step.group(1)) > 1 and 12 % int(step.group(1)) == 0:
             return f"Every {int(step.group(1))} months on the {_ordinal(int(dom))} at {at} UTC"
         return raw
     if dom == "*":

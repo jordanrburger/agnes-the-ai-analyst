@@ -190,6 +190,15 @@ def owner_schedules(
         counts = {ref: n for ref, n in repo.count_attention_by_schedule(owner_user_id).items() if ref in known}
         totals = {ref: n for ref, n in repo.count_runs_by_schedule(owner_user_id).items() if ref in known}
         spans = {ref: v for ref, v in repo.attention_span_by_schedule(owner_user_id).items() if ref in known}
+        # A schedule counted as asking but pushed out of the capped list by
+        # another schedule's newer runs still gets its newest run, so its
+        # summary has a message and a next step (Devin Review on #3066).
+        missing = [ref for ref in counts if counts[ref] and not asking.get(ref)]
+        if missing:
+            newest = repo.newest_attention_by_schedule(owner_user_id)
+            for ref in missing:
+                if ref in newest:
+                    asking[ref] = [newest[ref]]
     except RequiresPostgresBackend:
         runs_available = False
     except Exception:
