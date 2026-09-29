@@ -59,7 +59,10 @@ class TestPageExists:
         pkg_id = _mk_pkg()
         r = c.get(f"/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 200
-        assert "Revenue Core" in r.text
+        # The canonical path is the React page since the flip; the records
+        # themselves are asserted on the `/_legacy` twin below and by the
+        # structural gate against it.
+        assert 'id="agnes-spa"' in r.text
 
     def test_unknown_package_is_a_404(self, seeded_app):
         c = seeded_app["client"]
@@ -78,11 +81,35 @@ class TestPageExists:
         assert r.status_code in (302, 303, 307, 401, 403)
 
 
+class TestLegacyMirror:
+    """The `/_legacy` twin (Task 7 Step 2 of the archetypes-and-package-detail
+    plan) — the server-rendered page the SPA shell falls back to once the
+    canonical path is flipped. Same handler, stacked decorator, so the two
+    must answer identically."""
+
+    def test_renders_the_same_page(self, seeded_app):
+        c = seeded_app["client"]
+        pkg_id = _mk_pkg()
+        r = c.get(
+            f"/_legacy/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])
+        )
+        assert r.status_code == 200
+        assert "Revenue Core" in r.text
+
+    def test_unknown_package_is_a_404(self, seeded_app):
+        c = seeded_app["client"]
+        r = c.get(
+            "/_legacy/admin/data-packages/pkg_does_not_exist",
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert r.status_code == 404
+
+
 class TestTheWholeLifeInReadingOrder:
     def test_carries_the_three_panels(self, seeded_app):
         c = seeded_app["client"]
         pkg_id = _mk_pkg()
-        html = c.get(f"/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get(f"/_legacy/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])).text
         # what is in it → who can use it → who actually has it
         assert "Tables" in html
         assert "Sharing" in html
@@ -98,7 +125,7 @@ class TestTheWholeLifeInReadingOrder:
         at all."""
         c = seeded_app["client"]
         pkg_id = _mk_pkg()
-        html = c.get(f"/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get(f"/_legacy/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])).text
         assert "/api/admin/grants" not in html
         assert f"/admin/data-packages/{pkg_id}/edit" in html
         # The grants are still editable from the other end of the same
@@ -111,7 +138,7 @@ class TestTheWholeLifeInReadingOrder:
         you opened; `.apg-back` is the way out and it names where it goes."""
         c = seeded_app["client"]
         pkg_id = _mk_pkg()
-        html = c.get(f"/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get(f"/_legacy/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])).text
         assert "tab-flow__item" not in html
         assert 'class="apg-back"' in html
 
@@ -121,7 +148,7 @@ class TestTheWholeLifeInReadingOrder:
         meant to precede. `{% block page_prehead %}` is the slot for it."""
         c = seeded_app["client"]
         pkg_id = _mk_pkg()
-        html = c.get(f"/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get(f"/_legacy/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])).text
         assert html.index('class="apg-back"') < html.index('class="page-header__title"')
 
 
@@ -134,14 +161,14 @@ class TestTheAlarmsComeBeforeTheWork:
     def test_an_empty_package_says_so_above_the_columns(self, seeded_app):
         c = seeded_app["client"]
         pkg_id = _mk_pkg("Empty One")
-        html = c.get(f"/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get(f"/_legacy/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])).text
         assert "This package carries no tables" in html
         assert html.index("carries no tables") < html.index('class="apd-cols"')
 
     def test_an_unshared_package_says_so_above_the_columns(self, seeded_app):
         c = seeded_app["client"]
         pkg_id = _mk_pkg("Unshared One")
-        html = c.get(f"/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get(f"/_legacy/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])).text
         band = html[html.index('id="apd-unshared-note"') : html.index('class="apd-cols"')]
         assert "hidden" not in band.split(">")[0], "the band must render open when nothing is shared"
         assert "Shared with nobody" in band
@@ -160,7 +187,7 @@ class TestTheAlarmsComeBeforeTheWork:
             assigned_by="test",
         )
         try:
-            html = c.get(f"/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])).text
+            html = c.get(f"/_legacy/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])).text
             band_open = html[html.index('id="apd-unshared-note"') :].split(">")[0]
             assert "hidden" in band_open
         finally:
@@ -182,7 +209,7 @@ class TestEveryVerbLeaves:
     def _html(self, seeded_app) -> str:
         c = seeded_app["client"]
         pkg_id = _mk_pkg()
-        return c.get(f"/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])).text
+        return c.get(f"/_legacy/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])).text
 
     def test_no_drawer_survives_on_this_page(self, seeded_app):
         html = self._html(seeded_app)
@@ -205,7 +232,7 @@ class TestEveryVerbLeaves:
     def test_the_controls_that_remain_are_links_to_the_builder(self, seeded_app):
         c = seeded_app["client"]
         pkg_id = _mk_pkg()
-        html = c.get(f"/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get(f"/_legacy/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])).text
         edit = f"/admin/data-packages/{pkg_id}/edit"
         # Add tables, edit access, edit details — one destination.
         assert html.count(edit) >= 3, "each verb on the page should lead to the builder"
@@ -233,7 +260,7 @@ class TestEveryVerbLeaves:
         try:
             c = seeded_app["client"]
             data_packages_repo().add_table(pkg_id, tid, added_by="test")
-            html = c.get(f"/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])).text
+            html = c.get(f"/_legacy/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])).text
             # The member is still LISTED — this page's job is saying what the
             # package carries.
             assert tid in html or f"sel_table_{tid[-6:]}" in html
@@ -260,7 +287,7 @@ class TestDeliveryReadOut:
         it was previously invisible on every surface."""
         c = seeded_app["client"]
         pkg_id = _mk_pkg("Orphan")
-        html = c.get(f"/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get(f"/_legacy/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])).text
         assert "share it with a group first" in html
 
     def test_separates_a_grant_from_a_pull(self, seeded_app):
@@ -269,7 +296,7 @@ class TestDeliveryReadOut:
         "shared with 14" into "11 actually have it"."""
         c = seeded_app["client"]
         pkg_id = _mk_pkg()
-        html = c.get(f"/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get(f"/_legacy/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])).text
         assert "on their machine" in html
         assert "not yet delivered" in html
 
@@ -289,7 +316,7 @@ class TestDeliveryReadOut:
             requirement="available",
             assigned_by="test",
         )
-        html = c.get(f"/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get(f"/_legacy/admin/data-packages/{pkg_id}", headers=_auth(seeded_app["admin_token"])).text
         assert "every grant here is optional" in html
 
 
@@ -323,5 +350,5 @@ class TestPackagesLensDrillsHere:
         reader."""
         c = seeded_app["client"]
         pkg_id = _mk_pkg()
-        html = c.get("/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get("/_legacy/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
         assert f"/admin/data-packages/{pkg_id}" in html

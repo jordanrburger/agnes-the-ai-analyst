@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import typer
 import pytest
-from typer.testing import CliRunner
+from tests._cli import CliRunner
 
 from src.table_autodoc import build_prompt, generate_description
 

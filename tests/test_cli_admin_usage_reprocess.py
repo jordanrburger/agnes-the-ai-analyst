@@ -1,4 +1,4 @@
-"""CLI: agnes admin usage reprocess + prune.
+"""CLI: agnes admin telemetry reprocess + prune.
 
 Pattern mirrors tests/test_cli_admin_usage.py: patch cli.client helpers
 to route through a FastAPI TestClient with a seeded DB, then invoke the
@@ -13,7 +13,8 @@ from datetime import datetime, timedelta, timezone
 from unittest.mock import MagicMock
 
 import pytest
-from typer.testing import CliRunner
+
+from tests._cli import CliRunner
 
 _ANSI_RE = __import__("re").compile(r"\x1b\[[0-9;]*m")
 

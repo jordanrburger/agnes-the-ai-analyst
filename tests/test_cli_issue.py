@@ -1,7 +1,7 @@
 """CLI tests for `agnes issue …` and `agnes admin issue …` (issue reporting,
 step 1, Task 3).
 
-Mocks the HTTP layer the same way ``tests/test_cli_facts.py`` /
+Mocks the HTTP layer the same way ``tests/test_cli_graph.py`` /
 ``tests/test_cli_agent.py`` do: patch ``cli.commands.issue.api_{get,post,put}``
 and ``cli.commands.admin_issue.api_{get,post}`` with a small dict-routed fake
 (no live TestClient) — these are CLI-shape tests (right payload to the right
@@ -16,9 +16,9 @@ import json
 import re
 
 import pytest
-from typer.testing import CliRunner
 
 from cli.main import app
+from tests._cli import CliRunner
 
 #: Typer/Click colourise their own usage errors when the runner reports a
 #: colour-capable terminal, and CI does. That splits `--kind` across escape

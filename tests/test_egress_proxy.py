@@ -561,3 +561,32 @@ def test_the_allowlist_rails_warning_names_the_proxy_remedy(monkeypatch):
     assert "AGNES_INTERNAL_URL" in msg
     # It must name the variable that WON, not the other one.
     assert "resolves from SERVER_URL" in msg
+
+
+class TestAnyHostEntry:
+    """A bare `*` allowlist entry means "any host" — and still cannot reopen
+    what the allowlist was never able to open."""
+
+    def test_star_allows_an_ordinary_host(self):
+        d = decide("example.com", 443, ["*"], resolver=_resolver_for("93.184.216.34"))
+        assert d.allowed, d.reason
+
+    def test_star_does_not_reopen_the_metadata_endpoint(self):
+        d = decide("metadata.google.internal", 80, ["*"], resolver=_resolver_for("169.254.169.254"))
+        assert not d.allowed
+        assert "always blocked" in d.reason
+
+    def test_star_does_not_reopen_a_private_address(self):
+        """This is what isolates a data app from `app:8000` and the runner:
+        both answer on private addresses, so an open internet allowlist still
+        denies them."""
+        d = decide("app", 8000, ["*"], resolver=_resolver_for("172.18.0.4"))
+        assert not d.allowed
+
+    def test_star_does_not_reopen_loopback(self):
+        d = decide("localhost", 8000, ["*"], resolver=_resolver_for("127.0.0.1"))
+        assert not d.allowed
+
+    def test_a_star_inside_a_longer_entry_is_not_the_any_host_form(self):
+        d = decide("evil.com", 443, ["*.example.com"], resolver=_resolver_for("1.2.3.4"))
+        assert not d.allowed

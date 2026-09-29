@@ -197,10 +197,10 @@ def test_open_session_drops_the_replay_watermark_for_every_caller():
     body = _open_session_body()
     assert "lastSeenSeqByChat.delete(chatId);" in body
     # Only correct BECAUSE the reload below it is unconditional.
-    assert "await loadAndRenderHistory(chatId);" in body
-    assert body.index("lastSeenSeqByChat.delete(chatId);") < body.index("await loadAndRenderHistory(chatId);"), (
-        "drop the watermark before the reload, not after"
-    )
+    assert "await loadAndRenderHistory(chatId, { switching: _switchingSession });" in body
+    assert body.index("lastSeenSeqByChat.delete(chatId);") < body.index(
+        "await loadAndRenderHistory(chatId, { switching: _switchingSession });"
+    ), "drop the watermark before the reload, not after"
 
 
 def test_a_successful_attempt_reopens_the_same_conversation_with_the_ticket():
@@ -351,9 +351,14 @@ def test_the_rejection_set_holds_only_codes_a_browser_can_see():
     """4401/4503 are sent BEFORE ws.accept() — a handshake rejection, which
     reaches the browser as an abnormal 1006 and never as the code itself. A
     branch on them would never fire; the ticket HTTP status is where those
-    failures are legible, and WS_MINT_FATAL_STATUS is that branch."""
+    failures are legible, and WS_MINT_FATAL_STATUS is that branch.
+
+    4404 and 4409 (an artifact companion refused at attach/resume,
+    app/api/chat.py's ``_close_companion_refused``) are both sent AFTER
+    ``ws.accept()`` — the browser sees them as themselves, so a branch on
+    them fires."""
     block = _reconnect_block()
-    assert "const WS_CLOSE_REJECTED = new Set([4404]);" in block
+    assert "const WS_CLOSE_REJECTED = new Set([4404, 4409]);" in block
     assert "const WS_MINT_FATAL_STATUS = new Set([401, 403, 404]);" in block
 
 
@@ -766,6 +771,14 @@ _DOM_STUB = (
     "const notes = [];\n"
     "function renderSystemNote(text, tone) { notes.push({ text, tone }); }\n"
     "const SAY = { undeliveredSubmit: 'UNDELIVERED_SENTINEL' };\n"
+    # #2951: the extracted frame and submit paths start, tag and cancel web
+    # journey timers. Their measurement is web/gates/chat-journeys.spec.ts's
+    # job, so here they are inert.
+    "function _journeyStart() {}\n"
+    "function _journeyTag() {}\n"
+    "function _journeyCancel() {}\n"
+    "function _journeyMark() {}\n"
+    "function _journeyEndAfterPaint() {}\n"
     # What a test reads back: the transcript in order (text, marked not sent,
     # carrying the Resend/Discard row) and which submits are flagged unsent.
     "const screen = () => messages.children.map((c) => ({ text: c.text, unsent: c.classList.contains('is-unsent'), row: !!c.querySelector('.msg-unsent'), id: c.dataset.messageId || null }));\n"
@@ -1584,13 +1597,19 @@ def test_the_onboarding_resubmit_reuses_the_bubble_the_takeover_left_on_screen()
     submit = js[js.index("async function submitUserMessage(") :]
     # The bubble drawn on the first pass rides with the card (no shared slot:
     # two cards open at once each keep their own — round 13)…
-    assert "onboardingOnUserMessage(rawText, { composedText: text, bubble: echoedBubble })" in submit
+    assert (
+        "onboardingOnUserMessage(rawText, { composedText: text, bubble: echoedBubble, artifacts: pendingArtifacts })"
+        in submit
+    )
     assert "_onboardingTakeoverBubble" not in js
     # …and the card's CTA hands it back as the resend's echo.
-    assert "resubmit: (text, el) => submitUserMessage(text, { echo: false, el: el || null })," in js
+    assert (
+        "resubmit: (text, el, artifacts) => submitUserMessage(text, { echo: false, el: el || null, submitId: _submitIdCarrying(artifacts) }),"
+        in js
+    )
     onboarding = Path("app/web/static/js/chat_onboarding.js").read_text(encoding="utf-8")
-    assert "hooks.resubmit(composedText, bubble);" in onboarding
-    assert "maybeShowGapResolver(text, composedText, bubble)" in onboarding
+    assert "hooks.resubmit(composedText, bubble, artifacts);" in onboarding
+    assert "maybeShowGapResolver(text, composedText, bubble, artifacts)" in onboarding
 
 
 def _error_case_block() -> str:
@@ -1611,6 +1630,8 @@ def _run_error_case(frame_literal: str, *, copy_stub: str | None = None) -> dict
     harness = (
         '"use strict";\n'
         "let currentChatId = 'c1';\n"
+        # The stopped-turn cases cancel the socket's first-token journey (#2951).
+        "let ws = null;\n"
         + _DOM_STUB
         + _undelivered_submit_block()
         + "const bubble = _bubble('hello there');\n"

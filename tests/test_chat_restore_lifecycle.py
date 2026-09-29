@@ -25,12 +25,11 @@ test_chat_session_url_sync.py — there is no headless browser in CI.
 from __future__ import annotations
 
 import asyncio
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 from unittest.mock import AsyncMock, MagicMock, patch
 
-import duckdb
 import pytest
 
 from app.chat.config import ChatConfig
@@ -39,7 +38,7 @@ from app.chat.persistence import ChatRepository
 from app.chat.types import SessionState, Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.factory import reset_coordination_for_tests
-from src.db import _ensure_schema
+from tests._system_db import migrated_system_db
 from tests.chat_fakes import FakeHandle
 
 CHAT_JS = Path("app/web/static/js/chat.js")
@@ -58,8 +57,7 @@ def _make_manager(
     idle_ttl_seconds: int = 30 * 60,
     on_detach: str = "pause",
 ) -> ChatManager:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     bundled = tmp_path / "bundled"
     bundled.mkdir(exist_ok=True)
@@ -107,8 +105,8 @@ def _seat_live(
         user_email="u@x",
         state=SessionState.ACTIVE,
         handle=cast(Any, FakeHandle()),
-        started_at=datetime.now(timezone.utc),
-        last_activity=last_activity or datetime.now(timezone.utc),
+        started_at=datetime.now(UTC),
+        last_activity=last_activity or datetime.now(UTC),
         sinks=sinks if sinks is not None else [],
     )
     live.turn_in_flight = turn_in_flight
@@ -236,7 +234,7 @@ class TestReaperRespectsAnInFlightTurn:
 
         async def _run():
             s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
-            stale = datetime.now(timezone.utc) - timedelta(seconds=600)
+            stale = datetime.now(UTC) - timedelta(seconds=600)
             _seat_live(mgr, s.id, turn_in_flight=True, last_activity=stale)
             await mgr._reap_once()
             assert mgr._live[s.id].state == SessionState.ACTIVE
@@ -249,7 +247,7 @@ class TestReaperRespectsAnInFlightTurn:
 
         async def _run():
             s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
-            stale = datetime.now(timezone.utc) - timedelta(seconds=600)
+            stale = datetime.now(UTC) - timedelta(seconds=600)
             _seat_live(mgr, s.id, turn_in_flight=False, last_activity=stale)
             await mgr._reap_once()
             assert mgr._live[s.id].state == SessionState.PAUSED
@@ -277,7 +275,7 @@ class TestReaperRespectsAnInFlightTurn:
 
         async def _run():
             s = await mgr.create_session(user_email="u@x", surface=Surface.WEB)
-            stale = datetime.now(timezone.utc) - timedelta(seconds=600)
+            stale = datetime.now(UTC) - timedelta(seconds=600)
             _seat_live(mgr, s.id, turn_in_flight=True, last_activity=stale)
             await mgr._reap_once()
             assert mgr._live[s.id].state == SessionState.ACTIVE
@@ -499,6 +497,141 @@ class TestUserMessageIdempotency:
 
         async def _run():
             assert await mgr_mod.claim_user_message("chat_x", "submit-1") is True
+
+        asyncio.run(_run())
+
+    def test_a_second_cancellation_during_cleanup_still_releases_a_won_claim(self, tmp_path, monkeypatch):
+        """Devin review on #2944: a shutdown drain (or any caller) can cancel
+        the same call more than once. With the lock-handshake design
+        (``_ClaimAcquireState``) the SECOND cancellation lands on an already
+        -cancelled task and is a no-op — nothing here re-awaits anything — but
+        the claim must still end up released once the worker thread, still
+        running in the background, actually finishes and sees this call
+        marked ``abandoned``."""
+        import asyncio
+        import threading
+
+        import app.chat.manager as mgr_mod
+        from app.coordination.factory import coordination
+
+        backend = coordination()
+        real_acquire = backend.lease_acquire
+        real_release = backend.lease_release
+        in_acquire = threading.Event()
+        let_go = threading.Event()
+        released = threading.Event()
+
+        def gated_acquire(name, holder_id, *, ttl_s):
+            in_acquire.set()
+            let_go.wait(5)
+            return real_acquire(name, holder_id, ttl_s=ttl_s)
+
+        def tracked_release(name, holder_id):
+            real_release(name, holder_id)
+            released.set()
+
+        monkeypatch.setattr(backend, "lease_acquire", gated_acquire)
+        monkeypatch.setattr(backend, "lease_release", tracked_release)
+
+        async def _run():
+            task = asyncio.ensure_future(mgr_mod.claim_user_message("chat_x", "submit-1"))
+            await asyncio.to_thread(in_acquire.wait, 5)
+            task.cancel()  # 1st cancellation: still inside the acquire await.
+            await asyncio.sleep(0.02)
+            task.cancel()  # 2nd, redundant cancellation of an already-finished task.
+            await asyncio.sleep(0.02)
+            let_go.set()  # only now does the worker thread's acquire actually run.
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            # The worker thread does its own release once it sees `abandoned`
+            # — wait for that release to actually happen rather than racing it.
+            await asyncio.to_thread(released.wait, 5)
+            assert not await mgr_mod.is_user_message_claimed("chat_x", "submit-1")
+
+        asyncio.run(_run())
+
+    def test_repeated_cancellation_of_the_same_call_never_hangs_cleanup(self, tmp_path, monkeypatch):
+        """Devin review on #2944: a shutdown sweep can cancel the same call
+        repeatedly (there is no separate "acquire task" any more for it to
+        cancel independently — the lock handshake replaced that design
+        entirely, which is precisely what removes the risk the original
+        finding described: a cleanup loop re-awaiting an already-done
+        Future/Task without ever suspending). This is a regression guard
+        against ever reintroducing such a loop."""
+        import asyncio
+        import threading
+
+        import app.chat.manager as mgr_mod
+        from app.coordination.factory import coordination
+
+        backend = coordination()
+        real_acquire = backend.lease_acquire
+        in_acquire = threading.Event()
+        let_go = threading.Event()
+
+        def gated_acquire(name, holder_id, *, ttl_s):
+            in_acquire.set()
+            let_go.wait(5)
+            return real_acquire(name, holder_id, ttl_s=ttl_s)
+
+        monkeypatch.setattr(backend, "lease_acquire", gated_acquire)
+
+        async def _run():
+            task = asyncio.ensure_future(mgr_mod.claim_user_message("chat_z", "submit-3"))
+            await asyncio.to_thread(in_acquire.wait, 5)
+            for _ in range(5):
+                task.cancel()
+                await asyncio.sleep(0.01)
+            let_go.set()
+            with pytest.raises(asyncio.CancelledError):
+                await task
+
+        asyncio.run(asyncio.wait_for(_run(), timeout=5))
+
+    def test_the_worker_releases_a_claim_won_after_the_caller_gave_up(self, tmp_path, monkeypatch):
+        """Devin review on #2944 (the ordering the shield/loop design still
+        got wrong): the caller is cancelled WHILE the worker thread is
+        blocked before it ever calls ``lease_acquire`` — only afterward is
+        the worker allowed to proceed and actually win the lease. The old
+        best-effort release fired immediately on cancellation, before the
+        worker had won anything, so a lease won afterward stayed orphaned.
+        The lock handshake instead has the WORKER release it, and only after
+        the real acquire — so the release can never run before the win it is
+        releasing."""
+        import asyncio
+        import threading
+
+        import app.chat.manager as mgr_mod
+        from app.coordination.factory import coordination
+
+        backend = coordination()
+        real_acquire = backend.lease_acquire
+        real_release = backend.lease_release
+        in_acquire = threading.Event()
+        let_go = threading.Event()
+        released = threading.Event()
+
+        def gated_acquire(name, holder_id, *, ttl_s):
+            in_acquire.set()  # the worker has reached the gate...
+            let_go.wait(5)  # ...and blocks here, BEFORE calling the real acquire.
+            return real_acquire(name, holder_id, ttl_s=ttl_s)
+
+        def tracked_release(name, holder_id):
+            real_release(name, holder_id)
+            released.set()
+
+        monkeypatch.setattr(backend, "lease_acquire", gated_acquire)
+        monkeypatch.setattr(backend, "lease_release", tracked_release)
+
+        async def _run():
+            task = asyncio.ensure_future(mgr_mod.claim_user_message("chat_order", "submit-4"))
+            await asyncio.to_thread(in_acquire.wait, 5)
+            task.cancel()  # the caller gives up FIRST...
+            with pytest.raises(asyncio.CancelledError):
+                await task
+            let_go.set()  # ...only now does the worker proceed and win the lease.
+            await asyncio.to_thread(released.wait, 5)
+            assert not await mgr_mod.is_user_message_claimed("chat_order", "submit-4")
 
         asyncio.run(_run())
 
@@ -857,7 +990,7 @@ class TestDeepLinkRestoreIsNotSilent:
     def test_history_load_reports_its_outcome(self):
         body = _slice(
             _chat_js(),
-            "async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {",
+            "async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {",
             "/** A deep-link restore that could not be completed",
         )
         assert "return { ok: false, error: err.message, count: 0, authHandled, authStatus: err && err.status };" in body
@@ -880,14 +1013,14 @@ class TestDeepLinkRestoreIsNotSilent:
         """
         body = _slice(
             _chat_js(),
-            "async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {",
+            "async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {",
             "/** A deep-link restore that could not be completed",
         )
         assert "const authHandled = handleExpiredSession(err);" in body
 
         opener = _slice(
             _chat_js(),
-            "  const hydrated = await loadAndRenderHistory(chatId);",
+            "  const hydrated = await loadAndRenderHistory(chatId, { switching: _switchingSession });",
             "  // A recovery nobody asked for must not cost the reader their transcript.",
         )
         # Still the panel for an ORDINARY restore failure (404, a 5xx) —
@@ -911,7 +1044,7 @@ class TestDeepLinkRestoreIsNotSilent:
         """
         opener = _slice(
             _chat_js(),
-            "  const hydrated = await loadAndRenderHistory(chatId);",
+            "  const hydrated = await loadAndRenderHistory(chatId, { switching: _switchingSession });",
             "  // A recovery nobody asked for must not cost the reader their transcript.",
         )
         assert "} else if (hydrated.authStatus !== 401) {" in opener
@@ -972,11 +1105,14 @@ class TestConcurrentOpensCannotClobberEachOther:
     def test_history_render_bails_when_it_has_been_superseded(self):
         body = _slice(
             _chat_js(),
-            "async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {",
+            "async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {",
             "/** Put the newest message in view.",
         )
         assert "const gen = _openGeneration;" in body
-        assert body.count("gen !== _openGeneration") == 2, "both the success and the error path"
+        # The success path, the error path, and (TEAG-158/Devin Review on
+        # #2814) a third check after `await _agentsLoaded` — the empty-
+        # history branch's own await, which a newer open can also outlive.
+        assert body.count("gen !== _openGeneration") == 3, "success, error, and post-_agentsLoaded"
         # The check sits between the fetch and any rendering.
         fetch = body.index("history = await api(")
         first_render = body.index("renderMessage(m)")
@@ -987,7 +1123,7 @@ class TestRestoredSessionOpensAtTheLatestMessage:
     def test_full_render_scrolls_to_the_newest_message(self):
         body = _slice(
             _chat_js(),
-            "async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {",
+            "async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {",
             "/** A deep-link restore that could not be completed",
         )
         assert "if (history.length > 0) scrollToLatestMessage();" in body
@@ -1055,7 +1191,7 @@ class TestReattachShowsThatSomethingIsRunning:
         set, after which no later placeholder could ever render."""
         body = _slice(
             _chat_js(),
-            "async function loadAndRenderHistory(chatId, { prefetched = null } = {}) {",
+            "async function loadAndRenderHistory(chatId, { prefetched = null, switching = false } = {}) {",
             "/** A deep-link restore that could not be completed",
         )
         assert body.index("clearThinkingPlaceholder();") < body.index("let history = [];")
@@ -1064,7 +1200,10 @@ class TestReattachShowsThatSomethingIsRunning:
 class TestSubmitCarriesAnIdempotencyKey:
     def test_one_id_per_submit_rides_the_user_msg_frame(self):
         js = _chat_js()
-        assert 'ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId }));' in js
+        assert (
+            'ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId, '
+            "..._artifactsField(picker, pendingArtifacts) }));" in js
+        )
         submit = _slice(js, "async function submitUserMessage(", "/** Resize the composer textarea")
         assert "const submitId = givenId || _newSubmitId();" in submit
 
@@ -1082,5 +1221,7 @@ class TestInterruptedRowsAreLegible:
         render = _slice(js, "function renderMessage(m) {", "// ---------- Result table enhancement")
         assert "_isInterruptedRow(m)" in render
         assert "interrupted before it finished" in render
-        # The case that used to persist nothing at all gets its own wording.
-        assert "interrupted before Agnes wrote anything" in render
+        # The case that used to persist nothing at all gets its own wording,
+        # naming the instance's own brand (`_brandName()`) rather than a
+        # hardcoded "Agnes" — see TEAG-217.
+        assert "interrupted before ${_brandName()} wrote anything" in render

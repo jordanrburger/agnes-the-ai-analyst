@@ -46,7 +46,7 @@ def _node_run(script: str) -> str:
     node = shutil.which("node")
     if not node:
         pytest.skip("node not available")
-    out = subprocess.run([node, "-e", script], capture_output=True, text=True)
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
     return out.stdout
 
@@ -71,7 +71,7 @@ def _drawer_slice() -> str:
 #: Stubs for everything the sliced block reaches out to. ``fetchSessionFiles``
 #: captures its listing at call time and only then honours a delay, so a test
 #: can put two fetches in flight and land them out of order.
-_HARNESS_PREAMBLE = """
+_HARNESS_PREAMBLE = r"""
 let currentChatId = null;
 let _drawerIsOpen = false;
 let _nextFiles = () => [];
@@ -111,6 +111,12 @@ const document = {
 const CSS = { escape: (s) => s };
 function fmtSize(n) { return String(n) + " B"; }
 function showToast() {}
+// Real predicate, duplicated here because it lives outside the sliced block
+// (deck preview island, ADR-FE-7): buildFileChip calls it unconditionally.
+function isDeck(f) { return /\.pptx$/i.test(f.name || f.path || ""); }
+// Stubbed: the island's open call is exercised by tests/test_chat_file_preview_ui.py.
+const deckOpens = [];
+function openDeckPreview(chatId, f, auto) { deckOpens.push([chatId, f.path, !!auto]); return false; }
 const filesListEl = { replaceChildren() { listStatus.push("cleared"); } };
 const filesErrorEl = {};
 const errors = [];
@@ -134,7 +140,11 @@ async function fetchSessionFiles(chatId, { quiet = false } = {}) {
     return { files: [], truncated: false, supported: true, ok: false };
   }
   return {
-    files: paths.map((p) => ({ path: p, name: p.split("/").pop(), size_bytes: 1 })),
+    // A listing entry is a path, or an object when a test needs `modified_at`.
+    files: paths.map((p) => {
+      const f = typeof p === "string" ? { path: p } : p;
+      return { name: f.path.split("/").pop(), size_bytes: 1, ...f };
+    }),
     truncated: false,
     supported: true,
     ok: true,
@@ -445,7 +455,7 @@ def test_open_session_is_the_one_place_that_announces_a_conversation_change():
         "the event must follow the currentChatId assignment it describes"
     )
     # Nowhere else may assign a non-null currentChatId, or the seam has a hole.
-    assert len(re.findall(r"^\s*currentChatId = (?!null)", js, re.M)) == 1
+    assert len(re.findall(r"^\s*currentChatId = (?!null)", js, re.MULTILINE)) == 1
 
 
 def test_sandbox_prompt_tells_the_agent_where_deliverables_go():
@@ -523,9 +533,7 @@ def test_a_long_filename_can_ellipsize_inside_its_chip():
 
     block = _css_block(css, ".cloud-chat-file-chip-label")
     assert "text-overflow: ellipsis" in block, "premise: the label truncates rather than wraps"
-    assert re.search(r"min-width:\s*0", block), (
-        "a flex child needs min-width: 0 or the ellipsis never fires"
-    )
+    assert re.search(r"min-width:\s*0", block), "a flex child needs min-width: 0 or the ellipsis never fires"
     # The chip is itself a flex item of the chips row, with the same
     # content-based min-width floor — which outranks its own max-width: 100%.
     # Without this the LABEL ellipsized and the chip still overflowed the
@@ -534,3 +542,30 @@ def test_a_long_filename_can_ellipsize_inside_its_chip():
         "the chip needs min-width: 0 too, or max-width: 100% loses to its "
         "content-based minimum and it overflows the message bubble"
     )
+
+
+def test_a_deck_saved_again_under_its_path_is_shown_again():
+    """A deck the agent rewrites keeps its path, so it is not fresh and gets no
+    second chip, but its slides changed: the pane opens on it. A deck the turn
+    left alone stays shut."""
+    res = _run_scenario(
+        """
+        currentChatId = "c1";
+        _nextFiles = () => [
+          { path: "outputs/report.pptx", modified_at: "t1" },
+          { path: "outputs/other.pptx", modified_at: "t1" },
+        ];
+        await fire("agnes:session-open", { chatId: "c1", switching: true });
+        await fire("agnes:turn-end");
+        const untouched = deckOpens.length;
+        _nextFiles = () => [
+          { path: "outputs/report.pptx", modified_at: "t2" },
+          { path: "outputs/other.pptx", modified_at: "t1" },
+        ];
+        await fire("agnes:turn-end");
+        process.stdout.write(JSON.stringify({ untouched, deckOpens, chipped }));
+        """
+    )
+    assert res["untouched"] == 0, "a turn that rewrote nothing must not open the pane"
+    assert res["deckOpens"] == [["c1", "outputs/report.pptx", True]]
+    assert res["chipped"] == [], "a rewritten deck already has its chip on an earlier answer"

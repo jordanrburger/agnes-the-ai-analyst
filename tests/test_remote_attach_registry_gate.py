@@ -908,7 +908,7 @@ class TestACacheReadThatLosesARaceIsNotPublished:
     """A read that started before a registry write must not install its
     pre-write rows afterwards (Devin review, PR #2600).
 
-    The invalidation and the publication each take the lock, but the registry
+    The invalidation and the artifact each take the lock, but the registry
     read happens between them without it. So a reader could fetch the old rows,
     lose the race to a write + invalidation, and then publish the old set with
     a fresh timestamp — freezing the stale answer for a whole TTL. A generation

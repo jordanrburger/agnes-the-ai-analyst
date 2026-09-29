@@ -67,6 +67,10 @@ const DEFAULT_JOURNEY = {
 // for the last step, which lives on another page entirely. (Agents has a card
 // too, but it isn't reached from here: TOURS.agents fires on a first visit to
 // /agents, which is where explaining that surface belongs.)
+// Which rail the checklist is describing — see tour.js `NAMED`. Stamped by
+// _app_scripts.html before this module loads.
+const NAMED = typeof window !== "undefined" && window._agNamedDestinations === true;
+
 const WELCOME_TOUR = "welcome";
 const CONNECT_TOUR = "connect";
 
@@ -104,7 +108,9 @@ const STEP_META = {
   // something of your own. Rendered in STEP_KEYS order, not this one.
   explored_stack: {
     label: "Explore your Library",
-    why: `Your Library holds everything ${brandShort()} can read: what your organization shares with you, plus what you add.`,
+    why: NAMED
+      ? "Your Library is your own shelf: files you upload, what your agents produce, and the collections you keep them in."
+      : `Your Library holds everything ${brandShort()} can read: what your organization shares with you, plus what you add.`,
     href: "/library",
     // Deliberately NO tour hand-off. The welcome tour's `library` card lives on
     // /chat and rings the rail's Library NAV ITEM — correct inside a
@@ -117,9 +123,14 @@ const STEP_META = {
     // app/web/router.py::library_page).
   },
   stack_setup_done: {
-    label: "Put knowledge in your stack",
-    why: `Your stack is what ${brandShort()} actually draws on — it needs the right company knowledge in it to answer usefully.`,
-    href: "/library",
+    // The product's words: the control says "Add to my agents". "Stack" left
+    // the UI and it leaves the checklist with it (the column name stays —
+    // renaming it would cost a migration to say the same thing).
+    label: "Add knowledge to your agents",
+    why: `Your agents draw only on what you add — give them the right company knowledge and ${brandShort()} answers usefully.`,
+    // Under the named-destinations switch the tour card for this row lives
+    // on Marketplace, the one page where a newcomer has something to add.
+    href: NAMED ? "/marketplace" : "/library",
     tour: { id: WELCOME_TOUR, step: "in-stack" },
   },
   catalog_discovered: {
@@ -162,7 +173,7 @@ const STEP_META = {
   // WHERE, this shows what is done.
   agent_created: {
     label: "Create your first agent",
-    why: "An agent is a named specialist scoped to part of your stack — it answers with only what you point it at, and you can hand it to your team or call it as an API.",
+    why: "An agent is a named specialist scoped to part of what you have added — it answers with only what you point it at, and you can hand it to your team or call it as an API.",
     href: "/agents",
   },
 };
@@ -417,7 +428,7 @@ function renderJourneyPanel() {
         : "";
       // Carry the step key so the click handler marks the step the user actually
       // clicked — not one inferred from the (shared) href. "Explore your Library"
-      // and "Put knowledge in your stack" both point at /library, so href alone
+      // and "Add knowledge to your agents" could point at one page, so href alone
       // is ambiguous.
       const keyAttr = ` data-journey-key="${escapeAttr(s.k)}"`;
       const attrs = s.href ? ` data-journey-go="${s.href}"${tourAttr}${keyAttr}` : "";
@@ -808,8 +819,14 @@ function greetOnce(synced) {
 // through them unasked. tour.js owns the other half of the gate (the
 // localStorage `seen` flag), so taking the tour and later resetting the journey
 // doesn't re-launch it either.
+// `use_anywhere` is earned by ARRIVING on /how-it-works (router.py marks it
+// on render), and a first visit to `/` lands exactly there — so counting it
+// here meant no real newcomer ever qualified and the unattended tour never
+// fired for anyone. The other steps are things the reader DID.
+const NEWCOMER_KEYS = STEP_KEYS.filter((k) => k !== "use_anywhere");
+
 function isNewcomer() {
-  return STEP_KEYS.every((k) => !journey[k]);
+  return NEWCOMER_KEYS.every((k) => !journey[k]);
 }
 
 function tourModule() {
@@ -886,7 +903,7 @@ function dismissJourney() {
     // suppressed by `.is-closed`) and it carries no `hidden` attribute in the
     // template. Sticking `hidden` here was one-way — no reopen path clears
     // it, and pages that ship a `[hidden] { display: none !important; }`
-    // reset (stack_card.css, marketplace.css) could never show the panel
+    // reset (stack_card.css) could never show the panel
     // again until a full reload (Devin Review on #1092).
     const wrap = document.getElementById("railGetStarted");
     if (wrap) {
@@ -1195,7 +1212,9 @@ function reasonFor(item) {
 // bubble however many cards are open at once (review on #2701, rounds
 // 12-13) — a failed resend then marks that bubble "Not sent" instead of
 // drawing the text a second time, or marking another card's bubble.
-async function maybeShowGapResolver(text, composedText = text, bubble = null) {
+// `artifacts`: the "+ → Artifact" chips the message was sent with — they
+// belong to the message, so the card's resubmit sends them again.
+async function maybeShowGapResolver(text, composedText = text, bubble = null, artifacts = null) {
   if (journey.stack_setup_done) return false;
   let items;
   try {
@@ -1264,7 +1283,7 @@ async function maybeShowGapResolver(text, composedText = text, bubble = null) {
     hooks.renderAssistant(
       `Done — added ${added} package${added === 1 ? "" : "s"} to your Stack. Now let me answer what you actually asked:`,
     );
-    hooks.resubmit(composedText, bubble);
+    hooks.resubmit(composedText, bubble, artifacts);
   });
 
   return true;
@@ -1342,10 +1361,15 @@ async function maybeHandleAddCommand(text) {
   }
   await patchJourney({ stack_setup_done: true });
   hooks.renderAssistant(
-    // /library?stack=in_stack, not /stack — the Stack page is retired
-    // (#1088); the Library's "In stack only" toggle arrives pressed on
-    // that deep link and reads the same StackResolver.browse() rows.
-    `Added **${escapeHtml(target.name || target.id)}** to your Stack ✓ — it's live now, and visible under [My Stack](/library?stack=in_stack).`,
+    // `?stack=in_stack`, not /stack — the Stack page is retired (#1088); the
+    // page's "Agents use it" toggle arrives pressed on that deep link and
+    // reads the same StackResolver.browse() rows. Under the switch the data
+    // packages and memory this adds live on /data-packages.
+    `Added **${escapeHtml(target.name || target.id)}** for your agents ✓ — it's live now, and listed under [Agents use it](${
+      // Read the flag here rather than via the module-level `NAMED`: a guard
+      // lifts this function into a bare node harness where that const is absent.
+      typeof window !== "undefined" && window._agNamedDestinations === true ? "/data-packages" : "/library"
+    }?stack=in_stack).`,
   );
   return true;
 }
@@ -1441,7 +1465,7 @@ export async function mountJourneyPanel() {
 // message actually due to be sent — attachments merged in, uploads already
 // awaited — and is only ever needed for the gap-resolver's resubmit, which
 // must not re-consume the composer's (already-taken) attachments.
-export async function onUserMessage(text, { synced, composedText, bubble } = {}) {
+export async function onUserMessage(text, { synced, composedText, bubble, artifacts } = {}) {
   if (!ready) return false;
   greetOnce(synced);
   if (!journey.first_asked) await patchJourney({ first_asked: true });
@@ -1449,7 +1473,7 @@ export async function onUserMessage(text, { synced, composedText, bubble } = {})
   // Parity command takes precedence — "add X" is an action, not a question.
   if (await maybeHandleAddCommand(text)) return true;
 
-  return maybeShowGapResolver(text, composedText, bubble);
+  return maybeShowGapResolver(text, composedText, bubble, artifacts);
 }
 
 // Called by chat.js the moment a submit is accepted — before the socket, the

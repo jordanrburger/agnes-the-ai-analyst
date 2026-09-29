@@ -164,6 +164,17 @@ class ObjectStore(Protocol):
         scrub harvested-artifact blobs when their owning agent is deleted."""
         ...
 
+    def list_keys(self, prefix: str) -> Iterator[str]:
+        """Yield every key under *prefix* (paginated). Used by the
+        artifacts reconcile job; the distribution mirror keeps its own
+        marker index and does not call this."""
+        ...
+
+    def iter_bytes(self, key: str, chunk_size: int = 1 << 20) -> Iterator[bytes]:
+        """Stream the object at *key* in *chunk_size* pieces without holding
+        it in memory. Raises ``KeyError(key)`` when the object is absent."""
+        ...
+
 
 def _normalize_key(prefix: str, key: str) -> str:
     """Join *prefix* and *key* with exactly one ``/`` between segments,
@@ -317,6 +328,28 @@ class S3ObjectStore:
         # no need to duck-type a not-found error away here the way
         # head_md5/get_bytes do.
         self._client.delete_object(Bucket=self.bucket, Key=self._key(key))
+
+    def list_keys(self, prefix: str) -> Iterator[str]:
+        full = self._key(prefix)
+        if prefix.endswith("/") and not full.endswith("/"):
+            full += "/"
+        paginator = self._client.get_paginator("list_objects_v2")
+        for page in paginator.paginate(Bucket=self.bucket, Prefix=full):
+            for obj in page.get("Contents", []) or []:
+                key = obj["Key"]
+                yield key[len(self.prefix) + 1 :] if self.prefix and key.startswith(self.prefix + "/") else key
+
+    def iter_bytes(self, key: str, chunk_size: int = 1 << 20) -> Iterator[bytes]:
+        try:
+            resp = self._client.get_object(Bucket=self.bucket, Key=self._key(key))
+        except Exception as exc:  # botocore ClientError
+            if _is_not_found(exc):
+                raise KeyError(key) from exc
+            raise
+        body = resp["Body"]
+        for chunk in body.iter_chunks(chunk_size):
+            if chunk:
+                yield chunk
 
 
 def _no_flexible_checksums_config() -> Config:

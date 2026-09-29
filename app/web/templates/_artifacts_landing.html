@@ -1,0 +1,166 @@
+{# "What are artifacts for" — the life situations Artifacts solve, on /artifacts.
+
+   Two shapes, chosen by `artifacts_list_page` (`landing_mode`):
+
+   - "full"  — the current view has no artifacts and no filter is on: a hero
+     plus six situation cards INSTEAD of the empty table.
+   - "strip" — the view has artifacts: the same six cards, compact, in a
+     collapsible <details> above the list. Its collapsed state is remembered
+     per browser (localStorage `agnes.artifacts.landing`) by the inline
+     script right after it, so a returning author never sees it flash open.
+
+   Every card's "Try it" opens ONE dialog (#art-try-modal) filled from the
+   button's data-try-* attributes by js/artifacts_landing.js: a ready-to-copy
+   prompt for the user's own assistant, a link to the docs section and — for
+   the live-app and watch situations — a published walkthrough when the caller
+   can see one (`landing_guide`, an artifact keyworded `artifacts-guide`).
+
+   Page CSS lives in artifacts.html's head_extra (`.al-*`); tokens only. #}
+
+{#- Docs live INSIDE Agnes: the built-in skills render as pages in the Library,
+    so the links work on every instance (the source repository is private). -#}
+{% set _docs = "/marketplace/curated/agnes-builtin/artifact-publisher/skill/" %}
+{% set situations = [
+  {'key': 'research', 'title': 'Research your agent presents to you',
+   'story': 'Your assistant turns a deep research into a readable, versioned report, with a summary and keywords you can search later.',
+   'prompt': 'Using the Agnes artifact-publisher skill, publish my research on <topic> as an artifact: a readable report with a one-to-two sentence summary and a few keywords. Share it with <group> and send me the link.',
+   'docs': _docs ~ 'artifact-publisher', 'docs_label': 'Publishing artifacts (skill)', 'guide': False},
+  {'key': 'meeting', 'title': 'Meeting prep that becomes the deck',
+   'story': 'Notes and numbers you present from, shared with the attendees before the meeting. The same link on the screen and in their inbox.',
+   'prompt': 'Using the Agnes artifact-publisher skill, turn my notes for <meeting> into an artifact I can present from: the key numbers up front and one idea per section. Share it with <attendees group> and give me the link.',
+   'docs': _docs ~ 'artifact-publisher', 'docs_label': 'Publishing and sharing (skill)', 'guide': False},
+  {'key': 'product', 'title': 'Product research across its lifecycle',
+   'story': 'One living document collecting customer feedback. Every round is a new version, every version is kept, and the diff shows what changed.',
+   'prompt': 'Using the Agnes artifact-publisher skill, start a living product-research artifact for <product or feature> and publish today\'s customer feedback as version 1 with a summary. Each time I bring new feedback, publish a new version and tell me what changed since the last one.',
+   'docs': _docs ~ 'artifact-publisher', 'docs_label': 'Versions and review (skill)', 'guide': False},
+  {'key': 'team', 'title': 'A shared space for a team and its agents',
+   'story': 'Colleagues\' assistants read it and leave comments. You and your assistant fold them into the next version and mark each one addressed.',
+   'prompt': 'Using the Agnes artifact-collaboration skill, go through the open comments on my artifact <link>, draft the next version that incorporates them and show me the changes. Once I approve, publish it and mark each comment addressed in that version.',
+   'docs': _docs ~ 'artifact-collaboration', 'docs_label': 'Collaboration and comments (skill)', 'guide': False},
+  {'key': 'live', 'title': 'A live app on Agnes data',
+   'story': 'A dashboard that refreshes from the catalog: the same numbers for a whole team, or each reader their own.',
+   'prompt': 'Using the Agnes artifact-live-data skill, build an artifact dashboard of <metric> by <dimension> from the Agnes catalog. Use shared mode so the whole team sees the same numbers (or viewer mode so each reader sees only their own) and share it with <group>.',
+   'docs': _docs ~ 'artifact-live-data', 'docs_label': 'Live data (skill)', 'guide': True},
+  {'key': 'watch', 'title': 'Watch a policy and let an agent react',
+   'story': 'Subscribe your agent to changes, for example to the travel policy, and get told what changed for you.',
+   'prompt': 'Using the Agnes artifact-publisher skill, watch the artifact <link to the travel policy> for new versions. Whenever it changes, read the diff against the version I last saw and tell me in two or three sentences what changed for me.',
+   'docs': _docs ~ 'artifact-collaboration', 'docs_label': 'Watching and collaboration (skill)', 'guide': True},
+] %}
+
+{% macro icon(key) -%}
+<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+{%- if key == 'research' -%}
+  <path d="M7 3h7l4 4v14H7z"/><path d="M14 3v4h4"/><circle cx="11.5" cy="13" r="2.6"/><path d="m13.4 14.9 2.1 2.1"/>
+{%- elif key == 'meeting' -%}
+  <rect x="3" y="4" width="18" height="12" rx="1.5"/><path d="M12 16v4M8 20h8"/><path d="M7 12l3-3 2.5 2L17 8"/>
+{%- elif key == 'product' -%}
+  <path d="M5 7h10v12H5z"/><path d="M8 4h11v12"/><path d="M8 11h4M8 14h4"/>
+{%- elif key == 'team' -%}
+  <circle cx="8" cy="9" r="3"/><path d="M3 19c.6-3 2.6-4.5 5-4.5s4.4 1.5 5 4.5"/><rect x="14" y="5" width="7" height="6" rx="1.5"/><path d="M16.5 11v2l2-2"/>
+{%- elif key == 'live' -%}
+  <rect x="3" y="4" width="18" height="16" rx="2"/><path d="M7 16v-4M11 16V9M15 16v-6M19 16v-2"/><circle cx="18" cy="7" r="1" fill="currentColor"/>
+{%- else -%}
+  <path d="M6 16V11a6 6 0 1 1 12 0v5l1.5 2h-15z"/><path d="M10 20.5a2 2 0 0 0 4 0"/>
+{%- endif -%}
+</svg>
+{%- endmacro %}
+
+{% macro try_button(s, klass='') -%}
+<button type="button" class="btn btn-secondary btn-sm al-try{{ ' ' ~ klass if klass }}"
+        data-try-title="{{ s.title }}" data-try-story="{{ s.story }}" data-try-prompt="{{ s.prompt }}"
+        data-try-docs="{{ s.docs }}" data-try-docs-label="{{ s.docs_label }}"
+        {%- if s.guide and landing_guide %} data-try-guide="/artifacts/{{ landing_guide.id }}" data-try-guide-label="{{ landing_guide.title }}"{% endif %}>Try it</button>
+{%- endmacro %}
+
+{% if landing_mode == 'full' %}
+<section class="al al--full" aria-labelledby="al-title" data-art-landing="full">
+  {% if landing_note %}<p class="al-note">{{ landing_note }}</p>{% endif %}
+  <div class="al-hero">
+    <div class="al-hero__text">
+      <p class="al-eyebrow">What artifacts are for</p>
+      <h2 class="al-hero__title" id="al-title">Turn what you and your assistant make into a document people can open, trust and build on.</h2>
+      <p class="al-hero__lede">One stable link, every version kept, shared with exactly the people who should read it, and readable by their assistants too.</p>
+      <div class="al-hero__actions">
+        {{ ds.button('New artifact', variant='primary', attrs='data-al-new') }}
+        {{ ds.button('Get the Artifacts skills', variant='secondary', href='/library') }}
+      </div>
+      <p class="al-hero__hint">Your assistant already knows how: the Artifacts skills and the Artifacts assistant are in everyone's Library.{% if host %} Other agents can read the same know-how at <a href="https://{{ host }}/skill" rel="noopener">{{ host }}/skill</a>.{% endif %}</p>
+    </div>
+    <div class="al-hero__art" aria-hidden="true">
+      <svg viewBox="0 0 240 180" fill="none">
+        <rect class="al-art__sheet al-art__sheet--3" x="70" y="20" width="120" height="148" rx="10"/>
+        <rect class="al-art__sheet al-art__sheet--2" x="58" y="28" width="120" height="148" rx="10"/>
+        <rect class="al-art__sheet" x="46" y="36" width="120" height="136" rx="10"/>
+        <rect class="al-art__bar al-art__bar--head" x="62" y="54" width="62" height="8" rx="4"/>
+        <rect class="al-art__bar" x="62" y="72" width="88" height="5" rx="2.5"/>
+        <rect class="al-art__bar" x="62" y="83" width="78" height="5" rx="2.5"/>
+        <rect class="al-art__chart" x="62" y="100" width="88" height="48" rx="6"/>
+        <path class="al-art__line" d="M70 138l16-14 14 8 16-18 16 10 12-12"/>
+        <rect class="al-art__pill" x="150" y="12" width="44" height="22" rx="11"/>
+        <text class="al-art__pilltext" x="172" y="27" text-anchor="middle">v3</text>
+        <circle class="al-art__dot" cx="188" cy="118" r="17"/>
+        <path class="al-art__chain" d="M181 118h14M184 112l-3 6 3 6M192 112l3 6-3 6"/>
+      </svg>
+    </div>
+  </div>
+  <ul class="al-grid" role="list">
+    {% for s in situations %}
+    <li class="al-card al-card--{{ s.key }}">
+      <span class="al-card__icon">{{ icon(s.key) }}</span>
+      <h3 class="al-card__title">{{ s.title }}</h3>
+      <p class="al-card__story">{{ s.story }}</p>
+      <div class="al-card__foot">{{ try_button(s) }}</div>
+    </li>
+    {% endfor %}
+  </ul>
+</section>
+{% else %}
+<details class="al al--strip" id="art-landing-strip" data-art-landing="strip" open>
+  <summary class="al-strip__summary">
+    <svg class="al-strip__caret" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m9 6 6 6-6 6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>
+    <span class="al-strip__title">What can artifacts do?</span>
+    <span class="al-strip__sub">Six situations, each with a prompt to hand your assistant</span>
+  </summary>
+  <ul class="al-grid al-grid--compact" role="list">
+    {% for s in situations %}
+    <li class="al-card al-card--compact al-card--{{ s.key }}">
+      <span class="al-card__icon">{{ icon(s.key) }}</span>
+      <div class="al-card__body">
+        <h3 class="al-card__title">{{ s.title }}</h3>
+        <p class="al-card__story">{{ s.story }}</p>
+      </div>
+      {{ try_button(s) }}
+    </li>
+    {% endfor %}
+  </ul>
+</details>
+{# Before first paint: close the strip if this browser collapsed it last time.
+   Storage can be unavailable (private mode, policy) — then it stays open. #}
+<script>
+(function () {
+  try {
+    if (window.localStorage.getItem("agnes.artifacts.landing") === "collapsed") {
+      document.getElementById("art-landing-strip").removeAttribute("open");
+    }
+  } catch (_) { /* no storage — keep it open */ }
+})();
+</script>
+{% endif %}
+
+{# ── Try it ── one dialog, filled per card by js/artifacts_landing.js. #}
+<div id="art-try-modal" class="modal-backdrop modal-overlay al-dialog" role="dialog" aria-modal="true" aria-labelledby="art-try-title">
+  <div class="modal-card">
+    <h3 id="art-try-title"></h3>
+    <p class="sub" id="art-try-story"></p>
+    <p class="al-dialog__label" id="art-try-label">Paste this into your assistant, then fill in the parts in angle brackets.</p>
+    <pre class="al-dialog__prompt" id="art-try-prompt" aria-labelledby="art-try-label" tabindex="0"></pre>
+    <p class="al-dialog__links">
+      <a id="art-try-docs" href="#" target="_blank" rel="noopener">Read the docs</a>
+      <span id="art-try-guide-wrap" hidden><span aria-hidden="true">·</span> <a id="art-try-guide" href="#">Walkthrough</a></span>
+    </p>
+    <div class="modal-actions">
+      {{ ds.button('Close', variant='secondary', id='art-try-close') }}
+      {{ ds.button('Copy prompt', variant='primary', id='art-try-copy') }}
+    </div>
+  </div>
+</div>

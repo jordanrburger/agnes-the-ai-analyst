@@ -23,9 +23,9 @@ from pathlib import Path
 from unittest.mock import patch
 
 import pytest
-from typer.testing import CliRunner
 
 from cli.commands.collections import collections_app
+from tests._cli import CliRunner
 
 ROOT = Path(__file__).resolve().parents[1]
 HTTP_TOOLS = ROOT / "app" / "api" / "mcp" / "foundation_tools.py"

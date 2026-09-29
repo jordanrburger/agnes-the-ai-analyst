@@ -10,8 +10,13 @@ Decision sequence for a requested ``host:port``:
 1. **Always-blocked hosts** — cloud metadata endpoints are denied
    unconditionally, even if allowlisted (an allowlist entry must never
    be able to reopen them).
-2. **Hostname allowlist** — exact match or ``*.suffix`` wildcard.
-   Bare IP literals are matched as hostnames too.
+2. **Hostname allowlist** — exact match, ``*.suffix`` wildcard, or a
+   bare ``*`` for any host. Bare IP literals are matched as hostnames
+   too. ``*`` widens step 2 only: steps 1 and 3 still apply, so it
+   reopens neither the metadata endpoints nor, under ``block_private``,
+   the ranges step 3 names. Step 3 is an explicit list of networks
+   rather than ``ipaddress.is_private``, so special-use ranges it does
+   not name are reachable under ``*``.
 3. **DNS resolution + per-IP re-check** — the host is resolved and
    EVERY resolved address must pass: link-local/metadata ranges are
    denied unconditionally; loopback and private ranges are denied
@@ -89,6 +94,17 @@ def _host_allowlisted(host: str, allow_hosts: Iterable[str]) -> bool:
         e = _norm_host(str(entry))
         if not e:
             continue
+        if e == "*":
+            # "any host". It cannot reopen what step 1 blocks outright, and it
+            # does not touch the per-address re-check below — so an allowlist
+            # of `*` still denies the metadata endpoints and, while
+            # `block_private` is on, the loopback, RFC1918, CGNAT and IPv6-ULA
+            # ranges that check names. Those are a named list, not every
+            # special-use range, so `*` does reach the ones it omits. That
+            # is what lets a hosted data app keep the open internet the design
+            # promises it while losing the route to `app:8000` and to the
+            # Docker-socket sidecar, which are private addresses.
+            return True
         if e.startswith("*."):
             if host.endswith(e[1:]) and host != e[2:]:
                 return True

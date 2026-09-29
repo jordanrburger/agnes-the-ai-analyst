@@ -125,13 +125,18 @@ def test_no_two_steps_share_a_destination():
 
     js = _js()
     meta = js.split("const STEP_META", 1)[1]
-    hrefs = {}
+    # A step may point somewhere else under the named-browse layout
+    # (`href: NAMED ? "/a" : "/b"`); the property has to hold in BOTH layouts,
+    # so both destinations are collected and each set is checked on its own.
+    plain, named = {}, {}
     for key in JOURNEY_STEP_KEYS:
         block = meta.split(f"{key}: {{", 1)[1].split("},", 1)[0]
-        m = re.search(r'href:\s*"([^"]+)"', block)
+        m = re.search(r'href:\s*(?:NAMED \? "([^"]+)" : )?"([^"]+)"', block)
         assert m, f"{key} has no href"
-        hrefs[key] = m.group(1).split("#")[0]
-    assert len(set(hrefs.values())) == len(hrefs), f"steps share a destination: {hrefs}"
+        plain[key] = m.group(2).split("#")[0]
+        named[key] = (m.group(1) or m.group(2)).split("#")[0]
+    assert len(set(plain.values())) == len(plain), f"steps share a destination: {plain}"
+    assert len(set(named.values())) == len(named), f"steps share a destination (named layout): {named}"
 
 
 def test_retired_flags_are_still_written_just_not_counted():

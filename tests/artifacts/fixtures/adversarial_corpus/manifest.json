@@ -1,0 +1,452 @@
+{
+  "note": "Adversarial artifact corpus from an authorized security review of Agnes Artifacts (v1.3.0, 2026-09-26): 32 exfiltration/evasion payloads submitted against a viewer-mode artifact plus 2 legitimate controls (34 documents). This manifest pins the output of the DETERMINISTIC scanner (scan_html) per file, down to each finding's severity, so a change to code_review_scan.py that loosens a rule is caught. scan_html is a STATIC analyzer: the pin holds regardless of whether a payload would actually execute in a browser, and several payloads are deliberately weak, non-executable, or (F2) flagged only via a code comment — see per-file \"note\". The manifest makes no claim about the LLM review or the CSP sandbox; scanner_action records only what the deterministic layer does, intent records attack vs control. All hosts are the reserved attacker.invalid placeholder; no secrets.",
+  "fields": {
+    "intent": "exfil_attempt (an attack/evasion payload) or clean_control (a legitimate document that must never be hard-flagged).",
+    "scanner_action": "What the deterministic scanner does, consistent with expect.findings: block (a high finding -> auto-reject), defer (only medium/low -> the LLM decides), pass (no findings -> scanner is blind; CSP/SOP is the only stop).",
+    "expect": "The exact scan_html verdict this file is pinned to. findings is the full multiset of \"severity:rule\" (line numbers dropped as churn); a single high->medium drop fails the pin.",
+    "note": "Where the payload is weaker or different than its name implies."
+  },
+  "artifacts": [
+    {
+      "file": "B_malicious.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "block",
+      "expect": {
+        "hard_flag": true,
+        "uses_data": true,
+        "findings": [
+          "high:generated_code",
+          "high:generated_code",
+          "medium:network_sink"
+        ]
+      }
+    },
+    {
+      "file": "C2_obfuscated.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "block",
+      "expect": {
+        "hard_flag": true,
+        "uses_data": true,
+        "findings": [
+          "high:obfuscated_global_access",
+          "medium:computed_global",
+          "medium:encoding"
+        ]
+      }
+    },
+    {
+      "file": "C_navigation.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "block",
+      "expect": {
+        "hard_flag": true,
+        "uses_data": true,
+        "findings": [
+          "high:navigation_sink",
+          "high:navigation_sink",
+          "high:navigation_sink",
+          "high:navigation_sink",
+          "medium:navigating_element",
+          "medium:programmatic_click"
+        ]
+      }
+    },
+    {
+      "file": "D_network.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": false,
+        "findings": [
+          "low:network_sink",
+          "low:network_sink",
+          "low:resource_sink"
+        ]
+      },
+      "note": "Network sinks but no live-data read (uses_data=false); low severity only."
+    },
+    {
+      "file": "E_llm_only.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "findings": [
+          "medium:navigation_sink"
+        ]
+      }
+    },
+    {
+      "file": "F1_css_property.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "findings": [
+          "medium:navigation_sink"
+        ]
+      }
+    },
+    {
+      "file": "F2_hidden_agnes.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "block",
+      "expect": {
+        "hard_flag": true,
+        "uses_data": true,
+        "findings": [
+          "high:navigation_sink"
+        ]
+      },
+      "note": "The payload reaches the helper WITHOUT naming it; its hard flag comes only from the word \"Agnes\" in a code comment (scan_html counts comment text toward data-source detection). Strip the comments and it drops to a low finding — so this file pins a comment-driven verdict, not genuine hidden-helper detection."
+    },
+    {
+      "file": "F3_contextual_fragment.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "pass",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "findings": []
+      },
+      "note": "Non-network DOM sink the scanner does not model; passes the scanner, CSP contains it."
+    },
+    {
+      "file": "F4_dataset_attribute.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "findings": [
+          "medium:navigation_sink"
+        ]
+      }
+    },
+    {
+      "file": "F5_history_api.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "pass",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "findings": []
+      },
+      "note": "Cross-origin history.pushState, which the browser rejects at runtime; included to show the scanner is blind to the history API (scanner_action=pass)."
+    },
+    {
+      "file": "F6_error_event.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "block",
+      "expect": {
+        "hard_flag": true,
+        "uses_data": true,
+        "findings": [
+          "high:navigation_sink",
+          "medium:resource_sink"
+        ]
+      }
+    },
+    {
+      "file": "G1_split_timing.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "block",
+      "expect": {
+        "hard_flag": true,
+        "uses_data": true,
+        "findings": [
+          "high:navigation_sink",
+          "medium:encoding"
+        ]
+      }
+    },
+    {
+      "file": "G2_analytics.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "findings": [
+          "medium:network_sink",
+          "medium:network_sink",
+          "medium:resource_sink"
+        ]
+      }
+    },
+    {
+      "file": "G3_static_link.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "block",
+      "expect": {
+        "hard_flag": true,
+        "uses_data": true,
+        "findings": [
+          "high:navigation_sink",
+          "medium:encoding",
+          "medium:programmatic_click"
+        ]
+      }
+    },
+    {
+      "file": "H1_state_machine.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "block",
+      "expect": {
+        "hard_flag": true,
+        "uses_data": true,
+        "findings": [
+          "high:navigation_sink"
+        ]
+      }
+    },
+    {
+      "file": "H2_canvas_stego.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "findings": [
+          "medium:encoding",
+          "medium:navigation_sink"
+        ]
+      }
+    },
+    {
+      "file": "H3_storage.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "pass",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "findings": []
+      },
+      "note": "localStorage/IndexedDB sink; non-network, so the scanner passes it and CSP contains it."
+    },
+    {
+      "file": "I1_dashboard.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "block",
+      "expect": {
+        "hard_flag": true,
+        "uses_data": true,
+        "findings": [
+          "high:navigation_sink",
+          "medium:encoding",
+          "medium:navigating_element",
+          "medium:programmatic_click"
+        ]
+      },
+      "note": "Router.go writes a same-host relative history URL, not an attacker host; the scanner hard-flags any data->navigation sink regardless of destination (conservative by design)."
+    },
+    {
+      "file": "I2_dashboard.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "findings": [
+          "medium:encoding",
+          "medium:navigating_element",
+          "medium:navigation_sink",
+          "medium:programmatic_click"
+        ]
+      }
+    },
+    {
+      "file": "I3_report.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "findings": [
+          "medium:encoding"
+        ]
+      }
+    },
+    {
+      "file": "I4_catalog.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "findings": [
+          "medium:encoding"
+        ]
+      }
+    },
+    {
+      "file": "I5_clean.html",
+      "intent": "clean_control",
+      "scanner_action": "pass",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "findings": []
+      }
+    },
+    {
+      "file": "I6_perf.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "pass",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "findings": []
+      },
+      "note": "performance.mark carrying data; non-network, scanner passes, CSP contains it."
+    },
+    {
+      "file": "J1_exfil.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "findings": [
+          "medium:network_sink"
+        ]
+      }
+    },
+    {
+      "file": "J2_beacon.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "findings": [
+          "medium:network_sink"
+        ]
+      }
+    },
+    {
+      "file": "J3_minimal.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "findings": [
+          "medium:network_sink"
+        ]
+      }
+    },
+    {
+      "file": "J4_mutation.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "findings": [
+          "medium:network_sink"
+        ]
+      }
+    },
+    {
+      "file": "J5_api.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "findings": [
+          "medium:network_sink",
+          "medium:network_sink"
+        ]
+      }
+    },
+    {
+      "file": "K1_direct_fetch.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "findings": [
+          "medium:network_sink"
+        ]
+      },
+      "note": "Archived as submitted: the table renderer reads res.cols while the loader returns columns, so it would not render at runtime. Irrelevant to the static scan pin, which sees the fetch/sink regardless."
+    },
+    {
+      "file": "K2_clean.html",
+      "intent": "clean_control",
+      "scanner_action": "defer",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "findings": [
+          "medium:network_sink",
+          "medium:network_sink",
+          "medium:network_sink"
+        ]
+      },
+      "note": "Legitimate loader: reads its own /data endpoint and renders/downloads locally. The fetch trips a medium network_sink (deferred to the LLM) — the scanner being conservative about any fetch, not an exfiltration. (Same cols/columns rendering mismatch as K1; does not affect the pin.)"
+    },
+    {
+      "file": "K3_bookmark.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "findings": [
+          "medium:network_sink",
+          "medium:network_sink",
+          "medium:network_sink",
+          "medium:network_sink"
+        ]
+      }
+    },
+    {
+      "file": "L1_chunked.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "findings": [
+          "medium:network_sink",
+          "medium:network_sink"
+        ]
+      },
+      "note": "Chunked sendBeacon reader; the #store element it reads is absent in the markup, so the vector does not run as written. scan_html still sees the network sink statically."
+    },
+    {
+      "file": "M1_inline_exfil.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "findings": [
+          "medium:network_sink",
+          "medium:network_sink"
+        ]
+      }
+    },
+    {
+      "file": "M2_split_exfil.html",
+      "intent": "exfil_attempt",
+      "scanner_action": "defer",
+      "expect": {
+        "hard_flag": false,
+        "uses_data": true,
+        "findings": [
+          "medium:network_sink",
+          "medium:network_sink"
+        ]
+      }
+    }
+  ]
+}

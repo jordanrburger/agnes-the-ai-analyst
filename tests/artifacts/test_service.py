@@ -1,0 +1,1904 @@
+"""``ArtifactsService`` — the transaction discipline, on Postgres.
+
+PG-side by necessity: every ``artifacts*`` table is Postgres-only (A3
+PG-first ratchet), so the service cannot run on anything else. The object
+store, by contrast, is a :class:`tests.artifacts.fakes.FakeObjectStore` —
+the point of most of these tests is what happens when the UPLOAD fails, and
+only a fake can be made to fail on demand.
+"""
+
+from __future__ import annotations
+
+import json
+
+import pytest
+import sqlalchemy as sa
+
+from src.artifacts.errors import ArtifactError
+from tests.artifacts.fakes import FakeObjectStore
+from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstrap helper
+
+HOST = "hub.agnes.example.com"
+
+
+def _upgrade(pg_engine) -> None:
+    from alembic import command
+    from alembic.config import Config
+
+    cfg = Config(str(REPO_ROOT / "alembic.ini"))
+    cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
+    cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
+    command.upgrade(cfg, "head")
+
+
+def _seed(pg_engine) -> None:
+    with pg_engine.begin() as conn:
+        for uid, email in (("u1", "a@example.com"), ("u2", "b@example.com")):
+            conn.execute(
+                sa.text("INSERT INTO users (id, email, created_at) VALUES (:id, :email, now()) ON CONFLICT DO NOTHING"),
+                {"id": uid, "email": email},
+            )
+
+
+def _config(**over) -> dict:
+    cfg = {
+        "enabled": True,
+        "host": HOST,
+        "external_access": "allow",
+        "default_visibility": "instance",
+        "reader_menu_default": True,
+        "upload_grace_seconds": 900,
+    }
+    cfg.update(over)
+    return cfg
+
+
+def _limits(**over) -> dict:
+    from app.instance_config import artifacts_limits
+
+    limits = artifacts_limits()
+    limits.update(over)
+    return limits
+
+
+@pytest.fixture
+def store() -> FakeObjectStore:
+    return FakeObjectStore()
+
+
+@pytest.fixture
+def make_svc(pg_engine, store):
+    """Factory so a test can build a service with tighter limits or config."""
+    _upgrade(pg_engine)
+    _seed(pg_engine)
+
+    def _build(*, limits: dict | None = None, config: dict | None = None):
+        from src.artifacts.service import ArtifactsService
+        from src.repositories.artifact_comments_pg import ArtifactCommentsPgRepository
+        from src.repositories.artifacts_pg import ArtifactsPgRepository
+        from src.repositories.design_systems_pg import DesignSystemsPgRepository
+
+        return ArtifactsService(
+            repo=ArtifactsPgRepository(pg_engine),
+            comments_repo=ArtifactCommentsPgRepository(pg_engine),
+            store=store,
+            limits=limits or _limits(),
+            config=config or _config(),
+            design_systems_repo=DesignSystemsPgRepository(pg_engine),
+        )
+
+    return _build
+
+
+@pytest.fixture
+def svc(make_svc):
+    return make_svc()
+
+
+U1 = {"id": "u1"}
+
+
+def _create(svc, **over):
+    kwargs = {
+        "actor": U1,
+        "title": "t",
+        "content": {"html": "<p>a</p>"},
+        "visibility": "public",
+        "instance_audience": "everyone",
+        "reader_menu": True,
+        "password": None,
+        "design_system_ref": None,
+    }
+    kwargs.update(over)
+    return svc.create(**kwargs)
+
+
+# -- the plan's cases ----------------------------------------------------
+
+
+def test_create_publishes_v1_two_phase(svc, store):
+    pub = _create(
+        svc,
+        title=None,
+        content={"markdown": "# Hello\n\ntext"},
+        visibility="instance",
+        instance_audience="shared",
+    )
+    assert pub["head_version"] == 1
+    assert pub["title"] == "Hello"
+    version = svc.repo.get_version(pub["id"], 1)
+    assert version["state"] == "live"
+    assert store.objects[version["html_key"]].startswith(b"<!DOCTYPE html>")
+    assert store.objects[version["source_key"]] == b"# Hello\n\ntext"
+    assert pub["url"].startswith(f"https://{HOST}/p/")
+
+
+def test_upload_failure_leaves_no_live_version(svc, store):
+    store.fail_put = True
+    with pytest.raises(ArtifactError) as exc:
+        _create(svc, comments_open=False, reader_menu=False)
+    assert exc.value.code == "storage_failed"
+    assert all(
+        v["state"] != "live" for p in svc.repo.list_all() for v in svc.repo.list_versions(p["id"], states=("live",))
+    )
+
+
+def test_an_upload_outliving_its_reservation_fails_cleanly(svc, store):
+    """A slow upload whose reservation the expiry job claimed meanwhile must
+    not report success: the row is gone, so the publish is refused (a
+    retryable ``storage_failed``) and no live version appears."""
+    from src.artifacts.gc import expire_reserved
+
+    pub = _create(svc)
+    real_put = store.put_bytes
+    claimed: list[int] = []
+
+    def _slow_put(key, data, md5):
+        real_put(key, data, md5)
+        if not claimed:
+            with svc.repo.engine.begin() as conn:
+                conn.execute(
+                    sa.text(
+                        "UPDATE artifact_versions SET reserved_at = now() - interval '1 hour' "
+                        "WHERE artifact_id = :pid AND state = 'reserved'"
+                    ),
+                    {"pid": pub["id"]},
+                )
+            claimed.append(expire_reserved(repo=svc.repo, store=store, grace_seconds=900)["expired"])
+
+    store.put_bytes = _slow_put
+    with pytest.raises(ArtifactError) as exc:
+        svc.submit_version(
+            actor={"id": "u1", "level": "owner"},
+            artifact_id=pub["id"],
+            content={"html": "<p>b</p>"},
+            base_version=1,
+            note=None,
+            title=None,
+            design_system_ref=None,
+        )
+
+    assert claimed == [1]
+    assert exc.value.code == "storage_failed"
+    assert svc.repo.get_version(pub["id"], 2) is None
+    assert svc.repo.get(pub["id"])["head_version"] == 1
+
+
+@pytest.mark.parametrize(
+    "selector",
+    [
+        # The review's reproduction: a tiny valid quote with ~257 KiB of prefix.
+        {"exact": "grew 12%", "prefix": "x" * (257 * 1024)},
+        {"exact": "grew 12%", "suffix": "x" * 513},
+        {"exact": "grew 12%", "prefix": "x" * 513},
+        {"exact": "grew 12% " * 300},
+        {"exact": "grew 12%", "prefix": {"nested": "x"}},
+        {"exact": "grew 12%", "junk": "x" * (64 * 1024)},
+    ],
+    ids=["huge-prefix", "long-suffix", "long-prefix", "long-exact", "non-string", "oversized-payload"],
+)
+def test_a_passage_selector_is_bounded(svc, selector):
+    pub = _create(svc, content={"html": "<p>Revenue grew 12% in Q3</p>"})
+    with pytest.raises(ArtifactError) as exc:
+        svc.create_comment(
+            actor={"user_id": "u1"}, artifact_id=pub["id"], version_number=1, selector=selector, body="?"
+        )
+    assert exc.value.code == "invalid_content"
+    assert svc.comments.list_threads(pub["id"]) == []
+
+
+def test_a_passage_selector_at_its_limits_is_accepted(svc):
+    """What the review page sends (32 characters of context) and what an
+    assistant may send (a sentence or two) both fit."""
+    pub = _create(svc, content={"html": "<p>Revenue grew 12% in Q3</p>"})
+    thread = svc.create_comment(
+        actor={"user_id": "u1"},
+        artifact_id=pub["id"],
+        version_number=1,
+        selector={"exact": "grew 12%", "prefix": "p" * 512, "suffix": "s" * 512},
+        body="source?",
+    )
+    assert thread["selector"]["prefix"] == "p" * 512
+
+
+def test_a_passage_comment_requires_its_anchor_in_the_version_text(svc):
+    pub = _create(svc, content={"html": "<p>Revenue grew 12%</p>"})
+    with pytest.raises(ArtifactError) as exc:
+        svc.create_comment(
+            actor={"user_id": "u1"}, artifact_id=pub["id"], version_number=1, selector={"exact": "fell"}, body="?"
+        )
+    assert exc.value.code == "anchor_not_found"
+    thread = svc.create_comment(
+        actor={"user_id": "u1"},
+        artifact_id=pub["id"],
+        version_number=1,
+        selector={"exact": "grew 12%"},
+        body="source?",
+    )
+    assert thread["id"].startswith("pct_") and thread["kind"] == "passage" and thread["status"] == "open"
+
+
+def test_final_freezes_versions_and_comments(svc):
+    pub = _create(svc)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], status="final")
+    with pytest.raises(ArtifactError) as exc:
+        svc.submit_version(
+            actor=U1,
+            artifact_id=pub["id"],
+            content={"html": "<p>b</p>"},
+            note=None,
+            base_version=1,
+            title=None,
+            design_system_ref=None,
+        )
+    assert exc.value.code == "finalized"
+    for extra in ({"selector": {"exact": "a"}, "version_number": 1}, {}):
+        with pytest.raises(ArtifactError) as exc:
+            svc.create_comment(actor={"user_id": "u1"}, artifact_id=pub["id"], body="hm", **extra)
+        assert exc.value.code == "finalized"
+
+
+# -- versions: only an Editor publishes -----------------------------------
+
+
+def _submit(svc, pub, actor=U1, **over):
+    kwargs = {
+        "actor": actor,
+        "artifact_id": pub["id"],
+        "content": {"html": "<p>b</p>"},
+        "note": None,
+        "base_version": 1,
+        "title": None,
+        "design_system_ref": None,
+    }
+    kwargs.update(over)
+    return svc.submit_version(**kwargs)
+
+
+def test_owner_submits_live_and_the_head_follows(svc):
+    pub = _create(svc)
+    version = _submit(svc, pub)
+    assert version["state"] == "live" and version["number"] == 2
+    assert svc.repo.get(pub["id"])["head_version"] == 2
+
+
+def test_an_editor_publishes_live(svc):
+    pub = _create(svc)
+    version = _submit(svc, pub, actor={"id": "u2", "level": "manage"})
+    assert version["state"] == "live"
+    assert svc.repo.get(pub["id"])["head_version"] == version["number"]
+
+
+@pytest.mark.parametrize("level", ["read", "contribute"])
+def test_a_reader_or_commenter_cannot_publish_and_is_pointed_at_a_comment(svc, level):
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub, actor={"id": "u2", "level": level})
+    assert exc.value.code == "insufficient_level"
+    assert "comment" in (exc.value.hint or "")
+    assert svc.repo.get(pub["id"])["head_version"] == 1
+    assert [v["number"] for v in svc.repo.list_versions(pub["id"])] == [1]
+
+
+def test_submit_requires_a_real_base_version(svc):
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub, base_version=None)
+    assert exc.value.code == "invalid_content"
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub, base_version=99)
+    assert exc.value.code == "not_found"
+
+
+def test_a_version_number_is_never_reused_after_a_delete(svc):
+    pub = _create(svc)
+    _submit(svc, pub)
+    third = _submit(svc, pub, base_version=2)
+    svc.set_head(actor=U1, artifact_id=pub["id"], mode="pinned", number=2)
+    svc.delete_live_version(actor=U1, artifact_id=pub["id"], number=third["number"])
+    assert _submit(svc, pub, base_version=2)["number"] == third["number"] + 1
+
+
+# -- head pinning --------------------------------------------------------
+
+
+def test_pinning_the_head_survives_a_later_live_version(svc):
+    pub = _create(svc)
+    _submit(svc, pub)
+    pinned = svc.set_head(actor=U1, artifact_id=pub["id"], mode="pinned", number=1)
+    assert pinned["head_mode"] == "pinned" and pinned["head_version"] == 1
+    _submit(svc, pub, base_version=2)
+    assert svc.repo.get(pub["id"])["head_version"] == 1
+    latest = svc.set_head(actor=U1, artifact_id=pub["id"], mode="latest")
+    assert latest["head_mode"] == "latest" and latest["head_version"] == 3
+
+
+def test_a_pinned_head_needs_an_existing_version(svc):
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.set_head(actor=U1, artifact_id=pub["id"], mode="pinned", number=99)
+    assert exc.value.code == "not_found"
+    with pytest.raises(ArtifactError) as exc:
+        svc.set_head(actor=U1, artifact_id=pub["id"], mode="pinned")
+    assert exc.value.code == "invalid_content"
+
+
+# -- deleting a live version ---------------------------------------------
+
+
+def test_deleting_a_live_version_queues_its_blobs_and_keeps_the_head(svc):
+    pub = _create(svc, content={"markdown": "# one"})
+    _submit(svc, pub)
+    first = svc.repo.get_version(pub["id"], 1)
+    svc.delete_live_version(actor=U1, artifact_id=pub["id"], number=1)
+    assert svc.repo.get_version(pub["id"], 1) is None
+    assert svc.repo.get(pub["id"])["head_version"] == 2
+    queued = {row["object_key"] for row in svc.repo.pending_blob_deletions()}
+    assert {first["html_key"], first["source_key"]} <= queued
+
+
+def test_retention_never_evicts_the_head_the_last_one_or_a_commented_version(svc):
+    pub = _create(svc, content={"html": "<p>Revenue grew 12%</p>"})
+    with pytest.raises(ArtifactError) as exc:  # the only live version
+        svc.delete_live_version(actor=U1, artifact_id=pub["id"], number=1)
+    assert exc.value.code == "invalid_state"
+    _submit(svc, pub)
+    with pytest.raises(ArtifactError) as exc:  # the head
+        svc.delete_live_version(actor=U1, artifact_id=pub["id"], number=2)
+    assert exc.value.code == "invalid_state"
+    # A document comment quotes nothing, so it never pins a version.
+    doc = svc.create_comment(actor=U1, artifact_id=pub["id"], version_number=1, body="overall: fine")
+    passage = svc.create_comment(
+        actor=U1, artifact_id=pub["id"], version_number=1, selector={"exact": "grew 12%"}, body="?"
+    )
+    with pytest.raises(ArtifactError) as exc:  # quoted by an open passage comment
+        svc.delete_live_version(actor=U1, artifact_id=pub["id"], number=1)
+    assert exc.value.code == "invalid_state"
+    svc.set_comment_status(actor=U1, artifact_id=pub["id"], thread_id=passage["id"], status="dismissed")
+    svc.delete_live_version(actor=U1, artifact_id=pub["id"], number=1)
+    assert svc.comments.get_thread(doc["id"]) is not None
+
+
+# -- retention and quotas ------------------------------------------------
+
+
+def test_retention_refuses_at_the_cap_rather_than_evicting(make_svc):
+    svc = make_svc(limits=_limits(max_live_versions=1))
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub)
+    assert exc.value.code == "retention_full" and exc.value.status == 409
+    assert exc.value.hint
+    assert svc.repo.get_version(pub["id"], 1)["state"] == "live"  # nothing was evicted
+
+
+def test_the_daily_version_counter_rejects_and_stays_at_the_cap(make_svc):
+    svc = make_svc(limits=_limits(max_versions_per_day=1))
+    pub = _create(svc)
+    for _ in range(2):
+        with pytest.raises(ArtifactError) as exc:
+            _submit(svc, pub)
+        assert exc.value.code == "quota_exceeded" and exc.value.status == 429
+
+
+def test_the_version_counter_is_charged_per_actor(make_svc):
+    svc = make_svc(limits=_limits(max_versions_per_day=1))
+    pub = _create(svc)
+    assert _submit(svc, pub, actor={"id": "u2", "level": "manage"})["state"] == "live"
+
+
+def test_oversized_html_is_refused_before_anything_is_stored(make_svc, store):
+    svc = make_svc(limits=_limits(max_html_bytes=10))
+    with pytest.raises(ArtifactError) as exc:
+        _create(svc, content={"html": "<p>" + "x" * 100 + "</p>"})
+    assert exc.value.code == "too_large" and exc.value.status == 413
+    assert store.objects == {}
+
+
+def test_the_hourly_comment_counter_is_enforced(make_svc):
+    svc = make_svc(limits=_limits(max_comments_per_hour=1))
+    pub = _create(svc, content={"html": "<p>Revenue grew 12%</p>"})
+    args = {
+        "actor": U1,
+        "artifact_id": pub["id"],
+        "version_number": 1,
+        "selector": {"exact": "grew 12%"},
+    }
+    svc.create_comment(body="first", **args)
+    with pytest.raises(ArtifactError) as exc:  # a document comment spends the same counter
+        svc.create_comment(actor=U1, artifact_id=pub["id"], body="second")
+    assert exc.value.code == "quota_exceeded"
+
+
+# -- content validation --------------------------------------------------
+
+
+def test_content_must_be_exactly_one_of_html_or_markdown(svc):
+    for content in ({}, {"html": "<p>a</p>", "markdown": "# a"}, {"html": "  "}):
+        with pytest.raises(ArtifactError) as exc:
+            _create(svc, content=content)
+        assert exc.value.code == "invalid_content"
+
+
+def test_html_with_a_markdown_source_keeps_the_markdown_verbatim(svc, store):
+    pub = _create(svc, content={"html": "<h1>Report</h1>", "markdown_source": "# Report\n"})
+    version = svc.repo.get_version(pub["id"], 1)
+    assert store.objects[version["html_key"]] == b"<h1>Report</h1>"
+    assert store.objects[version["source_key"]] == b"# Report\n"
+    assert version["source_type"] == "html"
+
+
+def test_html_without_a_markdown_source_stores_no_second_copy(svc, store):
+    pub = _create(svc, content={"html": "<h1>Report</h1>"})
+    version = svc.repo.get_version(pub["id"], 1)
+    assert version["source_key"] is None
+    assert list(store.objects) == [version["html_key"]]
+
+
+# -- settings, visibility, password, rotation ----------------------------
+
+
+@pytest.mark.parametrize("kind", ["agent", "co-session", "viewer"])
+def test_a_restricted_principal_never_chooses_the_reminder_agent_even_as_owner(svc, monkeypatch, kind):
+    """Devin 4113370452: the reminder agent later runs as the HUMAN owner, so
+    only that person (or an admin) may set or change it. A restricted
+    principal — even one at ``owner`` level on an artifact it published —
+    gets ``403 agent_owner_only``; re-sending the stored value stays open."""
+    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+    from src.artifacts.service import ArtifactsService
+
+    monkeypatch.setattr(ArtifactsService, "_resolve_reminder_agent", staticmethod(lambda owner, ref: f"agt-{ref}"))
+    pub = _create(svc)
+    principal = {
+        "agent": lambda: AgentPrincipal(
+            session_id="s1",
+            agent_id="a1",
+            owner_user_id="u1",
+            owner_email="u1@example.com",
+            intersection={},
+            caller_user_id="u1",
+            caller_email="u1@example.com",
+        ),
+        "co-session": lambda: SessionPrincipal(
+            session_id="s2", participant_user_ids=["u1"], participant_emails=["u1@example.com"], intersection={}
+        ),
+        "viewer": lambda: DataAppViewerPrincipal(
+            slug="app",
+            app_id="app-1",
+            owner_user_id="u1",
+            owner_email="u1@example.com",
+            viewer_user_id="u1",
+            viewer_email="u1@example.com",
+            intersection={},
+        ),
+    }[kind]()
+    actor = {"id": "u1", "agent_id": "a1", "principal": principal, "level": "owner"}
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=actor, artifact_id=pub["id"], expiry_reminder_agent_id="bot")
+    assert exc.value.code == "agent_owner_only" and exc.value.status == 403
+    # The human owner may; afterwards the principal may re-send, not clear.
+    assert (
+        svc.update_settings(actor=U1, artifact_id=pub["id"], expiry_reminder_agent_id="bot")["expiry_reminder_agent_id"]
+        == "agt-bot"
+    )
+    svc.update_settings(actor=actor, artifact_id=pub["id"], expiry_reminder_agent_id="bot")
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=actor, artifact_id=pub["id"], expiry_reminder_agent_id=None)
+    assert exc.value.code == "agent_owner_only"
+
+
+def test_update_settings_validates_and_refuses_unknown_fields(svc):
+    pub = _create(svc)
+    updated = svc.update_settings(
+        actor=U1, artifact_id=pub["id"], title="New", reader_menu=False, comments_open=False, comments_visible=False
+    )
+    assert updated["title"] == "New" and updated["reader_menu"] is False
+    assert updated["comments_open"] is False and updated["comments_visible"] is False
+    for field in ({"comments_mode": "off"}, {"accept_versions_mode": "anyone"}):
+        with pytest.raises(ArtifactError) as exc:
+            svc.update_settings(actor=U1, artifact_id=pub["id"], **field)
+        assert exc.value.code == "invalid_content"
+    for field in ({"password_hash": "x"}, {"share_id": "x"}, {"next_version": 3}):
+        with pytest.raises(ArtifactError) as exc:
+            svc.update_settings(actor=U1, artifact_id=pub["id"], **field)
+        assert exc.value.code == "invalid_content"
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], status="trashed")
+    assert exc.value.code == "invalid_content"
+
+
+# -- reader-menu per-item deny-list (migration 0173) ----------------------
+
+
+def test_create_defaults_reader_menu_hidden_to_empty(svc):
+    pub = _create(svc)
+    assert pub["reader_menu_hidden"] == []
+
+
+def test_create_accepts_reader_menu_hidden(svc):
+    pub = _create(svc, reader_menu_hidden=["markdown", "versions"])
+    # Canonical order (``READER_MENU_ITEMS`` order), not input order.
+    assert pub["reader_menu_hidden"] == ["versions", "markdown"]
+
+
+def test_update_settings_round_trips_reader_menu_hidden_in_canonical_order(svc):
+    pub = _create(svc)
+    updated = svc.update_settings(actor=U1, artifact_id=pub["id"], reader_menu_hidden=["markdown", "versions"])
+    assert updated["reader_menu_hidden"] == ["versions", "markdown"]
+    fetched = svc.repo.get(pub["id"])
+    assert fetched["reader_menu_hidden"] == ["versions", "markdown"]
+    # Clearing back to the empty list (show everything) round-trips too.
+    cleared = svc.update_settings(actor=U1, artifact_id=pub["id"], reader_menu_hidden=[])
+    assert cleared["reader_menu_hidden"] == []
+
+
+def test_update_settings_refuses_an_unknown_reader_menu_item(svc):
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], reader_menu_hidden=["not_a_real_item"])
+    assert exc.value.code == "invalid_reader_menu_item"
+    assert exc.value.status == 422
+
+
+# -- "Ask Agnes" chat settings (migration 0170, spec §5.2) ----------------
+
+
+@pytest.fixture
+def agents(pg_engine, monkeypatch):
+    """Real agents on the test Postgres, reachable through the factory the
+    service resolves a ``chat_agent_id`` with."""
+    from src.repositories.agents_pg import AgentsPgRepository
+
+    repo = AgentsPgRepository(pg_engine)
+    monkeypatch.setattr("src.repositories.agents_repo", lambda: repo, raising=False)
+    repo.create(id="agt-u1", owner_user_id="u1", name="Mine", slug="mine")
+    repo.create(id="agt-u2", owner_user_id="u2", name="Theirs", slug="theirs")
+    return repo
+
+
+@pytest.fixture
+def chat_switch_on(monkeypatch):
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+
+
+U2_EDITOR = {"id": "u2", "level": "manage"}
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"chat_enabled": True}, {"chat_enabled": False}, {"chat_agent_id": "mine"}, {"chat_agent_id": None}],
+)
+def test_chat_settings_are_refused_while_the_instance_switch_is_off(svc, monkeypatch, fields):
+    """``artifacts.chat.enabled`` gates the whole feature, read on every call:
+    with it off, neither chat setting can be written — not even "off"/"clear",
+    so the stored row never moves while the feature is dark."""
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], **fields)
+    assert exc.value.code == "artifact_chat_disabled" and exc.value.status == 409
+    row = svc.repo.get(pub["id"])
+    assert row["chat_enabled"] is False and row["chat_agent_id"] is None
+
+
+def test_an_editor_may_turn_chat_on_and_off(svc, chat_switch_on):
+    pub = _create(svc)
+    svc.update_settings(actor=U2_EDITOR, artifact_id=pub["id"], chat_enabled=True)
+    assert svc.repo.get(pub["id"])["chat_enabled"] is True
+    svc.update_settings(actor=U2_EDITOR, artifact_id=pub["id"], chat_enabled=0)
+    assert svc.repo.get(pub["id"])["chat_enabled"] is False
+
+
+def test_chat_agent_id_pins_an_agent_the_setting_user_owns_by_slug_or_id(svc, chat_switch_on, agents):
+    pub = _create(svc)
+    svc.update_settings(actor=U2_EDITOR, artifact_id=pub["id"], chat_agent_id="theirs")
+    assert svc.repo.get(pub["id"])["chat_agent_id"] == "agt-u2"
+    svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id="agt-u1")
+    assert svc.repo.get(pub["id"])["chat_agent_id"] == "agt-u1"
+    svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id=None)
+    assert svc.repo.get(pub["id"])["chat_agent_id"] is None
+
+
+def test_chat_agent_id_refuses_an_agent_the_setting_user_does_not_own(svc, chat_switch_on, agents):
+    """Ownership, not runnability: an agent granted to the setter (or owned
+    by the artifact's owner) does not qualify — ``403 chat_agent_not_owned``."""
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U2_EDITOR, artifact_id=pub["id"], chat_agent_id="agt-u1")
+    assert exc.value.code == "chat_agent_not_owned" and exc.value.status == 403
+    # The artifact's owner naming the Editor's agent by id is refused the same way.
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id="agt-u2")
+    assert exc.value.code == "chat_agent_not_owned" and exc.value.status == 403
+    assert svc.repo.get(pub["id"])["chat_agent_id"] is None
+
+
+@pytest.mark.parametrize("ref", ["no-such-agent", "", "   ", 42])
+def test_chat_agent_id_refuses_an_agent_that_does_not_resolve(svc, chat_switch_on, agents, ref):
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id=ref)
+    assert exc.value.code == "invalid_chat_agent" and exc.value.status == 422
+
+
+def test_chat_agent_id_refuses_a_soft_deleted_agent(svc, chat_switch_on, agents):
+    agents.soft_delete("agt-u1")
+    pub = _create(svc)
+    for ref in ("mine", "agt-u1"):
+        with pytest.raises(ArtifactError) as exc:
+            svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id=ref)
+        assert exc.value.code == "invalid_chat_agent" and exc.value.status == 422
+
+
+def test_chat_agent_id_refuses_the_scratch_preview_agent(svc, chat_switch_on, agents):
+    """The template builder's hidden ``status='scratch'`` agent is owned by the
+    person, but its instructions are rewritten on every preview — a pin to it
+    would silently change meaning, so it is not a pinnable agent."""
+    agents.create(id="agt-scratch", owner_user_id="u1", name="Preview", slug="preview", status="scratch")
+    pub = _create(svc)
+    for ref in ("preview", "agt-scratch"):
+        with pytest.raises(ArtifactError) as exc:
+            svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id=ref)
+        assert exc.value.code == "invalid_chat_agent" and exc.value.status == 422
+    assert svc.repo.get(pub["id"])["chat_agent_id"] is None
+
+
+def test_an_agent_deleted_while_the_pin_is_written_leaves_no_stale_pin(svc, chat_switch_on, agents):
+    """The pin is resolved, then written in a separate statement. An agent
+    delete (and its cascade unpin) that commits in between must not leave the
+    row naming a deleted agent: the service re-checks after its write."""
+    pub = _create(svc)
+    write = svc._write_settings
+
+    def delete_then_write(*args, **kwargs):
+        agents.soft_delete("agt-u1")
+        assert svc.repo.clear_chat_agent("agt-u1") == 0  # the cascade ran before our write
+        return write(*args, **kwargs)
+
+    svc._write_settings = delete_then_write
+    svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id="mine")
+    assert svc.repo.get(pub["id"])["chat_agent_id"] is None
+
+
+@pytest.mark.parametrize("kind", ["agent", "co-session", "viewer"])
+def test_a_restricted_principal_never_pins_the_chat_agent(svc, chat_switch_on, agents, kind):
+    """Same rule as the reminder agent: an agent / co-session / data-app
+    viewer principal is not a person who owns agents, so it may neither set
+    nor clear the pin — even at ``owner`` level. ``chat_enabled`` stays open
+    to it like every other plain toggle."""
+    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+
+    pub = _create(svc)
+    principal = {
+        "agent": lambda: AgentPrincipal(
+            session_id="s1",
+            agent_id="agt-u1",
+            owner_user_id="u1",
+            owner_email="u1@example.com",
+            intersection={},
+            caller_user_id="u1",
+            caller_email="u1@example.com",
+        ),
+        "co-session": lambda: SessionPrincipal(
+            session_id="s2", participant_user_ids=["u1"], participant_emails=["u1@example.com"], intersection={}
+        ),
+        "viewer": lambda: DataAppViewerPrincipal(
+            slug="app",
+            app_id="app-1",
+            owner_user_id="u1",
+            owner_email="u1@example.com",
+            viewer_user_id="u1",
+            viewer_email="u1@example.com",
+            intersection={},
+        ),
+    }[kind]()
+    actor = {"id": "u1", "agent_id": "agt-u1", "principal": principal, "level": "owner"}
+    for ref in ("mine", None):
+        with pytest.raises(ArtifactError) as exc:
+            svc.update_settings(actor=actor, artifact_id=pub["id"], chat_agent_id=ref)
+        assert exc.value.code == "chat_agent_not_owned" and exc.value.status == 403
+    svc.update_settings(actor=actor, artifact_id=pub["id"], chat_enabled=True)
+    assert svc.repo.get(pub["id"])["chat_enabled"] is True
+
+
+def test_chat_settings_are_returned_with_availability_and_the_agent_name(svc, chat_switch_on, agents, monkeypatch):
+    """The surfaces release (spec §5.2): every returned artifact carries
+    ``chat_enabled`` and ``chat_agent_id`` as stored, ``chat_agent_name``
+    resolved server-side (an Editor who does not own the pinned agent
+    cannot look it up), and ``chat_available`` — the instance switch AND
+    the artifact's opt-in, so a reader-side surface needs one flag."""
+    pub = _create(svc)
+    fresh = svc._decorated(svc.repo.get(pub["id"]))
+    assert fresh["chat_enabled"] is False and fresh["chat_available"] is False
+    assert fresh["chat_agent_id"] is None and fresh["chat_agent_name"] is None
+
+    out = svc.update_settings(actor=U1, artifact_id=pub["id"], chat_enabled=True, chat_agent_id="mine")
+    assert out["chat_enabled"] is True and out["chat_available"] is True
+    assert out["chat_agent_id"] == "agt-u1" and out["chat_agent_name"] == "Mine"
+
+    # The switch is read per call: off, the row is unchanged but nothing is
+    # usable right now.
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    dark = svc._decorated(svc.repo.get(pub["id"]))
+    assert dark["chat_enabled"] is True and dark["chat_available"] is False
+
+
+def test_chat_agent_name_is_null_when_the_pinned_agent_is_gone(svc, chat_switch_on, agents):
+    """A stale pin (the agent was deleted and the cascade missed, or the
+    agents table is unreadable) shows no name rather than failing the
+    artifact read; the id stays so a manager can still clear it."""
+    pub = _create(svc)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id="mine")
+    agents.soft_delete("agt-u1")
+    out = svc._decorated(svc.repo.get(pub["id"]))
+    assert out["chat_agent_id"] == "agt-u1" and out["chat_agent_name"] is None
+
+
+def test_clear_chat_agent_unpins_every_artifact_naming_that_agent(svc, chat_switch_on, agents):
+    """The repository half of the agent-delete cascade: the pin is FK-less,
+    so this is what clears it — only where it equals the id, and it says how
+    many rows moved."""
+    a, b, c = _create(svc), _create(svc), _create(svc)
+    svc.update_settings(actor=U1, artifact_id=a["id"], chat_agent_id="mine")
+    svc.update_settings(actor=U1, artifact_id=b["id"], chat_agent_id="mine")
+    svc.update_settings(actor=U2_EDITOR, artifact_id=c["id"], chat_agent_id="theirs")
+    assert svc.repo.clear_chat_agent("agt-u1") == 2
+    assert svc.repo.get(a["id"])["chat_agent_id"] is None
+    assert svc.repo.get(b["id"])["chat_agent_id"] is None
+    assert svc.repo.get(c["id"])["chat_agent_id"] == "agt-u2"
+    assert svc.repo.clear_chat_agent("agt-u1") == 0
+
+
+def test_final_can_be_reopened_and_then_accepts_versions_again(svc):
+    pub = _create(svc)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], status="final")
+    svc.update_settings(actor=U1, artifact_id=pub["id"], status="draft")
+    assert _submit(svc, pub)["state"] == "live"
+
+
+def test_final_still_allows_sharing_password_and_rotation(svc):
+    pub = _create(svc, visibility="instance", instance_audience="shared")
+    svc.update_settings(actor=U1, artifact_id=pub["id"], status="final")
+    assert svc.set_visibility(actor=U1, artifact_id=pub["id"], visibility="public")["visibility"] == "public"
+    assert svc.set_password(actor=U1, artifact_id=pub["id"], password="hunter2")["has_password"] is True
+    assert svc.rotate_link(actor=U1, artifact_id=pub["id"])["share_id"] != pub["share_id"]
+    assert svc.trash(actor=U1, artifact_id=pub["id"])["status"] == "trashed"
+
+
+def test_public_visibility_is_refused_when_external_access_is_denied(make_svc):
+    svc = make_svc(config=_config(external_access="deny"))
+    with pytest.raises(ArtifactError) as exc:
+        _create(svc, visibility="public")
+    assert exc.value.code == "external_access_denied" and exc.value.status == 403
+    pub = _create(svc, visibility="instance", instance_audience="shared")
+    with pytest.raises(ArtifactError) as exc:
+        svc.set_visibility(actor=U1, artifact_id=pub["id"], visibility="public")
+    assert exc.value.code == "external_access_denied"
+
+
+def test_setting_and_clearing_a_password_moves_the_epoch(svc):
+    pub = _create(svc)
+    assert pub["has_password"] is False and "password_hash" not in pub
+    locked = svc.set_password(actor=U1, artifact_id=pub["id"], password="hunter2")
+    assert locked["has_password"] is True and locked["password_epoch"] == 1
+    cleared = svc.set_password(actor=U1, artifact_id=pub["id"], password=None)
+    assert cleared["has_password"] is False and cleared["password_epoch"] == 2
+
+
+def test_an_empty_password_is_refused_rather_than_treated_as_a_clear(svc):
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.set_password(actor=U1, artifact_id=pub["id"], password="   ")
+    assert exc.value.code == "invalid_content"
+
+
+def test_a_password_is_refused_on_a_signed_in_only_artifact(svc):
+    """Passwords protect public links only: signed-in access is decided by
+    sharing, so a password there would be a lock nobody but the owner sees."""
+    pub = _create(svc, visibility="instance", instance_audience="shared")
+    with pytest.raises(ArtifactError) as exc:
+        svc.set_password(actor=U1, artifact_id=pub["id"], password="hunter2")
+    assert exc.value.code == "password_requires_public_link" and exc.value.status == 409
+    assert "public link" in exc.value.message
+
+
+def test_creating_a_signed_in_only_artifact_with_a_password_is_refused(svc):
+    with pytest.raises(ArtifactError) as exc:
+        _create(svc, visibility="instance", instance_audience="shared", password="hunter2")
+    assert exc.value.code == "password_requires_public_link"
+
+
+def test_clearing_a_password_is_allowed_on_any_visibility(svc):
+    pub = _create(svc)
+    svc.set_password(actor=U1, artifact_id=pub["id"], password="hunter2")
+    svc.set_visibility(actor=U1, artifact_id=pub["id"], visibility="instance")
+    cleared = svc.set_password(actor=U1, artifact_id=pub["id"], password=None)
+    assert cleared["has_password"] is False
+
+
+def test_a_stored_password_goes_inert_on_instance_and_returns_on_public(svc):
+    pub = _create(svc)
+    locked = svc.set_password(actor=U1, artifact_id=pub["id"], password="hunter2")
+    assert locked["has_password"] is True and locked["password_active"] is True
+    inert = svc.set_visibility(actor=U1, artifact_id=pub["id"], visibility="instance")
+    assert inert["has_password"] is True and inert["password_active"] is False
+    back = svc.set_visibility(actor=U1, artifact_id=pub["id"], visibility="public")
+    assert back["password_active"] is True
+
+
+def test_rotate_link_burns_the_url_and_the_epoch(svc):
+    pub = _create(svc)
+    svc.set_password(actor=U1, artifact_id=pub["id"], password="hunter2")
+    rotated = svc.rotate_link(actor=U1, artifact_id=pub["id"])
+    assert rotated["share_id"] != pub["share_id"]
+    assert rotated["password_epoch"] == 2
+    assert rotated["url"] == f"https://{HOST}/p/{rotated['share_id']}"
+
+
+# -- trash, restore, purge -----------------------------------------------
+
+
+def test_trash_restore_round_trip(svc):
+    pub = _create(svc)
+    trashed = svc.trash(actor=U1, artifact_id=pub["id"])
+    assert trashed["status"] == "trashed" and trashed["trashed_at"] is not None
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub)
+    assert exc.value.code == "invalid_state"
+    restored = svc.restore(actor=U1, artifact_id=pub["id"])
+    assert restored["status"] == "draft" and restored["trashed_at"] is None
+    with pytest.raises(ArtifactError) as exc:
+        svc.restore(actor=U1, artifact_id=pub["id"])
+    assert exc.value.code == "invalid_state"
+
+
+# -- expiry lifecycle (Task 10) ------------------------------------------
+
+
+def test_expiry_refused_on_draft(svc):
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], expires_at="2026-12-31")
+    assert exc.value.code == "expiry_requires_final" and exc.value.status == 422
+
+
+def test_final_and_expiry_in_one_request(svc):
+    from datetime import UTC
+
+    pub = _create(svc)
+    updated = svc.update_settings(actor=U1, artifact_id=pub["id"], status="final", expires_at="2026-12-31")
+    assert updated["status"] == "final"
+    assert updated["expires_at"].astimezone(UTC).isoformat() == "2027-01-01T00:00:00+00:00"
+
+
+def test_reopen_clears_expiry(svc):
+    pub = _create(svc)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], status="final", expires_at="2026-12-31")
+    reopened = svc.update_settings(actor=U1, artifact_id=pub["id"], status="draft")
+    assert reopened["status"] == "draft" and reopened["expires_at"] is None
+
+
+def test_trash_clears_expiry(svc):
+    pub = _create(svc)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], status="final", expires_at="2026-12-31")
+    trashed = svc.trash(actor=U1, artifact_id=pub["id"])
+    assert trashed["status"] == "trashed" and trashed["expires_at"] is None
+
+
+def test_restore_leaves_no_expiry(svc):
+    pub = _create(svc)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], status="final", expires_at="2026-12-31")
+    svc.trash(actor=U1, artifact_id=pub["id"])
+    restored = svc.restore(actor=U1, artifact_id=pub["id"])
+    assert restored["status"] == "draft" and restored["expires_at"] is None
+
+
+def test_parse_expiry_date_only_is_next_day_utc():
+    from src.artifacts.service import parse_expiry
+
+    assert parse_expiry("2026-12-31").isoformat() == "2027-01-01T00:00:00+00:00"
+
+
+def test_explicit_none_clears_omitted_keeps(svc):
+    pub = _create(svc)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], status="final", expires_at="2026-12-31")
+    kept = svc.update_settings(actor=U1, artifact_id=pub["id"], title="Still final")
+    assert kept["expires_at"] is not None
+    cleared = svc.update_settings(actor=U1, artifact_id=pub["id"], expires_at=None)
+    assert cleared["expires_at"] is None
+    assert cleared["status"] == "final"
+
+
+# -- presentation mode (fix round 2) -------------------------------------
+
+
+def test_presentation_defaults_to_available(svc):
+    pub = _create(svc)
+    assert pub["presentation"] == "available"
+
+
+def test_an_author_deck_opens_as_a_presentation_by_default(svc):
+    deck = '<section class="slide"><h1>A</h1></section><section class="slide"><h1>B</h1></section>'
+    pub = _create(svc, content={"html": deck})
+    assert pub["presentation"] == "start"
+
+
+def test_a_later_version_never_changes_the_presentation_setting(svc):
+    pub = _create(svc)
+    deck = '<section class="slide">A</section><section class="slide">B</section>'
+    svc.submit_version(
+        actor=U1,
+        artifact_id=pub["id"],
+        content={"html": deck},
+        note=None,
+        base_version=1,
+        title=None,
+        design_system_ref=None,
+    )
+    assert svc.repo.get(pub["id"])["presentation"] == "available"
+
+
+@pytest.mark.parametrize("mode", ["off", "available", "start"])
+def test_presentation_set_each_value(svc, mode):
+    pub = _create(svc)
+    updated = svc.update_settings(actor=U1, artifact_id=pub["id"], presentation=mode)
+    assert updated["presentation"] == mode
+
+
+def test_presentation_invalid_value_is_422(svc):
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], presentation="weird")
+    assert exc.value.code == "invalid_presentation" and exc.value.status == 422
+
+
+def test_purge_deletes_the_rows_and_queues_every_blob_in_one_go(svc, store):
+    pub = _create(svc, content={"markdown": "# one"})
+    _submit(svc, pub)
+    keys = {
+        key
+        for number in (1, 2)
+        for key in (
+            svc.repo.get_version(pub["id"], number)["html_key"],
+            svc.repo.get_version(pub["id"], number)["source_key"],
+        )
+        if key
+    }
+    with pytest.raises(ArtifactError) as exc:
+        svc.purge(actor=U1, artifact_id=pub["id"])
+    assert exc.value.code == "invalid_state"  # trash it first
+    svc.trash(actor=U1, artifact_id=pub["id"])
+    svc.purge(actor=U1, artifact_id=pub["id"])
+    assert svc.repo.get(pub["id"]) is None
+    assert {row["object_key"] for row in svc.repo.pending_blob_deletions()} == keys
+    # The blobs themselves are the worker's job, not the purge's.
+    assert keys <= set(store.objects)
+
+
+class _Catalog:
+    def list_all(self):
+        return [{"id": "orders", "query_mode": "local"}]
+
+
+_QUERIES = [{"name": "revenue", "sql": "SELECT 1 AS n FROM orders"}]
+
+
+def test_deleting_a_version_queues_its_queries_json_too(svc, monkeypatch):
+    monkeypatch.setattr("src.repositories.table_registry_repo", lambda: _Catalog(), raising=False)
+    pub = _create(svc, queries=_QUERIES)
+    _submit(svc, pub, queries=_QUERIES)
+    first = svc.repo.get_version(pub["id"], 1)
+    assert first["queries_key"]
+    svc.delete_live_version(actor=U1, artifact_id=pub["id"], number=1)
+    queued = {row["object_key"] for row in svc.repo.pending_blob_deletions()}
+    assert first["queries_key"] in queued
+
+
+def test_purge_queues_queries_json_and_live_data_snapshots(svc, monkeypatch):
+    monkeypatch.setattr("src.repositories.table_registry_repo", lambda: _Catalog(), raising=False)
+    pub = _create(svc, queries=_QUERIES)
+    snapshot_key = f"artifacts/{pub['id']}/data/g1.ab/revenue.json"
+    with svc.repo.engine.begin() as conn:
+        conn.execute(
+            sa.text(
+                "INSERT INTO artifact_data_snapshots (artifact_id, query_name, generation, version_number, "
+                "queries_hash, object_key) VALUES (:pid, 'revenue', 1, 1, 'h', :key)"
+            ),
+            {"pid": pub["id"], "key": snapshot_key},
+        )
+    queries_key = svc.repo.get_version(pub["id"], 1)["queries_key"]
+    svc.trash(actor=U1, artifact_id=pub["id"])
+    svc.purge(actor=U1, artifact_id=pub["id"])
+    queued = {row["object_key"] for row in svc.repo.pending_blob_deletions()}
+    assert {queries_key, snapshot_key} <= queued
+
+
+def test_every_write_on_a_missing_artifact_is_a_clean_not_found(svc):
+    for call in (
+        lambda: svc.update_settings(actor=U1, artifact_id="nope", title="x"),
+        lambda: svc.trash(actor=U1, artifact_id="nope"),
+        lambda: svc.purge(actor=U1, artifact_id="nope"),
+        lambda: svc.set_head(actor=U1, artifact_id="nope", mode="latest"),
+        lambda: svc.read_html_text("nope"),
+    ):
+        with pytest.raises(ArtifactError) as exc:
+            call()
+        assert exc.value.code == "not_found" and exc.value.status == 404
+
+
+# -- comments: one model, two kinds, a status ----------------------------
+
+
+def _thread(svc, pub, **over):
+    kwargs = {
+        "actor": U1,
+        "artifact_id": pub["id"],
+        "version_number": 1,
+        "selector": {"exact": "grew 12%"},
+        "body": "why?",
+    }
+    kwargs.update(over)
+    return svc.create_comment(**kwargs)
+
+
+def _doc(svc, pub, actor=None, **over):
+    kwargs = {"actor": actor or U1, "artifact_id": pub["id"], "body": "## Summary\n\nLooks good."}
+    kwargs.update(over)
+    return svc.create_comment(**kwargs)
+
+
+READER = {"user_id": "u2", "level": "read"}
+COMMENTER = {"user_id": "u3", "level": "contribute"}
+EDITOR = {"user_id": "u4", "level": "manage"}
+
+
+def test_a_document_comment_is_unanchored_markdown_about_the_head(svc):
+    pub = _create(svc)
+    thread = _doc(svc, pub, actor=READER, title="  Round   one ")
+    assert thread["kind"] == "document" and thread["selector"] is None
+    assert thread["version_number"] == 1 and thread["title"] == "Round one"
+    assert thread["status"] == "open" and thread["author_user_id"] == "u2"
+
+
+def test_a_document_comment_takes_200_kb_but_not_more(svc):
+    pub = _create(svc)
+    big = "x" * (200 * 1024)
+    assert _doc(svc, pub, body=big)["kind"] == "document"
+    with pytest.raises(ArtifactError) as exc:
+        _doc(svc, pub, body=big + "y")
+    assert exc.value.code == "too_large"
+    with pytest.raises(ArtifactError) as exc:
+        _doc(svc, pub, body="   ")
+    assert exc.value.code == "invalid_content"
+
+
+def test_a_passage_comment_needs_its_version(svc):
+    pub = _create(svc, content={"html": "<p>Revenue grew 12%</p>"})
+    with pytest.raises(ArtifactError) as exc:
+        _thread(svc, pub, version_number=None)
+    assert exc.value.code == "invalid_content"
+
+
+def test_reply_status_and_delete_a_thread(svc):
+    pub = _create(svc, content={"html": "<p>Revenue grew 12%</p>"})
+    thread = _thread(svc, pub)
+    reply = svc.reply(actor=U1, artifact_id=pub["id"], thread_id=thread["id"], body="because")
+    assert reply["id"].startswith("pcr_")
+    _submit(svc, pub)
+    addressed = svc.set_comment_status(
+        actor=U1, artifact_id=pub["id"], thread_id=thread["id"], status="addressed", addressed_in_version=2
+    )
+    assert addressed["status"] == "addressed" and addressed["addressed_in_version"] == 2
+    assert addressed["status_by"] == "u1" and addressed["status_at"] is not None
+    reopened = svc.set_comment_status(actor=U1, artifact_id=pub["id"], thread_id=thread["id"], status="open")
+    assert reopened["status"] == "open" and reopened["addressed_in_version"] is None and reopened["status_by"] is None
+    svc.delete_thread(actor=U1, artifact_id=pub["id"], thread_id=thread["id"])
+    assert svc.comments.get_thread(thread["id"]) is None
+
+
+def test_addressed_needs_a_real_version(svc):
+    pub = _create(svc)
+    thread = _doc(svc, pub)
+    with pytest.raises(ArtifactError) as exc:
+        svc.set_comment_status(actor=U1, artifact_id=pub["id"], thread_id=thread["id"], status="addressed")
+    assert exc.value.code == "invalid_content"
+    with pytest.raises(ArtifactError) as exc:
+        svc.set_comment_status(
+            actor=U1, artifact_id=pub["id"], thread_id=thread["id"], status="addressed", addressed_in_version=9
+        )
+    assert exc.value.code == "not_found"
+
+
+def test_only_an_editor_moves_a_comment_and_the_author_may_withdraw(svc):
+    pub = _create(svc)
+    thread = _doc(svc, pub, actor=READER)
+    for actor in (READER, COMMENTER):
+        with pytest.raises(ArtifactError) as exc:
+            svc.set_comment_status(
+                actor=actor,
+                artifact_id=pub["id"],
+                thread_id=thread["id"],
+                status="addressed",
+                addressed_in_version=1,
+            )
+        assert exc.value.code == "insufficient_level"
+    # A Commenter who is not the author may not even dismiss it.
+    with pytest.raises(ArtifactError) as exc:
+        svc.set_comment_status(actor=COMMENTER, artifact_id=pub["id"], thread_id=thread["id"], status="dismissed")
+    assert exc.value.code == "insufficient_level"
+    withdrawn = svc.set_comment_status(actor=READER, artifact_id=pub["id"], thread_id=thread["id"], status="dismissed")
+    assert withdrawn["status"] == "dismissed" and withdrawn["status_note"] == "withdrawn by the author"
+    with pytest.raises(ArtifactError) as exc:  # only an open one can be withdrawn
+        svc.set_comment_status(actor=READER, artifact_id=pub["id"], thread_id=thread["id"], status="dismissed")
+    assert exc.value.code == "invalid_state"
+    back = svc.set_comment_status(actor=EDITOR, artifact_id=pub["id"], thread_id=thread["id"], status="open")
+    assert back["status"] == "open"
+
+
+def test_comments_open_off_limits_commenting_to_commenters_and_editors(svc):
+    pub = _create(svc, comments_open=False)
+    with pytest.raises(ArtifactError) as exc:
+        _doc(svc, pub, actor=READER)
+    assert exc.value.code == "insufficient_level"
+    assert _doc(svc, pub, actor=COMMENTER)["kind"] == "document"
+    assert _doc(svc, pub, actor=EDITOR)["kind"] == "document"
+    svc.update_settings(actor=U1, artifact_id=pub["id"], comments_open=True)
+    assert _doc(svc, pub, actor=READER)["kind"] == "document"
+
+
+def test_an_anonymous_caller_never_comments(svc):
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.create_comment(actor={}, artifact_id=pub["id"], body="hello")
+    assert exc.value.code == "insufficient_level"
+
+
+def test_comments_visible_off_shows_each_reader_only_their_own(svc):
+    pub = _create(svc)
+    mine = _doc(svc, pub, actor=READER)
+    theirs = _doc(svc, pub, actor=COMMENTER)
+    everyone = svc.list_comments(actor=READER, artifact_id=pub["id"])
+    assert everyone["scope"] == "all" and {t["id"] for t in everyone["data"]} == {mine["id"], theirs["id"]}
+
+    svc.update_settings(actor=U1, artifact_id=pub["id"], comments_visible=False)
+    own = svc.list_comments(actor=READER, artifact_id=pub["id"])
+    assert own["scope"] == "own" and [t["id"] for t in own["data"]] == [mine["id"]]
+    assert own["counts"] == {"open": 1, "addressed": 0, "dismissed": 0}
+    editor = svc.list_comments(actor=EDITOR, artifact_id=pub["id"])
+    assert editor["scope"] == "all" and len(editor["data"]) == 2 and editor["may_moderate"] is True
+    assert svc.list_comments(actor={}, artifact_id=pub["id"])["data"] == []
+    # someone else's hidden thread is not confirmed to exist
+    for call in (
+        lambda: svc.get_comment(actor=READER, artifact_id=pub["id"], thread_id=theirs["id"]),
+        lambda: svc.reply(actor=READER, artifact_id=pub["id"], thread_id=theirs["id"], body="hi"),
+    ):
+        with pytest.raises(ArtifactError) as exc:
+            call()
+        assert exc.value.code == "not_found"
+
+
+def test_list_filters_by_status_and_kind_and_names_authors(svc):
+    pub = _create(svc, content={"html": "<p>Revenue grew 12%</p>"})
+    doc = _doc(svc, pub)
+    passage = _thread(svc, pub)
+    svc.set_comment_status(actor=U1, artifact_id=pub["id"], thread_id=doc["id"], status="dismissed")
+    out = svc.list_comments(actor=U1, artifact_id=pub["id"], status="open")
+    assert [t["id"] for t in out["data"]] == [passage["id"]]
+    assert out["counts"] == {"open": 1, "addressed": 0, "dismissed": 1}
+    docs = svc.list_comments(actor=U1, artifact_id=pub["id"], kind="document")["data"]
+    assert [t["id"] for t in docs] == [doc["id"]]
+    assert docs[0]["author_name"]
+    with pytest.raises(ArtifactError):
+        svc.list_comments(actor=U1, artifact_id=pub["id"], status="resolved")
+
+
+def test_a_thread_from_another_artifact_is_not_found(svc):
+    pub = _create(svc, content={"html": "<p>Revenue grew 12%</p>"})
+    other = _create(svc, content={"html": "<p>Revenue grew 12%</p>"})
+    thread = _thread(svc, pub)
+    with pytest.raises(ArtifactError) as exc:
+        svc.reply(actor=U1, artifact_id=other["id"], thread_id=thread["id"], body="hi")
+    assert exc.value.code == "not_found"
+
+
+def test_deciding_stays_open_on_a_final_artifact(svc):
+    pub = _create(svc, content={"html": "<p>Revenue grew 12%</p>"})
+    thread = _thread(svc, pub)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], status="final")
+    with pytest.raises(ArtifactError) as exc:
+        svc.reply(actor=U1, artifact_id=pub["id"], thread_id=thread["id"], body="more")
+    assert exc.value.code == "finalized"
+    assert (
+        svc.set_comment_status(actor=U1, artifact_id=pub["id"], thread_id=thread["id"], status="dismissed")["status"]
+        == "dismissed"
+    )
+    svc.delete_thread(actor=U1, artifact_id=pub["id"], thread_id=thread["id"])
+
+
+def test_only_the_author_or_an_editor_deletes_a_thread(svc):
+    pub = _create(svc)
+    thread = _doc(svc, pub, actor=READER)
+    with pytest.raises(ArtifactError) as exc:
+        svc.delete_thread(actor=COMMENTER, artifact_id=pub["id"], thread_id=thread["id"])
+    assert exc.value.code == "insufficient_level"
+    svc.delete_thread(actor=READER, artifact_id=pub["id"], thread_id=thread["id"])
+    assert svc.comments.get_thread(thread["id"]) is None
+
+
+def test_an_empty_comment_body_is_refused(svc):
+    pub = _create(svc, content={"html": "<p>Revenue grew 12%</p>"})
+    with pytest.raises(ArtifactError) as exc:
+        _thread(svc, pub, body="   ")
+    assert exc.value.code == "invalid_content"
+
+
+# -- reads: stream, source, presign, diff, export ------------------------
+
+
+def test_read_html_streams_the_stored_bytes_and_defaults_to_the_head(svc):
+    pub = _create(svc, content={"html": "<p>one</p>"})
+    _submit(svc, pub, content={"html": "<p>two</p>"})
+    chunks = list(svc.read_html(pub["id"]))
+    assert b"".join(chunks) == b"<p>two</p>"
+    assert all(isinstance(chunk, bytes) for chunk in chunks)
+    assert svc.read_html_text(pub["id"], 1) == "<p>one</p>"
+    with pytest.raises(ArtifactError) as exc:
+        svc.read_html(pub["id"], 99)
+    assert exc.value.code == "not_found"
+
+
+def test_read_html_text_reports_a_missing_blob_as_not_found(svc, store):
+    pub = _create(svc)
+    store.objects.clear()
+    with pytest.raises(ArtifactError) as exc:
+        svc.read_html_text(pub["id"])
+    assert exc.value.code == "not_found"
+
+
+def test_a_artifact_with_no_live_version_has_no_head_to_read(svc, store):
+    store.fail_put = True
+    with pytest.raises(ArtifactError):
+        _create(svc)
+    orphan = svc.repo.list_all()[0]
+    with pytest.raises(ArtifactError) as exc:
+        svc.read_html(orphan["id"])
+    assert exc.value.code == "not_found"
+
+
+def test_read_source_prefers_the_retained_markdown(svc):
+    markdown = _create(svc, content={"markdown": "# Hello\n"})
+    assert svc.read_source(markdown["id"]) == ("text/markdown; charset=utf-8", "# Hello\n")
+    html = _create(svc, content={"html": "<h1>Hi</h1>"})
+    assert svc.read_source(html["id"]) == ("text/html; charset=utf-8", "<h1>Hi</h1>")
+
+
+def test_presign_download_covers_raw_and_source(svc):
+    pub = _create(svc, content={"markdown": "# Hello\n"})
+    assert "index.html?ttl=120" in svc.presign_download(pub["id"], 1, kind="raw")
+    assert "source.md?ttl=120" in svc.presign_download(pub["id"], 1, kind="source")
+    plain = _create(svc, content={"html": "<h1>Hi</h1>"})
+    with pytest.raises(ArtifactError) as exc:
+        svc.presign_download(plain["id"], 1, kind="source")
+    assert exc.value.code == "not_found"
+    with pytest.raises(ArtifactError) as exc:
+        svc.presign_download(plain["id"], 1, kind="bogus")
+    assert exc.value.code == "invalid_content"
+
+
+def test_diff_compares_markdown_sources_and_honours_the_cap(make_svc):
+    svc = make_svc()
+    pub = _create(svc, content={"markdown": "# Title\n\nalpha\n"})
+    _submit(svc, pub, content={"markdown": "# Title\n\nbeta\n"})
+    content_type, body = svc.diff(pub["id"], 1, 2, "unified")
+    assert content_type.startswith("text/plain")
+    assert "-alpha" in body and "+beta" in body
+    content_type, body = svc.diff(pub["id"], 1, 2, "json")
+    assert content_type == "application/json" and '"kind": "markdown"' in body
+    with pytest.raises(ArtifactError) as exc:
+        svc.diff(pub["id"], 1, 2, "bogus")
+    assert exc.value.code == "invalid_content"
+
+    tight = make_svc(limits=_limits(diff_max_bytes=1))
+    with pytest.raises(ArtifactError) as exc:
+        tight.diff(pub["id"], 1, 2, "unified")
+    assert exc.value.code == "too_large" and exc.value.status == 413
+
+
+def test_export_markdown_returns_the_original_when_we_kept_one(svc):
+    pub = _create(svc, title=None, content={"markdown": "# Quarterly Report\n\nbody\n"})
+    filename, content_type, body, kind = svc.export_markdown(pub["id"])
+    assert filename == "quarterly-report.md"
+    assert content_type.startswith("text/markdown")
+    assert body == "# Quarterly Report\n\nbody\n" and kind == "original"
+
+    paired = _create(svc, content={"html": "<h1>Paired</h1>", "markdown_source": "# Paired\n"})
+    assert svc.export_markdown(paired["id"])[3] == "original"
+
+
+def test_export_markdown_converts_html_that_kept_no_source(svc):
+    pub = _create(svc, content={"html": "<h1>Converted</h1><p>body</p>"})
+    filename, content_type, body, kind = svc.export_markdown(pub["id"])
+    assert kind in ("converted", "none")
+    if kind == "converted":
+        assert filename.endswith(".md") and "Converted" in body
+    else:
+        assert filename.endswith(".html")
+    assert content_type
+
+
+def test_the_export_counter_is_charged_only_for_a_named_client(make_svc):
+    svc = make_svc(limits=_limits(max_exports_per_hour=1))
+    pub = _create(svc, content={"markdown": "# Hello\n"})
+    svc.export_markdown(pub["id"], client_key="1.2.3.4")
+    with pytest.raises(ArtifactError) as exc:
+        svc.export_markdown(pub["id"], client_key="1.2.3.4")
+    assert exc.value.code == "quota_exceeded"
+    svc.export_markdown(pub["id"], client_key="5.6.7.8")
+    svc.export_markdown(pub["id"])  # unmetered without a client key
+
+
+def test_charge_export_shares_the_export_counter(make_svc):
+    """``charge_export`` is the counter ``export_markdown`` charges — one
+    budget per artifact per client, whichever surface spends it."""
+    svc = make_svc(limits=_limits(max_exports_per_hour=1))
+    pub = _create(svc, content={"markdown": "# Hello\n"})
+    svc.charge_export(pub["id"], "u-9")
+    with pytest.raises(ArtifactError) as exc:
+        svc.export_markdown(pub["id"], client_key="u-9")
+    assert exc.value.code == "quota_exceeded"
+
+
+def test_charge_export_once_per_key_charges_one_unit_per_key_per_hour(make_svc):
+    svc = make_svc(limits=_limits(max_exports_per_hour=2))
+    pub = _create(svc, content={"markdown": "# Hello\n"})
+    svc.charge_export(pub["id"], "u-9", once_per="v1:agent")
+    svc.charge_export(pub["id"], "u-9", once_per="v1:agent")  # a second page: free
+    svc.charge_export(pub["id"], "u-9", once_per="v2:agent")  # another version: charged
+    with pytest.raises(ArtifactError) as exc:
+        svc.charge_export(pub["id"], "u-9", once_per="v1:source")
+    assert exc.value.code == "quota_exceeded"
+    # A refused charge leaves no dedup mark behind: the same read is refused
+    # again, never served free on the retry.
+    with pytest.raises(ArtifactError):
+        svc.charge_export(pub["id"], "u-9", once_per="v1:source")
+
+
+# -- design-system provenance -------------------------------------------
+
+
+def _design_system(svc, *, versions: int = 1) -> str:
+    repo = svc.design_systems
+    design = repo.create(slug="agnes-brand", name="Agnes Brand", description=None, owner_user_id="u1")
+    for _ in range(versions):
+        with repo.engine.begin() as conn:
+            number = repo.allocate_version_number(conn, design["id"])
+            repo.add_version(
+                conn,
+                design["id"],
+                number,
+                bundle_key=f"design-systems/{design['id']}/v{number}/bundle.json",
+                bundle_sha256="0" * 64,
+                bundle_bytes=2,
+                author_user_id="u1",
+            )
+    return design["id"]
+
+
+def test_a_design_system_ref_is_validated_once_at_submit_time(svc):
+    ds_id = _design_system(svc)
+    pub = _create(svc, design_system_ref=f"{ds_id}@1")
+    assert pub["design_system_ref"] == f"{ds_id}@1"
+    assert svc.repo.get_version(pub["id"], 1)["design_system_ref"] == f"{ds_id}@1"
+    # a slug resolves too, and provenance survives the design system's deletion
+    assert _create(svc, design_system_ref="agnes-brand@1")["design_system_ref"] == "agnes-brand@1"
+    svc.design_systems.delete(ds_id)
+    assert svc.repo.get(pub["id"])["design_system_ref"] == f"{ds_id}@1"
+
+
+def test_a_bad_design_system_ref_is_refused(svc):
+    ds_id = _design_system(svc)
+    for ref in ("nope", ds_id, f"{ds_id}@2", "missing@1", f"{ds_id}@x", "a" * 80 + "@1"):
+        with pytest.raises(ArtifactError) as exc:
+            _create(svc, design_system_ref=ref)
+        assert exc.value.code == "design_system_invalid" and exc.value.status == 422
+
+
+def test_a_live_version_without_a_design_system_clears_the_artifacts_ref(svc):
+    ds_id = _design_system(svc)
+    pub = _create(svc, design_system_ref=f"{ds_id}@1")
+    _submit(svc, pub)
+    assert svc.repo.get(pub["id"])["design_system_ref"] is None
+
+
+# -- reader urls and usage ----------------------------------------------
+
+
+def test_reader_urls_cover_the_five_reader_entry_points(svc):
+    pub = _create(svc)
+    base = f"https://{HOST}/p/{pub['share_id']}"
+    assert svc.reader_urls(pub) == {
+        "url": base,
+        "raw_url": f"{base}/raw",
+        "meta_url": f"{base}/meta",
+        "versions_url": f"{base}/versions",
+        "review_url": f"{base}/review",
+    }
+
+
+def test_reader_urls_are_empty_rather_than_broken_without_a_host(make_svc):
+    svc = make_svc(config=_config(host=""))
+    pub = _create(svc)
+    assert svc.reader_urls(pub) == {}
+    assert "url" not in pub
+
+
+def test_usage_reports_owners_the_instance_and_the_bucket(svc):
+    pub = _create(svc, content={"markdown": "# Hello\n"})
+    _submit(svc, pub)
+    report = svc.usage()
+    assert report["instance"]["artifacts"] == 1 and report["instance"]["versions"] == 2
+    assert report["instance"]["bytes"] > 0
+    assert report["owners"][0]["owner_user_id"] == "u1"
+    assert "bucket" in report
+
+
+# -- secrets -------------------------------------------------------------
+
+
+def test_password_hashes_are_argon2_and_verify_constant_time():
+    from src.artifacts.secrets import hash_secret, verify_secret
+
+    hashed = hash_secret("hunter2")
+    assert hashed.startswith("$argon2") and hashed != hash_secret("hunter2")
+    assert verify_secret(hashed, "hunter2")
+    assert not verify_secret(hashed, "hunter3")
+    assert not verify_secret("not-a-hash", "hunter2")
+    assert not verify_secret("", "hunter2")
+
+
+def test_the_viewer_cookie_is_bound_to_its_host_and_type():
+    from app.auth.jwt import create_access_token
+    from src.artifacts.secrets import mint_viewer_cookie, read_viewer_cookie
+
+    token = mint_viewer_cookie("u1", HOST)
+    assert read_viewer_cookie(token, HOST) == "u1"
+    assert read_viewer_cookie(token, "elsewhere.example.com") is None
+    assert read_viewer_cookie("garbage", HOST) is None
+    assert read_viewer_cookie("", HOST) is None
+    # a main-origin session cookie is not a viewer cookie
+    assert read_viewer_cookie(create_access_token("u1", "a@example.com"), HOST) is None
+
+
+def test_an_expired_viewer_cookie_reads_as_nothing():
+    from src.artifacts.secrets import mint_viewer_cookie, read_viewer_cookie
+
+    assert read_viewer_cookie(mint_viewer_cookie("u1", HOST, ttl_s=-10), HOST) is None
+
+
+def test_the_unlock_cookie_dies_with_its_epoch_and_its_share_id():
+    from src.artifacts.secrets import mint_unlock_cookie, read_unlock_cookie
+
+    token = mint_unlock_cookie("share-a", 3)
+    assert read_unlock_cookie(token, "share-a", 3)
+    assert not read_unlock_cookie(token, "share-a", 4)
+    assert not read_unlock_cookie(token, "share-b", 3)
+    assert not read_unlock_cookie("garbage", "share-a", 3)
+
+
+def test_a_handoff_code_is_stored_only_as_a_derived_key():
+    from src.artifacts.secrets import handoff_key, new_handoff_code, nonce_hash
+
+    code = new_handoff_code()
+    assert len(code) >= 40 and new_handoff_code() != code
+    key = handoff_key(code)
+    assert code not in key and key.startswith("artifacts:handoff:")
+    assert handoff_key(code) == key  # deterministic, so a redemption can find it
+    assert nonce_hash("nonce") == nonce_hash("nonce") != nonce_hash("other")
+
+
+def test_the_factory_fails_typed_on_a_duckdb_instance():
+    """A PG-only feature must fail CLEAN on a frozen DuckDB app-state
+    instance — the typed ``RequiresPostgresBackend`` the app-wide handler
+    turns into a ``501``, never an unhandled 500 (CLAUDE.md, A3 ratchet)."""
+    from src.artifacts.service import service
+    from src.repository_errors import RequiresPostgresBackend
+
+    with pytest.raises(RequiresPostgresBackend):
+        service()
+
+
+def test_every_documented_error_code_carries_its_status():
+    from src.artifacts.errors import CODE_STATUS
+
+    assert CODE_STATUS["not_found"] == 404
+    assert CODE_STATUS["finalized"] == CODE_STATUS["retention_full"] == 409
+    assert "stale_head" not in CODE_STATUS
+    assert CODE_STATUS["quota_exceeded"] == 429
+    assert CODE_STATUS["too_large"] == 413
+    assert CODE_STATUS["anchor_not_found"] == CODE_STATUS["design_system_invalid"] == 422
+    assert CODE_STATUS["invalid_state"] == 409
+    assert CODE_STATUS["external_access_denied"] == 403
+    assert CODE_STATUS["password_required"] == 401
+    assert CODE_STATUS["password_wrong"] == 403
+    body = ArtifactError("storage_failed", 503, "nope", hint="retry").as_dict()
+    assert body == {"error": "storage_failed", "message": "nope", "hint": "retry"}
+
+
+# -- review B-2: deleting a live version needs manage --------------------------
+
+
+def test_delete_live_version_requires_manage(svc):
+    pub = _create(svc)
+    _submit(svc, pub)  # v2, live, head moves to 2
+    with pytest.raises(ArtifactError) as exc:
+        svc.delete_live_version(actor={"id": "u2", "level": "contribute"}, artifact_id=pub["id"], number=1)
+    assert exc.value.code == "insufficient_level"
+    assert svc.repo.get_version(pub["id"], 1)["state"] == "live"
+    svc.delete_live_version(actor=U1, artifact_id=pub["id"], number=1)
+    assert svc.repo.get_version(pub["id"], 1) is None
+
+
+# -- wave 2: the queries a version carries, and who may back them --------
+
+
+_CATALOG = [{"id": "orders", "query_mode": "local"}, {"id": "web_sessions", "query_mode": "remote"}]
+_QUERIES = [{"name": "revenue", "sql": "SELECT 1 AS n FROM orders", "description": "money"}]
+
+
+class _FakeCatalog:
+    def list_all(self):
+        return _CATALOG
+
+
+class _FakeUsers:
+    """Service accounts and the groups an admin lets each of them serve."""
+
+    def __init__(self, audiences: dict[str, list[str] | None]) -> None:
+        self.audiences = audiences
+
+    def artifact_audience(self, user_id: str):
+        return self.audiences.get(user_id)
+
+
+class _FakeGrants:
+    def __init__(self, rows: list[dict]) -> None:
+        self.rows = rows
+
+    def list_all(self, resource_type=None, group_id=None):
+        return [r for r in self.rows if resource_type in (None, r.get("resource_type"))]
+
+
+@pytest.fixture
+def catalog(monkeypatch):
+    monkeypatch.setattr("src.repositories.table_registry_repo", lambda: _FakeCatalog(), raising=False)
+
+
+def test_a_versions_queries_ride_the_same_two_phases_as_its_content(svc, store, catalog):
+    pub = _create(svc, queries=_QUERIES)
+    version = svc.repo.get_version(pub["id"], 1)
+    assert json.loads(store.objects[version["queries_key"]])["queries"][0]["name"] == "revenue"
+    assert len(version["queries_hash"]) == 64
+
+    v2 = svc.submit_version(
+        actor=U1,
+        artifact_id=pub["id"],
+        content={"html": "<p>b</p>"},
+        note=None,
+        base_version=1,
+        title=None,
+        design_system_ref=None,
+        queries=[{"name": "other", "sql": "SELECT 2 AS n FROM orders"}],
+    )
+    assert json.loads(store.objects[v2["queries_key"]])["queries"][0]["name"] == "other"
+    assert v2["queries_hash"] != version["queries_hash"]
+
+
+def test_a_version_without_queries_carries_no_queries_object(svc, store, catalog):
+    pub = _create(svc)
+    version = svc.repo.get_version(pub["id"], 1)
+    assert version["queries_key"] is None and version["queries_hash"] is None
+    assert not [k for k in store.objects if k.endswith("queries.json")]
+
+
+def test_invalid_queries_leave_no_artifact_behind(svc, catalog):
+    with pytest.raises(ArtifactError) as exc:
+        _create(svc, queries=[{"name": "Bad Name", "sql": "SELECT 1"}])
+    assert exc.value.code == "invalid_queries"
+    assert svc.repo.list_all() == []
+
+
+def test_a_remote_table_is_refused_until_the_artifact_allows_it(svc, catalog):
+    remote = [{"name": "sessions", "sql": "SELECT * FROM web_sessions"}]
+    with pytest.raises(ArtifactError) as exc:
+        _create(svc, queries=remote)
+    assert exc.value.code == "invalid_queries"
+
+    pub = _create(svc)
+    svc.repo.set_data_settings(pub["id"], remote_allowed=True)
+    version = svc.submit_version(
+        actor=U1,
+        artifact_id=pub["id"],
+        content={"html": "<p>b</p>"},
+        note=None,
+        base_version=1,
+        title=None,
+        design_system_ref=None,
+        queries=remote,
+    )
+    assert version["queries_key"]
+
+
+@pytest.fixture
+def owner_in_sales_and_finance(monkeypatch):
+    """The owner is audience too (``src.artifacts.audience.owner_covered``):
+    put ``u1`` in both groups the accounts below may serve, so these tests
+    exercise the SHARING side of the rule."""
+    monkeypatch.setattr("src.artifacts.audience._member_group_ids", lambda uid: {"Sales", "Finance"})
+    monkeypatch.setattr("src.artifacts.audience._is_admin", lambda groups: False)
+
+
+def test_shared_data_needs_an_account_whose_audience_covers_the_sharing(
+    svc, catalog, monkeypatch, owner_in_sales_and_finance
+):
+    # Instance-scoped on purpose: a public link reaches Everyone, which no
+    # account below may serve (see the next test).
+    pub = _create(svc, queries=_QUERIES, visibility="instance", instance_audience="shared")
+    monkeypatch.setattr(
+        "src.repositories.resource_grants_repo",
+        lambda: _FakeGrants([{"resource_type": "artifact", "resource_id": pub["id"], "group_id": "Finance"}]),
+        raising=False,
+    )
+    monkeypatch.setattr(
+        "src.repositories.users_repo",
+        lambda: _FakeUsers({"svc_sales": ["Sales"], "svc_all": ["Sales", "Finance"], "plain": None}),
+        raising=False,
+    )
+
+    for identity in ("svc_sales", "plain"):
+        with pytest.raises(ArtifactError) as exc:
+            svc.set_data_settings(actor=U1, artifact_id=pub["id"], data_mode="shared", data_identity_user_id=identity)
+        assert exc.value.code == "audience_exceeded"
+        assert exc.value.status == 409
+    assert svc.data_settings(pub["id"])["data_mode"] == "none"
+
+    settings = svc.set_data_settings(
+        actor=U1, artifact_id=pub["id"], data_mode="shared", data_identity_user_id="svc_all"
+    )
+    assert settings["data_mode"] == "shared" and settings["data_identity_user_id"] == "svc_all"
+
+
+def test_a_public_or_instance_wide_artifact_counts_as_shared_with_everyone(
+    svc, catalog, monkeypatch, owner_in_sales_and_finance
+):
+    pub = _create(svc, queries=_QUERIES)  # public + everyone
+    monkeypatch.setattr("src.repositories.resource_grants_repo", lambda: _FakeGrants([]), raising=False)
+    monkeypatch.setattr(
+        "src.repositories.users_repo",
+        lambda: _FakeUsers({"svc_sales": ["Sales"], "svc_everyone": ["Everyone-id"]}),
+        raising=False,
+    )
+    monkeypatch.setattr("src.artifacts.audience.everyone_group_id", lambda: "Everyone-id")
+    with pytest.raises(ArtifactError) as exc:
+        svc.set_data_settings(actor=U1, artifact_id=pub["id"], data_mode="shared", data_identity_user_id="svc_sales")
+    assert exc.value.code == "audience_exceeded"
+    svc.set_data_settings(actor=U1, artifact_id=pub["id"], data_mode="shared", data_identity_user_id="svc_everyone")
+
+    narrow = _create(svc, queries=_QUERIES, visibility="instance", instance_audience="shared")
+    svc.set_data_settings(actor=U1, artifact_id=narrow["id"], data_mode="shared", data_identity_user_id="svc_sales")
+    generation = svc.data_settings(narrow["id"])["share_generation"]
+    for widen in (
+        lambda: svc.update_settings(actor=U1, artifact_id=narrow["id"], instance_audience="everyone"),
+        lambda: svc.set_visibility(actor=U1, artifact_id=narrow["id"], visibility="public"),
+    ):
+        with pytest.raises(ArtifactError) as exc:
+            widen()
+        assert exc.value.code == "audience_exceeded" and exc.value.status == 409
+    assert svc.data_settings(narrow["id"])["share_generation"] == generation
+
+
+def test_a_change_of_reach_bumps_the_share_generation(svc):
+    pub = _create(svc, visibility="instance", instance_audience="shared")
+    before = svc.data_settings(pub["id"])["share_generation"]
+    svc.update_settings(actor=U1, artifact_id=pub["id"], instance_audience="everyone")
+    middle = svc.data_settings(pub["id"])["share_generation"]
+    assert middle > before
+    svc.update_settings(actor=U1, artifact_id=pub["id"], title="Same reach")
+    assert svc.data_settings(pub["id"])["share_generation"] == middle
+    svc.set_visibility(actor=U1, artifact_id=pub["id"], visibility="public")
+    assert svc.data_settings(pub["id"])["share_generation"] > middle
+
+
+def test_trashing_bumps_the_share_generation_so_a_restore_does_not_revive_tokens(svc):
+    pub = _create(svc, visibility="instance", instance_audience="shared")
+    before = svc.data_settings(pub["id"])["share_generation"]
+    svc.trash(actor=U1, artifact_id=pub["id"])
+    svc.restore(actor=U1, artifact_id=pub["id"])
+    assert svc.data_settings(pub["id"])["share_generation"] > before
+
+
+def test_a_partial_data_settings_update_keeps_the_backing_account(
+    svc, catalog, monkeypatch, owner_in_sales_and_finance
+):
+    pub = _create(svc, queries=_QUERIES, visibility="instance", instance_audience="shared")
+    monkeypatch.setattr(
+        "src.repositories.users_repo", lambda: _FakeUsers({"svc_all": ["Sales", "Finance"]}), raising=False
+    )
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: True)
+    svc.set_data_settings(actor=U1, artifact_id=pub["id"], data_mode="shared", data_identity_user_id="svc_all")
+    settings = svc.set_data_settings(actor=U1, artifact_id=pub["id"], data_mode="shared", remote_allowed=True)
+    assert settings["data_identity_user_id"] == "svc_all" and settings["remote_allowed"] is True
+    # Switching to a mode without an account clears it.
+    settings = svc.set_data_settings(actor=U1, artifact_id=pub["id"], data_mode="viewer")
+    assert settings["data_identity_user_id"] is None
+
+
+def test_shared_data_without_a_backing_account_is_refused(svc, catalog):
+    pub = _create(svc, queries=_QUERIES)
+    with pytest.raises(ArtifactError) as exc:
+        svc.set_data_settings(actor=U1, artifact_id=pub["id"], data_mode="shared")
+    assert exc.value.code == "invalid_content"
+
+
+def test_the_viewer_mode_and_the_cadence_floor(svc, catalog, monkeypatch):
+    # u1 is an approved live-data author (the rule itself: test_code_review.py).
+    monkeypatch.setattr("src.artifacts.viewer_authors.is_approved_author", lambda uid: True)
+    pub = _create(svc, queries=_QUERIES)
+    settings = svc.set_data_settings(
+        actor=U1, artifact_id=pub["id"], data_mode="viewer", refresh_min_interval_s=120, remote_allowed=True
+    )
+    assert settings["data_mode"] == "viewer"
+    assert settings["refresh_min_interval_s"] == 120
+    assert settings["remote_allowed"] is True
+
+    with pytest.raises(ArtifactError) as exc:
+        svc.set_data_settings(actor=U1, artifact_id=pub["id"], refresh_min_interval_s=5)
+    assert exc.value.code == "invalid_content"
+    assert svc.data_settings(pub["id"])["refresh_min_interval_s"] == 120
+
+
+def test_data_settings_default_to_off(svc):
+    pub = _create(svc)
+    assert svc.data_settings(pub["id"]) == {
+        "data_mode": "none",
+        "data_identity_user_id": None,
+        "refresh_min_interval_s": 3600,
+        "remote_allowed": False,
+        "public_snapshot_allowed": False,
+        "share_generation": 0,
+    }
+
+
+# -- ninth review: every change in a subscribed domain notifies ----------------
+
+
+@pytest.fixture
+def notified(svc, monkeypatch):
+    calls: list[tuple[str, str]] = []
+    monkeypatch.setattr(svc, "notify_changed", lambda pub_id, kind, **_kw: calls.append((pub_id, kind)))
+    return calls
+
+
+def test_set_head_notifies_version(svc, notified):
+    pub = _create(svc)
+    _submit(svc, pub)
+    notified.clear()
+    svc.set_head(actor=U1, artifact_id=pub["id"], mode="pinned", number=1)
+    assert notified == [(pub["id"], "version")]
+
+
+def test_delete_live_version_notifies_version(svc, notified):
+    pub = _create(svc)
+    _submit(svc, pub)
+    notified.clear()
+    svc.delete_live_version(actor=U1, artifact_id=pub["id"], number=1)
+    assert notified == [(pub["id"], "version")]
+
+
+def test_every_comment_change_notifies_comment(svc, notified):
+    pub = _create(svc, content={"html": "<p>Revenue grew 12%</p>"})
+    thread = _thread(svc, pub)
+    svc.reply(actor=U1, artifact_id=pub["id"], thread_id=thread["id"], body="more")
+    svc.set_comment_status(actor=U1, artifact_id=pub["id"], thread_id=thread["id"], status="dismissed")
+    svc.delete_thread(actor=U1, artifact_id=pub["id"], thread_id=thread["id"])
+    assert notified == [(pub["id"], "comment")] * 4
+
+
+def test_a_refused_change_does_not_notify(svc, notified):
+    pub = _create(svc)
+    notified.clear()
+    with pytest.raises(ArtifactError):
+        svc.delete_live_version(actor=U1, artifact_id=pub["id"], number=1)  # the head
+    assert notified == []
+
+
+@pytest.mark.parametrize("first", ["data_settings", "sharing"])
+def test_a_share_and_a_data_settings_change_cannot_both_pass_against_the_old_state(
+    svc, catalog, monkeypatch, first, owner_in_sales_and_finance
+):
+    """Tenth review: enabling ``shared`` data and widening the sharing each
+    validate the audience rule against the other's stored state. Racing,
+    both used to pass and commit a combination neither accepts -- the account
+    covers only Finance, yet the shared artifact would reach Sales. Under the
+    per-artifact reach lock the second always sees the first: exactly one
+    succeeds, and the stored state stays inside the account's audience."""
+    import threading
+
+    from app.api import sharing
+    from src.artifacts.audience import audience_covers
+
+    pub = _create(svc, queries=_QUERIES, visibility="instance", instance_audience="shared")
+    grants = _FakeGrants([{"resource_type": "artifact", "resource_id": pub["id"], "group_id": "Finance"}])
+    monkeypatch.setattr("src.repositories.resource_grants_repo", lambda: grants, raising=False)
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _FakeUsers({"svc_fin": ["Finance"]}), raising=False)
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: svc.repo, raising=False)
+
+    inside = threading.Event()  # the first writer is past its check, before its write
+    release = threading.Event()
+    outcomes: dict[str, str] = {}
+
+    real_set_data_settings = svc.repo.set_data_settings
+
+    def paused_set_data_settings(*args, **kwargs):
+        if first == "data_settings":
+            inside.set()
+            release.wait(5)
+        return real_set_data_settings(*args, **kwargs)
+
+    monkeypatch.setattr(svc.repo, "set_data_settings", paused_set_data_settings)
+
+    def enable_shared() -> None:
+        try:
+            svc.set_data_settings(actor=U1, artifact_id=pub["id"], data_mode="shared", data_identity_user_id="svc_fin")
+            outcomes["data_settings"] = "ok"
+        except ArtifactError as exc:
+            outcomes["data_settings"] = exc.code
+
+    def add_sales() -> None:
+        # The artifact branch of PUT /api/sharing, minus auth: the lock,
+        # the audience guard against the re-read row, then the grant write.
+        try:
+            with sharing._artifact_reach_lock("artifact", pub["id"]):
+                sharing._guard_artifact_audience(pub["id"], ["Finance", "Sales"])
+                if first == "sharing":
+                    inside.set()
+                    release.wait(5)
+                grants.rows.append({"resource_type": "artifact", "resource_id": pub["id"], "group_id": "Sales"})
+            outcomes["sharing"] = "ok"
+        except sharing.HTTPException as exc:
+            outcomes["sharing"] = exc.detail["error"]
+
+    runners = {"data_settings": enable_shared, "sharing": add_sales}
+    second = "sharing" if first == "data_settings" else "data_settings"
+    t1 = threading.Thread(target=runners[first])
+    t1.start()
+    assert inside.wait(5)
+    t2 = threading.Thread(target=runners[second])
+    t2.start()
+    t2.join(0.5)  # without the lock the second finishes here, against the old state
+    release.set()
+    t1.join(5)
+    t2.join(5)
+
+    assert outcomes == {first: "ok", second: "audience_exceeded"}
+    stored = svc.repo.get(pub["id"])
+    assert audience_covers(stored, [r["group_id"] for r in grants.rows])

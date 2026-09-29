@@ -54,7 +54,9 @@ def test_nudge_is_armed_after_the_onboarding_takeover_check():
     # file line to `text`, and the gap resolver matches on what was typed.
     # `composedText` rides along separately, only for the resolver's own
     # resubmit (#2446 — "Onboarding resubmit drops attachments").
-    takeover = js.index("if (await onboardingOnUserMessage(rawText, { composedText: text, bubble: echoedBubble }))")
+    takeover = js.index(
+        "if (await onboardingOnUserMessage(rawText, { composedText: text, bubble: echoedBubble, artifacts: pendingArtifacts }))"
+    )
     armed = js.index("onboardingNoteTurnStarted()")
     ready_wait = js.index("serverReadyPromise,")
     assert takeover < armed < ready_wait

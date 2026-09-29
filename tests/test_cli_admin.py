@@ -4,7 +4,7 @@ import json
 import pytest
 from unittest.mock import patch, MagicMock
 
-from typer.testing import CliRunner
+from tests._cli import CliRunner
 from cli.main import app
 
 runner = CliRunner()
@@ -537,7 +537,7 @@ def test_admin_set_role_returns_hardfail():
     with a non-zero exit code and a message pointing at the replacement
     (group memberships)."""
     from cli.commands.admin import admin_app
-    from typer.testing import CliRunner
+    from tests._cli import CliRunner
 
     runner = CliRunner()
     result = runner.invoke(admin_app, ["set-role", "abc", "admin"])

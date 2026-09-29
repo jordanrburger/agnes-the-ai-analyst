@@ -14,6 +14,8 @@ from datetime import datetime, timedelta, timezone
 import duckdb
 import pytest
 
+from tests.db_pg._schema_replay import migrate_to_head
+
 
 # ---------------------------------------------------------------------------
 # repo construction helpers — one per backend
@@ -32,14 +34,13 @@ def _make_duckdb_repo(tmp_path):
 def _make_pg_repo(pg_engine, monkeypatch):
     """Run migrations on the per-test PG engine, then return a PG repo."""
     from pathlib import Path
-    from alembic import command
     from alembic.config import Config
 
     REPO_ROOT = Path(__file__).resolve().parents[2]
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
     import src.db_pg as db_pg
@@ -975,6 +976,92 @@ def test_create_and_list_service_account_raise_requires_postgres_on_duckdb(users
         repo.create_service_account(id="svc-1", email="svc@service.local", name="Svc")
     with pytest.raises(RequiresPostgresBackend):
         repo.list_service_accounts()
+
+
+# ---------------------------------------------------------------------------
+# Artifact audience on a service account — PG-only (A3 ratchet, artifacts
+# wave 2, migration 0154_artifacts_live_data), same shape as the block
+# above: the column exists only in the Postgres schema, so DuckDB answers
+# the typed RequiresPostgresBackend rather than a no-op.
+# ---------------------------------------------------------------------------
+
+
+def test_artifact_audience_defaults_to_none(users_repo):
+    """NULL — every row's default — means "may not back an artifact at all",
+    which is the safe reading: the authority is only ever granted explicitly."""
+    repo, _, backend = users_repo
+    if backend != "pg":
+        pytest.skip("PG-only capability — see the RequiresPostgresBackend test below")
+    repo.create_service_account(id="svc-1", email="svc@service.local", name="Svc")
+    assert repo.artifact_audience("svc-1") is None
+
+
+def test_set_and_read_artifact_audience(users_repo):
+    repo, _, backend = users_repo
+    if backend != "pg":
+        pytest.skip("PG-only capability")
+    repo.create_service_account(id="svc-1", email="svc@service.local", name="Svc")
+    repo.set_artifact_audience("svc-1", ["g1", "g2"])
+    assert repo.artifact_audience("svc-1") == ["g1", "g2"]
+
+
+def test_an_empty_audience_is_not_the_same_as_none(users_repo):
+    """"Serves no group" is a real, narrower value than "may not back an
+    artifact"; the audience check reads the two differently."""
+    repo, _, backend = users_repo
+    if backend != "pg":
+        pytest.skip("PG-only capability")
+    repo.create_service_account(id="svc-1", email="svc@service.local", name="Svc")
+    repo.set_artifact_audience("svc-1", [])
+    assert repo.artifact_audience("svc-1") == []
+
+    repo.set_artifact_audience("svc-1", None)
+    assert repo.artifact_audience("svc-1") is None
+
+
+def test_artifact_audience_of_an_unknown_user_is_none(users_repo):
+    """An authorization check must land "no such account" on the same
+    refusal as "no audience", never on a separate branch."""
+    repo, _, backend = users_repo
+    if backend != "pg":
+        pytest.skip("PG-only capability")
+    assert repo.artifact_audience("nobody") is None
+
+
+def test_list_artifact_backing_accounts_offers_only_usable_ones(users_repo):
+    """The picker must not offer an account the audience rule would refuse:
+    human rows, service accounts with no audience, and deactivated accounts
+    are all out."""
+    repo, _, backend = users_repo
+    if backend != "pg":
+        pytest.skip("PG-only capability")
+    _make_user(repo, id="human-1", email="human@example.com")
+    repo.set_artifact_audience("human-1", ["g1"])
+
+    repo.create_service_account(id="svc-none", email="none@service.local", name="No Audience")
+    repo.create_service_account(id="svc-ok", email="ok@service.local", name="Usable")
+    repo.set_artifact_audience("svc-ok", ["g1"])
+    repo.create_service_account(id="svc-off", email="off@service.local", name="Deactivated")
+    repo.set_artifact_audience("svc-off", ["g1"])
+    repo.update("svc-off", active=False)
+
+    rows = repo.list_artifact_backing_accounts()
+    assert [r["id"] for r in rows] == ["svc-ok"]
+    assert rows[0]["artifact_audience_group_ids"] == ["g1"]
+
+
+def test_artifact_audience_methods_raise_requires_postgres_on_duckdb(users_repo):
+    repo, _, backend = users_repo
+    if backend != "duckdb":
+        pytest.skip("DuckDB-only assertion")
+    from src.repositories import RequiresPostgresBackend
+
+    with pytest.raises(RequiresPostgresBackend):
+        repo.set_artifact_audience("svc-1", ["g1"])
+    with pytest.raises(RequiresPostgresBackend):
+        repo.artifact_audience("svc-1")
+    with pytest.raises(RequiresPostgresBackend):
+        repo.list_artifact_backing_accounts()
 
 
 def test_grouping_survives_rows_whose_folded_addresses_interleave(users_repo):

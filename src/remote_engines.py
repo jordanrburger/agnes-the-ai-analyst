@@ -380,7 +380,17 @@ def referenced_remote_rows(sql: str, sql_lower: str) -> Dict[str, List[dict]]:
     except Exception:  # pragma: no cover - registry outage surfaces upstream
         logger.warning("remote-engine detection: registry read failed", exc_info=True)
         return {}
+    return referenced_remote_rows_among(sql, sql_lower, all_rows)
 
+
+def referenced_remote_rows_among(sql: str, sql_lower: str, all_rows: List[dict]) -> Dict[str, List[dict]]:
+    """:func:`referenced_remote_rows` over registry rows the caller already holds.
+
+    Split out so a caller validating a statement ahead of execution (the
+    artifacts manifest validator) asks the SAME question the query path asks,
+    against the catalog it was handed, instead of a look-alike scan that can
+    drift from what actually runs remotely.
+    """
     by_source: Dict[str, List[dict]] = {}
     for r in all_rows:
         if (r.get("query_mode") or "") != "remote":
@@ -427,7 +437,13 @@ def references_non_engine_tables(sql_lower: str, engine_source_type: str) -> Lis
         rows = table_registry_repo().list_all()
     except Exception:  # pragma: no cover - registry outage surfaces upstream
         return []
+    return references_non_engine_tables_among(sql_lower, engine_source_type, rows)
 
+
+def references_non_engine_tables_among(sql_lower: str, engine_source_type: str, rows: List[dict]) -> List[str]:
+    """:func:`references_non_engine_tables` over registry rows the caller
+    already holds -- so a caller re-deriving execution's route (the artifacts
+    dependency resolver) applies the SAME rule to its own catalog."""
     masked = mask_backticks(sql_lower)
     hits: List[str] = []
     for r in rows:

@@ -6823,7 +6823,7 @@ def _enqueue_streamed_facts_pass(connection_id: str) -> None:
     is what keeps this from piling up one job per threshold — so it is
     logged at debug, never a warning. Also skips (debug) when the two
     facts-extraction switches (``extraction.facts.enabled``,
-    ``facts.enabled``) are not both on — the same gate the manual trigger
+    ``graph.enabled``) are not both on — the same gate the manual trigger
     checks BEFORE enqueueing (``facts_extraction_readiness``, the API's
     ``_facts_extraction_readiness`` delegates to it too), so this never
     hands the worker a job that can only fail once claimed. Never raises:

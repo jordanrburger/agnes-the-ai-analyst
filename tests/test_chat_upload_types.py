@@ -12,9 +12,14 @@ from __future__ import annotations
 from src.chat_upload_types import (
     ALLOWED_CONTENT_TYPES,
     GENERIC_CONTENT_TYPES,
+    SNIFFABLE_EXTENSIONS,
     accepted_extensions,
+    content_signature_ok,
+    describe_sniffed_mismatch,
+    describe_unsupported,
     extension_of,
     is_accepted,
+    sniff_signature,
 )
 
 
@@ -148,3 +153,90 @@ def test_extension_aliases_count_as_much_as_their_canonical_spelling() -> None:
     exactly as a `.jpg` is."""
     assert is_accepted("image", "application/octet-stream", "photo.jpeg")
     assert is_accepted("document", "application/octet-stream", "notes.markdown")
+
+
+# ---------------------------------------------------------------------------
+# Plain-language labels (TEAG-213)
+# ---------------------------------------------------------------------------
+
+
+def test_describe_unsupported_names_the_common_shapes() -> None:
+    assert describe_unsupported("IMG_4821.heic") == "HEIC photos"
+    assert describe_unsupported("photo.HEIF") == "HEIC photos"
+    assert describe_unsupported("message.msg") == "Outlook .msg files"
+    assert describe_unsupported("deck.key") == "Keynote files"
+    assert describe_unsupported("archive.zip") == "zip archives"
+
+
+def test_describe_unsupported_is_none_for_anything_else() -> None:
+    assert describe_unsupported("prog.exe") is None
+    assert describe_unsupported("readme") is None
+    assert describe_unsupported(None) is None
+
+
+# ---------------------------------------------------------------------------
+# Content sniffing — images and PDF only (TEAG-213)
+# ---------------------------------------------------------------------------
+
+
+def test_sniffable_extensions_is_images_and_pdf_only() -> None:
+    assert SNIFFABLE_EXTENSIONS == {"png", "jpg", "jpeg", "gif", "webp", "svg", "pdf"}
+
+
+def test_sniff_signature_recognizes_every_accepted_image_format_and_pdf() -> None:
+    assert sniff_signature(b"\x89PNG\r\n\x1a\n" + b"\x00" * 10) == "png"
+    assert sniff_signature(b"\xff\xd8\xff" + b"\x00" * 10) == "jpg"
+    assert sniff_signature(b"GIF89a" + b"\x00" * 10) == "gif"
+    assert sniff_signature(b"RIFF\x00\x00\x00\x00WEBP" + b"\x00" * 10) == "webp"
+    assert sniff_signature(b"%PDF-1.4\n") == "pdf"
+    assert sniff_signature(b'<?xml version="1.0"?><svg xmlns="x"></svg>') == "svg"
+    assert sniff_signature(b"<svg xmlns='x'></svg>") == "svg"
+
+
+def test_sniff_signature_names_the_two_common_impostors() -> None:
+    """A HEIC photo (ISO-BMFF `ftyp` box) and a Windows executable (`MZ`
+    header) are the two TEAG-213 bypass cases worth naming specifically."""
+    assert sniff_signature(b"\x00\x00\x00\x18ftypheic" + b"\x00" * 16) == "heic"
+    assert sniff_signature(b"\x00\x00\x00\x18ftypmif1" + b"\x00" * 16) == "heic"
+    assert sniff_signature(b"MZ" + b"\x00" * 30) == "exe"
+
+
+def test_sniff_signature_is_none_for_unrecognized_bytes() -> None:
+    assert sniff_signature(b"just some text, not any known format") is None
+    assert sniff_signature(b"") is None
+
+
+def test_content_signature_ok_is_true_for_unsniffed_extensions() -> None:
+    """DOCX/PPTX/RTF/DOC are outside this module's scope (TEAG-213) — nothing
+    to check, so any bytes pass."""
+    assert content_signature_ok("brief.docx", b"anything at all")
+    assert content_signature_ok("notes.rtf", b"")
+
+
+def test_content_signature_ok_catches_a_renamed_heic():
+    """The exact bypass TEAG-213 closes: a HEIC's real bytes don't match the
+    JPEG signature its new `.jpg` extension claims."""
+    heic_bytes = b"\x00\x00\x00\x18ftypheic" + b"\x00" * 16
+    assert not content_signature_ok("vacation.jpg", heic_bytes)
+    # ".heic" itself is not a claimed/sniffable extension (SNIFFABLE_EXTENSIONS
+    # is images-this-module-accepts + pdf, and HEIC isn't an accepted image
+    # type at all) — nothing to check, so it passes trivially.
+    assert content_signature_ok("photo.heic", heic_bytes)
+
+
+def test_content_signature_ok_catches_a_renamed_executable():
+    assert not content_signature_ok("invoice.pdf", b"MZ" + b"\x00" * 30)
+
+
+def test_content_signature_ok_accepts_the_real_thing():
+    assert content_signature_ok("chart.png", b"\x89PNG\r\n\x1a\n" + b"\x00" * 10)
+    assert content_signature_ok("report.pdf", b"%PDF-1.4\n")
+    assert content_signature_ok("photo.jpg", b"\xff\xd8\xff" + b"\x00" * 10)
+    assert content_signature_ok("photo.jpeg", b"\xff\xd8\xff" + b"\x00" * 10)
+
+
+def test_describe_sniffed_mismatch_names_the_impostor():
+    heic_bytes = b"\x00\x00\x00\x18ftypheic" + b"\x00" * 16
+    assert describe_sniffed_mismatch(heic_bytes) == "HEIC photos"
+    assert describe_sniffed_mismatch(b"MZ" + b"\x00" * 30) == "a Windows program"
+    assert describe_sniffed_mismatch(b"unrecognized bytes here") is None

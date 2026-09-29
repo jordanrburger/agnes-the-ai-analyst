@@ -6,6 +6,15 @@ import XCTest
 final class AgnesCLIClientTests: XCTestCase {
   private let executable = URL(fileURLWithPath: "/tmp/agnes")
 
+  /// The `ChatFakeChild` executable SwiftPM built next to the test bundle —
+  /// `ignore-sigterm` mode also ignores SIGINT (only SIGKILL stops it),
+  /// which is exactly what a pre-launch-cancel escalation test needs.
+  private var fakeChild: URL {
+    Bundle(for: Self.self).bundleURL
+      .deletingLastPathComponent()
+      .appendingPathComponent("ChatFakeChild")
+  }
+
   func testVersionUsesDirectVersionArgument() async throws {
     let runner = StubRunner(outputs: [
       .success(.init(exitCode: 0, standardOutput: "agnes 1.2.3\n", standardError: ""))
@@ -21,335 +30,6 @@ final class AgnesCLIClientTests: XCTestCase {
       [
         .init(arguments: ["--version"], environment: expectedEnvironment)
       ])
-  }
-
-  func testSearchMarketplaceUsesDirectJSONArgumentsAndDecodesCards() async throws {
-    let body = """
-      {
-        "items": [
-          {
-            "id": "curated-foundry-ai/pdf-generator",
-            "source": "curated",
-            "type": "plugin",
-            "name": "pdf-generator",
-            "display_name": "PDF Generator",
-            "installed": true,
-            "stack_count": "4"
-          }
-        ],
-        "total": 1
-      }
-      """
-    let runner = StubRunner(outputs: [
-      .success(.init(exitCode: 0, standardOutput: body, standardError: ""))
-    ])
-    let client = AgnesCLIClient(runner: runner)
-
-    let result = try await client.searchMarketplace(
-      executable: executable,
-      query: "pdf",
-      type: .plugin,
-      source: .curated,
-      sort: .mostUsed,
-      limit: 50
-    )
-
-    let invocations = runner.capturedInvocations()
-    XCTAssertEqual(
-      invocations.first?.arguments,
-      [
-        "marketplace", "search", "pdf", "--type", "plugin", "--source", "curated", "--sort",
-        "most_used", "--limit", "50", "--json",
-      ])
-    XCTAssertEqual(
-      result.total,
-      1
-    )
-    XCTAssertEqual(result.items.first?.source, .curated)
-    XCTAssertEqual(result.items.first?.displayName, "PDF Generator")
-    XCTAssertEqual(result.items.first?.stackCount, 4)
-  }
-
-  func testSearchMarketplaceKeepsHostileLookingQueryAsOneArgumentAndClampsLimit() async throws {
-    let query = "pdf; rm -rf / $(whoami) && echo pwned"
-    let runner = StubRunner(outputs: [
-      .success(.init(exitCode: 0, standardOutput: #"{"items":[],"total":0}"#, standardError: ""))
-    ])
-    let client = AgnesCLIClient(runner: runner)
-
-    _ = try await client.searchMarketplace(
-      executable: executable,
-      query: query,
-      type: nil,
-      source: nil,
-      sort: .recent,
-      limit: 10_000
-    )
-
-    XCTAssertEqual(
-      runner.capturedInvocations().first?.arguments,
-      ["marketplace", "search", query, "--sort", "recent", "--limit", "100", "--json"]
-    )
-  }
-
-  func testMyStackUsesExactJSONArgumentsAndNormalizesInstalledCards() async throws {
-    let body = """
-      {
-        "curated": [
-          {
-            "marketplace_id": "foundry-ai",
-            "marketplace_slug": "foundry",
-            "plugin_name": "pdf-generator",
-            "manifest_name": "PDF Generator",
-            "description": 42,
-            "version": 3,
-            "enabled": "true",
-            "is_system": false,
-            "is_required": false
-          },
-          {
-            "marketplace_id": "available",
-            "plugin_name": "not-installed",
-            "enabled": false
-          },
-          {
-            "marketplace_id": "required",
-            "plugin_name": "always-on",
-            "enabled": 0,
-            "is_required": "yes"
-          },
-          {
-            "marketplace_id": "system",
-            "plugin_name": "managed",
-            "enabled": false,
-            "is_system": 1
-          },
-          {"marketplace_id":"missing-name", "enabled": true}
-        ],
-        "store": [
-          {
-            "entity_id": "01234567-89ab-cdef-0123-456789abcdef",
-            "type": "skill",
-            "name": "document-review",
-            "description": true,
-            "category": "Docs",
-            "version": 4,
-            "owner_username": "ada",
-            "invocation_name": "document-review-by-ada",
-            "install_count": "8",
-            "photo_url": "https://example.test/photo.png",
-            "installed_at": 123,
-            "visibility_status": "public"
-          },
-          {"entity_id":"missing-name", "type":"agent"}
-        ]
-      }
-      """
-    let runner = StubRunner(outputs: [
-      .success(.init(exitCode: 0, standardOutput: body, standardError: ""))
-    ])
-    let client = AgnesCLIClient(runner: runner)
-
-    let result = try await client.myStack(executable: executable)
-
-    XCTAssertEqual(
-      runner.capturedInvocations().first?.arguments,
-      ["my-stack", "show", "--json"]
-    )
-    XCTAssertEqual(
-      result.items.map(\.id),
-      [
-        "curated-foundry-ai/pdf-generator",
-        "curated-required/always-on",
-        "curated-system/managed",
-        "flea-01234567-89ab-cdef-0123-456789abcdef",
-      ]
-    )
-    XCTAssertEqual(result.items[0].displayName, "PDF Generator")
-    XCTAssertEqual(result.items[0].description, "42")
-    XCTAssertEqual(result.items[0].version, "3")
-    XCTAssertTrue(result.items[1].installed)
-    XCTAssertTrue(result.items[1].isRequired)
-    XCTAssertTrue(result.items[2].installed)
-    XCTAssertTrue(result.items[2].isSystem)
-    XCTAssertEqual(result.items[3].source, .flea)
-    XCTAssertEqual(result.items[3].type, .skill)
-    XCTAssertEqual(result.items[3].displayName, "document-review")
-    XCTAssertEqual(result.items[3].description, "true")
-    XCTAssertEqual(result.items[3].stackCount, 8)
-    XCTAssertEqual(result.items[3].added, "123")
-  }
-
-  func testMarketplaceDetailUsesJSONAndDecodesMixedEntries() async throws {
-    let body = """
-      {
-        "source": "flea",
-        "entity_id": "abc123",
-        "plugin_name": "pdf-extractor",
-        "manifest_name": "pdf-extractor-by-ada",
-        "installed": "true",
-        "installable": 1,
-        "stack_count": "3",
-        "commands": ["/extract", {"name":"inspect", "description":42}],
-        "mcps": [{"name":"local-tools", "type":"stdio"}],
-        "files": [{"path":"SKILL.md", "size":"128"}],
-        "docs": [{"name":"Guide", "url":"https://example.test/guide"}],
-        "use_cases": ["Extract a PDF", {"title":"Inspect", "prompt":"/inspect"}],
-        "sample_interaction": {"user":"Help", "assistant":"Done"}
-      }
-      """
-    let runner = StubRunner(outputs: [
-      .success(.init(exitCode: 0, standardOutput: body, standardError: ""))
-    ])
-    let client = AgnesCLIClient(runner: runner)
-
-    let detail = try await client.marketplaceDetail(
-      executable: executable,
-      itemID: "flea-abc123; echo unsafe"
-    )
-
-    XCTAssertEqual(
-      runner.capturedInvocations().first?.arguments,
-      ["marketplace", "detail", "--json", "flea-abc123; echo unsafe"]
-    )
-    XCTAssertEqual(detail.source, .flea)
-    XCTAssertEqual(detail.installed, true)
-    XCTAssertEqual(detail.installable, true)
-    XCTAssertEqual(detail.stackCount, 3)
-    XCTAssertEqual(detail.commands.map(\.name), ["/extract", "inspect"])
-    XCTAssertEqual(detail.commands.last?.description, "42")
-    XCTAssertEqual(detail.files.first, MarketplaceFile(path: "SKILL.md", size: 128))
-    XCTAssertEqual(detail.useCases.map(\.title), ["Extract a PDF", "Inspect"])
-  }
-
-  func testMarketplaceAddAndRemovePassItemIDAsOneArgumentAndReturnMessage() async throws {
-    let itemID = "curated-foundry-ai/pdf-generator; touch /tmp/nope"
-    let runner = StubRunner(outputs: [
-      .success(.init(exitCode: 0, standardOutput: "Added to your stack.\n", standardError: "")),
-      .success(.init(exitCode: 0, standardOutput: "Removed from your stack.\n", standardError: "")),
-    ])
-    let client = AgnesCLIClient(runner: runner)
-
-    let addMessage = try await client.addMarketplaceItem(executable: executable, itemID: itemID)
-    let removeMessage = try await client.removeMarketplaceItem(
-      executable: executable, itemID: itemID)
-
-    XCTAssertEqual(addMessage, "Added to your stack.")
-    XCTAssertEqual(removeMessage, "Removed from your stack.")
-    XCTAssertEqual(
-      runner.capturedInvocations().map(\.arguments),
-      [
-        ["marketplace", "add", itemID],
-        ["marketplace", "remove", itemID],
-      ])
-  }
-
-  func testMarketplaceReadAndWriteSurfaceNonzeroCommandErrors() async {
-    let runner = StubRunner(outputs: [
-      .success(.init(exitCode: 1, standardOutput: "", standardError: "not signed in")),
-      .success(.init(exitCode: 2, standardOutput: "", standardError: "forbidden")),
-    ])
-    let client = AgnesCLIClient(runner: runner)
-
-    await assertThrowsErrorAsync(
-      try await client.searchMarketplace(
-        executable: executable,
-        query: nil,
-        type: nil,
-        source: .curated,
-        sort: .recent,
-        limit: 24
-      )
-    ) { error in
-      XCTAssertEqual(
-        error as? AgnesCLIError,
-        .commandFailed(exitCode: 1, standardError: "not signed in")
-      )
-    }
-    await assertThrowsErrorAsync(
-      try await client.addMarketplaceItem(executable: executable, itemID: "curated-mkt/plugin")
-    ) { error in
-      XCTAssertEqual(
-        error as? AgnesCLIError, .commandFailed(exitCode: 2, standardError: "forbidden"))
-    }
-  }
-
-  func testMarketplaceSearchReportsInvalidJSON() async {
-    let runner = StubRunner(outputs: [
-      .success(.init(exitCode: 0, standardOutput: "not json", standardError: ""))
-    ])
-    let client = AgnesCLIClient(runner: runner)
-
-    await assertThrowsErrorAsync(
-      try await client.searchMarketplace(
-        executable: executable,
-        query: nil,
-        type: nil,
-        source: .flea,
-        sort: .recent,
-        limit: 24
-      )
-    ) { error in
-      guard let cliError = error as? AgnesCLIError else {
-        return XCTFail("Expected AgnesCLIError, got \(error)")
-      }
-      guard case .invalidJSON = cliError else {
-        return XCTFail("Expected invalid JSON error, got \(error)")
-      }
-    }
-  }
-
-  func testMyStackRejectsInvalidEnvelopeSchema() async {
-    let runner = StubRunner(outputs: [
-      .success(.init(exitCode: 0, standardOutput: #"{"curated":{},"store":[]}"#, standardError: ""))
-    ])
-    let client = AgnesCLIClient(runner: runner)
-
-    await assertThrowsErrorAsync(try await client.myStack(executable: executable)) { error in
-      guard case .invalidJSON = error as? AgnesCLIError else {
-        return XCTFail("Expected invalid JSON error, got \(error)")
-      }
-    }
-  }
-
-  func testMyStackRejectsAnEmptyEnvelopeInsteadOfSilentlyShowingAnEmptyStack() async {
-    let runner = StubRunner(outputs: [
-      .success(.init(exitCode: 0, standardOutput: #"{}"#, standardError: ""))
-    ])
-    let client = AgnesCLIClient(runner: runner)
-
-    await assertThrowsErrorAsync(try await client.myStack(executable: executable)) { error in
-      guard case .invalidJSON = error as? AgnesCLIError else {
-        return XCTFail("Expected invalid JSON error, got \(error)")
-      }
-    }
-  }
-
-  func testMarketplaceSearchRejectsAnInvalidItemsEnvelope() async {
-    let runner = StubRunner(outputs: [
-      .success(
-        .init(
-          exitCode: 0,
-          standardOutput: #"{"items":{},"total":1}"#,
-          standardError: ""
-        ))
-    ])
-    let client = AgnesCLIClient(runner: runner)
-
-    await assertThrowsErrorAsync(
-      try await client.searchMarketplace(
-        executable: executable,
-        query: nil,
-        type: nil,
-        source: nil,
-        sort: .recent,
-        limit: 24
-      )
-    ) { error in
-      guard case .invalidJSON = error as? AgnesCLIError else {
-        return XCTFail("Expected invalid JSON error, got \(error)")
-      }
-    }
   }
 
   func testRunAgentKeepsHostileLookingPromptAsOneArgument() async throws {
@@ -404,6 +84,28 @@ final class AgnesCLIClientTests: XCTestCase {
     }
   }
 
+  func testListChatSessionsLeavesMessageCountAndPinnedNilWhenTheRowOmitsThem() async throws {
+    let body = """
+      [
+        {"id": "s1", "title": "Revenue", "agent_id": "a1", "message_count": 4, "pinned": true},
+        {"id": "s2", "title": "No counters"}
+      ]
+      """
+    let runner = StubRunner(outputs: [
+      .success(.init(exitCode: 0, standardOutput: body, standardError: ""))
+    ])
+    let client = AgnesCLIClient(runner: runner)
+
+    let rows = try await client.listChatSessions(
+      executable: executable, scope: .active, limit: nil, cursor: nil)
+
+    XCTAssertEqual(rows.map(\.id), ["s1", "s2"])
+    XCTAssertEqual(rows[0].messageCount, 4)
+    XCTAssertEqual(rows[0].pinned, true)
+    XCTAssertNil(rows[1].messageCount, "an omitted field must stay unknown, never a fake 0")
+    XCTAssertNil(rows[1].pinned, "an omitted field must stay unknown, never a fake false")
+  }
+
   func testCancelForwardsOnlyTheRequestedProcessID() async throws {
     let runner = BlockingRunner()
     let client = AgnesCLIClient(runner: runner)
@@ -428,6 +130,26 @@ final class AgnesCLIClientTests: XCTestCase {
     }
     let cancelCount = runner.capturedCancelCount()
     XCTAssertEqual(cancelCount, 1)
+  }
+
+  /// Chat discovery listings are awaited by `ChatModel`, not addressed by a
+  /// caller-owned request id: cancelling the awaiting task must cancel that
+  /// exact child, or quitting leaves `agnes chat sessions` running.
+  func testCancellingTheAwaitingTaskCancelsTheListingChild() async throws {
+    let runner = BlockingRunner()
+    let client = AgnesCLIClient(runner: runner)
+    let listing = Task { try await client.listChatSessions(executable: self.executable, limit: nil) }
+    await runner.waitUntilStarted()
+
+    listing.cancel()
+
+    let deadline = Date().addingTimeInterval(2)
+    while runner.capturedCancelCount() == 0, Date() < deadline {
+      try await Task.sleep(nanoseconds: 2_000_000)
+    }
+    XCTAssertEqual(runner.capturedCancelCount(), 1, "task cancellation never reached the child")
+    runner.cancelAll()  // unblocks the listing if the assertion above failed
+    await assertThrowsErrorAsync(try await listing.value) { _ in }
   }
 
   func testAgentUsageUsesStableJSONCommandAndDecodesBudget() async throws {
@@ -543,6 +265,67 @@ final class AgnesCLIClientTests: XCTestCase {
     XCTAssertEqual(fast.exitCode, 0)
     XCTAssertEqual(fast.standardOutput, "still-running")
     XCTAssertNotEqual(cancelled.exitCode, 0)
+  }
+
+  /// The pre-launch cancel path (`run(...)`'s own `process.interrupt()`
+  /// right after `Process.run()`, for a request already recorded in
+  /// `pendingCancellationIDs`) must escalate exactly like
+  /// `cancel(requestID:)`/`cancelAll()` do. Before the fix, a bare
+  /// `interrupt()` there left a child that ignores SIGINT running forever —
+  /// nothing else was ever going to send it SIGTERM/SIGKILL.
+  ///
+  /// This asserts `escalationCountForTesting()` rather than only the
+  /// eventual signal/exit code: a freshly-`exec`'d child racing against a
+  /// signal sent immediately after `Process.run()` returns is not a fair
+  /// fight on a lightly-loaded machine — the initial `interrupt()` reliably
+  /// kills even a native, statically-fast child before it (or the dynamic
+  /// linker) has run a single instruction, `escalateIfStillRunning` present
+  /// or not (verified empirically: `/bin/sh`, a compiled C binary, and
+  /// `python3` all die from the bare initial SIGINT 100% of the time in this
+  /// environment, regardless of the fix). An outcome-only assertion would
+  /// therefore pass identically before and after the fix. Counting the
+  /// actual call is what makes this fail before / pass after: before the
+  /// fix, the pre-launch branch never calls `escalateIfStillRunning` at all
+  /// (count stays 0 no matter how the child dies); after the fix, it always
+  /// does (count becomes 1), independent of which signal ultimately reaps
+  /// the child.
+  func testSystemRunnerEscalatesAPreLaunchCancelAgainstAChildIgnoringSIGINT() async throws {
+    let runner = SystemAgnesCLIProcessRunner()
+    let requestID = UUID()
+    runner.cancel(requestID: requestID)
+
+    let fakeChild = self.fakeChild
+    let output = await withTaskGroup(of: AgnesCLIProcessOutput?.self) { group in
+      group.addTask {
+        try? await runner.run(
+          requestID: requestID,
+          executable: fakeChild,
+          arguments: ["ignore-sigterm"],
+          environment: [:]
+        )
+      }
+      group.addTask {
+        // Generous relative to `AgentRunShutdownEnvelope.worstCase` (6s),
+        // but this is a bound against a hang, not a tight fit — a genuine
+        // regression should fail this test promptly rather than wedge the
+        // whole suite.
+        try? await Task.sleep(nanoseconds: 15_000_000_000)
+        return nil
+      }
+      let first = await group.next() ?? nil
+      group.cancelAll()
+      return first
+    }
+
+    XCTAssertEqual(
+      runner.escalationCountForTesting(), 1,
+      "the pre-launch cancel branch must call escalateIfStillRunning exactly once")
+
+    guard let output else {
+      return XCTFail(
+        "the pre-launch-cancelled child was never reaped within the escalation bound")
+    }
+    XCTAssertNotEqual(output.exitCode, 0)
   }
 }
 

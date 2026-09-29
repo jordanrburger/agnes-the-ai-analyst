@@ -1096,8 +1096,12 @@ def light_only_tint_offenders(css: str, light_only: set[str]) -> list[str]:
 
 
 def _css_sources() -> dict[str, str]:
-    """Every stylesheet the app ships, plus each template's inline <style>."""
-    sources = {str(p): p.read_text(encoding="utf-8") for p in sorted(STATIC.rglob("*.css"))}
+    """Every stylesheet the app ships, plus each template's inline <style>.
+
+    ``spa/`` is the Vite build output (``app/web/static/spa/``) — a compiled
+    bundle, not a page stylesheet this repo authors — so it is skipped.
+    """
+    sources = {str(p): p.read_text(encoding="utf-8") for p in sorted(STATIC.rglob("*.css")) if "spa" not in p.parts}
     for path in _all_html():
         inline = _inline_styles_in_template(path.read_text(encoding="utf-8"))
         if inline.strip():
@@ -1215,19 +1219,7 @@ def raw_hex_light_background_offenders(css: str) -> list[tuple[str, str, float]]
 
 # File-level exception: every hex hit in the file is left alone. Keyed by
 # path relative to app/web/static/.
-_RAW_HEX_BG_ALLOWLIST_FILES: dict[str, str] = {
-    "css/metric_modal.css": (
-        "orphaned — no template loads metric_modal.css/.js; /catalog/semantics "
-        "is the only page that ever used this modal and explicitly builds its "
-        "own accordion instead (test_catalog_semantics_page.py asserts "
-        "metric_modal.css is NOT in that page's body). The dark-mode "
-        "invisible-text bug this guard targets cannot manifest because "
-        "nothing renders the file. A correct per-rule conversion would still "
-        "require touching ~20 non-flagged text-color declarations across "
-        "~700 lines for background/ink consistency — disproportionate to a "
-        "raw-hex sweep for a file with zero live call sites."
-    ),
-}
+_RAW_HEX_BG_ALLOWLIST_FILES: dict[str, str] = {}
 
 # Selector-level exceptions: everything else in the file is swept; these
 # specific rules are not. Keyed by (path relative to app/web/static/, selector
@@ -1255,13 +1247,6 @@ _RAW_HEX_BG_ALLOWLIST_SELECTORS: dict[tuple[str, str], str] = {
     ("css/home.css", ".home-mock .incomplete-callout"): (
         "same `.home-mock` mockup exception as .home-news-head above."
     ),
-    ("css/marketplace.css", ".mp-card .photo"): (
-        "dead code — no template renders `.mp-card` outside the retired "
-        "standalone marketplace browse page; the comment two rules below "
-        "this one already documents the pink gradient as the deliberate "
-        "'unknown type' fallback, distinct by design from the "
-        "--ds-accent-* per-type tints it sits beside."
-    ),
 }
 
 
@@ -1275,7 +1260,7 @@ def test_no_raw_hex_light_background_outside_theme_scope() -> None:
     seen_files: set[str] = set()
     seen_selectors: set[tuple[str, str]] = set()
     for path in sorted(STATIC.rglob("*.css")):
-        if "vendor" in path.parts:
+        if "vendor" in path.parts or "spa" in path.parts:
             continue
         rel = str(path.relative_to(STATIC))
         found = raw_hex_light_background_offenders(path.read_text(encoding="utf-8"))
@@ -1690,13 +1675,17 @@ def test_a_fixed_layout_admin_table_has_a_width_floor() -> None:
     /admin/users at 900px before this: "DATA ACCESS" overlapping "LAST
     PULL", "DEACTIVATED" cut mid-word, and no scrollbar anywhere because
     nothing technically overflowed. A floor turns that back into a scroll,
-    which the wrap and the pinned column are built for."""
-    for name, selector in (
-        ("admin_users.html", "#users-table"),
-        ("admin_tables.html", "#adminTablesFlat"),
-        ("admin_data_packages.html", ".adp-table"),
+    which the wrap and the pinned column are built for.
+
+    /admin/data-packages keeps its rules in a sheet of its own, shared with
+    the page's React twin, so its floor is read from there."""
+    for path, selector in (
+        (TEMPLATES / "admin_users.html", "#users-table"),
+        (TEMPLATES / "admin_tables.html", "#adminTablesFlat"),
+        (STATIC / "css" / "admin_data_packages.css", ".adp-table"),
     ):
-        src = (TEMPLATES / name).read_text(encoding="utf-8")
+        name = path.name
+        src = path.read_text(encoding="utf-8")
         block = src[src.index(selector + " { table-layout: fixed") :][:120]
         assert "min-width" in block, (
             f"{name}: {selector} is `table-layout: fixed` with no min-width — a "

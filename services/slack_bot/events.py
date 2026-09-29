@@ -83,6 +83,9 @@ _SENDER_LIMIT_MESSAGES = {
     "daily_budget_exhausted": "The agent's daily spend cap is reached — try again tomorrow.",
     "max_session_tokens_exhausted": "This thread has reached its token budget — start a new thread to continue.",
     "rate_limit_exceeded": "The agent is receiving too many messages right now — try again in a few minutes.",
+    # Unreachable from Slack by construction (a companion is web-only), listed
+    # so the reason set and this map cannot drift.
+    "companion_access_revoked": "This conversation is closed — open Ask Agnes again from the artifact.",
 }
 
 #: ConcurrencyCapHit refusal text, shared by both roles that can raise it on a

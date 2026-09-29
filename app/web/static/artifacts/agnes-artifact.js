@@ -1,0 +1,449 @@
+/* The live-data helper, wave-2 spec §2.3 — `Agnes.data`, `Agnes.refresh`,
+ * `Agnes.freshness`, `Agnes.onData`, `Agnes.live`.
+ *
+ * WHERE THIS RUNS. Inside the published document, appended by the reader
+ * router after the last byte, exactly like `reader-menu.js`. The document has
+ * an opaque origin (its CSP says `sandbox` without `allow-same-origin`) and
+ * holds no cookie worth having; its ONE credential is the short-lived data
+ * token on this script tag's `data-token` attribute, and the CSP's
+ * `connect-src` names this host and nothing else — so these fetches are the
+ * only network the document has, and they can only go home.
+ *
+ * WHY `credentials: "omit"`. The reader host's own cookies (`pub_session`,
+ * `pub_unlock_*`) must never ride an author-script-triggered request: the
+ * token is the whole authority here, deliberately, so that what the document
+ * can do is exactly what the token says and not what the browser happens to
+ * be carrying.
+ *
+ * RENEWAL. The token lives minutes (`data-token-ttl` says how many seconds
+ * are left). At two thirds of that the helper trades it, while still valid,
+ * for a fresh one at `/data/token`, where the server re-takes every access
+ * decision the page render took. A renewal the server REFUSES (401/403/404/
+ * 409: access revoked, link or sharing changed, token already expired, data
+ * turned off) is final: the helper stops sending anything, and
+ * `freshness().disconnected` tells the chrome to ask for a reload. A renewal
+ * that merely FAILED (network error, 429, 5xx) is retried with backoff
+ * (5 s doubling to 60 s) for as long as the current token is still valid;
+ * only when its expiry passes with no successful renewal does the helper
+ * disconnect. Concurrent callers share ONE renewal in flight.
+ *
+ * WHAT IT NEVER DOES. It does not retry a 403 more than once, and only after
+ * a renewal succeeded (a dead token means reload the page, and a retry loop
+ * against an auth failure is just a slow attack), it
+ * never polls faster than the artifact's own `refresh_min_interval_s` (the
+ * author's cadence is a server-side rule, and this is the client honouring it
+ * rather than discovering it), and it pauses entirely while the tab is
+ * hidden — a background tab that keeps a warehouse busy is a cost nobody
+ * asked for.
+ */
+(function () {
+  "use strict";
+
+  var script = document.currentScript;
+  if (!script) { return; }
+  var share = script.getAttribute("data-share") || "";
+  var token = script.getAttribute("data-token") || "";
+  /* An anonymous reader of an artifact whose author published its snapshot
+   * has no token; the read routes answer it without one, refresh does not. */
+  var publicSnapshot = script.getAttribute("data-public-snapshot") === "1";
+  if (!share || (!token && !publicSnapshot)) { return; }
+
+  var base = "/p/" + encodeURIComponent(share) + "/data";
+  var listeners = [];
+  var manifest = null;           /* the last /data answer */
+  var cache = {};                /* name -> snapshot */
+  var timer = null;
+  var pollSeconds = 0;
+  var refreshing = null;         /* the ONE refresh in flight, see Agnes.refresh */
+  var renewing = null;           /* the ONE token renewal in flight */
+  var renewTimer = null;
+  var renewAt = 0;               /* Date.now() after which the token is renewed first */
+  var tokenDeadline = 0;         /* Date.now() at which the current token expires (0: unknown) */
+  var retryDelay = 0;            /* the next renewal-retry backoff, ms */
+  var disconnected = false;      /* a renewal was refused: only a reload helps */
+
+  /* The statuses `/data/token` answers when it has DECIDED: 403
+     invalid_data_token / sign_in_required / password_required /
+     audience_exceeded, 404 for a gone or no-longer-readable artifact, 409
+     data_disabled (401 for completeness). Anything else is a failure to
+     decide, not a refusal. */
+  var REFUSED = { 401: true, 403: true, 404: true, 409: true };
+  var RETRY_MIN_MS = 5000;
+  var RETRY_MAX_MS = 60000;
+
+  var RELOAD_MESSAGE = "Reload this page to reconnect live data.";
+
+  function scheduleRenewal(ttlSeconds) {
+    if (renewTimer) { window.clearTimeout(renewTimer); renewTimer = null; }
+    var ttl = Number(ttlSeconds) || 0;
+    if (!token || ttl <= 0) { renewAt = 0; tokenDeadline = 0; return; }
+    tokenDeadline = Date.now() + ttl * 1000;
+    retryDelay = 0;
+    var inMs = Math.max(Math.floor(ttl * 1000 * 2 / 3), 1000);
+    renewAt = Date.now() + inMs;
+    renewTimer = window.setTimeout(function () { renew().catch(function () { /* reported via freshness */ }); }, inMs);
+  }
+
+  function disconnect() {
+    if (disconnected) { return; }
+    disconnected = true;
+    if (timer) { window.clearInterval(timer); timer = null; }
+    if (renewTimer) { window.clearTimeout(renewTimer); renewTimer = null; }
+    announce();
+    /* The reader chrome listens for this (it may have no manifest yet). */
+    try {
+      document.dispatchEvent(new CustomEvent("agnes:data-disconnected", { detail: Agnes.freshness() }));
+    } catch (err) { /* a chrome-less document still has freshness() */ }
+  }
+
+  function disconnectedError() {
+    var error = new Error("disconnected");
+    error.status = 0;
+    error.code = "disconnected";
+    return error;
+  }
+
+  /* A renewal that failed without a verdict: try again with backoff while
+     the current token still works, never past its expiry. With no known
+     expiry (a tag without `data-token-ttl`) it keeps retrying; the server
+     then answers 403 once the token has expired, which is a refusal. */
+  function retryRenewal() {
+    var now = Date.now();
+    if (tokenDeadline && now >= tokenDeadline) { disconnect(); return; }
+    retryDelay = retryDelay ? Math.min(retryDelay * 2, RETRY_MAX_MS) : RETRY_MIN_MS;
+    var wait = tokenDeadline ? Math.min(retryDelay, tokenDeadline - now) : retryDelay;
+    /* ONE scheduled retry. A data call before it goes out with the current,
+       still-valid token rather than renewing on its own (call() renews first
+       only once `renewAt` has passed, i.e. when this timer is due -- which
+       also covers a throttled background tab whose timer fires late). */
+    renewAt = now + Math.max(wait, 0);
+    if (renewTimer) { window.clearTimeout(renewTimer); }
+    renewTimer = window.setTimeout(function () {
+      renewTimer = null;
+      /* At the deadline itself this is the last attempt: a failure then
+         disconnects (retryRenewal), a refusal is the server's verdict. */
+      renew().catch(function () { /* reported via freshness */ });
+    }, Math.max(wait, 0));
+  }
+
+  /* Trade the current, still-valid token for a fresh one. Single-flight: a
+     second caller while one renewal is out gets the same promise. A refusal
+     disconnects for good; a failure retries (retryRenewal). */
+  function renew() {
+    if (disconnected) { return Promise.reject(disconnectedError()); }
+    if (renewing) { return renewing; }
+    renewing = fetch(base + "/token", {
+      method: "POST",
+      headers: headers(),
+      credentials: "omit",
+      cache: "no-store"
+    }).then(function (response) {
+      return response.json().catch(function () { return {}; }).then(function (body) {
+        if (!response.ok || !body || !body.token) {
+          var error = new Error((body && body.error) || ("http_" + response.status));
+          error.status = response.status;
+          error.code = (body && body.error) || null;
+          if (REFUSED[response.status]) { disconnect(); } else { retryRenewal(); }
+          throw error;
+        }
+        token = body.token;
+        scheduleRenewal(body.expires_in);
+        return token;
+      });
+    }, function (error) {
+      retryRenewal();            /* the network, not a verdict */
+      throw error;
+    });
+    var settle = function () { renewing = null; };
+    renewing.then(settle, settle);
+    return renewing;
+  }
+
+  function headers() {
+    if (!token) { return { "Accept": "application/json" }; }
+    return { "Authorization": "Bearer " + token, "Accept": "application/json" };
+  }
+
+  function send(path, method) {
+    var init = {
+      method: method,
+      headers: headers(),
+      credentials: "omit",       /* the token is the only authority; see above */
+      cache: "no-store"
+    };
+    return fetch(base + path, init).then(function (response) {
+      return response.json().catch(function () { return {}; }).then(function (body) {
+        if (!response.ok) {
+          var error = new Error((body && body.error) || ("http_" + response.status));
+          error.status = response.status;
+          error.code = (body && body.error) || null;
+          error.detail = body;
+          throw error;
+        }
+        return body;
+      });
+    });
+  }
+
+  /* Every data call: renew first when the token is due (a timer in a
+     throttled background tab may not have fired), and on a token refusal
+     renew once and retry once. */
+  function call(path, options) {
+    /* Disconnected: nothing will be answered, so nothing is sent. */
+    if (disconnected) { return Promise.reject(disconnectedError()); }
+    var method = (options && options.method) || "GET";
+    var ready = (token && renewAt && Date.now() >= renewAt && !disconnected)
+      ? renew().catch(function () { /* the call below reports it */ })
+      : Promise.resolve();
+    return ready.then(function () {
+      if (disconnected) { throw disconnectedError(); }
+      return send(path, method).catch(function (error) {
+        if (!token || disconnected || error.status !== 403 || error.code !== "invalid_data_token") { throw error; }
+        return renew().then(function () { return send(path, method); }, function () { throw error; });
+      });
+    });
+  }
+
+  function minInterval() {
+    var seconds = manifest && manifest.refresh_min_interval_s;
+    return seconds > 0 ? seconds : 3600;
+  }
+
+  function announce() {
+    for (var i = 0; i < listeners.length; i++) {
+      try { listeners[i](Agnes.freshness()); } catch (err) { /* an author's handler is not our problem */ }
+    }
+  }
+
+  function loadManifest() {
+    return call("", { method: "GET" }).then(function (body) {
+      manifest = body;
+      return body;
+    });
+  }
+
+  /* A shared refresh runs in a worker. Poll its status with backoff (1 s,
+     growing to 5 s) and resolve with the job's answer -- or, after
+     JOB_WAIT_MS, with `status: "pending"` so a waiting panel is not held
+     hostage by a long warehouse run. A pending job is still FOLLOWED after
+     that, in the background, with a slower backoff (growing to 30 s) until
+     it finishes or `maxWaitS` has passed since the refresh was asked for;
+     when it finishes, the manifest is re-read and `onData` fires, so the page
+     updates without `Agnes.live()`. `maxWaitS` is the server's own ceiling
+     for one refresh run (`max_wait_s` on the 202: every query of a full
+     bundle at the configured query timeout, plus margin -- the same budget
+     the worker's lease gets), falling back to JOB_FOLLOW_DEFAULT_S. A poll
+     that is refused (4xx, or the helper disconnected) stops following; a
+     transient failure (network, 5xx) keeps the backoff going. */
+  var JOB_WAIT_MS = 60000;
+  var JOB_FOLLOW_DEFAULT_S = 3600;
+
+  function waitForJob(jobId, maxWaitS) {
+    var started = Date.now();
+    var ceilingMs = (Number(maxWaitS) > 0 ? Number(maxWaitS) : JOB_FOLLOW_DEFAULT_S) * 1000;
+    var delay = 1000;
+    var settled = false;
+    return new Promise(function (resolve) {
+      function finish(value) {
+        if (!settled) { settled = true; resolve(value); return true; }
+        return false;
+      }
+      function landedLate() {
+        /* The foreground wait already answered "pending"; the run has ended
+           (new snapshot, or a failure recorded as last_error), so tell the
+           page. */
+        cache = {};
+        loadManifest().then(announce, function () { /* the last state stays on screen */ });
+      }
+      function next() {
+        var elapsed = Date.now() - started;
+        if (!settled && elapsed + delay > JOB_WAIT_MS) {
+          finish({ job_id: jobId, status: "pending", error: null });
+        }
+        if (elapsed + delay > ceilingMs) { return; }   /* stop following */
+        window.setTimeout(poll, delay);
+        delay = Math.min(Math.round(delay * 1.5), settled ? 30000 : 5000);
+      }
+      function poll() {
+        call("/jobs/" + encodeURIComponent(jobId), { method: "GET" }).then(function (job) {
+          var status = job && job.status;
+          if (status !== "queued" && status !== "running" && status !== "pending") {
+            /* Terminal (done, failed, or anything else the queue reports).
+               Past the foreground wait, re-read the manifest either way so
+               freshness shows the new snapshot or the run's last_error. */
+            if (!finish(job)) { landedLate(); }
+            return;
+          }
+          next();
+        }, function (error) {
+          var refused = disconnected || (error && error.status >= 400 && error.status < 500 && error.status !== 429);
+          if (refused) {
+            finish({ job_id: jobId, status: "unknown", error: (error && error.code) || "job_status_unavailable" });
+            return;
+          }
+          next();
+        });
+      }
+      window.setTimeout(poll, delay);
+    });
+  }
+
+  function queryEntry(name) {
+    var queries = (manifest && manifest.queries) || [];
+    for (var i = 0; i < queries.length; i++) {
+      if (queries[i].name === name) { return queries[i]; }
+    }
+    return null;
+  }
+
+  var Agnes = {
+    /* One query's rows. Resolves with `{columns, rows, refreshed_at,
+       stale_seconds, truncated, generation}`; in `viewer` mode a query that
+       has not been run for this reader yet answers 409, which is a request to
+       refresh rather than a failure, so that is what happens. */
+    data: function (name) {
+      return call("/" + encodeURIComponent(name), { method: "GET" })
+        .catch(function (error) {
+          if (error.status === 409 && error.code === "refresh_required") {
+            return Agnes.refresh().then(function () {
+              return call("/" + encodeURIComponent(name), { method: "GET" });
+            });
+          }
+          throw error;
+        })
+        .then(function (body) {
+          cache[name] = body;
+          return body;
+        });
+    },
+
+    /* Ask for fresh data. `shared` gets a 202 and a job id (the queries run
+       in a worker under the artifact's own account), so this waits for that
+       job to finish (polling `/data/jobs/{id}` with backoff, at most
+       JOB_WAIT_MS) before it re-reads the manifest; `viewer` gets the rows
+       straight back. Either way `onData` handlers fire only once the new
+       snapshot is readable, and the promise resolves with the final summary:
+       the refresh answer plus `status` ("done" | "failed" | "pending" when
+       the 60 s wait ran out | "not_refreshed" inside the cadence) and
+       `error`. A "pending" job keeps being followed (see waitForJob) and
+       `onData` fires when its snapshot lands. While disconnected it rejects
+       at once with `code: "disconnected"` and sends nothing. */
+    refresh: function () {
+      /* Single-flight: panels loading in parallel that each hit
+         `refresh_required` share ONE refresh (in `viewer` mode each would
+         otherwise run the whole query bundle against the warehouse). */
+      if (refreshing) { return refreshing; }
+      refreshing = call("/refresh", { method: "POST" }).then(function (body) {
+        var wait = body && body.job_id ? waitForJob(body.job_id, body.max_wait_s) : Promise.resolve(null);
+        return wait.then(function (job) {
+          var summary = {};
+          for (var key in body) {
+            if (Object.prototype.hasOwnProperty.call(body, key)) { summary[key] = body[key]; }
+          }
+          if (job) {
+            summary.status = job.status;
+            summary.error = job.error || null;
+            if (job.generation !== undefined && job.generation !== null) { summary.generation = job.generation; }
+          } else {
+            summary.status = body && body.refreshed === false ? "not_refreshed" : "done";
+            summary.error = null;
+          }
+          cache = {};
+          return loadManifest().then(function () {
+            announce();
+            return summary;
+          });
+        });
+      });
+      var settle = function () { refreshing = null; };
+      refreshing.then(settle, settle);
+      return refreshing;
+    },
+
+    /* What the document should be telling its reader: when the data was last
+       refreshed, how stale that is, and whether this reader may refresh. */
+    freshness: function () {
+      var queries = (manifest && manifest.queries) || [];
+      var newest = null;
+      var stale = null;
+      var stalest = null;
+      var error = null;
+      var truncated = false;
+      for (var i = 0; i < queries.length; i++) {
+        var q = queries[i];
+        if (q.refreshed_at && (newest === null || q.refreshed_at > newest)) { newest = q.refreshed_at; }
+        if (typeof q.stale_seconds === "number" && (stale === null || q.stale_seconds > stale)) {
+          stale = q.stale_seconds;
+          stalest = q.refreshed_at || null;
+        }
+        if (q.last_error && !error) { error = q.last_error; }
+        if (q.truncated) { truncated = true; }
+      }
+      return {
+        refreshed_at: newest,
+        stale_seconds: stale,
+        /* The refresh time of the query `stale_seconds` describes (the
+           stalest one): with several queries `refreshed_at` is the newest,
+           so the two must not be shown side by side as one reading. */
+        oldest_refreshed_at: stalest,
+        mode: (manifest && manifest.mode) || "none",
+        can_refresh: !disconnected && !!(manifest && manifest.can_refresh),
+        next_allowed_at: (manifest && manifest.next_allowed_at) || null,
+        last_error: error,
+        truncated: truncated,
+        /* `viewer` data held for this page: `{state, error, message}` —
+           awaiting / failed security check, or an unapproved author. */
+        held: (manifest && manifest.held) || null,
+        /* The token could not be renewed (access changed, or the page slept
+           past its expiry): nothing more will load until a reload. */
+        disconnected: disconnected,
+        message: disconnected ? RELOAD_MESSAGE : null,
+        queries: queries
+      };
+    },
+
+    /* Called once the first manifest has loaded, and after every refresh. */
+    onData: function (fn) {
+      if (typeof fn !== "function") { return; }
+      listeners.push(fn);
+      if (manifest) { try { fn(Agnes.freshness()); } catch (err) { /* see announce() */ } }
+    },
+
+    /* Poll for a FRESHER snapshot — `/data`, never `/refresh`: a document
+       that re-queried the warehouse on a timer is exactly what the author's
+       cadence exists to prevent. `0` (or no argument) stops. */
+    live: function (seconds) {
+      if (timer) { window.clearInterval(timer); timer = null; }
+      pollSeconds = Math.max(Number(seconds) || 0, 0);
+      if (!pollSeconds || disconnected) { return; }
+      pollSeconds = Math.max(pollSeconds, minInterval());
+      timer = window.setInterval(function () {
+        if (document.hidden) { return; }   /* a background tab costs nothing */
+        loadManifest().then(function () {
+          cache = {};
+          announce();
+        }, function () { /* a transient failure keeps the last state on screen */ });
+      }, pollSeconds * 1000);
+    },
+
+    /* The one query entry, for a document that wants a description or a row
+       count without fetching the rows. */
+    query: queryEntry,
+
+    share: share
+  };
+
+  window.Agnes = window.Agnes || Agnes;
+  if (window.Agnes !== Agnes) {
+    /* Somebody (the author, or a second injection) already defined it. Do not
+       fight over the global; the first one wins and this one stays inert. */
+    return;
+  }
+
+  scheduleRenewal(script.getAttribute("data-token-ttl"));
+
+  loadManifest().then(function () {
+    announce();
+    document.dispatchEvent(new CustomEvent("agnes:data", { detail: Agnes.freshness() }));
+  }, function () { /* no data is not a reason to break the document */ });
+})();

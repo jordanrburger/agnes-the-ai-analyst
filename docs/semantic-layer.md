@@ -64,6 +64,27 @@ Three shapes trip people up, all enforced by the schema:
 Agnes-specific attributes (registry ids, `query_mode`, constraint and glossary
 payloads that core Ossie has no slot for) travel in `custom_extensions` under
 the Agnes vendor name — never as new top-level keys, which the schema rejects.
+A metric may set two keys this way: `dataset`, the table it binds to (an Agnes
+table id or a source-specific identifier the adapter resolves), and
+`display_name`, an explicit human-readable name:
+
+```yaml
+metrics:
+  - name: actual_hours
+    custom_extensions:
+      - vendor_name: AGNES
+        data: >-
+          {"dataset": "in.c-shop.timesheets", "display_name": "Actual Hours Logged"}
+```
+
+Core Ossie's `Metric` has no display-name field of its own — only `name` (the
+identifier) and `description` — so without `display_name` the projector shows
+`name` verbatim wherever a metric needs a label (chat landing's starter
+questions, `GET /api/metrics`). An id-like `name` (`actual_hours`, no spaces)
+is humanized as a fallback (`Actual Hours`); a `name` already written as a
+title (`Monthly Recurring Revenue`) is left as-is. `display_name` always wins
+when set — it is the only way to give a metric a name the humanizer cannot
+guess (an acronym, a business term with its own capitalization).
 
 ## Sources
 
@@ -977,11 +998,12 @@ Two details worth knowing before an agent calls them:
   arbitrary credential: see "What a git source is allowed to reach" above. The
   guardrail is in the transport, so it holds for the REST and CLI paths too.
 
-### Renamed in this release
+### Renamed
 
-Five groups that all read as "the semantic layer" became the two above. Every
-old spelling still runs for one release as a hidden alias that prints its new
-path on stderr, then delegates:
+Five groups that all read as "the semantic layer" became the two above. The
+old spellings ran as hidden aliases for one release and have been removed, so a
+script or note that still uses one fails with "No such command"; the new path
+is in the right-hand column:
 
 | Old | New |
 |---|---|

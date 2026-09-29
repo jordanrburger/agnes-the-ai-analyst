@@ -60,7 +60,7 @@ class TestDismissPost:
         from src.db import get_system_db
 
         conn = get_system_db()
-        _seed_item(conn, "dm_a1", "Approved Fact", "approved")
+        _seed_item(conn, "dm_a1", "Approved Node", "approved")
         conn.close()
 
         c = seeded_app["client"]
@@ -84,7 +84,7 @@ class TestDismissPost:
         from src.db import get_system_db
 
         conn = get_system_db()
-        _seed_item(conn, "dm_idem", "Approved Fact", "approved")
+        _seed_item(conn, "dm_idem", "Approved Node", "approved")
         conn.close()
 
         c = seeded_app["client"]
@@ -107,7 +107,7 @@ class TestDismissPost:
         from src.db import get_system_db
 
         conn = get_system_db()
-        _seed_item(conn, "dm_m1", "Mandatory Fact", "mandatory")
+        _seed_item(conn, "dm_m1", "Mandatory Node", "mandatory")
         conn.close()
 
         c = seeded_app["client"]
@@ -143,7 +143,7 @@ class TestUndismissDelete:
         from src.db import get_system_db
 
         conn = get_system_db()
-        _seed_item(conn, "dm_u1", "Approved Fact", "approved")
+        _seed_item(conn, "dm_u1", "Approved Node", "approved")
         conn.close()
 
         c = seeded_app["client"]

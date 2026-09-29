@@ -1,4 +1,4 @@
-"""`agnes admin usage` — telemetry export from the terminal."""
+"""`agnes admin telemetry` — telemetry export from the terminal."""
 
 from __future__ import annotations
 
@@ -382,6 +382,61 @@ def llm_cost(
                 f"{g.get('input_tokens', 0):>10,} {g.get('output_tokens', 0):>8,} "
                 f"{g.get('cache_read_tokens', 0):>10,} {g.get('cache_creation_tokens', 0):>9,} "
                 f"{share_str:>8} ${g.get('cost_usd', 0):>9.4f}"
+            )
+    for note in data.get("notes") or []:
+        typer.echo("")
+        typer.echo(f"  note: {note}")
+
+
+@app.command("web-journeys")
+def web_journeys(
+    window: str = typer.Option("7d", "--window", help="1d|7d|30d"),
+    json_out: bool = typer.Option(False, "--json", help="Emit raw JSON instead of a table."),
+):
+    """Client-measured web-chat journey timings (#2951 phase 1): p50/p75/p95
+    duration plus long-task and layout-shift figures per journey
+    (chat_load/chat_new/chat_open/chat_first_token). Postgres-backed
+    instances only (typed 501 otherwise — see docs/migrations.md).
+    """
+    if window not in ("1d", "7d", "30d"):
+        typer.echo(f"[err] window must be 1d|7d|30d, got {window!r}", err=True)
+        raise typer.Exit(1)
+
+    client = get_client(timeout=60)
+    try:
+        resp = client.get("/api/admin/telemetry/web-journeys", params={"window": window})
+    except Exception as e:
+        typer.echo(f"[err] cannot reach server: {e}", err=True)
+        raise typer.Exit(1)
+    _handle_llm_error(resp, "web-journeys")
+    data = resp.json()
+
+    if json_out:
+        import json
+
+        typer.echo(json.dumps(data, indent=2, default=str))
+        return
+
+    typer.echo(f"Web-chat journey timings — window {data.get('window', window)}")
+    journeys = data.get("journeys") or []
+    if not journeys:
+        typer.echo("  (no web-journey samples recorded in this window)")
+    else:
+        typer.echo("")
+        typer.echo(
+            f"  {'journey':<20} {'n':>6} {'p50 ms':>9} {'p75 ms':>9} {'p95 ms':>9} "
+            f"{'lt mean':>8} {'lt p95':>8} {'cls p75':>8}"
+        )
+        for j in journeys:
+
+            def _fmt(v):
+                return f"{v:.1f}" if isinstance(v, (int, float)) else "n/a"
+
+            typer.echo(
+                f"  {str(j.get('journey') or '-')[:19]:<20} {j.get('n', 0):>6} "
+                f"{_fmt(j.get('p50_ms')):>9} {_fmt(j.get('p75_ms')):>9} {_fmt(j.get('p95_ms')):>9} "
+                f"{_fmt(j.get('long_tasks_mean')):>8} {_fmt(j.get('long_task_ms_p95')):>8} "
+                f"{_fmt(j.get('layout_shift_p75')):>8}"
             )
     for note in data.get("notes") or []:
         typer.echo("")

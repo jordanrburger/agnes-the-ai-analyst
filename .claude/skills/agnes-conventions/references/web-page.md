@@ -85,3 +85,33 @@ Use canonical classes (`.btn`, `.btn-primary`, `.search-input`, `.data-table`,
 - real page: `app/web/templates/admin_users.html:1`
 - route: `app/web/router.py::admin_users_page`
 - contract: `tests/test_design_system_contract.py`
+
+## SPA page (React, web/)
+
+Use this branch ONLY when the page's `web/spa-routes.json` entry exists (or you
+are adding one). Otherwise the Jinja recipe above applies unchanged.
+
+- The shell (`app/web/spa.py`) owns auth, flags, chrome, CSRF and the bootstrap
+  JSON. The React route owns everything inside `#agnes-spa`.
+- What must survive the move is the page's behaviour, not its pixels: every
+  record and field, action, permission, URL and keyboard path of the legacy
+  page. The look is meant to change where pages of one kind converge.
+- The direction is that pages of one kind (index, detail, form) converge on one
+  shared layout instead of each keeping its own. Nothing to import yet: there is
+  no `web/src/patterns/` module and no archetype contract in the spec — the
+  first pages are what such patterns get extracted FROM. Until one exists and is
+  written down, do not invent a one-off layout either.
+- So the rule today is the one in `docs/frontend-spa.md` step 4: copy the legacy
+  page's text, ids, class names and DOM order verbatim and reuse its extracted
+  stylesheet (`app/web/static/css/<page>.css`, listed in the route entry's
+  `stylesheets`). This is how the knowledge-digests pilot is built.
+  `tests/test_design_system_contract.py` applies to that CSS.
+- Data goes through `web/src/api/client.ts` (typed by `schema.d.ts`). A route
+  without a `response_model` types as `unknown`: add the model server-side
+  first, never cast around it.
+- Every flipped page keeps its Jinja twin at `/_legacy<path>`, and
+  `web/gates/parity.spec.ts` + `web/gates/a11y.spec.ts` diff the two. Both skip
+  while no entry is `spa: true`, so the flip is what turns them on — land it
+  only with `frontend-gates` green.
+- Anchors: `app/web/spa.py`, `web/spa-routes.json`,
+  `web/src/routes/__root.tsx`, `docs/frontend-spa.md`.

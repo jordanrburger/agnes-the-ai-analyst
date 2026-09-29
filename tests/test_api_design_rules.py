@@ -156,16 +156,20 @@ _VERB_PATH_ALLOWLIST = frozenset(
         "/api/catalog/profile/{table_name}/refresh",
         # BQ metadata cache refresh — on-demand operator trigger for a single registry row
         "/api/v2/metadata-cache/refresh",
+        # Artifact live-data refresh — enqueues one deduplicated worker job
+        # that re-runs the artifact's queries; same trigger shape as the
+        # profile/metadata-cache refreshes above (the reader host mirrors it).
+        "/api/artifacts/{artifact_id}/data/refresh",
         # Cache warmup — manual trigger (idempotent fire-and-forget)
         "/api/admin/cache-warmup/run",
         # Registry rebuild — fire-and-forget; rebuilds the extract + master
         # views once. Companion to register-table's defer_rebuild (bulk onboarding).
         "/api/admin/registry/rebuild",
-        # Fact-graph collection-stats summary rebuild (TCRD-296 synthesis
+        # Node-graph collection-stats summary rebuild (TCRD-296 synthesis
         # E.21) — same fire-and-forget recompute-in-place shape as the
         # registry rebuild directly above; "rebuild" isn't a state change on
         # a single addressable resource.
-        "/api/admin/facts/stats/rebuild",
+        "/api/admin/graph/stats/rebuild",
         # Store submission rescan — re-runs guardrail scan on an existing submission
         "/api/admin/store/submissions/{submission_id}/rescan",
         # Telemetry export — GET because it streams a report, not a resource collection
@@ -284,6 +288,12 @@ def test_delete_returns_204(spec):
 
 _CREATOR_POST_ALLOWLIST = frozenset(
     {
+        # Chat upload (TEAG-212): POST predates the sibling GET added for the
+        # cross-chat attach picker, and has shipped as 200 (the response
+        # names the on-disk path/table registration outcome, not a distinct
+        # resource id a client would GET back) since before this rule
+        # existed. GET on the same path lists the caller's own uploads.
+        "/api/chat/uploads",
         # Config upserts — update existing config, not create a new resource
         "/api/admin/server-config",
         "/api/sync/settings",
@@ -380,6 +390,11 @@ _PUBLIC_API_PATHS = frozenset(
         # a session/PAT (app/api/sharepoint_webhooks.py). Mirrors app/main.py's
         # own _PUBLIC_API_PATHS.
         "/api/webhooks/sharepoint/{connection_id}",
+        # Inbound agent-trigger receiver — an external system is the caller,
+        # admitted by the trigger's HMAC signature, gated by
+        # agents.inbound_triggers.enabled (app/api/agent_triggers.py).
+        # Mirrors app/main.py's own _PUBLIC_API_PATHS.
+        "/api/v1/triggers/{trigger_id}/fire",
     }
 )
 

@@ -411,6 +411,13 @@ def _notify_agent_response_webhooks(job: dict, status: str) -> None:
         enqueue_job_event_webhooks(agent_id=agent_id, job_id=job["id"], status=status)
     except Exception:
         logger.warning("worker: agent_response webhook notify failed for job %s (non-fatal)", job["id"], exc_info=True)
+    # A run started by a reader's artifact watch also relays its answer to
+    # the watch channel's surface (in-app, Telegram, Slack). Same terminal
+    # seam, same best-effort contract — `enqueue_relay` never raises and is a
+    # no-op for every run a watch did not start.
+    from app.artifacts.watch_delivery import enqueue_relay
+
+    enqueue_relay(job, status)
 
 
 #: Re-exported so existing importers (and tests) keep one name to reach.
@@ -776,6 +783,11 @@ async def _run_one(job: dict, kind: JobKind, worker_id: str, in_flight: dict[str
                 # stale-lease no-op) should close out its own run row — see
                 # `_finalize_extraction_run_for_job`'s docstring.
                 _finalize_extraction_run_for_job(job["id"], job["kind"], str(exc))
+                # An expiry reminder's webhook that finally failed is recorded
+                # on its notice (enqueueing is not delivering). Raise-free.
+                from app.worker.kinds_artifact_expiry import record_webhook_delivery_failed
+
+                record_webhook_delivery_failed(job)
         else:
             # Same ordering rationale as the failure branch above.
             # `handler_result` is the handler's return value — `None` for

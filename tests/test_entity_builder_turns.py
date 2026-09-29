@@ -353,7 +353,7 @@ def test_discarding_a_draft_leaves_for_the_library():
     page = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "skills.html").read_text()
     handler = page.split("t.id === 'sk-discard'", 1)[1].split("\n    }", 1)[0]
 
-    assert "window.location.replace('/library')" in handler, (
+    assert "window.location.replace(HOME.href)" in handler, (
         "discard left the author in the builder, or navigated somewhere it can press Back out of"
     )
     # The STATEMENT, not the prose: the comment above it names `type = null`

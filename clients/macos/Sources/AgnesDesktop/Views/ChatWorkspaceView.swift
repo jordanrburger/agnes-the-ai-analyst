@@ -58,19 +58,17 @@ struct ChatWorkspaceView: View {
 
   private var workspaceHeader: some View {
     HStack(spacing: 14) {
+      // The in-view header — what the user actually reads — must carry the
+      // spec's exact header and subtitle, including the "not a conversation"
+      // disclaimer; the window title bar alone (AgnesDesktopApp's Window
+      // title + .navigationSubtitle) is not enough, since the title bar can
+      // be hidden, in full-screen, or simply not where a user's eyes land
+      // first.
       VStack(alignment: .leading, spacing: 3) {
-        HStack(spacing: 8) {
-          Text("Agent Runs")
-            .font(.system(size: 20, weight: .bold))
-            .foregroundStyle(AgnesTheme.text)
-          Text("MVP v2")
-            .font(.caption.weight(.semibold))
-            .foregroundStyle(AgnesTheme.action)
-            .padding(.horizontal, 7)
-            .padding(.vertical, 3)
-            .background(AgnesTheme.actionTint, in: Capsule())
-        }
-        Text("Inspectable, isolated runs through your local Agnes CLI.")
+        Text(Vocabulary.desktopOneShotRun)
+          .font(AgnesTheme.font(size: 20, weight: .bold, relativeTo: .title2))
+          .foregroundStyle(AgnesTheme.text)
+        Text(Vocabulary.desktopOneShotRunLede)
           .font(.caption)
           .foregroundStyle(AgnesTheme.textMuted)
       }
@@ -133,7 +131,7 @@ struct ChatWorkspaceView: View {
         .frame(width: 18)
       VStack(alignment: .leading, spacing: 3) {
         Text("Each prompt is an isolated run")
-          .font(.system(size: 13, weight: .semibold))
+          .font(AgnesTheme.font(size: 13, weight: .semibold, relativeTo: .body))
           .foregroundStyle(AgnesTheme.text)
         Text(
           "The desktop has no durable or reconnectable CLI session. Cleanup after this one turn is best-effort, runs do not share context, and a real session lifecycle is tracked in #1345."
@@ -152,7 +150,7 @@ struct ChatWorkspaceView: View {
     VStack(spacing: 18) {
       VStack(spacing: 7) {
         Image(systemName: "terminal.fill")
-          .font(.system(size: 28))
+          .font(AgnesTheme.font(size: 28, weight: .regular, relativeTo: .largeTitle))
           .foregroundStyle(AgnesTheme.action)
         Text("Run an Agnes agent")
           .font(.title2.bold())
@@ -202,7 +200,7 @@ struct ChatWorkspaceView: View {
 
         TextField("agent slug", text: $model.agentSlug)
           .textFieldStyle(.plain)
-          .font(.system(size: 12, design: .monospaced))
+          .font(AgnesTheme.monoFont(size: 12, relativeTo: .footnote))
           .padding(.horizontal, 9)
           .frame(height: 30)
           .background(AgnesTheme.surfaceMuted, in: RoundedRectangle(cornerRadius: 7))
@@ -218,7 +216,7 @@ struct ChatWorkspaceView: View {
       }
 
       TextEditor(text: $model.prompt)
-        .font(.system(size: 14))
+        .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .body))
         .scrollContentBackground(.hidden)
         .frame(minHeight: 64, maxHeight: 112)
         .padding(9)
@@ -520,7 +518,7 @@ private struct AgentRunCard: View {
           .tracking(1)
           .foregroundStyle(AgnesTheme.textMuted)
         Text(run.prompt)
-          .font(.system(size: 14))
+          .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .body))
           .foregroundStyle(AgnesTheme.text)
           .textSelection(.enabled)
       }
@@ -551,7 +549,7 @@ private struct AgentRunCard: View {
             AgentMarkdownView(markdown: result.answer)
           }
         }
-        .font(.system(size: 14))
+        .font(AgnesTheme.font(size: 14, weight: .regular, relativeTo: .body))
 
         if !result.toolNames.isEmpty {
           HStack(spacing: 7) {
@@ -594,131 +592,6 @@ private struct AgentRunCard: View {
     case .failed: .red
     case .truncated, .stopped: .orange
     }
-  }
-}
-
-private struct InspectorHeading: View {
-  let title: String
-  let subtitle: String
-
-  var body: some View {
-    VStack(alignment: .leading, spacing: 3) {
-      Text(title)
-        .font(.headline)
-        .foregroundStyle(AgnesTheme.text)
-      Text(subtitle)
-        .font(.caption2.monospaced())
-        .foregroundStyle(AgnesTheme.textMuted)
-        .textSelection(.enabled)
-    }
-    .frame(maxWidth: .infinity, alignment: .leading)
-  }
-}
-
-private struct InspectorMetric: View {
-  let label: String
-  let value: String
-
-  var body: some View {
-    HStack(alignment: .firstTextBaseline) {
-      Text(label)
-        .foregroundStyle(AgnesTheme.textMuted)
-      Spacer()
-      Text(value)
-        .font(.caption.monospaced())
-        .foregroundStyle(AgnesTheme.textSecondary)
-        .multilineTextAlignment(.trailing)
-        .textSelection(.enabled)
-    }
-    .font(.caption)
-  }
-}
-
-private struct InspectorEventRow: View {
-  let event: AgentRunEvent
-
-  var body: some View {
-    HStack(alignment: .top, spacing: 9) {
-      Image(systemName: icon)
-        .foregroundStyle(color)
-        .frame(width: 16)
-      VStack(alignment: .leading, spacing: 2) {
-        Text(event.title)
-          .font(.caption.weight(.semibold))
-          .foregroundStyle(AgnesTheme.text)
-        if let detail = event.detail {
-          Text(detail)
-            .font(.caption2.monospaced())
-            .foregroundStyle(AgnesTheme.textMuted)
-            .lineLimit(3)
-            .textSelection(.enabled)
-        }
-      }
-      Spacer(minLength: 0)
-      Text("#\(event.sequence)")
-        .font(.caption2.monospacedDigit())
-        .foregroundStyle(AgnesTheme.textMuted)
-    }
-  }
-
-  private var icon: String {
-    switch event.type {
-    case "TOOL_CALL_START": "wrench.and.screwdriver"
-    case "TOOL_CALL_END": "checkmark.circle"
-    case "RUN_ERROR": "exclamationmark.triangle"
-    case "RUN_FINISHED": "flag.checkered"
-    default: "circle.fill"
-    }
-  }
-
-  private var color: Color {
-    switch event.type {
-    case "RUN_ERROR": .red
-    case "RUN_FINISHED", "TOOL_CALL_END": .green
-    case "TOOL_CALL_START": AgnesTheme.action
-    default: AgnesTheme.textMuted
-    }
-  }
-}
-
-private struct CodeBlock: View {
-  let text: String
-
-  var body: some View {
-    ScrollView([.horizontal, .vertical]) {
-      Text(text)
-        .font(.system(size: 11, design: .monospaced))
-        .foregroundStyle(Color(red: 203 / 255, green: 213 / 255, blue: 225 / 255))
-        .textSelection(.enabled)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(12)
-    }
-    .background(Color(red: 15 / 255, green: 23 / 255, blue: 42 / 255))
-    .clipShape(RoundedRectangle(cornerRadius: 9))
-    .overlay { RoundedRectangle(cornerRadius: 9).stroke(Color.white.opacity(0.08)) }
-  }
-}
-
-private struct InspectorEmpty: View {
-  let icon: String
-  let title: String
-  let message: String
-
-  var body: some View {
-    VStack(spacing: 9) {
-      Image(systemName: icon)
-        .font(.system(size: 25))
-        .foregroundStyle(AgnesTheme.textMuted)
-      Text(title)
-        .font(.headline)
-        .foregroundStyle(AgnesTheme.text)
-      Text(message)
-        .font(.caption)
-        .foregroundStyle(AgnesTheme.textMuted)
-        .multilineTextAlignment(.center)
-    }
-    .frame(maxWidth: .infinity, maxHeight: .infinity)
-    .padding(24)
   }
 }
 

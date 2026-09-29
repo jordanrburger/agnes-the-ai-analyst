@@ -53,6 +53,33 @@ def test_items_carry_the_wire_shape():
         assert isinstance(item["sources"], list)
 
 
+def test_zero_task_copy_is_white_label_safe(monkeypatch):
+    """TEAG-215 brand sweep: the zero-state starters' `description`/`text`
+    named the product literally ("Agnes") instead of the configured brand —
+    the same class of bug fixed in app/chat/runner.py's no-answer notice and
+    the chat_errors.js/chat_dashboard.js/chat_session_status.js sweep. A
+    white-labeled instance's own brand must appear here too, and the
+    unconfigured default must still read "Agnes" (nothing regresses for an
+    instance that never set one)."""
+    monkeypatch.setenv("AGNES_INSTANCE_BRAND_SHORT", "Acme IQ")
+    admin = build_suggestions(_auth(True), {"tables_total": 0, "is_admin": True})["items"]
+    member = build_suggestions(_auth(), {"tables_total": 0, "is_admin": False})["items"]
+    by_id = {i["id"]: i for i in admin + member}
+    assert by_id["zero-how-to-connect"]["description"] == "What Acme IQ needs from your warehouse, and in what order"
+    assert by_id["zero-what-possible"]["description"] == "What Acme IQ can answer once data is connected"
+    assert "Acme IQ" in by_id["zero-get-access"]["action"]["text"]
+    for item in admin + member:
+        assert "Agnes" not in item["description"]
+        assert "Agnes" not in item["action"]["text"]
+
+
+def test_zero_task_copy_defaults_to_agnes_when_unconfigured(monkeypatch):
+    monkeypatch.delenv("AGNES_INSTANCE_BRAND_SHORT", raising=False)
+    admin = build_suggestions(_auth(True), {"tables_total": 0, "is_admin": True})["items"]
+    by_id = {i["id"]: i for i in admin}
+    assert by_id["zero-how-to-connect"]["description"] == "What Agnes needs from your warehouse, and in what order"
+
+
 def test_every_task_set_uses_a_known_icon_key():
     """M1 (review round 1): the wire shape's icon vocabulary (ICON_KEYS) is a
     closed vocabulary only by convention — nothing validated `_ADMIN_TASKS` /

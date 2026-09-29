@@ -12,10 +12,10 @@ from unittest.mock import MagicMock, patch
 
 import httpx
 import pytest
-from typer.testing import CliRunner
 
 from cli.client import error_detail, error_detail_object
 from cli.main import app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 

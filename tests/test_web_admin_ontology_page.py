@@ -65,10 +65,10 @@ def test_non_admin_403(seeded_app):
 
 
 def test_admin_facts_disabled_renders_explanatory_empty_state(seeded_app, monkeypatch):
-    monkeypatch.delenv("AGNES_FACTS_ENABLED", raising=False)
+    monkeypatch.delenv("AGNES_GRAPH_ENABLED", raising=False)
     r = seeded_app["client"].get("/admin/ontology", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
-    assert "facts.enabled" in r.text
+    assert "graph.enabled" in r.text
     # The builder shell itself must not render when the feature is off.
     assert 'id="ont-app"' not in r.text
 
@@ -76,7 +76,7 @@ def test_admin_facts_disabled_renders_explanatory_empty_state(seeded_app, monkey
 def test_admin_facts_enabled_duckdb_backend_renders_postgres_empty_state(seeded_app, monkeypatch):
     """Draft persistence is PG-only (A3 ratchet) -- on a DuckDB-backed
     instance the page must say so, not crash or render a dead-end builder."""
-    monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
     r = seeded_app["client"].get("/admin/ontology", headers=_auth(seeded_app["admin_token"]))
     assert r.status_code == 200
     assert "Postgres" in r.text

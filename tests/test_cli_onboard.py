@@ -22,10 +22,10 @@ from pathlib import Path
 
 import pytest
 import typer
-from typer.testing import CliRunner
 
 import cli.commands.onboard as onb
 from cli.commands.onboard import onboard_app
+from tests._cli import CliRunner
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -271,7 +271,7 @@ def test_connectors_section_lists_available_connectors(tmp_path, monkeypatch, st
     assert "Asana" in out
     assert "Tasks and projects." in out
     # The follow-up hint points at surfaces that exist on every install.
-    assert "agnes connectors show" in out
+    assert "agnes tools show" in out
 
 
 def test_connectors_section_skipped_when_the_api_fails(tmp_path, monkeypatch, stubbed):
@@ -281,6 +281,22 @@ def test_connectors_section_skipped_when_the_api_fails(tmp_path, monkeypatch, st
     # No empty "this instance offers nothing" section (the tmp_path name can
     # itself contain the word, so match the section header, not the word).
     assert "Available connectors" not in _clean(result.output)
+
+
+def test_summary_mentions_shell_completion(tmp_path, stubbed):
+    result = runner.invoke(onboard_app, ["--workspace", str(tmp_path)])
+    out = _clean(result.output)
+    assert "agnes --install-completion" in out
+    # The optional tip must not displace the handoff as the final instruction.
+    last_line = [line for line in out.splitlines() if line.strip()][-1]
+    assert "--install-completion" not in last_line
+    assert out.index("--install-completion") < out.index(onb._handoff_text(tmp_path, "ok", []).splitlines()[0])
+
+
+def test_json_report_omits_completion_tip(tmp_path, stubbed):
+    result = runner.invoke(onboard_app, ["--workspace", str(tmp_path), "--json"])
+    assert result.exit_code == 0, result.output
+    assert "--install-completion" not in result.stdout
 
 
 # --------------------------------------------------------------------------- #
@@ -551,10 +567,12 @@ def test_onboard_is_a_maintenance_command():
     assert "onboard" in _MAINTENANCE_COMMANDS
 
 
-def test_singular_connector_alias_is_registered():
-    """The thin-install-prompt design names `agnes connector list`; it aliases
-    the same Typer as `agnes connectors`."""
-    assert {"connector", "connectors"} <= _registered_group_names()
+def test_the_retired_connector_spellings_are_not_registered():
+    """`agnes tools` is the one name; `connector`/`connectors` were deprecated
+    aliases and are gone."""
+    names = _registered_group_names()
+    assert "tools" in names
+    assert not {"connector", "connectors"} & names
 
 
 def test_no_secret_ever_reaches_the_output(tmp_path, monkeypatch, stubbed):
@@ -1091,7 +1109,7 @@ class TestInitSetupCodePrecedence:
 
         monkeypatch.setattr("cli.commands.auth.exchange_cli_auth_code", _fake_exchange)
 
-        from typer.testing import CliRunner
+        from tests._cli import CliRunner
 
         runner2 = CliRunner()
         result = runner2.invoke(
@@ -1122,7 +1140,7 @@ class TestInitSetupCodePrecedence:
 
         monkeypatch.setattr("cli.commands.auth.exchange_cli_auth_code", _fake_exchange)
 
-        from typer.testing import CliRunner
+        from tests._cli import CliRunner
 
         runner2 = CliRunner()
         result = runner2.invoke(
@@ -1160,7 +1178,7 @@ class TestInitSetupCodePrecedence:
 
         monkeypatch.setattr("cli.commands.auth.exchange_cli_auth_code", _fake_exchange)
 
-        from typer.testing import CliRunner
+        from tests._cli import CliRunner
 
         runner2 = CliRunner()
         result = runner2.invoke(

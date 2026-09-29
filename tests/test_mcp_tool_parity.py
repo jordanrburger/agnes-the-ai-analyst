@@ -510,6 +510,8 @@ _TITLE_VERBS = {
     # was simply missing these two, same reasoning as detach/reattach above.
     "declare",
     "append",
+    # External outcomes (autonomous-coding-agents §G) — `agent_run_report_outcome`.
+    "report",
 }
 
 
@@ -641,7 +643,7 @@ def test_fact_edges_is_a_registered_foundation_tool():
     it on every transport."""
     from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
 
-    assert "fact_edges" in FOUNDATION_TOOL_NAMES
+    assert "graph_edges" in FOUNDATION_TOOL_NAMES
 
 
 def test_collection_get_reads_the_files_endpoint_on_both_servers():

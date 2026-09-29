@@ -211,9 +211,9 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "The unattended ANALYST onboarding layer: all four guided coach-mark "
-            "tours (the welcome walkthrough on /chat, the /agents and Connect cards, "
-            "the skill-builder mark) and the analyst checklist card in the rail foot, "
+            "The unattended ANALYST onboarding layer: the three guided coach-mark "
+            "tours (the welcome walkthrough on /chat, the /agents and Connect cards) "
+            "and the analyst checklist card in the rail foot, "
             "with its popover, its replay control and the profile menu's 'Start over "
             "onboarding' entry. The ADMIN setup chain is a different card and is not "
             "affected — an operator silencing the walkthrough keeps their own "
@@ -225,6 +225,67 @@ SWITCHES: tuple[Switch, ...] = (
             "where they were. Deliberately NOT covered: the chat's own greeting and "
             "the empty-Stack question that recommends data packages, which answer a "
             "user's question rather than narrating over it."
+        ),
+    ),
+    Switch(
+        name="chat_stream_block_sealing",
+        config_keys=("features", "chat_stream_block_sealing"),
+        # No environment override: a NEW knob is changed by an admin on the
+        # running instance (CLAUDE.md → "New configuration values"), so the
+        # overlay and instance.yaml are its only sources. The resolver and
+        # the /admin flag list both skip an empty name.
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "How the web chat paints a streaming answer. ON (the default): a "
+            "markdown block that has closed — block structure ends at a blank "
+            "line outside a code fence — is rendered once and kept, and each "
+            "tick re-renders only the open tail, so a long answer costs linear "
+            "parse work and the finished part of the bubble is never rebuilt. "
+            "OFF: the pre-existing painter, which hands the whole accumulated "
+            "answer to the markdown renderer on every tick and replaces every "
+            "node of the bubble — quadratic in the answer's length, kept as a "
+            "kill switch in case a streamed answer renders wrongly under "
+            "sealing. Both paths go through the same sanitizing renderer and "
+            "the finished bubble is always repainted whole at the end of the "
+            "turn, so the switch changes WHEN a block is painted, never what. "
+            "The /chat route stamps the value on the page, so a flip reaches "
+            "every chat opened after the save without a restart; a tab that is "
+            "already open keeps the painter it loaded with until it reloads. "
+            "The gate is web/gates/chat-stream.spec.ts."
+        ),
+    ),
+    Switch(
+        name="web_journey_metrics",
+        config_keys=("features", "web_journey_metrics"),
+        # No environment override — same rule as its neighbour above: a new
+        # knob is changed by an admin on the running instance, so the overlay
+        # and instance.yaml are its only sources.
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Whether the web chat measures four client-side journeys — "
+            "chat_load, chat_new, chat_open, chat_first_token — and posts "
+            "their timings (duration, long-task count/time, layout shift; no "
+            "content, no user id) to POST /api/telemetry/web-journeys. ON by "
+            "default. The /chat route stamps the effective value on the page "
+            "as data-web-journey-metrics, gated by BOTH this switch and the "
+            "app-state backend being Postgres (the ingest route and its "
+            "storage are PG-only, A3), so the JS sends nothing on a DuckDB "
+            "instance even with the switch on. Off hides the client-side "
+            "measurement only; an admin already reads the aggregated p50/p75/"
+            "p95 at GET /api/admin/telemetry/web-journeys "
+            "(`agnes admin telemetry web-journeys`). A flip reaches every "
+            "chat opened after the save without a restart; a tab already open "
+            "keeps the value it loaded with until it reloads."
         ),
     ),
     Switch(
@@ -404,6 +465,27 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="artifacts",
+        config_keys=("artifacts", "enabled"),
+        env_var="AGNES_ARTIFACTS_ENABLED",
+        kind="bool",
+        default=False,
+        effect="restart",
+        category="product",
+        editable=False,
+        lock_reason=(
+            "Artifacts need a dedicated reader host (`artifacts.host`, a DNS name "
+            "under the instance's wildcard) and an object-store bucket "
+            "(`artifacts.object_store.bucket`); flipping the flag without them fails "
+            "startup. Configure both in instance.yaml and restart."
+        ),
+        description=(
+            "Artifacts: self-contained HTML/Markdown documents published at a stable "
+            "link on a dedicated host, with versions, comments, Reader/Commenter/Editor roles "
+            "and design systems. Off by default."
+        ),
+    ),
+    Switch(
         name="library_show_unverified_trust",
         config_keys=("library", "show_unverified_trust"),
         env_var="AGNES_LIBRARY_SHOW_UNVERIFIED_TRUST",
@@ -451,6 +533,23 @@ SWITCHES: tuple[Switch, ...] = (
             "/library?scope=available, ?section=data_package and ?section=memory_domain, and "
             "the Library row itself highlights for all three while their own rows are hidden. "
             "Turn on for an instance whose analysts don't already know those query strings."
+        ),
+    ),
+    Switch(
+        name="named_browse_destinations",
+        config_keys=("instance", "named_browse_destinations"),
+        env_var="AGNES_NAMED_BROWSE_DESTINATIONS",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Named browse destinations instead of a single Library: the rail draws Marketplace, "
+            "Data Packages and Memory as their own pages (not Library bands), Library narrows to "
+            "files and apps, and Activity center joins the rail. Off by default: the rail and "
+            "/library render exactly as they do today. Takes precedence over `rail_library_bands` "
+            "when both are on, since the three band rows would otherwise duplicate the named pages."
         ),
     ),
     Switch(
@@ -634,28 +733,6 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="keboola_skip_unchanged",
-        config_keys=("data_source", "keboola", "skip_unchanged"),
-        env_var="AGNES_KEBOOLA_SKIP_UNCHANGED",
-        kind="bool",
-        default=True,
-        effect="live",
-        category="operations",
-        editable=True,
-        description=(
-            "On the scheduled sync, ask Keboola Storage whether a due local table has changed "
-            "since its parquet was extracted (lastImportDate / lastChangeDate vs the extract's "
-            "own extracted_at) and skip the download when nothing upstream is newer — one "
-            "bucket listing per tick instead of one export per table, so a short schedule "
-            "(every 5m) is cheap and a table is fresh within one interval of the flow that "
-            "loads it. On by default as a documented exception to default-off: it adds no "
-            "surface, the same tables end up with the same data, and every doubt (no "
-            "extract yet, alias table, listing failed, last sync errored) resolves to "
-            "extracting. Explicit triggers (POST /api/sync/trigger with tables=[...]) always "
-            "extract. Turn off to re-download every due table on every tick as before."
-        ),
-    ),
-    Switch(
         name="microsoft_group_sync",
         config_keys=("auth", "microsoft", "group_sync_enabled"),
         env_var="AGNES_MICROSOFT_GROUP_SYNC_ENABLED",
@@ -744,6 +821,28 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="agent_inbound_triggers",
+        config_keys=("agents", "inbound_triggers", "enabled"),
+        env_var="AGNES_AGENT_INBOUND_TRIGGERS_ENABLED",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=False,
+        lock_reason=(
+            "Deliberate security lock: this switch opens an endpoint that starts agent runs "
+            "without a session credential (admission is only each trigger's HMAC signature). "
+            "Turn it on in instance.yaml (agents.inbound_triggers.enabled) or via "
+            "AGNES_AGENT_INBOUND_TRIGGERS_ENABLED, not from the admin UI."
+        ),
+        description=(
+            "Inbound agent triggers — the public POST /api/v1/triggers/{trigger_id}/fire "
+            "endpoint that starts an unattended agent run from a signed webhook (agnes, "
+            "github or linear verifier). Off: every fire URL answers 404; owners can still "
+            "create and manage triggers. Needs the Postgres app-state backend."
+        ),
+    ),
+    Switch(
         name="access_policies",
         config_keys=("access_policies", "enabled"),
         env_var="AGNES_ACCESS_POLICIES_ENABLED",
@@ -786,16 +885,16 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="facts",
-        config_keys=("facts", "enabled"),
-        env_var="AGNES_FACTS_ENABLED",
+        name="graph",
+        config_keys=("graph", "enabled"),
+        env_var="AGNES_GRAPH_ENABLED",
         kind="bool",
         default=False,
         effect="live",
         category="product",
         editable=True,
         description=(
-            "Fact graph over Collections — typed subjects (facts/edges) extracted from "
+            "Node graph over Collections — typed subjects (facts/edges) extracted from "
             "Collections documents, each claim carrying its evidencing document, verbatim "
             "quote and date; visibility is enforced per-caller from readable collection "
             "grants. Postgres-only (A3 ratchet) — a DuckDB-backed instance answers a typed "
@@ -805,9 +904,9 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
-        name="facts_visibility_mode",
-        config_keys=("facts", "visibility_mode"),
-        env_var="AGNES_FACTS_VISIBILITY_MODE",
+        name="graph_visibility_mode",
+        config_keys=("graph", "visibility_mode"),
+        env_var="AGNES_GRAPH_VISIBILITY_MODE",
         kind="select",
         options=("any_evidence", "all_evidence"),
         default="any_evidence",
@@ -815,7 +914,7 @@ SWITCHES: tuple[Switch, ...] = (
         category="product",
         editable=True,
         description=(
-            "Fact-graph subject existence rule (design doc §4): `any_evidence` — a "
+            "Node-graph subject existence rule (design doc §4): `any_evidence` — a "
             "subject is visible if AT LEAST ONE of its claims is in a readable "
             "collection (default). `all_evidence` — visible only if ALL of its claims "
             "are readable; hides strictly more within one grant snapshot. Facts and "
@@ -852,13 +951,13 @@ SWITCHES: tuple[Switch, ...] = (
             "The LLM stage of the built-in extraction pipeline "
             "(connectors/sharepoint/facts_extraction.py) — after a successful crawl, read "
             "each newly ingested prose document and turn it into evidence-carrying graph "
-            "facts, shipped through the same POST /api/facts/ingest contract an external "
+            "facts, shipped through the same POST /api/graph/ingest contract an external "
             "producer would use. A COST switch, which is why it is off by default and "
             "separate from `sharepoint.enabled`: this is the only stage that spends model "
             "tokens per document — a live 187-document pass measured $0.0542/document on the "
             "default Haiku-class model, roughly 3x on Sonnet; re-measure rather than trust "
             "either figure blindly (see "
-            "config/instance.yaml.example next to this key). Needs `facts.enabled` too: with "
+            "config/instance.yaml.example next to this key). Needs `graph.enabled` too: with "
             "the fact-graph surface off the pass is skipped rather than writing claims no "
             "endpoint would serve. Spreadsheets and CSVs are never sent (deterministic "
             "converters own structured data), and a re-run re-extracts only documents whose "
@@ -912,6 +1011,26 @@ SWITCHES: tuple[Switch, ...] = (
             "Hours between SharePoint ACL sync runs (scope + zone root permission "
             "re-reads). The source-side revocation window is at most this long. "
             "Read by the scheduler sidecar at startup."
+        ),
+    ),
+    Switch(
+        name="activity_leaderboard",
+        config_keys=("instance", "activity_leaderboard"),
+        env_var="AGNES_ACTIVITY_LEADERBOARD",
+        kind="bool",
+        default=False,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Add a top-10 leaderboard and per-team participation panel to the bottom "
+            "of /me/activity, ranked by active days in the selected period. Off by "
+            "default: it names colleagues and their teams, which is a deliberate "
+            "opt-in for an instance culture that wants gamified engagement, not a "
+            "default every workspace should get. The caller's own numbers (active "
+            "days, sessions, prompt counts) keep showing in the 'Your activity' "
+            "strip regardless of this switch — only the cross-user ranking and team "
+            "roll-up are gated."
         ),
     ),
     Switch(
@@ -986,13 +1105,28 @@ def switch_value(name: str) -> Any:
     # `src/analytics_backend.py::resolve_analytics_backend_name`.
     import os
 
-    from app.instance_config import coerce_flag_value, get_value
+    from app.instance_config import (
+        LEGACY_ENV_VARS,
+        _warn_legacy_once,
+        coerce_flag_value,
+        get_value_with_legacy,
+    )
 
     raw: Any = None
     if switch.env_var:
         raw = os.environ.get(switch.env_var)
+        if raw is None and switch.env_var in LEGACY_ENV_VARS:
+            # Retired spelling — see app.instance_config.LEGACY_ENV_VARS. The
+            # YAML fallback below warns via `get_value_with_legacy`; this
+            # branch has to warn for itself, or an operator who exported ONLY
+            # the retired variable is never told to rename it before the
+            # compatibility window closes.
+            legacy_env = LEGACY_ENV_VARS[switch.env_var]
+            raw = os.environ.get(legacy_env)
+            if raw is not None:
+                _warn_legacy_once(legacy_env, switch.env_var)
     if raw is None and switch.config_keys:
-        raw = get_value(*switch.config_keys, default=None)
+        raw = get_value_with_legacy(*switch.config_keys, default=None)
     if raw is None:
         return switch.default
 

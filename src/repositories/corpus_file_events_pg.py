@@ -11,7 +11,7 @@ that factory call raises ``RequiresPostgresBackend`` (translated to a
 from ``app/api/collections.py``'s upload/delete handlers on EVERY backend —
 those call sites wrap it in a best-effort try/except so a DuckDB-backed
 instance's upload/delete path never breaks over this table not existing
-there (mirrors ``facts_ingest_runs``'s own best-effort report write).
+there (mirrors ``graph_ingest_runs``'s own best-effort report write).
 """
 
 from __future__ import annotations

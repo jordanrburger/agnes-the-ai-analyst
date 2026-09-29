@@ -21,7 +21,7 @@ import typer
 from cli.config import _config_dir, get_server_url
 from cli.lib.hooks import maybe_refresh_claude_hooks
 from cli.update_check import UpdateInfo, check, format_outdated_notice
-from cli.upgrade_status import record_outcome
+from cli.upgrade_status import record_outcome, stage_pending_hint
 from cli.win_app_control import block_reason, is_app_control_block
 from cli.win_app_control import hint as app_control_hint
 
@@ -587,6 +587,16 @@ def _spawn_windows_deferred_update(info: UpdateInfo, prior_meta: dict, *, quiet:
         )
     except OSError:
         return False
+    # Record the from -> to pair now, at hand-off, rather than waiting for
+    # the detached helper to report success later: the helper runs after
+    # this process exits and — unlike every other outcome recorder in this
+    # module — has no way back into `cli.upgrade_status` (it deliberately
+    # imports nothing from `cli`, see its own module docstring), so if it
+    # crashes before writing its own outcome the hint would otherwise never
+    # exist at all. `_win_deferred_update.py::_write_status` merges into
+    # this rather than overwriting the file, so the pair survives the
+    # helper's own later write.
+    stage_pending_hint(info.installed, info.latest)
     return True
 
 
@@ -926,7 +936,11 @@ def _do_install_with_smoke_and_rollback(info: UpdateInfo, *, quiet: bool) -> int
                 cache_meta = _record_wheel_cache(info.latest, dl, info.download_url)
     _record_last_known_good_meta({"download_url": info.download_url, "version": info.latest, **cache_meta})
     _invalidate_update_cache()
-    record_outcome(success=True)  # clears any prior failure reason + resets counter
+    # Clears any prior failure reason + resets the counter, and records the
+    # from -> to version pair as a pending "what's new" hint for the next
+    # interactive, human-facing command (`agnes update`'s summary, `agnes
+    # statusline`) — see `cli/upgrade_status.py::pending_changelog_hint`.
+    record_outcome(success=True, from_version=info.installed, to_version=info.latest)
     if not quiet:
         typer.echo(f"agnes self-upgrade: installed {info.latest}", err=True)
     return _INSTALL_OK

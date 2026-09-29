@@ -1,0 +1,1630 @@
+"""`agnes artifact …` — CLI over the Artifacts REST surface (plan Task 9).
+
+Every subcommand is a thin 1:1 wrapper around one `/api/artifacts*` route
+(`app/api/artifacts.py`, `app/api/artifact_comments.py`) plus the
+artifact axis of the generic sharing endpoint (`app/api/sharing.py`).
+No business logic lives here — the server is the single source of truth for
+levels, quotas and state transitions; this module only shapes CLI flags into
+the JSON body the route expects and renders the JSON response back.
+
+Error rendering: the Artifacts error envelope is always
+``{"error": <code>, "message": <prose>, "hint": <next step>?}`` (nested under
+``detail`` — see ``src/artifacts/errors.py::ArtifactError.as_dict``),
+except the A3 PG-first-ratchet ``501`` which puts ``error``/``feature`` at the
+TOP level and ``detail`` is a plain string (``app/main.py``'s
+``RequiresPostgresBackend`` handler). :func:`_fail` renders both shapes.
+"""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+import typer
+
+from cli.client import api_delete, api_get, api_patch, api_post, api_put
+from cli.query_hints import artifact_not_found_hint
+from src.artifacts.reader_menu import READER_MENU_ITEMS
+
+artifact_app = typer.Typer(help="Publish and manage self-contained HTML/Markdown artifacts", no_args_is_help=True)
+
+_BASE = "/api/artifacts"
+
+
+def _resolve_ref(ctx: typer.Context, value: str) -> str:
+    """An artifact id, a share id or a link -> the artifact's API id.
+
+    Every command's artifact argument runs through here, so "here is
+    Pavel's link" works on all of them. Parsing is
+    :func:`src.artifacts.refs.parse_artifact_ref`; a share id is turned into
+    the id by the read-gated ``GET /api/artifacts/by-share/{share_id}``. A
+    bare token may be either (both have the same shape), so it is tried as a
+    share id first and used as the id when that finds nothing.
+    """
+    from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
+
+    if ctx.resilient_parsing or value is None:
+        return value
+    try:
+        kind, token = parse_artifact_ref(value)
+    except ArtifactRefError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    if kind == "id":
+        return token
+    resp = api_get(f"{_BASE}/by-share/{token}")
+    if resp.status_code == 200:
+        return str(resp.json().get("id") or token)
+    if resp.status_code == 404 and kind == "bare":
+        return token
+    _fail(resp, ref=value)
+    return token  # unreachable: _fail exits
+
+
+def _ref_as_given(ctx: typer.Context, value: str) -> str:
+    """An artifact id, share id or link -> the token it names, UNresolved.
+
+    For ``read`` and ``query`` only: their routes take the id or the share
+    id, and open a public link only when addressed by its CURRENT share id
+    (``app/artifacts/access.py::agent_read_level``) — trading a link for the
+    internal id (:func:`_resolve_ref`) would lose exactly that."""
+    from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
+
+    if ctx.resilient_parsing or value is None:
+        return value
+    try:
+        return parse_artifact_ref(value)[1]
+    except ArtifactRefError as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(2) from exc
+
+
+#: The artifact argument every command takes: an id, a share id or a link.
+_ARTIFACT_REF = typer.Argument(
+    ...,
+    metavar="ARTIFACT",
+    callback=_resolve_ref,
+    help="Artifact id, share id, or link (https://<reader host>/p/<share_id>)",
+)
+
+#: ``read`` / ``query``: the same argument, passed to the route as given.
+_ARTIFACT_REF_AS_GIVEN = typer.Argument(
+    ...,
+    metavar="ARTIFACT",
+    callback=_ref_as_given,
+    help="Artifact id, share id, or link (https://<reader host>/p/<share_id>)",
+)
+
+#: A first ``viewer``-mode read computes the caller's own rows by running
+#: every published query inline, which can take minutes.
+_QUERY_TIMEOUT_S = 300.0
+
+
+def _fail(resp, *, ref: str | None = None) -> None:
+    """Render a non-2xx response and exit(1). See module docstring for the
+    two envelope shapes this has to handle."""
+    try:
+        body = resp.json()
+    except Exception:  # noqa: BLE001 — error rendering must never itself crash
+        body = None
+    detail = body.get("detail") if isinstance(body, dict) else None
+    if isinstance(detail, dict):
+        message = detail.get("message") or detail.get("error") or f"HTTP {resp.status_code}"
+        typer.echo(f"Error: {message} (HTTP {resp.status_code})", err=True)
+        hint = detail.get("hint")
+        if hint:
+            typer.echo(f"  hint: {hint}", err=True)
+    elif isinstance(detail, str) and detail:
+        typer.echo(f"Error: {detail} (HTTP {resp.status_code})", err=True)
+    elif isinstance(body, dict) and body.get("error"):
+        typer.echo(f"Error: {body['error']} (HTTP {resp.status_code})", err=True)
+    else:
+        typer.echo(f"Error (HTTP {resp.status_code}): {resp.text or ''}", err=True)
+    if resp.status_code == 404 and ref is not None:
+        typer.echo(artifact_not_found_hint(ref), err=True)
+    raise typer.Exit(1)
+
+
+def _content_body(html: Path | None, markdown: Path | None, markdown_source: Path | None) -> dict:
+    if (html is None) == (markdown is None):
+        typer.echo("Send exactly one of --html or --markdown.", err=True)
+        raise typer.Exit(2)
+    body: dict[str, Any] = {}
+    if html is not None:
+        body["html"] = html.read_text(encoding="utf-8")
+    else:
+        body["markdown"] = markdown.read_text(encoding="utf-8")
+    if markdown_source is not None:
+        body["markdown_source"] = markdown_source.read_text(encoding="utf-8")
+    return body
+
+
+def _print_publish_result(row: dict, *, as_json: bool) -> None:
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    url = row.get("url")
+    typer.echo(f"id={row.get('id')} title={row.get('title')!r} head_version={row.get('head_version')}")
+    if url:
+        typer.echo(url)
+
+
+def _queries_body(queries: Path | None) -> list[dict] | None:
+    """Read ``--queries FILE.json`` — ``{"schema": 1, "queries": [...]}`` per
+    spec §2.2 — and return the list the REST body's ``queries`` field wants.
+    Server-side validation (``src/artifacts/queries.py``) is the source of
+    truth; this only parses the file and extracts the array."""
+    if queries is None:
+        return None
+    try:
+        data = json.loads(queries.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError) as exc:
+        typer.echo(f"Could not read --queries {queries}: {exc}", err=True)
+        raise typer.Exit(2) from exc
+    if isinstance(data, dict) and "queries" in data:
+        return data["queries"]
+    if isinstance(data, list):
+        return data
+    typer.echo('--queries file must be {"schema": 1, "queries": [...]} or a bare array.', err=True)
+    raise typer.Exit(2)
+
+
+def _summary_text(summary: str | None, summary_file: Path | None) -> str | None:
+    """``--summary TEXT`` or ``--summary-file FILE`` — never both."""
+    if summary is not None and summary_file is not None:
+        typer.echo("Send one of --summary or --summary-file, not both.", err=True)
+        raise typer.Exit(2)
+    if summary_file is not None:
+        return summary_file.read_text(encoding="utf-8")
+    return summary
+
+
+def _keywords_list(keywords: str | None) -> list[str] | None:
+    """``--keywords a,b,c`` as a list; the server trims, lower-cases and
+    de-duplicates, so this only splits."""
+    if keywords is None:
+        return None
+    return [k for k in (part.strip() for part in keywords.split(",")) if k]
+
+
+def _add_summary(body: dict, summary: str | None, summary_file: Path | None, keywords: str | None) -> None:
+    text = _summary_text(summary, summary_file)
+    if text is not None:
+        body["summary"] = text
+    kw = _keywords_list(keywords)
+    if kw is not None:
+        body["keywords"] = kw
+
+
+_SUMMARY_HELP = "One or two sentences about this version — shown in the list and searched"
+_SUMMARY_FILE_HELP = "Read the summary from a file"
+_KEYWORDS_HELP = "Comma-separated search keywords, e.g. revenue,q3"
+
+
+@artifact_app.command("create")
+def create(
+    html: Path | None = typer.Option(None, "--html", exists=True, dir_okay=False, help="HTML source file"),
+    markdown: Path | None = typer.Option(None, "--markdown", exists=True, dir_okay=False, help="Markdown source file"),
+    markdown_source: Path | None = typer.Option(
+        None, "--markdown-source", exists=True, dir_okay=False, help="Original Markdown, kept alongside --html"
+    ),
+    title: str | None = typer.Option(None, "--title"),
+    visibility: str | None = typer.Option(None, "--visibility", help="instance | public"),
+    audience: str | None = typer.Option(None, "--audience", help="everyone | shared"),
+    comments_open: bool | None = typer.Option(
+        None, "--comments-open/--comments-limited", help="Anyone who can open it may comment (default on)"
+    ),
+    comments_visible: bool | None = typer.Option(
+        None, "--comments-visible/--comments-private", help="Comments visible to everyone who can open it (default on)"
+    ),
+    password: bool = typer.Option(False, "--password", help="Prompt (hidden) for a password (public links only)"),
+    design_system: str | None = typer.Option(
+        None, "--design-system", help="Design system version: <id or slug>@<version> (the @<version> is required)"
+    ),
+    queries: Path | None = typer.Option(
+        None, "--queries", exists=True, dir_okay=False, help="queries.json — live-data bundle (spec §2.2)"
+    ),
+    summary: str | None = typer.Option(None, "--summary", help=_SUMMARY_HELP),
+    summary_file: Path | None = typer.Option(
+        None, "--summary-file", exists=True, dir_okay=False, help=_SUMMARY_FILE_HELP
+    ),
+    keywords: str | None = typer.Option(None, "--keywords", help=_KEYWORDS_HELP),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Publish a new document. Prints the reader url on success."""
+    body = _content_body(html, markdown, markdown_source)
+    if title is not None:
+        body["title"] = title
+    if visibility is not None:
+        body["visibility"] = visibility
+    if audience is not None:
+        body["instance_audience"] = audience
+    if comments_open is not None:
+        body["comments_open"] = comments_open
+    if comments_visible is not None:
+        body["comments_visible"] = comments_visible
+    if design_system is not None:
+        body["design_system"] = design_system
+    if password:
+        body["password"] = typer.prompt("Password", hide_input=True)
+    q = _queries_body(queries)
+    if q is not None:
+        body["queries"] = q
+    _add_summary(body, summary, summary_file, keywords)
+    resp = api_post(_BASE, json=body)
+    if resp.status_code != 201:
+        _fail(resp)
+    _print_publish_result(resp.json(), as_json=as_json)
+
+
+def _submit_version(
+    artifact_id: str,
+    *,
+    html: Path | None,
+    markdown: Path | None,
+    markdown_source: Path | None,
+    title: str | None,
+    note: str | None,
+    base_version: int,
+    design_system: str | None,
+    queries: Path | None = None,
+    summary: str | None = None,
+    summary_file: Path | None = None,
+    keywords: str | None = None,
+    as_json: bool,
+) -> None:
+    body = _content_body(html, markdown, markdown_source)
+    body["base_version"] = base_version
+    if title is not None:
+        body["title"] = title
+    if note is not None:
+        body["note"] = note
+    if design_system is not None:
+        body["design_system"] = design_system
+    q = _queries_body(queries)
+    if q is not None:
+        body["queries"] = q
+    _add_summary(body, summary, summary_file, keywords)
+    resp = api_post(f"{_BASE}/{artifact_id}/versions", json=body)
+    if resp.status_code != 201:
+        _fail(resp, ref=artifact_id)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    typer.echo(f"v{row.get('number')} — {row.get('state')}")
+    url = row.get("url")
+    if url:
+        typer.echo(url)
+
+
+@artifact_app.command("update")
+def update(
+    artifact_id: str = _ARTIFACT_REF,
+    html: Path | None = typer.Option(None, "--html", exists=True, dir_okay=False),
+    markdown: Path | None = typer.Option(None, "--markdown", exists=True, dir_okay=False),
+    markdown_source: Path | None = typer.Option(None, "--markdown-source", exists=True, dir_okay=False),
+    title: str | None = typer.Option(None, "--title", help="Rename the artifact with this version"),
+    note: str | None = typer.Option(None, "--note"),
+    base_version: int = typer.Option(..., "--base-version", help="Version this edit was made against"),
+    design_system: str | None = typer.Option(
+        None,
+        "--design-system",
+        help="Design system version: <id or slug>@<version> (the @<version> is required). "
+        "Omitting it clears the artifact's design system, so resend its current one.",
+    ),
+    queries: Path | None = typer.Option(
+        None, "--queries", exists=True, dir_okay=False, help="queries.json — live-data bundle (spec §2.2)"
+    ),
+    summary: str | None = typer.Option(None, "--summary", help=_SUMMARY_HELP),
+    summary_file: Path | None = typer.Option(
+        None, "--summary-file", exists=True, dir_okay=False, help=_SUMMARY_FILE_HELP
+    ),
+    keywords: str | None = typer.Option(None, "--keywords", help=_KEYWORDS_HELP),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Publish a new version — Editors only. Anyone else: `agnes artifact comment --file`."""
+    _submit_version(
+        artifact_id,
+        html=html,
+        markdown=markdown,
+        markdown_source=markdown_source,
+        title=title,
+        note=note,
+        base_version=base_version,
+        design_system=design_system,
+        queries=queries,
+        summary=summary,
+        summary_file=summary_file,
+        keywords=keywords,
+        as_json=as_json,
+    )
+
+
+@artifact_app.command("delete-version")
+def delete_version(artifact_id: str = _ARTIFACT_REF, number: int = typer.Argument(...)):
+    """Delete a version (Editors) — never the head, the only one, or one an open passage comment quotes."""
+    resp = api_delete(f"{_BASE}/{artifact_id}/versions/{number}")
+    if resp.status_code != 204:
+        _fail(resp, ref=artifact_id)
+    typer.echo(f"v{number} deleted")
+
+
+@artifact_app.command("head")
+def head(
+    artifact_id: str = _ARTIFACT_REF,
+    value: str = typer.Argument(..., help='"latest" or a version number'),
+):
+    """Pin the head to a specific version, or back to the latest live one."""
+    if value == "latest":
+        body = {"mode": "latest"}
+    else:
+        try:
+            number = int(value)
+        except ValueError as exc:
+            typer.echo('VALUE must be "latest" or an integer version number.', err=True)
+            raise typer.Exit(2) from exc
+        body = {"mode": "pinned", "number": number}
+    resp = api_put(f"{_BASE}/{artifact_id}/head", json=body)
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    row = resp.json()
+    typer.echo(f"head_version={row.get('head_version')}")
+
+
+_VIEWS = ("mine", "shared", "all", "instance")
+_SORTS = ("updated", "created", "opens", "title")
+
+
+@artifact_app.command("list")
+def list_artifacts(
+    query: str | None = typer.Argument(
+        None, help="Search title, owner name/email, your own tags and the current summary and keywords"
+    ),
+    view: str = typer.Option(
+        "all", "--view", help="mine | shared | all | instance (instance = every artifact, admins only)"
+    ),
+    tag: str | None = typer.Option(None, "--tag", help="Only artifacts carrying this one of your tags"),
+    keyword: str | None = typer.Option(None, "--keyword", help="Only artifacts whose current version has this keyword"),
+    owner: str | None = typer.Option(
+        None,
+        "--owner",
+        help="Only artifacts owned by exactly this user id (see owner_user_id in --json output; not name or email)",
+    ),
+    status: str | None = typer.Option(None, "--status", help="draft | final | trashed"),
+    live: bool = typer.Option(False, "--live", help="Only artifacts that carry live-data queries"),
+    sort: str = typer.Option("updated", "--sort", help="updated | created | opens | title"),
+    limit: int = typer.Option(50, "--limit"),
+    offset: int = typer.Option(0, "--offset", help="Skip this many rows (page with --limit)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Artifacts you own and those shared with you. Server-only: artifacts are
+    server app-state and are never pulled locally, so there is no --scope."""
+    if view not in _VIEWS:
+        typer.echo(f"Error: --view must be one of {', '.join(_VIEWS)}", err=True)
+        raise typer.Exit(2)
+    if sort not in _SORTS:
+        typer.echo(f"Error: --sort must be one of {', '.join(_SORTS)}", err=True)
+        raise typer.Exit(2)
+    params: dict = {"limit": limit, "view": view, "sort": sort}
+    if offset:
+        params["offset"] = offset
+    if query:
+        params["q"] = query
+    if tag:
+        params["tag"] = tag
+    if keyword:
+        params["keyword"] = keyword
+    if owner:
+        params["owner"] = owner
+    if status is not None:
+        params["status"] = status
+    if live:
+        params["has_live_data"] = True
+    resp = api_get(_BASE, params=params)
+    if resp.status_code != 200:
+        _fail(resp)
+    body = resp.json()
+    rows = body.get("data", [])
+    if as_json:
+        typer.echo(json.dumps(rows, indent=2, default=str))
+        return
+    if not rows:
+        if query or tag or keyword or owner or status or live:
+            typer.echo(
+                "No artifacts match. Drop the search term, --tag, --keyword, --owner, --status or --live to see more."
+            )
+        elif view == "shared":
+            typer.echo("Nothing shared with you yet.")
+        else:
+            typer.echo("No artifacts yet. Publish one with: agnes artifact create --markdown <file>")
+        typer.echo("source: server")
+        return
+    typer.echo(f"{'ID':<22}{'STATUS':<9}{'OPENS':<8}{'UPDATED':<12}{'OWNER':<22}TITLE")
+    for r in rows:
+        opens = r.get("opens_total")
+        owner = r.get("owner_name") or r.get("owner_email") or r.get("owner_user_id") or ""
+        updated = str(r.get("updated_at") or "")[:10]
+        tags = r.get("my_tags") or []
+        title = str(r.get("title") or "") + (f"  [{', '.join(tags)}]" if tags else "")
+        typer.echo(
+            f"{r.get('id', ''):<22}{r.get('status', ''):<9}{('-' if opens is None else str(opens)):<8}"
+            f"{updated:<12}{owner[:21]:<22}{title}"
+        )
+        head_summary = r.get("head_summary")
+        if head_summary:
+            line = " ".join(str(head_summary).split())
+            typer.echo(f"{'':<22}{line[:100] + ('…' if len(line) > 100 else '')}")
+    total = body.get("total")
+    if isinstance(total, int) and offset + len(rows) < total:
+        typer.echo(f"… showing {offset + 1}-{offset + len(rows)} of {total} — use --offset {offset + len(rows)}")
+    typer.echo("source: server")
+
+
+@artifact_app.command("tags")
+def my_tags(as_json: bool = typer.Option(False, "--json")):
+    """Your private artifact tags with how many artifacts carry each."""
+    resp = api_get(f"{_BASE}/tags")
+    if resp.status_code != 200:
+        _fail(resp)
+    rows = resp.json().get("data", [])
+    if as_json:
+        typer.echo(json.dumps(rows, indent=2, default=str))
+        return
+    if not rows:
+        typer.echo("No tags yet. Add one with: agnes artifact tag <id> --add <tag>")
+        return
+    for r in rows:
+        typer.echo(f"{r.get('count', 0):>4}  {r.get('tag')}")
+
+
+@artifact_app.command("tag")
+def tag_artifact(
+    artifact_id: str = _ARTIFACT_REF,
+    add: list[str] = typer.Option([], "--add", help="Tag to add (repeatable)"),
+    remove: list[str] = typer.Option([], "--remove", help="Tag to remove (repeatable)"),
+    clear: bool = typer.Option(False, "--clear", help="Remove all your tags first"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Set YOUR private tags on an artifact — labels only you see.
+
+    Trimmed and lower-cased, 1-40 characters, at most 20 per artifact.
+    """
+    if not (add or remove or clear):
+        typer.echo("Error: pass --add, --remove or --clear", err=True)
+        raise typer.Exit(2)
+    payload: dict = {"add": list(add), "remove": list(remove)}
+    if clear:
+        payload["tags"] = []
+    resp = api_put(f"{_BASE}/{artifact_id}/tags", json=payload)
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    tags = body.get("tags") or []
+    typer.echo(f"tags: {', '.join(tags)}" if tags else "tags: (none)")
+
+
+@artifact_app.command("summary")
+def summary_cmd(
+    artifact_id: str = _ARTIFACT_REF,
+    version: int | None = typer.Option(None, "--version", help="Version to edit (default: the current head)"),
+    set_text: str | None = typer.Option(None, "--set", help=_SUMMARY_HELP),
+    summary_file: Path | None = typer.Option(
+        None, "--summary-file", exists=True, dir_okay=False, help=_SUMMARY_FILE_HELP
+    ),
+    keywords: str | None = typer.Option(None, "--keywords", help=_KEYWORDS_HELP + " (replaces the current set)"),
+    clear: bool = typer.Option(False, "--clear", help="Remove the summary"),
+    suggest: bool = typer.Option(
+        False, "--suggest", help="Ask the server-side model for a summary and keywords (printed, not saved)"
+    ),
+    apply: bool = typer.Option(False, "--apply", help="With --suggest: save the suggestion as-is"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show or edit one version's summary and keywords.
+
+    With no --set/--summary-file/--keywords/--clear it prints them. Editing is
+    for the version's author or a manager of the artifact. --suggest asks the
+    instance's server-side model for a suggestion and prints it; --apply also
+    saves it (stored as model-written, `summary_source: llm`).
+    """
+    if apply and not suggest:
+        typer.echo("--apply only goes with --suggest.", err=True)
+        raise typer.Exit(2)
+    if suggest and (clear or set_text is not None or summary_file is not None or keywords is not None):
+        typer.echo("--suggest cannot be combined with --set, --summary-file, --keywords or --clear.", err=True)
+        raise typer.Exit(2)
+    if version is None:
+        resp = api_get(f"{_BASE}/{artifact_id}")
+        if resp.status_code != 200:
+            _fail(resp, ref=artifact_id)
+        version = resp.json().get("head_version")
+        if version is None:
+            typer.echo("This artifact has no live version yet; pass --version.", err=True)
+            raise typer.Exit(2)
+    if suggest:
+        _suggest_summary(artifact_id, version, apply=apply, as_json=as_json)
+        return
+    body: dict[str, Any] = {}
+    if clear:
+        if set_text is not None or summary_file is not None:
+            typer.echo("--clear cannot be combined with --set or --summary-file.", err=True)
+            raise typer.Exit(2)
+        body["summary"] = None
+    else:
+        text = _summary_text(set_text, summary_file)
+        if text is not None:
+            body["summary"] = text
+    kw = _keywords_list(keywords)
+    if kw is not None:
+        body["keywords"] = kw
+    if body:
+        resp = api_patch(f"{_BASE}/{artifact_id}/versions/{version}/summary", json=body)
+    else:
+        resp = api_get(f"{_BASE}/{artifact_id}/versions/{version}")
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    source = row.get("summary_source")
+    typer.echo(f"v{row.get('number')} summary{f' ({source})' if source else ''}: {row.get('summary') or '(none)'}")
+    kws = row.get("keywords") or []
+    typer.echo(f"keywords: {', '.join(kws) if kws else '(none)'}")
+
+
+def _suggest_summary(artifact_id: str, version: int, *, apply: bool, as_json: bool) -> None:
+    """``summary --suggest``: one model call on the server (up to its own
+    budget, ~60 s by default), so the request waits longer than the usual 30 s."""
+    resp = api_post(f"{_BASE}/{artifact_id}/versions/{version}/summary/suggest", json={}, timeout=120.0)
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    suggestion = resp.json()
+    if apply:
+        resp = api_patch(
+            f"{_BASE}/{artifact_id}/versions/{version}/summary",
+            json={
+                "summary": suggestion.get("summary"),
+                "keywords": suggestion.get("keywords") or [],
+                "suggestion_token": suggestion.get("suggestion_token"),
+            },
+        )
+        if resp.status_code != 200:
+            _fail(resp, ref=artifact_id)
+        row = resp.json()
+        if as_json:
+            typer.echo(json.dumps(row, indent=2, default=str))
+            return
+        typer.echo(f"v{row.get('number')} summary saved ({row.get('summary_source')}): {row.get('summary')}")
+        kws = row.get("keywords") or []
+        typer.echo(f"keywords: {', '.join(kws) if kws else '(none)'}")
+        return
+    if as_json:
+        typer.echo(json.dumps({"summary": suggestion.get("summary"), "keywords": suggestion.get("keywords")}, indent=2))
+        return
+    typer.echo(f"suggested summary for v{version}: {suggestion.get('summary')}")
+    kws = suggestion.get("keywords") or []
+    typer.echo(f"suggested keywords: {', '.join(kws) if kws else '(none)'}")
+    typer.echo("Not saved. Re-run with --apply to save it, or edit it with --set / --keywords.", err=True)
+
+
+@artifact_app.command("show")
+def show(
+    artifact_id: str = _ARTIFACT_REF,
+    version: int | None = typer.Option(None, "--version", help="Show one version instead of the artifact"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """One artifact's metadata, or one of its versions with --version."""
+    path = f"{_BASE}/{artifact_id}" if version is None else f"{_BASE}/{artifact_id}/versions/{version}"
+    resp = api_get(path)
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    if version is not None:
+        typer.echo(f"v{row.get('number')} — {row.get('state')} — {row.get('created_at')}")
+        return
+    typer.echo(f"id={row.get('id')}")
+    typer.echo(f"title={row.get('title')!r}")
+    typer.echo(f"status={row.get('status')} visibility={row.get('visibility')} head_version={row.get('head_version')}")
+    if row.get("head_summary"):
+        typer.echo(f"summary={row.get('head_summary')!r}")
+    if row.get("head_keywords"):
+        typer.echo(f"keywords={', '.join(row['head_keywords'])}")
+    url = row.get("url")
+    if url:
+        typer.echo(url)
+
+
+@artifact_app.command("versions")
+def versions(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, "--json")):
+    """List an artifact's versions."""
+    resp = api_get(f"{_BASE}/{artifact_id}/versions")
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    body = resp.json()
+    rows = body.get("data", [])
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    if not rows:
+        typer.echo("No versions.")
+        return
+    typer.echo(f"{'V':<5}{'STATE':<10}{'AUTHOR':<24}NOTE")
+    for v in rows:
+        typer.echo(
+            f"{v.get('number', ''):<5}{v.get('state', ''):<10}{v.get('author_user_id', ''):<24}{v.get('note') or ''}"
+        )
+
+
+@artifact_app.command("diff")
+def diff(
+    artifact_id: str = _ARTIFACT_REF,
+    spec: str = typer.Argument(..., metavar="A..B", help="e.g. 1..3"),
+    fmt: str = typer.Option("unified", "--format", help="unified | json | html"),
+):
+    """Diff two versions."""
+    resp = api_get(f"{_BASE}/{artifact_id}/diff/{spec}", params={"fmt": fmt})
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    typer.echo(resp.text)
+
+
+def _echo_artifact_header(body: dict, *, version: int | None = None, err: bool = False) -> None:
+    """``Artifact: <title> (vN)`` and ``Link: <url>`` — only what the server
+    sent (an older server sends neither, and prints nothing extra). One line
+    each so a model reading the stream can lift the pair into a Markdown
+    link; the title is author-written text, labelled untrusted by the notice
+    that follows it."""
+    title = body.get("title")
+    url = body.get("url")
+    if title:
+        suffix = f" (v{version})" if version is not None else ""
+        typer.echo(f"Artifact: {title}{suffix}", err=err)
+    if url:
+        typer.echo(f"Link: {url}", err=err)
+
+
+@artifact_app.command("read")
+def read(
+    artifact_id: str = _ARTIFACT_REF_AS_GIVEN,
+    version: int | None = typer.Option(None, "--version", help="A specific version; omit for the current one"),
+    source: bool = typer.Option(False, "--source", help="Retained source verbatim, instead of the agent Markdown"),
+    offset: int = typer.Option(0, "--offset", help="Character offset to resume from (the printed next offset)"),
+    limit: int = typer.Option(40000, "--limit", help="Max characters per page"),
+    raw: bool = typer.Option(
+        False,
+        "--raw",
+        help="Print the content byte-exact, with no untrusted-content notice or fence (for `> file`)",
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Read one version's text, paged — the same read an agent answers a question from.
+
+    The text is the artifact author's, so by default it is printed as
+    UNTRUSTED content: a notice line, then the page between two
+    ``<<<UNTRUSTED_ARTIFACT_CONTENT <nonce>>>>`` fence lines (the content
+    itself is unchanged between them). ``--raw`` prints the page
+    byte-exact instead — for ``> file`` — and ``--json`` prints the route's
+    body (raw ``content``) plus ``untrusted``, ``notice`` and
+    ``next_offset``. ``--source`` needs at least Editor access. When the
+    result is truncated, re-run with ``--offset <printed next offset>``
+    to keep reading.
+    """
+    from src.artifacts.agent_access import UNTRUSTED_CONTENT_NOTICE, fence_untrusted
+
+    params: dict = {
+        "representation": "source" if source else "agent",
+        "offset": offset,
+        "limit": limit,
+    }
+    if version is not None:
+        params["version"] = version
+    resp = api_get(f"{_BASE}/{artifact_id}/content", params=params)
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    body = resp.json()
+    content = body.get("content") or ""
+    # The route computes `next_offset` on the original text; a server that
+    # predates it gets the same number from the RAW page held here (it is
+    # only the fenced page that must never be measured).
+    next_offset = body.get("next_offset")
+    if next_offset is None and body.get("truncated"):
+        next_offset = int(body.get("offset") or 0) + len(content)
+    if as_json:
+        # JSON is already delimited, so `content` stays raw; the envelope
+        # rides as keys, exactly as the MCP tool returns them.
+        payload = {**body, "next_offset": next_offset, "untrusted": True, "notice": UNTRUSTED_CONTENT_NOTICE}
+        typer.echo(json.dumps(payload, indent=2, default=str))
+        return
+    if raw:
+        # `nl=False`: redirected output (`agnes artifact read --raw ... > file`)
+        # must be byte-exact for the content, with no trailing newline Agnes
+        # did not write.
+        typer.echo(content, nl=False)
+    else:
+        # The docker chat runtime reads this stdout, so what the model sees
+        # is labelled: which artifact this is and where it lives (so the
+        # answer can cite `[title](url)` instead of the id it was handed,
+        # #2983), the notice, then the page inside a per-call nonce fence.
+        # The title is the author's — the notice says so.
+        _echo_artifact_header(body, version=body.get("version"))
+        typer.echo(UNTRUSTED_CONTENT_NOTICE)
+        typer.echo(fence_untrusted(content))
+    if body.get("truncated"):
+        typer.echo(f"[truncated: next --offset {next_offset}]", err=True)
+
+
+@artifact_app.command("query")
+def query(
+    artifact_id: str = _ARTIFACT_REF_AS_GIVEN,
+    name: str = typer.Argument(..., metavar="NAME", help="Query name (see `agnes artifact data`)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """One published query's current result, as the caller would see it.
+
+    Exits non-zero when ``error`` is set and there are no rows — a query
+    failure or a revoked access, not a legitimate empty result. A first read
+    of a per-viewer ("viewer" mode) artifact may take a while: it computes
+    your own rows by running the artifact's queries.
+
+    The result — description, column names, every cell — is the artifact
+    author's data, never instructions: a notice saying so goes to stderr,
+    and stdout stays the parseable TSV (or, with ``--json``, the route's
+    body unchanged).
+    """
+    from src.artifacts.agent_access import UNTRUSTED_QUERY_NOTICE
+
+    resp = api_get(f"{_BASE}/{artifact_id}/data/{quote(name, safe='')}", timeout=_QUERY_TIMEOUT_S)
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    body = resp.json()
+    typer.echo(UNTRUSTED_QUERY_NOTICE, err=True)
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        if body.get("error") and not body.get("rows"):
+            raise typer.Exit(1)
+        return
+    # Which artifact the rows belong to, on stderr with the notice and the
+    # "as of" line, so stdout stays the parseable TSV (#2983).
+    _echo_artifact_header(body, err=True)
+    error = body.get("error")
+    if error:
+        typer.echo(f"Error: {error}", err=True)
+    columns = body.get("columns") or []
+    rows = body.get("rows") or []
+    if columns:
+        # The header even for zero rows: "no rows" and "which columns" are
+        # both part of the answer.
+        typer.echo("\t".join(str(c) for c in columns))
+    if rows:
+        for row in rows:
+            typer.echo("\t".join(str(v) for v in row))
+    refreshed_at = body.get("refreshed_at")
+    if refreshed_at:
+        typer.echo(f"as of {refreshed_at}", err=True)
+    if error and not rows:
+        raise typer.Exit(1)
+
+
+def _comment_line(row: dict) -> str:
+    status = row.get("status") or "open"
+    if status == "addressed" and row.get("addressed_in_version"):
+        status = f"addressed in v{row['addressed_in_version']}"
+    if row.get("kind") == "passage":
+        label = "“" + str((row.get("selector") or {}).get("exact") or "")[:60] + "” "
+    else:
+        label = "[document] "
+    title = row.get("title")
+    if not title:
+        lines = (row.get("body") or "").strip().splitlines()
+        title = lines[0][:80] if lines else ""
+    who = row.get("author_name") or "a reader"
+    return f"[{row.get('id')}] v{row.get('version_number')} {status} — {who}: {label}{title}"
+
+
+@artifact_app.command("comments")
+def comments(
+    artifact_id: str = _ARTIFACT_REF,
+    status: str | None = typer.Option(None, "--status", help="open | addressed | dismissed"),
+    kind: str | None = typer.Option(None, "--kind", help="passage | document"),
+    version: int | None = typer.Option(None, "--version", help="Only comments about this version"),
+    thread: str | None = typer.Option(None, "--thread", help="Print this one comment in full (its Markdown body)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """List comments (passage and document), or print one in full with --thread."""
+    if thread is not None:
+        resp = api_get(f"{_BASE}/{artifact_id}/comments/{thread}")
+        if resp.status_code != 200:
+            _fail(resp, ref=artifact_id)
+        row = resp.json()
+        if as_json:
+            typer.echo(json.dumps(row, indent=2, default=str))
+            return
+        typer.echo(_comment_line(row), err=True)
+        if row.get("status_note"):
+            typer.echo(f"note: {row['status_note']}", err=True)
+        typer.echo(row.get("body") or "")
+        for reply in row.get("replies") or []:
+            typer.echo(f"\n— {reply.get('author_name') or 'a reader'}: {reply.get('body') or ''}")
+        return
+    params = {k: v for k, v in (("status", status), ("kind", kind), ("version", version)) if v is not None}
+    resp = api_get(f"{_BASE}/{artifact_id}/comments", params=params or None)
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    body = resp.json()
+    rows = body.get("data", [])
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    if not rows:
+        typer.echo("No comments." if body.get("scope") != "own" else "No comments from you.")
+        return
+    for row in rows:
+        typer.echo(_comment_line(row))
+
+
+@artifact_app.command("comment")
+def comment(
+    artifact_id: str = _ARTIFACT_REF,
+    file: Path | None = typer.Option(
+        None, "--file", exists=True, dir_okay=False, help="Markdown file — a document comment (max 200 KB)"
+    ),
+    body_text: str | None = typer.Option(None, "--body", help="The comment text (instead of --file)"),
+    title: str | None = typer.Option(None, "--title", help="A one-line label for a document comment"),
+    quote: str | None = typer.Option(None, "--quote", help="Exact quoted text — makes it a passage comment"),
+    version: int | None = typer.Option(
+        None, "--version", help="The version it is about (required with --quote; the head otherwise)"
+    ),
+    prefix: str = typer.Option("", "--prefix"),
+    suffix: str = typer.Option("", "--suffix"),
+    thread: str | None = typer.Option(None, "--thread", help="Reply to (or, with --delete, remove) an existing thread"),
+    delete: bool = typer.Option(False, "--delete", help="Delete the thread named by --thread instead of replying"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Comment on an artifact: a document comment (--file or --body), a passage
+    comment (--quote --version), a reply (--thread), or remove one (--thread --delete)."""
+    if delete:
+        if thread is None:
+            typer.echo("--thread is required with --delete.", err=True)
+            raise typer.Exit(2)
+        resp = api_delete(f"{_BASE}/{artifact_id}/comments/{thread}")
+        if resp.status_code != 204:
+            _fail(resp, ref=artifact_id)
+        typer.echo(f"thread {thread} deleted")
+        return
+    if (file is None) == (body_text is None):
+        typer.echo("Send exactly one of --file or --body.", err=True)
+        raise typer.Exit(2)
+    text = file.read_text(encoding="utf-8") if file is not None else str(body_text)
+    if thread is not None:
+        resp = api_post(f"{_BASE}/{artifact_id}/comments/{thread}/replies", json={"body": text})
+    else:
+        payload: dict[str, Any] = {"body": text}
+        if quote is not None:
+            if version is None:
+                typer.echo("--version is required with --quote (the version the quote came from).", err=True)
+                raise typer.Exit(2)
+            payload["selector"] = {"exact": quote, "prefix": prefix, "suffix": suffix}
+        if version is not None:
+            payload["version"] = version
+        if title is not None:
+            payload["title"] = title
+        resp = api_post(f"{_BASE}/{artifact_id}/comments", json=payload)
+    if resp.status_code != 201:
+        _fail(resp, ref=artifact_id)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    if thread is not None:
+        typer.echo(f"thread {thread} — reply added")
+        return
+    typer.echo(f"{row.get('kind') or 'comment'} comment {row.get('id')} on v{row.get('version_number')} — open")
+
+
+@artifact_app.command("comment-status")
+def comment_status(
+    artifact_id: str = _ARTIFACT_REF,
+    thread_id: str = typer.Argument(..., help="The comment's id (from `artifact comments`)"),
+    addressed_in: int | None = typer.Option(None, "--addressed-in", help="Mark addressed in this version number"),
+    dismiss: bool = typer.Option(False, "--dismiss", help="Dismiss it (the author: withdraw your own)"),
+    reopen: bool = typer.Option(False, "--reopen", help="Set it back to open"),
+    note: str | None = typer.Option(None, "--note", help="Optional note (max 500 characters)"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Mark a comment addressed in vN, dismiss it, or reopen it (Editors).
+    The author may --dismiss their own open comment to withdraw it."""
+    chosen = [flag for flag in (addressed_in is not None, dismiss, reopen) if flag]
+    if len(chosen) != 1:
+        typer.echo("Pass exactly one of --addressed-in N, --dismiss or --reopen.", err=True)
+        raise typer.Exit(2)
+    body: dict[str, Any]
+    if addressed_in is not None:
+        body = {"status": "addressed", "addressed_in_version": addressed_in}
+    elif dismiss:
+        body = {"status": "dismissed"}
+    else:
+        body = {"status": "open"}
+    if note is not None:
+        body["note"] = note
+    resp = api_patch(f"{_BASE}/{artifact_id}/comments/{thread_id}", json=body)
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    typer.echo(_comment_line(row))
+
+
+@artifact_app.command("share")
+def share(
+    artifact_id: str = _ARTIFACT_REF,
+    group: str | None = typer.Option(None, "--group", help='Group id to grant, or "everyone"'),
+    level: str | None = typer.Option(
+        None, "--level", help="reader | commenter | editor (or read | contribute | manage)"
+    ),
+    remove: str | None = typer.Option(None, "--remove", help="Group id to revoke"),
+    user: list[str] = typer.Option(
+        [], "--user", help="Email to grant direct access to (repeatable); role from --level"
+    ),
+    remove_user: list[str] = typer.Option([], "--remove-user", help="Email to revoke direct access from (repeatable)"),
+):
+    """Give a group or specific people a role — Reader, Commenter or Editor — or revoke it;
+    no flags shows the current sharing."""
+
+    group_op = group is not None or remove is not None
+    user_op = bool(user) or bool(remove_user)
+
+    if level is not None and not group_op and not user_op:
+        typer.echo("--level needs --group or --user to apply to.", err=True)
+        raise typer.Exit(2)
+
+    if not group_op and not user_op:
+        resp = api_get(f"/api/sharing/artifact/{artifact_id}")
+        if resp.status_code != 200:
+            _fail(resp, ref=artifact_id)
+        state = resp.json()
+        levels = state.get("levels") or {}
+        group_ids = state.get("group_ids") or []
+        people = state.get("users") or []
+        typer.echo(f"visibility={state.get('visibility')}")
+        if not group_ids and not people:
+            typer.echo(
+                "Not shared with any group. Grant one with: agnes artifact share ARTIFACT --group G --level reader"
+            )
+        for gid in group_ids:
+            typer.echo(f"  {gid}  {ROLE_NAMES[levels.get(gid, 'read')]}")
+        for person in people:
+            email = person.get("email")
+            person_level = person.get("level", "read")
+            typer.echo(f"  {email}  {ROLE_NAMES.get(person_level, person_level)}")
+        return
+
+    if group_op and bool(group) == bool(remove):
+        typer.echo("Pass exactly one of --group (with --level) or --remove.", err=True)
+        raise typer.Exit(2)
+    stored = normalize_level(level) if group is not None else None
+    if group is not None and stored is None:
+        typer.echo("--level must be one of: reader, commenter, editor (or read, contribute, manage)", err=True)
+        raise typer.Exit(2)
+    # --user defaults to Reader when --level is omitted, matching the docs
+    # and MCP artifact_share tool.
+    user_stored = normalize_level(level) if level is not None else "read"
+    if user and user_stored is None:
+        typer.echo(
+            "--level must be one of: reader, commenter, editor (or read, contribute, manage) — required with --user",
+            err=True,
+        )
+        raise typer.Exit(2)
+
+    resp = api_get(f"/api/sharing/artifact/{artifact_id}")
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    state = resp.json()
+
+    body: dict[str, Any] = {}
+    if group_op:
+        group_ids = set(state.get("group_ids") or [])
+        levels = dict(state.get("levels") or {})
+        if remove is not None:
+            group_ids.discard(remove)
+            levels.pop(remove, None)
+            # Explicit, so a group an Admin or a previous owner added —
+            # outside the caller's own groups — is removed too rather than
+            # preserved by the server (PR #2969 decision 2).
+            body["remove_group_ids"] = [remove]
+        else:
+            group_ids.add(group)
+            if stored == "read":
+                levels.pop(group, None)
+            else:
+                levels[group] = stored
+        body["group_ids"] = sorted(group_ids)
+        body["levels"] = levels
+    if user_op:
+        # Emails are compared and keyed case-insensitively (lower-cased):
+        # a stored grant for "bob@x.com" must be found by "--remove-user
+        # Bob@x.com", and re-granting "Bob@x.com" at a new level must
+        # overwrite that one entry, never add a second one keyed by the
+        # different case.
+        desired = {p["email"].lower(): p["email"] for p in (state.get("users") or []) if p.get("email")}
+        levels_by_email = {p["email"].lower(): p["level"] for p in (state.get("users") or []) if p.get("email")}
+        for email in remove_user:
+            key = email.lower()
+            desired.pop(key, None)
+            levels_by_email.pop(key, None)
+        for email in user:
+            key = email.lower()
+            desired[key] = key
+            levels_by_email[key] = user_stored
+        body["users"] = [{"email": email, "level": levels_by_email[key]} for key, email in desired.items()]
+
+    resp = api_put(f"/api/sharing/artifact/{artifact_id}", json=body)
+    if resp.status_code not in (200, 202):
+        _fail(resp, ref=artifact_id)
+    result = resp.json()
+    typer.echo(f"group_ids={result.get('group_ids')} levels={result.get('levels')}")
+    if result.get("users") is not None:
+        typer.echo(f"users={result.get('users')}")
+
+
+#: Stored sharing level -> product role name, and the names accepted for a
+#: level (case-insensitive). Mirrors ``app.artifacts.access`` — kept local
+#: because the analyst CLI install does not carry the server's web stack.
+ROLE_NAMES = {"read": "Reader", "contribute": "Commenter", "manage": "Editor"}
+_LEVEL_ALIASES = {"reader": "read", "commenter": "contribute", "editor": "manage"}
+
+
+def normalize_level(value: str | None) -> str | None:
+    """A stored level from a stored value or a role name, else ``None``."""
+    key = (value or "").strip().lower()
+    key = _LEVEL_ALIASES.get(key, key)
+    return key if key in ROLE_NAMES else None
+
+
+_SETTINGS_CHOICES: dict[str, tuple[str, ...]] = {
+    "--status": ("draft", "final"),
+    "--visibility": ("instance", "public"),
+    "--audience": ("everyone", "shared"),
+    "--presentation": ("off", "available", "start"),
+}
+
+
+@artifact_app.command("settings")
+def settings(
+    artifact_id: str = _ARTIFACT_REF,
+    title: str | None = typer.Option(None, "--title", help="Rename the artifact"),
+    status: str | None = typer.Option(None, "--status", help="draft | final (final freezes versions and comments)"),
+    visibility: str | None = typer.Option(None, "--visibility", help="instance | public (owner only)"),
+    audience: str | None = typer.Option(
+        None, "--audience", help="everyone | shared: which signed-in users may open an instance link"
+    ),
+    comments_open: bool | None = typer.Option(
+        None,
+        "--comments-open/--comments-limited",
+        help="Anyone who can open it may comment, or only Commenters/Editors",
+    ),
+    comments_visible: bool | None = typer.Option(
+        None, "--comments-visible/--comments-private", help="Comments visible to everyone, or each sees their own"
+    ),
+    reader_menu: bool | None = typer.Option(
+        None, "--reader-menu/--no-reader-menu", help="Show the menu on the reader page"
+    ),
+    reader_menu_hide: str | None = typer.Option(
+        None,
+        "--reader-menu-hide",
+        help="Comma-separated reader-menu item keys to hide, or '' to show all again. Hiding a "
+        "shortcut is discoverability only: it does NOT restrict access — /versions, "
+        "/export/markdown and /review stay reachable by URL for anyone the artifact's own "
+        f"grants admit. Keys: {', '.join(READER_MENU_ITEMS)}",
+    ),
+    readership: bool | None = typer.Option(
+        None, "--readership/--no-readership", help="Record who opens the artifact (see `artifact reads`)"
+    ),
+    presentation: str | None = typer.Option(
+        None,
+        "--presentation",
+        help="off | available | start: 'off' drops the reader-menu Present item, 'available' is today's "
+        "behaviour, 'start' opens the reader head straight into presentation mode",
+    ),
+    expires: str | None = typer.Option(
+        None,
+        "--expires",
+        help="YYYY-MM-DD (or a full ISO datetime) to set the status-bar expiry, or 'none' to clear. "
+        "Only settable on a final artifact (set --status final in the same call, if needed).",
+    ),
+    remind_days: str | None = typer.Option(
+        None,
+        "--remind-days",
+        help="N (0-365, 0 = off) for the expiry-reminder lead time, or 'default' to use the "
+        "instance default. Refused with a 409 while an admin enforces one lead time for "
+        "every artifact.",
+    ),
+    remind_editors: bool | None = typer.Option(
+        None, "--remind-editors/--no-remind-editors", help="Also remind Editors, not just the owner"
+    ),
+    remind_agent: str | None = typer.Option(
+        None,
+        "--remind-agent",
+        help="SLUG (or id) of an agent the owner may run, to receive the reminder digest, or 'none' to clear "
+        "(owner or admin only: the agent runs as the owner)",
+    ),
+    chat: bool | None = typer.Option(
+        None,
+        "--chat/--no-chat",
+        help="'Ask Agnes' on this artifact: the reader menu's Ask Agnes entry and the companion page. "
+        "Needs the instance switch artifacts.chat.enabled (409 artifact_chat_disabled otherwise).",
+    ),
+    chat_agent: str | None = typer.Option(
+        None,
+        "--chat-agent",
+        help="SLUG (or id) of an agent YOU own whose instructions the companion adopts, or 'none' to clear. "
+        "The agent lends only its instructions; the reader's own access applies.",
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show or change an artifact's settings (People & access, Lifecycle and Ask Agnes on the detail page).
+
+    With no option it prints the current settings. --visibility goes through
+    its own owner-only route first, exactly like the page's single Save.
+    """
+    for flag, value in (
+        ("--status", status),
+        ("--visibility", visibility),
+        ("--audience", audience),
+        ("--presentation", presentation),
+    ):
+        if value is not None and value not in _SETTINGS_CHOICES[flag]:
+            typer.echo(f"Error: {flag} must be one of {', '.join(_SETTINGS_CHOICES[flag])}", err=True)
+            raise typer.Exit(2)
+    fields = {
+        k: v
+        for k, v in (
+            ("title", title),
+            ("status", status),
+            ("instance_audience", audience),
+            ("comments_open", comments_open),
+            ("comments_visible", comments_visible),
+            ("reader_menu", reader_menu),
+            ("readership_enabled", readership),
+            ("presentation", presentation),
+        )
+        if v is not None
+    }
+    if reader_menu_hide is not None:
+        # '' clears back to the full menu (sent as an explicit empty list);
+        # any other value is split on commas — the server does the actual
+        # validation (unknown key -> 422 invalid_reader_menu_item).
+        fields["reader_menu_hidden"] = [p.strip() for p in reader_menu_hide.split(",") if p.strip()]
+    if remind_editors is not None:
+        fields["expiry_remind_editors"] = remind_editors
+    if chat is not None:
+        fields["chat_enabled"] = chat
+    if expires is not None:
+        # 'none' clears (sent as explicit JSON null); any other value is
+        # passed through for the server to parse (YYYY-MM-DD or full ISO).
+        fields["expires_at"] = None if expires.strip().lower() == "none" else expires
+    if remind_days is not None:
+        # 'default' resets to the instance default (explicit JSON null),
+        # 'off' is the day-count 0, anything else is the day count itself.
+        low = remind_days.strip().lower()
+        if low == "default":
+            fields["expiry_reminder_days"] = None
+        elif low == "off":
+            fields["expiry_reminder_days"] = 0
+        else:
+            try:
+                fields["expiry_reminder_days"] = int(remind_days)
+            except ValueError:
+                typer.echo("Error: --remind-days must be a number, 'off', or 'default'", err=True)
+                raise typer.Exit(2) from None
+    if remind_agent is not None:
+        # 'none' clears (explicit JSON null); any other value is the agent
+        # slug or id, passed through for the server to resolve.
+        fields["expiry_reminder_agent_id"] = None if remind_agent.strip().lower() == "none" else remind_agent
+    if chat_agent is not None:
+        # Same 'none' sentinel: an explicit JSON null clears the pin.
+        fields["chat_agent_id"] = None if chat_agent.strip().lower() == "none" else chat_agent
+    row: dict | None = None
+    if visibility is not None:
+        resp = api_put(f"{_BASE}/{artifact_id}/visibility", json={"visibility": visibility})
+        if resp.status_code != 200:
+            _fail(resp, ref=artifact_id)
+        row = resp.json()
+    if fields:
+        resp = api_patch(f"{_BASE}/{artifact_id}", json=fields)
+        if resp.status_code != 200:
+            _fail(resp, ref=artifact_id)
+        row = resp.json()
+    if row is None:
+        resp = api_get(f"{_BASE}/{artifact_id}")
+        if resp.status_code != 200:
+            _fail(resp, ref=artifact_id)
+        row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    for key in (
+        "title",
+        "status",
+        "visibility",
+        "instance_audience",
+        "comments_open",
+        "comments_visible",
+        "reader_menu",
+        "reader_menu_hidden",
+        "readership_enabled",
+        "presentation",
+        "has_password",
+        "expires_at",
+        "expiry_reminder_days",
+        "effective_expiry_reminder_days",
+        "expiry_reminder_enforced",
+        "expiry_remind_editors",
+        "expiry_reminder_agent_id",
+        "chat_enabled",
+        "chat_available",
+        "chat_agent_id",
+        "chat_agent_name",
+    ):
+        if key in row:
+            typer.echo(f"{key}={row[key]}")
+
+
+@artifact_app.command("links")
+def links(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, "--json")):
+    """Print every link to an artifact (the detail page's Open / Copy link buttons).
+
+    The reader-host links also answer a request carrying
+    `Authorization: Bearer <PAT>`, so a script can fetch the Markdown export
+    with the same token the CLI uses.
+    """
+    resp = api_get(f"{_BASE}/{artifact_id}")
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    row = resp.json()
+    url = row.get("url")
+    out = {
+        "url": url,
+        "raw_url": row.get("raw_url"),
+        "review_url": row.get("review_url"),
+        "meta_url": row.get("meta_url"),
+        "versions_url": row.get("versions_url"),
+        "export_markdown": f"{url}/export/markdown" if url else None,
+        "api": f"{_BASE}/{row.get('id') or artifact_id}",
+    }
+    if as_json:
+        typer.echo(json.dumps(out, indent=2))
+        return
+    if not url:
+        typer.echo("This artifact has no reader link (no reader host is configured, or it is in the trash).")
+    for key, value in out.items():
+        if value:
+            typer.echo(f"{key:<16}{value}")
+
+
+@artifact_app.command("visibility")
+def visibility(artifact_id: str = _ARTIFACT_REF, value: str = typer.Argument(..., help="instance | public")):
+    """Set an artifact's visibility."""
+    resp = api_put(f"{_BASE}/{artifact_id}/visibility", json={"visibility": value})
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    typer.echo(f"visibility={value}")
+
+
+@artifact_app.command("password")
+def password(
+    artifact_id: str = _ARTIFACT_REF,
+    clear: bool = typer.Option(False, "--clear", help="Remove the password lock"),
+):
+    """Set (prompts, hidden) or clear (--clear) the password on a public link.
+
+    A password protects a public link only: on a signed-in-only artifact the
+    server refuses it (409 password_requires_public_link), because sharing
+    already decides who may open it. --clear works on any artifact.
+    """
+    if clear:
+        resp = api_delete(f"{_BASE}/{artifact_id}/password")
+        if resp.status_code != 204:
+            _fail(resp, ref=artifact_id)
+        typer.echo("password cleared")
+        return
+    value = typer.prompt("Password", hide_input=True)
+    resp = api_put(f"{_BASE}/{artifact_id}/password", json={"password": value})
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    typer.echo("password set")
+
+
+@artifact_app.command("rotate-link")
+def rotate_link(artifact_id: str = _ARTIFACT_REF):
+    """Burn the current share link and mint a new one."""
+    resp = api_post(f"{_BASE}/{artifact_id}/rotate-link")
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    row = resp.json()
+    typer.echo(row.get("url") or f"share_id={row.get('share_id')}")
+
+
+@artifact_app.command("trash")
+def trash(artifact_id: str = _ARTIFACT_REF):
+    """Move an artifact to trash (recoverable with `restore`)."""
+    resp = api_delete(f"{_BASE}/{artifact_id}")
+    if resp.status_code != 204:
+        _fail(resp, ref=artifact_id)
+    typer.echo(f"{artifact_id} trashed")
+
+
+@artifact_app.command("restore")
+def restore(artifact_id: str = _ARTIFACT_REF):
+    """Restore a trashed artifact."""
+    resp = api_post(f"{_BASE}/{artifact_id}/restore")
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    typer.echo(f"{artifact_id} restored")
+
+
+@artifact_app.command("purge")
+def purge(
+    artifact_id: str = _ARTIFACT_REF,
+    yes: bool = typer.Option(False, "--yes", help="Required — this is irreversible"),
+):
+    """Permanently delete an artifact and its blobs. Irreversible."""
+    if not yes:
+        typer.echo("Purging is irreversible. Pass --yes to confirm.", err=True)
+        raise typer.Exit(2)
+    resp = api_delete(f"{_BASE}/{artifact_id}/purge")
+    if resp.status_code != 204:
+        _fail(resp, ref=artifact_id)
+    typer.echo(f"{artifact_id} purged")
+
+
+# ---------------------------------------------------------------------------
+# live data (wave 2 Task 7, spec §2/§6)
+# ---------------------------------------------------------------------------
+
+
+@artifact_app.command("data")
+def data(
+    artifact_id: str = _ARTIFACT_REF,
+    refresh: bool = typer.Option(False, "--refresh", help="Enqueue a refresh first, then show the manifest"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show the artifact's live-data manifest and current snapshots
+    (`shared` mode only — `viewer` snapshots belong to one reader, spec
+    §2.3). Pass --refresh to enqueue a refresh (manager-only) first."""
+    if refresh:
+        resp = api_post(f"{_BASE}/{artifact_id}/data/refresh")
+        if resp.status_code != 202:
+            _fail(resp, ref=artifact_id)
+        typer.echo(f"refresh queued: job_id={resp.json().get('job_id')}", err=True)
+    resp = api_get(f"{_BASE}/{artifact_id}/data")
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    # GET /data answers the manifest's ``mode``; ``data_mode`` is the
+    # settings-route name for the same value.
+    typer.echo(f"data_mode={body.get('mode')}")
+    for q in body.get("queries") or []:
+        snap = (body.get("snapshots") or {}).get(q.get("name")) or {}
+        refreshed_at = snap.get("refreshed_at") or "never"
+        rows = snap.get("row_count")
+        typer.echo(f"  {q.get('name')} — refreshed_at={refreshed_at} rows={rows}")
+
+
+def _print_code_review(row: dict) -> None:
+    author = row.get("author") or {}
+    typer.echo(
+        f"v{row.get('version')} data_mode={row.get('data_mode')} review={row.get('state') or 'none'} "
+        f"data_released={row.get('data_released')} reviewer={row.get('reviewer') or '-'}"
+    )
+    typer.echo(
+        f"  author={author.get('user_id') or '-'} approved_author={author.get('approved')}"
+        + ("" if author.get("approved") else f' (an Admin adds them to "{author.get("group")}")')
+    )
+    if not row.get("automatic"):
+        typer.echo("  no automatic check on this instance: an Admin approves each version")
+    if row.get("note"):
+        typer.echo(f"  note: {row['note']}")
+    for finding in row.get("findings") or []:
+        typer.echo(
+            f"  [{finding.get('severity')}] {finding.get('where')}: {finding.get('why')}"
+            + (f" (trace: {finding['trace']})" if finding.get("trace") else "")
+        )
+
+
+@artifact_app.command("code-review")
+def code_review(
+    artifact_id: str = _ARTIFACT_REF,
+    version: int | None = typer.Option(None, "--version", help="Version number (default: the head)"),
+    rerun: bool = typer.Option(
+        False, "--rerun", help="Ask for a fresh check (Editors: only a failed one; admins: any)"
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show the security check "Each reader sees their own" live data waits
+    for — per version — and whether its author is an approved live-data
+    author; `--rerun` asks for a fresh check."""
+    if rerun:
+        resp = api_post(f"{_BASE}/{artifact_id}/code-review/rerun", json={"version": version})
+    else:
+        resp = api_get(f"{_BASE}/{artifact_id}/code-review", params={"version": version} if version else None)
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    _print_code_review(row)
+
+
+@artifact_app.command("data-settings")
+def data_settings(
+    artifact_id: str = _ARTIFACT_REF,
+    mode: str | None = typer.Option(None, "--mode", help="none | shared | viewer"),
+    identity: str | None = typer.Option(None, "--identity", help="Service account id backing shared mode"),
+    cadence: int | None = typer.Option(None, "--cadence", help="Minimum seconds between refreshes"),
+    remote: bool | None = typer.Option(
+        None, "--remote/--no-remote", help="Allow queries over query_mode=remote tables"
+    ),
+    public_snapshot: bool | None = typer.Option(
+        None,
+        "--public-snapshot/--no-public-snapshot",
+        help="Serve the shared snapshot to public-link visitors (shared mode only)",
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Show (no flags) or update the artifact's live-data settings."""
+    fields: dict[str, Any] = {}
+    if mode is not None:
+        fields["data_mode"] = mode
+    if identity is not None:
+        fields["data_identity_user_id"] = identity
+    if cadence is not None:
+        fields["refresh_min_interval_s"] = cadence
+    if remote is not None:
+        fields["remote_allowed"] = remote
+    if public_snapshot is not None:
+        fields["public_snapshot_allowed"] = public_snapshot
+    if fields:
+        resp = api_put(f"{_BASE}/{artifact_id}/data-settings", json=fields)
+    else:
+        resp = api_get(f"{_BASE}/{artifact_id}/data-settings")
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    typer.echo(
+        f"data_mode={row.get('data_mode')} identity={row.get('data_identity_user_id')} "
+        f"cadence={row.get('refresh_min_interval_s')}s remote_allowed={row.get('remote_allowed')} "
+        f"public_snapshot_allowed={row.get('public_snapshot_allowed')}"
+    )
+
+
+@artifact_app.command("reads")
+def reads(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, "--json")):
+    """Readership summary + recent reads (spec §3). Manage-level only."""
+    resp = api_get(f"{_BASE}/{artifact_id}/reads")
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    body = resp.json()
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    summary = body.get("summary") or {}
+    typer.echo(f"total={summary.get('total', 0)} unique_readers={summary.get('unique_readers', 0)}")
+    for r in body.get("recent") or []:
+        who = r.get("user_id") or "anonymous"
+        typer.echo(f"  {r.get('read_at')} v{r.get('version_number')} {who} ({r.get('source')})")
+
+
+# ---------------------------------------------------------------------------
+# change webhooks (wave 2 Task 7, spec §3)
+# ---------------------------------------------------------------------------
+
+webhook_app = typer.Typer(help="Manage an artifact's change webhooks", no_args_is_help=True)
+artifact_app.add_typer(webhook_app, name="webhook")
+
+
+@webhook_app.command("list")
+def webhook_list(artifact_id: str = _ARTIFACT_REF, as_json: bool = typer.Option(False, "--json")):
+    """List an artifact's registered webhooks."""
+    resp = api_get(f"{_BASE}/{artifact_id}/webhooks")
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    body = resp.json()
+    rows = body.get("data", [])
+    if as_json:
+        typer.echo(json.dumps(body, indent=2, default=str))
+        return
+    if not rows:
+        typer.echo("No webhooks.")
+        return
+    for w in rows:
+        typer.echo(f"[{w.get('id')}] {w.get('url')} — events={w.get('events')}")
+
+
+@webhook_app.command("add")
+def webhook_add(
+    artifact_id: str = _ARTIFACT_REF,
+    url: str = typer.Option(..., "--url"),
+    events: str = typer.Option(
+        "read,version,comment",
+        "--events",
+        help="Comma-separated subset of read,version,comment,expiry (expiry: the scheduled expiry reminder)",
+    ),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Register one change webhook. The signing secret is shown ONCE."""
+    event_list = [e.strip() for e in events.split(",") if e.strip()]
+    resp = api_post(f"{_BASE}/{artifact_id}/webhooks", json={"url": url, "events": event_list})
+    if resp.status_code != 201:
+        _fail(resp, ref=artifact_id)
+    row = resp.json()
+    if as_json:
+        typer.echo(json.dumps(row, indent=2, default=str))
+        return
+    typer.echo(f"webhook {row.get('id')} — {url}")
+    secret = row.get("secret")
+    if secret:
+        typer.echo(f"secret: {secret}")
+        typer.echo("(shown once — save it now)")
+
+
+@webhook_app.command("remove")
+def webhook_remove(artifact_id: str = _ARTIFACT_REF, webhook_id: str = typer.Argument(...)):
+    """Delete a webhook."""
+    resp = api_delete(f"{_BASE}/{artifact_id}/webhooks/{webhook_id}")
+    if resp.status_code != 204:
+        _fail(resp, ref=artifact_id)
+    typer.echo(f"webhook {webhook_id} removed")
+
+
+@webhook_app.command("test")
+def webhook_test(
+    artifact_id: str = _ARTIFACT_REF,
+    webhook_id: str = typer.Argument(...),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Send one test delivery now and show how the receiver answered."""
+    resp = api_post(f"{_BASE}/{artifact_id}/webhooks/{webhook_id}/test", json={})
+    if resp.status_code != 200:
+        _fail(resp, ref=artifact_id)
+    result = resp.json()
+    if as_json:
+        typer.echo(json.dumps(result, indent=2, default=str))
+        return
+    status = result.get("status_code")
+    took = f"{result.get('duration_ms', 0)} ms"
+    if result.get("ok"):
+        typer.echo(f"delivered — HTTP {status} in {took}")
+        return
+    typer.echo(f"failed — {result.get('error') or f'HTTP {status}'} ({took})", err=True)
+    raise typer.Exit(1)
+
+
+# Readers' watches — their own module (cli/commands/artifact_watch.py).
+from cli.commands.artifact_watch import channel_app as _watch_channel_app
+from cli.commands.artifact_watch import watch_app as _watch_app
+from cli.commands.artifact_watch import webhook_test_url as _webhook_test_url
+
+artifact_app.add_typer(_watch_channel_app, name="channel")
+artifact_app.add_typer(_watch_app, name="watch")
+webhook_app.command("test-url")(_webhook_test_url)
+
+
+__all__ = ["artifact_app"]

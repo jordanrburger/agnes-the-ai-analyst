@@ -170,10 +170,6 @@ def test_rail_admin_is_one_plain_link_to_the_hub():
     """
     html = _rail_template()
     assert 'class="rail-admin"' in html
-    # Matched without the closing bracket: the tag now carries a conditional
-    # `aria-label` naming the remaining setup steps, so it spans two lines. The
-    # property this guards — one plain <a> to /admin, no flyout, no sub-rows —
-    # is unchanged.
     assert '<a class="rail-i {% if _admin_page %}on{% endif %}" href="/admin"' in html
     # None of the flyout anatomy, and no second inventory to drift. Matched on
     # real markup, not on bare words — the template's own comment explains what

@@ -23,8 +23,8 @@
   your account. "Take Agnes to your tools" moved out of the foot and in with the
   other destinations it belongs to.
 - **Support has one home: the Help row.** Its menu holds "Report a problem" and
-  "My reports", then — behind a divider — "How Agnes works", "News" and "Start
-  over onboarding".
+  "My reports", then — behind a divider — "How Agnes works", "Documentation",
+  "What's new", "News" and "Start over onboarding".
 - **"Start over onboarding" is always in the Help menu** while onboarding is
   on. It used to disappear for an admin whose instance still had setup left,
   so the menu changed shape with who you were. Now it stays; if setup still

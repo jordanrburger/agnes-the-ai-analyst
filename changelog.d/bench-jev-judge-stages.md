@@ -1,0 +1,4 @@
+### Internal
+
+- The extraction bench (`scripts/bench_extraction/`) can now run a judge model as a **stage** behind an extractor: TypeSafe's Jev, as an edge `gate` (drop edges the cited document does not state) and an entity `adjudicate` stage (merge ids naming the same entity), declared in `models.yaml` as `haiku+jev-gate`, `haiku+jev-adjudicate` and `haiku+jev`. Arms may now define an optional corpus-level `finalize(results, docs)`, which the runner calls once every document has run. The SDK is a new optional `jev` extra, deliberately not part of `dev`.
+- Within one bench run, each declared extractor is now built once and memoised per document, so a stage and its base model are scored on the same base output. Previously each stage re-ran its own base, confounding the stage's effect with the base model's run-to-run variance, and paying for every base pass again.

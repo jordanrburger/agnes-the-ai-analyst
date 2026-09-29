@@ -59,6 +59,18 @@ def env(state_backend, seeded_app_both):
 
     app_id = data_apps_repo().create(slug="survey", name="Survey", owner_user_id="owner1")
 
+    # Deploying needs the authoring capability on top of ownership
+    # (TEAG-138); these tests are about what a deploy does to the catalog.
+    from src.repositories import resource_grants_repo, user_group_members_repo, user_groups_repo
+
+    authors = user_groups_repo().create(name="App authors", description="test")
+    user_group_members_repo().add_member("owner1", authors["id"], source="system_seed")
+    resource_grants_repo().create(
+        group_id=authors["id"],
+        resource_type="data_app_authoring",
+        resource_id="data_app_authoring",
+    )
+
     return {
         **seeded_app_both,
         "owner_token": create_access_token("owner1", "owner@test.local"),

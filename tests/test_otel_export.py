@@ -727,7 +727,10 @@ def test_broker_upstream_error_marks_the_span(otel_broker, otel_exporter):
     (span,) = otel_exporter.get_finished_spans()
     attrs = dict(span.attributes)
     assert attrs["http.response.status_code"] == 400
-    assert attrs["error.type"] == "400"
+    # The provider's own class, shared with the `llm_calls` row for this call
+    # (tests/test_broker_llm_calls.py); the bare status is the fallback for a
+    # body that is not the Messages API's error envelope.
+    assert attrs["error.type"] == "invalid_request_error"
     assert span.status.status_code.name == "ERROR"
     assert "gen_ai.usage.input_tokens" not in attrs
 

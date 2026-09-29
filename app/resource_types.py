@@ -55,10 +55,13 @@ class ResourceType(StrEnum):
     COLLECTION = "collection"
     KNOWLEDGE_DIGEST = "knowledge_digest"
     DATA_APP = "data_app"
+    DATA_APP_AUTHORING = "data_app_authoring"
     AGENT = "agent"
     CORPUS_FILE = "corpus_file"
     STORE_ENTITY = "store_entity"
     MCP_SOURCE = "mcp_source"
+    ARTIFACT = "artifact"
+    DESIGN_SYSTEM = "design_system"
 
 
 class ResourceFamily(StrEnum):
@@ -581,6 +584,30 @@ def _chat_blocks() -> list[Block]:
     ]
 
 
+def _data_app_authoring_blocks() -> list[Block]:
+    """Singleton feature resource: the one grantable item gating who may author
+    a data app. Default-deny. See docs/RBAC.md -> "Authoring an app is its own
+    capability, separate from reading one", which also records what it does not
+    reach.
+    """
+    return [
+        {
+            "id": "data_app_authoring",
+            "name": "Data app authoring",
+            "items": [
+                {
+                    "resource_id": "data_app_authoring",
+                    "name": "Author data apps",
+                    "description": (
+                        "Create data apps, push code to their repositories and deploy them. "
+                        "Viewing an app someone else authored is granted per app instead."
+                    ),
+                }
+            ],
+        }
+    ]
+
+
 # ---------------------------------------------------------------------------
 # Slack channel allowlist projection
 # ---------------------------------------------------------------------------
@@ -1046,6 +1073,101 @@ def _mcp_source_blocks() -> list[Block]:
 
 
 # ---------------------------------------------------------------------------
+# Artifact projection
+# ---------------------------------------------------------------------------
+
+
+def _artifact_blocks() -> list[Block]:
+    """Project ``artifacts`` into the (block -> items) shape rendered by
+    the admin /access page.
+
+    One synthetic block ``"Artifacts"`` holds every non-trashed
+    artifact; ``resource_id`` is ``artifacts.id``. Read (not
+    contribute/manage — those levels are set by the owner via Share, see
+    ``app/artifacts/access.py``) is what a grant here controls.
+
+    ``ImportError`` (the artifacts repositories module doesn't exist —
+    e.g. mid-build, before the PG-only repo module lands) degrades to no
+    blocks rather than a 500 on the whole /admin/access page; a real
+    ``RequiresPostgresBackend`` (DuckDB app-state instance, PG-only feature)
+    also degrades to no blocks; any other repo exception surfaces normally.
+    """
+    try:
+        from src.repositories import artifacts_repo
+    except ImportError:
+        return []
+    from src.repository_errors import RequiresPostgresBackend
+
+    try:
+        rows = artifacts_repo().list_all(limit=_GRANT_PROJECTION_LIMIT)
+    except RequiresPostgresBackend:
+        # DuckDB app-state instance: the feature is PG-only, so the /access
+        # page simply has no artifacts to offer (never a 501 for the page).
+        return []
+    rows = [r for r in rows if r.get("status") != "trashed"]
+    if not rows:
+        return []
+    return [
+        {
+            "id": "artifacts",
+            "name": "Artifacts",
+            "items": [
+                {
+                    "resource_id": r["id"],
+                    "name": r["title"],
+                    "category": "artifact",
+                    "description": f"{r['visibility']} · v{r['head_version'] or 0}",
+                }
+                for r in rows
+            ],
+        }
+    ]
+
+
+# ---------------------------------------------------------------------------
+# Design system projection
+# ---------------------------------------------------------------------------
+
+
+def _design_system_blocks() -> list[Block]:
+    """Project ``design_systems`` into the (block -> items) shape rendered
+    by the admin /access page.
+
+    One synthetic block ``"Design systems"`` holds every registered design
+    system; ``resource_id`` is ``design_systems.id``.
+
+    ``ImportError`` degrades to no blocks — see ``_artifact_blocks``.
+    """
+    try:
+        from src.repositories import design_systems_repo
+    except ImportError:
+        return []
+    from src.repository_errors import RequiresPostgresBackend
+
+    try:
+        rows = design_systems_repo().list(limit=_GRANT_PROJECTION_LIMIT)
+    except RequiresPostgresBackend:
+        return []
+    if not rows:
+        return []
+    return [
+        {
+            "id": "design_systems",
+            "name": "Design systems",
+            "items": [
+                {
+                    "resource_id": r["id"],
+                    "name": r["name"],
+                    "category": "design_system",
+                    "description": r.get("description") or f"v{r.get('head_version') or 0}",
+                }
+                for r in rows
+            ],
+        }
+    ]
+
+
+# ---------------------------------------------------------------------------
 # Registry — the one place that gets edited when adding a new resource type
 # ---------------------------------------------------------------------------
 
@@ -1151,6 +1273,19 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         id_format="chat",
         list_blocks=_chat_blocks,
     ),
+    ResourceType.DATA_APP_AUTHORING: ResourceTypeSpec(
+        key=ResourceType.DATA_APP_AUTHORING,
+        family=ResourceFamily.CAPABILITY,
+        display_name="Data app authoring",
+        description=(
+            "Who may create, push to and deploy data apps. With no grant it "
+            "is denied to everyone (except admins); grant it to a group to "
+            "let that group author apps. Read access to a single app is "
+            "granted with the Data apps type instead."
+        ),
+        id_format="data_app_authoring",
+        list_blocks=_data_app_authoring_blocks,
+    ),
     ResourceType.SLACK_CHANNEL: ResourceTypeSpec(
         key=ResourceType.SLACK_CHANNEL,
         family=ResourceFamily.SURFACE,
@@ -1246,6 +1381,32 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         ),
         id_format="<mcp_source_id>",
         list_blocks=_mcp_source_blocks,
+    ),
+    ResourceType.ARTIFACT: ResourceTypeSpec(
+        key=ResourceType.ARTIFACT,
+        family=ResourceFamily.KNOWLEDGE,
+        display_name="Artifacts",
+        description=(
+            "A published HTML/Markdown document with versions and comments "
+            "(read access; Commenter/Editor roles are set by the owner in "
+            "People & access)."
+        ),
+        id_format="<artifact id>",
+        list_blocks=_artifact_blocks,
+        # Artifacts are shared through the sharing API only (it takes the
+        # reach lock, checks the live-data audience and bumps the share
+        # generation); `POST /api/admin/grants` refuses the type, so the
+        # picker does not offer it. Existing rows still render and revoke.
+        offered_on_access=False,
+    ),
+    ResourceType.DESIGN_SYSTEM: ResourceTypeSpec(
+        key=ResourceType.DESIGN_SYSTEM,
+        family=ResourceFamily.KNOWLEDGE,
+        display_name="Design systems",
+        description="A versioned design-token bundle artifacts are authored against.",
+        id_format="<ds_id>",
+        list_blocks=_design_system_blocks,
+        offered_on_access=False,
     ),
 }
 

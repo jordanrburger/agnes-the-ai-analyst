@@ -1,0 +1,1262 @@
+"""Live data for an artifact: run its queries, cache or store the results.
+
+Spec: ``docs/superpowers/specs/2026-09-22-artifacts-wave2-design.md`` §2.
+This is the service the reader host's ``/data`` routes and the worker
+refresh job both call; it owns three decisions and nothing else owns them:
+
+**Whose authority runs the SQL.** ``shared`` runs every query under the
+artifact's ``data_identity_user_id`` — an admin-managed service account —
+and the result is ONE snapshot every reader sees. ``viewer`` runs them as
+the person looking, so the table access policies bind to that person, and
+the result is cached for that person alone and never stored. The two modes
+are different products (a dashboard vs. a per-rep report) and the difference
+is entirely which user dict reaches
+:meth:`src.artifacts.query_runner.CatalogRunner.run`, which is why that dict
+is resolved here, once, per mode.
+
+**When a refresh may happen at all.** The author sets
+``refresh_min_interval_s``; an earlier request is not an error but an answer
+— the last result plus ``next_allowed_at`` — because the caller is a
+document rendering a panel, and "429" would just make it show nothing.
+
+**What a failure does.** A transient one keeps the previous snapshot and
+records ``last_error``. A refresh that blanked the dashboard because the
+warehouse was briefly down would be worse than stale data honestly labelled,
+and the trusted reader chrome (never the author's own script) is what shows
+the label. An AUTHORIZATION failure is the opposite case: the identity may no
+longer read what the query reads, so its previous rows are exactly what must
+stop being served — they are dropped, and the reason is recorded instead.
+An access-policy failure counts as one: the query layer refuses rather than
+read unfiltered, so the rows the policy would now allow are unknown.
+Cached viewer rows are also re-checked every time they are served, not only
+when they are refreshed: against the viewer's current access to every table
+the statement reads (registry ids resolved by the query path's own matchers
+and stored with the result) and against the access-policy revision the rows
+were produced under. Rows a failed refresh carries forward keep their
+original expiry. An empty result is a SUCCESS: zero rows is an answer.
+
+Ordering, as everywhere in this subsystem: objects first, rows second, and
+the rows go in ONE transaction guarded by a fencing check
+(``generation > latest`` and the head version has not moved), so a slow
+refresh whose run was superseded writes nothing rather than resurrecting a
+stale result over a newer one.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import logging
+import math
+import secrets
+import time
+from collections.abc import Callable
+from datetime import UTC, datetime, timedelta
+from types import SimpleNamespace
+from typing import Any
+
+from src.artifacts.errors import ArtifactError
+from src.artifacts.queries import Manifest, parse_manifest, validate_manifest
+
+log = logging.getLogger(__name__)
+
+#: Worker job kind Task 4 implements; named here because
+#: :meth:`LiveDataService.enqueue_refresh` is what puts rows on the queue.
+REFRESH_JOB_KIND = "artifacts-refresh"
+
+
+def _aware(value: Any) -> datetime | None:
+    if not isinstance(value, datetime):
+        return None
+    return value if value.tzinfo else value.replace(tzinfo=UTC)
+
+
+def _iso(value: datetime | None) -> str | None:
+    return value.isoformat() if value is not None else None
+
+
+def _settings_fingerprint(artifact: dict) -> tuple:
+    """What a shared refresh ran under: a change to any of it between the
+    run's start and its commit fences the run (see ``refresh_shared``).
+    ``data_generation`` moves whenever the producer (mode, account,
+    ``remote_allowed``) changes; the explicit fields keep the fence honest
+    even if a writer forgot to bump it. A sharing change does not fence the
+    run: it changes who may read, not what the run produces."""
+    return (
+        int(artifact.get("data_generation") or 0),
+        artifact.get("data_mode") or "none",
+        artifact.get("data_identity_user_id"),
+        bool(artifact.get("remote_allowed")),
+    )
+
+
+class LiveDataService:
+    """Live data for one instance's artifacts.
+
+    Every collaborator is injected: the two repositories, the object store,
+    the query runner, the coordination cache and the limits dict. Tests
+    drive a fake runner and an in-memory cache — a real run needs an
+    analytics DuckDB, a table registry and a bucket, none of which say
+    anything about the cadence, fencing and failure rules this class exists
+    to get right.
+    """
+
+    def __init__(
+        self,
+        *,
+        repo: Any,
+        data_repo: Any,
+        store: Any,
+        runner: Any,
+        cache: Any,
+        limits: dict,
+        users_repo: Any = None,
+        jobs_repo: Any = None,
+        catalog_repo: Any = None,
+        audience_check: Callable[[dict], bool] | None = None,
+        table_access: Callable[[dict, str], bool] | None = None,
+        dependency_resolver: Callable[[str], list[str]] | None = None,
+        policy_fingerprint: Callable[[str, dict], str | None] | None = None,
+    ) -> None:
+        self.repo = repo
+        self.data_repo = data_repo
+        self.store = store
+        self.runner = runner
+        self.cache = cache
+        self.limits = limits
+        self._users = users_repo
+        self._jobs = jobs_repo
+        self._catalog = catalog_repo
+        #: ``artifact -> bool`` — the audience rule; defaults to
+        #: :func:`src.artifacts.audience.audience_covers`.
+        self._audience_check = audience_check
+        #: ``(user, table_id) -> bool`` — defaults to
+        #: :func:`src.rbac.can_access_table`, the check the query path runs.
+        self._table_access = table_access
+        #: ``sql -> [registry id]`` — the tables a statement reads, raising
+        #: when any reference cannot be resolved; defaults to
+        #: :func:`app.api.query.resolve_table_dependencies` over
+        #: :attr:`catalog`, the execution path's own matchers.
+        self._dependency_resolver = dependency_resolver
+        #: ``(table_id, user) -> str | None`` — the access-policy revision a
+        #: viewer's rows of that table were filtered under; defaults to
+        #: :func:`src.access_policy.policy_fingerprint`.
+        self._policy_fingerprint = policy_fingerprint
+
+    # -- collaborators resolved lazily so the service is constructible in a
+    # test with no repository factory wired up -------------------------------
+
+    @property
+    def users(self) -> Any:
+        if self._users is None:
+            from src.repositories import users_repo
+
+            self._users = users_repo()
+        return self._users
+
+    @property
+    def jobs(self) -> Any:
+        if self._jobs is None:
+            from src.repositories import jobs_repo
+
+            self._jobs = jobs_repo()
+        return self._jobs
+
+    @property
+    def catalog(self) -> Any:
+        if self._catalog is None:
+            from src.repositories import table_registry_repo
+
+            self._catalog = table_registry_repo()
+        return self._catalog
+
+    # ------------------------------------------------------------------
+    # reading
+    # ------------------------------------------------------------------
+
+    def manifest(self, artifact: dict) -> Manifest:
+        """The head version's validated query manifest.
+
+        Re-validated here, not trusted from publish time: a table can turn
+        ``remote`` and ``remote_allowed`` can be switched off while the
+        bundle — immutable by design — keeps saying what it said.
+        """
+        raw = self._stored_manifest(artifact)
+        if raw is None:
+            from src.artifacts.queries import EMPTY
+
+            return EMPTY
+        return validate_manifest(raw, remote_allowed=bool(artifact.get("remote_allowed")), catalog=self.catalog)
+
+    def manifest_for(self, artifact: dict, *, viewer: dict | None = None) -> dict:
+        """What ``GET /p/{s}/data`` answers: queries, mode and freshness."""
+        mode = artifact.get("data_mode") or "none"
+        manifest = self.manifest(artifact) if mode != "none" else parse_manifest(None)
+        rows = self._current_rows(artifact, manifest) if mode == "shared" else {}
+        cached = self._viewer_cached(artifact, viewer) if mode == "viewer" and viewer else None
+        if cached is not None and viewer:
+            cached = {**cached, "results": self._entitled(manifest, viewer, cached.get("results") or {})}
+        now = datetime.now(UTC)
+        queries = []
+        for query in manifest.queries:
+            entry: dict[str, Any] = {
+                "name": query.name,
+                "description": query.description,
+                "max_rows": query.max_rows,
+                "refreshed_at": None,
+                "stale_seconds": None,
+                "row_count": None,
+                "truncated": False,
+                "last_error": None,
+                # When a refresh last TRIED this query — differs from
+                # `refreshed_at` exactly when the latest attempt failed.
+                "last_attempt_at": None,
+            }
+            if mode == "shared" and query.name in rows:
+                row = rows[query.name]
+                refreshed = _aware(row.get("refreshed_at"))
+                entry.update(
+                    refreshed_at=_iso(refreshed),
+                    stale_seconds=int((now - refreshed).total_seconds()) if refreshed else None,
+                    row_count=row.get("row_count"),
+                    truncated=bool(row.get("truncated")),
+                    last_error=row.get("last_error"),
+                    last_attempt_at=_iso(_aware(row.get("last_attempt_at"))),
+                )
+            elif cached is not None:
+                result = (cached.get("results") or {}).get(query.name) or {}
+                stamp = _viewer_refreshed_at(cached, result)
+                refreshed = _aware_iso(stamp)
+                entry.update(
+                    refreshed_at=stamp,
+                    stale_seconds=int((now - refreshed).total_seconds()) if refreshed else None,
+                    row_count=result.get("row_count"),
+                    truncated=bool(result.get("truncated")),
+                    last_error=result.get("error"),
+                    last_attempt_at=result.get("last_attempt_at") or cached.get("refreshed_at"),
+                )
+            queries.append(entry)
+        next_at = self.next_allowed_at(artifact, viewer)
+        return {
+            "mode": mode,
+            "queries": queries,
+            "generation": self.data_repo.latest_generation(artifact["id"]) if mode == "shared" else 0,
+            "refresh_min_interval_s": self._interval(artifact),
+            "can_refresh": self.can_refresh(artifact, viewer),
+            "next_allowed_at": _iso(next_at),
+        }
+
+    def snapshot(self, artifact: dict, name: str, *, viewer: dict | None = None) -> dict | None:
+        """One query's current result, or ``None`` when there is not one yet.
+
+        ``shared`` reads the stored object; ``viewer`` reads that viewer's
+        own cache entry and nothing else — there is no shared fallback in
+        ``viewer`` mode by design (§2.1), because the whole point of the mode
+        is that one reader's rows are not another's.
+        """
+        mode = artifact.get("data_mode") or "none"
+        now = datetime.now(UTC)
+        # Only a name in the HEAD version's manifest is servable. A row (or a
+        # cache entry) for a query the author has since removed is still in
+        # the table until something deletes it, and "the token is valid for
+        # this artifact" must not mean "every result this artifact ever
+        # stored" -- a removed query is often removed because it showed too
+        # much.
+        manifest = self.manifest(artifact) if mode != "none" else parse_manifest(None)
+        if name not in manifest.names:
+            raise ArtifactError(
+                "no_such_query",
+                404,
+                f"this artifact has no query named {name!r}",
+                hint="GET /p/{share_id}/data lists the queries this artifact publishes",
+            )
+        if mode == "viewer":
+            cached = self._viewer_cached(artifact, viewer) if viewer else None
+            if cached is None or viewer is None:
+                return None
+            result = (cached.get("results") or {}).get(name)
+            if result is None:
+                return None
+            # Re-checked on every serve: rows cached while the viewer could
+            # read the table must not outlive their access to it.
+            result = self._entitled(manifest, viewer, {name: result})[name]
+            stamp = _viewer_refreshed_at(cached, result)
+            refreshed = _aware_iso(stamp)
+            return {
+                "columns": result.get("columns") or [],
+                "rows": result.get("rows") or [],
+                "row_count": result.get("row_count") or 0,
+                "truncated": bool(result.get("truncated")),
+                "refreshed_at": stamp,
+                "stale_seconds": int((now - refreshed).total_seconds()) if refreshed else None,
+                "generation": 0,
+                "last_error": result.get("error"),
+            }
+        row = self._current_rows(artifact, manifest).get(name)
+        if row is None:
+            return None
+        refreshed = _aware(row.get("refreshed_at"))
+        payload = self._read_object(row.get("object_key"))
+        if row.get("object_key") and not isinstance((payload or {}).get("rows"), list):
+            # The row says there is a result, but its object is missing,
+            # unreadable or malformed. Serving ``rows=[]`` next to the row's
+            # successful ``row_count`` would pass corrupted data off as a
+            # valid empty answer, so say it is unavailable instead — no rows,
+            # no count — and let the reader chrome show the error.
+            return {
+                "columns": row.get("columns") or [],
+                "row_count": None,
+                "truncated": False,
+                "refreshed_at": _iso(refreshed),
+                "stale_seconds": int((now - refreshed).total_seconds()) if refreshed else None,
+                "generation": row.get("generation") or 0,
+                "last_error": "snapshot_unavailable",
+            }
+        return {
+            "columns": row.get("columns") or (payload or {}).get("columns") or [],
+            "rows": (payload or {}).get("rows") or [],
+            "row_count": row.get("row_count") or 0,
+            "truncated": bool(row.get("truncated")),
+            "refreshed_at": _iso(refreshed),
+            "stale_seconds": int((now - refreshed).total_seconds()) if refreshed else None,
+            "generation": row.get("generation") or 0,
+            "last_error": row.get("last_error"),
+        }
+
+    # ------------------------------------------------------------------
+    # cadence
+    # ------------------------------------------------------------------
+
+    def next_allowed_at(self, artifact: dict, viewer: dict | None = None) -> datetime | None:
+        """When the next refresh may run, or ``None`` when one may run now."""
+        mode = artifact.get("data_mode") or "none"
+        interval = self._interval(artifact)
+        last: datetime | None = None
+        # The cadence only throttles a manifest that is WHOLE. When any
+        # current query has no successful result, or its last attempt failed,
+        # a refresh may run now: otherwise one succeeding sibling would stamp
+        # the artifact fresh and hold the failed query empty or stale for a
+        # full interval. Such retries stay bounded by the daily refresh cap
+        # (``_charge_daily``), which every run is charged against.
+        if mode == "shared":
+            manifest = self.manifest(artifact)
+            rows = self._current_rows(artifact, manifest)
+            if any(
+                (row := rows.get(name)) is None or row.get("last_error") or row.get("refreshed_at") is None
+                for name in manifest.names
+            ):
+                return None
+            # From the last SUCCESSFUL refresh of the CURRENT query set.
+            stamps = [stamp for stamp in (_aware(r.get("refreshed_at")) for r in rows.values()) if stamp is not None]
+            last = max(stamps) if stamps else None
+        elif mode == "viewer" and viewer:
+            cached = self._viewer_cached(artifact, viewer)
+            manifest = self.manifest(artifact)
+            # Judged on what the viewer may be SERVED: a cached result that
+            # was withheld (access revoked, policy changed, rows expired) is
+            # as good as a failed one and must not hold the refresh back.
+            results = self._entitled(manifest, viewer, (cached or {}).get("results") or {}) if cached else {}
+            if cached and any((res := results.get(name)) is None or res.get("error") for name in manifest.names):
+                return None
+            last = _aware_iso((cached or {}).get("refreshed_at"))
+        if last is None:
+            return None
+        nxt = last + timedelta(seconds=interval)
+        return nxt if nxt > datetime.now(UTC) else None
+
+    def can_refresh(self, artifact: dict, viewer: dict | None = None) -> bool:
+        if (artifact.get("data_mode") or "none") == "none":
+            return False
+        return self.next_allowed_at(artifact, viewer) is None
+
+    # ------------------------------------------------------------------
+    # refreshing
+    # ------------------------------------------------------------------
+
+    def refresh_shared(self, artifact: dict, *, actor_user_id: str | None, by_principal: bool = False) -> dict:
+        """Run every query under the artifact's data identity and store it.
+
+        ``by_principal``: the refresh was requested by a restricted principal
+        (agent / co-session / data-app viewer), not by the person behind it —
+        the usage event then carries no personal identity."""
+        self._require_mode(artifact, "shared")
+        pid = artifact["id"]
+        pending = self.next_allowed_at(artifact)
+        if pending is not None:
+            return self._unchanged(artifact, pending)
+
+        identity = self._identity(artifact)
+        # The audience rule is re-checked here, not only by the routes that
+        # enqueue a refresh: the job runs later, after the sharing, the
+        # owner's memberships or the account's audience may have moved.
+        self._require_audience(artifact)
+        manifest = self.manifest(artifact)
+        if manifest.queries:
+            # An empty manifest runs nothing, so it is not charged. Both
+            # routes refuse to enqueue that case (``shared_refresh_pending``);
+            # this covers a job queued before the head lost its queries,
+            # which still goes through the fence below like any other run.
+            self._charge_daily(pid)
+        head = artifact.get("head_version")
+        settings_at_start = _settings_fingerprint(artifact)
+        generation = self.data_repo.latest_generation(pid) + 1
+        # Only a prior snapshot of the SAME query set may be carried over a
+        # failure: rows from an earlier head ran different SQL.
+        previous = self._current_rows(artifact, manifest)
+        # The run's start time rides in its keys so the reconcile pass can
+        # tell a run still uploading from one whose commit failed long ago
+        # (:func:`src.artifacts.gc.data_key_sweepable`).
+        run = f"{int(time.time()):x}.{secrets.token_hex(4)}"
+
+        writes: list[dict[str, Any]] = []
+        results: dict[str, Any] = {}
+        for query in manifest.queries:
+            key = self._object_key(pid, query.name, generation=generation, run=run)
+            prior = previous.get(query.name)
+            try:
+                result = self._run(query, identity)
+                payload = self._payload(query.name, result, generation)
+                self._assert_result_size(payload)
+            except Exception as exc:  # one failing query never fails the rest
+                message = self._error_text(exc)
+                log.warning("artifacts: query %s of %s failed: %s", query.name, pid, message)
+                if _is_authorization_failure(exc):
+                    # The account may no longer read what this query reads:
+                    # its last rows are exactly what it is no longer allowed
+                    # to hand out, so they are dropped, not carried forward.
+                    prior = None
+                results[query.name] = {"error": message, "row_count": (prior or {}).get("row_count") or 0}
+                writes.append(
+                    {
+                        "query_name": query.name,
+                        # No prior object: "" -- nothing to serve, and nothing
+                        # the reconcile keep-set would have to protect.
+                        "object_key": (prior or {}).get("object_key") or "",
+                        "row_count": (prior or {}).get("row_count") or 0,
+                        "bytes": (prior or {}).get("bytes") or 0,
+                        "columns": (prior or {}).get("columns"),
+                        "truncated": bool((prior or {}).get("truncated")),
+                        "last_error": message,
+                        "succeeded": False,
+                    }
+                )
+                continue
+            self.store.put_bytes(key, payload, hashlib.md5(payload, usedforsecurity=False).hexdigest())
+            results[query.name] = {
+                "row_count": len(result.rows),
+                "truncated": bool(result.truncated),
+                "error": None,
+            }
+            writes.append(
+                {
+                    "query_name": query.name,
+                    "object_key": key,
+                    "row_count": len(result.rows),
+                    "bytes": len(payload),
+                    "columns": list(result.columns),
+                    "truncated": bool(result.truncated),
+                    "last_error": None,
+                    "succeeded": True,
+                }
+            )
+
+        # The objects above are immutable and qualified by THIS run, so a
+        # run that loses the fence below has written only keys nothing will
+        # ever reference; the reconcile pass sweeps them
+        # (:func:`src.artifacts.gc.data_key_sweepable`).
+        with self.data_repo.engine.begin() as conn:
+            # The lock makes the fence below a real one: without it two runs
+            # that claimed the same generation both read the old maximum
+            # and the later upsert replaces the earlier at that generation.
+            self.data_repo.lock_commit(conn, pid)
+            # Row-locked: a data-settings or sharing change (both UPDATE this
+            # row) cannot land between this fence and the upserts below.
+            current = self.repo.get_in(conn, pid, for_update=True)
+            superseded = (
+                current is None
+                or current.get("head_version") != head
+                # A data-settings change (mode, identity, remote_allowed ...)
+                # bumps share_generation without moving the head; results
+                # computed under the OLD identity must not become current.
+                or _settings_fingerprint(current) != settings_at_start
+                or self.data_repo.latest_generation(pid, conn=conn) >= generation
+                # The backing account was checked before the queries ran; a
+                # deactivation during the run moves neither the head nor the
+                # settings, so re-read it here. Results computed under an
+                # authority that has since been revoked must not publish.
+                or not self._identity_still_active(current)
+            )
+            if superseded:
+                # A newer run already landed (or the head moved under us).
+                # Its data is by definition at least as fresh as ours, so the
+                # right move is to write nothing at all.
+                log.info("artifacts: refresh of %s at generation %s was superseded; discarding", pid, generation)
+            else:
+                for write in writes:
+                    self.data_repo.upsert(
+                        conn,
+                        artifact_id=pid,
+                        generation=generation,
+                        version_number=head,
+                        queries_hash=manifest.hash,
+                        refreshed_by=artifact.get("data_identity_user_id"),
+                        # The authority this run answers for; the fence above
+                        # proved it is still the artifact's current one.
+                        data_generation=settings_at_start[0],
+                        **write,
+                    )
+        if superseded:
+            return self._unchanged(artifact, self.next_allowed_at(artifact), superseded=True)
+        # A principal-requested run is marked as such, so the usage event
+        # never exports the person behind an agent as the one who acted.
+        refresh_actor: dict | None = None
+        if actor_user_id:
+            refresh_actor = {"id": actor_user_id, **({"principal": "requested_by_principal"} if by_principal else {})}
+        _emit_refresh(artifact, "shared", results, actor=refresh_actor)
+        return {
+            "generation": generation,
+            "results": results,
+            "next_allowed_at": _iso(self.next_allowed_at(artifact)),
+            "refreshed": True,
+        }
+
+    def refresh_viewer(self, artifact: dict, *, viewer: dict) -> dict:
+        """Run every query AS ``viewer`` and cache it for that viewer alone."""
+        self._require_mode(artifact, "viewer")
+        if not self.manifest(artifact).queries:
+            raise _no_queries()
+        pid = artifact["id"]
+        manifest = self.manifest(artifact)
+        pending = self.next_allowed_at(artifact, viewer)
+        if pending is not None:
+            cached = self._viewer_cached(artifact, viewer) or {}
+            return {
+                "generation": 0,
+                "results": self._entitled(manifest, viewer, cached.get("results") or {}),
+                "refreshed_at": cached.get("refreshed_at"),
+                "next_allowed_at": _iso(pending),
+                "refreshed": False,
+            }
+        self._charge_daily(pid)
+        # The cache key carries the manifest hash, so this is always a prior
+        # run of the SAME query set -- the only kind that may be carried
+        # over a failure (same rule as shared mode's ``_current_rows``).
+        prior_cache = self._viewer_cached(artifact, viewer) or {}
+        previous = prior_cache.get("results") or {}
+        started = datetime.now(UTC)
+        attempt = started.isoformat()
+        # Rows are servable for as long as the cache entry that first held
+        # them. A failed refresh that carries them forward keeps THIS stamp,
+        # never a new one, so repeated failures cannot stretch their life.
+        ttl_s = _VIEWER_CACHE_CADENCES * self._interval(artifact)
+        expires_at = (started + timedelta(seconds=ttl_s)).isoformat()
+        results: dict[str, Any] = {}
+        for query in manifest.queries:
+            try:
+                # Before the run: see ``_dependencies``. A statement whose
+                # tables cannot be resolved caches nothing -- rows nobody can
+                # re-check must not be kept.
+                dependencies = self._dependencies(query.sql, viewer)
+            except Exception:
+                log.warning("artifacts: could not resolve the tables of viewer query %s of %s", query.name, pid)
+                results[query.name] = _viewer_carry_forward(
+                    None,
+                    None,
+                    "the tables this query reads could not be verified, so its rows are not kept",
+                    attempt,
+                )
+                continue
+            try:
+                result = self._run(query, viewer)
+                entry = {
+                    "columns": list(result.columns),
+                    "rows": [list(r) for r in result.rows],
+                    "row_count": len(result.rows),
+                    "truncated": bool(result.truncated),
+                    "error": None,
+                    "refreshed_at": attempt,
+                    "last_attempt_at": attempt,
+                }
+                # Same per-query cap as shared mode: the result is cached and
+                # returned whole, so an oversized one becomes that query's
+                # error before it is held, cached or returned. Measured on the
+                # result itself, before the validity bindings below are added:
+                # those are bookkeeping, and the cap must mean the same result
+                # size in both modes whatever tables a query happens to read.
+                self._assert_result_size(json.dumps(entry, allow_nan=False).encode("utf-8"))
+                entry.update(expires_at=expires_at, **dependencies)
+            except Exception as exc:
+                message = self._error_text(exc)
+                log.warning("artifacts: viewer query %s of %s failed: %s", query.name, pid, message)
+                # Mirrors shared mode: a transient failure keeps the last good
+                # rows, labelled with the error and with their OWN success
+                # time, so a warehouse outage shows stale data honestly rather
+                # than blanking the report. An authorization failure does the
+                # opposite: the viewer may no longer read these rows, so the
+                # cached ones are evicted and only the reason is kept. An
+                # access-policy failure is one of those (the query layer
+                # refuses rather than read unfiltered), never transient.
+                carried = None if _is_authorization_failure(exc) else previous.get(query.name)
+                results[query.name] = _viewer_carry_forward(carried, prior_cache.get("refreshed_at"), message, attempt)
+                continue
+            results[query.name] = entry
+        payload = {"refreshed_at": attempt, "results": results}
+        key = self._viewer_cache_key(artifact, viewer)
+        # A slower run that started earlier must not replace a newer one that
+        # finished first: keep whichever run STARTED later (ISO-8601 UTC
+        # stamps compare correctly as strings). The comparison and the write
+        # are ONE step: every viewer commit for this cache key holds the same
+        # transaction-scoped Postgres advisory lock across both, so no other
+        # run -- another tab, another worker -- can write between them. The
+        # lock is released by the commit (or the connection's death), never
+        # by a timer, so a stalled holder cannot lose it mid-write.
+        with self.data_repo.engine.begin() as conn:
+            self.data_repo.lock_viewer_cache(conn, key)
+            latest = self._viewer_cached(artifact, viewer) or {}
+            if str(latest.get("refreshed_at") or "") > attempt:
+                return {
+                    "generation": 0,
+                    "results": self._entitled(manifest, viewer, latest.get("results") or {}),
+                    "refreshed_at": latest.get("refreshed_at"),
+                    "next_allowed_at": _iso(self.next_allowed_at(artifact, viewer)),
+                    "refreshed": False,
+                }
+            # Cached, never stored: a viewer-mode result belongs to one
+            # reader, and an object in the bucket is one bug away from
+            # belonging to all of them. Kept for two cadences, not one: the
+            # entry must still exist when the next refresh becomes due, or a
+            # failure then would have no last-good rows to carry forward.
+            # Freshness never reads the TTL -- cadence and ``stale_seconds``
+            # both come from the stored stamps.
+            self.cache.kv_set(key, json.dumps(payload, allow_nan=False), ttl_s=ttl_s)
+        _emit_refresh(artifact, "viewer", results, actor=viewer)
+        return {
+            "generation": 0,
+            # Carried-forward rows pass the same serve-time check as cached
+            # ones: a failed refresh is not a way around it.
+            "results": self._entitled(manifest, viewer, results),
+            "refreshed_at": payload["refreshed_at"],
+            "next_allowed_at": _iso(self.next_allowed_at(artifact, viewer)),
+            "refreshed": True,
+        }
+
+    def enqueue_refresh(self, artifact_id: str, actor_user_id: str | None, *, by_principal: bool = False) -> str:
+        """Queue ONE shared refresh for this artifact; return the job id.
+
+        Deduplicated on the artifact, not on the caller: ten readers hitting
+        Refresh want one query run, and the job's idempotency key collapses
+        them onto the row already queued or running. Task 4 implements the
+        worker side; the payload is the contract between them.
+        """
+        row = self.jobs.enqueue(
+            REFRESH_JOB_KIND,
+            {
+                "artifact_id": artifact_id,
+                "requested_by": actor_user_id,
+                # A restricted principal asked (see ``refresh_shared``).
+                "requested_by_principal": bool(by_principal),
+                "generation": self.data_repo.latest_generation(artifact_id) + 1,
+            },
+            idempotency_key=f"{REFRESH_JOB_KIND}:{artifact_id}",
+        )
+        return str(row["id"])
+
+    # ------------------------------------------------------------------
+    # internals
+    # ------------------------------------------------------------------
+
+    def _run(self, query: Any, user: dict) -> Any:
+        result = self.runner.run(
+            query.sql,
+            user=user,
+            max_rows=min(int(query.max_rows), int(self.limits.get("max_rows_per_query", query.max_rows))),
+            timeout_s=int(self.limits.get("query_timeout_s", 60)),
+        )
+        # Normalized ONCE, here, so the size check, the stored object, the
+        # viewer cache and the reader's JSON response all encode the same
+        # values. The runner is a protocol: the catalog runner already
+        # returns JSON-safe cells, but a date, Decimal or UUID from any other
+        # runner would otherwise reach ``json.dumps`` raw.
+        return SimpleNamespace(
+            columns=list(result.columns),
+            rows=[[_json_cell(v) for v in row] for row in result.rows],
+            truncated=bool(result.truncated),
+        )
+
+    def _payload(self, name: str, result: Any, generation: int) -> bytes:
+        return json.dumps(
+            {
+                "name": name,
+                "generation": generation,
+                "columns": list(result.columns),
+                "rows": [list(row) for row in result.rows],
+                "truncated": bool(result.truncated),
+                "refreshed_at": datetime.now(UTC).isoformat(),
+            },
+            allow_nan=False,
+        ).encode("utf-8")
+
+    def _assert_result_size(self, payload: bytes) -> None:
+        cap = int(self.limits.get("max_result_bytes", 0) or 0)
+        if cap and len(payload) > cap:
+            raise ArtifactError(
+                "result_too_large",
+                413,
+                f"the result is {len(payload)} bytes, over the {cap} byte limit",
+                hint="narrow the query (fewer columns, a filter) or lower its max_rows",
+            )
+
+    def _unchanged(self, artifact: dict, pending: datetime | None, *, superseded: bool = False) -> dict:
+        # Only what is servable now: a row from an earlier authority or query
+        # set says nothing about this artifact's data.
+        rows = list(self._current_rows(artifact).values())
+        return {
+            "generation": self.data_repo.latest_generation(artifact["id"]),
+            "results": {
+                r["query_name"]: {
+                    "row_count": r.get("row_count") or 0,
+                    "truncated": bool(r.get("truncated")),
+                    "error": r.get("last_error"),
+                }
+                for r in rows
+            },
+            "next_allowed_at": _iso(pending),
+            "refreshed": False,
+            **({"superseded": True} if superseded else {}),
+        }
+
+    def _require_mode(self, artifact: dict, expected: str) -> None:
+        mode = artifact.get("data_mode") or "none"
+        if mode != expected:
+            raise ArtifactError(
+                "data_mode_mismatch",
+                409,
+                f"this artifact's data mode is {mode!r}, not {expected!r}",
+                hint="change the artifact's data settings, or call the route for its actual mode",
+            )
+
+    def _identity(self, artifact: dict) -> dict:
+        """The service account a ``shared`` refresh runs as.
+
+        Refused — never silently downgraded to the caller — when the account
+        is gone or deactivated: running somebody else's dashboard under the
+        person who happened to press Refresh is exactly the confused-deputy
+        the mode exists to avoid.
+        """
+        user_id = artifact.get("data_identity_user_id")
+        user = self.users.get_by_id(user_id) if user_id else None
+        if not user or not user.get("active", True):
+            raise ArtifactError(
+                "data_identity_unavailable",
+                409,
+                "the account this artifact's data runs under is not available",
+                hint="pick an active backing account in the artifact's data settings",
+            )
+        return dict(user)
+
+    def _require_audience(self, artifact: dict) -> None:
+        """Refuse a ``shared`` run the audience rule no longer allows — the
+        same ``audience_exceeded`` the data routes answer."""
+        check = self._audience_check
+        if check is None:
+            from src.artifacts.audience import audience_covers
+
+            check = audience_covers
+        if not check(artifact):
+            raise ArtifactError(
+                "audience_exceeded",
+                409,
+                "this artifact is shared beyond what its backing account may serve",
+                hint="narrow the sharing, or ask an admin to widen the account's artifact audience "
+                "(it must also cover the artifact's owner)",
+            )
+
+    def _query_tables(self, sql: str) -> list[str]:
+        """The registry ids a statement reads, resolved with the execution
+        path's own matchers (bare names, internal tables, ``bq``/``sf``/
+        ``kbc``/Databricks paths). Raises when a reference cannot be
+        resolved — which every caller treats as "not allowed", never as
+        "no dependencies"."""
+        resolver = self._dependency_resolver
+        if resolver is not None:
+            return list(resolver(sql))
+        from app.api.query import resolve_table_dependencies
+
+        return resolve_table_dependencies(sql, catalog=self.catalog)
+
+    def _can_read(self, viewer: dict, table_id: str) -> bool:
+        check = self._table_access
+        if check is None:
+            from src.rbac import can_access_table
+
+            check = can_access_table
+        return bool(check(viewer, table_id))
+
+    def _policy_revision(self, table_id: str, viewer: dict) -> str | None:
+        """The access-policy revision ``viewer``'s rows of ``table_id`` are
+        filtered under: a hash of the table's policy SQL and the identity it
+        binds (email, live groups), ``None`` when no policy applies.
+
+        Any change to the policy body, or to the viewer's groups or email,
+        changes it — which is what retires rows a narrower policy (or a
+        narrower membership) would no longer produce.
+        """
+        if self._policy_fingerprint is not None:
+            return self._policy_fingerprint(table_id, viewer)
+        row = next((r for r in self.catalog.list_all() if str(r.get("id") or "") == table_id), None)
+        if row is None or not row.get("access_policy_sql"):
+            # No policy on the table (an internal table is not a registry row
+            # and carries none): nothing narrows the rows but the grant.
+            return None
+        from src.access_policy import policy_fingerprint
+
+        return policy_fingerprint(table_id, viewer)
+
+    def _dependencies(self, sql: str, viewer: dict) -> dict[str, Any]:
+        """What a viewer result's validity is bound to, taken BEFORE the query
+        runs: the tables it reads and the policy revision of each. Taken
+        before, not after, so a policy edited while the query ran leaves the
+        entry stamped with the OLD revision and the next serve refuses it."""
+        tables = self._query_tables(sql)
+        return {"tables": tables, "policies": {t: self._policy_revision(t, viewer) for t in tables}}
+
+    def _denial(self, query: Any, viewer: dict, result: dict) -> str | None:
+        """Why ``result`` (cached for ``viewer``) may not be served now, or
+        ``None`` when it may.
+
+        Checked on every serve: the tables resolved now AND the ones stored
+        at refresh (a registry edit must not shrink the set) must all still be
+        readable, the policy revision of each must be the one the rows were
+        produced under, and the rows must not be past their own expiry. An
+        entry with no stored dependencies, a statement whose tables cannot be
+        resolved, or a check that raises, all deny.
+        """
+        expires = _aware_iso(result.get("expires_at"))
+        if expires is None or expires <= datetime.now(UTC):
+            return "these rows expired before a refresh could replace them"
+        stored = result.get("tables")
+        if not isinstance(stored, list):
+            return "your access to this query's tables could not be verified"
+        tables = list(dict.fromkeys([*stored, *self._query_tables(query.sql)]))
+        for table_id in tables:
+            if not self._can_read(viewer, table_id):
+                from src.rbac import table_not_in_stack_message
+
+                return table_not_in_stack_message(table_id)
+        policies = result.get("policies") or {}
+        for table_id in tables:
+            if table_id not in policies or policies[table_id] != self._policy_revision(table_id, viewer):
+                return "the access policy on this query's data changed; refresh to see what it allows now"
+        return None
+
+    def _entitled(self, manifest: Manifest, viewer: dict, results: dict[str, Any]) -> dict[str, Any]:
+        """``results`` with every query the viewer may no longer be served emptied.
+
+        Cached viewer rows were produced while the viewer could read the
+        tables under a given access policy; re-checking both at serve time
+        (:meth:`_denial`) is what keeps a revoked grant, a table leaving the
+        viewer's stack, or a narrowed policy from being answered out of the
+        cache until it expires. A query that passes is unchanged; a denied
+        one keeps only the reason. A check that raises denies — an
+        unknowable entitlement serves nothing. A result that already holds no
+        rows (a query that never succeeded) has nothing to withhold and passes
+        through with its own error.
+        """
+        checked: dict[str, Any] = {}
+        for name, result in results.items():
+            query = manifest.get(name)
+            if query is None or not isinstance(result, dict):
+                checked[name] = result
+                continue
+            if not result.get("rows") and result.get("refreshed_at") is None:
+                checked[name] = result
+                continue
+            try:
+                denied = self._denial(query, viewer, result)
+            except Exception:
+                log.warning("artifacts: could not re-check table access for query %s", name, exc_info=True)
+                denied = "your access to this query's tables could not be verified"
+            if denied is None:
+                checked[name] = result
+            else:
+                checked[name] = _viewer_carry_forward(None, None, denied, result.get("last_attempt_at"))
+        return checked
+
+    def _identity_still_active(self, artifact: dict) -> bool:
+        """Commit-time re-check of :meth:`_identity`: ``False`` when the
+        backing account is gone or deactivated. A lookup that raises
+        propagates out of the commit transaction, which rolls back — so an
+        unknowable authority publishes nothing either."""
+        try:
+            self._identity(artifact)
+        except ArtifactError:
+            return False
+        return True
+
+    def _charge_daily(self, artifact_id: str) -> None:
+        """Charge one run against the artifact's daily refresh cap.
+
+        Keyed per ARTIFACT, not per actor: a ``shared`` refresh runs as the
+        backing account whoever pressed Refresh, so a per-actor key would hand
+        every new reader a fresh budget on somebody else's warehouse bill.
+        """
+        day = datetime.now(UTC).strftime("%Y-%m-%d")
+        cap = int(self.limits.get("max_refreshes_per_day", 0) or 0)
+        if not cap:
+            return
+        with self.repo.engine.begin() as conn:
+            used = self.repo.bump_counter(conn, "refreshes", artifact_id, day)
+            if used > cap:
+                # Raising rolls the bump back, so the counter rests AT the cap
+                # — same discipline as the version counter in the service.
+                raise ArtifactError(
+                    "refresh_quota_exhausted",
+                    429,
+                    f"this artifact reached its daily refresh limit ({cap})",
+                    hint="try again tomorrow, or raise artifacts.limits.max_refreshes_per_day",
+                )
+
+    def _interval(self, artifact: dict) -> int:
+        floor = int(self.limits.get("min_refresh_interval_s", 60) or 60)
+        default = int(self.limits.get("default_refresh_interval_s", 3600) or 3600)
+        return max(floor, int(artifact.get("refresh_min_interval_s") or default))
+
+    def _object_key(self, artifact_id: str, name: str, *, generation: int, run: str) -> str:
+        """Immutable, run-qualified: ``artifacts/{id}/data/g{gen}.{run}/{name}.json``,
+        where ``run`` is ``{start_hex}.{nonce}``.
+
+        Two overlapping refreshes can claim the same generation, so the
+        generation alone would not keep one from overwriting the other's
+        object; the run nonce does. Only the fenced transaction publishes a
+        key (by pointing the row at it).
+        """
+        return f"artifacts/{artifact_id}/data/g{int(generation)}.{run}/{name}.json"
+
+    def _current_rows(self, artifact: dict, manifest: Manifest | None = None) -> dict[str, dict]:
+        """This artifact's stored snapshots that belong to the head's query set
+        AND to its current authority.
+
+        A row written under another ``queries_hash`` ran different SQL (or a
+        query the head no longer has), and one written under another backing
+        account or ``data_generation`` answers for an authority the artifact
+        no longer has; neither is served nor counted for the cadence.
+        """
+        if manifest is None:
+            manifest = self.manifest(artifact)
+        names = set(manifest.names)
+        generation = int(artifact.get("data_generation") or 0)
+        identity = artifact.get("data_identity_user_id")
+        return {
+            r["query_name"]: r
+            for r in self.data_repo.list(artifact["id"])
+            if r["query_name"] in names
+            and r.get("queries_hash") == manifest.hash
+            # Bound to the authority that produced it: the backing account
+            # and the data generation it ran under. A change of producer
+            # (mode, account, remote_allowed) moves data_generation and
+            # retires the row in that same write -- no delete to forget or
+            # race -- so the previous account's rows never reach the audience
+            # the NEW settings allow. Sharing, link rotation and trash do NOT
+            # move it: they change who may read, which the audience rule
+            # checks on every serve, and must not blank a dashboard.
+            and int(r.get("data_generation") or 0) == generation
+            and identity is not None
+            and r.get("refreshed_by") == identity
+        }
+
+    def _read_object(self, key: str | None) -> dict | None:
+        if not key:
+            return None
+        try:
+            raw = self.store.get_bytes(key)
+        except Exception:
+            log.warning("artifacts: snapshot object %s could not be read", key)
+            return None
+        if not raw:
+            return None
+        try:
+            return json.loads(raw)
+        except ValueError:
+            log.warning("artifacts: snapshot object %s is not valid JSON", key)
+            return None
+
+    def _stored_manifest(self, artifact: dict) -> Any:
+        version = self._head_version(artifact)
+        key = (version or {}).get("queries_key")
+        if not key:
+            return None
+        raw = self.store.get_bytes(key)
+        if not raw:
+            return None
+        try:
+            return json.loads(raw)
+        except ValueError as exc:
+            raise ArtifactError(
+                "invalid_queries",
+                422,
+                "this version's queries.json could not be read",
+                hint="publish a new version with a valid queries.json",
+            ) from exc
+
+    def _head_version(self, artifact: dict) -> dict | None:
+        number = artifact.get("head_version")
+        if number is None:
+            return None
+        return self.repo.get_version(artifact["id"], number)
+
+    def _viewer_id(self, viewer: dict | None) -> str | None:
+        if not isinstance(viewer, dict):
+            return None
+        return viewer.get("id") or viewer.get("email")
+
+    def _viewer_cache_key(self, artifact: dict, viewer: dict) -> str:
+        # ``share_generation`` and the mode are part of the key because a
+        # data-settings write bumps the generation to retire every data
+        # token minted before it; a cache keyed on the manifest alone would
+        # hand the reader's NEW token their pre-change rows. A fresh key per
+        # generation retires them too, with no delete to forget.
+        manifest = self.manifest(artifact)
+        generation = int(artifact.get("share_generation") or 0)
+        mode = artifact.get("data_mode") or "none"
+        return f"artdata:{artifact['id']}:{self._viewer_id(viewer)}:g{generation}:{mode}:{manifest.hash}"
+
+    def _viewer_cached(self, artifact: dict, viewer: dict | None) -> dict | None:
+        if not viewer:
+            return None
+        raw = self.cache.kv_get(self._viewer_cache_key(artifact, viewer))
+        if not raw:
+            return None
+        try:
+            return json.loads(raw)
+        except ValueError:
+            return None
+
+    @staticmethod
+    def _error_text(exc: BaseException) -> str:
+        """One line a reader may see — never a stack, never a SQL echo.
+
+        A query error can quote literal values from an access policy's body
+        (the same reason ``app/api/query.py`` does not surface policy
+        internals), and this string is rendered in a document's chrome, so it
+        is truncated and kept to the exception's own message.
+        """
+        if isinstance(exc, ArtifactError):
+            return exc.message[:500]
+        reason = _policy_reason(exc)
+        if reason is not None:
+            return f"an access policy on this query's data could not be applied ({reason}), so no rows are shown"
+        detail = getattr(exc, "detail", None)
+        return str(detail if detail is not None else exc)[:500]
+
+
+def _emit_refresh(artifact: dict, mode: str, results: dict[str, Any], *, actor: Any) -> None:
+    """One ``agnes.artifact.data_refresh`` usage event for a completed run
+    (spec §2): the mode and whether every query succeeded — never a query,
+    a row or an error text. Never raises."""
+    try:
+        from src.artifacts import usage_telemetry
+
+        ok = all(not (r or {}).get("error") for r in results.values())
+        usage_telemetry.emit(
+            usage_telemetry.EVENT_DATA_REFRESH,
+            artifact,
+            actor=actor,
+            attributes={"agnes.data.mode": mode, "agnes.data.ok": ok},
+        )
+    except Exception:
+        log.warning("artifacts: usage telemetry for the refresh of %s failed", artifact.get("id"), exc_info=True)
+
+
+def shared_refresh_pending(live: Any, artifact: dict) -> str | None:
+    """The refresh gate both surfaces share — the reader host's
+    ``POST /p/{s}/data/refresh`` and the main-origin
+    ``POST /api/artifacts/{id}/data/refresh`` (CLI, MCP).
+
+    Refuses an artifact with no ``shared`` data outright (``409
+    data_disabled`` / ``data_mode_mismatch``) and otherwise answers the
+    author-set cadence: ``None`` when a refresh may be enqueued now, else the
+    ISO time of the next allowed one. The caller shapes the "not yet" answer
+    for its audience — the reader host a ``200`` with the last result, the
+    script-facing route a ``429``. The audience rule is checked before this
+    (:func:`src.artifacts.audience.require_audience`), not here.
+    """
+    mode = artifact.get("data_mode") or "none"
+    if mode == "none":
+        raise ArtifactError("data_disabled", 409, "this artifact does not have live data")
+    if mode != "shared":
+        raise ArtifactError(
+            "data_mode_mismatch",
+            409,
+            f"this artifact's data mode is {mode!r}, not 'shared'",
+            hint="a viewer-mode refresh runs as the reader, from the document itself",
+        )
+    # An empty manifest stores no result, so the cadence below never engages
+    # and every request would enqueue another run that does nothing.
+    if not live.manifest(artifact).queries:
+        raise _no_queries()
+    pending = live.next_allowed_at(artifact)
+    return pending.isoformat() if pending is not None else None
+
+
+def _no_queries() -> ArtifactError:
+    """Refresh refused: the head version publishes no queries.
+
+    ``data_disabled`` rather than a new code — to a caller it is the same
+    situation (there is no live data to refresh), and the reader helper and
+    CLI already know how to present it.
+    """
+    return ArtifactError(
+        "data_disabled",
+        409,
+        "this artifact's current version publishes no queries",
+        hint="publish a version with a queries.json to enable refresh",
+    )
+
+
+def _policy_reason(exc: BaseException) -> str | None:
+    """The query layer's access-policy refusal reason, if ``exc`` is one.
+
+    Those arrive as ``HTTPException(detail={"reason": "policy_…", …})`` —
+    ``policy_error`` and ``policy_mapping_empty`` with status 500, because
+    the layer fails CLOSED rather than read the table unfiltered.
+    """
+    detail = getattr(exc, "detail", None)
+    reason = detail.get("reason") if isinstance(detail, dict) else None
+    return reason if isinstance(reason, str) and reason.startswith("policy_") else None
+
+
+def _is_authorization_failure(exc: BaseException) -> bool:
+    """Whether a query failed because the identity may not read its data.
+
+    The query path reports a denial as an HTTP 401/403 (a table outside the
+    caller's stack, an unresolvable access-policy identity); an
+    :class:`ArtifactError` carries the same status. An access-policy failure
+    (``policy_error``, ``policy_mapping_empty`` — a 500) is one too: the
+    rows the policy would now produce are unknown, so the previous ones are
+    exactly what must not keep being served. Everything else — a warehouse
+    outage, a timeout, a size cap — is transient for this purpose.
+    """
+    if isinstance(exc, PermissionError):
+        return True
+    if _policy_reason(exc) is not None:
+        return True
+    status = getattr(exc, "status_code", None)
+    if status is None and isinstance(exc, ArtifactError):
+        status = exc.status
+    return status in (401, 403)
+
+
+def _aware_iso(value: Any) -> datetime | None:
+    if not isinstance(value, str) or not value:
+        return None
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        return None
+    return parsed if parsed.tzinfo else parsed.replace(tzinfo=UTC)
+
+
+#: How many refresh cadences a viewer's cache entry outlives its write by.
+#: One would expire it exactly when the next refresh becomes due, leaving a
+#: failure at that moment nothing to carry forward.
+_VIEWER_CACHE_CADENCES = 2
+
+
+def _viewer_refreshed_at(cached: dict, result: dict) -> str | None:
+    """When ONE viewer query last succeeded.
+
+    Per-query since a failed query carries its prior rows forward; an entry
+    cached before that has only the run-level stamp.
+    """
+    if "refreshed_at" in result:
+        return result.get("refreshed_at")
+    return cached.get("refreshed_at")
+
+
+def _json_cell(value: Any) -> Any:
+    """One result cell as ``POST /api/query`` returns it: JSON-safe.
+
+    Primitives pass through and everything else (date, datetime, Decimal,
+    UUID, bytes) becomes ``str()`` -- the query API's own rule, so an artifact
+    shows the same value an analyst running the SQL sees. A non-finite float
+    has no JSON form, so it becomes null rather than an unparseable ``NaN``.
+    """
+    if value is None or isinstance(value, (bool, int, str)):
+        return value
+    if isinstance(value, float):
+        return value if math.isfinite(value) else None
+    return str(value)
+
+
+def _viewer_carry_forward(
+    prior: dict | None, prior_refreshed_at: str | None, message: str, attempt: str | None
+) -> dict:
+    """One failed viewer query: its prior cached result (if any) plus the error.
+
+    The prior rows keep what bound them — their tables, policy revisions and
+    ORIGINAL ``expires_at`` — so a failed refresh neither extends their life
+    nor detaches them from the serve-time re-check. Rows already past that
+    expiry are not carried at all.
+    """
+    expires = _aware_iso((prior or {}).get("expires_at"))
+    if prior and (expires is None or expires <= datetime.now(UTC)):
+        prior = None
+    if not prior:
+        return {
+            "columns": [],
+            "rows": [],
+            "row_count": 0,
+            "truncated": False,
+            "error": message,
+            "refreshed_at": None,
+            "last_attempt_at": attempt,
+        }
+    if "refreshed_at" in prior:
+        refreshed_at = prior.get("refreshed_at")
+    else:
+        # Cached before per-query stamps existed: the run-level time is its
+        # success time, unless that entry was itself an error.
+        refreshed_at = None if prior.get("error") else prior_refreshed_at
+    return {
+        "columns": prior.get("columns") or [],
+        "rows": prior.get("rows") or [],
+        "row_count": prior.get("row_count") or 0,
+        "truncated": bool(prior.get("truncated")),
+        "error": message,
+        "refreshed_at": refreshed_at,
+        "last_attempt_at": attempt,
+        "expires_at": prior.get("expires_at"),
+        "tables": prior.get("tables"),
+        "policies": prior.get("policies"),
+    }
+
+
+def live_data_service() -> LiveDataService:
+    """Build the real service (Task 4) — the worker refresh job and the
+    ``/api/artifacts/{id}/data*`` routes call this, never the constructor
+    directly, so both get the same wiring: the real catalog query runner
+    (``app.api.query.run_catalog_query``), the real object store, and the
+    instance coordination backend as the viewer-mode cache.
+
+    Not cached — ``artifacts_limits()`` is editable in
+    ``/admin/server-config`` and a service pinned at import time would keep
+    serving yesterday's limits, same rationale as
+    :func:`src.artifacts.service.service`.
+    """
+    from app.coordination.factory import coordination
+    from app.instance_config import artifacts_limits
+    from src.artifacts.query_runner import CatalogRunner
+    from src.artifacts.store import artifacts_object_store
+    from src.repositories import artifact_data_repo, artifacts_repo
+
+    return LiveDataService(
+        repo=artifacts_repo(),
+        data_repo=artifact_data_repo(),
+        store=artifacts_object_store(),
+        runner=CatalogRunner(),
+        cache=coordination(),
+        limits=artifacts_limits(),
+    )
+
+
+__all__ = ["REFRESH_JOB_KIND", "LiveDataService", "live_data_service"]

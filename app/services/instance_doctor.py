@@ -458,7 +458,8 @@ def check_support_mirror() -> dict:
     """
     from app import support_config
 
-    status = support_config.outbound_status()
+    gap = support_config.outbound_gap()
+    status = support_config.outbound_status(gap)
     inbound = "inbound changes ARE accepted" if support_config.configured() else "inbound changes are not accepted"
     if status == "ok":
         return _row("support-mirror", "ok", f"the outbound issue-report mirror is fully configured; {inbound}")
@@ -470,7 +471,7 @@ def check_support_mirror() -> dict:
             f"(none of {', '.join(support_config.OUTBOUND_ENV_NAMES)}) — reports stay on this "
             f"instance and nothing is forwarded, which is the default; {inbound}",
         )
-    missing = "; ".join(f"{name} ({why})" for name, why in support_config.outbound_gap())
+    missing = "; ".join(f"{name} ({why})" for name, why in gap)
     return _row(
         "support-mirror",
         status,

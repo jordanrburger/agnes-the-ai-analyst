@@ -338,7 +338,13 @@ def _step_token(token: str | None, report: list[dict]) -> None:
     line = format_status_line(token)
     left = days_remaining(token)
     renew_days = get_renew_days()
-    if left is not None and renew_days > 0 and left <= renew_days:
+    if left is not None and left <= 0:
+        # Already dead: every authenticated step after this one will 401.
+        # Its own status (not "renew-soon") so readers such as the statusline
+        # can tell "renew this week" from "nothing is syncing any more" —
+        # and regardless of the nudge window, which only governs the warning.
+        report.append({"stage": "token", "status": "expired", "detail": line})
+    elif left is not None and renew_days > 0 and left <= renew_days:
         report.append({"stage": "token", "status": "renew-soon", "detail": line})
     else:
         report.append({"stage": "token", "status": "ok", "detail": line})
@@ -951,3 +957,18 @@ def update(
         typer.echo(f"Report: {log_path}")
     if any(s["stage"] == "cli" and s["status"] == "updated" for s in report):
         typer.echo("CLI was updated — run `agnes update` once more to finish converging on the new version.")
+
+    # One-line "what's new" pointer (#478 companion): covers both the CLI
+    # step just above (same invocation — `agnes update` never re-execs, so
+    # this process is still the pre-upgrade binary printing its own summary)
+    # AND a quiet SessionStart self-upgrade from an earlier, unattended run
+    # that never printed anything — `pending_changelog_hint` reads the
+    # persisted record either way. Shown once: `mark_changelog_hint_shown`
+    # is the same shared flag `agnes statusline` checks, so whichever of the
+    # two surfaces renders first wins and the other stays silent.
+    from cli.upgrade_status import format_changelog_hint, mark_changelog_hint_shown, pending_changelog_hint
+
+    hint = pending_changelog_hint()
+    if hint:
+        typer.echo(format_changelog_hint(*hint))
+        mark_changelog_hint_shown(*hint)

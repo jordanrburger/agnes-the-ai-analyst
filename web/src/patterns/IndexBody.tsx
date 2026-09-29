@@ -1,0 +1,139 @@
+import { useEffect, type ReactNode } from 'react'
+import { StateView, type ViewState } from './StateView'
+
+/* app/web/static/js/table_scroll_cue.js binds every `.data-table-wrap` it can
+   see at DOMContentLoaded, which on an SPA page is before React has rendered
+   one — and the MutationObserver it then parks watches an already-bound wrap's
+   own subtree, not the document, so a wrap mounted later is never adopted. The
+   module anticipates exactly this and exposes `scan()` for "a page that
+   injects one can say so"; without the call the pinned-actions column keeps
+   no `is-cue-right`, and with it no shadow — the cue that says the table
+   continues underneath the frozen column. `watch()` is guarded by
+   `data-cue-bound`, so calling scan again is free. */
+declare global {
+  interface Window {
+    AgnesTableScrollCue?: { scan: () => void; update: (wrap: Element) => void }
+  }
+}
+
+export interface Column<T> {
+  id: string
+  header: ReactNode
+  cell: (row: T) => ReactNode
+  className?: string
+  /** Class on the `<th>` — a responsive rule that hides a column by class
+      has to reach its header as well as its cells. */
+  headClassName?: string
+  headTitle?: string
+  /** A `<col>` for this column. Any column carrying one renders the
+      `<colgroup>`, which `table-layout: fixed` needs to bind widths. */
+  col?: { className?: string; width?: string }
+}
+
+/** The trailing Actions column's own hooks, for the same reasons. */
+export type ActionsColumn = Pick<Column<unknown>, 'className' | 'headClassName' | 'col'>
+
+export interface IndexBodyProps<T> {
+  columns: Column<T>[]
+  rows: T[] | undefined
+  rowKey: (row: T) => string
+  state: ViewState | 'ready'
+  messages: {
+    loading: ReactNode
+    empty: ReactNode
+    nothingFound?: ReactNode
+    failed?: ReactNode
+    blocked?: ReactNode
+    notFound?: ReactNode
+  }
+  rowActions?: (row: T) => ReactNode
+  pinnedActions?: boolean
+  tableClassName?: 'data-table' | 'ds-table'
+  /** Page classes added to the table's, e.g. `adp-table`. */
+  tableExtraClassName?: string
+  actionsColumn?: ActionsColumn
+  /** Rendered inside `.data-table-wrap`, after the table. */
+  footer?: ReactNode
+}
+
+const MESSAGE_BY_STATE: Record<ViewState, keyof IndexBodyProps<unknown>['messages']> = {
+  loading: 'loading',
+  empty: 'empty',
+  nothing_found: 'nothingFound',
+  failed: 'failed',
+  blocked: 'blocked',
+  not_found: 'notFound',
+}
+
+export function IndexBody<T>({
+  columns,
+  rows,
+  rowKey,
+  state,
+  messages,
+  rowActions,
+  pinnedActions,
+  tableClassName = 'data-table',
+  tableExtraClassName,
+  actionsColumn,
+  footer,
+}: IndexBodyProps<T>) {
+  useEffect(() => {
+    window.AgnesTableScrollCue?.scan()
+  }, [])
+  const colSpan = columns.length + (rowActions ? 1 : 0)
+  const messageKey = state === 'ready' ? undefined : MESSAGE_BY_STATE[state]
+  const message = messageKey ? messages[messageKey] : undefined
+  const cols = [...columns.map((c) => c.col), ...(rowActions ? [actionsColumn?.col] : [])]
+  const classes = [
+    tableClassName,
+    tableExtraClassName,
+    pinnedActions && 'data-table--pinned-actions',
+  ]
+  return (
+    <div className="data-table-wrap">
+      <table className={classes.filter(Boolean).join(' ')}>
+        {cols.some(Boolean) && (
+          <colgroup>
+            {cols.map((c, i) => (
+              <col
+                key={i}
+                className={c?.className}
+                style={c?.width ? { width: c.width } : undefined}
+              />
+            ))}
+          </colgroup>
+        )}
+        <thead>
+          <tr>
+            {columns.map((col) => (
+              <th key={col.id} className={col.headClassName} title={col.headTitle}>
+                {col.header}
+              </th>
+            ))}
+            {rowActions && <th className={actionsColumn?.headClassName ?? 'num'}>Actions</th>}
+          </tr>
+        </thead>
+        <tbody>
+          {state !== 'ready' && message !== undefined && (
+            <StateView state={state} message={message} asRow={{ colSpan }} />
+          )}
+          {state === 'ready' &&
+            (rows ?? []).map((row) => (
+              <tr key={rowKey(row)}>
+                {columns.map((col) => (
+                  <td key={col.id} className={col.className}>
+                    {col.cell(row)}
+                  </td>
+                ))}
+                {rowActions && (
+                  <td className={actionsColumn?.className ?? 'num'}>{rowActions(row)}</td>
+                )}
+              </tr>
+            ))}
+        </tbody>
+      </table>
+      {footer}
+    </div>
+  )
+}

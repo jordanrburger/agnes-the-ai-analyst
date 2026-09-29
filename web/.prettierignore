@@ -1,0 +1,9 @@
+node_modules/
+gates/output/
+# Written by scripts/list_web_routes.py (json.dumps, indent=2), which expands
+# every array; prettier collapses the short ones, so formatting it here would
+# make `pnpm format` and `--write` disagree forever.
+gates/pages.json
+src/routeTree.gen.ts
+src/api/schema.d.ts
+pnpm-lock.yaml
