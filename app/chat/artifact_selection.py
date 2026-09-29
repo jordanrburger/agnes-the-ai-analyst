@@ -234,9 +234,16 @@ def split_grounded(text: str) -> tuple[str, str] | None:
 
 def question_of(text: str) -> str:
     """The reader's own words in a persisted user text — the question
-    behind a grounded block, or the text itself. What the session title
-    is derived from: a title cut from the block read "Selection from the
+    behind a grounded block, or behind an attached-artifacts block
+    (``app.chat.artifact_attachments``, which can wrap a grounded block
+    on a companion turn), or the text itself. What the session title is
+    derived from: a title cut from the block read "Selection from the
     document — verified: …" on every companion."""
+    from app.chat.artifact_attachments import split_attached
+
+    attached = split_attached(text)
+    if attached is not None:
+        text = attached[1]
     parsed = split_grounded(text)
     return parsed[1] if parsed is not None else text
 

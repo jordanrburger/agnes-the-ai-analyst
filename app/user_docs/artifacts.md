@@ -124,9 +124,9 @@ queries to your artifact, or use the `agnes artifact data-settings` command.
   fresh its live data is. Below that: *Copy link* and *Comment*, then
   *Present as slides*, *Version history* and *Download Markdown*, then
   **Ask {{ brand }}** (or *Open in {{ brand }} chat*) to ask questions about
-  the document or have {{ brand }} work with its data, and *Copy for an AI
-  assistant*, which copies the link with instructions for your own
-  assistant.
+  the document or have {{ brand }} work with its data — see the next
+  section — and *Copy for an AI assistant*, which copies the link with
+  instructions for your own assistant.
 - **Present** shows an artifact as slides — choose *Present as slides* in the
   document menu.
 - As the author, choose what readers see in the artifact's **For readers**
@@ -134,6 +134,39 @@ queries to your artifact, or use the `agnes artifact data-settings` command.
   shortcuts*. Hiding a shortcut only removes it from the menu — it does not
   stop anyone who can open the document from reaching that page by its
   address. The status lines at the top cannot be hidden.
+
+## Asking {{ brand }} about an artifact
+
+There are two ways to bring an artifact into a conversation.
+
+**Ask {{ brand }} beside the document.** Where an Editor has turned it on
+(the artifact's *Ask {{ brand }}* panel), the artifact's page at
+[Artifacts](/artifacts) and the document menu offer **Ask {{ brand }}**: the
+document on one side, a conversation about it on the other. On that page:
+
+- **Select** starts at **Text**: highlight a passage in the document and it
+  is staged as a chip for your next question. You can see and remove the
+  chip before you send; {{ brand }} checks the quoted passage against the
+  version you are looking at. Choose **Off** to read and highlight without
+  staging anything.
+- The page brings back your latest conversation for the version you are
+  viewing. **New conversation** starts a fresh one; the old one is kept as
+  it is, and is the one you find again until the new one has a message.
+- **Open in full chat** copies the conversation into a regular chat at
+  [New chat](/chat) — with the full set of tools and files — and opens it.
+  The conversation beside the document stays where it was.
+- A question {{ brand }} refuses before sending it (a sending limit, a
+  passage it could not verify) comes back into the message box with its
+  chip, and the page says which limit it was.
+
+Where it is not turned on, the document menu offers **Open in {{ brand }}
+chat** instead, which opens a regular chat with the artifact already in
+hand.
+
+**Attach it to any chat.** In a conversation you are already in, the **+**
+menu next to the message box has **Artifact**: pick a document you can
+read (or paste its link) and it goes with your next message, as a chip. See
+[Chats, files and sharing](/documentation/chats#attaching-files).
 
 ## Best practices
 
