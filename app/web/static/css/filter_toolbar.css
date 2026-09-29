@@ -37,12 +37,27 @@
    every bar that still owns its search is untouched. */
 .fbar--center { justify-content: center; }
 
-/* Search — the dominant control. */
+/* Search — the dominant control. The `>` child combinators below target only
+   the legacy bare `<svg>` + `<input>` markup (both always direct children of
+   `.fbar__search` in every Jinja template). The React SPA archetypes
+   (web/src/patterns/IndexSection.tsx) render `@keboola/design`'s SearchInput
+   here instead, which wraps its own input/icon one level deeper and supplies
+   its own border/background/icon layout — a plain descendant selector would
+   also match those nested elements and fight the design system's chrome, so
+   scoping to a direct child leaves the DS component alone. */
 .fbar__search { position: relative; flex: 1 1 220px; min-width: 0; max-width: 420px; display: flex; align-items: center; }
-.fbar__search svg { position: absolute; left: 11px; width: 16px; height: 16px; color: var(--ds-text-muted); pointer-events: none; }
-.fbar__search input { width: 100%; height: 38px; padding: 0 12px 0 34px; font: inherit; font-size: 14px; color: var(--ds-text-primary); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 9px; }
-.fbar__search input::placeholder { color: var(--ds-text-muted); }
-.fbar__search input:focus { outline: none; border-color: var(--ds-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ds-primary) 20%, transparent); }
+.fbar__search > svg { position: absolute; left: 11px; width: 16px; height: 16px; color: var(--ds-text-muted); pointer-events: none; }
+.fbar__search > input { width: 100%; height: 38px; padding: 0 12px 0 34px; font: inherit; font-size: 14px; color: var(--ds-text-primary); background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 9px; }
+.fbar__search > input::placeholder { color: var(--ds-text-muted); }
+.fbar__search > input:focus { outline: none; border-color: var(--ds-primary); box-shadow: 0 0 0 3px color-mix(in srgb, var(--ds-primary) 20%, transparent); }
+
+/* The DS SearchInput's own root wrapper has no intrinsic width (it sizes to
+   content), so left alone it collapses inside `.fbar__search`'s flex row.
+   `.fbar__search-input` is passed as SearchInput's own `className` prop
+   (IndexSection.tsx) — the one supported way to reach the wrapper without
+   touching DS internals — to make it fill the same box the legacy bare
+   `<input>` used to via `width: 100%` above. */
+.fbar__search-input { width: 100%; }
 
 /* Segmented control — fixed width, never shrinks (labels would clip). */
 .fbar-seg { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 2px; padding: 3px; background: color-mix(in srgb, var(--ds-text-primary) 5%, transparent); border: 1px solid var(--ds-border); border-radius: 10px; }

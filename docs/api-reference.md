@@ -2679,7 +2679,21 @@ loop on its own, the next `heartbeat()` call re-checks `status = 'running'`,
 finds it false, and stops extending, no separate worker-side mechanism
 required; (3) closes the `extraction_runs` row immediately as `interrupted`
 with `interrupted_reason: "cancelled"` — never waiting on the crawl to
-notice. A zombie handler thread may keep running a while longer (Python
+notice; (4) for a top-level run, including a planner that has not yet
+recorded its shard count, also force-finalizes every queued/running
+`corpus-extraction-shard` job whose payload names this run and closes its
+still-running child rows the same way. The planner's own enqueue loop stops
+at the next shard once the parent is no longer running and sweeps anything
+it created after the cancel. A late finalize from a handler the worker
+could not kill never overwrites the cancelled row. If any shard job cannot
+be cancelled, the call answers `503 shard_cancel_incomplete` and leaves the
+parent open, so repeating the cancel finishes the job. A repeat against a
+parent that has meanwhile closed (for example, the planner stopped on the
+flag) still sweeps any shard jobs it left live and answers `200`. `409
+run_not_active` is returned only when nothing is left to sweep. Without this, one shard stuck in a
+single file kept heartbeating, and the next trigger for the connection
+(webhook-driven ones included) was refused as "previous run still draining"
+until the worker was restarted. A zombie handler thread may keep running a while longer (Python
 cannot force-kill a thread): its eventual `complete()`/`fail()` call carries
 the now-stale lease token and is a guaranteed no-op, so it can never
 resurrect the state this call just wrote — and its *crawl-side* side effects
@@ -2696,7 +2710,8 @@ run_not_found` for an unknown run id; `409 run_not_active` when the run's
 stored status is not `running` (already finished, or already cancelled).
 Audited as `sharepoint_extraction_run.cancel` — the handler writes its own
 row (the connection id, the job id, whether a job was actually
-force-finalized). CLI: `agnes admin sharepoint runs cancel <run_id> [--json]`.
+force-finalized, and how many shard jobs and child runs were cancelled with
+it). CLI: `agnes admin sharepoint runs cancel <run_id> [--json]`.
 Web: a "Cancel run" button on `/admin/extraction`'s fleet table for every
 `running`/`stalled` row, and on the SharePoint source card's Run row once a
 run reads `stalled` (a merely `running` one offers Stop first) — both behind
@@ -3728,7 +3743,15 @@ document comment); comments need `read` plus the service's own
 retained alongside an HTML publish so `/export/markdown` on the reader host
 can return the author's own source instead of a converted one.
 `base_version` is **required** on `POST …/versions` (the version the
-edit was made against). Every response that returns an
+edit was made against). `queries` on `POST …/versions`: omitted or `null`
+keeps the base version's bundle (carried forward unchanged, re-serialized
+canonically); `[]` removes it; a list replaces it — the same rule as
+`agnes artifact update` and MCP `artifact_update`. `require_head: true`
+(opt-in, also `agnes artifact update --require-head` and MCP
+`artifact_update(require_head=True)`) refuses the publish with `409
+base_not_head` when `base_version` is no longer the latest version, for
+edits built on an earlier read that must not overwrite a publish that
+landed meanwhile; without it a non-head base is accepted as before. Every response that returns an
 artifact carries `url`/`raw_url`/`meta_url`/`versions_url`/`review_url`
 built from `artifacts.host` — callers never compose reader URLs by hand;
 they are omitted (`{}`) when the host is unset. `PATCH
@@ -3760,7 +3783,13 @@ translation every surface (REST, reader host, CLI, MCP) shares:
 `quota_exceeded` 429, `too_large` 413, `anchor_not_found` 422,
 `invalid_state` 409, `external_access_denied` 403, `password_required` 401,
 `password_wrong` 403, `design_system_invalid` 422, `invalid_content` 400,
-`build_failed` 422, `storage_failed` 503, `insufficient_level` 403. An
+`build_failed` 422, `base_not_head` 409 (`POST …/versions` with
+`require_head: true` and a `base_version` that is no longer the latest;
+the body's `head_version` names the current head), `storage_failed` 503,
+`queries_unavailable` 503 (a
+version published without `queries` inherits its base version's bundle,
+and that bundle could not be read from the object store — retry, or send
+one), `insufficient_level` 403. An
 unconfigured object store on an otherwise-Postgres instance answers a clean
 `503 storage_unavailable` rather than crashing — the startup guard already
 refuses `artifacts.enabled: true` without a bucket, so this only fires
@@ -3801,8 +3830,10 @@ no token at all and every data route answers `403 sign_in_required`. A
 `artifact_audience` answers `403 audience_exceeded`. Content documents'
 CSP `connect-src` is the reader host origin (was `'none'`), which is the
 only network the document has. The helper exposes `Agnes.data(name)`,
-`Agnes.refresh()`, `Agnes.freshness()`, `Agnes.onData(fn)` and
-`Agnes.live(seconds)`; the reader menu shows "Data as of …", the last error,
+`Agnes.refresh()`, `Agnes.freshness()`, `Agnes.onData(fn)`,
+`Agnes.live(seconds)` and `Agnes.bind(el, name, key?)` (marks an element
+with `data-agnes-query` / `data-agnes-key` for the companion page's Pick
+and Region selections); the reader menu shows "Data as of …", the last error,
 truncation and a Refresh control in Agnes's own chrome.
 
 **Postgres-only** (A3 ratchet): every route resolves `artifacts_repo()`
@@ -5424,6 +5455,27 @@ routing note) redeems the code and redirects to `/me/connections`; `DELETE
 .../oauth/connection` drops the caller's stored token. `agnes mcp connect` /
 `agnes mcp disconnect` are the CLI equivalents.
 
+A tool that declares an `outputSchema` is held to it: the result's `structuredContent` is
+checked against the schema the upstream published in its own `tools/list`, and a result that does
+not satisfy it fails the call (`502 upstream call failed: RuntimeError: Invalid structured content
+returned by tool …`), as does a schema that is not valid JSON Schema (`Invalid schema for tool …`).
+That schema is the upstream's code, so it is never evaluated in the API process
+(`src/schema_evaluation.py`, through `connectors/mcp/bounded_session.py`): a separate process,
+held to 5 seconds of CPU time (which does not move with the host's load; the wall clock, 30
+seconds, is only a backstop for a starved process) and capped in memory (Linux), that resolves
+nothing outside the schema it was given. A schema that has not finished within that, outgrows its
+allowance, or refers to a document outside itself by URL or `file:` path (`#/$defs/…`, `$anchor`
+and `$id` still resolve), a result too large to be checked in that time (roughly 20 MB of JSON on
+a fast machine, less on a slower CPU, and the same whether or not the host is busy), and an
+evaluator that is itself down (it could not start or crashed after three tries, or the pool has no
+room for another evaluation right now — shared with every `response_format` check, so a burst of
+either kind turns away the other too instead of queueing without bound), fail the call the same
+way: `502 upstream call failed: RuntimeError: Could not
+check the structured content returned by tool … against its output schema: <reason>`. The check
+covers the passthrough route below, the SSE and Streamable-HTTP MCP transports, and scheduled
+materialization; a tool that declares no schema, and a result the upstream flags as an error, cost
+no evaluation.
+
 - /api/mcp/oauth-client/callback
 - /api/mcp/passthrough/tools
 - /api/mcp/passthrough/tools/{tool_id}/call
@@ -5939,7 +5991,7 @@ CLI: `agnes agent credential list <slug> [--json]`, `agnes agent credential set 
 
 ### `/api/v1/agents/{slug}/responses` and `/api/v1/jobs/{job_id}` — Agent-as-API runtime (one-shot)
 
-`POST /api/v1/agents/{slug}/responses` — one-shot request/response over an owner's agent. `{input: str (required), background?: bool, timeout_s?: int = 120 (clamped 1..600), metadata?: dict, response_format?: {"type": "json_schema", "schema": {...}}}` → `200 {answer, session_id, response_id, usage, agent_config_hash, request_id}` when the turn completes within `timeout_s`, or `202 {job_id, run_id?}` when `background: true` was requested OR the sync wait outran `timeout_s` (the run itself is never killed — only the wait is bounded; a timed-out sync call degrades to a background job that resumes waiting on the SAME session instead of re-sending the prompt). A turn that ended on an engine error with nothing answered (the engine refused it, the runner crashed, a budget cap such as `run_budget_exhausted`) is `502 {code, message, session_id, usage}` — `code` is the error's kind — and its run is recorded `failed`, the same as the background path; it is never a `200` with an empty `answer`. With `response_format: {"type": "json_schema", "schema": {...}}` the schema is appended to the prompt as an instruction, and the collected answer is parsed as JSON (a ```json fence around it is tolerated) and validated against the schema: a valid answer is a `200` that also carries `parsed`, and anything else — not JSON, not matching, or a schema that cannot be evaluated — is `422 {code: "schema_validation_failed", message, session_id, usage, raw_answer}`. The turn has already spent its tokens, so the answer and usage come back with the failure, the `422` is replayed under an `Idempotency-Key` like any other terminal response, and a background job fails with the same error (`GET /api/v1/jobs/{job_id}` → `error`). If the evaluator ITSELF fails (it cannot start, it crashes, or too many evaluations are already waiting) that is no verdict on your schema: the answer is `503 {code: "evaluator_unavailable", message, session_id, usage, raw_answer}` with a `Retry-After`, the run is recorded `failed` with its usage, the `503` is replayed under an `Idempotency-Key` for three seconds only (not for the day a real response is, and shorter than the `Retry-After`, so a client that waits as told reaches a working evaluator), and a background job fails under the same `code`, its `error` carrying the same body. Inside the request the model turn is never re-run for it: what is retried, up to three times, is the check. A retry by the client is a new request and runs the turn again, which is why the paid `raw_answer` comes back with the `503`. The schema is the caller's, so it is never evaluated in the API process: it runs in a separate process that is killed after about 5 seconds and caps its own memory, and a schema that has not finished by then, or that outgrows the memory allowance — a catastrophic `pattern` against a near-match answer, a `$ref` chain that fans out — is the same `422` with a `message` that names what ran out, instead of a stalled server. A `$ref` that points outside the schema (a URL or a `file:` path) is never fetched or read and is reported the same way (`response_format schema could not be evaluated`); references inside the schema (`#/$defs/…`, `$anchor`, `$id`) resolve as usual. `run_id` is present whenever the `agent_runs` row could be opened (Postgres app-state only, A3 ratchet — absent on a DuckDB-backed instance) and gives a non-admin caller a handle on the run itself: `GET /api/v1/agents/{slug}/runs/{run_id}` (below) is owner-or-runnable-grantee scoped, unlike the admin-only generic `GET /api/jobs/{job_id}` (issue #2493). It reports the run's status, usage, cost and attention state — the ANSWER comes from the owner-scoped `GET /api/v1/jobs/{job_id}` / `agent_job_get` below, which is the only surface that returns the full result. Callable with either an interactive session token or an agent PAT scoped to this exact agent (403 `agent_pat_wrong_agent` otherwise); requires the same `ResourceType.CHAT` grant the web chat UI does. Supports an `Idempotency-Key` header (scoped to the caller+agent): a replay with an identical request body returns the original response verbatim; a replay with a different body under the same key is `409 idempotency_key_reuse`.
+`POST /api/v1/agents/{slug}/responses` — one-shot request/response over an owner's agent. `{input: str (required), background?: bool, timeout_s?: int = 120 (clamped 1..600), metadata?: dict, response_format?: {"type": "json_schema", "schema": {...}}}` → `200 {answer, session_id, response_id, usage, agent_config_hash, request_id}` when the turn completes within `timeout_s`, or `202 {job_id, run_id?}` when `background: true` was requested OR the sync wait outran `timeout_s` (the run itself is never killed — only the wait is bounded; a timed-out sync call degrades to a background job that resumes waiting on the SAME session instead of re-sending the prompt). A turn that ended on an engine error with nothing answered (the engine refused it, the runner crashed, a budget cap such as `run_budget_exhausted`) is `502 {code, message, session_id, usage}` — `code` is the error's kind — and its run is recorded `failed`, the same as the background path; it is never a `200` with an empty `answer`. With `response_format: {"type": "json_schema", "schema": {...}}` the schema is appended to the prompt as an instruction, and the collected answer is parsed as JSON (a ```json fence around it is tolerated) and validated against the schema: a valid answer is a `200` that also carries `parsed`, and anything else — not JSON, not matching, or a schema that cannot be evaluated — is `422 {code: "schema_validation_failed", message, session_id, usage, raw_answer}`. The turn has already spent its tokens, so the answer and usage come back with the failure, the `422` is replayed under an `Idempotency-Key` like any other terminal response, and a background job fails with the same error (`GET /api/v1/jobs/{job_id}` → `error`). If the evaluator ITSELF fails (it cannot start, it crashes, or too many evaluations are already waiting) that is no verdict on your schema: the answer is `503 {code: "evaluator_unavailable", message, session_id, usage, raw_answer}` with a `Retry-After`, the run is recorded `failed` with its usage, the `503` is replayed under an `Idempotency-Key` for three seconds only (not for the day a real response is, and shorter than the `Retry-After`, so a client that waits as told reaches a working evaluator), and a background job fails under the same `code`, its `error` carrying the same body. Inside the request the model turn is never re-run for it: what is retried, up to three times, is the check. A retry by the client is a new request and runs the turn again, which is why the paid `raw_answer` comes back with the `503`. The schema is the caller's, so it is never evaluated in the API process: it runs in a separate process that is held to 5 seconds of CPU time (a bound that does not move with the host's load; the wall clock, 30 seconds, is only a backstop for a starved process) and caps its own memory, and a schema that has not finished within that, or that outgrows the memory allowance — a catastrophic `pattern` against a near-match answer, a `$ref` chain that fans out — is the same `422` with a `message` that names what ran out, instead of a stalled server. A `$ref` that points outside the schema (a URL or a `file:` path) is never fetched or read and is reported the same way (`response_format schema could not be evaluated`); references inside the schema (`#/$defs/…`, `$anchor`, `$id`) resolve as usual. `run_id` is present whenever the `agent_runs` row could be opened (Postgres app-state only, A3 ratchet — absent on a DuckDB-backed instance) and gives a non-admin caller a handle on the run itself: `GET /api/v1/agents/{slug}/runs/{run_id}` (below) is owner-or-runnable-grantee scoped, unlike the admin-only generic `GET /api/jobs/{job_id}` (issue #2493). It reports the run's status, usage, cost and attention state — the ANSWER comes from the owner-scoped `GET /api/v1/jobs/{job_id}` / `agent_job_get` below, which is the only surface that returns the full result. Callable with either an interactive session token or an agent PAT scoped to this exact agent (403 `agent_pat_wrong_agent` otherwise); requires the same `ResourceType.CHAT` grant the web chat UI does. Supports an `Idempotency-Key` header (scoped to the caller+agent): a replay with an identical request body returns the original response verbatim; a replay with a different body under the same key is `409 idempotency_key_reuse`.
 
 `GET /api/v1/jobs/{job_id}` — owner-scoped read of a background/degraded job (`404` unless the caller owns it). Maps internal job status to `queued|in_progress|completed|failed` — a job whose turn ended on an engine error with no answer is `failed`, its `error` a structured `{code, message, session_id, usage}` (`code` is the engine error's kind) and its webhook `job.failed`; a `completed` job's `result` carries the same `{answer, session_id, usage}` shape the synchronous 200 response does — this is the endpoint that returns the ANSWER after a degrade. Mirrors the `agent_job_get` MCP tool — a single, non-blocking status/result read (the non-admin counterpart to `admin_job_get`, which reads the separate admin-only worker queue instead). CLI (`agnes agent ask`) polls it directly. The `202`'s `run_id` is a handle on the run ROW, not a second answer path: `GET /api/v1/agents/{slug}/runs/{run_id}` (below) reports the run's status, usage, cost and attention state and keeps the answer only as a capped `summary` — `outcome` stays null for an `agent_response` run that carried no `response_format`, since `close_agent_run_for_job` writes the summary and the usage rather than the full result; a run that did carry one (the request's, or its schedule's) and completes with an answer (`succeeded`, or `needs_attention` when an unattended turn auto-denied a tool call) keeps the schema-validated answer there.
 

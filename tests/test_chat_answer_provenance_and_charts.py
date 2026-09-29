@@ -52,6 +52,8 @@ CHAT_JS = Path("app/web/static/js/chat.js")
 CHAT_CSS = Path("app/web/static/css/chat.css")
 CHAT_HTML = Path("app/web/templates/chat.html")
 MARKED_JS = Path("app/web/static/vendor/marked.min.js")
+# The sanitizer every rendered answer goes through (moved out of chat.js, ADR-PV-1).
+MARKDOWN_SAFE_JS = Path("app/web/static/js/components/markdown_safe.js")
 
 
 def _read(p: Path) -> str:
@@ -737,7 +739,7 @@ def test_the_contract_label_matches_what_the_docs_tell_operators_to_expect():
 
 
 def _dangerous_tags() -> set[str]:
-    block = re.search(r"_DANGEROUS_TAGS = new Set\(\[(.*?)\]\)", _read(CHAT_JS), re.DOTALL)
+    block = re.search(r"_DANGEROUS_TAGS = new Set\(\[(.*?)\]\)", _read(MARKDOWN_SAFE_JS), re.DOTALL)
     assert block, "_DANGEROUS_TAGS moved — re-point this guard"
     return set(re.findall(r'"([a-z]+)"', block.group(1)))
 
@@ -750,7 +752,7 @@ def test_the_sanitizer_keeps_the_chart_channel_open():
     # The blocklist is still doing its job; this is not an argument for a laxer one.
     assert {"script", "iframe", "style", "object"} <= tags
     # …and the attribute pass is what makes an <svg> from an untrusted turn safe.
-    assert 'name.startsWith("on")' in _read(CHAT_JS), "inline handlers must still be stripped"
+    assert 'name.startsWith("on")' in _read(MARKDOWN_SAFE_JS), "inline handlers must still be stripped"
 
 
 def test_smil_and_foreignobject_stay_blocked():
@@ -887,10 +889,9 @@ def test_marked_passes_a_matplotlib_shaped_svg_through_intact():
 def test_the_scheme_allowlist_rejects_a_data_uri_image():
     """Half two: the obvious alternative (`![](data:image/png;base64,…)`) is
     stripped to a broken image, which is why the prompt rule forbids it. Runs
-    the real regex out of chat.js, not a copy of it."""
+    the real regex out of markdown_safe.js, not a copy of it."""
     node = _node()
-    chat = _read(CHAT_JS)
-    decl = re.search(r"const _SAFE_URL_SCHEME_RE = .*?;", chat)
+    decl = re.search(r"const _SAFE_URL_SCHEME_RE = .*?;", _read(MARKDOWN_SAFE_JS))
     assert decl, "_SAFE_URL_SCHEME_RE moved — re-point this guard"
     cases = [
         "data:image/png;base64,AAA",
@@ -1031,16 +1032,21 @@ def test_only_answers_render_svg_fences():
 
 
 def test_a_fenced_chart_goes_through_the_same_sanitizer_as_an_unfenced_one():
-    """The document leaves marked as raw markup, so it must land in
-    ``renderMarkdownSafe``'s inert template BEFORE the sanitizer walks it —
-    a fenced chart gets no trust an unfenced one does not have."""
+    """The document leaves marked as raw markup, so the answer's parse options
+    must reach the ONE shared renderer, which parses into its inert template
+    BEFORE the sanitizer walks it — a fenced chart gets no trust an unfenced
+    one does not have. The executable half (an `onload` the options emit is
+    stripped) lives in tests/test_markdown_safe_shared.py."""
     chat = _read(CHAT_JS)
     fn = re.search(r"function renderMarkdownSafe\(text, parseOptions\) \{.*?\n\}\n", chat, re.DOTALL)
     assert fn, "renderMarkdownSafe no longer takes parse options — re-point this guard"
-    body = fn.group(0)
-    parse_at = body.find('tpl.innerHTML = marked.parse(text || "", parseOptions);')
-    sanitize_at = body.find("_sanitizeFragment(tpl.content);")
-    assert 0 <= parse_at < sanitize_at, "the parsed answer must be sanitized after marked emits it"
+    assert "return window.AgnesMarkdown.render(text, applyInlineIcons, parseOptions);" in fn.group(0), (
+        "the answer's parse options must reach the shared sanitizing renderer"
+    )
+    shared = _read(MARKDOWN_SAFE_JS)
+    parse_at = shared.find('tpl.innerHTML = window.marked.parse(text || "", parseOptions);')
+    sanitize_at = shared.find("_sanitizeFragment(tpl.content);")
+    assert 0 <= parse_at < sanitize_at, "what the parse options emit must be sanitized after marked emits it"
     answer = re.search(r"function renderAnswerMarkdown\(content\) \{.*?\n\}\n", chat, re.DOTALL)
     assert answer and "answerParseOptions()" in answer.group(0), "answers must render svg fences"
 

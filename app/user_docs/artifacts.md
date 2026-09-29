@@ -91,6 +91,26 @@ dismiss it with a note). An Editor can **pin** a specific version as the one
 the link shows, go back to the latest, and **compare** any version with the
 current one.
 
+### Letting {{ brand }} fold a comment in
+
+An Editor sees **Incorporate into a new version** on every open comment of
+an artifact that still takes versions (not Final, not in the trash). It opens
+a chat with {{ brand }} about that artifact, pre-filled with a request to
+work exactly that comment into a new version and mark it addressed there.
+The request is **never sent by itself** — read it, change it if you like,
+and send it when you are ready; you can also type something else instead.
+The comment's title is shown beside the chat's *Discussing:* line so you can
+see which one the request is about.
+
+{{ brand }} then reads the comment, edits the current source and asks for
+your **approval** before it publishes the new version and again before it
+marks the comment addressed — nothing is published or closed until you
+confirm each step. The version's live queries are kept as they were. If the
+link is **pinned** to an older version, {{ brand }} tells you that the new
+version is published but the link still shows the pinned one, and moves the
+pin only if you ask. If a comment cannot be opened (for example, it was
+withdrawn meanwhile), the chat simply opens with its usual starter question.
+
 When the document is agreed, set its lifecycle to **Final**: readers see a
 Final badge and new comments are no longer accepted. **Draft** is for work
 in progress.
@@ -111,6 +131,14 @@ ways they can run:
 
 Live data is easiest to set up with an assistant: ask it to add live
 queries to your artifact, or use the `agnes artifact data-settings` command.
+
+**For authors: binding charts to their data.** For **Pick** and **Region**
+to hand {{ brand }} the numbers behind an element, the element must say
+which live query fed it. Put `data-agnes-query="<query name>"` on a chart
+container, a card or a table, and `data-agnes-key="<row key>"` on anything
+that shows one row — or call `Agnes.bind(element, name, key)` from the
+document's script. A Chart.js or ECharts chart names the clicked bar by
+itself; a hand-drawn SVG needs the key on each bar's group.
 
 ## Following and presenting
 
@@ -154,6 +182,22 @@ document on one side, a conversation about it on the other. On that page:
   chip before you send; {{ brand }} checks the quoted passage against the
   version you are looking at. Choose **Off** to read and highlight without
   staging anything.
+- **Pick** stages what you click: a card, a table row, a chart or one bar
+  of it (a chart made with Chart.js or ECharts names the bar's series,
+  label and value). **Region** stages what you drag a box around: the text
+  inside it and the data the charts and cards it covers are bound to.
+  Nothing is staged unless you are clicking or dragging yourself — the
+  document's own code cannot stage or swap a chip for you.
+- **What a chip shows** is exactly what will go with your question: the
+  text (an excerpt, with **Show all** when it is long), the chart's series
+  and value when you picked one, and the name of each data query the
+  element is bound to. A chart pick carries the chart's series, label and
+  value and its bound data — not a picture of the chart. The numbers
+  {{ brand }} answers from are the live data the page shows — always the
+  artifact's current version's data, read on the server. When you are
+  looking at an older version, {{ brand }} is told that those numbers
+  belong to the current version and answers figures printed in that
+  version from the document text.
 - The page brings back your latest conversation for the version you are
   viewing. **New conversation** starts a fresh one; the old one is kept as
   it is, and is the one you find again until the new one has a message.

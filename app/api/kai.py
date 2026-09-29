@@ -1331,6 +1331,10 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
     agent_id = getattr(session, "agent_id", None)
     if not agent_id:
         return {}
+    # Read outside the best-effort block: a session with no surface is a
+    # caller bug, not a degraded overlay — the persona's greeting paragraph
+    # depends on it (`agent_profile.GREETING_SURFACES`).
+    surface = session.surface
     try:
         from app.chat import agent_profile
         from src.repositories import agents_repo
@@ -1341,7 +1345,10 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
 
         members: dict[str, bytes] = {}
         profile = agent_profile.build_profile(
-            agent, advertise_memory_write=False, user_email=getattr(session, "user_email", None)
+            agent,
+            surface=surface,
+            advertise_memory_write=False,
+            user_email=getattr(session, "user_email", None),
         )
         if profile is not None:
             members[_WORKSPACE_PROMPT_ARCNAME] = profile.claude_md.encode("utf-8")
@@ -1886,6 +1893,22 @@ def _build_workspace_archive(
     # convergence, and "server-managed" has to mean the same thing here.
     paths = {k: v for k, v in paths.items() if not k.startswith(f"{RULES_SUBDIR}/km_")}
     synthesized.update(_memory_rule_members(session, conn, owner))
+    if session is not None and _WORKSPACE_PROMPT_ARCNAME not in agent_members:
+        # Whatever the CLAUDE.md is — the render, or the template's own file
+        # shipped verbatim in override mode — it must ask for the ```sources
+        # block the chat renders, or every answer with a figure reads
+        # "Sources — none declared". Native parity: `WorkdirManager.run_init`.
+        from app.chat.agent_profile import ensure_provenance_rails
+
+        if claude_md is None and (template_md := paths.get(_WORKSPACE_PROMPT_ARCNAME)) is not None:
+            try:
+                claude_md = template_md.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                logger.warning("kai workspace: template CLAUDE.md unreadable", exc_info=True)
+        # `is not None`: a zero-byte template file still gets the contract,
+        # as it does natively.
+        if claude_md is not None:
+            claude_md = ensure_provenance_rails(claude_md)
     if claude_md:
         synthesized[_WORKSPACE_PROMPT_ARCNAME] = claude_md.encode("utf-8")
     settings_additions: dict[str, Any] = dict(hooks)
