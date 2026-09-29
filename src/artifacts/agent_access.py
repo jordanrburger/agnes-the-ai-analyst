@@ -207,8 +207,25 @@ def read_content(
     }
 
 
-def read_query(artifact: dict, name: str, *, level: str, viewer: dict, live: Any = None) -> dict:
+def read_query(
+    artifact: dict,
+    name: str,
+    *,
+    level: str,
+    viewer: dict,
+    live: Any = None,
+    hold_version: int | None = None,
+    schedule_review: bool = True,
+) -> dict:
     """One published query's current result, as ``viewer`` would see it.
+
+    ``hold_version`` is the version whose ``viewer`` security hold gates the
+    read — the head by default (what the REST data route serves), or the
+    version a caller is actually looking at (a companion bound to an older
+    version: ART-3 is per version). ``schedule_review=False`` asks the hold
+    read-only: a call made on behalf of a frame message must not REQUEST a
+    security review (``viewer_hold``'s default schedules one when none
+    exists — a mutation).
 
     ``level`` gates this the same way ``read_content`` does: anything below
     Reader (``read``) — including ``"none"`` — answers ``not_found`` before
@@ -268,7 +285,10 @@ def read_query(artifact: dict, name: str, *, level: str, viewer: dict, live: Any
 
         from src.artifacts.code_review import hold_error, viewer_hold
 
-        hold = viewer_hold(artifact, artifact.get("head_version"))
+        number = hold_version if hold_version is not None else artifact.get("head_version")
+        # The read-only form is the exception; the default call keeps its
+        # historical shape.
+        hold = viewer_hold(artifact, number) if schedule_review else viewer_hold(artifact, number, schedule=False)
         if hold is not None:
             raise hold_error(hold)
         snapshot = live.snapshot(artifact, name, viewer=viewer)

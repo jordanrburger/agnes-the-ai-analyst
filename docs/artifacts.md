@@ -489,7 +489,10 @@ artifact's data. The content
 document's CSP `connect-src` is loosened from `'none'` to the reader host's
 own origin for exactly this one channel. The helper exposes
 `Agnes.data(name)`, `Agnes.refresh()`, `Agnes.freshness()`,
-`Agnes.onData(fn)` and `Agnes.live(seconds)`. It is appended after the
+`Agnes.onData(fn)`, `Agnes.live(seconds)` and `Agnes.bind(el, name, key?)`
+(sets `data-agnes-query` / `data-agnes-key` on an element so the
+companion's Pick and Region modes know which query — and row — fed it; the
+attributes are the whole contract and can be written by hand). It is appended after the
 author's own bytes, so a document must not touch `Agnes` before
 `DOMContentLoaded` — an inline script that calls it at the top level fails
 with `ReferenceError: Agnes is not defined`. In `viewer` mode a reader's
@@ -2201,16 +2204,17 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   tail, no selection helper), exactly as a request that never asked for
   ask mode. The frame is `sandbox="allow-scripts"` (no `allow-same-origin`), so
   the author's document runs in an opaque origin.
-- *Selection.* The toolbar's *Select* mode is Text (default) or Off (pick
-  and region are phase 3): highlighting a passage stages it at once, and Off
-  is the toggle for a reader who wants to select text in the document
-  without staging it. Because the frame runs the author's code — which can
-  post an `ask-select` at any moment — staging is gated on a real gesture:
-  with `navigator.userActivation` supported (Chrome 72+, Firefox 120+,
-  Safari 16.4+; activation in the child frame propagates to the page) a
-  selection is staged, or replaces a staged one, only while activation is
-  active; where unsupported the first selection stages and a later one
-  never replaces it until the reader clears the chip. The page tells the frame the mode with a
+- *Selection.* The toolbar's *Select* mode is Text (default), Off, Pick or
+  Region: highlighting a passage stages it at once, Off is the toggle for a
+  reader who wants to select text in the document without staging it, and
+  Pick / Region are described under *Pick and Region* below. Because the
+  frame runs the author's code — which can post a selection at any moment
+  — staging is gated on a real gesture: with `navigator.userActivation`
+  supported (Chrome 72+, Firefox 120+, Safari 16.4+; activation in the
+  child frame propagates to the page) a selection is staged, or replaces a
+  staged one, only while activation is active; where unsupported the first
+  selection stages and a later one never replaces it until the reader
+  clears the chip. The page tells the frame the mode with a
   `postMessage` to target origin `"*"` — the sandboxed frame's origin is
   `null`, no named origin can address it, and the message carries only the
   mode. A frame message is accepted only when `event.source` is the frame's
@@ -2265,6 +2269,106 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   conversation's auto-title is derived from the reader's question behind
   the block, not from the block. The audit row `chat.companion_selection`
   records the verdict and lengths only, never the quote.
+- *Pick and Region (phase 3).* Two more selection kinds, same trust model.
+  **Pick**: with *Select: Pick* on, a click in the frame (captured before
+  the author's own handlers; `composedPath()[0]` so an open shadow root's
+  cell is the target) posts `ask-pick {text ≤ 2000, query ≤ 64 | null,
+  keys ≤ 20 × 200, chart, section ≤ 200}` — the
+  element's text (a card, row or cell's `innerText`; an SVG element's
+  `<title>`/`aria-label`/group text; a Chart.js or cartesian ECharts hit
+  rendered as `dataset: label = value`, with `chart: {kind, dataset, label,
+  value}` structured — an ECharts hit is REAL or nothing: the pointer is
+  converted to data coordinates on each cartesian series and the
+  candidate's own point converted back and compared, so a click on empty
+  grid answers the bare `{kind: "echarts"}` and never a fabricated nearest
+  point), the nearest `data-agnes-query` and `data-agnes-key`
+  ancestors (a chart hit's category label is the key when none is bound),
+  and the last preceding heading as `section`. **Region**: with *Select:
+  Region* on, the helper draws a fixed crosshair overlay inside the frame
+  (the page cannot paint over a cross-origin frame; Escape abandons a
+  drag, `off` removes the overlay) and a drag of at least 4 × 4 px posts
+  `ask-region {rect, text ≤ 4000, queries ≤ 10 + queries_omitted, keys ≤
+  20}` — from each text node whose rendered box intersects the rectangle,
+  only the WORDS whose own rectangles intersect it (word-level ranges; a
+  node that merely overlaps the box, a paragraph it clips one line of,
+  contributes that line, and a node needing more than the 2 000
+  measurements a capture may spend is left out rather than taken whole),
+  joined in document order, the intersecting `[data-agnes-query]` names
+  ranked by how much of each element the box covers (the first ten kept,
+  the rest counted as `queries_omitted`) and every intersecting
+  `[data-agnes-key]`. `rect` is frame-viewport pixels and informational
+  only. Both captures are ANNOUNCED first: the helper posts
+  `ask-capture-start {id}` synchronously inside the click / pointer-up
+  handler and the result carries the same `capture_id`.
+  **No image of any kind** is made or sent — a chart pick carries the
+  chart's series, label and value (a Chart.js / ECharts hit) and its
+  bound data; capturing the picture is a separate follow-up.
+  *The page* gates a message by its OWN mode and kind (a pick while Select
+  is Text stages nothing), re-checks the shape and every cap (dropped
+  whole, never trimmed), and stages one selection as a chip: an excerpt,
+  the chart hit, the query name(s) the document declared and, when the
+  excerpt cut the text, a *Show all* toggle with the whole of it — what
+  rides with the question is on screen before Send, never only 160
+  characters of it. Words are optional when something else was selected
+  (a canvas chart has none): a pick with a query binding or a chart hit, a
+  region with queries, is a selection and the chip says "chart element" /
+  "region with N queries". **Consent:** the same
+  user-activation gate as a text selection (above), checked at GESTURE
+  time: the page accepts an `ask-capture-start` only while the reader is
+  acting (and, with a chip staged, only then too) and remembers its id for
+  6 s — the helper's 5 s capture timeout plus a margin — and a
+  pick/region result is accepted only with a remembered, unused id, so a
+  slow capture that outlives the activation window is still the reader's
+  while author code posting on its own (no announced capture, a reused or
+  expired id, a start while the reader was idle) stages nothing. The mode control, validation, chip
+  description and Send payload are one reusable module,
+  `js/artifact_selection_panel.js`, shared with the unified chat pane. A
+  text selection still rides as `{exact, prefix, suffix}`; a pick or region
+  as `selection: {kind: "pick" | "region", …}`.
+  *The server* (`app/chat/artifact_selection_rich.py`, dispatched from
+  `compose_user_text` by `kind`; companion sessions only, the same
+  `selection_unsupported` / `selection_invalid` refusals) validates the
+  binding first, verifies the text against the BOUND version like a text
+  selection (a chart hit's rendered text is legitimately "unverified"),
+  and resolves `query`/`queries` itself through `read_query` AS THE VIEWER
+  — the reader's displayed snapshot (their viewer cache, or the shared
+  stored snapshot), under the reader's level and the same public-link
+  audience parity as `GET /api/artifacts/{ref}/data/{name}` — never the
+  frame's numbers and NEVER a fresh run: a `viewer` cache miss answers
+  "no result" instead of executing the queries, and the viewer security
+  hold is asked about the BOUND version the reader is looking at (ART-3 is
+  per version, never the head's) and read-only (`read_query(...,
+  hold_version=<bound>, schedule_review=False)`) so a frame message
+  requests no security review. An unknown name, an artifact without live
+  data, a hold or an audience miss drops that query with its error code
+  (`dropped_queries`), never the turn. `keys` only ORDER the rows (a row
+  with a cell equal to a key leads), bounded to 50 rows / ~8 KB per query
+  with `refreshed_at` — and per row too: a cell is cut at 400 characters
+  (`cells_truncated`) and a row still over 2 000 characters is dropped and
+  counted (`rows_dropped`), so one huge row cannot take the whole
+  allowance. **Which version's data:** what an older version's page
+  displays IS the head's live data — the reader host mints the data token
+  for the head's query set and every data route serves the head's snapshot
+  — so the rows are exactly what the reader sees, and when the companion
+  is bound to an older version the block says so (`live_data_version`, a
+  lead line "served from the current version (vN) … not version M's own
+  numbers") rather than calling them version M's; a query the head no
+  longer publishes is dropped as `no_snapshot`, the same 404 the page
+  itself gets. The query names and keys are the
+  DOCUMENT's own declarations (`data-agnes-query` / `data-agnes-key`,
+  author-controlled, never geometry-verified by the server): the fixed
+  preamble says so, the payload carries `bindings_declared_by:
+  "document"`, the chip shows the bound query names before Send, and the
+  reader only ever receives rows they can read themselves. What is
+  persisted is ONE block: the verdict line, the fixed server preamble,
+  then one JSON object inside the same nonce-fenced untrusted envelope —
+  `kind`, `quote` (the element text, so the transcript splitters show a
+  chip), `section`, `query`/`queries`, `queries_omitted`, `keys`,
+  `bindings_declared_by`, `chart`, `rect`, `data` (the resolved rows),
+  `dropped_queries` — then the question.
+  counts and lengths only (`kind`, `version`, `verified`, `text_chars`,
+  `queries` asked / `queries_resolved`, `rows`, `keys` — exactly
+  `GroundedRich.audit_params`), never a key or a row.
 - *The chat.* A `BuilderPreview` session created with
   `{profile: "artifact-companion", profile_context: {artifact_id: <ref as
   given>, version: <n>}}` on the web surface, no `agent_slug` (a pinned
@@ -2647,9 +2751,11 @@ the same logout, deactivation or view-as change that would have refused the
 code; viewer-mode data stays behind the approved-author and code-review
 gates exactly as on `/p/{s}`), `connect-src` naming the reader host as on
 the reading page, and `/_static/ask-helper.js` bound to the main origin,
-which posts the reader's text selections (`ask-select`, at most 2 000 +
-64 + 64 characters) to the companion page and nothing else, and only once
-the page has turned text mode on (`ask-mode`). It sends **no**
+which posts the reader's selections to the companion page and nothing
+else — a text selection (`ask-select`, at most 2 000 + 64 + 64
+characters), a picked element (`ask-pick`) or a dragged region
+(`ask-region`) — no image of any kind — and only in the mode the page has
+turned on (`ask-mode`); see *Pick and Region* under the companion page. It sends **no**
 `X-Frame-Options` (the header cannot name one other origin; the route marks
 itself so the app-wide security-header middleware does not default `DENY`
 onto it). The sandbox stays exactly as it is, access is the version view's

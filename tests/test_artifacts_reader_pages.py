@@ -1701,26 +1701,53 @@ def test_ask_helper_never_reads_a_credential_or_parses_markup():
         assert forbidden not in js, f"ask-helper.js must not touch {forbidden}"
 
 
-def test_ask_helper_sends_nothing_until_the_parent_turns_text_mode_on():
-    """Mode is ``"off"`` until the parent says otherwise, and only ``"text"``
-    is a mode this helper knows: a selection made in any other mode posts
-    nothing at all."""
-    js = _code(STATIC / "ask-helper.js")
-    assert 'var mode = "off";' in js
-    assert 'if (mode !== "text") { return; }' in js
-    assert 'data.type === "ask-mode"' in js
-    # The parent's mode message is shape-checked to the two known values.
-    assert 'next === "off" || next === "text"' in js
+# Mode gating (Off posts nothing; a click posts only in Pick, a drag only in
+# Region; an unknown mode is Off; the overlay exists only in Region) and the
+# blank/tainted image errors are behaviour tests under node —
+# tests/test_ask_helper_behaviour_js.py.
 
 
 def test_ask_helper_bounds_every_field_it_posts():
     js = _code(STATIC / "ask-helper.js")
     assert "var MAX_EXACT = 2000;" in js
     assert "var CTX = 64;" in js
+    assert "var MAX_PICK_TEXT = 2000;" in js
+    assert "var MAX_REGION_TEXT = 4000;" in js
+    assert "var MAX_QUERY = 64;" in js
+    assert "var MAX_KEYS = 20;" in js
+    assert "var MAX_KEY = 200;" in js
+    assert "var MAX_QUERIES = 10;" in js
+    assert "var MAX_SECTION = 200;" in js
     assert 'post({ type: "ask-select", exact: exact, prefix: prefix, suffix: suffix });' in js
-    # Nothing else goes out: ready + one selection kind.
-    assert js.count("post({") == 2
+    assert "post(pickMessage({" in js
+    assert "post(regionMessage({" in js
     assert 'post({ type: "ask-ready" });' in js
+    assert 'post({ type: "ask-capture-start", id: id });' in js
+    # Nothing else goes out: ready, the capture announcement, and the three
+    # selection kinds — every one of the latter through a capping builder.
+    assert js.count("post(") == 5 + 1  # the five sends + the function itself
+    assert "ask-error" not in js and "spike" not in js
+
+
+def test_ask_helper_makes_no_image_of_any_kind():
+    """Chart picks carry the chart's series, label and value and the bound
+    data — never a picture: no canvas read-back, no serialiser, no `data:`
+    image. The overlay is a fixed div in this frame; Escape abandons a
+    drag."""
+    js = _code(STATIC / "ask-helper.js")
+    for forbidden in (
+        "toDataURL",
+        "getImageData",
+        "XMLSerializer",
+        "data:image/",
+        "cloneNode(true)",
+        "new Image(",
+        "image_error",
+        "images",
+    ):
+        assert forbidden not in js, forbidden
+    assert "position:fixed;inset:0;z-index:2147483647;cursor:crosshair" in js
+    assert 'if (e.key === "Escape" && dragFrom) { cancelDrag(); }' in js
 
 
 def test_ask_helper_shares_the_flatten_logic_with_review_helper():
@@ -1750,7 +1777,7 @@ def test_reader_menu_tag_carries_the_instance_brand():
     assert "data-brand" not in pages.reader_menu_script_tag("sharE1")
     js = _code(STATIC / "reader-menu.js")
     assert 'script.getAttribute("data-brand")' in js
-    assert '" artifact. Read "' in js and "brand + \" artifact" in js
+    assert '" artifact. Read "' in js and 'brand + " artifact' in js
     assert '"Ask " + brand' in js
     assert '"Open in " + brand + " chat"' in js
 
