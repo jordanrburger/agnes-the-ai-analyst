@@ -14741,6 +14741,176 @@
         "title": "LocalMdRequest",
         "type": "object"
       },
+      "MCPSourceSummary": {
+        "description": "``_serialize_source``'s shape, exactly \u2014 used as the list/update\n``response_model``. Every field but ``id`` carries a default so the rare\n``update_mcp_source`` fallback (``{\"id\": source_id}``, when the row\nvanished between the write and the re-read) still validates.",
+        "properties": {
+          "args": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Args",
+            "type": "array"
+          },
+          "auth_method": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Method"
+          },
+          "auth_secret_env": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Auth Secret Env"
+          },
+          "command": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Command"
+          },
+          "connect_hint": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Connect Hint"
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "env": {
+            "additionalProperties": {
+              "type": "string"
+            },
+            "default": {},
+            "title": "Env",
+            "type": "object"
+          },
+          "has_vault_secret": {
+            "default": false,
+            "title": "Has Vault Secret",
+            "type": "boolean"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "scope": {
+            "default": "shared",
+            "title": "Scope",
+            "type": "string"
+          },
+          "tool_count": {
+            "default": 0,
+            "title": "Tool Count",
+            "type": "integer"
+          },
+          "transport": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Transport"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
+          },
+          "url_policy_verdict": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/UrlPolicyVerdict"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "vault_secret_updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Vault Secret Updated At"
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "title": "MCPSourceSummary",
+        "type": "object"
+      },
       "MagicLinkRequest": {
         "properties": {
           "email": {
@@ -24613,6 +24783,28 @@
         ],
         "title": "UploadKind",
         "type": "string"
+      },
+      "UrlPolicyVerdict": {
+        "description": "``_url_policy_report``'s shape \u2014 ``None`` for a ``stdio`` source.",
+        "properties": {
+          "reasons": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Reasons",
+            "type": "array"
+          },
+          "verdict": {
+            "title": "Verdict",
+            "type": "string"
+          }
+        },
+        "required": [
+          "verdict"
+        ],
+        "title": "UrlPolicyVerdict",
+        "type": "object"
       },
       "UseCase": {
         "description": "One \"When to use it\" example from marketplace-metadata.json.\nCurator-authored: friendly title + 1-2-sentence description + the\nliteral prompt the user would paste into Claude Code.",
@@ -37351,7 +37543,13 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/MCPSourceSummary"
+                  },
+                  "title": "Response List Mcp Sources Api Admin Mcp Sources Get",
+                  "type": "array"
+                }
               }
             },
             "description": "Successful Response"
@@ -37731,7 +37929,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MCPSourceSummary"
+                }
               }
             },
             "description": "Successful Response"
