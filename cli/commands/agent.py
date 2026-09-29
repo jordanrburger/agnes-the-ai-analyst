@@ -1290,6 +1290,24 @@ def _skill_templated_prompt(skill: str) -> str:
     return f"Run the {label} skill" + (f": {description}" if description else ".")
 
 
+def _fail_schedule_write(resp) -> None:
+    """`_fail` for a schedule CHANGE. Every one of them (add, edit, run,
+    remove, enable, disable) needs an interactive session and the server
+    refuses a personal access token, which is what `agnes auth login` stores
+    — so the bare 403 left a CLI user with nothing to do. Say where the
+    change can be made instead."""
+    if resp.status_code == 403 and "interactive session" in (resp.text or ""):
+        from cli.config import get_server_url
+
+        typer.echo(
+            "Error: changing a schedule needs a browser sign-in; the CLI's token can only read schedules.\n"
+            f"Make this change on the Schedules tab: {get_server_url().rstrip('/')}/agents/schedules",
+            err=True,
+        )
+        raise typer.Exit(1)
+    _fail(resp)
+
+
 @schedule_app.command("add")
 def schedule_add(
     slug: str = typer.Argument(..., help="Agent slug"),
@@ -1322,7 +1340,7 @@ def schedule_add(
     payload = {"name": name, "schedule": schedule, "prompt": prompt, "enabled": not disabled}
     resp = api_post(f"/api/v1/agents/{slug}/schedules", json=payload)
     if resp.status_code != 201:
-        _fail(resp)
+        _fail_schedule_write(resp)
     row = resp.json()
     if as_json:
         typer.echo(json.dumps(row, indent=2))
@@ -1356,7 +1374,7 @@ def schedule_edit(
     row = _resolve_schedule(slug, name)
     resp = api_patch(f"/api/v1/agents/{slug}/schedules/{row['id']}", json=payload)
     if resp.status_code != 200:
-        _fail(resp)
+        _fail_schedule_write(resp)
     out = resp.json()
     if as_json:
         typer.echo(json.dumps(out, indent=2))
@@ -1388,7 +1406,7 @@ def schedule_run(
             typer.echo(f"Follow it: agnes agent run {slug} {detail['run_id']}", err=True)
         raise typer.Exit(1)
     if resp.status_code != 202:
-        _fail(resp)
+        _fail_schedule_write(resp)
     out = resp.json()
     if as_json:
         typer.echo(json.dumps(out, indent=2))
@@ -1412,7 +1430,7 @@ def schedule_remove(
             raise typer.Abort()
     resp = api_delete(f"/api/v1/agents/{slug}/schedules/{row['id']}")
     if resp.status_code != 204:
-        _fail(resp)
+        _fail_schedule_write(resp)
     typer.echo(f"Deleted schedule {name}")
 
 
@@ -1420,7 +1438,7 @@ def _set_schedule_enabled(slug: str, name: str, enabled: bool) -> None:
     row = _resolve_schedule(slug, name)
     resp = api_patch(f"/api/v1/agents/{slug}/schedules/{row['id']}", json={"enabled": enabled})
     if resp.status_code != 200:
-        _fail(resp)
+        _fail_schedule_write(resp)
     typer.echo(f"Schedule {name} {'enabled' if enabled else 'disabled'}")
 
 

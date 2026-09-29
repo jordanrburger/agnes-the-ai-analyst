@@ -29,6 +29,7 @@ from __future__ import annotations
 
 import logging
 import re
+import unicodedata
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -117,13 +118,22 @@ def _serialize(row: Dict[str, Any]) -> Dict[str, Any]:
     return out
 
 
+def _has_invisible_format(name: str) -> bool:
+    """Unicode FORMAT characters (category Cf): the bidi overrides that let a
+    name display reversed or re-ordered in a listing or a notification, and
+    zero-width marks that make two names look identical. The zero-width
+    joiner stays allowed, since emoji sequences are built from it
+    (Devin Review on #3066)."""
+    return any(unicodedata.category(ch) == "Cf" and ch != "\u200d" for ch in name)
+
+
 def _validate_name(name: str) -> str:
     name = (name or "").strip()
-    if not name or len(name) > _NAME_MAX or _NAME_CONTROL_RE.search(name):
+    if not name or len(name) > _NAME_MAX or _NAME_CONTROL_RE.search(name) or _has_invisible_format(name):
         raise _err(
             400,
             "invalid_name",
-            f"name must be 1 to {_NAME_MAX} characters of plain text (no line breaks or control characters)",
+            f"name must be 1 to {_NAME_MAX} characters of plain text (no line breaks, control or invisible formatting characters)",
         )
     return name
 

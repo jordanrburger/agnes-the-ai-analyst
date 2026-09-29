@@ -53,3 +53,19 @@ def test_a_run_already_in_flight_points_at_it():
         result = runner.invoke(app, ["agent", "schedule", "run", "bot", "Morning briefing"])
     assert result.exit_code == 1
     assert "already running" in result.output and "agnes agent run bot run_1" in result.output
+
+
+def test_a_token_login_is_told_where_to_make_the_change(monkeypatch):
+    """Schedule changes need an interactive session and the server refuses the
+    PAT `agnes auth login` stores (Devin Review on #3066): the CLI says where
+    the change can be made instead of a bare 403."""
+    monkeypatch.setenv("AGNES_SERVER", "https://agnes.example.com/")
+    refused = _resp(403, {"detail": "This endpoint requires an interactive session, not a personal access token"})
+    with (
+        patch("cli.commands.agent.api_get", return_value=_resp(200, _LIST)),
+        patch("cli.commands.agent.api_post", return_value=refused),
+    ):
+        result = runner.invoke(app, ["agent", "schedule", "run", "bot", "Morning briefing"])
+    assert result.exit_code == 1
+    assert "needs a browser sign-in" in result.output
+    assert "https://agnes.example.com/agents/schedules" in result.output
