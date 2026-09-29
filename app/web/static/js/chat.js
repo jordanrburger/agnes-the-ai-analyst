@@ -3729,6 +3729,10 @@ function _markConversationNotStarted() {
   _sessionHasTurns = false;
   _syncAgentIdentity();
   setThreadTitle(null);
+  // The empty state comes back whole: a Discuss conversation whose first
+  // send never started gets the Editor's suggested questions again (issue
+  // #2983) — `_markConversationStarted` cleared them before the send.
+  _syncArtifactStarterChips(_sessionsCache.find(s => s.id === currentChatId) || null);
 }
 
 /** The name to show for an agent. User-authored, so every caller writes it

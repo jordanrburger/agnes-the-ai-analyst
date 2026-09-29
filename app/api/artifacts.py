@@ -39,7 +39,7 @@ from __future__ import annotations
 from typing import Any, Literal
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, SkipValidation
 
 from app.api.artifacts_models import (
     ArtifactCodeReview,
@@ -247,7 +247,11 @@ class SettingsUpdate(BaseModel):
     # reader is offered as chips (a click prefills the composer). An empty list or an explicit `null` clears
     # them; an omitted key leaves them. `422 invalid_chat_questions` on a
     # bad list, `409 artifact_chat_disabled` while the switch is off.
-    chat_suggested_questions: list[str] | None = None
+    # `SkipValidation`: the shape is documented as `list[str]` (that is what
+    # the OpenAPI schema says) but checked by `normalize_chat_questions`, so
+    # a non-string element is the typed `invalid_chat_questions` the caller
+    # can act on, not FastAPI's generic validation error.
+    chat_suggested_questions: SkipValidation[list[str]] | None = None
 
     def fields(self) -> dict:
         result = {k: v for k, v in self.model_dump().items() if v is not None}

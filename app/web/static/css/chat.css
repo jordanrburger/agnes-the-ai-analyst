@@ -470,6 +470,14 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   flex: 0 0 auto;
   padding: var(--space-2) var(--space-6);
 }
+/* In the empty state the chips sit on the same centred column as the subject
+   line and the composer (rule for .cloud-chat-subject above). */
+html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) > .cloud-chat-artifact-questions {
+  align-self: center;
+  width: var(--rdb-col);
+  padding-left: 0;
+  padding-right: 0;
+}
 /* end cloud-chat-artifact-questions */
 
 /* "Artifacts in this conversation" (#2983) — a header line under the subject
@@ -3198,6 +3206,10 @@ html[data-ui-layout="rail"] .cloud-chat-main > #chat-agent-select { order: 3; }
    visual order, and the suggestions were moved in the markup rather than just
    re-ordered here for exactly that reason (see chat.html). */
 html[data-ui-layout="rail"] .cloud-chat-main > #chat-suggested { order: 4; }
+/* An artifact discussion's suggested questions (issue #2983) take the same
+   slot — suggestions FOR the input sit next to it, not above the intro; in
+   the DOM they precede #chat-suggested, so they come first within the slot. */
+html[data-ui-layout="rail"] .cloud-chat-main > .cloud-chat-artifact-questions { order: 4; }
 html[data-ui-layout="rail"] .cloud-chat-main > #chat-empty-extras { order: 5; }
 html[data-ui-layout="rail"] .cloud-chat-main > .cloud-chat-empty-foot { order: 6; }
 /* The dashboard is ONE centered content column (~1280px): greeting, composer,

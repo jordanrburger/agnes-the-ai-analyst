@@ -944,8 +944,12 @@ def test_chat_suggested_questions_round_trip_over_the_api(
 
     r = client.patch(url, json={"chat_suggested_questions": ["a\nb"]}, headers=auth_headers)
     assert r.status_code == 422 and r.json()["detail"]["error"] == "invalid_chat_questions"
-    r = client.patch(url, json={"chat_suggested_questions": "Why?"}, headers=auth_headers)
-    assert r.status_code == 422
+    # Review round: a wrong SHAPE is the service's typed 422 too, not
+    # FastAPI's generic one — the caller gets the documented error code.
+    for bad in ("Why?", [3], ["Why?", None], [{"q": "x"}]):
+        r = client.patch(url, json={"chat_suggested_questions": bad}, headers=auth_headers)
+        assert r.status_code == 422, (bad, r.text)
+        assert r.json()["detail"]["error"] == "invalid_chat_questions", (bad, r.text)
 
     r = client.patch(url, json={"chat_suggested_questions": []}, headers=auth_headers)
     assert r.status_code == 200 and r.json()["chat_suggested_questions"] == []

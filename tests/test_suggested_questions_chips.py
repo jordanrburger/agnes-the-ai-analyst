@@ -320,6 +320,33 @@ def test_a_renamed_but_empty_discussion_keeps_its_chips():
     assert got == {"n": 2, "shown": True, "count": 2}
 
 
+def test_a_failed_first_send_hands_the_chips_back():
+    """Review round: `submitUserMessage` calls `_markConversationStarted`
+    before the send (chips cleared) and, when the turn never started,
+    `_markConversationNotStarted`. The empty state it hands back must
+    include the chips, redrawn from the sidebar row."""
+    got = _run_chat(
+        f"""
+        let currentChatId = "c1";
+        let _sessionsCache = [{json.dumps(_META)}];
+        function _syncAgentIdentity() {{}}
+        function setThreadTitle() {{}}
+        function _syncSessionUrl() {{}}
+        let _sessionEmptyConfirmed = false;
+        {_fn("_markConversationStarted")}
+        }}
+        {_fn("_markConversationNotStarted")}
+        }}
+        _syncArtifactStarterChips({json.dumps(_META)});
+        _markConversationStarted();
+        const cleared = _artifactStarterChipsShown();
+        _markConversationNotStarted();
+        process.stdout.write(JSON.stringify({{ cleared, shown: _artifactStarterChipsShown(), count: els["chat-artifact-questions"].children.length, turns: _sessionHasTurns }}));
+        """
+    )
+    assert got == {"cleared": False, "shown": True, "count": 2, "turns": False}
+
+
 def test_chat_clears_the_chips_once_the_session_has_turns():
     got = _run_chat(
         f"""
@@ -476,6 +503,24 @@ def test_the_user_guide_describes_suggested_questions_as_implemented():
 # ---------------------------------------------------------------------------
 # design system
 # ---------------------------------------------------------------------------
+
+
+def test_chat_chips_take_the_suggestions_slot_next_to_the_composer():
+    """Review round: with flex `order` 0 the chips sat above the intro, far
+    from the composer. They take the same slot as the dashboard's starters
+    (`#chat-suggested`), which is the page's convention for "suggestions
+    for the input", and the same column width in the empty state as the
+    subject line they belong under."""
+    css = Path("app/web/static/css/chat.css").read_text(encoding="utf-8")
+    dashboard = re.search(r'html\[data-ui-layout="rail"\] \.cloud-chat-main > #chat-suggested \{ order: (\d+); \}', css)
+    chips = re.search(
+        r'html\[data-ui-layout="rail"\] \.cloud-chat-main > \.cloud-chat-artifact-questions \{ order: (\d+); \}', css
+    )
+    assert dashboard and chips, "the two suggestion slots are no longer ordered side by side"
+    assert chips.group(1) == dashboard.group(1)
+    empty_state = 'html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) > .cloud-chat-artifact-questions {'
+    assert empty_state in css
+    assert "width: var(--rdb-col);" in _slice(css, empty_state, "}")
 
 
 def test_css_uses_design_tokens_only():
