@@ -4,10 +4,19 @@
 # `artifacts_host` written onto every VM would have prod and dev both claim
 # one hostname. It applies to prod only; a dev VM names its own.
 #
-# `command = plan` + mock_provider, so the runs need no credentials.
+# mock_provider, so the runs need no credentials. The runs that read the
+# bucket name apply: its random suffix is known only after apply. Plan-only
+# runs come first, because an applied VM keeps its startup script.
 
 mock_provider "google" {}
 mock_provider "random" {}
+
+override_resource {
+  target = random_id.artifacts_bucket
+  values = {
+    hex = "0a1b2c3d"
+  }
+}
 
 variables {
   gcp_project_id    = "example-project"
@@ -31,8 +40,21 @@ variables {
   ]
 }
 
-run "reader_host_and_prefix_are_per_vm" {
+run "disabled_writes_nothing" {
   command = plan
+
+  variables {
+    artifacts_enabled = false
+  }
+
+  assert {
+    condition     = !strcontains(google_compute_instance.vm["agnes-prod"].metadata_startup_script, "AGNES_ARTIFACTS_HOST=")
+    error_message = "artifacts_enabled = false must write no Artifacts env lines"
+  }
+}
+
+run "reader_host_and_prefix_are_per_vm" {
+  command = apply
 
   assert {
     condition     = strcontains(google_compute_instance.vm["agnes-prod"].metadata_startup_script, "AGNES_ARTIFACTS_HOST=hub.agnes.example.com\n")
@@ -90,15 +112,24 @@ run "host_equal_to_domain_is_refused" {
   expect_failures = [google_storage_bucket.artifacts]
 }
 
-run "disabled_writes_nothing" {
-  command = plan
+run "bucket_name_carries_a_random_suffix" {
+  command = apply
+
+  assert {
+    condition     = google_storage_bucket.artifacts[0].name == "agnes-example-artifacts-0a1b2c3d"
+    error_message = "the bucket name must end in the random suffix, so a name held elsewhere in the global namespace cannot block the apply"
+  }
+}
+
+run "bucket_name_fits_the_limit_for_the_longest_customer_name" {
+  command = apply
 
   variables {
-    artifacts_enabled = false
+    customer_name = "abcdefghijklmnopqrstu"
   }
 
   assert {
-    condition     = !strcontains(google_compute_instance.vm["agnes-prod"].metadata_startup_script, "AGNES_ARTIFACTS_HOST=")
-    error_message = "artifacts_enabled = false must write no Artifacts env lines"
+    condition     = length(google_storage_bucket.artifacts[0].name) <= 63
+    error_message = "a bucket name is at most 63 characters"
   }
 }

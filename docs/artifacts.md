@@ -46,7 +46,11 @@ a second, host-routed router answers `/p/{share_id}` and friends on
 
 - `google_storage_bucket.artifacts` — versioned, uniform bucket-level
   access, 30-day soft-delete, a lifecycle rule purging noncurrent object
-  versions after 30 days.
+  versions after 30 days. Named `agnes-<customer_name>-artifacts-<8 hex>`:
+  bucket names are global across Cloud Storage, so the random suffix keeps
+  a name held elsewhere from failing the apply with a 409. A bucket created
+  before the suffix keeps its `agnes-<customer_name>-artifacts` name (the
+  name is ignored after creation; a bucket cannot be renamed in place).
 - `google_storage_hmac_key.artifacts` — an S3-compatible (SigV4) key pair
   on the VM's own service account, scoped to that bucket only
   (`roles/storage.objectAdmin` on the bucket, nothing project-wide).

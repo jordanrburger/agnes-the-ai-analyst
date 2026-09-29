@@ -448,14 +448,22 @@ resource "google_service_account" "vm" {
 # THIS bucket only, not the VM SA's general storage.objectAdmin, which does
 # not exist).
 
+resource "random_id" "artifacts_bucket" {
+  count       = var.artifacts_enabled ? 1 : 0
+  byte_length = 4
+}
+
 resource "google_storage_bucket" "artifacts" {
   count                       = var.artifacts_enabled ? 1 : 0
-  name                        = "agnes-${var.customer_name}-artifacts"
+  name                        = "agnes-${var.customer_name}-artifacts-${random_id.artifacts_bucket[0].hex}"
   project                     = var.gcp_project_id
   location                    = var.region
   uniform_bucket_level_access = true
 
   lifecycle {
+    # A bucket created before the random suffix keeps its name: a bucket cannot be renamed in place.
+    ignore_changes = [name]
+
     precondition {
       condition     = length(local.artifacts_hosts_in_use) > 0
       error_message = "artifacts_enabled = true needs a reader host on at least one VM — set artifacts_host (prod) or an instance's own artifacts_host; the reader host has no same-origin fallback."
