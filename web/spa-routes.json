@@ -20,7 +20,7 @@
     },
     {
       "path": "/admin/data-packages",
-      "spa": false,
+      "spa": true,
       "title": "Data Packages",
       "chrome": "admin",
       "admin": true,

@@ -350,5 +350,5 @@ class TestPackagesLensDrillsHere:
         reader."""
         c = seeded_app["client"]
         pkg_id = _mk_pkg()
-        html = c.get("/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get("/_legacy/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
         assert f"/admin/data-packages/{pkg_id}" in html
