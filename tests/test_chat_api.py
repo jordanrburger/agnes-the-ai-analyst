@@ -1144,6 +1144,57 @@ def test_compose_stages_selection_images_last_after_attachments_and_the_duplicat
     assert f"uploads/{recorded[0]}" in out
 
 
+def test_open_in_full_chat_rescopes_the_uploads_the_copied_messages_name(monkeypatch):
+    """Devin on #3026: the copy carried the companion's text — which names a
+    selection image scoped to the companion chat — but not the image's
+    visibility, so the new chat sent the model after a file it could not
+    open. ``rescope_referenced_uploads`` widens each referenced upload to the
+    copy through the attach mechanism (owner's own uploads only, no file
+    copy, missing rows skipped, each name once)."""
+    from app.chat.sandbox_uploads import referenced_upload_names, rescope_referenced_uploads
+
+    texts = [
+        (
+            'Selection … {"images": ["uploads/artifact-selection-20260929-100000-abcdef01-1.png", '
+            '"uploads/artifact-selection-20260929-100000-abcdef01-2.png"]}\n\nWhy?'
+        ),
+        "[Attached image: uploads/pasted-20260901-101530-1.png — open it with the Read tool before answering.]",
+        "again uploads/artifact-selection-20260929-100000-abcdef01-1.png and /data/uploads/not-a-ref.png and uploads/../etc",
+    ]
+    assert referenced_upload_names(texts) == [
+        "artifact-selection-20260929-100000-abcdef01-1.png",
+        "artifact-selection-20260929-100000-abcdef01-2.png",
+        "pasted-20260901-101530-1.png",
+    ]
+    attached: list[tuple[str, str, str]] = []
+
+    rows = {
+        "artifact-selection-20260929-100000-abcdef01-1.png": {"id": "u1", "owner_email": "a@example.com"},
+        "pasted-20260901-101530-1.png": {"id": "u3", "owner_email": "a@example.com"},
+    }
+
+    class _Uploads:
+        def get_by_filename(self, owner_email, filename):
+            return rows.get(filename)
+
+        def attach(self, *, owner_email, upload_id, chat_id):
+            attached.append((owner_email, upload_id, chat_id))
+            return {"id": upload_id}
+
+    monkeypatch.setattr("src.repositories.chat_uploads_repo", lambda: _Uploads())
+    assert rescope_referenced_uploads("a@example.com", texts, "new-1") == 2
+    assert attached == [("a@example.com", "u1", "new-1"), ("a@example.com", "u3", "new-1")]
+    assert rescope_referenced_uploads("a@example.com", ["no uploads here"], "new-1") == 0
+    # The route's copy step calls it with the copied USER messages and audits the count.
+    import inspect
+
+    from app.api import chat as chat_mod
+
+    src = inspect.getsource(chat_mod.open_in_full_chat)
+    assert 'rescope_referenced_uploads(user["email"], (m.content for m in rows if m.role == "user"), s.id)' in src
+    assert '"uploads_rescoped": rescoped' in src
+
+
 def test_compose_user_msg_answers_a_lost_reader_as_a_companion_refusal(monkeypatch):
     """Grounding reads as the reader; a reader who can no longer see the
     artifact gets the same `companion_access` frame + nack the per-turn

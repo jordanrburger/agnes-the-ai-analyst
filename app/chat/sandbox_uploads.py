@@ -59,6 +59,8 @@ from __future__ import annotations
 import base64
 import json
 import logging
+import re
+from collections.abc import Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -361,6 +363,48 @@ def visible_upload_names(user_email: str, chat_id: str) -> frozenset[str]:
         )
         return frozenset()
     return frozenset(names)
+
+
+#: A workspace-relative upload path as the chat composer and the companion's
+#: selection block name one: ``uploads/<filename>`` with the filename rule
+#: ``POST /api/chat/uploads`` enforces (``_SAFE_FILENAME_RE``).
+_REFERENCED_UPLOAD_RE = re.compile(r"(?<![\w/])uploads/([A-Za-z0-9][A-Za-z0-9._\-]{0,199})")
+
+
+def referenced_upload_names(texts: Iterable[str]) -> list[str]:
+    """Every ``uploads/<name>`` a message names, in first-seen order — what a
+    conversation copy must keep reachable for the copy."""
+    seen: list[str] = []
+    for text in texts:
+        for match in _REFERENCED_UPLOAD_RE.finditer(text or ""):
+            name = match.group(1)
+            if name not in seen:
+                seen.append(name)
+    return seen
+
+
+def rescope_referenced_uploads(owner_email: str, texts: Iterable[str], chat_id: str) -> int:
+    """Make every upload the copied messages reference visible in ``chat_id``
+    too — the same per-chat visibility widening ``POST /api/chat/uploads/
+    {id}/attach`` performs (no file copy; the owner's own uploads only).
+    "Open in full chat" copies a companion's messages, and a message that
+    names a selection image the new chat could not open would send the
+    model after a file it cannot read. Returns how many were attached.
+    Best effort: an upload row that no longer exists is skipped."""
+    names = referenced_upload_names(texts)
+    if not names:
+        return 0
+    from src.repositories import chat_uploads_repo
+
+    repo = chat_uploads_repo()
+    attached = 0
+    for name in names:
+        row = repo.get_by_filename(owner_email, name)
+        if row is None:
+            continue
+        if repo.attach(owner_email=owner_email, upload_id=str(row["id"]), chat_id=chat_id) is not None:
+            attached += 1
+    return attached
 
 
 def turn_upload_budget(text: str) -> int:

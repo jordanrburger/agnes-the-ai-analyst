@@ -63,8 +63,11 @@
  * as `image_error: "blank"` rather than sent as an empty rectangle; an SVG
  * that references anything outside the document (an `href` that is not a
  * fragment or a `data:` URI, a `url(...)` in an attribute or a `<style>`,
- * an `@import`) is not captured at all — rasterising it would fetch on
- * the capture's behalf — and is reported as `"external_refs"`.
+ * an `@import`) cannot survive the capture: the picture is REBUILT from an
+ * allowlist of elements and attributes (values from the computed style,
+ * rejected if they carry any call but rgb/rgba/matrix/translate/scale/
+ * rotate) — no style, href, use, image or foreignObject at all — so the
+ * standalone image can name nothing for the rasteriser to fetch.
  *
  * Data binding: an element carrying `data-agnes-query="<name>"` (optionally
  * `data-agnes-key="<row key>"`) declares which live query fed it; the
@@ -284,68 +287,6 @@
     return { image: null, image_error: reason };
   }
 
-  /* Whether a reference an SVG carries points OUTSIDE the document:
-     anything but a same-document fragment (`#id`, or the document's own
-     URL followed by `#id`, which is how some engines serialise a computed
-     `url(#id)`) or a `data:` URI. Rasterising a serialised SVG that still
-     carries such a reference would make the browser FETCH it — from the
-     reader host, or wherever it points — on behalf of the capture, which
-     nothing here may do. */
-  function isExternalRef(value, docUrl) {
-    var v = String(value === undefined || value === null ? "" : value).trim().replace(/^["']|["']$/g, "");
-    if (!v) { return false; }
-    if (v.charAt(0) === "#") { return false; }
-    if (/^data:/i.test(v)) { return false; }
-    if (docUrl) {
-      var base = String(docUrl).split("#")[0];
-      if (v.indexOf(base + "#") === 0) { return false; }
-    }
-    return true;
-  }
-
-  /* Every `url(...)` argument in a CSS-ish string. */
-  function urlArgs(text) {
-    var out = [];
-    var re = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)/gi;
-    var m;
-    while ((m = re.exec(String(text || "")))) { out.push(m[1] !== undefined ? m[1] : (m[2] !== undefined ? m[2] : m[3])); }
-    return out;
-  }
-
-  /* The first external reference found anywhere under `root` (root
-     included), or null: `href` / `xlink:href` on any element (image, use,
-     feImage, a, pattern, …), a `url(...)` in any attribute value (fill,
-     filter, mask, clip-path, marker-*, the `style` attribute), and a
-     `<style>` element's `@import` or `url(...)`. Pure over the tree, so
-     it runs under node against a scripted SVG. */
-  function svgExternalRef(root, docUrl) {
-    var nodes = [root];
-    var all = root.querySelectorAll ? root.querySelectorAll("*") : [];
-    for (var n = 0; n < all.length; n++) { nodes.push(all[n]); }
-    for (var i = 0; i < nodes.length; i++) {
-      var el = nodes[i];
-      var attrs = el.attributes || [];
-      for (var a = 0; a < attrs.length; a++) {
-        var name = String(attrs[a].name || "").toLowerCase();
-        var value = attrs[a].value;
-        if ((name === "href" || name === "xlink:href") && isExternalRef(value, docUrl)) { return { element: el.tagName, attribute: name, value: String(value) }; }
-        var args = urlArgs(value);
-        for (var u = 0; u < args.length; u++) {
-          if (isExternalRef(args[u], docUrl)) { return { element: el.tagName, attribute: name, value: String(args[u]) }; }
-        }
-      }
-      if (String(el.tagName || "").toLowerCase() === "style") {
-        var css = el.textContent || "";
-        if (/@import\b/i.test(css)) { return { element: "style", attribute: "@import", value: "" }; }
-        var cssArgs = urlArgs(css);
-        for (var c = 0; c < cssArgs.length; c++) {
-          if (isExternalRef(cssArgs[c], docUrl)) { return { element: "style", attribute: "url", value: String(cssArgs[c]) }; }
-        }
-      }
-    }
-    return null;
-  }
-
   function chartField(hit) {
     if (!hit || !hit.kind) { return null; }
     var out = { kind: hit.kind };
@@ -390,6 +331,116 @@
       images: images,
       image_errors: errors
     };
+  }
+
+  /* ---------------------------------------------------------------------
+   * SVG allowlist: the picture is REBUILT from the chart's elements, never
+   * serialised as it stands. Only these element names, only these
+   * attributes, values from the computed style where presentation is
+   * concerned, and a value is rejected outright if it contains a call
+   * other than rgb()/rgba()/matrix()/translate()/scale()/rotate(). No
+   * `style` attribute, no `<style>`, no `<image>`, no `<use>`, no
+   * `<foreignObject>`, no href of any kind — so nothing in the rebuilt
+   * document can name a resource for the rasteriser to fetch, whatever
+   * escaping the author used (a denylist over `url(` is what an escaped
+   * `u\72l(` walks past). Pure over the tree, node-tested.
+   * ------------------------------------------------------------------- */
+  var SVG_ELEMENTS = { svg: 1, g: 1, path: 1, rect: 1, circle: 1, ellipse: 1, line: 1, polyline: 1, polygon: 1,
+    text: 1, tspan: 1, title: 1, clippath: 1, defs: 1 };
+  var TEXT_ELEMENTS = { text: 1, tspan: 1, title: 1 };
+  var GEOMETRY_ATTRS = ["d", "points", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry", "width", "height",
+    "dx", "dy", "transform", "viewBox"];
+  var STYLE_PROPS = ["fill", "stroke", "stroke-width", "stroke-dasharray", "opacity", "fill-opacity", "stroke-opacity",
+    "font-size", "font-family", "font-weight", "text-anchor", "dominant-baseline"];
+  var SAFE_CALLS = { rgb: 1, rgba: 1, matrix: 1, translate: 1, scale: 1, rotate: 1 };
+  var MAX_SVG_NODES = 5000;
+  var MAX_SVG_DEPTH = 64;
+  var MAX_ATTR_VALUE = 20000; /* a long path `d` */
+
+  /* A value is kept only when every "(" it contains is the opening of an
+     allowlisted call, and it carries nothing that could start markup or
+     an escape. */
+  function safeValue(value) {
+    var v = String(value === undefined || value === null ? "" : value).trim();
+    if (!v || v.length > MAX_ATTR_VALUE) { return null; }
+    if (/[<>&\\"'\u0000-\u001f]/.test(v)) { return null; }
+    var re = /([A-Za-z_-]*)\(/g;
+    var m;
+    while ((m = re.exec(v))) {
+      if (!SAFE_CALLS[m[1].toLowerCase()]) { return null; }
+    }
+    return v;
+  }
+
+  function safeId(value) {
+    var v = String(value === undefined || value === null ? "" : value).trim();
+    return /^[A-Za-z_][\w.:-]{0,127}$/.test(v) ? v : null;
+  }
+
+  /* A clip-path is kept only as `url(#id)` BUILT here from a same-document id. */
+  function clipPathRef(value) {
+    var m = /^\s*url\(\s*["']?#([A-Za-z_][\w.:-]{0,127})["']?\s*\)\s*$/.exec(String(value || ""));
+    return m ? "url(#" + m[1] + ")" : null;
+  }
+
+  function attrOf(el, name) {
+    return el.getAttribute ? el.getAttribute(name) : null;
+  }
+
+  /* The allowlisted picture of `el` as a plain tree {tag, attrs, children,
+     text}, or null when `el` is not an allowlisted element (its whole
+     subtree is dropped). `computedFor(el)` answers the computed style
+     (`getPropertyValue`), or null. */
+  function allowlistTree(el, computedFor, state) {
+    state = state || { nodes: 0, depth: 0 };
+    var tag = String(el.tagName || "").toLowerCase();
+    if (!SVG_ELEMENTS[tag] || state.nodes >= MAX_SVG_NODES || state.depth > MAX_SVG_DEPTH) { return null; }
+    state.nodes += 1;
+    var out = { tag: tag === "clippath" ? "clipPath" : tag, attrs: {}, children: [], text: "" };
+    var cs = null;
+    try { cs = computedFor ? computedFor(el) : null; } catch (err) { cs = null; }
+    for (var g = 0; g < GEOMETRY_ATTRS.length; g++) {
+      var raw = attrOf(el, GEOMETRY_ATTRS[g]);
+      if (raw === null || raw === undefined) { continue; }
+      var gv = safeValue(raw);
+      if (gv !== null) { out.attrs[GEOMETRY_ATTRS[g]] = gv; }
+    }
+    for (var p = 0; p < STYLE_PROPS.length; p++) {
+      var prop = STYLE_PROPS[p];
+      var from = cs && cs.getPropertyValue ? cs.getPropertyValue(prop) : "";
+      if (!from) { from = attrOf(el, prop); }
+      if (from === null || from === undefined || from === "") { continue; }
+      var sv = safeValue(from);
+      if (sv !== null) { out.attrs[prop] = sv; }
+    }
+    var id = safeId(attrOf(el, "id"));
+    if (id) { out.attrs.id = id; }
+    var clip = clipPathRef((cs && cs.getPropertyValue ? cs.getPropertyValue("clip-path") : "") || attrOf(el, "clip-path"));
+    if (clip) { out.attrs["clip-path"] = clip; }
+    var kids = el.childNodes || el.children || [];
+    for (var i = 0; i < kids.length; i++) {
+      var kid = kids[i];
+      if (kid.nodeType === 3) {
+        if (TEXT_ELEMENTS[tag]) { out.text += String(kid.nodeValue || ""); }
+        continue;
+      }
+      if (kid.nodeType !== 1 && kid.nodeType !== undefined) { continue; }
+      state.depth += 1;
+      var sub = allowlistTree(kid, computedFor, state);
+      state.depth -= 1;
+      if (sub) { out.children.push(sub); }
+    }
+    return out;
+  }
+
+  /* The plain tree as SVG DOM nodes (browser only). */
+  function buildSvg(tree) {
+    var node = document.createElementNS("http://www.w3.org/2000/svg", tree.tag);
+    var names = Object.keys(tree.attrs);
+    for (var a = 0; a < names.length; a++) { node.setAttribute(names[a], tree.attrs[names[a]]); }
+    if (tree.text) { node.appendChild(document.createTextNode(tree.text)); }
+    for (var c = 0; c < tree.children.length; c++) { node.appendChild(buildSvg(tree.children[c])); }
+    return node;
   }
 
   /* ---------------------------------------------------------------------
@@ -445,48 +496,6 @@
     return { error: "too_large" };
   }
 
-  /* Inline the computed presentation of every SVG node so that a chart
-     styled by the document's <style> (a d3 chart with classes) survives
-     being loaded as a standalone image, where the document's CSS does not
-     apply. Only a fixed set of properties — enough for bars, lines, labels. */
-  var SVG_PROPS = ["fill", "fill-opacity", "stroke", "stroke-width", "stroke-opacity", "stroke-dasharray",
-    "opacity", "font-family", "font-size", "font-weight", "text-anchor", "dominant-baseline",
-    "display", "visibility", "color"];
-
-  function inlineSvgStyles(src, dst) {
-    var srcNodes = src.querySelectorAll("*");
-    var dstNodes = dst.querySelectorAll("*");
-    if (srcNodes.length !== dstNodes.length) { return; }
-    for (var i = 0; i < srcNodes.length; i++) {
-      var cs = window.getComputedStyle(srcNodes[i]);
-      var decl = "";
-      for (var p = 0; p < SVG_PROPS.length; p++) {
-        var v = cs.getPropertyValue(SVG_PROPS[p]);
-        if (v) { decl += SVG_PROPS[p] + ":" + v + ";"; }
-      }
-      if (decl) { dstNodes[i].setAttribute("style", decl); }
-    }
-  }
-
-  /* A `<use href="#id">` that points OUTSIDE this svg (a sprite/symbol in
-     another inline svg of the document) resolves to nothing in the
-     standalone image; copy each such target into the clone's <defs>. */
-  function inlineUseTargets(src, dst) {
-    var uses = dst.querySelectorAll("use");
-    if (!uses.length) { return; }
-    var defs = null;
-    for (var i = 0; i < uses.length; i++) {
-      var ref = uses[i].getAttribute("href") || uses[i].getAttributeNS("http://www.w3.org/1999/xlink", "href") || "";
-      if (ref.charAt(0) !== "#") { continue; }
-      var id = ref.slice(1);
-      if (dst.querySelector("#" + CSS.escape(id))) { continue; }
-      var target = document.getElementById(id);
-      if (!target || src.contains(target)) { continue; }
-      if (!defs) { defs = document.createElementNS("http://www.w3.org/2000/svg", "defs"); dst.insertBefore(defs, dst.firstChild); }
-      defs.appendChild(target.cloneNode(true));
-    }
-  }
-
   function groundOf(el) {
     var node = el;
     while (node && node.nodeType === 1) {
@@ -504,21 +513,19 @@
     return new Promise(function (resolve) {
       var box = svg.getBoundingClientRect();
       var w = Math.max(1, Math.round(box.width)), h = Math.max(1, Math.round(box.height));
-      var clone = svg.cloneNode(true);
-      try { inlineSvgStyles(svg, clone); } catch (err) { /* best effort */ }
-      try { inlineUseTargets(svg, clone); } catch (err) { /* best effort */ }
-      /* No capture of an SVG that still references anything outside the
-         document (after the `<use>` targets were copied in, so a sprite's
-         own references count too): the text and the bindings still go. */
-      var docUrl = typeof location !== "undefined" && location && location.href ? location.href : "";
-      if (svgExternalRef(clone, docUrl)) { resolve({ error: "external_refs" }); return; }
-      clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
-      clone.setAttribute("xmlns:xlink", "http://www.w3.org/1999/xlink");
-      clone.setAttribute("width", String(w));
-      clone.setAttribute("height", String(h));
-      if (!clone.getAttribute("viewBox")) { clone.setAttribute("viewBox", "0 0 " + w + " " + h); }
+      /* Rebuilt from the allowlist — never the author's markup as it
+         stands: no style/href/use/image/foreignObject can survive, so the
+         standalone image can name nothing for the rasteriser to fetch. */
+      var tree;
+      try { tree = allowlistTree(svg, function (el) { return window.getComputedStyle(el); }); } catch (err) { tree = null; }
+      if (!tree) { resolve({ error: "failed" }); return; }
+      tree.attrs.width = String(w);
+      tree.attrs.height = String(h);
+      if (!tree.attrs.viewBox) { tree.attrs.viewBox = "0 0 " + w + " " + h; }
+      var built;
+      try { built = buildSvg(tree); built.setAttribute("xmlns", "http://www.w3.org/2000/svg"); } catch (err) { resolve({ error: "failed" }); return; }
       var xml;
-      try { xml = new XMLSerializer().serializeToString(clone); } catch (err) { resolve({ error: "failed" }); return; }
+      try { xml = new XMLSerializer().serializeToString(built); } catch (err) { resolve({ error: "failed" }); return; }
       var url = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml);
       var img = new Image();
       var dpr = Math.min(2, window.devicePixelRatio || 1);
@@ -630,7 +637,14 @@
     var opt;
     try { opt = chart.getOption() || {}; } catch (err) { return generic; }
     var series = opt.series || [];
-    var axis = (opt.xAxis || [])[0] || {};
+    var xAxis = (opt.xAxis || [])[0] || {};
+    var yAxis = (opt.yAxis || [])[0] || {};
+    /* Which axis carries the categories: a horizontal bar chart puts them
+       on y, so the index/value roles and the pixel round-trip swap. */
+    var catOnY = yAxis.type === "category" && xAxis.type !== "category";
+    var axis = catOnY ? yAxis : xAxis;
+    var ci = catOnY ? 1 : 0, vi = catOnY ? 0 : 1;
+    function coord(idx, value) { var c = []; c[ci] = idx; c[vi] = value; return c; }
     for (var i = 0; i < series.length; i++) {
       var s = series[i] || {};
       if (s.type !== "bar" && s.type !== "line" && s.type !== "scatter") { continue; }
@@ -641,23 +655,25 @@
         if (!chart.containPixel(finder, px)) { continue; }
         pt = chart.convertFromPixel(finder, px);
       } catch (err) { continue; }
-      if (!pt || typeof pt[0] !== "number" || !isFinite(pt[0])) { continue; }
-      var idx = Math.round(pt[0]);
-      if (Math.abs(pt[0] - idx) > 0.5 || idx < 0 || idx >= data.length) { continue; }
+      if (!pt || typeof pt[ci] !== "number" || !isFinite(pt[ci])) { continue; }
+      var idx = Math.round(pt[ci]);
+      if (Math.abs(pt[ci] - idx) > 0.5 || idx < 0 || idx >= data.length) { continue; }
       var raw = data[idx];
       var value = raw && typeof raw === "object" ? (raw.value !== undefined ? raw.value : null) : raw;
       if (typeof value !== "number" || !isFinite(value)) { continue; }
       try {
-        here = chart.convertToPixel(finder, [idx, value]);
-        base = chart.convertToPixel(finder, [idx, 0]);
-        next = chart.convertToPixel(finder, [idx + 1, 0]);
+        here = chart.convertToPixel(finder, coord(idx, value));
+        base = chart.convertToPixel(finder, coord(idx, 0));
+        next = chart.convertToPixel(finder, coord(idx + 1, 0));
       } catch (err) { continue; }
       if (!here || !base) { continue; }
       var hit = false;
       if (s.type === "bar") {
-        var band = next && isFinite(next[0]) ? Math.abs(next[0] - base[0]) : 2 * HIT_PX;
-        var top = Math.min(here[1], base[1]) - 2, bottom = Math.max(here[1], base[1]) + 2;
-        hit = Math.abs(px[0] - base[0]) <= band * 0.4 && px[1] >= top && px[1] <= bottom;
+        /* Along the category axis: within 0.4 of a band of the bar's centre;
+           along the value axis: between the baseline and the value. */
+        var band = next && isFinite(next[ci]) ? Math.abs(next[ci] - base[ci]) : 2 * HIT_PX;
+        var lo = Math.min(here[vi], base[vi]) - 2, hi = Math.max(here[vi], base[vi]) + 2;
+        hit = Math.abs(px[ci] - base[ci]) <= band * 0.4 && px[vi] >= lo && px[vi] <= hi;
       } else {
         var dx = px[0] - here[0], dy = px[1] - here[1];
         hit = Math.sqrt(dx * dx + dy * dy) <= HIT_PX;

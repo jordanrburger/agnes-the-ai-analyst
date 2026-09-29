@@ -1069,7 +1069,9 @@ async def open_in_full_chat(
         except ConcurrencyCapHit as again:
             raise _concurrency_cap_http(again) from again
 
-    def _copy() -> int:
+    def _copy() -> tuple[int, int]:
+        from app.chat.sandbox_uploads import rescope_referenced_uploads
+
         rows = _all_messages(repo, chat_id)
         for m in rows:
             repo.append_message(
@@ -1081,10 +1083,15 @@ async def open_in_full_chat(
                 model=m.model,
                 sender_email=m.sender_email,
             )
-        return len(rows)
+        # The copy names what the companion's messages named — a selection
+        # image staged under the reader's uploads/ and scoped to the
+        # companion chat. Widen each such upload's visibility to the copy
+        # (the attach mechanism, no file copy) so the new chat can open it.
+        rescoped = rescope_referenced_uploads(user["email"], (m.content for m in rows if m.role == "user"), s.id)
+        return len(rows), rescoped
 
     try:
-        copied = await asyncio.to_thread(_copy)
+        copied, rescoped = await asyncio.to_thread(_copy)
     except Exception as exc:
         # The target was created before the copy; a read or write failing
         # part-way must not leave a half-copied conversation in the rail (or
@@ -1099,7 +1106,7 @@ async def open_in_full_chat(
         user_id=user["id"],
         action="chat.session.open_in_full_chat",
         resource=f"session:{s.id}",
-        params={"source_session_id": chat_id, "messages": copied},
+        params={"source_session_id": chat_id, "messages": copied, "uploads_rescoped": rescoped},
     )
     return {"id": s.id, "url": f"/chat?session={s.id}", "messages_copied": copied}
 

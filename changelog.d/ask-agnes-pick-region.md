@@ -16,8 +16,9 @@
   validated, decoded under a bomb guard and re-encoded before it reaches
   the model through the ordinary chat upload path — staged only after
   everything that can still refuse the submit — and the whole selection
-  lands as one fenced untrusted JSON block. An SVG that references
-  anything outside the document is never captured. Authors declare which query fed an element with
+  lands as one fenced untrusted JSON block. An SVG capture is rebuilt
+  from an allowlist of shapes, text and computed presentation — no
+  styles, links, images or references of any kind survive. Authors declare which query fed an element with
   `data-agnes-query` / `data-agnes-key` or `Agnes.bind(el, name, key?)`;
   the `artifact-publisher` skill tells authoring agents to bind charts and
   cards and to keep the WebGL drawing buffer. The parent-side mode control,

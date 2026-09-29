@@ -2227,15 +2227,23 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   `preserveDrawingBuffer` reads back fully transparent and is reported as
   `image_error: "blank"`; a tainted canvas (unreachable under this CSP,
   kept as a guard) as `"tainted"`; a PNG that will not shrink under the cap
-  as `"too_large"`; an SVG that still references anything outside the
-  document once its `<use>` targets are copied in — an `href` /
-  `xlink:href` that is not a `#fragment` or a `data:` URI (on `<image>`,
-  `<use>`, `<feImage>`, `<a>`, …), a `url(...)` in any attribute or
-  `style`, a `<style>` `@import` or `url(...)` — is not captured at all,
-  because rasterising it would make the browser fetch on the capture's
-  behalf, and is reported as `"external_refs"`; anything else as
-  `"failed"` — the chip then says "image unavailable" and the text and
-  data still go.
+  as `"too_large"`; anything else as `"failed"` — the chip then says
+  "image unavailable" and the text and data still go. An SVG is never
+  serialised as it stands: the picture is REBUILT from an allowlist —
+  elements `svg g path rect circle ellipse line polyline polygon text
+  tspan title clipPath defs`, geometry attributes (`d points x y x1 y1 x2
+  y2 cx cy r rx ry width height dx dy transform viewBox`), presentation
+  taken from the computed style (`fill stroke stroke-width
+  stroke-dasharray opacity fill-opacity stroke-opacity font-size
+  font-family font-weight text-anchor dominant-baseline`), a safe `id`,
+  and `clip-path` only as a `url(#id)` built by the helper — with a value
+  rejected outright when it carries any call but `rgb()`/`rgba()`/
+  `matrix()`/`translate()`/`scale()`/`rotate()` or any markup/escape
+  character. No `style` attribute, no `<style>`, no `<image>`, `<use>`,
+  `<foreignObject>` or `<a>`, no `href` of any kind survives (their
+  subtrees are dropped), so the standalone image can name nothing for the
+  rasteriser to fetch — a denylist over `url(` is what an escaped
+  `u\72l(` walks past, which is why there is none.
   *The page* gates a message by its OWN mode and kind (a pick while Select
   is Text stages nothing), re-checks the shape and every cap (dropped
   whole, never trimmed; images are only prefix- and length-checked here),

@@ -30,9 +30,11 @@ _PURE = (
     "pickMessage",
     "regionMessage",
     "echartsHitFor",
-    "isExternalRef",
-    "urlArgs",
-    "svgExternalRef",
+    "safeValue",
+    "safeId",
+    "clipPathRef",
+    "attrOf",
+    "allowlistTree",
     "wordSpans",
     "wordsInRect",
 )
@@ -41,6 +43,15 @@ _CAPS = r"""
 var MAX_PICK_TEXT = 2000, MAX_REGION_TEXT = 4000, MAX_QUERY = 64, MAX_KEYS = 20, MAX_KEY = 200,
     MAX_QUERIES = 10, MAX_SECTION = 200, MAX_CHART_FIELD = 200, MAX_CHART_VALUE = 64, MAX_REGION_IMAGES = 3, HIT_PX = 12;
 var IMAGE_ERRORS = ["blank", "tainted", "too_large", "failed", "external_refs"];
+var SVG_ELEMENTS = { svg: 1, g: 1, path: 1, rect: 1, circle: 1, ellipse: 1, line: 1, polyline: 1, polygon: 1,
+  text: 1, tspan: 1, title: 1, clippath: 1, defs: 1 };
+var TEXT_ELEMENTS = { text: 1, tspan: 1, title: 1 };
+var GEOMETRY_ATTRS = ["d", "points", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry", "width", "height",
+  "dx", "dy", "transform", "viewBox"];
+var STYLE_PROPS = ["fill", "stroke", "stroke-width", "stroke-dasharray", "opacity", "fill-opacity", "stroke-opacity",
+  "font-size", "font-family", "font-weight", "text-anchor", "dominant-baseline"];
+var SAFE_CALLS = { rgb: 1, rgba: 1, matrix: 1, translate: 1, scale: 1, rotate: 1 };
+var MAX_SVG_NODES = 5000, MAX_SVG_DEPTH = 64, MAX_ATTR_VALUE = 20000;
 """
 
 
@@ -263,68 +274,189 @@ console.log(JSON.stringify(echartsHitFor(chart, [10, 10])));
 
 
 _SVG_SHIM = r"""
-/* A scripted SVG tree: elements with attributes, children, tagName, textContent. */
-function el(tag, attrs, children, text) {
-  const node = { tagName: tag, attributes: Object.keys(attrs || {}).map((k) => ({ name: k, value: attrs[k] })),
-    children: children || [], textContent: text || '' };
-  node.querySelectorAll = () => { const out = []; (function walk(n) { n.children.forEach((c) => { out.push(c); walk(c); }); })(node); return out; };
+/* A scripted SVG tree: elements with attributes, child nodes and a computed style. */
+function el(tag, attrs, children, text, computed) {
+  const attributes = Object.keys(attrs || {}).map((k) => ({ name: k, value: attrs[k] }));
+  const node = { tagName: tag, nodeType: 1, attributes, computed: computed || {},
+    childNodes: (children || []).slice(), getAttribute(k) { const a = attributes.find((x) => x.name === k); return a ? a.value : null; } };
+  if (text) node.childNodes.push({ nodeType: 3, nodeValue: text });
   return node;
 }
-const DOC = 'https://hub.example.com/p/shr1/v/2/embed?c=abc';
+const computedFor = (n) => ({ getPropertyValue: (p) => (n.computed && n.computed[p]) || '' });
+function flat(t) { if (!t) return null; return { tag: t.tag, attrs: t.attrs, text: t.text, children: t.children.map(flat) }; }
 """
+
+
+def test_a_normal_bar_chart_is_rebuilt_with_computed_presentation():
+    out = _node(
+        _SVG_SHIM
+        + r"""
+const chart = el('svg', { viewBox: '0 0 600 240', 'aria-label': 'Orders', class: 'chart' }, [
+  el('title', {}, [], 'Orders by month'),
+  el('line', { class: 'axis', x1: '40', y1: '200', x2: '580', y2: '200' }, [], '', { stroke: 'rgb(51, 51, 51)', 'stroke-width': '1px' }),
+  el('g', { 'data-agnes-key': '2026-01' }, [
+    el('rect', { class: 'bar', x: '60', y: '80', width: '60', height: '120' }, [], '', { fill: 'rgb(79, 70, 229)', opacity: '1' }),
+    el('text', { x: '90', y: '220', 'text-anchor': 'middle' }, [], 'Jan', { fill: 'rgb(34, 34, 34)', 'font-size': '12px', 'font-family': 'sans-serif', 'text-anchor': 'middle' }),
+  ]),
+]);
+console.log(JSON.stringify(flat(allowlistTree(chart, computedFor))));
+"""
+    )
+    assert out["tag"] == "svg" and out["attrs"] == {"viewBox": "0 0 600 240"}
+    assert out["children"][0] == {"tag": "title", "attrs": {}, "text": "Orders by month", "children": []}
+    assert out["children"][1]["attrs"] == {
+        "x1": "40",
+        "y1": "200",
+        "x2": "580",
+        "y2": "200",
+        "stroke": "rgb(51, 51, 51)",
+        "stroke-width": "1px",
+    }
+    g = out["children"][2]
+    assert g["tag"] == "g" and g["attrs"] == {}
+    assert g["children"][0]["attrs"] == {
+        "x": "60",
+        "y": "80",
+        "width": "60",
+        "height": "120",
+        "fill": "rgb(79, 70, 229)",
+        "opacity": "1",
+    }
+    assert g["children"][1]["text"] == "Jan" and g["children"][1]["attrs"]["font-family"] == "sans-serif"
+    # No class, aria-label, data-* or style attributes survive the rebuild.
+    assert "class" not in json.dumps(out) and "data-agnes-key" not in json.dumps(out)
 
 
 @pytest.mark.parametrize(
-    "tree, expected",
+    "tree, gone, kept",
     [
-        ("el('svg', {}, [el('rect', { fill: '#4f46e5' })])", None),
-        ("el('svg', {}, [el('use', { href: '#star' })])", None),
-        ("el('svg', {}, [el('use', { 'xlink:href': '#star' })])", None),
-        ("el('svg', {}, [el('image', { href: 'data:image/png;base64,AAAA' })])", None),
-        ("el('svg', {}, [el('rect', { fill: 'url(#grad)' })])", None),
-        ("el('svg', {}, [el('rect', { fill: 'url(\"' + DOC + '#grad\")' })])", None),  # a computed same-document url
-        ("el('svg', {}, [el('rect', { style: 'fill:url(#grad);stroke:none' })])", None),
-        ("el('svg', {}, [el('style', {}, [], 'rect { fill: url(#grad) }')])", None),
-        ("el('svg', {}, [el('image', { href: 'https://hub.example.com/_static/logo.png' })])", ["image", "href"]),
-        ("el('svg', {}, [el('image', { 'xlink:href': '/_static/logo.png' })])", ["image", "xlink:href"]),
-        ("el('svg', {}, [el('use', { href: 'sprites.svg#star' })])", ["use", "href"]),
+        # the escaped `url()` that walks past a regex: the style attribute is never copied at all
         (
-            "el('svg', {}, [el('filter', {}, [el('feImage', { href: 'https://evil.example/x.png' })])])",
-            ["feImage", "href"],
+            "el('svg', {}, [el('rect', { x: '1', style: 'fill:u\\72l(https://evil.example/x.png)' })])",
+            ["style", "evil"],
+            ["rect"],
         ),
-        ("el('svg', {}, [el('rect', { fill: 'url(https://hub.example.com/p/other#grad)' })])", ["rect", "fill"]),
-        ("el('svg', {}, [el('rect', { filter: \"url('/f.svg#blur')\" })])", ["rect", "filter"]),
-        ("el('svg', {}, [el('rect', { style: 'mask:url(//cdn.example/m.svg#m)' })])", ["rect", "style"]),
-        ("el('svg', {}, [el('style', {}, [], '@import url(\"https://fonts.example/f.css\");')])", ["style", "@import"]),
-        ("el('svg', {}, [el('style', {}, [], 'rect { fill: url(https://hub.example.com/x.png) }')])", ["style", "url"]),
-        ("el('svg', { 'xlink:href': 'https://x.example/' }, [])", ["svg", "xlink:href"]),
-        ("el('svg', {}, [el('a', { href: 'https://x.example/' }, [el('text')])])", ["a", "href"]),
+        (
+            "el('svg', {}, [el('rect', { x: '1', style: 'background:url(https://evil.example/x.png)' })])",
+            ["style", "url"],
+            ["rect"],
+        ),
+        (
+            "el('svg', {}, [el('style', {}, [], '@import url(https://fonts.example/f.css);'), el('rect', { x: '1' })])",
+            ["style", "@import"],
+            ["rect"],
+        ),
+        (
+            "el('svg', {}, [el('image', { href: 'https://hub.example.com/_static/logo.png', x: '1' }), el('rect', { x: '2' })])",
+            ["image", "href"],
+            ["rect"],
+        ),
+        (
+            "el('svg', {}, [el('use', { href: '#star' }), el('use', { 'xlink:href': 'sprites.svg#star' }), el('rect', { x: '2' })])",
+            ["use", "href"],
+            ["rect"],
+        ),
+        (
+            "el('svg', {}, [el('foreignObject', { x: '1' }, [el('rect', { x: '9' })]), el('circle', { cx: '1', cy: '1', r: '2' })])",
+            ["foreignObject", '"x":"9"'],
+            ["circle"],
+        ),
+        (
+            "el('svg', {}, [el('a', { href: 'https://x.example/' }, [el('rect', { x: '9' })])])",
+            ['"a"', "href", '"x":"9"'],
+            [],
+        ),
+        (
+            "el('svg', {}, [el('rect', { x: '1' }, [], '', { fill: 'url(https://evil.example/p.svg#g)' })])",
+            ["url", "fill"],
+            ["rect"],
+        ),
+        (
+            "el('svg', {}, [el('rect', { x: '1', fill: 'url(\"https://evil.example/p.svg#g\")' })])",
+            ["url", "fill"],
+            ["rect"],
+        ),
+        ("el('svg', {}, [el('rect', { x: '1', fill: 'u\\72l(#g)' })])", ["fill"], ["rect"]),
+        (
+            "el('svg', {}, [el('rect', { x: '1', transform: 'translate(10 20) rotate(45)' })])",
+            [],
+            ["translate(10 20) rotate(45)"],
+        ),
+        (
+            "el('svg', {}, [el('rect', { x: '1', transform: 'translate(10) calc(1)' })])",
+            ["calc", "transform"],
+            ["rect"],
+        ),
+        ("el('svg', {}, [el('rect', { x: '1', transform: 'expression(alert(1))' })])", ["expression"], ["rect"]),
+        ("el('svg', {}, [el('text', { x: '1' }, [], '<script>x</script>')])", [], ["<script>x</script>"]),
+        ("el('svg', {}, [el('rect', { x: '1', 'clip-path': 'url(#clip1)' })])", [], ["url(#clip1)"]),
+        (
+            "el('svg', {}, [el('rect', { x: '1', 'clip-path': 'url(https://x.example/c.svg#clip1)' })])",
+            ["clip-path"],
+            ["rect"],
+        ),
+        ("el('svg', {}, [el('rect', { x: '1', 'clip-path': 'url(#clip1) url(#c2)' })])", ["clip-path"], ["rect"]),
+        (
+            "el('svg', {}, [el('defs', {}, [el('clipPath', { id: 'clip1' }, [el('rect', { x: '0', width: '5', height: '5' })])])])",
+            [],
+            ["clipPath", "clip1"],
+        ),
+        (
+            "el('svg', {}, [el('defs', {}, [el('clipPath', { id: 'x\"y' }, [el('image', { href: 'https://e/x' })])])])",
+            ["image", 'x"y'],
+            ["clipPath"],
+        ),
+        (
+            "el('svg', {}, [el('rect', { x: '1', id: 'ok_1' }, [], '', { fill: 'rgba(0, 0, 0, 0.5)' })])",
+            [],
+            ["ok_1", "rgba(0, 0, 0, 0.5)"],
+        ),
     ],
 )
-def test_an_svg_with_any_reference_outside_the_document_is_not_captured(tree, expected):
-    out = _node(_SVG_SHIM + f"console.log(JSON.stringify(svgExternalRef({tree}, DOC)));")
-    if expected is None:
-        assert out is None
-    else:
-        assert [out["element"], out["attribute"]] == expected
+def test_the_allowlist_rebuild_keeps_nothing_that_could_name_a_resource(tree, gone, kept):
+    out = _node(_SVG_SHIM + f"console.log(JSON.stringify(flat(allowlistTree({tree}, computedFor))));")
+    text = json.dumps(out)
+    for needle in gone:
+        assert needle not in text, needle
+    for needle in kept:
+        assert needle in text, needle
 
 
-def test_is_external_ref_treats_only_fragments_and_data_uris_as_internal():
+def test_the_rebuild_is_bounded_and_drops_unknown_elements_with_their_subtrees():
+    out = _node(
+        _SVG_SHIM
+        + r"""
+const many = Array.from({ length: 6000 }, (_, i) => el('rect', { x: String(i) }));
+const wide = allowlistTree(el('svg', {}, many), computedFor);
+let deep = el('rect', { x: '1' });
+for (let i = 0; i < 80; i++) deep = el('g', {}, [deep]);
+const nested = allowlistTree(el('svg', {}, [deep]), computedFor);
+function depth(t) { return t.children.length ? 1 + depth(t.children[0]) : 0; }
+const unknown = allowlistTree(el('svg', {}, [el('marker', {}, [el('rect', { x: '7' })]), el('rect', { x: '8' })]), computedFor);
+console.log(JSON.stringify({ wide: wide.children.length, deep: depth(nested), unknown: unknown.children.map((c) => c.attrs.x), notSvg: allowlistTree(el('div', {}, []), computedFor) }));
+"""
+    )
+    assert out["wide"] == 4999  # MAX_SVG_NODES including the root
+    assert out["deep"] <= 65
+    assert out["unknown"] == ["8"] and out["notSvg"] is None
+
+
+def test_safe_value_rejects_every_call_but_the_allowlisted_ones():
     out = _node(
         r"""
-const DOC = 'https://hub.example.com/p/shr1/v/2/embed?c=abc#top';
 console.log(JSON.stringify([
-  isExternalRef('#a', DOC), isExternalRef('  "#a" ', DOC), isExternalRef('data:image/png;base64,AA', DOC), isExternalRef('DATA:text/plain,x', DOC),
-  isExternalRef('https://hub.example.com/p/shr1/v/2/embed?c=abc#a', DOC), isExternalRef('', DOC), isExternalRef(null, DOC),
-  isExternalRef('https://hub.example.com/p/shr1/v/2/embed?c=abc', DOC), isExternalRef('/x.svg#a', DOC), isExternalRef('x.svg', DOC),
-  isExternalRef('javascript:alert(1)', DOC), isExternalRef('blob:https://hub.example.com/uuid', DOC),
-  urlArgs("fill:url(#a);mask:url(" + "'b.svg#m'" + ") ; x:url( " + '"c"' + " )"),
+  safeValue('rgb(1, 2, 3)'), safeValue('rgba(1,2,3,.5)'), safeValue('matrix(1 0 0 1 0 0)'), safeValue('translate(1,2) scale(2)'),
+  safeValue('url(#a)'), safeValue('u\72l(#a)'), safeValue('var(--x)'), safeValue('calc(1px)'), safeValue('attr(x)'), safeValue('(1)'),
+  safeValue('a<b'), safeValue('a"b'), safeValue("a'b"), safeValue('a&b'), safeValue('a\\b'), safeValue(''), safeValue('x'.repeat(20001)),
+  safeId('ok-1.2:x'), safeId('1bad'), safeId('a b'), clipPathRef('url(#c)'), clipPathRef("url('#c')"), clipPathRef('url(#c) inset(1px)'), clipPathRef('url(c.svg#c)'),
 ]));
 """
     )
-    assert out[:7] == [False, False, False, False, False, False, False]
-    assert out[7:12] == [True, True, True, True, True]
-    assert out[12] == ["#a", "b.svg#m", "c"]
+    assert out[:4] == ["rgb(1, 2, 3)", "rgba(1,2,3,.5)", "matrix(1 0 0 1 0 0)", "translate(1,2) scale(2)"]
+    assert out[4:10] == [None] * 6
+    assert out[10:17] == [None] * 7
+    assert out[17:20] == ["ok-1.2:x", None, None]
+    assert out[20:24] == ["url(#c)", "url(#c)", None, None]
 
 
 def test_words_in_rect_keeps_only_intersecting_words_and_respects_the_budget():
@@ -358,3 +490,34 @@ console.log(JSON.stringify([pickMessage({ capture_id: 'c1-abc', text: 't' }).cap
 """
     )
     assert out == ["c1-abc", "c2-def", "", "capture_id", "capture_id"]
+
+
+def test_a_horizontal_echarts_bar_chart_swaps_the_category_axis_and_the_pixel_round_trip():
+    """Categories on y: the index comes from pt[1], the value from pt[0],
+    and the hit box runs along x from the baseline to the value."""
+    out = _node(
+        r"""
+/* Horizontal bars: value axis x (0 at x=50, 1 px per unit), category axis y (centres 50/100/150/200). */
+const opt = { xAxis: [{ type: 'value' }], yAxis: [{ type: 'category', data: ['US', 'DE', 'CZ', 'UK'] }],
+  series: [{ type: 'bar', name: 'Revenue', data: [120, 210, 95, 180] }] };
+const chart = {
+  getOption: () => opt,
+  containPixel: (f, px) => px[0] >= 50 && px[0] <= 450 && px[1] >= 25 && px[1] <= 225,
+  convertFromPixel: (f, px) => [px[0] - 50, (px[1] - 50) / 50],
+  convertToPixel: (f, pt) => [50 + pt[0], 50 + pt[1] * 50],
+};
+console.log(JSON.stringify([
+  echartsHitFor(chart, [150, 100]),   // inside DE's bar (x 50..260, y 80..120)
+  echartsHitFor(chart, [150, 115]),   // still inside the band
+  echartsHitFor(chart, [300, 100]),   // beyond DE's value (260): empty grid
+  echartsHitFor(chart, [100, 150]),   // CZ's bar (x 50..145)
+  echartsHitFor(chart, [100, 128]),   // between bands
+  echartsHitFor(chart, [10, 100]),    // outside the grid
+]));
+"""
+    )
+    assert out[0] == {"kind": "echarts", "dataset": "Revenue", "label": "DE", "value": 210}
+    assert out[1] == {"kind": "echarts", "dataset": "Revenue", "label": "DE", "value": 210}
+    assert out[2] == {"kind": "echarts"}
+    assert out[3] == {"kind": "echarts", "dataset": "Revenue", "label": "CZ", "value": 95}
+    assert out[4] == {"kind": "echarts"} and out[5] == {"kind": "echarts"}

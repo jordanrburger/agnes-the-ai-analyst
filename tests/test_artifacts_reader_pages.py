@@ -1738,7 +1738,11 @@ def test_ask_helper_makes_images_only_from_the_documents_own_pixels():
     overlay is a fixed div in this frame; Escape abandons a drag."""
     js = _code(STATIC / "ask-helper.js")
     assert 'var url = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml);' in js
-    assert "new XMLSerializer().serializeToString(clone)" in js
+    # The picture is REBUILT from an allowlist, never the author's markup serialised as it stands.
+    assert "new XMLSerializer().serializeToString(built)" in js
+    assert "allowlistTree(svg, function (el) { return window.getComputedStyle(el); })" in js
+    for forbidden in ("cloneNode(true)", "inlineUseTargets", "inlineSvgStyles"):
+        assert forbidden not in js, forbidden
     assert "position:fixed;inset:0;z-index:2147483647;cursor:crosshair" in js
     assert 'if (e.key === "Escape" && dragFrom) { cancelDrag(); }' in js
 
