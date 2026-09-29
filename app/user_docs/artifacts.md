@@ -112,17 +112,83 @@ ways they can run:
 Live data is easiest to set up with an assistant: ask it to add live
 queries to your artifact, or use the `agnes artifact data-settings` command.
 
+**For authors: binding charts to their data.** For **Pick** and **Region**
+to hand {{ brand }} the numbers behind an element, the element must say
+which live query fed it. Put `data-agnes-query="<query name>"` on a chart
+container, a card or a table, and `data-agnes-key="<row key>"` on anything
+that shows one row — or call `Agnes.bind(element, name, key)` from the
+document's script. A Chart.js or ECharts chart names the clicked bar by
+itself; a hand-drawn SVG needs the key on each bar's group.
+
 ## Following and presenting
 
 - **Watch** an artifact someone shared with you — the *Watch* toggle on its
   row at [Artifacts](/artifacts) — to be told about new versions and
   comments. Manage what you watch and where the updates go at
   [Artifact watches](/me/artifact-watches).
-- **Present** shows an artifact as slides — choose *Present* in the
-  document's reader menu (authors can switch the reader menu and the
-  Present option off).
-- The reader menu can also open the document **in a {{ brand }} chat**, so
-  you can ask questions about it or have {{ brand }} work with its data.
+- Every document has a **document menu**, opened from the round menu
+  button (three lines) on the document. At the top it tells you the version, whether it is a
+  draft or final, until when it is valid, whether reads are recorded and how
+  fresh its live data is. Below that: *Copy link* and *Comment*, then
+  *Present as slides*, *Version history* and *Download Markdown*, then
+  **Ask {{ brand }}** (or *Open in {{ brand }} chat*) to ask questions about
+  the document or have {{ brand }} work with its data — see the next
+  section — and *Copy for an AI assistant*, which copies the link with
+  instructions for your own assistant.
+- **Present** shows an artifact as slides — choose *Present as slides* in the
+  document menu.
+- As the author, choose what readers see in the artifact's **For readers**
+  panel: turn the whole document menu off, or untick individual *Menu
+  shortcuts*. Hiding a shortcut only removes it from the menu — it does not
+  stop anyone who can open the document from reaching that page by its
+  address. The status lines at the top cannot be hidden.
+
+## Asking {{ brand }} about an artifact
+
+There are two ways to bring an artifact into a conversation.
+
+**Ask {{ brand }} beside the document.** Where an Editor has turned it on
+(the artifact's *Ask {{ brand }}* panel), the artifact's page at
+[Artifacts](/artifacts) and the document menu offer **Ask {{ brand }}**: the
+document on one side, a conversation about it on the other. On that page:
+
+- **Select** starts at **Text**: highlight a passage in the document and it
+  is staged as a chip for your next question. You can see and remove the
+  chip before you send; {{ brand }} checks the quoted passage against the
+  version you are looking at. Choose **Off** to read and highlight without
+  staging anything.
+- **Pick** stages what you click: a card, a table row, a chart or one bar
+  of it (a chart made with Chart.js or ECharts names the bar's series,
+  label and value). **Region** stages what you drag a box around: the text
+  inside it, the charts it covers and the data they are bound to. Nothing
+  is staged unless you are clicking or dragging yourself — the document's
+  own code cannot stage or swap a chip for you.
+- **What a chip shows** is exactly what will go with your question: the
+  text (an excerpt, with **Show all** when it is long), the name of each
+  data query the element is bound to, and a thumbnail of every chart
+  image. {{ brand }} sees a chart image as a picture; the numbers it
+  answers from are the data of the version you are looking at, read on the
+  server, never the picture. A chart that could not be captured (some 3D
+  scenes) or that is too large to send with one question is reported as
+  unavailable, and the rest of the selection still goes.
+- The page brings back your latest conversation for the version you are
+  viewing. **New conversation** starts a fresh one; the old one is kept as
+  it is, and is the one you find again until the new one has a message.
+- **Open in full chat** copies the conversation into a regular chat at
+  [New chat](/chat) — with the full set of tools and files — and opens it.
+  The conversation beside the document stays where it was.
+- A question {{ brand }} refuses before sending it (a sending limit, a
+  passage it could not verify) comes back into the message box with its
+  chip, and the page says which limit it was.
+
+Where it is not turned on, the document menu offers **Open in {{ brand }}
+chat** instead, which opens a regular chat with the artifact already in
+hand.
+
+**Attach it to any chat.** In a conversation you are already in, the **+**
+menu next to the message box has **Artifact**: pick a document you can
+read (or paste its link) and it goes with your next message, as a chip. See
+[Chats, files and sharing](/documentation/chats#attaching-files).
 
 ## Best practices
 

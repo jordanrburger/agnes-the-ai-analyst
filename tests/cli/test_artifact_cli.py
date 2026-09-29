@@ -1225,6 +1225,39 @@ def test_settings_rejects_an_unknown_presentation(runner, api):
     assert result.exit_code == 2
 
 
+def test_settings_reader_menu_hide_sends_a_comma_split_list(runner, api):
+    api.route(
+        "PATCH",
+        "/api/artifacts/p1",
+        httpx.Response(200, json={"id": "p1", "reader_menu_hidden": ["versions", "markdown"]}),
+    )
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--reader-menu-hide", "versions, markdown"])
+    assert result.exit_code == 0, result.output
+    patch_call = next(c for c in api.calls if c[0] == "PATCH")
+    assert patch_call[2]["json"] == {"reader_menu_hidden": ["versions", "markdown"]}
+    assert "reader_menu_hidden=['versions', 'markdown']" in result.output
+
+
+def test_settings_reader_menu_hide_empty_string_clears_it(runner, api):
+    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1", "reader_menu_hidden": []}))
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--reader-menu-hide", ""])
+    assert result.exit_code == 0, result.output
+    patch_call = next(c for c in api.calls if c[0] == "PATCH")
+    assert patch_call[2]["json"] == {"reader_menu_hidden": []}
+
+
+def test_settings_reader_menu_hide_unknown_key_surfaces_server_error(runner, api):
+    api.route(
+        "PATCH",
+        "/api/artifacts/p1",
+        httpx.Response(
+            422, json={"detail": {"error": "invalid_reader_menu_item", "message": "not a reader menu item: 'bogus'"}}
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--reader-menu-hide", "bogus"])
+    assert result.exit_code != 0
+
+
 def test_settings_expires_sets_the_date(runner, api):
     api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1", "status": "final"}))
     result = runner.invoke(app, ["artifact", "settings", "p1", "--status", "final", "--expires", "2026-12-31"])

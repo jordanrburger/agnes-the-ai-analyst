@@ -366,6 +366,7 @@
       var queries = (manifest && manifest.queries) || [];
       var newest = null;
       var stale = null;
+      var stalest = null;
       var error = null;
       var truncated = false;
       for (var i = 0; i < queries.length; i++) {
@@ -373,6 +374,7 @@
         if (q.refreshed_at && (newest === null || q.refreshed_at > newest)) { newest = q.refreshed_at; }
         if (typeof q.stale_seconds === "number" && (stale === null || q.stale_seconds > stale)) {
           stale = q.stale_seconds;
+          stalest = q.refreshed_at || null;
         }
         if (q.last_error && !error) { error = q.last_error; }
         if (q.truncated) { truncated = true; }
@@ -380,6 +382,10 @@
       return {
         refreshed_at: newest,
         stale_seconds: stale,
+        /* The refresh time of the query `stale_seconds` describes (the
+           stalest one): with several queries `refreshed_at` is the newest,
+           so the two must not be shown side by side as one reading. */
+        oldest_refreshed_at: stalest,
         mode: (manifest && manifest.mode) || "none",
         can_refresh: !disconnected && !!(manifest && manifest.can_refresh),
         next_allowed_at: (manifest && manifest.next_allowed_at) || null,

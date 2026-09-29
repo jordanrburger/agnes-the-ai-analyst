@@ -217,8 +217,9 @@ def test_the_page_renders_the_frame_the_chat_panel_and_its_data(web_client, owne
     assert " src=" not in frame, "the page JS mints a code and sets the src; no code is baked into the HTML"
     assert 'id="ask-chat"' in text and 'id="ask-composer"' in text and 'id="ask-send"' in text
     assert 'id="ask-selection"' in text
-    # Select mode: Off (default) / Text / Pick / Region — phase 3.
-    assert 'name="ask-mode" value="off" checked' in text and 'name="ask-mode" value="text"' in text
+    # Select mode: Text (default) / Off / Pick / Region — phase 3.
+    assert 'name="ask-mode" value="off"' in text and 'name="ask-mode" value="text" checked' in text
+    assert 'value="off" checked' not in text
     assert 'name="ask-mode" value="pick"' in text and 'name="ask-mode" value="region"' in text
     assert 'id="ask-selection-label"' in text
     # The shared panel module loads before the page script.
@@ -355,7 +356,11 @@ def test_page_js_opens_the_full_chat_in_the_same_tab_and_restores_grounded_rows(
     # keyed on the fence nonce.
     assert "var splitGrounded = window.GroundedSelection.split;" in js
     assert 'FENCE_END + nonce + ">>>"' in _code(PAGE_JS.parent / "grounded_selection.js")
-    assert "selection: { exact: grounded.quote }" in js
+    assert "if (grounded) row.selection = { exact: grounded.quote };" in js
+    # ...and the attached-artifacts block is split off first (chips, never
+    # the block), through the same shared parser.
+    assert "var splitAttached = window.GroundedSelection.splitAttached;" in js
+    assert "if (attached) row.artifacts = attached.artifacts;" in js
 
 
 def test_the_toolbar_carries_the_open_in_full_chat_button(web_client, owner_headers, fake_service, chat_on):
@@ -363,6 +368,10 @@ def test_the_toolbar_carries_the_open_in_full_chat_button(web_client, owner_head
     text = web_client.get(f"/artifacts/{pub['share_id']}/ask", headers=owner_headers).text
     assert 'id="ask-open-full-btn"' in text
     assert "Open in full chat" in text
+    # "New conversation" sits beside it: disabled until a conversation is
+    # adopted or started (the page script enables it).
+    assert 'id="ask-new-conversation"' in text and "New conversation" in text
+    assert text.index('id="ask-new-conversation"') > text.index('id="ask-open-full-btn"')
     # Hidden until the page has a conversation to carry over.
     assert 'id="ask-open-full" class="ask-toolbar__slot" hidden' in text
 
@@ -370,7 +379,9 @@ def test_the_toolbar_carries_the_open_in_full_chat_button(web_client, owner_head
 def test_builder_preview_keeps_the_plain_send_frame_and_accepts_extras():
     js = PREVIEW_JS.read_text()
     assert "function send(text, extra)" in js
-    assert "Object.assign({ type: 'user_msg', text: text }, extra || {})" in js
+    # The extras ride beside `text`; the per-submit id the server names its
+    # refusal with is added last (tests/test_builder_preview_frames.py).
+    assert "Object.assign({ type: 'user_msg', text: text }, extra || {}, { client_msg_id: submitId })" in js
     assert "companion_access" in js
 
 

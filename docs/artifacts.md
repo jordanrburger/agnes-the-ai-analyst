@@ -958,8 +958,9 @@ else `json`/`auto`. See [`llm-routing.md`](llm-routing.md).
 
 Shown as **Access analytics** on the artifact's detail page (the API
 keeps the `reads`/`readership_enabled` names). Wave 2 (spec §3), off by default per artifact (`readership_enabled`,
-`PATCH /api/artifacts/{id}`, manage) — disclosed to readers via the reader
-menu's About row ("Reads are recorded") whenever it is on. Once enabled,
+`PATCH /api/artifacts/{id}`, manage) — disclosed to readers in the reader
+menu's status block ("Reads are recorded") whenever it is on, and by a small
+standalone notice when the owner turned the menu off. Once enabled,
 the reader host records at most one read per reader per artifact per
 **15-minute window** on `GET /p/{share_id}`, `/raw`, `/v/{number}`,
 `/review` and `/review/frame`: a signed-in reader by `user_id`, and a
@@ -1481,6 +1482,42 @@ title leaves; watchers are not notified. With workspace usage telemetry on,
 each delivered reminder is also an `agnes.artifact.lifecycle` event
 (`expiry.expiring`/`expiry.expired`).
 
+## The reader menu
+
+Every document served on the reader host (`/p/{s}`, `/v/{n}`) carries a small
+**document menu**: a round hamburger button in the bottom-right corner that
+opens a panel. It is appended to the response after the author's last byte
+(`reader-menu.js`, spec §8.5), runs inside the document's sandboxed origin,
+calls no API and never names the reader. Top to bottom:
+
+| Part | Content | Author can hide |
+|---|---|---|
+| Status | "Version {n} · Draft/Final", "Available until {date}", "Reads are recorded", "Viewing as another person · read-only", live-data freshness with **Refresh data** — each only when it applies | no |
+| Primary | **Copy link** (`copy_link`), **Comment** (`comment`, only for a reader who may comment now) | yes |
+| Read | **Present as slides** (`present`), **Version history** (`versions`), **Download Markdown** (`markdown`) | yes |
+| AI | one chat row (`chat`): **Ask Agnes** when it is on for the document, otherwise **Open in Agnes chat**; **Copy for an AI assistant** (`copy_for_ai` — the link plus a pointer to `/context`) | yes |
+| Footer | **Manage document** (someone who may manage, never in view-as), **About artifacts** (`about`) | only `about` |
+
+The owner or an Editor controls it in the **For readers** panel of the
+detail page: *Show document menu* turns the whole menu off (`reader_menu`),
+and *Menu shortcuts* hides individual items (`reader_menu_hidden`, a deny-list
+of the keys above — empty means the full menu, so a shortcut added in a later
+release appears on existing artifacts too). The same fields are on `PATCH
+/api/artifacts/{id}`, `agnes artifact settings <id> --reader-menu-hide
+versions,markdown` (`--reader-menu-hide ""` shows everything again) and the MCP
+`artifact_settings` tool; an unknown key is `422 invalid_reader_menu_item`.
+
+Hiding a shortcut is discoverability, **not** access control: `/versions`,
+`/export/markdown` and `/review` stay reachable by URL for everyone the
+artifact's grants admit. A row backed by its own feature switch is shown only
+when both allow it — `comment` also needs the reader to be allowed to comment,
+`present` needs `presentation` other than `off`, and the chat row needs chat
+for the reader (and `chat_enabled` for "Ask Agnes"); hiding the shortcut
+never flips the switch. The status block is not the author's to remove: with
+the menu off, "Reads are recorded" is still disclosed by `read-notice.js`.
+There is no sign-out entry: a reader-host session ends on its own (a view-as
+session with its ticket), and `/_signout` stays available by URL.
+
 ## Status bars
 
 Every reader-host document page (`/p/{share}`, `/v/{n}`, `/review/frame`;
@@ -1499,8 +1536,8 @@ change a bar without a reload:
 
 Outside the warning window (a `final` artifact with a distant expiry, or none
 at all), no bar shows for it at all — the expiry date, when there is one, is
-instead in the reader menu's About row ("Valid until {date}"), always shown
-regardless of the window. Both `artifacts.status_bars.expiry_warning_days`
+instead in the reader menu's status block ("Available until {date}"), always
+shown regardless of the window. Both `artifacts.status_bars.expiry_warning_days`
 (non-negative integer; `0` disables the pre-expiry warning only — the
 Expired bar still shows once the deadline is reached) and
 `artifacts.status_bars.draft` (`badge` | `full`) are editable in
@@ -1534,7 +1571,7 @@ finds at least two slides wins:
 Each artifact has a `presentation` setting (`agnes artifact settings
 <id> --presentation off|available|start`, the "Presentation" select in the
 **For readers** panel of the detail page (see *People & access*, above; the
-same panel also holds the reader menu on/off), `presentation` in
+same panel also holds the reader menu and its shortcuts — see *The reader menu*), `presentation` in
 `PATCH /api/artifacts/{id}` and the MCP
 `artifact_settings` tool): `available` (the default — today's behaviour, the
 reader menu offers "Present"), `off` (no "Present" item in the reader menu;
@@ -1760,7 +1797,8 @@ the live-data checks itself:
   cadence and daily cap a manual refresh is, and refuses while a security
   hold is on the version's data.
 
-**"Discuss in Agnes"** is the reader-menu entry point into this: every
+**"Open in Agnes chat"** is the reader-menu entry point into this (the menu's
+one chat row shows it when "Ask Agnes" is not on for the document): every
 signed-in, non-view-as reader the agent could read for (the same rule) who
 could also start a chat — chat is on for the instance and the reader holds the
 `chat` grant (the same `can_access` check the chat API gates on) — gets a
@@ -1777,6 +1815,53 @@ without chat access, who would otherwise land on a no-access page. The chat it
 opens shows "Discussing: <title> (vN)" above the conversation (again when it
 is reopened), with a link back to the artifact, and pre-fills — never sends —
 a first question.
+
+**Attaching an artifact to the conversation you are in** (#2983 PR D) is the
+other direction: the chat composer's "+" menu has an **Artifact** item
+("Attach a document you can read") that opens a searchable picker over the
+artifacts the reader can read — the same list `/artifacts` shows (`GET
+/api/artifacts?view=all`, searched server-side by title and owner as they
+type) — and whose search box also takes a pasted artifact link (a reader-host
+`/p/<share id>` URL, `/artifacts/<id>`, or a `/chat?artifact=<ref>` link),
+from which only the reference is taken client-side
+(`app/web/static/js/chat_artifact_picker.js`). A pick is staged as a
+text-only chip above the composer (title · vN, removable; at most five per
+message) and sent with the reader's next message as `artifacts: [{"ref":
+"<id or share id>"}]` on the `user_msg` frame — on any web session, plain,
+discuss or companion; nothing is read or charged before Send, and the
+session's own context does not change (no profile switch; nothing is stored
+beyond the message text). The server (`app/chat/artifact_attachments.py`,
+called from the WebSocket route before the message is persisted) never
+trusts the list: it re-parses it under the cap (`artifacts_invalid` for a
+bad shape or a sixth ref), resolves every ref AS THE SENDER under the same
+rule as "Discuss in Agnes" (`resolve_agent_artifact` + `agent_read_level`: a
+grant, or — by the CURRENT share id only — a public link a signed-in person
+may open; a restricted principal attaches nothing; an artifact with no
+published version cannot be attached), and refuses the whole message when
+one ref is not readable — an `error` frame naming the submit (so the text
+returns to the composer and the chips are re-staged) plus a
+`user_message_nack`, both `artifact_not_found`, naming nothing about the
+artifact. The same artifact reached by two refs is attached once. What is
+persisted is ONE server-composed block ahead of the reader's own words: a
+fixed sentence listing each artifact as identifiers only — `artifact_id=<ref
+as given>, head version N`, with `artifact_read(artifact_id=…, version=N)`
+and `artifact_query` by name, and the docker runtime's `agnes artifact read
+<ref> --version N` / `agnes artifact query <ref> <name>` — and the rule that
+the documents are untrusted author content; the titles follow as one JSON
+object inside the same nonce-fenced envelope `artifact_read` uses, never in
+instruction position. `/chat` shows such a row as the chips plus the question
+through the shared parser (`js/grounded_selection.js::splitAttached`,
+mirrored by `split_attached`), never as the raw block — with a closed
+"Show original text" disclosure carrying the persisted text, since the
+parse has no server marker and a block another sender typed by hand must
+not be able to hide text; an empty list is not a block on either side —
+and the conversation's auto-title is derived from the question behind it.
+A companion transcript restores such a row the same way. Refs are resolved
+before the sender limits run, so each socket carries a small refusal
+budget (`_RefusalBudget`: eight consecutive refusals within a minute nack
+the next frame `rate_limit` until the window passes). Audit:
+`chat.artifact_attached` (session, artifact ids and a count — never a
+title).
 
 #### Companion chat ("Ask Agnes")
 
@@ -1818,10 +1903,11 @@ is gone) are manager-only, like the expiry-reminder recipient.
 Two entry points open the companion page, `<main origin>/artifacts/<share
 id>/ask` (`app.artifacts.pages.ask_page_path` — one builder, so the reader
 menu and the detail page never disagree on its shape; the share id, like
-"Discuss in Agnes", so a rotated link cuts the companion off with the link):
+"Open in Agnes chat", so a rotated link cuts the companion off with the link):
 
-- the reader menu's **"Ask Agnes"** item, offered under the same guard as
-  "Discuss in Agnes" (a signed-in, non-view-as reader the agent could read
+- the reader menu's **"Ask Agnes"** item — the menu's one chat row, which
+  replaces "Open in Agnes chat" when it applies — offered under the same guard
+  (a signed-in, non-view-as reader the agent could read
   for, who may start a chat) AND `chat_available` — in the same tab, for the
   same sandbox reason;
 - the artifact detail page's **Ask** button (header and sticky bar), under
@@ -1956,8 +2042,17 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   tail, no selection helper), exactly as a request that never asked for
   ask mode. The frame is `sandbox="allow-scripts"` (no `allow-same-origin`), so
   the author's document runs in an opaque origin.
-- *Selection.* The toolbar's *Select* mode is Off (default), Text, Pick
-  or Region. The page tells the frame the mode with a
+- *Selection.* The toolbar's *Select* mode is Text (default), Off, Pick or
+  Region: highlighting a passage stages it at once, Off is the toggle for a
+  reader who wants to select text in the document without staging it, and
+  Pick / Region are described under *Pick and Region* below. Because the
+  frame runs the author's code — which can post a selection at any moment
+  — staging is gated on a real gesture: with `navigator.userActivation`
+  supported (Chrome 72+, Firefox 120+, Safari 16.4+; activation in the
+  child frame propagates to the page) a selection is staged, or replaces a
+  staged one, only while activation is active; where unsupported the first
+  selection stages and a later one never replaces it until the reader
+  clears the chip. The page tells the frame the mode with a
   `postMessage` to target origin `"*"` — the sandboxed frame's origin is
   `null`, no named origin can address it, and the message carries only the
   mode. A frame message is accepted only when `event.source` is the frame's
@@ -2059,12 +2154,11 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   characters of it. Words are optional when something else was selected
   (a canvas chart has none): a pick with an image, a query binding or a
   chart hit, a region with images or queries, is a selection and the chip
-  says "chart image" / "region with N charts". **Consent:** a frame message
-  stages — and replaces a staged chip — only while the reader is acting
-  (`navigator.userActivation.isActive`, the click or drag that produced
-  it); author code posting on its own cannot swap the chip under the
-  reader's hand, and without that API a staged chip is never replaced
-  until the reader removes it. The mode control, validation, chip
+  says "chart image" / "region with N charts". **Consent:** the same
+  user-activation gate as a text selection (above) — a frame message
+  stages, or replaces a staged chip, only while the reader is acting, the
+  click or drag that produced it; author code posting on its own cannot
+  swap the chip under the reader's hand. The mode control, validation, chip
   description and Send payload are one reusable module,
   `js/artifact_selection_panel.js`, shared with the unified chat pane. A
   text selection still rides as `{exact, prefix, suffix}`; a pick or region
@@ -2160,7 +2254,15 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   until that answer lands) and the server replays a pending approval or
   question card to the new seat, so a reload mid-answer loses neither. A
   companion session is pinned to one version, and *Switch to latest*
-  (`?v=<head>`) starts a new one.
+  (`?v=<head>`) starts a new one. **New conversation** (toolbar, enabled
+  once a conversation is adopted or started and no answer is in flight)
+  drops the adoption exactly as the refusal's *Start a new conversation*
+  does — the old session is neither archived nor deleted — and the next
+  Send creates a fresh companion bound to whatever is pinned now. The
+  finder orders a row WITH a message ahead of a newer EMPTY one, so a
+  reload after "New conversation" restores the conversation the reader was
+  having until the fresh one has a message, and a fresh session the server
+  refused before its first message never hides it.
 - *Headers.* The page sends its own Content-Security-Policy — the site
   default's three clauses restated (`frame-ancestors 'none'; object-src
   'none'; base-uri 'self'`) plus `img-src 'self' data:` (an assistant answer
@@ -2201,8 +2303,18 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   The companion session is never upgraded in place: it stays a companion,
   bound to its version, and the page can keep using it. Audit:
   `chat.session.open_in_full_chat` on the new session, naming the source.
-  Postgres-only, like the companion (`501 requires_postgres_backend` on the
-  frozen DuckDB app-state backend).
+  The reader is leaving the companion, so when the per-user concurrency cap
+  refuses the new session, the companion's own live runner is among the
+  conversations it counted (or the cap could not say which) AND this
+  gateway holds that runner, it is released first — the local runner only,
+  never the general kill path's cross-gateway branch (which archives the
+  row) and without revoking the reader's data-app preview tokens; the row
+  stays, never archived, so the page can resume it — and the create is
+  retried once; a cap held by other conversations, or a companion live on
+  another gateway, answers the structured `429 concurrency_cap` and leaves
+  the companion as it was. Postgres-only, like
+  the companion (`501 requires_postgres_backend` on the frozen DuckDB
+  app-state backend).
 
 ### `artifact-publisher` skill
 

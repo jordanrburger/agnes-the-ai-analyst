@@ -82,6 +82,7 @@ class FakeArtifactsRepo:
         visibility,
         instance_audience,
         reader_menu,
+        reader_menu_hidden=None,
         comments_open=True,
         comments_visible=True,
         created_by_agent_id=None,
@@ -112,6 +113,7 @@ class FakeArtifactsRepo:
             "comments_open": comments_open,
             "comments_visible": comments_visible,
             "reader_menu": reader_menu,
+            "reader_menu_hidden": list(reader_menu_hidden or []),
             "design_system_ref": design_system_ref,
             "created_at": _now(),
             "updated_at": _now(),
@@ -580,6 +582,38 @@ def test_create_and_read_roundtrip(client: TestClient, fake_service, auth_header
     assert "password_hash" not in body and body["has_password"] is False
     r2 = client.get(f"/api/artifacts/{body['id']}", headers=auth_headers)
     assert r2.status_code == 200 and r2.json()["title"] == "Q3"
+
+
+def test_reader_menu_hidden_create_and_patch_round_trip(client: TestClient, auth_headers):
+    r = client.post(
+        "/api/artifacts",
+        json={"markdown": "# Q3", "reader_menu_hidden": ["markdown", "versions"]},
+        headers=auth_headers,
+    )
+    assert r.status_code == 201, r.text
+    # Canonical order (``READER_MENU_ITEMS`` order), not input order.
+    assert r.json()["reader_menu_hidden"] == ["versions", "markdown"]
+    artifact_id = r.json()["id"]
+
+    r2 = client.patch(f"/api/artifacts/{artifact_id}", json={"reader_menu_hidden": ["chat"]}, headers=auth_headers)
+    assert r2.status_code == 200, r2.text
+    assert r2.json()["reader_menu_hidden"] == ["chat"]
+
+    r3 = client.get(f"/api/artifacts/{artifact_id}", headers=auth_headers)
+    assert r3.status_code == 200 and r3.json()["reader_menu_hidden"] == ["chat"]
+
+    # Clearing back to the empty list (show everything) round-trips too.
+    r4 = client.patch(f"/api/artifacts/{artifact_id}", json={"reader_menu_hidden": []}, headers=auth_headers)
+    assert r4.status_code == 200, r4.text
+    assert r4.json()["reader_menu_hidden"] == []
+
+
+def test_reader_menu_hidden_unknown_item_is_422(client: TestClient, auth_headers, created_pub):
+    r = client.patch(
+        f"/api/artifacts/{created_pub['id']}", json={"reader_menu_hidden": ["bogus"]}, headers=auth_headers
+    )
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["error"] == "invalid_reader_menu_item"
 
 
 def test_chat_settings_round_trip_over_the_api(client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch):

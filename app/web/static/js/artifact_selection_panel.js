@@ -249,6 +249,16 @@
   function create(options) {
     var opts = options || {};
     var mode = MODES.indexOf(opts.mode) >= 0 ? opts.mode : "off";
+    /* The page may supply its own activation probe (the companion page's
+       `userActivationState`: true / false / null for unknown); the module's
+       default reads `navigator.userActivation` the same way. */
+    var probe = typeof opts.readerActing === "function" ? opts.readerActing : null;
+    function acting(replacing) {
+      if (!probe) return readerActing(replacing);
+      var state = probe();
+      if (state === true || state === false) return state;
+      return !replacing;
+    }
     var staged = null;
     var onChange = typeof opts.onChange === "function" ? opts.onChange : function () {};
 
@@ -271,7 +281,7 @@
         if (!need || need !== mode) return null;
         /* Consent: only while the reader is acting; never a swap of a
            staged chip behind their back. */
-        if (!readerActing(!!staged)) return null;
+        if (!acting(!!staged)) return null;
         var sel = READERS[data.type](data);
         if (!sel) return null;
         staged = sel;
