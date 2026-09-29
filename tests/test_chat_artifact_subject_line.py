@@ -97,7 +97,9 @@ def test_the_deep_link_prefills_but_never_sends():
     # Only once a session actually exists: `newChat` can swallow a failure.
     # (The two arguments are the `&comment=` fold request's — see
     # tests/test_artifacts_fold_comment.py; without one the starter is as before.)
-    assert "if (_artifactId && currentChatId) _prefillArtifactStarter(_artifactId, _foldCommentId);" in deep_link
+    # Pinned to the id `newChat` resolves with — the session it created —
+    # not to whatever conversation is current once its awaits settle.
+    assert "if (_artifactId && sessionId) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId);" in deep_link
 
 
 def test_css_uses_design_tokens_only():

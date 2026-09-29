@@ -1227,36 +1227,47 @@ function _syncSubjectLine(subject) {
 //: The first question a Discuss conversation is pre-filled with.
 const ARTIFACT_STARTER_PROMPT = "Summarize this artifact and its key numbers.";
 
-/** Pre-fill — never send — the composer of a conversation opened by
- *  `/chat?artifact=`, and focus it. A GET never sends a message on the
- *  reader's behalf; the reader decides. A composer already holding text (a
- *  recovered draft) is left alone.
+/** Pre-fill — never send — the composer of the conversation `sessionId`
+ *  opened by `/chat?artifact=`, and focus it. A GET never sends a message on
+ *  the reader's behalf; the reader decides. A composer already holding text
+ *  (a recovered draft) is left alone.
+ *
+ *  `sessionId` is the session `newChat` created — captured before its first
+ *  await, and what it resolves with. `newChat` goes on to await the agent
+ *  list and a sidebar refresh AFTER the session is open, and the reader can
+ *  click another conversation meanwhile; reading `currentChatId` here would
+ *  then name THAT one, and the starter (and the request below) would land
+ *  in a conversation about something else. If the created session is no
+ *  longer current, nothing is touched.
  *
  *  With `&comment=<thread id>` (the detail page's "Incorporate into a new
  *  version" on an open comment, #2983) the prefill is that request instead,
  *  built by chat_fold_comment.js from the comment it fetches as the current
  *  user — the URL never carries the text. The starter goes in first so the
  *  page is never blank while the comment loads; the request replaces it
- *  only if the person has not started typing meanwhile. A comment that
- *  cannot be read yields no request, and the starter simply stays. */
-function _prefillArtifactStarter(artifactRef, commentId) {
+ *  only if the person has not typed meanwhile — counted from the moment the
+ *  starter went in (`_composerInputGen`), because the text alone cannot
+ *  tell an untouched starter from a draft edited and undone back to the
+ *  same words. A comment that cannot be read yields no request, and the
+ *  starter simply stays. */
+function _prefillArtifactStarter(artifactRef, commentId, sessionId) {
+  if (!sessionId || currentChatId !== sessionId) return;
   const ta = $("chat-input");
   if (!ta || ta.value.trim()) return;
   _setComposerText(ta, ARTIFACT_STARTER_PROMPT);
   autosizeComposer();
   ta.focus();
   if (!commentId) return;
-  // Pinned to the conversation the request was asked for: the fetch is
-  // async, and the person may have opened another conversation before it
-  // answers — that one's composer must not receive this one's request.
-  const askedFor = currentChatId;
+  const untouched = _composerInputGen;
   loadFoldCommentPrefill(artifactRef, commentId).then((fold) => {
-    if (!fold || currentChatId !== askedFor) return;
+    // Still the conversation the request was asked for, still untouched.
+    if (!fold || currentChatId !== sessionId) return;
+    if (_composerInputGen !== untouched) return;
     if (ta.value.trim() !== ARTIFACT_STARTER_PROMPT) return;
     _setComposerText(ta, fold.text);
     autosizeComposer();
     ta.focus();
-    _setFoldCommentNote(askedFor, fold.label, fold.text);
+    _setFoldCommentNote(sessionId, fold.label, fold.text);
   });
 }
 
@@ -2490,6 +2501,12 @@ function renderFactsScopeLine(bubble) {
 //: emptied: a reader who cleared the box and typed afresh is not editing a
 //: suggestion.
 let _composerSeed = null;
+
+//: How many `input` events the composer has seen — bumped by its listener,
+//: never by a programmatic assignment. A deferred prefill compares it with
+//: the value it captured to learn whether the person typed meanwhile,
+//: which the text alone cannot say (edit, undo: same words, but theirs).
+let _composerInputGen = 0;
 
 /** Replace the composer's text programmatically — history recall, a slash
  *  pick, a landing starter. None of these came from a suggestion chip, so
@@ -4674,6 +4691,10 @@ async function newChat(agentSlug, artifactId) {
   } catch (err) {
     console.warn("chat: sidebar refresh failed after opening new session", err);
   }
+  // The session this call created — NOT `currentChatId`, which the reader
+  // may have re-pointed during the two awaits above. A caller that wants to
+  // act on the new conversation (the `/chat?artifact=` prefill) pins to this.
+  return created.id;
 }
 
 /** A chat_id for an upload that may fire before any session exists (paste,
@@ -10127,7 +10148,10 @@ function renderDataAppCredentials(directive) {
 export function fillComposer(text, opts) {
   const el = $("chat-input");
   if (!el) return;
-  el.value = text;
+  // Through the one setter every programmatic assignment uses: it drops a
+  // chip seed the reader did not send and the fold-request note, which
+  // otherwise kept describing a request this text has just replaced.
+  _setComposerText(el, text);
   autosizeComposer();
   el.focus();
   // `select` is the span of a starter's blank — "…in [period]" — so the next
@@ -10901,6 +10925,7 @@ $("chat-input").addEventListener("keydown", (e) => {
   }
 });
 $("chat-input").addEventListener("input", () => {
+  _composerInputGen += 1;
   // A composer emptied by hand no longer holds a suggestion: whatever the
   // reader types next is theirs, not an edit of a chip (spec 2026-09-16 §1.1).
   if (_composerSeed && !$("chat-input").value.trim()) _composerSeed = null;
@@ -14009,7 +14034,9 @@ if (_recoveredDraftAttachments.length) {
     newChat(_artifactId ? null : _agentSlug || null, _artifactId || null)
       // The conversation is open and its "Discussing" line drawn (from the
       // created row); offer the first question without sending it.
-      .then(() => { if (_artifactId && currentChatId) _prefillArtifactStarter(_artifactId, _foldCommentId); })
+      // Pinned to the session `newChat` created, not to whatever is current
+      // once its awaits settle — the reader may have opened another chat.
+      .then((sessionId) => { if (_artifactId && sessionId) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId); })
       .catch((err) => {
         console.error("chat: could not start a session for this deep link", err);
         if (!handleExpiredSession(err) && window.appToast) {

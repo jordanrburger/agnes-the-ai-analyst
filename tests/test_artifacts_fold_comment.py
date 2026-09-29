@@ -352,7 +352,26 @@ def test_the_chat_page_reads_only_the_comment_id_from_the_url():
     deep_link = js[js.index("const _artifactId = _takeArtifactIdFromUrl();") :]
     deep_link = deep_link[: deep_link.index("initChatOnboarding(")]
     assert "const _foldCommentId = _takeFoldCommentIdFromUrl();" in deep_link
-    assert "_prefillArtifactStarter(_artifactId, _foldCommentId)" in deep_link
+    assert "_prefillArtifactStarter(_artifactId, _foldCommentId, sessionId)" in deep_link
+
+
+def test_the_deep_link_pins_the_prefill_to_the_session_new_chat_created():
+    """`newChat` awaits the agent list and a sidebar refresh AFTER it has
+    opened the session; the reader can open another conversation meanwhile.
+    The prefill is therefore pinned to the id `newChat` resolves with — the
+    session it created, captured before any await — never to whatever
+    `currentChatId` happens to name when the promise settles."""
+    js = CHAT_JS.read_text(encoding="utf-8")
+    code = _code_only(js)
+    new_chat = code[code.index("async function newChat(agentSlug, artifactId) {") :]
+    new_chat = new_chat[: new_chat.index("\n}\n")]
+    assert "return created.id;" in new_chat
+    deep_link = code[code.index("const _artifactId = _takeArtifactIdFromUrl();") :]
+    deep_link = deep_link[: deep_link.index("initChatOnboarding(")]
+    assert ".then((sessionId) =>" in deep_link
+    assert "if (_artifactId && sessionId) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId);" in deep_link
+    # The old pin — "some session is current" — is gone.
+    assert "if (_artifactId && currentChatId)" not in deep_link
 
 
 def _prefill_source() -> str:
@@ -372,29 +391,40 @@ def test_the_fold_prefill_never_sends_and_never_overwrites_a_draft():
     assert "ARTIFACT_STARTER_PROMPT" in fn
 
 
-def _run_prefill(*, switch_session: bool, fold: dict | None, typed: str | None = None) -> dict:
-    """Run the shipped `_prefillArtifactStarter` under node: the comment fetch
-    resolves only after `switch_session` / `typed` have (or have not)
-    happened, and the script reports what the composer holds and which
-    session the note was pinned to."""
+def _run_prefill(
+    *,
+    switch_session: bool,
+    fold: dict | None,
+    typed: str | None = None,
+    input_events: int = 0,
+    current_at_call: str = "s1",
+) -> dict:
+    """Run the shipped `_prefillArtifactStarter` under node, asked for session
+    `s1` (the id `newChat` created) while `current_at_call` is open: the
+    comment fetch resolves only after `switch_session` / `typed` /
+    `input_events` (textarea `input` events, as the listener counts them)
+    have (or have not) happened, and the script reports what the composer
+    holds and which session the note was pinned to."""
     script = "\n".join(
         [
-            "let currentChatId = 's1';",
+            f"let currentChatId = {json.dumps(current_at_call)};",
             "const ta = { value: '', focus() {} };",
             "const $ = (id) => (id === 'chat-input' ? ta : null);",
             "const ARTIFACT_STARTER_PROMPT = 'Summarize this artifact and its key numbers.';",
             "function _setComposerText(el, v) { el.value = v; }",
             "function autosizeComposer() {}",
+            "let _composerInputGen = 0;",
             "let notes = [];",
             "function _setFoldCommentNote(chatId, label) { notes.push([chatId, label]); }",
             "let release;",
             "const gate = new Promise((r) => { release = r; });",
             f"function loadFoldCommentPrefill() {{ return gate.then(() => ({json.dumps(fold)})); }}",
             _prefill_source(),
-            "_prefillArtifactStarter('shr_1', 'pct_1');",
+            "_prefillArtifactStarter('shr_1', 'pct_1', 's1');",
             "const afterStarter = ta.value;",
             f"if ({json.dumps(switch_session)}) currentChatId = 's2';",
             f"if ({json.dumps(typed)} !== null) ta.value = {json.dumps(typed)};",
+            f"_composerInputGen += {int(input_events)};",
             "release();",
             "await gate; await new Promise((r) => setTimeout(r, 0));",
             "console.log(JSON.stringify({ afterStarter, composer: ta.value, notes }));",
@@ -421,6 +451,29 @@ def test_a_session_switched_before_the_comment_arrived_is_left_alone():
 def test_text_typed_while_the_comment_loaded_wins():
     out = _run_prefill(switch_session=False, fold={"text": "Incorporate…", "label": "R"}, typed="my own words")
     assert out["composer"] == "my own words"
+    assert out["notes"] == []
+
+
+def test_an_edit_undone_back_to_the_starter_still_counts_as_typing():
+    """Text equality cannot tell an untouched starter from a draft edited and
+    restored to the same words; the rule is that typing during the fetch
+    wins, so the callback yields to ANY input event since the starter was
+    seeded, whatever the textarea says afterwards."""
+    starter = "Summarize this artifact and its key numbers."
+    out = _run_prefill(switch_session=False, fold={"text": "Incorporate…", "label": "R"}, typed=starter, input_events=2)
+    assert out["composer"] == starter
+    assert out["notes"] == []
+
+
+def test_a_session_opened_before_new_chat_settled_gets_neither_starter_nor_request():
+    """The artifact session `s1` was created, then the reader clicked `s2`
+    while `newChat` still awaited the sidebar. Its composer is theirs: no
+    starter, no fold request, no note."""
+    out = _run_prefill(
+        switch_session=False, fold={"text": "Incorporate…", "label": "R"}, current_at_call="s2"
+    )
+    assert out["afterStarter"] == ""
+    assert out["composer"] == ""
     assert out["notes"] == []
 
 
@@ -542,13 +595,15 @@ def _note_harness(steps: str) -> dict:
             "let _composerSeed = null;",
             "function autosizeComposer() {}",
             "let _foldCommentNote = null;",
+            "let _composerInputGen = 0;",
             "const REQUEST = 'Incorporate comment pct_1 into a new version of this document.';",
             "function loadFoldCommentPrefill() { return Promise.resolve({ text: REQUEST, label: 'Round 1' }); }",
             fn("_setComposerText"),
             fn("_setFoldCommentNote"),
             fn("_syncFoldCommentNote"),
             fn("_prefillArtifactStarter"),
-            "_prefillArtifactStarter('shr_1', 'pct_1');",
+            fn("fillComposer"),
+            "_prefillArtifactStarter('shr_1', 'pct_1', 's1');",
             "await new Promise((r) => setTimeout(r, 0));",
             "const landed = { composer: ta.value, note: span.textContent, pinned: !!_foldCommentNote };",
             steps,
@@ -579,6 +634,16 @@ def test_the_note_goes_when_the_request_is_edited_or_replaced():
     assert out["note"] == "" and out["pinned"] is False
 
 
+def test_the_note_goes_when_a_dashboard_suggestion_replaces_the_request():
+    """`fillComposer` (dashboard suggestions, `/chat?q=`) assigns the composer
+    programmatically — no `input` event — so it must resync the note itself,
+    or the subject line keeps saying the new question incorporates the comment."""
+    out = _note_harness("fillComposer('How did revenue do in [period]?', { select: [23, 31] });")
+    assert out["landed"]["pinned"] is True
+    assert out["composer"] == "How did revenue do in [period]?"
+    assert out["note"] == "" and out["pinned"] is False
+
+
 def test_the_note_goes_on_a_session_switch_and_does_not_come_back():
     out = _note_harness(
         "currentChatId = 's2'; _syncFoldCommentNote(); const away = span.textContent;"
@@ -600,6 +665,16 @@ def test_every_composer_change_path_resyncs_the_note():
     submit = code[code.index("async function submitUserMessage(") :]
     submit = submit[: submit.index("onboardingNoteComposerSubmitted();")]
     assert "_syncFoldCommentNote()" in submit
+    # Every programmatic assignment goes through the one setter that resyncs.
+    fill = code[code.index("export function fillComposer(") :]
+    fill = fill[: fill.index("\n}\n")]
+    assert "_setComposerText(el, text)" in fill
+    assert "el.value = text" not in fill
+    # Typing is counted from the moment the starter is seeded, not inferred
+    # from the text afterwards.
+    assert "_composerInputGen += 1" in listener
+    prefill = _prefill_source()
+    assert "_composerInputGen" in prefill
 
 
 # ── docs ────────────────────────────────────────────────────────────────────
