@@ -29,9 +29,7 @@
   legacy `.btn-secondary` shorthand invalid, dropping its border entirely.
   Split into longhands so only `border-color` depends on the colliding
   name — a no-op outside the SPA mount, where the collision does not occur.
-- **`@keboola/design` components on SPA pages were painted in the design
-  system's own default palette** — a blue focus ring and slate fills no Agnes
-  theme uses — and on the paper theme the search field showed a white box
-  inside a tinted one. The components now take every colour from the active
-  theme (and dark mode, and an instance's `theme:` overrides), and the paper
-  theme's input styling no longer reaches inside them.
+- **On the paper theme the SPA's search fields showed a white box inside a
+  tinted one**: the theme's styling for plain inputs also reached the inner
+  field of `@keboola/design`'s search input. It no longer reaches inside
+  design-system components.

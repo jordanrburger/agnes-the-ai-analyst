@@ -8,47 +8,6 @@
    thirteen of those names collide with legacy ones of a different format. */
 @import '@keboola/design/styles/compiled';
 
-/* Theme bridge. The design system reads its colours as bare channels,
-   `rgb(var(--primary))`, and left alone it paints the SPA in its own default
-   palette, a Keboola blue that no Agnes theme uses. Relative colour syntax lets each
-   channel token follow the active Agnes theme instead: `--primary` becomes
-   `from var(--ds-primary) r g b`, so `rgb(var(--primary))` computes to
-   `rgb(from var(--ds-primary) r g b)`, which is `--ds-primary` itself. Every theme
-   (paper, blue, navy, dark and their variants) and every operator `theme:` block
-   reaches the React components the way it reaches the Jinja chrome.
-
-   The pairs are the inverse of app/branding.py's brand → `--ds-*` mapping
-   (BRAND_TO_THEME_KEY + BRAND_TO_DS_EXTRA), plus the DS-only roles derived from
-   them (ring, input, popover, the `*-foreground` inks). Same selector as the
-   design system's scoped tokens, after them in this sheet, so it wins the tie.
-   An operator brand file still wins: its `<style id="agnes-spa-tokens">` doubles
-   each compound (app/branding.py::SPA_TOKEN_SELECTOR). */
-#agnes-spa,
-.tailwindcss-preflight {
-  --background: from var(--ds-bg) r g b;
-  --foreground: from var(--ds-text-primary) r g b;
-  --card: from var(--ds-surface) r g b;
-  --card-foreground: from var(--ds-text-primary) r g b;
-  --popover: from var(--ds-surface) r g b;
-  --popover-foreground: from var(--ds-text-primary) r g b;
-  --primary: from var(--ds-primary) r g b;
-  --primary-foreground: from var(--ds-primary-ink) r g b;
-  --secondary: from var(--ds-surface-sunken) r g b;
-  --secondary-foreground: from var(--ds-text-primary) r g b;
-  --muted: from var(--ds-surface-dim) r g b;
-  --muted-foreground: from var(--ds-text-secondary) r g b;
-  --accent: from var(--ds-primary-light) r g b;
-  --accent-foreground: from var(--ds-primary-dark) r g b;
-  --border: from var(--ds-border) r g b;
-  --input: from var(--ds-border) r g b;
-  --input-background: from var(--ds-surface) r g b;
-  --ring: from var(--ds-primary) r g b;
-  --success: from var(--ds-accent-success-ink) r g b;
-  --warning: from var(--ds-accent-warn-ink) r g b;
-  --destructive: from var(--ds-accent-danger-ink) r g b;
-  --info: from var(--ds-info-ink) r g b;
-}
-
 .spa-missing {
   padding: 1rem;
   color: var(--ds-danger, var(--ds-text));
