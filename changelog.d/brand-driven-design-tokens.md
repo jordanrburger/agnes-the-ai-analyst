@@ -22,7 +22,8 @@
 - **Primary buttons are readable in dark mode.** The dark themes lighten the
   primary fill for contrast on dark surfaces, but its label stayed white at
   about 2:1; it now uses the dark canvas colour (over 4.5:1) in every dark
-  variant.
+  variant. An operator `theme.primary` sets its own label in every theme:
+  white, as before, unless white misses 4.5:1 on that colour.
 
 ### Internal
 - A new cross-language contract test

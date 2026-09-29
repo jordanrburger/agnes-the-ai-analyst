@@ -4,7 +4,7 @@ import logging
 import math
 import os
 import re
-from typing import Any
+from typing import Any, Final
 
 from src.scheduler import parse_duration_minutes
 
@@ -2387,7 +2387,35 @@ def get_theme_css_overrides() -> dict[str, str]:
             continue
         for css_var in css_vars:
             overrides[css_var] = cleaned
+        if key == "primary":
+            # The label on the fill follows the operator's fill in every theme:
+            # otherwise a dark theme's own label (dark, for its lightened
+            # green) would land on a dark operator primary.
+            overrides["--ds-primary-ink"] = _primary_ink_for(cleaned)
     return overrides
+
+
+# The two labels a primary fill can take: the light themes' white, and the
+# dark themes' canvas colour (`--ds-primary-ink` in design-tokens.css's
+# `:root[data-theme="dark"]` block).
+_PRIMARY_INKS: Final = ("#ffffff", "#0c1224")
+
+
+def _primary_ink_for(fill: str) -> str:
+    """The label for an operator ``theme.primary``: white, the label every
+    operator primary had before the dark themes set their own, unless white
+    misses AA (4.5:1) on that fill and the dark label does better. A value that
+    is not a plain hex colour (``rgb(...)``, a named colour) keeps white."""
+    from app.branding import contrast_ratio, hex_to_rgb_triplet
+
+    white = _PRIMARY_INKS[0]
+    try:
+        fill_rgb = hex_to_rgb_triplet(fill)
+    except ValueError:
+        return white
+    if contrast_ratio(hex_to_rgb_triplet(white), fill_rgb) >= 4.5:
+        return white
+    return max(_PRIMARY_INKS, key=lambda ink: contrast_ratio(hex_to_rgb_triplet(ink), fill_rgb))
 
 
 def get_auth_config() -> dict:

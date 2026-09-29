@@ -113,6 +113,24 @@ class TestThemeCssOverridesMapping:
         assert overrides["--error"] == "#cc3300"
         assert overrides["--ds-accent-danger-ink"] == "#cc3300"
 
+    @pytest.mark.parametrize(
+        ("primary", "ink"),
+        [
+            ("#143366", "#ffffff"),  # dark operator fill keeps white, in every theme
+            ("#0073D1", "#ffffff"),  # white already clears AA
+            ("#ffd000", "#0c1224"),  # white misses AA, the dark label clears it
+            ("rgb(20, 51, 102)", "#ffffff"),  # not plain hex: the historical white
+        ],
+    )
+    def test_operator_primary_carries_its_own_label(self, monkeypatch, primary, ink):
+        """The dark themes set a dark `--ds-primary-ink` for their lightened
+        green; an operator `theme.primary` replaces that fill in every theme,
+        so its label must follow the operator's fill, not the theme's."""
+        import app.instance_config as ic
+
+        monkeypatch.setattr(ic, "_instance_config", {"theme": {"primary": primary}})
+        assert get_theme_css_overrides()["--ds-primary-ink"] == ink
+
     def test_legacy_only_keys_have_no_ds_counterpart(self, monkeypatch):
         """`radius` and `font_primary` stay legacy-only — no single clean
         `--ds-*` token exists for either (see `THEME_CSS_VAR_MAP`)."""

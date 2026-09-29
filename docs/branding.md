@@ -131,7 +131,10 @@ either, an open question for whoever adds SPA support for them: ship them as
 sibling brand files, or retire them once the SPA is the only surface.
 
 Precedence on the chrome, most specific last: brand → `theme:` keys. A
-hand-set `theme.primary` still wins over the brand. For the nav style:
+hand-set `theme.primary` still wins over the brand, and brings its own label
+colour (`--ds-primary-ink`) in every theme: white, or the dark themes' canvas
+colour when white misses AA on that fill (`_primary_ink_for` in
+`app/instance_config.py`). For the nav style:
 `AGNES_NAV_STYLE` → `instance.nav_style` → brand `shell` → `rail`.
 
 One legacy nit: the pre-redesign `--primary-light` is a 10 % alpha tint in the
