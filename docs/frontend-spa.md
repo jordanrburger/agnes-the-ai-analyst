@@ -234,6 +234,77 @@ runtime health 0 on both twins because its overlay check matches the raw HTML,
 (`keboola/ui`), not in Agnes; with the check fixed locally both twins score 100. The archetypes do not yet render `@keboola/design` React
 components, which is being done separately.
 
+## Design-system components inside archetypes
+
+The archetypes in `web/src/patterns/` render real `@keboola/design` React
+components where a family's gates allow it, so a route composed from an
+archetype (`IndexPage`, `DetailPage`) never has to choose the design system's
+vocabulary itself:
+
+| Archetype part | DS component | Where |
+|---|---|---|
+| `PrimaryActionButton`, `ConfirmAction`'s Cancel/Confirm | `Button` | `IndexPage.tsx`, `ConfirmAction.tsx` |
+| `IndexPage`'s single-list search, `IndexSection`'s `.fbar__search` | `SearchInput` (`disableDebounce`, `allowClear`) | `IndexPage.tsx`, `IndexSection.tsx` |
+| `IndexBody`'s table body | `Table.Body` / `Table.Row` / `Table.Cell` | `IndexBody.tsx` |
+| `StateView`'s loading/empty/error panel | `EmptyState` (`variant="compact"`, `.Description`/`.Actions`, never `.Title` — a status message must not inject a heading) | `StateView.tsx` |
+
+**Gaps, left on legacy vocabulary, with reasons:**
+
+- **`IndexBody`'s table *header* cells** (`<thead>/<tr>/<th>`) stay native,
+  not `Table.Header`/`Table.Row`/`Table.Head`. These cells already carry an
+  accepted, allowlisted color-contrast finding (`web/gates/a11y-allowlist.json`
+  — one instance-wide token decision, not a per-page fix), and the a11y
+  gate's Jinja-twin comparison (`web/gates/a11y.spec.ts`) keys a violation to
+  the offending element's own markup: changing so much as a spacing class on
+  an element that already carries an accepted finding makes the gate read it
+  as a *new* violation on a changed element. The table body's cells carry no
+  such finding, so they use the DS components; the header does not.
+- **`Note`'s container and action button** stay on the legacy `.note`/`.btn`
+  markup entirely (not DS `Alert` + `Button`). Two reasons compound: (1) the
+  same a11y-twin-keys-to-markup issue as the table header applies to the
+  action link, which shares the page's single allowlisted `.btn-primary`
+  contrast finding with an unrelated element in `sections.tsx` — swapping it
+  to `Button` (no `btn-primary` class) made that OTHER element's axe selector
+  collapse to an unlisted one and fail the gate; and (2) `Alert` alone costs
+  ~10 kB gzip in the shared `patterns-*.js` chunk (see budget below) for a
+  single, conditionally-rendered banner — not worth the bundle cost for the
+  lowest-traffic archetype part.
+- **`FacetFilter`**'s entire button/menu/chip vocabulary is untouched — it is
+  tightly coupled to `filter_toolbar.css`'s dense pill chrome and bespoke
+  submenu-positioning math; DS `Button` has no equivalent density token, so
+  swapping would fight the library rather than use it.
+- **`PageHeader`** is untouched — its breadcrumb/action-cap/overflow contract
+  has no matching DS component.
+- **`Modal`** (the DS component, not `ConfirmAction`'s bespoke markup) was
+  evaluated and rejected: `ModalContent`'s Radix `Portal` has no `container`
+  prop, so it cannot render into the shell's `[data-agnes-spa-portal]` — the
+  scoping boundary that keeps DS/Tailwind preflight off `#agnes-spa` and
+  `<body>`.
+
+**Bundle budget.** `@keboola/design` ships one barrel entry (`dist/index.js`,
+no per-component subpath), so the first component ever imported into
+`patterns-*.js` pays a large, mostly fixed activation cost (Radix/CVA/Tailwind
+merge helpers) — measured at ~25 kB gzip for `Button`+`SearchInput` alone.
+After that, `Table.Body`/`Row`/`Cell` and `EmptyState` cost ~1 kB gzip
+combined; `Alert` alone would have cost another ~10 kB. With `Alert` left on
+legacy vocabulary, the shared `patterns-*.js` chunk grew from 5.20 kB gzip
+(pre-adoption baseline) to 31.55 kB gzip. Counting `patterns-*.js` (an eager,
+non-dynamic import of every flipped route's own chunk — confirmed via the
+Vite manifest, so it is genuinely part of a flipped page's initial JS, even
+though the existing "SPA entry gzip" pilot-scorecard formula above predates
+this and does not name it), the real initial-JS totals are:
+
+- `/admin/data-packages`: main 44.99 + styles 70.04 + patterns 31.55 + own
+  chunk 2.92 = **149.5 kB gzip**
+- `/admin/data-packages/{package_id}`: main 44.99 + styles 70.04 + patterns
+  31.55 + own chunk 3.32 = **149.9 kB gzip**
+
+Both are under the 150 KB gzip guard, but by well under 1 KB — there is
+effectively no headroom left in this budget. Anyone adding another DS
+component to `web/src/patterns/` should rebuild and re-measure `patterns-*.js`
+before assuming the budget still holds, and should read `patterns-*.js` into
+the "SPA entry gzip" figure rather than the three-chunk formula alone.
+
 ## Gotchas
 
 - **Never fetch relative URLs in tests** — Node's `Request` rejects them; pass
@@ -251,3 +322,36 @@ components, which is being done separately.
   change, otherwise the parity comparison diverges for the wrong reason.
 - **Generated files fail CI when stale**: `git diff --exit-code --
   src/api/schema.d.ts src/routeTree.gen.ts` runs in the `web` job.
+- **A shared stylesheet must be reachable through `imports`, not just
+  `css`.** Vite hoists a stylesheet imported by more than one entry
+  (`src/main.tsx` and the `deck-preview` island both `import './styles.css'`)
+  onto its own shared chunk rather than listing it under either entry's own
+  `css`; `app/web/spa.py`'s `_collect_css` walks a manifest entry's `imports`
+  recursively for exactly this reason (#3039 — before this fix, no SPA page
+  or island linked the DS's compiled Tailwind stylesheet at all, and every DS
+  component was missing its own layout/spacing utility classes as a result).
+  A new entry point that imports a shared stylesheet needs no code change,
+  but a change to how the shell reads the manifest must keep walking
+  `imports`.
+- **DS design tokens can collide with legacy `--name` custom properties
+  inside `#agnes-spa`.** `web/src/build-plugins/scope-design-tokens.ts`
+  re-scopes the DS's own `:root` tokens to `#agnes-spa, .tailwindcss-preflight`
+  — an ID selector, which outranks a legacy `:root` declaration of the same
+  name (`styles.css`'s header names 13 such collisions). `--border` is one:
+  the DS's is an unprefixed RGB triplet, `style-custom.css`'s a hex colour. A
+  legacy shorthand referencing the shadowed name (`border: 1px solid
+  var(--border)`) goes invalid at computed-value time inside the SPA mount,
+  dropping width and style along with color — split into longhands so only
+  the actually-colliding longhand is at risk.
+- **A legacy rule styling bare form controls must not paint a DS
+  component's internals.** Every `@keboola/design` component puts
+  `.tailwindcss-preflight` on its own root; exclude `.tailwindcss-preflight *`
+  inside `:where(...)` so the rule keeps its specificity, as `paper-skin.css`'s
+  input rules do.
+- **`SearchInput`'s root wrapper has no intrinsic width.** It sizes to
+  content unless given one via its own `className` prop (`IndexSection.tsx`,
+  `IndexPage.tsx`) — do not reach for a legacy descendant selector to widen
+  it; scope any legacy CSS meant for the old bare `<input>` markup to a direct
+  child combinator (`.fbar__search > input`), since `SearchInput` nests its
+  input one level deeper and a plain descendant selector also matches (and
+  fights) its internals.
