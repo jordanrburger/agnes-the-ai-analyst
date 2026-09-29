@@ -1287,17 +1287,24 @@
       AgentBoundaries.sub(), AgentBoundaries.summary(current(), LIMITS), boundariesBody());
   }
 
-  /* Redraw ONLY the Boundaries section, in place. It holds no inputs, so
-     this never takes focus or a caret from a field being edited elsewhere in
-     the panel — which a renderCfgPane() would (Devin review on #3048).
-     Section toggles are delegated, so the swapped element keeps working. */
+  /* Refresh ONLY the Boundaries readout, in place: the header's summary text
+     and the section body. The header itself — a keyboard-focusable toggle —
+     is left as the same element, and nothing else in the panel is touched,
+     so neither a field being edited nor a focused toggle loses its place
+     (a renderCfgPane() or a whole-section swap would; Devin review on
+     #3048). The fresh markup still comes from boundariesSection(), so the
+     section has one template. */
   function redrawBoundaries() {
     var el = document.querySelector('.ag-sec[data-sec="boundaries"]');
     if (!el || !current()) return;
-    var noEl = el.querySelector('.ag-sec-no');
     var tmp = document.createElement('div');
-    tmp.innerHTML = boundariesSection(noEl ? noEl.textContent : '');
-    if (tmp.firstElementChild) el.replaceWith(tmp.firstElementChild);
+    tmp.innerHTML = boundariesSection('');
+    var fresh = tmp.firstElementChild;
+    if (!fresh) return;
+    [['.ag-sec-sum', 'textContent'], ['.ag-sec-body', 'innerHTML']].forEach(function (p) {
+      var from = fresh.querySelector(p[0]), to = el.querySelector(p[0]);
+      if (from && to) to[p[1]] = from[p[1]];
+    });
   }
 
   /* The gate refused a turn on the daily limit (builder_preview.js raises
