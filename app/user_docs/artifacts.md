@@ -91,6 +91,23 @@ dismiss it with a note). An Editor can **pin** a specific version as the one
 the link shows, go back to the latest, and **compare** any version with the
 current one.
 
+### Letting {{ brand }} fold a comment in
+
+An Editor sees **Incorporate into a new version** on every open comment of
+an artifact that still takes versions (not Final, not in the trash). It opens
+a chat with {{ brand }} about that artifact, pre-filled with a request to
+work exactly that comment into a new version and mark it addressed there.
+The request is **never sent by itself** — read it, change it if you like,
+and send it when you are ready; you can also type something else instead.
+The comment's title is shown beside the chat's *Discussing:* line so you can
+see which one the request is about.
+
+{{ brand }} then reads the comment, edits the current source and asks for
+your **approval** before it publishes the new version and again before it
+marks the comment addressed — nothing is published or closed until you
+confirm each step. If a comment cannot be opened (for example, it was
+withdrawn meanwhile), the chat simply opens with its usual starter question.
+
 When the document is agreed, set its lifecycle to **Final**: readers see a
 Final badge and new comments are no longer accepted. **Draft** is for work
 in progress.

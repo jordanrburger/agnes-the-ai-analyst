@@ -51,6 +51,7 @@ CHAT_JS = REPO / "app/web/static/js/chat.js"
 FOLD_JS = REPO / "app/web/static/js/chat_fold_comment.js"
 DETAIL_HTML = REPO / "app/web/templates/artifact_detail.html"
 DOCS = REPO / "docs/artifacts.md"
+USER_DOCS = REPO / "app/user_docs/artifacts.md"  # shipped, served at /documentation
 
 LABEL = "Incorporate into a new version"
 
@@ -685,6 +686,20 @@ def test_the_docs_describe_the_button():
     assert LABEL in docs
     assert "?artifact=<share_id>&comment=<thread_id>" in docs
     assert "Incorporate comment <thread id> into a new version" in " ".join(docs.split())
+
+
+def test_the_shipped_user_guide_describes_the_button():
+    """`docs/` is not in the image; the guide people read at /documentation is
+    `app/user_docs/`, and a user-visible feature is described there in the
+    same change: who sees the button, that the chat is pre-filled and never
+    sent by itself, and that publishing and marking the comment addressed
+    each wait for the person's approval."""
+    text = " ".join(USER_DOCS.read_text(encoding="utf-8").split())
+    assert f"**{LABEL}**" in text
+    assert "Editor" in text
+    assert "pre-filled" in text and "never sent" in text
+    assert "approval" in text
+    assert "addressed" in text
 
 
 def test_the_detail_template_has_no_fold_text_of_its_own():
