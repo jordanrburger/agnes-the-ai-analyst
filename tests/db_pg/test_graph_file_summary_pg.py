@@ -318,3 +318,25 @@ def test_elsewhere_names_the_disagreeing_document(pg_env, repo):
     assert other["value"] == "closed"
     assert [d["file_id"] for d in other["documents"]] == ["cf_a2"]
     assert other["documents"][0]["collection_slug"] == CORPUS_A
+
+
+def test_an_edge_heavy_file_does_not_crowd_out_its_nodes(pg_env, repo, monkeypatch):
+    """Nodes and edges are capped separately: with one shared cap, edge
+    claims (which sort first) filled it and the file's nodes vanished."""
+    import src.repositories.graph_pg as graph_pg
+
+    monkeypatch.setattr(graph_pg, "_CLAIMS_FETCH_CAP", 3)
+    _seed_uploader("uploader1")
+    _seed_collection(collection_id=CORPUS_A, created_by="uploader1")
+    _seed_corpus_file(corpus_id=CORPUS_A, file_id="cf_a1")
+    a = repo.create_node(type="client")
+    b = repo.create_node(type="client")
+    repo.add_claim(fact_id=a, corpus_file_id="cf_a1", corpus_id=CORPUS_A, file_sha256="sha1", quote="A.")
+    for i in range(4):
+        e = repo.create_edge(src=a, type=f"rel_{i}", dst=b)
+        repo.add_claim(edge_id=e, corpus_file_id="cf_a1", corpus_id=CORPUS_A, file_sha256="sha1", quote=f"E{i}.")
+    caller = _reader_of("quin", CORPUS_A)
+
+    s = repo.file_graph_summary(caller, "cf_a1", corpus_id=CORPUS_A)
+    assert [n["id"] for n in s["nodes"]] == [a]
+    assert s["limit_applied"] is True

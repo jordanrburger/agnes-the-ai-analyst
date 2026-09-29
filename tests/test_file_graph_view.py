@@ -124,3 +124,33 @@ def test_a_long_group_folds_behind_show_more():
 
 def test_humanize_slug_strips_a_type_prefix_it_was_not_told_about():
     assert humanize_slug("client:contoso-holdings", None) == "Contoso Holdings"
+
+
+def _status_with(monkeypatch, entry):
+    import src.collection_sources as collection_sources
+    from connectors.sharepoint import state_store
+
+    from app.web.file_graph_view import extraction_status
+
+    monkeypatch.setattr(
+        collection_sources, "connections_for_collection", lambda _cid: [{"id": "c1", "source_type": "sharepoint"}]
+    )
+    monkeypatch.setattr(state_store, "get_doc_entry", lambda _k, _c, _f: entry)
+    return extraction_status(collection_id="col", file_id="f1", has_facts=False, is_admin=False)
+
+
+def test_a_duplicate_copy_says_its_facts_live_on_the_original(monkeypatch):
+    status = _status_with(monkeypatch, {"status": "done", "claims_on_file_id": "f0", "at": "2026-09-03T10:00:00Z"})
+    assert status["state"] == "duplicate"
+    assert "exact copy" in status["message"]
+
+
+def test_a_done_entry_pointing_at_itself_is_still_empty(monkeypatch):
+    assert _status_with(monkeypatch, {"status": "done", "claims_on_file_id": "f1"})["state"] == "empty"
+
+
+@pytest.mark.parametrize("ledger_status", ["ingest_refused", "no_claims"])
+def test_a_retry_status_reads_as_pending(monkeypatch, ledger_status):
+    status = _status_with(monkeypatch, {"status": ledger_status, "retry_count": 1})
+    assert status["state"] == "pending"
+    assert "retried" in status["message"]

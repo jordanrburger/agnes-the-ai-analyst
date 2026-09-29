@@ -34,7 +34,20 @@ _LEDGER_STATE: dict[str, tuple[str, str]] = {
     "skipped-garbled-text": ("skipped", "Skipped — the text in this file couldn't be read reliably."),
     "skipped-too-large-tabular": ("skipped", "Skipped — this spreadsheet is too large to extract from."),
     "failed": ("failed", "Extraction failed for this file."),
+    # `_mark_retry` downgrades a `done` entry to one of these and the next
+    # pass re-extracts it; after too many attempts it becomes `failed`.
+    "ingest_refused": ("pending", "Extraction will be retried on the next run."),
+    "no_claims": ("pending", "Extraction will be retried on the next run."),
 }
+
+#: A `done` entry whose evidence landed on a byte-identical sibling file
+#: (the loader collapses duplicate copies onto one winner and records it in
+#: `claims_on_file_id`). The sibling is not named: the reader may not be
+#: allowed to open it.
+_DUPLICATE_MESSAGE = (
+    "This file is an exact copy of another document, so what the knowledge graph "
+    "learned from it is shown on that document instead."
+)
 
 
 def humanize_key(key: str) -> str:
@@ -228,6 +241,8 @@ def extraction_status(*, collection_id: str, file_id: str, has_facts: bool, is_a
     at_date = at[:10] if isinstance(at, str) and len(at) >= 10 else None
     if has_facts:
         return {"state": "extracted", "message": None, "at": at_date}
+    if entry and entry.get("status") == "done" and entry.get("claims_on_file_id") not in (None, file_id):
+        return {"state": "duplicate", "message": _DUPLICATE_MESSAGE, "at": at_date}
     if entry:
         state, message = _LEDGER_STATE.get(
             str(entry.get("status")), ("unknown", "The knowledge graph hasn't recorded anything from this file.")

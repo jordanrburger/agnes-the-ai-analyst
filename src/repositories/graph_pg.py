@@ -4497,15 +4497,20 @@ class GraphPgRepository:
             revealed_edges AS (
                 SELECT subject_id FROM corrections WHERE subject_kind = 'edge' AND verdict = 'revealed'
             )
-            SELECT 'node' AS kind, fc.id, fc.fact_id, NULL::text AS edge_id, fc.corpus_id, fc.corpus_file_id,
+            -- Nodes and edges are capped SEPARATELY: under one shared cap an
+            -- edge-heavy file could fill it with edge claims (they sort first)
+            -- and drop every node before the per-subject limits ran.
+            (SELECT 'node' AS kind, fc.id, fc.fact_id, NULL::text AS edge_id, fc.corpus_id, fc.corpus_file_id,
                    fc.audience, fc.quote, fc.attrs, fc.document_date, v.is_revealed AS is_revealed,
                    f.type AS subject_type, NULL::text AS src, NULL::text AS dst
             FROM file_claims fc
             JOIN visible v ON v.subject_id = fc.fact_id
             JOIN nodes f ON f.id = fc.fact_id
             WHERE v.is_revealed OR ({vis_fc})
+            ORDER BY f.type, fc.document_date DESC NULLS LAST, fc.id
+            LIMIT :fetch_cap)
             UNION ALL
-            SELECT 'edge' AS kind, fc.id, NULL::text AS fact_id, fc.edge_id, fc.corpus_id, fc.corpus_file_id,
+            (SELECT 'edge' AS kind, fc.id, NULL::text AS fact_id, fc.edge_id, fc.corpus_id, fc.corpus_file_id,
                    fc.audience, fc.quote, fc.attrs, fc.document_date,
                    (e.id IN (SELECT subject_id FROM revealed_edges)) AS is_revealed,
                    e.type AS subject_type, e.src, e.dst
@@ -4519,8 +4524,8 @@ class GraphPgRepository:
                     AND co.verdict IN ('wrong', 'restricted')
               )
               AND (e.id IN (SELECT subject_id FROM revealed_edges) OR ({vis_fc}))
-            ORDER BY kind, subject_type, document_date DESC NULLS LAST, id
-            LIMIT :fetch_cap
+            ORDER BY e.type, fc.document_date DESC NULLS LAST, fc.id
+            LIMIT :fetch_cap)
             """
         )
         params: Dict[str, Any] = {"file_id": file_id, "fetch_cap": _CLAIMS_FETCH_CAP}
@@ -4538,7 +4543,10 @@ class GraphPgRepository:
         with _typed_statement_timeout(budget), self._engine.begin() as conn:
             budget.arm(conn)
             rows = [dict(r) for r in conn.execute(sql, params).mappings().all()]
-            fetch_capped = len(rows) >= _CLAIMS_FETCH_CAP
+            fetch_capped = (
+                sum(r["kind"] == "node" for r in rows) >= _CLAIMS_FETCH_CAP
+                or sum(r["kind"] == "edge" for r in rows) >= _CLAIMS_FETCH_CAP
+            )
 
             # Audience variants: keep only the best-privileged variant of
             # each claim, never for an admin or a revealed subject — the same

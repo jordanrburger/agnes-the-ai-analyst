@@ -7,9 +7,11 @@
   when another document the reader can open gives a different value, the
   attribute says "differs elsewhere" and names that value and the document
   stating it, linked. Files the graph looked at
-  but took nothing from say why in plain words (not extracted yet, no
-  readable text, extraction failed — the recorded reason is shown to
-  admins). A file in an ordinary uploaded collection the graph never reads
+  but took nothing from say why in plain words (not extracted yet, will be
+  retried, no readable text, extraction failed — the recorded reason is
+  shown to admins); an exact copy of another document says its facts live
+  on that document. Described in the user guide's *Finding and adding data*
+  page. A file in an ordinary uploaded collection the graph never reads
   shows no card. Someone who can open the file only because it was shared
   with them on its own sees what that file says, and nothing from the rest
   of its collection, including names only another file in it established.
