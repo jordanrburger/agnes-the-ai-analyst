@@ -178,6 +178,18 @@
        visit (getElementById returned this empty one first). #}
     <div id="chat-artifact-questions" class="sq-chips cloud-chat-artifact-questions" hidden aria-label="Questions to start with"></div>
 
+    {# "Artifacts in this conversation" (#2983): every artifact the
+       conversation touched, once, with what happened to it — the server's
+       list (derived from the session's own tool calls, never the model's
+       text), drawn by _syncArtifactsStrip in chat.js. Titles are
+       author-written and set with textContent only. Hidden until the
+       conversation touches an artifact. #}
+    <div id="chat-artifacts" class="cloud-chat-artifacts" hidden>
+      <span class="cloud-chat-artifacts-label" title="What the agent read, commented on or published, from this conversation's most recent 500 messages (the server's ARTIFACTS_WINDOW).">Artifacts in this conversation:</span>
+      <span id="chat-artifacts-list" class="cloud-chat-artifacts-list"></span>
+      <button type="button" id="chat-artifacts-more" class="cloud-chat-artifacts-more" aria-expanded="false" hidden></button>
+    </div>
+
     {# Empty-state capability panel. JS hides this as soon as the first
        user message is sent or a previous session is opened from the
        sidebar. Counts (tables, plugins, snapshots) are loaded

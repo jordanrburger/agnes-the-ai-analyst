@@ -58,6 +58,13 @@
     background: var(--ds-surface); color: var(--ds-text-secondary); font-size: 12px; }
   .ask-msg__quote { display: block; margin: 0 0 6px; padding: 4px 8px; border-left: 3px solid var(--ds-assistant-line, var(--ds-border));
     color: var(--ds-text-muted); font-size: 12.5px; white-space: pre-wrap; }
+  /* Provenance under an answer (#2983): the artifacts it was built from. */
+  .ask-msg__sources { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin-top: 8px;
+    padding-top: 6px; border-top: 1px solid var(--ds-border); font-size: 12.5px; color: var(--ds-text-muted); }
+  .ask-msg__sources-label { font-weight: 600; }
+  .ask-msg__source-title { font-weight: 600; color: var(--ds-text-primary); }
+  a.ask-msg__source-title[href], .ask-msg__artifact-ref { color: var(--ds-primary); }
+  .ask-msg__source-meta { color: var(--ds-text-muted); }
   .ask-card { border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); padding: 10px 12px; font-size: 13.5px; }
   .ask-card__head { font-weight: 600; margin-bottom: 6px; }
   .ask-card__cmd { white-space: pre-wrap; font-size: 12.5px; margin: 6px 0; }

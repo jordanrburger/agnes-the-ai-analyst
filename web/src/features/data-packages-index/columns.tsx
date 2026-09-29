@@ -83,7 +83,12 @@ function NameCell({
       </span>
       <span className="adp-row__text">
         <b>{name}</b>
-        {description ? <span className="adp-row__desc">{description}</span> : null}
+        {description ? (
+          <>
+            {' '}
+            <span className="adp-row__desc">{description}</span>
+          </>
+        ) : null}
       </span>
     </a>
   )

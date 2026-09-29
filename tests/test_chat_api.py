@@ -2390,3 +2390,214 @@ def test_ws_stream_nacks_a_companion_refusal_raised_by_the_send_path_spawn(
         assert not any(f.get("kind") == "delivery_failed" for f in frames)
         nack = next(f for f in frames if f["type"] == "user_message_nack")
         assert nack["client_msg_id"] == "submit-life"
+
+
+# ---------------------------------------------------------------------------
+# Artifact sources and "Artifacts in this conversation" on reload (#2983)
+# ---------------------------------------------------------------------------
+
+_ARTIFACTS = {
+    "art1": {
+        "artifact_id": "art1",
+        "share_id": "shr_1",
+        "title": "Infra cost",
+        "url": "https://a.example.com/p/shr_1",
+        "review_url": "https://a.example.com/p/shr_1/review",
+        "head_version": 2,
+    },
+    "art2": {
+        "artifact_id": "art2",
+        "share_id": "shr_2",
+        "title": "<b>Proposal</b>",
+        "url": "https://a.example.com/p/shr_2",
+        "review_url": "https://a.example.com/p/shr_2/review",
+        "head_version": 5,
+    },
+}
+
+
+def _fake_resolve(ref, user):
+    for row in _ARTIFACTS.values():
+        if ref in (row["artifact_id"], row["share_id"]):
+            return dict(row)
+    return None
+
+
+def _read_part(ref: str, version: int) -> dict:
+    return {
+        "type": "tool",
+        "tool_use_id": f"r-{ref}",
+        "tool": "mcp__agnes__artifact_read",
+        "args": {"artifact_id": ref, "version": version},
+        "state": "output-available",
+        "result": f'{{"artifact_id": "{ref}", "version": {version}, "content": "x"}}',
+        "is_error": False,
+    }
+
+
+def test_a_reload_lists_the_artifacts_an_answer_read_and_what_the_conversation_did(
+    api_client: TestClient, logged_in_user, monkeypatch
+):
+    """The live frame and the reload must agree (same rule as the verdict):
+    the artifact chip comes from the row's OWN tool record, resolved for the
+    reader; the conversation strip rides the LAST assistant row only."""
+    monkeypatch.setattr("app.chat.artifact_sources.resolve_artifact", _fake_resolve)
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    repo = api_client.app.state.chat_repo
+    repo.append_message(
+        session_id=c["id"],
+        role="assistant",
+        content="Read the dashboard (`shr_1`, version 2).",
+        tool_calls=[{"tool": "mcp__agnes__artifact_read", "args": {"artifact_id": "shr_1", "version": 2}}],
+        parts=[_read_part("shr_1", 2)],
+    )
+    repo.append_message(session_id=c["id"], role="user", content="Comment on the proposal.")
+    repo.append_message(
+        session_id=c["id"],
+        role="assistant",
+        content="Done.",
+        parts=[
+            {
+                "type": "tool",
+                "tool_use_id": "cm1",
+                "tool": "mcp__agnes__artifact_comment",
+                "args": {"artifact_id": "art2", "body": "LGTM"},
+                "state": "output-available",
+                "result": '{"id": "pct_1"}',
+                "is_error": False,
+            }
+        ],
+    )
+
+    rows = api_client.get(f"/api/chat/sessions/{c['id']}/messages").json()
+
+    first = rows[0]["sources"]
+    assert first["declared"] is False
+    assert first["claims"] == [
+        {
+            "kind": "artifact",
+            "ref": "art1",
+            "verified": True,
+            "title": "Infra cost",
+            "url": "https://a.example.com/p/shr_1",
+            "share_id": "shr_1",
+            "version": 2,
+            "query": None,
+            "refreshed_at": None,
+        }
+    ]
+    assert "artifacts" not in rows[0] and "artifacts" not in rows[1]
+    assert rows[2]["sources"]["claims"] == [], "a comment is not a source"
+    assert [(a["artifact_id"], a["roles"], a["version"], a["comment_url"]) for a in rows[2]["artifacts"]] == [
+        ("art2", ["commented"], 5, "https://a.example.com/p/shr_2/review"),
+        ("art1", ["read"], 2, None),
+    ]
+    assert rows[2]["artifacts"][0]["title"] == "<b>Proposal</b>", "the title is data; the client renders it as text"
+
+
+def test_an_artifact_the_reader_cannot_open_is_not_surfaced_on_reload(
+    api_client: TestClient, logged_in_user, monkeypatch
+):
+    monkeypatch.setattr("app.chat.artifact_sources.resolve_artifact", lambda ref, user: None)
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    api_client.app.state.chat_repo.append_message(
+        session_id=c["id"], role="assistant", content="Read it.", parts=[_read_part("shr_1", 2)]
+    )
+    rows = api_client.get(f"/api/chat/sessions/{c['id']}/messages").json()
+    assert rows[0]["sources"]["claims"] == []
+    assert rows[0]["artifacts"] == []
+
+
+def test_the_paged_transcript_carries_artifact_sources_but_no_conversation_strip(
+    api_client: TestClient, logged_in_user, monkeypatch
+):
+    """A page is not the conversation; the aggregate is stamped only where
+    the whole history is in hand."""
+    monkeypatch.setattr("app.chat.artifact_sources.resolve_artifact", _fake_resolve)
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    api_client.app.state.chat_repo.append_message(
+        session_id=c["id"], role="assistant", content="Read it.", parts=[_read_part("art1", 2)]
+    )
+    body = api_client.get(f"/api/chat/sessions/{c['id']}/messages?limit=10").json()
+    (row,) = body["messages"]
+    assert [cl["kind"] for cl in row["sources"]["claims"]] == ["artifact"]
+    assert "artifacts" not in row
+
+
+def test_the_sessions_own_subject_is_listed_as_discussed(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api.chat import _artifact_subject_ref, _message_rows
+
+    monkeypatch.setattr("app.chat.artifact_sources.resolve_artifact", _fake_resolve)
+    session = SimpleNamespace(profile="artifact-discuss", profile_subject_id="shr_1")
+    assert _artifact_subject_ref(session) == "shr_1"
+    assert _artifact_subject_ref(SimpleNamespace(profile=None, profile_subject_id="shr_1")) is None
+
+    m = SimpleNamespace(
+        id="m1", role="assistant", content="hi", tool_calls=None, parts=None, sender_email=None, created_at=None
+    )
+    (row,) = _message_rows([m], TEST_USER, subject_ref="shr_1")
+    assert [(a["artifact_id"], a["roles"], a["version"]) for a in row["artifacts"]] == [("art1", ["discussed"], 2)]
+
+
+def test_a_reload_resolves_each_artifact_once_per_request(api_client: TestClient, logged_in_user, monkeypatch):
+    """Review on PR E (perf): a fresh resolver cache per row was ~one lookup
+    per assistant row per artifact on the event loop. One cache per request."""
+    calls: list[str] = []
+
+    def counting(ref, user):
+        calls.append(ref)
+        return _fake_resolve(ref, user)
+
+    monkeypatch.setattr("app.chat.artifact_sources.resolve_artifact", counting)
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    repo = api_client.app.state.chat_repo
+    for i in range(4):
+        repo.append_message(session_id=c["id"], role="assistant", content=f"Read {i}.", parts=[_read_part("shr_1", 2)])
+    repo.append_message(session_id=c["id"], role="assistant", content="By id.", parts=[_read_part("art1", 2)])
+
+    rows = api_client.get(f"/api/chat/sessions/{c['id']}/messages").json()
+
+    assert all(row["sources"]["claims"][0]["title"] == "Infra cost" for row in rows)
+    assert sorted(calls) == ["art1", "shr_1"], "each distinct ref resolved once for the whole request"
+
+
+def test_the_reload_projection_runs_off_the_event_loop():
+    """`_message_rows` runs a verdict pass plus repository lookups per row."""
+    import pathlib
+
+    src = (pathlib.Path(__file__).resolve().parents[1] / "app" / "api" / "chat.py").read_text(encoding="utf-8")
+    body = src[src.index("async def list_messages(") : src.index("async def archive_session(")]
+    assert body.count("await asyncio.to_thread(") >= 3 and "_message_rows(" not in body.replace(
+        "asyncio.to_thread(\n            _message_rows,", ""
+    ).replace("asyncio.to_thread(_message_rows,", ""), "every _message_rows call in the route goes through to_thread"
+
+
+def test_the_strip_window_is_the_newest_slice_like_the_live_path():
+    """Review on PR E: the reload aggregated the OLDEST 500 rows while the
+    live path folds the NEWEST 500. Both use the newest window now; a
+    conversation inside the bound needs no second read."""
+    from types import SimpleNamespace
+
+    from app.api.chat import ARTIFACTS_WINDOW, _artifact_history
+
+    class Repo:
+        def __init__(self, newest_first):
+            self.calls = 0
+            self._newest = newest_first
+
+        def list_recent_messages(self, chat_id, *, limit=500):
+            self.calls += 1
+            return list(self._newest)
+
+    short = [SimpleNamespace(id=str(i)) for i in range(3)]
+    repo = Repo([])
+    assert _artifact_history(repo, "c", short) is short and repo.calls == 0
+
+    full = [SimpleNamespace(id=str(i)) for i in range(ARTIFACTS_WINDOW)]
+    newest = [SimpleNamespace(id=str(i)) for i in range(900, 900 - ARTIFACTS_WINDOW, -1)]
+    repo = Repo(newest)
+    history = _artifact_history(repo, "c", full)
+    assert repo.calls == 1
+    assert [m.id for m in history] == [m.id for m in reversed(newest)], "oldest-first, newest window"
