@@ -1034,6 +1034,55 @@ def test_validate_does_not_flag_a_number_followed_by_unrelated_trailing_text():
     assert parsed == _PERSON
 
 
+def test_validate_refuses_a_later_child_when_an_earlier_value_broke_mid_string():
+    """A raw, unescaped newline inside what was meant to be a JSON string is not the answer
+    running out (`_runs_out`'s job) -- there is plenty of text left, including a complete,
+    schema-matching object on a later line. Taking THAT as the outcome would be validating an
+    answer whose actual first attempt at JSON never finished. Devin round 14 (the exact
+    example, expressed with `_PERSON`)."""
+    answer = 'Working.\n{"note": "unfinished\nOutcome:\n{"name": "Ada", "age": 30}'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "invalid content" in err
+
+
+def test_validate_refuses_a_later_child_after_a_broken_string_even_with_an_earlier_example():
+    answer = (
+        'Example:\n```json\n{"name": "Old", "age": 1}\n```\n'
+        'Working.\n{"note": "unfinished\nOutcome:\n{"name": "Ada", "age": 30}'
+    )
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "invalid content" in err
+
+
+@pytest.mark.parametrize(
+    "broken_prefix",
+    [
+        'Working.\n{"note": "unfinished\n',  # a raw control character (the newline itself)
+        'Working.\n{"note": "bad \\q escape\n',  # an escape json does not recognise
+        'Working.\n{"note": "bad \\uZZZZ escape\n',  # \\u present but not hex -- not truncated
+    ],
+)
+def test_validate_refuses_a_later_child_for_every_broken_string_shape(broken_prefix):
+    answer = broken_prefix + 'Outcome:\n{"name": "Ada", "age": 30}'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "invalid content" in err
+
+
+def test_validate_still_takes_a_complete_outcome_after_a_bracket_that_is_only_prose_unbroken():
+    """Not a regression check on the tests above: an opener whose forward parse fails on the
+    very FIRST thing after it (a structural mismatch, not string content) stays the existing
+    "prose bracket" tolerance -- this is `test_validate_takes_a_complete_outcome_after_a_
+    bracket_that_is_only_prose`'s own case, re-asserted here next to its new sibling so the
+    two stay next to each other."""
+    answer = "Progress [1 of 3 items done\n" + '{"name": "Ada", "age": 30}'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
 # ---------------------------------------------------------------------------
 # API wiring: POST /api/v1/agents/{slug}/responses
 # ---------------------------------------------------------------------------

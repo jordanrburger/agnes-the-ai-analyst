@@ -159,6 +159,18 @@ _CUT_OFF_TOKEN_RE = re.compile(r"n(?:ul?)?|t(?:r(?:ue?)?)?|f(?:a(?:l(?:se?)?)?)?
 #: The same for a ``\u`` escape, which the scanner reports at the ``u`` with a message of its own.
 _CUT_OFF_ESCAPE_RE = re.compile(r"u[0-9a-fA-F]{0,3}")
 
+#: ``json``'s own message prefixes for a string that WAS being read (a ``"`` opened it, the
+#: scanner was inside it) and hit something that does not belong there -- a raw control character
+#: (an unescaped literal newline, tab, ...), a backslash before a character that is not a
+#: recognised escape, or a ``\u`` whose four characters are not all hex. Distinct from
+#: :func:`_runs_out`'s "Unterminated string" (reached the END of the text -- a truncated write)
+#: and from a truncated ``\u`` (also :func:`_runs_out`, via :data:`_CUT_OFF_ESCAPE_RE`): both of
+#: those already read as cut off. This is the third, remaining shape -- content that is simply
+#: invalid, with plenty of text still after it -- and unlike a structural mismatch a comma or a
+#: closing bracket would explain ("Progress [1 of 3"), it can only happen while a real string is
+#: being scanned, so nothing after it can be an independent, unrelated value.
+_BROKEN_STRING_CONTENT_MSGS = ("Invalid control character", "Invalid \\escape", "Invalid \\uXXXX escape")
+
 #: What can dangle after a NUMBER's own match when the answer stops mid-token. Unlike every other
 #: JSON token, a number is regex-matched with optional trailing groups (the fraction, the
 #: exponent), so ``raw_decode`` does not fail on ``1e`` or ``1.`` -- it returns the valid prefix
@@ -322,6 +334,12 @@ class _OpenStructures:
             kind, where = self._verdict(opener)
             if kind == "cut_off":
                 raise _EndsUnfinished("the answer ends inside a JSON value that was never finished")
+            if kind == "broken_string":
+                # A string genuinely being read hit invalid content: everything from the
+                # opener onward belongs to that broken attempt, not to some later, unrelated
+                # value -- unlike an "error" from a structural mismatch (a prose bracket is
+                # one too), there is no well-formed candidate to find past this.
+                raise _EndsUnfinished("the answer holds a string with invalid content in it")
             if kind == "refused" or (kind in ("complete", "error") and where > position):
                 return True
         return False
@@ -336,7 +354,13 @@ class _OpenStructures:
             verdict = ("complete", end)
             self._budget -= end - opener
         except json.JSONDecodeError as exc:
-            verdict = ("cut_off" if _runs_out(self._text, exc) else "error", exc.pos)
+            if _runs_out(self._text, exc):
+                kind = "cut_off"
+            elif exc.msg.startswith(_BROKEN_STRING_CONTENT_MSGS):
+                kind = "broken_string"
+            else:
+                kind = "error"
+            verdict = (kind, exc.pos)
             self._budget -= max(exc.pos - opener, 1)
         except (ValueError, RecursionError):
             verdict = ("refused", opener)
@@ -449,6 +473,11 @@ def _trailing_json(text: str, blocks: list[_Block]) -> Any:
         except json.JSONDecodeError as exc:
             if _runs_out(text, exc):
                 raise _EndsUnfinished(f"the answer ends inside a JSON value that was never finished ({exc})") from None
+            if exc.msg.startswith(_BROKEN_STRING_CONTENT_MSGS):
+                # A string genuinely being read hit invalid content, with plenty of text left --
+                # unlike a structural mismatch (a prose bracket is one too), nothing later can be
+                # an independent, unrelated value: it is all inside the same broken attempt.
+                raise _EndsUnfinished("the answer holds a string with invalid content in it") from None
             covered_until = max(covered_until, exc.pos)
             # A failure right after the opener ("{bad", "{TODO}") is not told apart from prose
             # that merely starts with a bracket — both fail on the very next character, and no
