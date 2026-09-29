@@ -294,6 +294,17 @@ def _expects_value(text: str, position: int) -> bool:
     return index >= 0 and text[index] in "[{,:"
 
 
+def _opener_ends_its_line(text: str, opener: int) -> bool:
+    """Whether ``opener`` (a ``{`` or ``[``) is the last thing on its own line: the shape a
+    model writing real, one-key-per-line JSON uses. A decorative prose bracket never does --
+    ``Progress [1 of 3`` and the deliberately tolerated ``Result: {"items": [ x,`` both keep
+    content on the SAME line as the bracket, however far their own text gets before it breaks."""
+    index = opener + 1
+    while index < len(text) and text[index] in " \t":
+        index += 1
+    return index >= len(text) or text[index] == "\n"
+
+
 class _OpenStructures:
     """The brackets still open at each position of a text, read once, front to back — so a
     question about a candidate does not look back a fixed distance and miss an opener far
@@ -340,6 +351,12 @@ class _OpenStructures:
                 # value -- unlike an "error" from a structural mismatch (a prose bracket is
                 # one too), there is no well-formed candidate to find past this.
                 raise _EndsUnfinished("the answer holds a string with invalid content in it")
+            if kind == "error" and _opener_ends_its_line(self._text, opener):
+                # The opener ends its own line: not a coincidental prose bracket (those keep
+                # content on the same line), but a structure that looks like a deliberate,
+                # one-key-per-line JSON attempt. Breaking that far in is not released just
+                # because the forward parse happened to fail before reaching this candidate.
+                raise _EndsUnfinished("the answer holds a value that opened its own line and broke")
             if kind == "refused" or (kind in ("complete", "error") and where > position):
                 return True
         return False
@@ -485,6 +502,15 @@ def _trailing_json(text: str, blocks: list[_Block]) -> Any:
             # that got further in, or hit a quote, counts as broken.
             if exc.pos > start + 1 or text[exc.pos : exc.pos + 1] in ("'", '"'):
                 last_broken = (start, exc)
+                if text[start] in "{[" and _opener_ends_its_line(text, start):
+                    # This candidate both opened a line with a bracket (the scan's own
+                    # strongest signal for "a person put a value here") AND put nothing
+                    # else on that line -- the shape a real, one-key-per-line JSON attempt
+                    # uses, not `{"a": 1,}` or `[1\n{...}`, which stay tolerated (last wins)
+                    # because everything meaningful is packed on the opener's own line.
+                    # Nothing after it is tried as an independent value: it is all inside the
+                    # same broken attempt, however well-formed a later candidate looks alone.
+                    covered_until = len(text)
             continue
         except (ValueError, RecursionError) as exc:
             extent = _extent(text, start)

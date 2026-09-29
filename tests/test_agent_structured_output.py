@@ -1083,6 +1083,85 @@ def test_validate_still_takes_a_complete_outcome_after_a_bracket_that_is_only_pr
     assert parsed == _PERSON
 
 
+@pytest.mark.parametrize(
+    "answer",
+    [
+        # Devin's own example: an outer object, on its own lines, whose array holds an
+        # invalid entry -- neither the object nor the array ever closes.
+        'Working.\n{\n"pending": [\nBAD,\n{"name": "Ada", "age": 30}',
+        # a valid element before the invalid one -- the array is not empty when it breaks.
+        'Working.\n{\n"pending": [\n{"id": 1},\nBAD,\n{"name": "Ada", "age": 30}',
+        # behind a quoted example that would itself fit the schema.
+        (
+            'Example:\n```json\n{"name": "Old", "age": 1}\n```\n'
+            'Working.\n{\n"pending": [\nBAD,\n{"name": "Ada", "age": 30}'
+        ),
+        # the mid-line counterpart: `_trailing_json`'s own scan never looks for openers
+        # mid-line, so this is `_OpenStructures`'s question, not the top-level loop's --
+        # still not released, unlike the deliberately tolerated `Result: {"items": [ x,`
+        # two tests down, because THIS opener puts nothing else on its own line.
+        'Result: {\n"pending": [\nBAD,\n{"name": "Ada", "age": 30}',
+    ],
+)
+def test_validate_refuses_a_later_child_when_an_earlier_value_opened_a_line_and_broke(answer):
+    """Devin round 15: a malformed but never-closed value whose opener put nothing else on
+    its own line -- a real, one-key-per-line JSON attempt, not a decorative prose bracket
+    (those keep content on the SAME line, see the tolerated cases two tests down) -- is not
+    released just because the parser gave up before reaching a later, independent-looking,
+    schema-matching child. `BAD` fails on the token itself (`Expecting value`), not on a
+    missing or extra delimiter (`test_validate_takes_the_outcome_that_follows_a_malformed_
+    example`, `test_validate_refuses_a_fenced_block_with_anything_before_its_value` stay
+    untouched, see the two tests below)."""
+    ok, parsed, _err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+
+
+@pytest.mark.parametrize(
+    "answer",
+    [
+        # packed onto one line instead of one-key-per-line -- indistinguishable, by this
+        # signal, from `Result: {"items": [ x,` above: everything meaningful sits on the
+        # opener's own line, not spread over several the way a real multi-line JSON
+        # attempt would be. A known, deliberate residual, not an oversight.
+        'Working.\n{"pending": [BAD]}\n{"name": "Ada", "age": 30}',
+        # same, one level shallower: no array at all, just a single broken key.
+        'Working.\n{"key": BAD}\n{"name": "Ada", "age": 30}',
+    ],
+)
+def test_validate_still_takes_a_later_value_after_a_single_line_broken_opener(answer):
+    """Not a gap round 15 claims to close: an opener that never puts anything on a line of
+    its own gets the SAME tolerance as the mid-line `Result: {"items": [ x,` shape above,
+    regardless of what broke inside it or how deep -- `_opener_ends_its_line` is what tells
+    a deliberate, multi-line JSON attempt from prose that merely opens with a bracket, and a
+    single packed line never trips it, on purpose."""
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
+def test_validate_still_takes_the_outcome_after_a_malformed_example_missing_only_punctuation():
+    """Not a regression: `test_validate_takes_the_outcome_that_follows_a_malformed_example`'s
+    own case, re-asserted here next to round 15's fix. `{"a": 1,}` fails on a trailing comma
+    (`Expecting property name...`), not on an invalid value token -- the object is otherwise
+    complete, and "last wins" stays true for it."""
+    answer = 'For instance:\n{"a": 1,}\n\nOutcome:\n{"name": "Ada", "age": 30}'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
+def test_validate_still_refuses_a_fenced_block_with_an_unclosed_array_before_its_value():
+    """Not a regression: `test_validate_refuses_a_fenced_block_with_anything_before_its_value`'s
+    own `[1` case, re-asserted here next to round 15's fix. The array fails on a missing
+    delimiter, not an invalid value token, so it is `_fenced_json`'s "not exactly one value"
+    that refuses this, same as before -- round 15 must not pre-empt it with a different,
+    less specific reason."""
+    answer = 'Briefing.\n```json\n[1\n{"name": "Ada", "age": 30}\n```'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "exactly one JSON value" in err
+
+
 # ---------------------------------------------------------------------------
 # API wiring: POST /api/v1/agents/{slug}/responses
 # ---------------------------------------------------------------------------
