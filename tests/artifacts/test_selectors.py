@@ -153,8 +153,11 @@ class TestTextOfHtmlIsLinear:
         # Each unit forces a stale-candidate recompute for the tag type NOT
         # chosen (see `_next_tag_span`'s docstring): a naive fix that redoes
         # per-type work proportional to how much of the document precedes it,
-        # on every recompute, would be quadratic here.
-        hostile = "<style><script></style><script>x</script>" * _N
+        # on every recompute, would be quadratic here. The unit is ~5x longer
+        # than the other tests' in this class, so it uses a proportionally
+        # smaller repeat count (`_N // 5`) to land at a comparable total
+        # document size (~800K chars) rather than 5x every sibling's.
+        hostile = "<style><script></style><script>x</script>" * (_N // 5)
         started = time.monotonic()
         result = text_of_html(hostile)
         elapsed = time.monotonic() - started
