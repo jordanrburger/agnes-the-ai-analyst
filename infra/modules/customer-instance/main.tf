@@ -461,7 +461,8 @@ resource "google_storage_bucket" "artifacts" {
   uniform_bucket_level_access = true
 
   lifecycle {
-    # A bucket created before the random suffix keeps its name: a bucket cannot be renamed in place.
+    # A bucket created before the random suffix keeps its name; dropping this
+    # would replace it, and the replacement destroys every stored artifact.
     ignore_changes = [name]
 
     precondition {

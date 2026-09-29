@@ -200,7 +200,7 @@ def test_a_turn_that_reports_nothing_says_so():
     dead turn from a slow one. The service reports what it knows; when it
     knows nothing, the page says that much.
     """
-    block = _block(PAGE, "var builderEngine = BuilderPreview({", 4200)
+    block = _block(PAGE, "var builderEngine = BuilderPreview({", 4600)
     assert "turnAnswered = true; return engineReply(raw)" in block, "a reply marks the turn answered"
     assert "else if (!turnAnswered) {" in block, "an unreported turn must not end in silence"
     assert "ended without an answer" in block
@@ -214,7 +214,7 @@ def test_a_dead_turn_does_not_deny_a_proposal_it_already_applied():
     notice used to tell them "Nothing was changed", contradicting the
     configuration in front of them (Devin Review on this PR).
     """
-    block = _block(PAGE, "var builderEngine = BuilderPreview({", 4200)
+    block = _block(PAGE, "var builderEngine = BuilderPreview({", 4600)
     # Remembered where the patch LANDS, never on the tool-call frame: that
     # frame is the model's intent, and the sanitize round trip can still
     # refuse it, fail, or find every field owned by the owner (Devin Review,
@@ -243,7 +243,7 @@ def test_a_dead_turn_does_not_deny_a_proposal_it_already_applied():
 def test_a_turn_the_owner_stops_is_not_reported_as_silent():
     """Stop is an answer of its own — the notice above is for a turn that
     stopped on its own."""
-    stop = _block(PAGE, "if (t.getAttribute('data-ag-stop') === 'create'", 400)
+    stop = _block(PAGE, "function stopBuilderTurn() {", 500)
     assert "turnAnswered = true;" in stop
     assert stop.index("turnAnswered = true;") < stop.index("builderEngine.cancel();")
 

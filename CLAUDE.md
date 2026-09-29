@@ -764,7 +764,10 @@ must follow the security playbook: `.claude/skills/agnes-conventions/references/
 Read it before writing or reviewing such code. The non-negotiables, each a real
 prior finding: escape SQL identifiers (`quote_ident`, never bare `f'"{name}"'`);
 no file paths in `FROM`/`JOIN` on `/api/query`; sanitize before `innerHTML`
-(`renderMarkdownSafe`, never raw `marked.parse`); render authored templates with
+(`window.AgnesMarkdown.render` in `app/web/static/js/components/markdown_safe.js`
+is the ONE markdown→HTML sanitizer in the web app — chat's `renderMarkdownSafe`
+and the builders' rows both go through it; never raw `marked.parse`, never a
+second sanitizer copy); render authored templates with
 Jinja2 `SandboxedEnvironment`; keep regexes over untrusted text linear-time;
 validate **and** realpath-contain filesystem paths built from untrusted names;
 never put secrets on argv or in URL query strings (git credential helper +

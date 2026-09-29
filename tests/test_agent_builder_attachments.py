@@ -221,7 +221,10 @@ class TestThePageHalf:
 
     def test_the_composer_offers_the_paperclip_on_the_conversation_only(self):
         """The Preview tab talks to the agent itself — a different question."""
-        assert "attach: kind === 'create' ?" in PAGE
+        create = re.search(r"function createPaneParts\(\) \{(.*?)\n  \}", PAGE, re.DOTALL)
+        preview = re.search(r"function previewPaneParts\(a\) \{(.*?)\n  \}", PAGE, re.DOTALL)
+        assert create and "attach: createAttach()," in create.group(1)
+        assert preview and "attach" not in preview.group(1)
         assert 'id="ag-chat-file-input"' in PAGE
 
 
@@ -376,6 +379,7 @@ def _merge(a: dict, patch: dict, *, file: str | None, origin: dict | None = None
         "const document = { querySelector: () => null, activeElement: null };\n"
         "function deepCopy(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }\n"
         "function touch() {} function renderCfgPane() {} function syncPreview() {} function renderConvPane() {}\n"
+        "function mirrorTitle() {} function mirrorGreeting() {}\n"
         "var touched = {}, convKept = [], handKept = {}, undoDiffOpen = false, offerPeekOpen = false, convTurnNote = null;\n"
         + _page_const("EDITABLE")
         + _page_const("OFFERABLE")
@@ -580,6 +584,7 @@ def test_two_proposals_in_one_turn_keep_the_original_before_state():
         "const document = { querySelector: () => null, activeElement: null };\n"
         "function deepCopy(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }\n"
         "function renderCfgPane() {} function syncPreview() {} function renderConvPane() {}\n"
+        "function mirrorTitle() {} function mirrorGreeting() {}\n"
         "var touched = {}, convKept = [], handKept = {}, undoDiffOpen = false, offerPeekOpen = false, convTurnNote = null;\n"
         "var convOffer = null, convUndo = null, turnSeq = 1, turnFile = 'o.md';\n"
         + _page_const("EDITABLE")

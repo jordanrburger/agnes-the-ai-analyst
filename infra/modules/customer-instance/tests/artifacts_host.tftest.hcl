@@ -4,19 +4,12 @@
 # `artifacts_host` written onto every VM would have prod and dev both claim
 # one hostname. It applies to prod only; a dev VM names its own.
 #
-# mock_provider, so the runs need no credentials. The runs that read the
-# bucket name apply: its random suffix is known only after apply. Plan-only
-# runs come first, because an applied VM keeps its startup script.
+# mock_provider, so the runs need no credentials. A run that reads the
+# startup script applies, because the bucket name in it is known only then;
+# those runs come last, since the applied state carries into later runs.
 
 mock_provider "google" {}
 mock_provider "random" {}
-
-override_resource {
-  target = random_id.artifacts_bucket
-  values = {
-    hex = "0a1b2c3d"
-  }
-}
 
 variables {
   gcp_project_id    = "example-project"
@@ -38,6 +31,31 @@ variables {
       name = "agnes-other"
     },
   ]
+}
+
+run "shared_host_is_refused" {
+  command = plan
+
+  variables {
+    dev_instances = [
+      {
+        name           = "agnes-dev"
+        artifacts_host = "hub.agnes.example.com"
+      },
+    ]
+  }
+
+  expect_failures = [google_storage_bucket.artifacts]
+}
+
+run "host_equal_to_domain_is_refused" {
+  command = plan
+
+  variables {
+    artifacts_host = "agnes.example.com"
+  }
+
+  expect_failures = [google_storage_bucket.artifacts]
 }
 
 run "disabled_writes_nothing" {
@@ -87,36 +105,26 @@ run "reader_host_and_prefix_are_per_vm" {
   }
 }
 
-run "shared_host_is_refused" {
-  command = plan
-
-  variables {
-    dev_instances = [
-      {
-        name           = "agnes-dev"
-        artifacts_host = "hub.agnes.example.com"
-      },
-    ]
-  }
-
-  expect_failures = [google_storage_bucket.artifacts]
-}
-
-run "host_equal_to_domain_is_refused" {
-  command = plan
-
-  variables {
-    artifacts_host = "agnes.example.com"
-  }
-
-  expect_failures = [google_storage_bucket.artifacts]
-}
-
 run "bucket_name_carries_a_random_suffix" {
   command = apply
 
   assert {
-    condition     = google_storage_bucket.artifacts[0].name == "agnes-example-artifacts-0a1b2c3d"
-    error_message = "the bucket name must end in the random suffix, so a name held elsewhere in the global namespace cannot block the apply"
+    condition     = google_storage_bucket.artifacts[0].name == "agnes-example-artifacts-${random_id.artifacts_bucket[0].hex}"
+    error_message = "the bucket name must be agnes-<customer_name>-artifacts-<random hex>"
+  }
+
+  assert {
+    condition     = random_id.artifacts_bucket[0].byte_length == 4
+    error_message = "the suffix must stay 8 hex characters so the longest customer_name still fits the 63-character bucket-name limit"
+  }
+
+  assert {
+    condition     = output.artifacts_bucket_name == google_storage_bucket.artifacts[0].name
+    error_message = "the artifacts_bucket_name output must report the suffixed name"
+  }
+
+  assert {
+    condition     = strcontains(google_compute_instance.vm["agnes-prod"].metadata_startup_script, "AGNES_ARTIFACTS_OBJECT_STORE_BUCKET=${google_storage_bucket.artifacts[0].name}\n")
+    error_message = "the VM's .env must carry the suffixed bucket name"
   }
 }
