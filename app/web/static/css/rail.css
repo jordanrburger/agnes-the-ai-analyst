@@ -4131,6 +4131,25 @@ html[data-ui-layout="rail"] .rail-overflow {
    corner rather than on a reserved band of its own, and `margin-bottom` is
    negative for the same reason: the row must not push the first step down, or
    adding an affordance would cost the list a line of height. */
+/* ── The analyst card, dismissed ──────────────────────────────────────────
+   "I do not want to see this" is a display preference, not a claim about what
+   the caller has done, so it is a per-browser flag rather than a write to the
+   journey record. `js/chat_onboarding.js` owns the write; the inline script in
+   `_app_rail.html` stamps it before first paint so a dismissed card never
+   flashes. Failing toward SHOWING the card if storage throws: a checklist that
+   reappears is a smaller harm than progress that was never made.
+
+   `:not(.rail-setupchain)`: the admin's Finish setup card shares the wrapper
+   class for its geometry, and it has no dismissal — an admin who skipped the
+   analyst checklist in this browser must not lose the setup card with it.
+
+   (This rule went missing for one build, cut along with the setup card's own
+   dismissal rules that sat beside it; tests/test_journey_milestones.py caught
+   it on the next merge.) */
+html[data-ui-layout="rail"][data-journey-skipped="1"] .rail-getstarted:not(.rail-setupchain) {
+    display: none;
+}
+
 html[data-ui-layout="rail"] .rail-setupchain-head {
     display: flex;
     align-items: baseline;
