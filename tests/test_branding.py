@@ -382,9 +382,16 @@ def test_spa_token_selector_outranks_the_design_systems_own_scope():
     compound is doubled to settle it by weight, wherever the tags end up."""
     mine = [c.strip() for c in branding.SPA_TOKEN_SELECTOR.split(",")]
     theirs = [c.strip() for c in branding.SPA_DESIGN_TOKEN_SELECTOR.split(",")]
-    assert len(mine) == len(theirs) == 2
-    for brand_compound, design_compound in zip(mine, theirs):
-        assert _specificity(brand_compound) > _specificity(design_compound)
+    assert theirs == ["#agnes-spa", ".tailwindcss-preflight"]
+    mount, mount_components, portal, portal_components = mine
+    assert _specificity(mount) > _specificity("#agnes-spa")
+    assert _specificity(portal) > _specificity(".tailwindcss-preflight")  # the portal div carries both
+    # Every @keboola/design component re-declares the stock tokens on its own
+    # `.tailwindcss-preflight` root, which beats anything inherited from the
+    # mount; the brand has to land on those roots too, by weight.
+    for components, scope in ((mount_components, mount), (portal_components, portal)):
+        assert components == f"{scope} .tailwindcss-preflight"
+        assert _specificity(components) > _specificity(".tailwindcss-preflight")
 
 
 def test_brand_nav_style_only_from_an_operator_brand(tmp_path, monkeypatch):

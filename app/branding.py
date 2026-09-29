@@ -436,7 +436,16 @@ SPA_DESIGN_TOKEN_SELECTOR: Final = "#agnes-spa, .tailwindcss-preflight"
 # exactly what `#agnes-spa` matches, at twice the specificity. The bundle's
 # stylesheet loads from the body and this rule from the head, so a tie would hand
 # the tokens to the design system on document order alone.
-SPA_TOKEN_SELECTOR: Final = "#agnes-spa#agnes-spa, [data-agnes-spa-portal][data-agnes-spa-portal]"
+#
+# Plus every `.tailwindcss-preflight` under either of them: each @keboola/design
+# component puts that class on its own root, so the design system's stock tokens
+# are re-declared there, and a declaration on an element beats any value it would
+# inherit from the mount. The descendant branches outrank that bare class.
+SPA_TOKEN_SELECTOR: Final = (
+    "#agnes-spa#agnes-spa, #agnes-spa#agnes-spa .tailwindcss-preflight, "
+    "[data-agnes-spa-portal][data-agnes-spa-portal], "
+    "[data-agnes-spa-portal][data-agnes-spa-portal] .tailwindcss-preflight"
+)
 
 
 def _kebab(name: str) -> str:

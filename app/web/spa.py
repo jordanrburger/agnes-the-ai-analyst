@@ -511,9 +511,10 @@ def brand_tokens_css() -> str:
     `data-theme` value), the SPA has no palette of its own to protect — its
     only source of colour is whatever @keboola/design ships, and that default
     is the wrong one for Agnes. So the bundled default brand (paper) drives
-    the SPA exactly as an operator's would, landing at `#agnes-spa` / portal
-    specificity (`branding.SPA_TOKEN_SELECTOR`), which outranks the design
-    system's own bundled `:root` / `[data-theme=dark]` palette. `paper` is
+    the SPA exactly as an operator's would, landing on `#agnes-spa`, the
+    portals and every design-system component root under them
+    (`branding.SPA_TOKEN_SELECTOR`), at a specificity that outranks the design
+    system's own scoped `:root` / `[data-theme=dark]` palette. `paper` is
     also the default Jinja `instance.theme` (Wave 0), so the un-configured
     instance's SPA now matches its own Jinja chrome instead of the design
     system's stock Keboola-blue look.

@@ -124,7 +124,11 @@ an operator file or the bundled default, deriving every `--*` name the way
 (`app/branding.py::spa_theme_css_vars`, cross-checked against the real
 `ThemeProvider` in `web/src/theme/spa-brand-css-vars.contract.test.tsx` via a
 shared fixture so a future `@keboola/design` rename fails on the JS side
-instead of silently diverging). The bundled default's SPA look therefore
+instead of silently diverging). The block is scoped to `#agnes-spa`, the
+SPA's portal containers and every `.tailwindcss-preflight` element under
+either (`SPA_TOKEN_SELECTOR`): each `@keboola/design` component re-declares the
+stock tokens on its own root, so a brand set only on the mount would not reach
+it. The bundled default's SPA look therefore
 matches its Jinja chrome, both being `paper`. `blue`/`navy` remain
 Jinja-chrome-only themes for now — the SPA has no equivalent brand file for
 either, an open question for whoever adds SPA support for them: ship them as

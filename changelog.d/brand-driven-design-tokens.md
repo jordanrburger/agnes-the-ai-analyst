@@ -27,6 +27,11 @@
   button's hover follows the operator colour too, so the label stays
   readable on hover; a `theme.primary_dark` the label reads on is kept as the
   hover, and links and text that use `theme.primary_dark` are unchanged.
+- **A brand now reaches the React design system's own components**, not
+  only the page around them: each component re-declared the stock colours and
+  fonts on its own root, so it kept the default look inside a branded page.
+- **Primary actions on detail pages keep a readable label** on a light
+  operator primary colour, including on hover.
 
 ### Internal
 - A new cross-language contract test
