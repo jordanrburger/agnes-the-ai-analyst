@@ -1275,6 +1275,16 @@ READ_POSTURE: dict[str, str] = {
     # believing this route's own action already fired and skip it --
     # exactly on the PAT-over-MCP path this route exists for.
     "GET /api/v1/jobs/{job_id}": "agent.job_read",
+    # Files an `agent_ask` job's run produced (TEAG-234) — the same
+    # posture split as GET /api/v1/sessions/{session_id}/artifacts just
+    # below: the LIST route hands back filenames/sizes only (`exempt:self`),
+    # the DOWNLOAD route hands back real content, so it is cataloged. This
+    # route is self-called by the `agent_job_file_download` MCP tool over a
+    # PAT/agent-PAT, so it is self-audited for the same same-request
+    # `token.first_use_new_ip` counter-race reason as `GET /api/v1/jobs/
+    # {job_id}` above.
+    "GET /api/v1/jobs/{job_id}/files": "exempt:self",
+    "GET /api/v1/jobs/{job_id}/files/download": "agent.job_file_download",
     # -- app.api.agent_schedules --
     "GET /api/v1/agents/{slug}/schedules": "exempt:self",
     # -- app.api.agent_triggers --

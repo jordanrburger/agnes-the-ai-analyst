@@ -22158,6 +22158,75 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/jobs/{job_id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Agent Job Files
+         * @description List the files an `agent_ask` / `POST /responses` job's run produced.
+         *
+         *     Same two sources `GET /api/chat/sessions/{chat_id}/files` merges: files
+         *     the turn-end harvest already copied into `agent_artifacts` (survives the
+         *     sandbox), overlaid with whatever the live host sandbox still holds for a
+         *     `docker`-provider session. Scoped to the job's owner via
+         *     `_owned_job_or_404` — the exact same rule `GET /api/v1/jobs/{job_id}`
+         *     uses, including the agent-PAT cross-agent check.
+         *
+         *     A job that has not reached a session yet (still `queued`/`running` in
+         *     `"fresh"` mode) returns an EMPTY list rather than 404: the job is real,
+         *     it simply has not written anything yet. Exempt from audit (`exempt:
+         *     self`, see `src/audit_posture.py`) — like its sibling `GET /api/v1/
+         *     sessions/{session_id}/artifacts`, this lists filenames and sizes only,
+         *     never file content.
+         */
+        get: operations["list_agent_job_files_api_v1_jobs__job_id__files_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/{job_id}/files/download": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Download Agent Job File
+         * @description Download one file produced by an `agent_ask` / `POST /responses` job's run.
+         *
+         *     Same owner scoping as `list_agent_job_files` (`_owned_job_or_404`), and
+         *     the same serving posture as `GET /api/chat/sessions/{chat_id}/files/
+         *     download`: served from the live host sandbox when it still has the
+         *     file, from the harvested copy otherwise. 404 uniformly for an unknown
+         *     job, a job belonging to someone else (or a different agent than an
+         *     agent-PAT's own scope), a job with no session yet, and a path that does
+         *     not resolve inside that session — these cases are never distinguished
+         *     in the response.
+         *
+         *     Self-audited (`agent.job_file_download`) for the same reason `GET
+         *     /api/v1/jobs/{job_id}` is: this route is self-called by the
+         *     `agent_job_file_download` MCP tool over a PAT/agent-PAT, and relying on
+         *     `AuditFallbackMiddleware` alone risks the same same-request `token.
+         *     first_use_new_ip` counter race that route's own comment documents.
+         */
+        get: operations["download_agent_job_file_api_v1_jobs__job_id__files_download_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{session_id}": {
         parameters: {
             query?: never;
@@ -76676,6 +76745,103 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_agent_job_files_api_v1_jobs__job_id__files_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionFilesResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    download_agent_job_file_api_v1_jobs__job_id__files_download_get: {
+        parameters: {
+            query: {
+                /** @description Session-relative file path, as returned by GET /api/v1/jobs/{job_id}/files. */
+                path: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                job_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
                 };
             };
             /** @description Not authenticated */
