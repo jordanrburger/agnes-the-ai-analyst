@@ -1,3 +1,4 @@
+import { Table } from '@keboola/design'
 import { useEffect, type ReactNode } from 'react'
 import { StateView, type ViewState } from './StateView'
 
@@ -21,7 +22,17 @@ export interface Column<T> {
   header: ReactNode
   cell: (row: T) => ReactNode
   className?: string
+  /** Class on the `<th>` — a responsive rule that hides a column by class
+      has to reach its header as well as its cells. */
+  headClassName?: string
+  headTitle?: string
+  /** A `<col>` for this column. Any column carrying one renders the
+      `<colgroup>`, which `table-layout: fixed` needs to bind widths. */
+  col?: { className?: string; width?: string }
 }
+
+/** The trailing Actions column's own hooks, for the same reasons. */
+export type ActionsColumn = Pick<Column<unknown>, 'className' | 'headClassName' | 'col'>
 
 export interface IndexBodyProps<T> {
   columns: Column<T>[]
@@ -39,6 +50,11 @@ export interface IndexBodyProps<T> {
   rowActions?: (row: T) => ReactNode
   pinnedActions?: boolean
   tableClassName?: 'data-table' | 'ds-table'
+  /** Page classes added to the table's, e.g. `adp-table`. */
+  tableExtraClassName?: string
+  actionsColumn?: ActionsColumn
+  /** Rendered inside `.data-table-wrap`, after the table. */
+  footer?: ReactNode
 }
 
 const MESSAGE_BY_STATE: Record<ViewState, keyof IndexBodyProps<unknown>['messages']> = {
@@ -59,6 +75,9 @@ export function IndexBody<T>({
   rowActions,
   pinnedActions,
   tableClassName = 'data-table',
+  tableExtraClassName,
+  actionsColumn,
+  footer,
 }: IndexBodyProps<T>) {
   useEffect(() => {
     window.AgnesTableScrollCue?.scan()
@@ -66,34 +85,67 @@ export function IndexBody<T>({
   const colSpan = columns.length + (rowActions ? 1 : 0)
   const messageKey = state === 'ready' ? undefined : MESSAGE_BY_STATE[state]
   const message = messageKey ? messages[messageKey] : undefined
+  const cols = [...columns.map((c) => c.col), ...(rowActions ? [actionsColumn?.col] : [])]
+  const classes = [
+    tableClassName,
+    tableExtraClassName,
+    pinnedActions && 'data-table--pinned-actions',
+  ]
   return (
     <div className="data-table-wrap">
-      <table className={tableClassName + (pinnedActions ? ' data-table--pinned-actions' : '')}>
+      <table className={classes.filter(Boolean).join(' ')}>
+        {cols.some(Boolean) && (
+          <colgroup>
+            {cols.map((c, i) => (
+              <col
+                key={i}
+                className={c?.className}
+                style={c?.width ? { width: c.width } : undefined}
+              />
+            ))}
+          </colgroup>
+        )}
+        {/* Native `<thead>/<tr>/<th>`, not `Table.Header`/`Table.Row`/
+            `Table.Head` — the header cells already carry an accepted,
+            instance-wide color-contrast finding (`web/gates/a11y-allowlist.
+            json`, "one instance-wide token decision, not a per-page fix"),
+            and the a11y gate's Jinja-twin comparison keys a violation to the
+            offending element's own markup: adding so much as a spacing class
+            here turns the SAME accepted finding into what the gate reads as
+            a new one on a new element. The body keeps the DS `Table.*`
+            leaves, which carry no such finding. */}
         <thead>
           <tr>
             {columns.map((col) => (
-              <th key={col.id}>{col.header}</th>
+              <th key={col.id} className={col.headClassName} title={col.headTitle}>
+                {col.header}
+              </th>
             ))}
-            {rowActions && <th className="num">Actions</th>}
+            {rowActions && <th className={actionsColumn?.headClassName ?? 'num'}>Actions</th>}
           </tr>
         </thead>
-        <tbody>
+        <Table.Body>
           {state !== 'ready' && message !== undefined && (
             <StateView state={state} message={message} asRow={{ colSpan }} />
           )}
           {state === 'ready' &&
             (rows ?? []).map((row) => (
-              <tr key={rowKey(row)}>
+              <Table.Row key={rowKey(row)}>
                 {columns.map((col) => (
-                  <td key={col.id} className={col.className}>
+                  <Table.Cell key={col.id} className={col.className}>
                     {col.cell(row)}
-                  </td>
+                  </Table.Cell>
                 ))}
-                {rowActions && <td className="num">{rowActions(row)}</td>}
-              </tr>
+                {rowActions && (
+                  <Table.Cell className={actionsColumn?.className ?? 'num'}>
+                    {rowActions(row)}
+                  </Table.Cell>
+                )}
+              </Table.Row>
             ))}
-        </tbody>
+        </Table.Body>
       </table>
+      {footer}
     </div>
   )
 }

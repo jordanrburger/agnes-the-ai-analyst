@@ -39,10 +39,7 @@ public enum Vocabulary {
   public static func railTakeToYourTools(brand: CustomStringConvertible) -> String {
     "Take \(brand) to your tools"
   }
-  public static func railSetUp(brand: CustomStringConvertible) -> String {
-    "Set up \(brand)"
-  }
-  public static let railContinueSetup = "Continue setup"
+  public static let railGettingStarted = "Getting started"
   public static let railCollapseToggle = "Collapse navigation"
   public static let railAdminTag = "Admin"
   public static let menuProfile = "Profile"

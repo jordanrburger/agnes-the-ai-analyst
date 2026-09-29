@@ -617,21 +617,74 @@ async def _bounded(iterator: Iterator[bytes]):
 #: cap only bounds the buffering for one that has none.
 _HEAD_SNIFF_BYTES = 16 * 1024
 
-#: Insertion points, most specific first. ``<head`` must be followed by
-#: whitespace, ``>`` or ``/`` so ``<header>`` never matches.
-_INSERT_AFTER = (
-    re.compile(rb"<head(?=[\s>/])[^>]*>", re.IGNORECASE),
-    re.compile(rb"<html(?=[\s>/])[^>]*>", re.IGNORECASE),
-    re.compile(rb"<!doctype[^>]*>", re.IGNORECASE),
-)
+#: Markers checked in this order, most specific first. ``<head``/``<html``
+#: must be followed by whitespace, ``>`` or ``/`` so ``<header>`` never
+#: matches -- see `_bounded_open_end`. Plain bytes, not compiled patterns:
+#: the three regexes this replaced (``<head(?=[\s>/])[^>]*>`` etc.) went
+#: quadratic on a buffer with no closing ``>`` (an unremarkable shape for the
+#: first `_HEAD_SNIFF_BYTES` of a document with none), because every
+#: occurrence of the opener triggered a fresh scan to the end of the buffer
+#: before the whole match attempt failed, and `.search()` retried at the
+#: next occurrence. `_with_head_snippet` runs this on every streamed
+#: document, including on GET /p/{share_id}, reachable by anonymous link
+#: holders. `re`'s bytes-pattern ``IGNORECASE`` only ever folds ASCII
+#: letters (bytes have no wider case-folding concept), so ``bytes.lower()``
+#: is exactly equivalent here -- unlike the ``str`` patterns elsewhere in
+#: this sweep, there is no Unicode look-alike to preserve.
+_HEAD_MARKER = b"<head"
+_HTML_MARKER = b"<html"
+_DOCTYPE_MARKER = b"<!doctype"
+_OPEN_BOUNDARY = b" \t\n\r\x0b\x0c>/"
+
+
+def _bounded_open_end(prefix: bytes, prefix_lower: bytes, marker_lower: bytes) -> int | None:
+    """Position right after the ``>`` of the first ``marker_lower``
+    occurrence in ``prefix_lower`` whose next byte is one of
+    :data:`_OPEN_BOUNDARY`, or ``None`` if there is no such occurrence.
+
+    An occurrence that fails the boundary check (``<header``) is not this
+    marker; the scan keeps looking for a LATER one instead of bailing out --
+    that failure says nothing about occurrences elsewhere. But once an
+    occurrence DOES pass the boundary check and still finds no ``>``
+    anywhere after it, no later occurrence can either (its own search window
+    for ``>`` is a subset), so this returns ``None`` immediately rather than
+    retrying -- this is the property that keeps the scan linear.
+    """
+    pos = 0
+    while True:
+        idx = prefix_lower.find(marker_lower, pos)
+        if idx == -1:
+            return None
+        after = idx + len(marker_lower)
+        if after < len(prefix) and prefix[after : after + 1] in _OPEN_BOUNDARY:
+            gt = prefix.find(b">", after)
+            return gt + 1 if gt != -1 else None
+        pos = idx + 1
+
+
+def _doctype_open_end(prefix: bytes, prefix_lower: bytes) -> int | None:
+    """Position right after the ``>`` of the doctype marker, or ``None``.
+
+    No boundary check on this one (the old pattern had none either), so the
+    first occurrence is the only one that can ever matter: found or not,
+    checking a later one would look at the very same, or a smaller, ``>``
+    search window.
+    """
+    idx = prefix_lower.find(_DOCTYPE_MARKER)
+    if idx == -1:
+        return None
+    gt = prefix.find(b">", idx + len(_DOCTYPE_MARKER))
+    return gt + 1 if gt != -1 else None
 
 
 def _insertion_point(prefix: bytes) -> int:
-    for pattern in _INSERT_AFTER:
-        match = pattern.search(prefix)
-        if match:
-            return match.end()
-    return 0
+    prefix_lower = prefix.lower()
+    open_end = _bounded_open_end(prefix, prefix_lower, _HEAD_MARKER)
+    if open_end is None:
+        open_end = _bounded_open_end(prefix, prefix_lower, _HTML_MARKER)
+    if open_end is None:
+        open_end = _doctype_open_end(prefix, prefix_lower)
+    return open_end if open_end is not None else 0
 
 
 def _with_head_snippet(iterator: Iterator[bytes], snippet: bytes) -> Iterator[bytes]:
@@ -1514,7 +1567,7 @@ def _reader_may_chat(ctx: ReaderContext, request: Request) -> bool:
     return user_may_start_chat(request.app, ctx.user)
 
 
-def _menu_tail(ctx: ReaderContext, request: Request) -> bytes | None:
+def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) -> bytes | None:
     """The reader-menu tag, when this artifact has the menu on.
 
     Appended to the RESPONSE, after the last byte. Browsers execute a trailing
@@ -1525,8 +1578,13 @@ def _menu_tail(ctx: ReaderContext, request: Request) -> bytes | None:
     With the menu off, reads are still recorded when readership is on, so the
     menu's "Reads are recorded" disclosure is appended on its own instead --
     the owner may hide the menu, not the fact that reads are tracked.
+
+    ``number`` is the version being shown (``None`` for the head route),
+    forwarded as ``version`` — the status block always names a version, and
+    reading it off ``ctx`` alone would show the head version even on a
+    numbered ``/v/{n}`` route.
     """
-    from app.instance_config import artifact_chat_enabled
+    from app.instance_config import artifact_chat_enabled, get_instance_brand_short
 
     pub = ctx.artifact
     if not pub.get("reader_menu"):
@@ -1556,6 +1614,26 @@ def _menu_tail(ctx: ReaderContext, request: Request) -> bytes | None:
             # same share-id addressing as Discuss.
             if pub.get("chat_enabled") and artifact_chat_enabled():
                 ask_url = origin + pages.ask_page_path(str(pub["share_id"]))
+    # The per-artifact deny-list (spec §8.5 v2): read tolerantly -- an
+    # unknown key (a row retired since the row was saved, or a stray value
+    # from direct DB access) is simply never matched by the menu script, not
+    # a reason to fail the whole document response.
+    from src.artifacts.reader_menu import READER_MENU_ITEMS
+
+    stored_hidden = pub.get("reader_menu_hidden") or []
+    hidden = [key for key in stored_hidden if isinstance(key, str) and key in READER_MENU_ITEMS]
+    # "Manage document": offered only to a caller who may actually manage
+    # this artifact right now -- the same ``at_least(..., "manage")`` rule
+    # the status bar's own "may_finalize" resolves through -- and never for
+    # a view-as (read-only) session, same as Discuss/Ask above.
+    manage_url: str | None = None
+    if ctx.actor is not None and not ctx.read_only:
+        from app.artifacts.access import at_least
+
+        if at_least(ctx.level, "manage"):
+            origin = main_origin()
+            if origin:
+                manage_url = origin + "/artifacts/" + quote(str(pub["id"]), safe="")
     tag = pages.reader_menu_script_tag(
         str(pub["share_id"]),
         readership_enabled=bool(pub.get("readership_enabled")),
@@ -1567,6 +1645,10 @@ def _menu_tail(ctx: ReaderContext, request: Request) -> bytes | None:
         expires_at=_iso_expiry(pub.get("expires_at")),
         discuss_url=discuss_url,
         ask_url=ask_url,
+        version=number if number is not None else pub.get("head_version"),
+        hidden=hidden,
+        manage_url=manage_url,
+        brand=get_instance_brand_short(),
     )
     return ("\n" + tag).encode("utf-8")
 
@@ -1861,7 +1943,7 @@ def _tail(ctx: ReaderContext, request: Request, number: int | None = None, *, he
     parts = [
         part
         for part in (
-            _menu_tail(ctx, request),
+            _menu_tail(ctx, request, number),
             _present_tail(ctx, head=head),
             _status_tail(ctx, number),
             _data_tail(ctx, number),

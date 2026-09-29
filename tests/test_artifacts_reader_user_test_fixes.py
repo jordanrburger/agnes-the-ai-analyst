@@ -19,6 +19,7 @@
 
 from __future__ import annotations
 
+import re
 import time
 from pathlib import Path
 
@@ -223,7 +224,12 @@ def test_sign_out_refuses_origin_null(reader):
     assert response.status_code == 403
 
 
-def test_the_reader_menu_offers_sign_out_only_to_a_signed_in_reader(reader, reader_state):
+def test_the_reader_menu_tag_still_discloses_signed_in(reader, reader_state):
+    """`data-signed-in` still rides the tag (other chrome, and a reader
+    inspecting the DOM, may care), but the menu itself no longer builds a
+    sign-out row from it (spec §8.5 v2 redesign, product decision): that row
+    was retired outright -- `/_signout` remains reachable directly, just not
+    linked from inside a document a reader might not trust."""
     from app.artifacts import pages
 
     assert 'data-signed-in="1"' in pages.reader_menu_script_tag(SHARE, signed_in=True)
@@ -231,7 +237,13 @@ def test_the_reader_menu_offers_sign_out_only_to_a_signed_in_reader(reader, read
     assert 'data-signed-in="0"' in reader.get(f"/p/{SHARE}", headers=HTML).text
     assert 'data-signed-in="1"' in _session(reader, ANALYST).get(f"/p/{SHARE}", headers=HTML).text
     js = (STATIC / "reader-menu.js").read_text()
-    assert '"/_signout?next="' in js
+    # Strip comments before asserting on CODE: the header comment above
+    # itself names `/_signout` while explaining that the route still works,
+    # which would otherwise false-positive this check.
+    code = re.sub(r"/\*.*?\*/", "", js, flags=re.DOTALL)
+    code = re.sub(r"^\s*//.*$", "", code, flags=re.MULTILINE)
+    assert "/_signout" not in code
+    assert "Sign out of the reader host" not in code
 
 
 # -- 4. the unlock form works in a browser ------------------------------------

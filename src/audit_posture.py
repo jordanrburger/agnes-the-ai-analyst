@@ -158,6 +158,13 @@ POSTURE: dict[str, str] = {
     # whether a job was actually force-finalized — more than the fallback
     # middleware could say (it never sees the response body's job details).
     "POST /api/admin/sharepoint/extraction/runs/{run_id}/cancel": "sharepoint_extraction_run.cancel",
+    # -- app.api.admin_processes (spec 2026-09-29) ------------------------------
+    # The handler writes its OWN row (log_safe) with the target, lane, the new
+    # request id and whether the serving process is itself a target.
+    "POST /api/admin/processes/restart": "process.restart.request",
+    # The scheduler's answer; the fallback middleware emits it with the
+    # request id from the path. App processes ack in the row directly.
+    "POST /api/admin/processes/restarts/{request_id}/ack": "process.restart.ack",
     # Per-connection override for extraction.facts.retry_mode (cost-levers
     # task, lever A). The handler writes its OWN row (log_safe) carrying the
     # requested value, the resolved value and its source — more than the
@@ -802,6 +809,11 @@ POSTURE: dict[str, str] = {
     "DELETE /api/admin/welcome-template": "welcome_template.reset",
     "POST /api/admin/welcome-template/preview": "welcome_template.preview",
     "PUT /api/admin/welcome-template": "welcome_template.update",
+    # -- app.api.web_telemetry (#2951 phase 1) ----------------------------------
+    # Client-measured chat journey timings — no content, no user id, one row
+    # of numbers per sample; there's nothing an admin needs to see PER
+    # request beyond what the aggregate read below already answers.
+    "POST /api/telemetry/web-journeys": "exempt:noise",
     # -- app.auth.mcp_oauth ----------------------------------------------------
     "POST /api/mcp/oauth/consent": "mcp_oauth.consent_decision",
     # -- app.auth.providers.email ----------------------------------------------
@@ -1113,6 +1125,12 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/sessions/views": "exempt:ui_support",
     "GET /api/admin/sessions/{username}/{session_file}/download": "session_download",
     "GET /api/admin/sessions/{username}/{session_file}/transcript": "session.transcript_view",
+    # -- app.api.admin_processes (spec 2026-09-29) ------------------------------
+    # Request history + this process's roles: ids, targets and timestamps,
+    # no data content.
+    "GET /api/admin/processes/restarts": "exempt:ui_support",
+    # The scheduler's once-per-tick poll for a newer restart request.
+    "GET /api/admin/processes/restart-signal": "exempt:noise",
     # -- app.api.admin_extraction (extraction observability, 2026-08-31 design §9) --
     # A1 is the source card's poll (3 s while a run is active, 30 s idle) and
     # returns run COUNTERS, no document content — the same class as
@@ -1224,6 +1242,9 @@ READ_POSTURE: dict[str, str] = {
     # Suggested-action chip telemetry (spec 2026-09-16 §1.4) — a cross-user
     # aggregate like chat-cost, so cataloged rather than exempt.
     "GET /api/admin/telemetry/next-actions": "usage.next_actions",
+    # Web-chat journey timings (#2951 phase 1) — a cross-user aggregate like
+    # chat-cost, so cataloged rather than exempt.
+    "GET /api/admin/telemetry/web-journeys": "usage.web_journeys",
     # -- app.api.admin_usage_summary --
     "GET /api/admin/telemetry/facets": "exempt:ui_support",
     "GET /api/admin/telemetry/kpis": "exempt:ui_support",
@@ -1418,6 +1439,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.data_packages --
     "GET /api/admin/data-packages": "exempt:ui_support",
     "GET /api/admin/data-packages/{pkg_id}": "exempt:ui_support",
+    "GET /api/admin/data-packages/overview": "exempt:ui_support",
     "GET /api/admin/data-packages/{pkg_id}/overview": "exempt:ui_support",
     # -- app.api.db_state --
     "GET /api/admin/db/job/{job_id}": "exempt:noise",
@@ -1438,6 +1460,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/graph/ingest-runs": "exempt:ui_support",
     "GET /api/graph/type-map": "exempt:ui_support",
     "GET /api/graph/{subject_id}/claims": "graph.claims",
+    # -- app.api.documentation --
+    "GET /api/documentation": "exempt:static",
+    "GET /api/documentation/{slug}": "exempt:static",
     # -- app.api.glossary --
     "GET /api/glossary": "exempt:ui_support",
     "GET /api/glossary/search": "exempt:ui_support",
@@ -1728,6 +1753,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/contribute-skill": "exempt:ui_support",
     "GET /admin/corporate-memory": "exempt:ui_support",
     "GET /admin/data-packages": "exempt:ui_support",
+    "GET /_legacy/admin/data-packages": "exempt:ui_support",
     "GET /admin/data-packages/new": "exempt:ui_support",
     "GET /admin/data-packages/{package_id}": "exempt:ui_support",
     "GET /_legacy/admin/data-packages/{package_id}": "exempt:ui_support",
@@ -1805,6 +1831,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /data-packages": "exempt:ui_support",
     "GET /dashboard": "exempt:ui_support",
     "GET /documentation/api": "exempt:ui_support",
+    "GET /documentation": "exempt:static",
+    "GET /documentation/{slug}": "exempt:static",
     "GET /first-time-setup": "exempt:ui_support",
     "GET /home": "exempt:ui_support",
     "GET /how-it-works": "exempt:ui_support",
@@ -2413,6 +2441,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_store_lint_audit": "run_store_lint_audit",
     "admin_store_lint_dismiss": "dismiss_store_lint_finding",
     "documentation_api": "exempt:static",  # reads a bundled markdown file, no self-call
+    "documentation_search": "exempt:static",  # GET /api/documentation — shipped user-guide pages
+    "documentation_get": "exempt:static",  # GET /api/documentation/{slug}
     "tool_docs": "exempt:static",  # reads TOOL_DOCS in-process, no self-call
     "list_contributed_skills": "exempt:ui_support",
     "contribute_skill": "contributed_skill.create",

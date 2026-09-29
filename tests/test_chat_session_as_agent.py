@@ -856,7 +856,9 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         assert "export function fillComposer(text, opts)" in js, "no shared prefill helper"
         block = js[js.index("export function fillComposer(text, opts)") :]
         block = block[: block.index("\n}\n")]
-        assert "el.value = text;" in block and "el.focus()" in block
+        # Assigned through the one programmatic setter (it resyncs the
+        # fold-comment note and drops a stale chip seed), then focused.
+        assert "_setComposerText(el, text);" in block and "el.focus()" in block
         assert "submitUserMessage" not in block, "the prefill helper sends"
         # A caret at the end for an ordinary prefill; a SELECTION only when the
         # caller names the span of a placeholder.

@@ -223,3 +223,26 @@ def test_open_in_full_chat_on_the_duckdb_backend_is_a_typed_501(api):
         api["client"].post("/api/chat/sessions/chat_nope/open-in-full-chat", headers=_auth(api["token"])).status_code
         == 404
     )
+
+
+def test_kill_can_skip_the_preview_token_revocation_and_reports_local_liveness(api, monkeypatch):
+    """`kill(..., revoke_preview_tokens=False)` is the narrow release
+    open-in-full-chat uses: leaving a companion is not a session end for
+    the reader's data-app previews. `is_live_here` says whether this
+    gateway holds the runner at all."""
+    import asyncio
+
+    mgr = api["client"].app.state.chat_manager
+    created = api["client"].post("/api/chat/sessions", json={"surface": "web"}, headers=_auth(api["token"])).json()
+    looked_up: list[str] = []
+
+    class _Users:
+        def get_by_email(self, email):
+            looked_up.append(email)
+
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _Users())
+    assert mgr.is_live_here(created["id"]) is False
+    asyncio.run(mgr.kill(created["id"], reason="test", revoke_preview_tokens=False))
+    assert looked_up == []
+    asyncio.run(mgr.kill(created["id"], reason="test"))
+    assert looked_up == [ANALYST["email"]]

@@ -158,6 +158,10 @@ class ArtifactCreate(BaseModel):
     comments_open: bool | None = None
     comments_visible: bool | None = None
     reader_menu: bool | None = None
+    # The per-item deny-list (``src/artifacts/reader_menu.py``): item keys to
+    # hide from the reader menu at creation. Omitted or ``null`` = the full
+    # menu.
+    reader_menu_hidden: list[str] | None = None
     password: str | None = None
     design_system: str | None = None
     queries: list[dict] | None = None
@@ -179,12 +183,27 @@ class VersionSubmit(BaseModel):
     note: str | None = Field(default=None, max_length=500)
     base_version: int
     design_system: str | None = None
-    queries: list[dict] | None = None
+    queries: list[dict] | None = Field(
+        default=None,
+        description=(
+            "Live-data bundle for this version. Omitted or null keeps the base "
+            "version's bundle (carried forward unchanged); [] removes it; a list "
+            "replaces it."
+        ),
+    )
     # Wave 3: the version's summary and keywords (``src/artifacts/summaries.py``
     # enforces the bounds and normalization; the loose caps here only stop an
     # absurd body before it reaches the service).
     summary: str | None = Field(default=None, max_length=4000)
     keywords: list[str] | None = Field(default=None, max_length=200)
+    require_head: bool = Field(
+        default=False,
+        description=(
+            "Refuse with 409 base_not_head (naming head_version) when base_version is no "
+            "longer the latest version — for edits that must not overwrite a publish that "
+            "landed meanwhile. Off by default: a non-head base is otherwise accepted."
+        ),
+    )
 
     def content(self) -> dict:
         return _content_of(self.html, self.markdown, self.markdown_source)
@@ -205,6 +224,11 @@ class SettingsUpdate(BaseModel):
     title: str | None = None
     status: Literal["draft", "final"] | None = None
     reader_menu: bool | None = None
+    # The per-item deny-list (``src/artifacts/reader_menu.py``): the item
+    # keys to hide from the reader menu. ``[]`` (falls through the ``v is
+    # not None`` filter below unharmed, since ``[]`` is not ``None``) clears
+    # it back to the full menu; an omitted key leaves it untouched.
+    reader_menu_hidden: list[str] | None = None
     instance_audience: Literal["everyone", "shared"] | None = None
     comments_open: bool | None = None
     comments_visible: bool | None = None
@@ -529,6 +553,7 @@ def create_artifact(body: ArtifactCreate, user: Any = Depends(get_current_user),
             comments_open=True if body.comments_open is None else body.comments_open,
             comments_visible=True if body.comments_visible is None else body.comments_visible,
             reader_menu=cfg["reader_menu_default"] if body.reader_menu is None else body.reader_menu,
+            reader_menu_hidden=body.reader_menu_hidden,
             password=body.password,
             design_system_ref=body.design_system,
             queries=body.queries,
@@ -676,6 +701,7 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
             queries=body.queries,
             summary=body.summary,
             keywords=body.keywords,
+            require_head=body.require_head,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc

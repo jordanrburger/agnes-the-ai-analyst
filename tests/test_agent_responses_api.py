@@ -204,6 +204,48 @@ def test_agent_pat_for_matching_agent_succeeds(env, monkeypatch):
     assert r.json()["answer"] == "pat answer"
 
 
+def test_shared_agent_slug_from_list_resolves_for_grantee(env, monkeypatch):
+    """TEAG-220: a grantee who reads `slug` off `GET /api/v1/agents` and
+    passes it straight to `/responses` must not 404. A shared row's real
+    slug only means anything in the OWNER's slug namespace
+    (`AgentsRepository.get_by_slug` is scoped `(owner_user_id, slug)`), so
+    `agent_list` substitutes the agent's id for `slug` on any row the caller
+    does not own — the shape `get_runnable_by_slug`'s own docstring already
+    promised but `_serialize` never delivered. Round-trips through the real
+    listing endpoint, not a hand-built id, so a regression on either side
+    shows up here."""
+    _patch_run_one_shot(monkeypatch, answer="shared answer")
+
+    from src.db import get_system_db
+    from src.repositories.resource_grants import ResourceGrantsRepository
+    from src.repositories.user_group_members import UserGroupMembersRepository
+    from src.repositories.user_groups import UserGroupsRepository
+
+    conn = get_system_db()
+    groups = UserGroupsRepository(conn)
+    grp = groups.create(name="teag-220-share-grp", description="test", created_by="test")
+    members = UserGroupMembersRepository(conn)
+    members.add_member("owner1", grp["id"], source="admin", added_by="test")
+    members.add_member("other1", grp["id"], source="admin", added_by="test")
+    grants = ResourceGrantsRepository(conn)
+    grants.create(grp["id"], "agent", env["agent_id"], assigned_by="owner1")
+    grants.create(grp["id"], "chat", "chat", assigned_by="test")
+    conn.close()
+
+    listed = env["client"].get("/api/v1/agents", headers=_auth(env["other_token"])).json()["data"]
+    shared_row = next(a for a in listed if a["id"] == env["agent_id"])
+    assert shared_row["mine"] is False
+    assert shared_row["slug"] == env["agent_id"]  # never the owner's private "support-bot"
+
+    r = env["client"].post(
+        f"/api/v1/agents/{shared_row['slug']}/responses",
+        json={"input": "hi"},
+        headers=_auth(env["other_token"]),
+    )
+    assert r.status_code == 200, r.text
+    assert r.json()["answer"] == "shared answer"
+
+
 def test_missing_chat_grant_returns_403(env, monkeypatch):
     """`other1` has no `user_group_members` row at all — `can_access`
     returns False with zero setup needed (see `app.auth.access._user_group_ids`:
@@ -707,11 +749,10 @@ def test_a_job_whose_turn_failed_reads_as_failed_with_a_structured_error(env, mo
         headers=_auth(env["owner_token"]),
     )
     job_id = r.json()["job_id"]
-    from src.repositories import jobs_repo
-
     import json as _json
 
     from app.worker.kinds import TURN_FAILED_ERROR_PREFIX
+    from src.repositories import jobs_repo
 
     claimed = jobs_repo().claim_next(kinds=["agent_response"], worker_id="w1")
     err = {"code": "run_budget_exhausted", "message": "budget spent", "session_id": "s1", "usage": {}}

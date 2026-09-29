@@ -124,6 +124,29 @@ def test_update_settings_whitelists_fields(repo):
         repo.update_settings(row["id"], next_version=99)
 
 
+def test_reader_menu_hidden_defaults_to_empty_list(repo):
+    row = _mk(repo)
+    assert row["reader_menu_hidden"] == []
+
+
+def test_create_accepts_an_explicit_reader_menu_hidden(repo):
+    # The repository stores the list verbatim (canonicalization is the
+    # service's job via ``normalize_reader_menu_hidden``, not the repo's).
+    row = _mk(repo, reader_menu_hidden=["markdown", "versions"])
+    assert row["reader_menu_hidden"] == ["markdown", "versions"]
+    assert repo.get(row["id"])["reader_menu_hidden"] == ["markdown", "versions"]
+
+
+def test_update_settings_round_trips_reader_menu_hidden(repo):
+    row = _mk(repo)
+    updated = repo.update_settings(row["id"], reader_menu_hidden=["chat", "about"])
+    assert updated["reader_menu_hidden"] == ["chat", "about"]
+    assert repo.get(row["id"])["reader_menu_hidden"] == ["chat", "about"]
+    # Clearing back to the empty list (show everything) round-trips too.
+    cleared = repo.update_settings(row["id"], reader_menu_hidden=[])
+    assert cleared["reader_menu_hidden"] == []
+
+
 def test_setting_a_password_bumps_the_epoch(repo):
     """The epoch is what invalidates already-issued unlock cookies, so it must
     move on BOTH set and clear — a cleared password that left old grants

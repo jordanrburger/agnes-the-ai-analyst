@@ -80,6 +80,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -618,6 +619,33 @@ The chat lifts this block out of your reply and renders it as provenance next
 to the answer; it never appears as text. Never report a number whose origin
 you cannot name — when no tool call backs a figure, say so in the answer.
 """
+
+
+#: A line that OPENS a ```sources fence — what a prompt teaching the block
+#: shows the model. A passing mention ("never write ```sources here") is not
+#: the contract, so an inline occurrence does not count. Anchored per line,
+#: no nested quantifiers: linear over operator-authored text.
+_SOURCES_FENCE_LINE = re.compile(r"^[ \t]*```sources[ \t]*$", re.MULTILINE)
+
+
+def ensure_provenance_rails(claude_md: str) -> str:
+    """``claude_md`` with :data:`PROVENANCE_RAILS` appended when it does not
+    already ask for the ```sources block.
+
+    The renderer, the verdict and the push-sink strip are platform chrome and
+    run on every answer, but the instruction to write the block lived only
+    in text the platform authors. A workspace whose ``CLAUDE.md`` comes from
+    elsewhere — an operator's git template in override mode, which ships
+    verbatim, or an admin's editor-mode prompt — never learned it, so every
+    answer with a table in it rendered "Sources — none declared" while the
+    prose said "Source: …" one line above. A prompt that already carries the
+    block (the shipped template, a persona built by :func:`build_profile`,
+    an operator who copied the section) is returned unchanged, so no carrier
+    ends up with the contract twice.
+    """
+    if _SOURCES_FENCE_LINE.search(claude_md):
+        return claude_md
+    return claude_md.rstrip("\n") + "\n" + PROVENANCE_RAILS
 
 
 def _facts_rails_enabled() -> bool:

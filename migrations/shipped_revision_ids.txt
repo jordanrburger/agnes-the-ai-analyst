@@ -225,4 +225,8 @@
 0169_usage_telemetry_state
 0170_artifact_chat
 0171_chat_profile_context
-0172_agent_runs_trigger_index
+0172_web_journey_samples
+0173_artifact_reader_menu_hidden
+0174_process_restart_requests
+0175_google_group_sync_state
+0176_agent_runs_trigger_index

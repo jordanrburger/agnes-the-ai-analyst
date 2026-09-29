@@ -562,6 +562,20 @@ def test_update_with_queries_file(runner, api, tmp_path):
     assert api.calls[-1][2]["json"]["queries"] == [{"name": "rev", "sql": "SELECT 1"}]
 
 
+def test_update_require_head_sends_the_flag(runner, api, tmp_path):
+    html = tmp_path / "r.html"
+    html.write_text("<h1>hi</h1>")
+    api.route("POST", "/api/artifacts/p1/versions", httpx.Response(201, json={"number": 2, "state": "live"}))
+    result = runner.invoke(
+        app, ["artifact", "update", "p1", "--html", str(html), "--base-version", "1", "--require-head"]
+    )
+    assert result.exit_code == 0, result.output
+    assert api.calls[-1][2]["json"]["require_head"] is True
+    result = runner.invoke(app, ["artifact", "update", "p1", "--html", str(html), "--base-version", "1"])
+    assert result.exit_code == 0, result.output
+    assert "require_head" not in api.calls[-1][2]["json"]
+
+
 def test_data_shows_manifest(runner, api):
     api.route(
         "GET",
@@ -1225,6 +1239,39 @@ def test_settings_rejects_an_unknown_presentation(runner, api):
     assert result.exit_code == 2
 
 
+def test_settings_reader_menu_hide_sends_a_comma_split_list(runner, api):
+    api.route(
+        "PATCH",
+        "/api/artifacts/p1",
+        httpx.Response(200, json={"id": "p1", "reader_menu_hidden": ["versions", "markdown"]}),
+    )
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--reader-menu-hide", "versions, markdown"])
+    assert result.exit_code == 0, result.output
+    patch_call = next(c for c in api.calls if c[0] == "PATCH")
+    assert patch_call[2]["json"] == {"reader_menu_hidden": ["versions", "markdown"]}
+    assert "reader_menu_hidden=['versions', 'markdown']" in result.output
+
+
+def test_settings_reader_menu_hide_empty_string_clears_it(runner, api):
+    api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1", "reader_menu_hidden": []}))
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--reader-menu-hide", ""])
+    assert result.exit_code == 0, result.output
+    patch_call = next(c for c in api.calls if c[0] == "PATCH")
+    assert patch_call[2]["json"] == {"reader_menu_hidden": []}
+
+
+def test_settings_reader_menu_hide_unknown_key_surfaces_server_error(runner, api):
+    api.route(
+        "PATCH",
+        "/api/artifacts/p1",
+        httpx.Response(
+            422, json={"detail": {"error": "invalid_reader_menu_item", "message": "not a reader menu item: 'bogus'"}}
+        ),
+    )
+    result = runner.invoke(app, ["artifact", "settings", "p1", "--reader-menu-hide", "bogus"])
+    assert result.exit_code != 0
+
+
 def test_settings_expires_sets_the_date(runner, api):
     api.route("PATCH", "/api/artifacts/p1", httpx.Response(200, json={"id": "p1", "status": "final"}))
     result = runner.invoke(app, ["artifact", "settings", "p1", "--status", "final", "--expires", "2026-12-31"])
@@ -1687,3 +1734,60 @@ def test_query_with_no_rows_still_prints_the_header(runner, api):
     result = runner.invoke(app, ["artifact", "query", "p1", "q1"])
     assert result.exit_code == 0, result.output
     assert "month\tvalue" in result.output
+
+
+# ---------------------------------------------------------------------------
+# the artifact's name and link on read / query (#2983)
+# ---------------------------------------------------------------------------
+# A docker-run agent sees only this stdout, and it cited the artifact as the
+# id it was handed. The header names it and links it so the model can write
+# `[title](url)`; a server that predates the field prints nothing extra.
+
+
+def test_read_prints_the_title_and_link_ahead_of_the_notice(runner, api):
+    from src.artifacts.agent_access import UNTRUSTED_CONTENT_NOTICE
+
+    page = {
+        **_READ_PAGE,
+        "title": "Infra cost, last 6 months",
+        "share_id": "shr_1",
+        "url": "https://a.example.com/p/shr_1",
+    }
+    api.route("GET", "/api/artifacts/p1/content", httpx.Response(200, json=page))
+    result = runner.invoke(app, ["artifact", "read", "p1"])
+    assert result.exit_code == 0, result.output
+    lines = _fenced_lines(result.stdout)
+    assert lines[0] == "Artifact: Infra cost, last 6 months (v3)"
+    assert lines[1] == "Link: https://a.example.com/p/shr_1"
+    assert lines[2] == UNTRUSTED_CONTENT_NOTICE
+
+
+def test_read_raw_stays_byte_exact_whatever_the_server_names(runner, api):
+    page = {**_READ_PAGE, "title": "T", "url": "https://a.example.com/p/shr_1"}
+    api.route("GET", "/api/artifacts/p1/content", httpx.Response(200, json=page))
+    assert runner.invoke(app, ["artifact", "read", "p1", "--raw"]).output == "hello"
+
+
+def test_query_names_the_artifact_on_stderr_and_keeps_stdout_tsv(runner, api):
+    body = {
+        "artifact_id": "p1",
+        "title": "Infra cost",
+        "share_id": "shr_1",
+        "url": "https://a.example.com/p/shr_1",
+        "name": "q",
+        "mode": "shared",
+        "columns": ["m", "v"],
+        "rows": [["2026-01", 1]],
+        "row_count": 1,
+        "truncated": False,
+        "refreshed_at": "2026-09-28T10:00:00Z",
+        "description": None,
+        "error": None,
+    }
+    api.route("GET", "/api/artifacts/p1/data/q", httpx.Response(200, json=body))
+    result = runner.invoke(app, ["artifact", "query", "p1", "q"])
+    assert result.exit_code == 0, result.output
+    assert result.stdout == "m\tv\n2026-01\t1\n"
+    assert "Artifact: Infra cost" in result.stderr
+    assert "Link: https://a.example.com/p/shr_1" in result.stderr
+    assert "as of 2026-09-28T10:00:00Z" in result.stderr

@@ -1987,7 +1987,7 @@
      event — it touched your work — and they were being reported in three
      places, in three registers, about different fields: a grey sentence on
      the message, a link row underneath it, and a bordered card below that.
-     "Undo — put the description back" sat directly above "Keep mine" with
+     "Undo — put the description back" sat directly above "Keep current" with
      nothing saying they were about different things.
 
      One container now, with two kinds of row. Each row names its own field
@@ -2036,7 +2036,6 @@
   /* A field this turn OFFERS to write, and did not. */
   function proposedRowHtml() {
     var what = fieldWords(convOffer.names);
-    var many = convOffer.names.length > 1;
     var proposed = convOffer.fields.body;
     var peek = proposed ? offerPeek(proposed) : '';
     var long = proposed && proposed.split('\n').length > OFFER_INLINE_LINES;
@@ -2046,12 +2045,14 @@
         '<p class="ag-turn-line"><span class="ag-turn-src">' + esc(convOffer.file || 'That file') +
           '</span> would rewrite ' + esc(what) + '.' +
           (proposed ? ' <span class="ag-turn-size">' + esc(sizeOf(proposed)) + '</span>' : '') + '</p>' +
-        '<p class="ag-turn-sub">' + (many ? 'Yours are' : 'Yours is') + ' untouched until you choose.</p>' +
+        '<p class="ag-turn-sub">What\u2019s there now stays until you choose.</p>' +
         peek +
         '<div class="ag-turn-acts">' +
           '<button type="button" class="ag-offer-act ag-offer-act--go" data-sk-offer="take">' +
-            'Replace ' + esc(what) + '</button>' +
-          '<button type="button" class="ag-offer-act" data-sk-offer="keep">Keep mine</button>' +
+            /* The sentence above names the fields; several of them repeated on
+               the button pushed "Keep current" onto a line of its own. */
+            (convOffer.names.length > 1 ? 'Replace all' : 'Replace ' + esc(what)) + '</button>' +
+          '<button type="button" class="ag-offer-act" data-sk-offer="keep">Keep current</button>' +
           (long
             ? '<button type="button" class="ag-turn-link ag-turn-link--end" data-sk-peek ' +
               'aria-expanded="' + (peekOpen ? 'true' : 'false') + '">' +
@@ -2070,7 +2071,7 @@
         '<p class="ag-turn-line">' +
           (convOffer.viaUndo
             ? 'Put ' + esc(fieldWords(convOffer.names)) + ' back. '
-            : 'Kept yours. ') +
+            : 'Kept what was there. ') +
           (convOffer.file ? 'The version from <span class="ag-turn-src">' + esc(convOffer.file) + '</span>' : 'That version') +
           ' is still here.</p>' +
         '<div class="ag-turn-acts">' +
@@ -2331,7 +2332,7 @@
     /* A proposal that has just arrived has to be somewhere the reader can
        act on it. Below ~900px the layout is one column and the whole page
        scrolls, so a card appearing under a long transcript puts Replace and
-       Keep mine off the bottom of the screen — a decision the reader cannot
+       Keep current off the bottom of the screen — a decision the reader cannot
        see they have been asked to make. Only on APPEARANCE: scrolling the
        page on every repaint would yank them around mid-read. */
     if (convOfferArrived) {
@@ -4559,7 +4560,7 @@
         if (back.offer) {
           convOffer = back.offer;
           convOffer.dismissed = true;
-          /* Reached by UNDO, not by "Keep mine". Without this the shut row
+          /* Reached by UNDO, not by "Keep current". Without this the shut row
              said "Kept yours. The version from runbook.md is still here."
              directly beside "Put the instructions back." — two sentences
              about one event, one of them describing a decision the author

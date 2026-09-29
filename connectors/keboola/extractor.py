@@ -760,13 +760,15 @@ def materialize_query(
                     # misdetect the escape char on cells holding embedded
                     # JSON/SQL text with their own quoting, producing a false
                     # `CSV Error on Line: N` — pinning removes the guesswork.
+                    # Sliced exports may mix a synthesized CRLF header with
+                    # LF data rows; strict sniffing rejects that valid content.
                     safe_csv = str(csv_path).replace("'", "''")
                     safe_tmp = str(tmp_parquet).replace("'", "''")
                     conv = _open_consolidation_conn()
                     try:
                         conv.execute(
                             f"COPY (SELECT * FROM read_csv('{safe_csv}', "
-                            f"all_varchar=true, max_line_size=67108864, "
+                            f"all_varchar=true, max_line_size=67108864, strict_mode=false, "
                             f"quote='\"', escape='\"')) "
                             f"TO '{safe_tmp}' (FORMAT PARQUET, "
                             f"ROW_GROUP_SIZE_BYTES '{_ROW_GROUP_TARGET_BYTES_SQL}')"

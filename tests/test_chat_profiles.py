@@ -79,3 +79,21 @@ def test_artifact_discuss_profile_is_registered_and_takes_context():
     assert "artifact_read" in p.claude_md
     assert "artifact_comment" in p.claude_md
     assert profile_takes_context(ARTIFACT_DISCUSS_SLUG) is True
+
+
+def test_the_artifact_personas_cite_by_title_and_link_never_by_bare_id():
+    """#2983: handed only an id, the model cited the artifact as that id in
+    inline code. Both artifact personas (and their skills) now say to write
+    `[title](url)` from the tool result, and that the title is author text."""
+    for slug in ("artifact-discuss", "artifact-companion"):
+        p = get_profile(slug)
+        assert p is not None
+        for text in (p.claude_md, p.skill_body):
+            assert "[title](url)" in text, f"{slug}: no link-by-title rule"
+            # review on #3017: `url` is null without a configured reader host;
+            # the fallback is the title and version as text — still never
+            # the bare id.
+            assert "`url` is null" in text, f"{slug}: no rule for a result without a link"
+            assert "`title (vN)`" in text, f"{slug}: the no-link fallback must be title + version"
+            assert "never" in text and "bare id" in text, f"{slug}: does not forbid the bare id"
+            assert "`title`" in text and "`url`" in text, f"{slug}: does not name the result fields"

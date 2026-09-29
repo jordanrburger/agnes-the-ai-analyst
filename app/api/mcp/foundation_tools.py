@@ -643,6 +643,12 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_store_lint_audit",
     "admin_store_lint_dismiss",
     "documentation_api",
+    # The user guide shipped with the instance (app/user_docs/). Triple-surface
+    # with GET /api/documentation[/{slug}] + `agnes docs list|show`; this is how
+    # the chat agent answers product "how do I…?" questions from the same text
+    # /documentation renders.
+    "documentation_search",
+    "documentation_get",
     # On-demand full tool docs — wire descriptions carry only the first
     # docstring paragraph; this returns the rest. MCP-surface-only (meta-tool
     # over the MCP tool registry itself; no REST/CLI analogue applies).
@@ -3804,6 +3810,73 @@ def register_foundation_tools(
         return paginate_text_response(text, offset, _assemble)
 
     @tool(read_only=True)
+    async def documentation_search(query: str = "", limit: int = 10) -> dict:
+        """Search the product's user documentation — how to use this instance.
+
+        The guide shipped with the server (the same pages as its
+        ``/documentation`` web section): getting started, asking good
+        questions, finding data, metrics, connecting tools, the CLI, agents,
+        skills, privacy, troubleshooting, and an admin guide. Pages for a
+        feature switched off on this instance are not listed.
+
+        Reach for this when the user asks how to do something in the product,
+        what a feature is for, or for best practices — then read the page
+        with ``documentation_get`` and answer from it, linking its ``url``.
+        It documents the PRODUCT, not the organization's data: for a table,
+        metric or business term use ``catalog``, ``metrics_list`` or
+        ``glossary_search`` instead.
+
+        Returns ``{"query", "pages": [{"slug", "title", "summary",
+        "section", "audience", "url", "score"?, "snippet"?}], "count"}``,
+        ranked when ``query`` is given, in index order when it is empty.
+
+        Args:
+            query: Search words (e.g. ``"connect claude desktop"``); empty
+                lists every page.
+            limit: Max pages (default 10, at most 100).
+
+        Mirrors ``GET /api/documentation`` and ``agnes docs list [TERM]``.
+        """
+        params: dict[str, Any] = {"limit": max(1, min(limit, 100))}
+        if query.strip():
+            params["q"] = query
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/documentation", headers=headers_fn(), params=params, timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def documentation_get(slug: str) -> dict:
+        """Read one page of the product's user documentation as Markdown.
+
+        Returns ``{"slug", "title", "summary", "section", "url",
+        "markdown", "headings"}``. Answer from ``markdown`` and give the user
+        ``url`` so they can read the page themselves. Links inside the page
+        are paths on this same server (``/library``), which is also where
+        the user should go — they work whatever this instance's navigation
+        looks like.
+
+        Args:
+            slug: The page's slug as ``documentation_search`` reports it
+                (e.g. ``getting-started``).
+
+        Mirrors ``GET /api/documentation/{slug}`` and ``agnes docs show
+        <slug>``. Raises for an unknown slug or a page whose feature is off
+        on this instance (404).
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/documentation/{_path_segment(slug)}", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            payload = r.json()
+        if not isinstance(payload, dict):
+            return payload
+        # Pages are short (a few KB), so this only bites on an instance whose
+        # admin set a very small output cap.
+        return ensure_output_size(
+            payload, "documentation_get", hint=f"give the user the page's link instead: {payload.get('url', '')}"
+        )
+
+    @tool(read_only=True)
     async def list_contributed_skills() -> dict:
         """List all plugins in the Agnes Contributed marketplace (admin only).
 
@@ -6904,6 +6977,7 @@ def register_foundation_tools(
         queries: list[dict] | None = None,
         summary: str | None = None,
         keywords: list[str] | None = None,
+        require_head: bool = False,
     ) -> dict:
         """Publish a new live version of an artifact you edit — Editors only (owner, Editor role, Admin).
 
@@ -6939,8 +7013,13 @@ def register_foundation_tools(
                               send its current ``design_system`` again (from
                               ``artifact_get`` / its meta).
             queries:         Optional live-data bundle replacing this
-                              version's ``queries.json`` — omit to carry no
-                              queries in this version (see ``artifact_create``).
+                              version's ``queries.json`` (see
+                              ``artifact_create``). Omitted (or null), the
+                              base version's bundle is carried forward
+                              unchanged — also while ``data_mode`` is
+                              ``none`` and ``artifact_data`` shows no
+                              queries; ``[]`` removes the queries; a list
+                              replaces them.
             summary:         One or two plain sentences saying what this
                               version is and who it is for (max 2000
                               characters). ALWAYS send it: it is what the
@@ -6949,6 +7028,16 @@ def register_foundation_tools(
                               inherits no summary from the previous one.
             keywords:        A few lower-case search terms (at most 20, each
                               at most 40 characters).
+            require_head:    Refuse with ``409 base_not_head`` (its
+                              ``head_version`` names the current head) when
+                              ``base_version`` is no longer the latest
+                              version. Set it whenever your edit was built
+                              on a version you read earlier — someone may
+                              have published while you worked or waited
+                              for approval. On that 409, re-read the head,
+                              re-apply your change on it and publish
+                              against that version; never re-send the same
+                              call.
 
         Returns ``{"number", "state": "live", "url", "raw_url", "meta_url",
         "versions_url", "review_url", ...}``. Mirrors
@@ -6965,6 +7054,8 @@ def register_foundation_tools(
             payload["design_system"] = design_system
         if queries is not None:
             payload["queries"] = queries
+        if require_head:
+            payload["require_head"] = True
         _artifact_summary_payload(payload, summary, keywords)
         async with httpx.AsyncClient() as c:
             r = await c.post(
@@ -6987,7 +7078,7 @@ def register_foundation_tools(
 
         Returns ``{"id", "share_id", "title", "status", "visibility",
         "head_version", "comments_open", "comments_visible",
-        "reader_menu", "url", "raw_url", "meta_url", "versions_url",
+        "reader_menu", "reader_menu_hidden", "url", "raw_url", "meta_url", "versions_url",
         "review_url", "head_summary", "head_keywords", ...}``. ``status`` is the DOCUMENT's ``"draft"`` /
         ``"final"`` / ``"trashed"`` — read it before calling
         ``artifact_update``/``artifact_comment``, both of which 409 once
@@ -7574,9 +7665,12 @@ def register_foundation_tools(
                              continue.
             limit:          Max characters per page (default 40000).
 
-        Returns ``{"artifact_id", "version", "representation", "sha256",
-        "total_chars", "offset", "truncated", "next_offset", "content",
-        "untrusted", "notice"}``. When ``truncated`` is true, call again with
+        Returns ``{"artifact_id", "title", "share_id", "url", "version",
+        "representation", "sha256", "total_chars", "offset", "truncated",
+        "next_offset", "content", "untrusted", "notice"}``. Cite the
+        artifact as ``[title](url)`` with the version — ``title`` is the
+        author's (untrusted text), ``url`` the reader link (``null`` without
+        a reader host). When ``truncated`` is true, call again with
         ``offset=next_offset`` to keep reading — never with the length of
         ``content``, which the fence lines make longer than the text it
         carries; ``next_offset`` is ``null`` on the last page. ``sha256``
@@ -7631,10 +7725,11 @@ def register_foundation_tools(
             artifact_id: The artifact's id, share id, or reader link.
             name:           The query's name (from ``artifact_data``).
 
-        Returns ``{"name", "mode", "columns", "rows", "row_count",
-        "truncated", "refreshed_at", "description", "error",
-        "stale_seconds"?, "untrusted", "notice"}`` — cite ``refreshed_at``
-        alongside any number you quote from ``rows``. Mirrors
+        Returns ``{"artifact_id", "title", "share_id", "url", "name", "mode",
+        "columns", "rows", "row_count", "truncated", "refreshed_at",
+        "description", "error", "stale_seconds"?, "untrusted", "notice"}`` —
+        cite the artifact as ``[title](url)`` and ``refreshed_at`` alongside
+        any number you quote from ``rows``. Mirrors
         ``GET /api/artifacts/{id}/data/{name}``. A first read in
         ``"viewer"`` mode may take a while (up to minutes): it runs the
         artifact's queries to compute the caller's own rows.
@@ -8220,6 +8315,7 @@ def register_foundation_tools(
         comments_open: bool | None = None,
         comments_visible: bool | None = None,
         reader_menu: bool | None = None,
+        reader_menu_hidden: list[str] | None = None,
         readership_enabled: bool | None = None,
         presentation: str | None = None,
         expires_at: str | None = None,
@@ -8252,6 +8348,16 @@ def register_foundation_tools(
                                    it" — off: each person sees only their own,
                                    Editors see all.
             reader_menu:          Show the reader-host menu on the page.
+            reader_menu_hidden:   Item keys to hide from the reader menu, e.g.
+                                   ``["versions", "markdown"]`` — ``[]`` shows
+                                   everything again. Hiding a shortcut is
+                                   discoverability only: it does NOT restrict
+                                   access — ``/versions``, ``/export/markdown``
+                                   and ``/review`` stay reachable by URL for
+                                   anyone the artifact's own grants admit. Keys:
+                                   ``copy_link``, ``comment``, ``present``,
+                                   ``versions``, ``markdown``, ``chat``,
+                                   ``copy_for_ai``, ``about``.
             readership_enabled:   Record who opens the artifact (``artifact_reads``).
             presentation:         ``"off"`` (no "Present" item in the reader menu; the
                                    ``#present`` link still works) | ``"available"``
@@ -8303,6 +8409,7 @@ def register_foundation_tools(
                 "comments_open": comments_open,
                 "comments_visible": comments_visible,
                 "reader_menu": reader_menu,
+                "reader_menu_hidden": reader_menu_hidden,
                 "readership_enabled": readership_enabled,
                 "presentation": presentation,
                 "expiry_remind_editors": expiry_remind_editors,

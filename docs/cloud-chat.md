@@ -1504,10 +1504,14 @@ trace (#2691). Since contract `6` the image also carries `libreoffice-impress`
 and `poppler-utils`: the workspace `CLAUDE.md` teaches the agent to render a
 `.pptx` it authored to PNG (`soffice --headless --convert-to pdf` then
 `pdftoppm -png`) and look at it before delivering, and on an older image
-`soffice: command not found` silently skips that self-review step. After
-upgrading Agnes, rebuild the image —
+`soffice: command not found` silently skips that self-review step. Since
+contract `7` the image also carries `libreoffice-writer` and
+`libreoffice-calc`: the same `soffice` conversion now also has the components
+needed to convert a `.docx`/`.xlsx` the agent authored, where an older image
+only had the Impress component installed for `.pptx`. After upgrading Agnes,
+rebuild the image —
 `docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox`
-— and confirm the contract label reads `6`:
+— and confirm the contract label reads `7`:
 `docker inspect -f '{{ index .Config.Labels "agnes.chat-sandbox.contract" }}'`.
 
 ### Per-user workspace size
