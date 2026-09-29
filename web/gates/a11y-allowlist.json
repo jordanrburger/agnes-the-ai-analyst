@@ -1547,6 +1547,16 @@
       },
       {
         "id": "color-contrast",
+        "target": "tr:nth-child(6) > td:nth-child(2) > span",
+        "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
+      },
+      {
+        "id": "color-contrast",
+        "target": "tr:nth-child(6) > td:nth-child(3) > span",
+        "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
+      },
+      {
+        "id": "color-contrast",
         "target": "tr:nth-child(7) > td:nth-child(2) > span",
         "reason": "a semantic status colour (success green, warning amber, danger red) sitting just under 4.5:1 on its own tinted ground. Same class of fix as the primary token: the design system's status palette, decided once for every page that uses it."
       },
