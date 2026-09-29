@@ -34,7 +34,11 @@ wants to do before approving. Denying is always safe: {{ brand }} stops that
 action and tells you.
 
 If your connection drops while you send, the message is marked **Not sent**
-with a **Resend** button, so nothing you typed is lost.
+with a **Resend** button, so nothing you typed is lost. When you send into a
+conversation that is still reconnecting, your text stays in the message box,
+dimmed, until the connection is back; if it does not come back, the text is
+still there to send again. What you are typing is also kept if you reload the
+page in the same browser tab.
 
 ## The chats list
 
