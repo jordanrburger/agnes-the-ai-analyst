@@ -210,7 +210,9 @@ console.log(JSON.stringify({ secondLine, firstLine, column, measured }));
     assert out["measured"] == 18  # six words per capture, three captures — every word measured once
 
 
-def test_a_node_over_the_measurement_budget_is_excluded_not_taken_whole():
+def test_a_node_over_the_measurement_budget_is_excluded_but_later_nodes_still_measure():
+    """A single long node over the budget is skipped WITHOUT consuming the
+    budget: the short node inside the same box after it keeps its words."""
     out = _node(
         r"""
 const para = new El('p', {}, new Rect(0, 0, 300, 40));
@@ -225,8 +227,8 @@ drag(0, 0, 300, 40);
 console.log(JSON.stringify({ text: last().text }));
 """
     )
-    # 2001 words exceed the 2000-measurement budget: that node is dropped; the small one, arriving after the budget is spent, too.
-    assert out["text"] == ""
+    # 2001 words exceed the 2000-measurement budget: that node is excluded; the short one after it is still measured and kept.
+    assert out["text"] == "tiny line"
 
 
 def test_a_region_over_many_bound_panels_names_the_ten_it_covers_most_and_counts_the_rest():

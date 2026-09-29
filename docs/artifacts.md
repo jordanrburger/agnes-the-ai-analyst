@@ -2297,9 +2297,9 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   chip), `section`, `query`/`queries`, `queries_omitted`, `keys`,
   `bindings_declared_by`, `chart`, `rect`, `data` (the resolved rows),
   `dropped_queries` — then the question.
-  counts and lengths only (kind, text chars, queries asked/resolved, rows,
-  keys, images and their bytes, image errors), never a key, a row or a
-  byte of an image.
+  counts and lengths only (`kind`, `version`, `verified`, `text_chars`,
+  `queries` asked / `queries_resolved`, `rows`, `keys` — exactly
+  `GroundedRich.audit_params`), never a key or a row.
 - *The chat.* A `BuilderPreview` session created with
   `{profile: "artifact-companion", profile_context: {artifact_id: <ref as
   given>, version: <n>}}` on the web surface, no `agent_slug` (a pinned

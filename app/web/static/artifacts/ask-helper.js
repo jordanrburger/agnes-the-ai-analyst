@@ -639,13 +639,14 @@
   /* The words of one text node whose own rectangles intersect `rect` — a
      node that merely OVERLAPS the box (a paragraph the box clips one line
      of) contributes only the words inside it. `rectsFor(start, end)`
-     measures one word; `budget.left` bounds the measurements per capture
-     and, once it is spent, the node is EXCLUDED (null) rather than taken
-     whole — never more text than the reader boxed. */
+     measures one word; `budget.left` bounds the measurements per capture.
+     A node that would need more measurements than are left is EXCLUDED
+     (null) — never taken whole, and WITHOUT spending what is left, so a
+     single long paragraph does not silence every node after it. */
   function wordsInRect(value, rect, rectsFor, budget) {
     var spans = wordSpans(value);
     if (!spans.length) { return ""; }
-    if (spans.length > budget.left) { budget.left = 0; return null; }
+    if (spans.length > budget.left) { return null; }
     var picked = [];
     for (var w = 0; w < spans.length; w++) {
       budget.left -= 1;

@@ -388,5 +388,6 @@ console.log(JSON.stringify({ spans: wordSpans('  a  bb ccc '), a, left: b1.left,
         {"start": 8, "end": 11, "word": "ccc"},
     ]
     assert out["a"] == "gamma delta" and out["left"] == 96
-    assert out["short"] is None and out["left2"] == 0
+    # Over the budget: excluded, and the budget is NOT spent on the refusal.
+    assert out["short"] is None and out["left2"] == 2
     assert out["empty"] == ""

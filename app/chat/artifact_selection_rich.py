@@ -162,11 +162,14 @@ class QueryData:
     refreshed_at: str | None
     description: str | None
     error: str | None
+    #: Keys a RENDERED row matches (never a key whose only row the bounds dropped).
     matched_keys: list[str]
     #: A cell was cut at MAX_CELL_CHARS (marked with an ellipsis).
     cells_truncated: bool = False
     #: Rows dropped for being over MAX_ROW_CHARS even after cell cuts.
     rows_dropped: int = 0
+    #: Keys that matched a row the bounds then dropped — said, not implied.
+    matched_keys_omitted: list[str] = dataclasses.field(default_factory=list)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -467,6 +470,11 @@ def _resolve_queries(
         rows = result.get("rows") or []
         ordered, hit = _order_by_keys(list(rows), sel.keys)
         bounded, cut, cells_cut, rows_dropped = _bound(ordered)
+        # What the block actually shows: a key counts as matched only when
+        # a rendered row carries it; a match the bounds dropped is reported
+        # apart, never implied by ``matched_keys``.
+        _, shown = _order_by_keys(bounded, sel.keys)
+        omitted_matches = [k for k in hit if k not in shown]
         resolved.append(
             QueryData(
                 name=name,
@@ -477,9 +485,10 @@ def _resolve_queries(
                 refreshed_at=result.get("refreshed_at"),
                 description=result.get("description"),
                 error=result.get("error"),
-                matched_keys=hit,
+                matched_keys=shown,
                 cells_truncated=cells_cut,
                 rows_dropped=rows_dropped,
+                matched_keys_omitted=omitted_matches,
             )
         )
     return resolved, dropped
@@ -523,6 +532,8 @@ def _data_payload(d: QueryData) -> dict[str, Any]:
         out["truncated"] = True
     if d.matched_keys:
         out["matched_keys"] = d.matched_keys
+    if d.matched_keys_omitted:
+        out["matched_keys_omitted"] = d.matched_keys_omitted
     if d.cells_truncated:
         out["cells_truncated"] = True
     if d.rows_dropped:

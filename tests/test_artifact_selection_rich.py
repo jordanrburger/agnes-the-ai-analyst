@@ -407,6 +407,32 @@ def test_a_huge_row_is_truncated_per_cell_and_a_row_over_the_cap_is_dropped_with
     assert payload["data"][0]["cells_truncated"] is True and payload["data"][0]["rows_dropped"] == 1
 
 
+def test_matched_keys_name_only_rendered_rows_and_dropped_matches_are_said(world):
+    """A key whose only row the bounds dropped (over MAX_ROW_CHARS) is not a
+    ``matched_keys`` entry — the block would imply a row it does not show —
+    but is reported as ``matched_keys_omitted``; the truncation flags stay."""
+    from app.chat.artifact_selection_rich import MAX_CELL_CHARS, ground_rich, parse_rich_selection, render_rich
+
+    ROWS["wide"] = {
+        "columns": ["k"] + [f"c{i}" for i in range(39)],
+        "rows": [["fat"] + ["y" * (MAX_CELL_CHARS - 1)] * 39, ["thin", "ok"]],
+        "row_count": 2,
+        "truncated": False,
+        "refreshed_at": None,
+    }
+    try:
+        g = ground_rich(USER, BINDING, parse_rich_selection(_pick(query="wide", keys=["fat", "thin", "none"])))
+    finally:
+        del ROWS["wide"]
+    d = g.data[0]
+    assert d.rows == [["thin", "ok"]]
+    assert d.matched_keys == ["thin"] and d.matched_keys_omitted == ["fat"]
+    assert d.rows_dropped == 1 and d.truncated is True and d.cells_truncated is False
+    _, payload, _ = _fenced_payload(render_rich(g, "q"))
+    assert payload["data"][0]["matched_keys"] == ["thin"] and payload["data"][0]["matched_keys_omitted"] == ["fat"]
+    assert payload["data"][0]["rows_dropped"] == 1
+
+
 def test_keys_that_match_nothing_leave_the_rows_in_order(world):
     from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection
 
