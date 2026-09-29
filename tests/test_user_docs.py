@@ -294,6 +294,16 @@ def test_account_menu_links_the_documentation(seeded_app):
     assert 'href="/documentation">Documentation</a>' in resp.text
 
 
+def test_how_it_works_hands_off_to_the_documentation(seeded_app):
+    """The orientation page is where newcomers are sent; its closing row and
+    its table-of-contents foot both lead on to the user guide."""
+    page = seeded_app["client"].get("/how-it-works", headers=_auth(seeded_app["analyst_token"])).text
+    nxt = page.split('id="next"', 1)[1].split("</section>", 1)[0]
+    assert 'href="/documentation">Read the user guide</a>' in nxt
+    toc = page.split('class="hiw-toc-foot"', 1)[1].split("</div>", 1)[0]
+    assert 'href="/documentation"' in toc
+
+
 def test_rest_list_search_and_get(seeded_app, two_pages):
     client, headers = seeded_app["client"], _auth(seeded_app["analyst_token"])
     listing = client.get("/api/documentation", headers=headers).json()
