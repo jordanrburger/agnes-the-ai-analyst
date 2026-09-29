@@ -57,37 +57,31 @@
   }
   .mcp-connected-collapsed a { color: var(--ds-primary); }
 
-  /* Connected sources / Catalog as tabs, not two sections stacked in one
-     scroll — matches how Slack/GitHub/Zapier separate "your installed
-     apps" from the browse gallery, without a full navigation split (design
-     review). Each panel's empty/loading state now only ever renders inside
-     its own tab. */
-  .mcp-tabs { display: flex; gap: 4px; border-bottom: 2px solid var(--ds-border); margin-bottom: 20px; }
-  .mcp-tab {
-    border: none; background: transparent; cursor: pointer; padding: 10px 4px; margin-bottom: -2px;
-    font-size: 14px; font-weight: 600; color: var(--ds-text-secondary); border-bottom: 2px solid transparent;
-    display: flex; align-items: center; gap: 8px;
-  }
-  .mcp-tab-n {
-    font-size: 11px; font-weight: 700; padding: 1px 7px; border-radius: 999px;
-    background: var(--ds-surface-dim); color: var(--ds-text-secondary);
-  }
-  .mcp-tab.is-active { color: var(--ds-text-primary); border-bottom-color: var(--ds-primary); }
-  .mcp-tab.is-active .mcp-tab-n { background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink); }
-  .mcp-tab-panel[hidden] { display: none; }
-
-  /* `.cc-btn`'s own default height (38px) is sized for the roomier catalog
+  /* Connected sources is the one page; Catalog is an action ("+ Connect a
+     source") that opens a large takeover overlay, not a peer nav tab —
+     closing it always drops the admin back on Connected sources, already
+     showing whatever just changed. A two-tab split read as two equal-weight
+     sections of content and lost the admin's place on every reload (no URL
+     state); a modal this size (not this codebase's usual ~480px confirm
+     dialog) is the same job Slack's/Zapier's/Notion's own "add an
+     integration" flow solves the same way (UX audit, #2828 follow-up).
+     `.cc-btn`'s own default height (38px) is sized for the roomier catalog
      cards, not this dense `.fbar--ranked` row where search/Filter are both
      32px — same fix /library applies to its own "+ Add" (`.lib-new__btn`):
-     shrink to match its neighbors and push flush to the row's far right,
-     separated from search+filter rather than crowding the Filter button. */
+     shrink to match its neighbors. Reused for both the header's "+ Connect a
+     source" trigger and the catalog modal's own "+ Add custom MCP". */
   .mcp-add-btn { height: 32px; font-size: 13px; flex: 0 0 auto; margin-left: auto; }
 
   .mcp-section-head {
     display: flex; align-items: baseline; justify-content: space-between;
-    gap: 12px; margin: 32px 0 12px;
+    gap: 12px; margin: 32px 0 12px; flex-wrap: wrap;
   }
   .mcp-section-head:first-of-type { margin-top: 0; }
+  /* The filter input + "+ Connect a source" button crammed into one row's
+     right side is the exact overflow this page's own Detail-page pass
+     already found and fixed for its own header row (.src-card-head) — same
+     fix here, applied before shipping rather than after a report. */
+  .mcp-section-head > div:last-child { flex-wrap: wrap; gap: 10px; }
   .mcp-section-sub { font-size: 12.5px; color: var(--ds-text-muted); margin: 2px 0 0; }
 
   /* ── Connected sources table ─────────────────────────────────────── */
@@ -202,6 +196,32 @@
   .modal-card input:focus { outline: 2px solid var(--ds-primary); outline-offset: -1px; }
   .modal-actions { display: flex; gap: 8px; justify-content: flex-end; margin-top: 20px; }
 
+  /* The catalog takeover — a real browse surface (search + filter + a
+     multi-column grid), not this page's other modals (confirm/connect,
+     ~480px). Sits BEHIND those on purpose: opening "Connect" on a card nests
+     the connect-modal on top rather than closing the catalog first, so
+     Cancel-ing an early, nothing-created-yet step returns to the still-open
+     catalog to try another entry, while every real completion path (grant,
+     skip, done, connect-own-account) closes both and lands on Connected
+     sources. */
+  #catalog-modal { z-index: 900; }
+  .modal-card--catalog {
+    max-width: 1180px; width: 92vw; max-height: 88vh;
+    display: flex; flex-direction: column; position: relative;
+  }
+  .modal-close-x {
+    position: absolute; top: 20px; right: 20px; width: 32px; height: 32px;
+    border-radius: 8px; border: none; background: transparent;
+    color: var(--ds-text-secondary); cursor: pointer;
+    display: flex; align-items: center; justify-content: center;
+  }
+  .modal-close-x:hover { background: var(--ds-surface-dim); color: var(--ds-text-primary); }
+  .modal-close-x svg { width: 18px; height: 18px; }
+  .modal-card--catalog h2 { margin: 0 0 4px; padding-right: 40px; font-size: 19px; font-weight: 600; }
+  /* Toolbar + chips + result count stay put; only the grid scrolls, so the
+     search/filter/sort controls never leave view while browsing ~74 cards. */
+  .mcp-catalog-scroll { overflow-y: auto; flex: 1; min-height: 0; }
+
   .mcp-connect-head { display: flex; align-items: center; gap: 12px; margin-bottom: 4px; }
   .mcp-connect-error {
     background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink);
@@ -254,36 +274,31 @@
   {% set page_hero_subtitle %}Inbound Model Context Protocol servers {{ instance_brand or 'Agnes' }} connects to. Connect a popular service from the catalog in a couple of clicks, or add a custom one.{% endset %}
   {% include "_page_hero.html" %}
 
-  <!-- Two stacked sections (Connected sources always first, Catalog always
-       second) meant an admin with nothing connected yet scrolled past a
-       full table shell before reaching the one thing they could actually
-       do — the direct cause of a "why can't I see the cards?" report (UX
-       audit). Tabs make each list its own screen: the empty state only
-       renders inside the Connected tab, and the default tab is chosen once
-       the real count is known (loadSources()) rather than always landing
-       on the same one regardless of state. -->
-  <div class="mcp-tabs" role="tablist" aria-label="MCP sources">
-    <button type="button" class="mcp-tab is-active" id="mcp-tab-connected" role="tab" aria-selected="true" aria-controls="mcp-panel-connected">
-      Connected sources <span class="mcp-tab-n" id="mcp-tab-connected-n">0</span>
-    </button>
-    <button type="button" class="mcp-tab" id="mcp-tab-catalog" role="tab" aria-selected="false" aria-controls="mcp-panel-catalog">
-      Catalog <span class="mcp-tab-n" id="mcp-tab-catalog-n">0</span>
-    </button>
-  </div>
-
-  <div id="mcp-panel-connected" class="mcp-tab-panel" role="tabpanel" aria-labelledby="mcp-tab-connected">
+  <!-- One page, one job: Connected sources is the whole story of what's
+       registered, always. Catalog used to be a second tab of equal visual
+       weight — a two-tab split lost the admin's place on every reload (pure
+       client-side state, no URL) and read as two sections of content rather
+       than "my stuff" plus an action. It's now a single "+ Connect a source"
+       trigger that opens the catalog as a takeover overlay (#catalog-modal,
+       below) — closing it, by any path, always lands back here, already
+       showing whatever just changed (UX audit, #2828 follow-up). -->
+  <div id="mcp-panel-connected">
     <div class="mcp-section-head">
       <div>
         <p class="mcp-section-sub">Servers already registered on this instance.</p>
       </div>
-      <input id="mcp-search" type="search" class="mcp-search mcp-search--mini" placeholder="Filter by name, transport, URL…" aria-label="Filter connected sources" autocomplete="off" style="display:none;">
+      <div style="display:flex; align-items:center; gap:10px;">
+        <input id="mcp-search" type="search" class="mcp-search mcp-search--mini" placeholder="Filter by name, transport, URL…" aria-label="Filter connected sources" autocomplete="off" style="display:none;">
+        <button type="button" class="cc-btn cc-btn--primary mcp-add-btn" id="mcp-open-catalog-btn">+ Connect a source</button>
+      </div>
     </div>
 
     <div id="mcp-dup-banner-slot"></div>
 
-    <div id="mcp-connected-collapsed" class="mcp-connected-collapsed">
-      <span>No MCP sources connected yet.</span>
-      <span>Pick one from the catalog below, or <a href="/admin/mcp-sources/new">add a custom MCP</a>.</span>
+    <div id="mcp-connected-collapsed" class="mcp-empty">
+      <div class="big">No MCP sources connected yet</div>
+      <div>Connect a popular service from the catalog in a couple of clicks, or add a custom one.</div>
+      <button type="button" class="cc-btn cc-btn--primary" id="mcp-open-catalog-btn-empty" style="margin-top:14px;">+ Connect a source</button>
     </div>
 
     <div class="data-table-wrap" id="mcp-connected-table-wrap" style="display:none;">
@@ -302,62 +317,74 @@
     <div id="mcp-loading" class="mcp-loading">Loading MCP sources…</div>
   </div>
 
-  <div id="mcp-panel-catalog" class="mcp-tab-panel" role="tabpanel" aria-labelledby="mcp-tab-catalog" hidden>
-    <p class="mcp-section-sub" style="margin-bottom: 14px;">Popular MCP servers, pre-filled. Pick one to connect it in a couple of clicks.</p>
+  <!-- Catalog takeover — opened by "+ Connect a source" above (or a source's
+       own catalog-slug "Connect" links elsewhere), addressable via ?add=1
+       (same convention /admin/data-sources?add=1 already uses) so it
+       survives a reload/share rather than resetting to nothing. -->
+  <div class="modal-backdrop" id="catalog-modal" role="dialog" aria-modal="true" aria-labelledby="catalog-modal-title">
+    <div class="modal-card modal-card--catalog">
+      <button type="button" class="modal-close-x" data-close-modal="catalog-modal" aria-label="Close catalog">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </button>
+      <h2 id="catalog-modal-title">Connect a source</h2>
+      <p class="mcp-section-sub" style="margin-bottom: 14px;">Popular MCP servers, pre-filled. Pick one to connect it in a couple of clicks.</p>
 
-    <div class="fbar fbar--ranked" role="group" aria-label="Search and filter the MCP catalog">
-      <div class="fbar__search" role="search">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M21 21l-4.3-4.3"></path></svg>
-        <input type="search" id="mcp-catalog-search" placeholder="Search the catalog…" autocomplete="off" aria-label="Search the catalog">
-      </div>
-      <div class="fbar-filter">
-        <button type="button" class="fbar-filter__btn" id="mcp-filter-btn" aria-haspopup="true" aria-expanded="false">
-          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16M7 12h10M10 19h4"></path></svg>
-          Filter
-          <span class="fbar-filter__n" hidden>0</span>
-        </button>
-        <div class="fbar-menu fbar-menu--cats" id="mcp-filter-menu" role="menu" aria-label="Filter by category" hidden>
-          <p class="fbar-menu__title">Category</p>
-          <div id="mcp-filter-options"></div>
-          <div class="fbar-menu__foot">
-            <button type="button" data-fbar-clear>Clear</button>
-            <button type="button" data-fbar-done>Done</button>
+      <div class="fbar fbar--ranked" role="group" aria-label="Search and filter the MCP catalog">
+        <div class="fbar__search" role="search">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"></circle><path d="M21 21l-4.3-4.3"></path></svg>
+          <input type="search" id="mcp-catalog-search" placeholder="Search the catalog…" autocomplete="off" aria-label="Search the catalog">
+        </div>
+        <div class="fbar-filter">
+          <button type="button" class="fbar-filter__btn" id="mcp-filter-btn" aria-haspopup="true" aria-expanded="false">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h16M7 12h10M10 19h4"></path></svg>
+            Filter
+            <span class="fbar-filter__n" hidden>0</span>
+          </button>
+          <div class="fbar-menu fbar-menu--cats" id="mcp-filter-menu" role="menu" aria-label="Filter by category" hidden>
+            <p class="fbar-menu__title">Category</p>
+            <div id="mcp-filter-options"></div>
+            <div class="fbar-menu__foot">
+              <button type="button" data-fbar-clear>Clear</button>
+              <button type="button" data-fbar-done>Done</button>
+            </div>
           </div>
         </div>
+        {# 74 entries came back in the catalog data file's own (arbitrary,
+           historical) order — no relevance signal exists to rank them by, so
+           "meaningful order" means a sort control, same as /library's grid-view
+           sort <select> (FilterToolbar's built-in `sort`, not a bespoke one). #}
+        <div class="fbar-select" id="mcp-sortwrap">
+          <select id="mcp-sort" aria-label="Sort the MCP catalog" class="ds-dropdown-native">
+            <option value="name_asc">Name A–Z</option>
+            <option value="name_desc">Name Z–A</option>
+            <option value="category_asc">Category A–Z</option>
+            <option value="category_desc">Category Z–A</option>
+          </select>
+          {{ ds.dropdown(
+            id='mcp-sort-dd', target='mcp-sort',
+            aria_label='Sort the MCP catalog', selected='name_asc',
+            options=[
+              {'value': 'name_asc', 'label': 'Name A–Z'},
+              {'value': 'name_desc', 'label': 'Name Z–A'},
+              {'value': 'category_asc', 'label': 'Category A–Z'},
+              {'value': 'category_desc', 'label': 'Category Z–A'},
+            ],
+          ) }}
+        </div>
+        <a class="cc-btn cc-btn--primary mcp-add-btn" href="/admin/mcp-sources/new">+ Add custom MCP</a>
       </div>
-      {# 74 entries came back in the catalog data file's own (arbitrary,
-         historical) order — no relevance signal exists to rank them by, so
-         "meaningful order" means a sort control, same as /library's grid-view
-         sort <select> (FilterToolbar's built-in `sort`, not a bespoke one). #}
-      <div class="fbar-select" id="mcp-sortwrap">
-        <select id="mcp-sort" aria-label="Sort the MCP catalog" class="ds-dropdown-native">
-          <option value="name_asc">Name A–Z</option>
-          <option value="name_desc">Name Z–A</option>
-          <option value="category_asc">Category A–Z</option>
-          <option value="category_desc">Category Z–A</option>
-        </select>
-        {{ ds.dropdown(
-          id='mcp-sort-dd', target='mcp-sort',
-          aria_label='Sort the MCP catalog', selected='name_asc',
-          options=[
-            {'value': 'name_asc', 'label': 'Name A–Z'},
-            {'value': 'name_desc', 'label': 'Name Z–A'},
-            {'value': 'category_asc', 'label': 'Category A–Z'},
-            {'value': 'category_desc', 'label': 'Category Z–A'},
-          ],
-        ) }}
-      </div>
-      <a class="cc-btn cc-btn--primary mcp-add-btn" href="/admin/mcp-sources/new">+ Add custom MCP</a>
-    </div>
-    <div class="fbar-chips" id="mcp-chips" hidden></div>
-    <p id="mcp-result-line" class="mcp-result-line"></p>
+      <div class="fbar-chips" id="mcp-chips" hidden></div>
+      <p id="mcp-result-line" class="mcp-result-line"></p>
 
-    <div id="mcp-catalog-grid" class="mcp-catalog-grid"></div>
-    <div id="mcp-catalog-loading" class="mcp-loading">Loading catalog…</div>
-    <div id="mcp-catalog-empty" class="mcp-empty" hidden>
-      <div class="big">Nothing matches these filters</div>
-      <div>Try a shorter search term, or take a filter off above.</div>
-      <button type="button" class="cc-btn" data-fbar-reset style="margin-top:10px;">Clear search and filters</button>
+      <div class="mcp-catalog-scroll">
+        <div id="mcp-catalog-grid" class="mcp-catalog-grid"></div>
+        <div id="mcp-catalog-loading" class="mcp-loading">Loading catalog…</div>
+        <div id="mcp-catalog-empty" class="mcp-empty" hidden>
+          <div class="big">Nothing matches these filters</div>
+          <div>Try a shorter search term, or take a filter off above.</div>
+          <button type="button" class="cc-btn" data-fbar-reset style="margin-top:10px;">Clear search and filters</button>
+        </div>
+      </div>
     </div>
   </div>
 </div>
@@ -425,13 +452,24 @@ function toast(msg, kind = "") {
   setTimeout(() => { el.classList.remove("show"); setTimeout(() => el.remove(), 250); }, 3500);
 }
 
+// Tracks open order so Escape closes only the TOPMOST modal — needed now
+// that the connect flow nests on top of the catalog takeover (open the
+// catalog, click Connect on a card, the small connect-modal stacks over it).
+// Escape closing BOTH at once would silently discard the catalog's own
+// search/filter state along with a connect step the admin only meant to
+// back out of one level.
+let modalStack = [];
+
 function openModal(id) {
   document.getElementById(id).classList.add("is-open");
+  modalStack = modalStack.filter(x => x !== id);
+  modalStack.push(id);
   const focusable = document.querySelector(`#${id} input, #${id} button.btn-primary`);
   focusable && focusable.focus();
 }
 function closeModal(id) {
   document.getElementById(id).classList.remove("is-open");
+  modalStack = modalStack.filter(x => x !== id);
   // Dismissing the connect modal ANY way — Cancel, backdrop click, Escape, or
   // an explicit action button — must not strand the page showing stale data.
   // By the grant/oauth-done phase a source (and for bearer/none, its tools)
@@ -443,6 +481,16 @@ function closeModal(id) {
   if (id === "connect-modal" && connectSourceId) {
     Promise.all([loadSources(), loadCatalog()]);
   }
+  // The catalog is addressable via ?add=1 (below) so it survives a reload;
+  // closing it — any way — must drop that param, or a later refresh would
+  // silently reopen a surface the admin just dismissed.
+  if (id === "catalog-modal") {
+    const url = new URL(window.location.href);
+    if (url.searchParams.has("add")) {
+      url.searchParams.delete("add");
+      window.history.replaceState({}, "", url);
+    }
+  }
 }
 document.querySelectorAll("[data-close-modal]").forEach(el =>
   el.addEventListener("click", () => closeModal(el.dataset.closeModal)));
@@ -450,8 +498,34 @@ document.querySelectorAll(".modal-backdrop").forEach(el => {
   el.addEventListener("click", e => { if (e.target === el) closeModal(el.id); });
 });
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape") document.querySelectorAll(".modal-backdrop.is-open").forEach(m => closeModal(m.id));
+  if (e.key === "Escape" && modalStack.length) closeModal(modalStack[modalStack.length - 1]);
 });
+
+// "+ Connect a source" (header and empty-state) both open the same takeover;
+// ?add=1 (matching /admin/data-sources?add=1's own convention for "open the
+// add flow") makes it a real, bookmarkable/shareable/back-button-friendly
+// state instead of the tab bar's old pure-client-side toggle.
+function openCatalogModal() {
+  openModal("catalog-modal");
+  const url = new URL(window.location.href);
+  if (url.searchParams.get("add") !== "1") {
+    url.searchParams.set("add", "1");
+    window.history.replaceState({}, "", url);
+  }
+}
+document.getElementById("mcp-open-catalog-btn").addEventListener("click", openCatalogModal);
+document.getElementById("mcp-open-catalog-btn-empty").addEventListener("click", openCatalogModal);
+
+// Every REAL completion of the connect flow (a source now exists and
+// nothing further is pending on it) closes both modals, landing the admin
+// back on Connected sources — already showing what just changed. An early
+// abandon/cancel (nothing created, or the admin backing out to try a
+// different card) closes only the connect-modal on purpose, leaving the
+// still-open catalog to pick from.
+function finishConnecting() {
+  closeModal("connect-modal");
+  closeModal("catalog-modal");
+}
 
 function readJson(r) {
   return r.json().catch(() => ({})).then(j => {
@@ -482,28 +556,6 @@ function postJson(url, body, method) {
    swatch on every MCP surface, not three copies that can drift. */
 function hydrateIconSlots(root) { window.McpIcon.hydrate(root); }
 function iconSlotHtml(sizeClass, slug, name) { return window.McpIcon.slotHtml(sizeClass, slug, name); }
-
-/* ── Tabs ──────────────────────────────────────────────────────────────
-   The default tab is decided once, the first time renderSources() knows
-   the real connected count — not hardcoded — so a fresh, empty instance
-   opens on Catalog (the one thing there is to do) and an instance with
-   sources already connected opens on Connected sources. Later reloads
-   (after a connect/disconnect) never re-decide it: an admin mid-browse on
-   one tab should not be yanked to the other because a background refresh
-   changed the count. */
-let defaultTabDecided = false;
-
-function setActiveTab(tab) {
-  const isConnected = tab === "connected";
-  document.getElementById("mcp-tab-connected").classList.toggle("is-active", isConnected);
-  document.getElementById("mcp-tab-connected").setAttribute("aria-selected", String(isConnected));
-  document.getElementById("mcp-tab-catalog").classList.toggle("is-active", !isConnected);
-  document.getElementById("mcp-tab-catalog").setAttribute("aria-selected", String(!isConnected));
-  document.getElementById("mcp-panel-connected").hidden = !isConnected;
-  document.getElementById("mcp-panel-catalog").hidden = isConnected;
-}
-document.getElementById("mcp-tab-connected").addEventListener("click", () => setActiveTab("connected"));
-document.getElementById("mcp-tab-catalog").addEventListener("click", () => setActiveTab("catalog"));
 
 /* ── Connected sources ────────────────────────────────────────────────── */
 let allSources = [];
@@ -537,18 +589,18 @@ function renderSources() {
   const tableWrap = document.getElementById("mcp-connected-table-wrap");
   loading.style.display = "none";
 
-  document.getElementById("mcp-tab-connected-n").textContent = allSources.length;
-  if (!defaultTabDecided) {
-    defaultTabDecided = true;
-    setActiveTab(allSources.length > 0 ? "connected" : "catalog");
-  }
-
   renderDupBanner();
 
+  // No auto-opened catalog here for an empty instance (the old default-tab
+  // logic's equivalent) — a takeover overlay appearing unprompted on page
+  // load is a different, more intrusive thing than a pre-selected tab was.
+  // The empty state's own "+ Connect a source" button is the one thing
+  // there is to do, front and center, without a trigger the admin didn't
+  // ask for.
   if (allSources.length === 0) {
     searchInput.style.display = "none";
     tableWrap.style.display = "none";
-    collapsed.style.display = "flex";
+    collapsed.style.display = "block";
     tbody.innerHTML = "";
     return;
   }
@@ -782,7 +834,6 @@ async function loadCatalog() {
     document.getElementById("mcp-catalog-search").placeholder = allCatalog.length
       ? `Search ${allCatalog.length} MCP servers…`
       : "Search the catalog…";
-    document.getElementById("mcp-tab-catalog-n").textContent = allCatalog.length;
 
     renderCatalogGrid();
     loading.style.display = "none";
@@ -1055,14 +1106,14 @@ async function runConnect() {
       const introspected = await postJson(`${SOURCES_API}/${encodeURIComponent(connectSourceId)}/introspect`, {});
       tools = introspected.tools || [];
     } catch (e) {
-      closeModal("connect-modal");
+      finishConnecting();
       toast(`Registered ${connectEntry.name}, but the connection test failed: ${e.message}. Open Detail to fix it.`, "error");
       await Promise.all([loadSources(), loadCatalog()]);
       return;
     }
 
     if (!tools.length) {
-      closeModal("connect-modal");
+      finishConnecting();
       toast(`Connected to ${connectEntry.name}, but it didn't report any tools.`, "success");
       await Promise.all([loadSources(), loadCatalog()]);
       return;
@@ -1124,7 +1175,7 @@ async function runCurationContinue() {
       await registerDiscoveredTools(connectSourceId, checked);
       renderGrantPhase(checked.length);
     } else {
-      closeModal("connect-modal");
+      finishConnecting();
       toast(`Connected to ${connectEntry.name} — no tools turned on yet. Enable some from Detail whenever you're ready.`, "success");
       await Promise.all([loadSources(), loadCatalog()]);
     }
@@ -1172,7 +1223,7 @@ async function runGrant() {
     for (const groupId of checked) {
       await postJson(`${SOURCES_API}/${encodeURIComponent(connectSourceId)}/grants`, { group_id: groupId });
     }
-    closeModal("connect-modal");
+    finishConnecting();
     toast(`${connectEntry.name} connected and granted to ${checked.length} group${checked.length === 1 ? "" : "s"}.`, "success");
     await Promise.all([loadSources(), loadCatalog()]);
   } catch (e) {
@@ -1309,7 +1360,7 @@ document.getElementById("connect-actions").addEventListener("click", (e) => {
   if (action === "continue-curation") { runCurationContinue(); return; }
   if (action === "grant") { runGrant(); return; }
   if (action === "skip-grant") {
-    closeModal("connect-modal");
+    finishConnecting();
     toast(`${connectEntry.name} connected — grant a group access from Detail when you're ready.`, "success");
     Promise.all([loadSources(), loadCatalog()]);
     return;
@@ -1322,7 +1373,7 @@ document.getElementById("connect-actions").addEventListener("click", (e) => {
     return;
   }
   if (action === "done") {
-    closeModal("connect-modal");
+    finishConnecting();
     Promise.all([loadSources(), loadCatalog()]);
   }
 });
@@ -1331,5 +1382,12 @@ const instanceBrand = {{ (instance_brand or "Agnes") | tojson }};
 
 loadSources();
 loadCatalog();
+
+// A deep link (?add=1 — the shared/bookmarked/back-button case) opens the
+// catalog immediately. Data loads async regardless; the modal's own
+// loading state covers the gap the same way it always has.
+if (new URLSearchParams(window.location.search).get("add") === "1") {
+  openModal("catalog-modal");
+}
 </script>
 {% endblock %}
