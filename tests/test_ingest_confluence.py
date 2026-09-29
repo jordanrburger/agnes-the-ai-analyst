@@ -1,5 +1,14 @@
 """Confluence HTML export normalization (K1)."""
 
+from __future__ import annotations
+
+import random
+import re
+import time
+
+import pytest
+
+from src.ingest import confluence
 from src.ingest.confluence import normalize_html
 
 _CONFLUENCE_PAGE = b"""<html><head><title>SPACE : How billing works</title></head>
@@ -37,3 +46,156 @@ def test_non_confluence_html_untouched():
 def test_invalid_bytes_untouched():
     junk = b"\xff\xfenot html"
     assert normalize_html(junk) == junk
+
+
+# ── linear time ──────────────────────────────────────────────────────────
+#
+# `_STRIP_PATTERNS` used to be `<div id="...".*?</div>` / `<div class="...".*?</div>`
+# (DOTALL). `normalize_html` runs unconditionally on every uploaded `.html`/`.htm` bundle
+# member once ANY of its marker strings is present (`src/ingest/bundle.py`, a BackgroundTask
+# in the API process or a worker job — no per-file timeout), so an opener whose `.*?` never
+# finds a `</div>` forces the engine to rescan toward the end of the string for every EARLIER
+# opener too: 20,000 `<div id="footer">`, none closed (320 KB), took 15.3 s (security
+# playbook, section 5). Each pattern is now two `bytes.find` calls: find the next opener,
+# find the first `</div>` after it, and — the part that keeps this linear — stop entirely the
+# first time an opener has no closer anywhere after it, because every later opener's closer
+# window is a strict subset of one that has already come up empty.
+
+_N = 20_000
+_OPENERS = [b'<div id="breadcrumb-section"', b'<div class="page-metadata"', b'<div id="footer"']
+_OPENER_IDS = ["breadcrumb", "page-metadata", "footer"]
+
+
+class TestNormalizeHtmlIsLinear:
+    @pytest.mark.parametrize("opener", _OPENERS, ids=_OPENER_IDS)
+    def test_many_openers_with_no_closer_at_all_stays_linear(self, opener):
+        # `id="breadcrumb-section"` alone (no `<div ` before it) satisfies the marker gate
+        # without itself forming a real opening tag, for every parametrization.
+        content = b'id="breadcrumb-section"' + opener * _N
+
+        started = time.monotonic()
+        out = normalize_html(content)
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 2.0, f"{opener!r}: {elapsed:.1f} s"
+        assert out == content, "nothing closes, so nothing should be stripped"
+
+    @pytest.mark.parametrize("opener", _OPENERS, ids=_OPENER_IDS)
+    def test_many_openers_sharing_one_far_closer_stays_linear(self, opener):
+        """A single `</div>` at the very end closes the FIRST opener (`.*?` is lazy, and
+        this is the only candidate), which swallows every later opener as ordinary body
+        content of that one match — so this was never the quadratic shape, but it is the
+        one real-world case ("many nested tags, one wrapper closes them all") worth locking
+        in alongside it."""
+        content = b'id="breadcrumb-section"' + opener * _N + b"</div>tail"
+
+        started = time.monotonic()
+        out = normalize_html(content)
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 2.0, f"{opener!r}: {elapsed:.1f} s"
+        assert out == b'id="breadcrumb-section"tail'
+
+    def test_a_closed_block_around_a_huge_gap_is_still_stripped(self):
+        content = b'id="breadcrumb-section"<div id="footer">' + b"x" * 200_000 + b"</div>tail"
+
+        started = time.monotonic()
+        out = normalize_html(content)
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 2.0
+        assert out == b'id="breadcrumb-section"tail'
+
+
+# ── the replacement strips blocks exactly as the regex did ─────────────────
+
+_OLD_STRIP_PATTERNS = [
+    re.compile(rb'<div id="breadcrumb-section".*?</div>', re.DOTALL),
+    re.compile(rb'<div class="page-metadata".*?</div>', re.DOTALL),
+    re.compile(rb'<div id="footer".*?</div>', re.DOTALL),
+]
+
+
+def _old_normalize_html(content: bytes) -> bytes:
+    """`normalize_html` as it was while `_STRIP_PATTERNS` were still `.*?</div>` (DOTALL)
+    regexes. Kept HERE, as the oracle the replacement is compared with, never imported from
+    the module under test."""
+    if not any(m in content for m in confluence._MARKERS):
+        return content
+    out = content
+    for pat in _OLD_STRIP_PATTERNS:
+        out = pat.sub(b"", out)
+    return out
+
+
+_STRIP_EDGE_CASES = [
+    b"",
+    b'<div id="breadcrumb-section">',
+    b'<div id="breadcrumb-section"></div>',
+    b'<div id="breadcrumb-section">x</div>',
+    b'<div id="breadcrumb-section"',
+    b'<div id="breadcrumb-section" extra attr>x</div>',
+    b'<div id="breadcrumb-section">a<div id="breadcrumb-section">b</div>c</div>',
+    b'<div id="breadcrumb-section">a</div><div id="breadcrumb-section">b</div>',
+    b'<div id="breadcrumb-section">a\nb\nc</div>',
+    b'</div><div id="breadcrumb-section">a</div>',
+    b'<div id="breadcrumb-section">a</div extra>',
+    b'<DIV id="breadcrumb-section">a</div>',
+    b'<div id="breadcrumb-section">' + b"</div>" * 5,
+    b'<div id="breadcrumb-section">a<div class="page-metadata">b</div>c</div>',
+    b'<div class="page-metadata">a</div><div id="footer">b</div>',
+    b'id="breadcrumb-section"',
+    b"Document generated by Confluence",
+    b'id="title-heading"',
+    b"nothing confluence about this",
+    b'<div id="breadcrumb-section">a</div  >',
+    b'<div id="breadcrumb-section" >a</div>',
+]
+
+_STRIP_ALPHABET = [
+    b'<div id="breadcrumb-section"',
+    b'<div class="page-metadata"',
+    b'<div id="footer"',
+    b"</div>",
+    b"<div",
+    b">",
+    b"<",
+    b'"',
+    b"a",
+    b"\n",
+    b" ",
+    b"id=",
+    b"class=",
+    b"breadcrumb-section",
+    b"page-metadata",
+    b"footer",
+    b"Confluence",
+]
+
+
+class TestNormalizeHtmlStripsBlocksExactlyAsTheRegexDid:
+    """Removing the regex was a change of algorithm, not of behaviour, so the OLD three
+    patterns are the oracle: the edge cases above, and thousands of seeded byte strings over
+    the pieces that matter (the three openers, the closer, and the marker text that gates
+    whether `normalize_html` runs at all)."""
+
+    def test_normalize_html_strips_exactly_as_the_old_patterns_did(self):
+        rng = random.Random(2947)
+        fuzz = [b"".join(rng.choice(_STRIP_ALPHABET) for _ in range(rng.randint(0, 6))) for _ in range(20_000)]
+        changed = 0
+        for case in _STRIP_EDGE_CASES + fuzz:
+            expected = _old_normalize_html(case)
+            changed += expected != case
+            assert normalize_html(case) == expected, repr(case)
+        assert changed > 300, "the fuzz alphabet stopped producing any stripped blocks; the comparison proves little"
+
+    def test_strip_blocks_reads_a_single_opener_exactly_as_the_regex_did(self):
+        """One level down: `_strip_blocks` against each pattern's own old regex, reached
+        through the module attribute rather than imported at the top, so a version of this
+        module without it fails HERE with `AttributeError`, not at collection."""
+        rng = random.Random(2948)
+        for opener, old_pattern in zip(confluence._STRIP_OPENERS, _OLD_STRIP_PATTERNS, strict=True):
+            fuzz = [b"".join(rng.choice(_STRIP_ALPHABET) for _ in range(rng.randint(0, 6))) for _ in range(8_000)]
+            for case in _STRIP_EDGE_CASES + fuzz:
+                expected = old_pattern.sub(b"", case)
+                assert confluence._strip_blocks(case, opener) == expected, (opener, repr(case))
