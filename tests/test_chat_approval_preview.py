@@ -1217,3 +1217,155 @@ def test_a_changed_row_limit_or_description_is_a_change_and_is_said_per_query(re
     ], "surrounding whitespace in sql and an omitted max_rows (the default) are not changes; a limit or text is"
     assert ld["queries"][1]["max_rows"] == DEFAULT_MAX_ROWS and ld["queries"][1]["description"] == "Now described"
     assert ld["queries"][1]["sql"] == "SELECT 2", "shown as it will be stored"
+
+
+# ---------------------------------------------------------------------------
+# Devin round 4: EVERY argument of a previewed tool is on the card
+# ---------------------------------------------------------------------------
+
+
+def _tool_parameters() -> dict[str, set[str]]:
+    from app.api import mcp_http
+
+    tools = {t.name: t for t in asyncio.run(mcp_http.mcp.list_tools())}
+    return {name: set(tools[name].inputSchema["properties"]) for name in ap._KINDS}
+
+
+def test_every_parameter_of_each_previewed_tool_has_a_rendering():
+    """The rule that ends the field-by-field review loop: the preview
+    represents EVERY argument the tool accepts. `PREVIEWED_ARGUMENTS` is the
+    list of the ones the card has a readable rendering for, and it must equal
+    the tool's own input schema — a parameter added to the tool later fails
+    here until someone decides how the card shows it (a renderer, or an
+    explicit entry in the generic "Also sets" set)."""
+    for tool_name, kind in ap._KINDS.items():
+        params = _tool_parameters()[tool_name]
+        known = ap.PREVIEWED_ARGUMENTS[kind] | ap.GENERIC_ARGUMENTS[kind]
+        assert params == known, (
+            f"{tool_name}: parameters {sorted(params ^ known)} are not accounted for on the approval card — "
+            "give each a rendering in build_artifact_preview + approval_preview.js (PREVIEWED_ARGUMENTS) "
+            "or list it in GENERIC_ARGUMENTS to show it as 'Also sets <name>: <value>'"
+        )
+        assert not (ap.PREVIEWED_ARGUMENTS[kind] & ap.GENERIC_ARGUMENTS[kind])
+
+
+_SAMPLES = {
+    "artifact_id": ARTIFACT["id"],
+    "body": "BODY-sample text",
+    "quote": "QUOTE-sample",
+    "version": 5,
+    "title": "TITLE-sample",
+    "prefix": "PREFIX-sample",
+    "suffix": "SUFFIX-sample",
+    "thread_id": "pct_THREAD-sample",
+    "base_version": 5,
+    "html": "<h1>HTML-sample</h1>",
+    "markdown": None,
+    "markdown_source": "# SOURCE-sample",
+    "note": "NOTE-sample",
+    "design_system": "acme@DS-sample",
+    "queries": [{"name": "q_sample", "sql": "SELECT 'SQL-sample'"}],
+    "summary": "SUMMARY-sample",
+    "keywords": ["KEYWORD-sample", "second"],
+}
+
+
+@pytest.mark.parametrize("tool_name", sorted(ap._KINDS))
+def test_every_argument_value_reaches_the_preview(tool_name, readable, monkeypatch):
+    """Runtime half of the rule: with every parameter set, each value is
+    somewhere in the preview (a known field or the generic `extra` list),
+    and an argument the card does not know at all is still listed."""
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: MagicMock(get_version=lambda *a: _head_row()))
+    monkeypatch.setattr("src.artifacts.service.service", lambda: MagicMock(store=_store_with(None)))
+    monkeypatch.setattr(ap, "_load_thread", lambda *a: None)
+    params = _tool_parameters()[tool_name]
+    args = {name: _SAMPLES[name] for name in params if _SAMPLES.get(name) is not None}
+    args["future_flag"] = {"deep": ["x" * 10]}
+    preview = ap.build_artifact_preview(f"mcp__agnes__{tool_name}", args, USER)
+    blob = json.dumps(preview)
+    for name, value in args.items():
+        if name == "artifact_id":
+            continue  # resolved to the title and link, never echoed
+        needle = value if isinstance(value, str) else json.dumps(value)
+        if name == "queries":
+            needle = "SQL-sample"
+        elif name == "future_flag":
+            needle = "xxxxxxxxxx"  # the generic line holds it as JSON text (asserted whole below)
+        assert needle in blob, f"{tool_name}: argument {name!r} is not represented on the card"
+    assert preview["extra"] == [{"name": "future_flag", "value": '{"deep": ["xxxxxxxxxx"]}', "truncated": False}]
+
+
+def test_markdown_source_beside_html_is_shown_as_its_own_block(readable, monkeypatch):
+    """The retained source is what Markdown export returns verbatim; a
+    boolean "source kept" let an approver publish text they never saw
+    (Devin round 4). Shown bounded, with its own truncation notice; absent
+    when it is the body itself."""
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: MagicMock(get_version=lambda *a: None))
+    long_source = "# S\n" + "s" * ap.PREVIEW_TEXT_MAX_CHARS
+    preview = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update",
+        {"artifact_id": ARTIFACT["id"], "html": "<h1>Approved</h1>", "markdown_source": long_source},
+        USER,
+    )
+    assert preview["markdown_source"] == long_source[: ap.PREVIEW_TEXT_MAX_CHARS]
+    assert preview["markdown_source_truncated"] is True
+    assert preview["markdown_source_total_chars"] == len(long_source)
+    assert preview["markdown_source_provided"] is True
+    same = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update",
+        {"artifact_id": ARTIFACT["id"], "markdown": "# M", "markdown_source": "# M"},
+        USER,
+    )
+    assert same["markdown_source"] is None and same["markdown_source_provided"] is False
+    none = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "html": "<p>"}, USER
+    )
+    assert none["markdown_source"] is None and none["markdown_source_truncated"] is False
+
+
+def test_summary_and_keywords_are_on_the_card_bounded_and_said_when_cut(readable, monkeypatch):
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: MagicMock(get_version=lambda *a: None))
+    preview = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update",
+        {
+            "artifact_id": ARTIFACT["id"],
+            "markdown": "x" * 3000,
+            "summary": "s" * (ap.SUMMARY_MAX_CHARS + 5),
+            "keywords": [f"k{i}" for i in range(ap.KEYWORDS_MAX + 3)] + [7, "", "  padded  "],
+        },
+        USER,
+    )
+    assert len(preview["summary"]) == ap.SUMMARY_MAX_CHARS and preview["summary_truncated"] is True
+    assert preview["keywords"] == [f"k{i}" for i in range(ap.KEYWORDS_MAX)]
+    assert preview["keywords_omitted"] == 4, (
+        "the three past the cap and 'padded'; a non-string and an empty one are dropped"
+    )
+    plain = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update",
+        {"artifact_id": ARTIFACT["id"], "markdown": "x", "summary": "Short.", "keywords": ["a", "b"]},
+        USER,
+    )
+    assert plain["summary"] == "Short." and plain["summary_truncated"] is False
+    assert plain["keywords"] == ["a", "b"] and plain["keywords_omitted"] == 0
+    none = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "markdown": "x"}, USER
+    )
+    assert none["summary"] is None and none["keywords"] == []
+
+
+def test_a_passage_comments_context_and_an_unknown_argument_are_shown(readable):
+    preview = ap.build_artifact_preview(
+        "mcp__agnes__artifact_comment",
+        {
+            "artifact_id": ARTIFACT["id"],
+            "body": "b",
+            "quote": "q",
+            "prefix": "before ",
+            "suffix": " after",
+            "mystery": "x" * 600,
+            "empty": None,
+        },
+        USER,
+    )
+    assert preview["quote_prefix"] == "before " and preview["quote_suffix"] == " after"
+    assert preview["extra"] == [{"name": "mystery", "value": "x" * ap.EXTRA_VALUE_MAX_CHARS, "truncated": True}]

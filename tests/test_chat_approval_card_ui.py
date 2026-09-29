@@ -911,3 +911,93 @@ def test_render_puts_query_names_and_sql_in_text_nodes():
     for cls in ("-queries", "-query", "-query-name"):
         assert f".cloud-chat-approval-preview{cls}" in _read(CHAT_CSS), cls
         assert f".ask-preview{cls}" in _read(ASK_HTML), cls
+
+
+# ── every argument is on the card (Devin round 4) ───────────────────────────
+
+
+def test_markdown_source_listing_context_and_generic_arguments_are_described():
+    res = _describe(
+        {
+            "full": _version(
+                body="<h1>Approved</h1>",
+                body_format="html",
+                markdown_source_provided=True,
+                markdown_source="# Different budget",
+                markdown_source_truncated=True,
+                markdown_source_total_chars=25_000,
+                summary="Internal draft",
+                summary_truncated=False,
+                keywords=["budget", "q3"],
+                keywords_omitted=0,
+                extra=[{"name": "future_flag", "value": '{"deep": true}', "truncated": False}],
+            ),
+            "cut": _version(
+                summary="s" * 20,
+                summary_truncated=True,
+                keywords=["a"],
+                keywords_omitted=3,
+                extra=[{"name": "blob", "value": "x" * 10, "truncated": True}],
+            ),
+            "none": _version(summary=None, keywords=[], extra=[]),
+            "comment": {
+                "kind": "comment",
+                "tool": "artifact_comment",
+                "readable": False,
+                "body": "b",
+                "body_format": "markdown",
+                "quote": "the total",
+                "quote_prefix": "Note that ",
+                "quote_suffix": " is wrong",
+            },
+        }
+    )
+    full = res["full"]
+    assert full["markdownSource"] == "# Different budget"
+    assert full["markdownSourceNote"] == (
+        "The Markdown export is longer than shown here; the remaining 24,982 characters cannot be previewed."
+    )
+    assert full["listing"] == "Listing: summary “Internal draft” · keywords budget, q3"
+    assert full["listingNote"] is None
+    assert full["extras"] == ['Also sets future_flag: {"deep": true}']
+    cut = res["cut"]
+    assert cut["listing"] == "Listing: summary “" + "s" * 20 + "” · keywords a"
+    assert cut["listingNote"] == "The summary is longer than shown here, and 3 more keywords are not shown."
+    assert cut["extras"] == ["Also sets blob: xxxxxxxxxx… (cut)"]
+    assert res["none"]["listing"] is None and res["none"]["extras"] == [] and res["none"]["markdownSource"] is None
+    assert res["comment"]["quoteContext"] == "Found after “Note that ” and before “ is wrong”."
+    assert res["full"]["quoteContext"] is None
+
+
+def test_render_puts_the_markdown_source_listing_and_generic_lines_in_text_nodes():
+    hostile = HOSTILE_TITLE
+    preview = _version(
+        body="<h1>x</h1>",
+        body_format="html",
+        markdown_source_provided=True,
+        markdown_source="# " + hostile,
+        markdown_source_truncated=False,
+        summary="Sum " + hostile,
+        keywords=[hostile],
+        extra=[{"name": "flag " + hostile, "value": "val " + hostile, "truncated": False}],
+    )
+    script = (
+        _DOM_STUB
+        + f"const api = require({json.dumps(str(COMPONENT.resolve()))});\n"
+        + f"const preview = {json.dumps(preview)};\n"
+        + "function walk(node, out) { out.push(node); (node.children || []).forEach(function (c) { walk(c, out); }); return out; }\n"
+        + "const nodes = walk(api.render(preview, { renderMarkdown: function (md) { return '<b>S</b>'; } }), []);\n"
+        + "process.stdout.write(JSON.stringify({\n"
+        + "  strings: nodes.map(function (n) { return n.text !== undefined ? n.text : n.textContent; }).filter(Boolean),\n"
+        + "  inner: nodes.filter(function (n) { return n.innerHTML; }).map(function (n) { return n.innerHTML; }),\n"
+        + "  classes: nodes.map(function (n) { return n.className; }).filter(Boolean),\n"
+        + "}));\n"
+    )
+    res = json.loads(_node(script))
+    assert res["inner"] == [], "an HTML body is text; the Markdown source is text too — never rendered"
+    assert ("# " + hostile) in res["strings"], "the source is a text node inside <pre><code>"
+    assert "Markdown export" in res["strings"]
+    assert any(s.startswith("Listing: summary “Sum ") and hostile in s for s in res["strings"])
+    assert any(s.startswith("Also sets flag ") and ("val " + hostile) in s for s in res["strings"])
+    assert "cloud-chat-approval-preview-source" in res["classes"]
+    assert ".cloud-chat-approval-preview-source" in _read(CHAT_CSS) and ".ask-preview-source" in _read(ASK_HTML)

@@ -46,8 +46,10 @@ removes or changes the document's live-data queries says so by query name
 (a changed row limit or description counts, and is named) and lists their
 SQL, description and row limit, and one that changes or clears the design system says
 that; when the current version's queries cannot be checked, the card asks
-you to review them before allowing. A document you cannot open is named as
-such and gets no link. The raw call
+you to review them before allowing. An HTML version's Markdown source, the
+version's listing summary and keywords, and anything else the write sets
+are shown too, so nothing is hidden in the raw call. A document you cannot
+open is named as such and gets no link. The raw call
 stays behind **Technical details**. Nothing is posted until you allow it.
 Once it is, the result carries a link to where the comment or version
 landed: in a conversation opened from the artifact, {{ brand }} answers

@@ -1976,7 +1976,23 @@ whatever `base_version` the model built on), and a base that is not the head
 is said: "Built on version 3; the current version is 5." A pinned head is
 said too — "readers keep seeing pinned version 3" — because publishing then
 replaces nothing a reader sees; an `html` + `markdown_source` submission
-previews the HTML that is published and notes the retained source; a reply
+previews the HTML that is published AND the source as its own bounded
+"Markdown export" text block (it is what the Markdown export returns
+verbatim, so a boolean "source kept" would let an approver publish text
+they never saw); `summary` and `keywords` — the listing metadata the
+artifacts list and search show — are one "Listing: summary … · keywords …"
+line, bounded at the route's limits and said when cut; a passage comment's
+`prefix` / `suffix` context is said ("Found after … and before …"). The
+rule behind all of this, and what ends the field-by-field review loop: for
+each previewed tool the card represents EVERY argument the tool accepts.
+`PREVIEWED_ARGUMENTS` (a rendering of its own) and `GENERIC_ARGUMENTS`
+(deliberately shown as "Also sets <name>: <bounded value>") together must
+equal the tool's MCP input schema — `tests/test_chat_approval_preview.py::
+test_every_parameter_of_each_previewed_tool_has_a_rendering` introspects
+the schema and fails on a parameter in neither, so a parameter added later
+cannot ship unrendered — and at runtime any argument outside both is still
+listed generically (`extra`), so a newer server's argument is never silent;
+a reply
 names the comment it answers (the thread's title or first words, resolved
 through the service's own visibility rule). The arguments remain the truth of what runs; the preview is a
 reading aid derived from them. The companion chat draws the same card. After

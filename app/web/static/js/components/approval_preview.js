@@ -18,7 +18,8 @@
  *
  * Safety. Every string from the preview reaches the DOM as a TEXT node —
  * `textContent`, never `innerHTML` — with exactly one exception: the comment
- * or version body, which is Markdown and is rendered by the SANITISING
+ * or version body (never the Markdown source kept beside an HTML version,
+ * which is shown as text), which is Markdown and is rendered by the SANITISING
  * renderer the caller hands in (`renderMarkdown`: chat.js's
  * `renderMarkdownSafe`, or `renderMarkdownNode`: the companion's
  * AST-based `AgnesIssueMarkdown.render`). No renderer → the body is shown as
@@ -229,6 +230,70 @@
       });
   }
 
+  function quoteChars(s) { return "\u201c" + s + "\u201d"; }
+
+  /** Where a passage comment's quote sits: the selector's context. */
+  function quoteContext(preview) {
+    if (!preview || preview.kind !== "comment") { return null; }
+    var before = typeof preview.quote_prefix === "string" && preview.quote_prefix ? preview.quote_prefix : null;
+    var after = typeof preview.quote_suffix === "string" && preview.quote_suffix ? preview.quote_suffix : null;
+    if (!before && !after) { return null; }
+    var parts = [];
+    if (before) { parts.push("after " + quoteChars(before)); }
+    if (after) { parts.push("before " + quoteChars(after)); }
+    return "Found " + parts.join(" and ") + ".";
+  }
+
+  /** The Markdown source kept beside an HTML version — what the Markdown
+   *  export returns verbatim, so it is shown whole (bounded) as its own
+   *  text block, never summarised as "a source is kept". */
+  function markdownSource(preview) {
+    return typeof preview.markdown_source === "string" && preview.markdown_source ? preview.markdown_source : null;
+  }
+
+  function markdownSourceNote(preview) {
+    if (!markdownSource(preview) || preview.markdown_source_truncated !== true) { return null; }
+    var shown = preview.markdown_source.length;
+    var total = isInt(preview.markdown_source_total_chars) ? preview.markdown_source_total_chars : null;
+    if (total === null || total <= shown) {
+      return "The Markdown export is longer than shown here; the rest cannot be previewed.";
+    }
+    return "The Markdown export is longer than shown here; the remaining " +
+      (total - shown).toLocaleString("en-US") + " characters cannot be previewed.";
+  }
+
+  /** A version's listing metadata — the summary the artifacts list shows
+   *  under the title and the keywords search matches — in one line. */
+  function listing(preview) {
+    var summary = typeof preview.summary === "string" && preview.summary ? preview.summary : null;
+    var keywords = Array.isArray(preview.keywords) ? preview.keywords.filter(function (k) { return typeof k === "string" && k; }) : [];
+    if (!summary && !keywords.length) { return null; }
+    var parts = [];
+    if (summary) { parts.push("summary " + quoteChars(summary)); }
+    if (keywords.length) { parts.push("keywords " + keywords.join(", ")); }
+    return "Listing: " + parts.join(" \u00b7 ");
+  }
+
+  function listingNote(preview) {
+    var notes = [];
+    if (preview.summary_truncated === true) { notes.push("The summary is longer than shown here"); }
+    if (isInt(preview.keywords_omitted) && preview.keywords_omitted > 0) {
+      notes.push((notes.length ? "and " : "") + formatCount(preview.keywords_omitted, "more keyword is", "more keywords are") + " not shown");
+    }
+    return notes.length ? notes.join(", ") + "." : null;
+  }
+
+  /** Every argument the card has no rendering of its own for, one line
+   *  each, so nothing a tool call carries is ever silent. */
+  function extras(preview) {
+    var list = Array.isArray(preview.extra) ? preview.extra : [];
+    return list.filter(function (e) { return e && typeof e === "object" && typeof e.name === "string"; })
+      .map(function (e) {
+        var value = typeof e.value === "string" ? e.value : "";
+        return "Also sets " + e.name + ": " + value + (e.truncated === true ? "\u2026 (cut)" : "");
+      });
+  }
+
   /** The design-system reference the version declares, against the
    *  artifact's current one. Publishing WITHOUT one clears the artifact's
    *  reference, so "none" over a branded artifact is a change and is said. */
@@ -316,6 +381,12 @@
       queries: queryList(preview),
       queriesOmittedNote: queriesOmittedNote(preview),
       designSystemNote: designSystemNote(preview),
+      quoteContext: quoteContext(preview),
+      markdownSource: markdownSource(preview),
+      markdownSourceNote: markdownSourceNote(preview),
+      listing: listing(preview),
+      listingNote: listingNote(preview),
+      extras: extras(preview),
       link: preview.readable && preview.artifact_url ? String(preview.artifact_url) : null,
       linkLabel: preview.kind === "version" ? "Open current version" : "Open the artifact",
     };
@@ -403,8 +474,22 @@
       if (d.truncatedNotice) {
         card.appendChild(el(doc, "p", prefix + "-truncated", d.truncatedNotice));
       }
+      if (d.quoteContext) { card.appendChild(el(doc, "p", prefix + "-meta", d.quoteContext)); }
       root.appendChild(card);
     }
+    // The Markdown source beside an HTML version: text in <pre><code>, its
+    // own block and its own truncation notice. It is author content.
+    if (d.markdownSource) {
+      var source = el(doc, "div", prefix + "-source");
+      source.appendChild(el(doc, "h5", prefix + "-query-name", "Markdown export"));
+      var srcPre = el(doc, "pre", prefix + "-plain");
+      srcPre.appendChild(el(doc, "code", null, d.markdownSource));
+      source.appendChild(srcPre);
+      if (d.markdownSourceNote) { source.appendChild(el(doc, "p", prefix + "-truncated", d.markdownSourceNote)); }
+      root.appendChild(source);
+    }
+    if (d.listing) { root.appendChild(el(doc, "p", prefix + "-meta", d.listing)); }
+    if (d.listingNote) { root.appendChild(el(doc, "p", prefix + "-truncated", d.listingNote)); }
     if (d.fieldNotice) { root.appendChild(el(doc, "p", prefix + "-truncated", d.fieldNotice)); }
 
     // Live data and the design system: published with the version and
@@ -432,6 +517,9 @@
       if (d.queriesOmittedNote) { queries.appendChild(el(doc, "p", prefix + "-truncated", d.queriesOmittedNote)); }
       root.appendChild(queries);
     }
+    // Arguments the card has no rendering of its own for — one plain line
+    // each (text nodes), so a newer server's argument is never silent.
+    d.extras.forEach(function (line) { root.appendChild(el(doc, "p", prefix + "-meta", line)); });
 
     if (d.link) {
       var link = el(doc, "a", prefix + "-link", d.linkLabel);
@@ -446,7 +534,7 @@
   var api = {
     describe: describe, headline: headline, sentence: sentence, changeSummary: changeSummary,
     truncatedNotice: truncatedNotice, fieldNotice: fieldNotice, liveDataNote: liveDataNote,
-    designSystemNote: designSystemNote, render: render,
+    designSystemNote: designSystemNote, listing: listing, extras: extras, render: render,
   };
   global.ArtifactApprovalPreview = api;
   if (typeof module === "object" && module && module.exports) { module.exports = api; }

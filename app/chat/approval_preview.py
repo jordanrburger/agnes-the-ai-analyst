@@ -85,6 +85,44 @@ THREAD_LABEL_MAX_CHARS = 80
 #: document body it holds none of this — the card must carry it itself.
 LIVE_DATA_MAX_QUERIES = 20
 QUERY_SQL_MAX_CHARS = 2_000
+#: A version's listing metadata (``summary`` 2 000 / at most 20 keywords of
+#: 40 chars are the route's own limits, ``src/artifacts/summaries.py``).
+SUMMARY_MAX_CHARS = 2_000
+KEYWORDS_MAX = 20
+#: A selector's ``prefix`` / ``suffix`` context, and the bound on the value
+#: of an argument the card has no rendering for (shown generically).
+_CONTEXT_MAX_CHARS = 500
+EXTRA_VALUE_MAX_CHARS = 500
+
+#: THE RULE that ends "field X is not on the card": for each previewed tool
+#: the preview represents EVERY argument the tool accepts. These are the
+#: arguments with a readable rendering of their own (a field of the preview
+#: and a block or line in ``approval_preview.js``); ``GENERIC_ARGUMENTS``
+#: are the ones deliberately shown as "Also sets <name>: <bounded value>".
+#: The guard test introspects each tool's input schema and fails when a
+#: parameter is in neither — a parameter added later must be placed before
+#: it ships. At runtime anything outside both is STILL shown generically
+#: (``extra``), so a newer server's argument is never silent.
+PREVIEWED_ARGUMENTS: dict[str, frozenset[str]] = {
+    "comment": frozenset({"artifact_id", "body", "quote", "version", "title", "prefix", "suffix"}),
+    "reply": frozenset({"artifact_id", "thread_id", "body"}),
+    "version": frozenset(
+        {
+            "artifact_id",
+            "base_version",
+            "html",
+            "markdown",
+            "markdown_source",
+            "title",
+            "note",
+            "design_system",
+            "queries",
+            "summary",
+            "keywords",
+        }
+    ),
+}
+GENERIC_ARGUMENTS: dict[str, frozenset[str]] = {"comment": frozenset(), "reply": frozenset(), "version": frozenset()}
 
 #: MCP server segments, per provider — pinned equal to the grants module's
 #: constants by a test so the two cannot drift: the native runner spawns
@@ -388,6 +426,34 @@ def _live_data(args: dict, head_row: dict | None, readable: bool) -> dict | None
     return out
 
 
+def _keywords(value: Any) -> tuple[list[str], int]:
+    """The keyword list as the route would normalise it — strings, stripped,
+    non-empty — capped for the card; the rest counted."""
+    if not isinstance(value, list):
+        return [], 0
+    words = [w.strip() for w in value if isinstance(w, str) and w.strip()]
+    return words[:KEYWORDS_MAX], max(0, len(words) - KEYWORDS_MAX)
+
+
+def _extra_arguments(args: dict, kind: str) -> list[dict]:
+    """Every argument the card has no rendering of its own for, as
+    ``{name, value, truncated}`` — a string as is, anything else as JSON —
+    bounded. Nothing a tool call carries is ever silent on the card."""
+    out = []
+    for name in sorted(args):
+        if name in PREVIEWED_ARGUMENTS[kind] or args[name] is None:
+            continue
+        value = args[name]
+        if not isinstance(value, str):
+            try:
+                value = json.dumps(value, default=str)
+            except (TypeError, ValueError):
+                value = str(value)
+        text, cut = _text(value, EXTRA_VALUE_MAX_CHARS)
+        out.append({"name": str(name), "value": text or "", "truncated": cut})
+    return out
+
+
 def _design_system(args: dict, artifact: dict | None) -> dict | None:
     """The design-system reference the version declares against the
     artifact's current one. A version is branded only by what it itself
@@ -438,11 +504,21 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         "body_format": None,
         "quote": None,
         "quote_truncated": False,
+        "quote_prefix": None,
+        "quote_suffix": None,
         "note": None,
         "markdown_source_provided": False,
+        "markdown_source": None,
+        "markdown_source_truncated": False,
+        "markdown_source_total_chars": None,
+        "summary": None,
+        "summary_truncated": False,
+        "keywords": [],
+        "keywords_omitted": 0,
         "change": None,
         "live_data": None,
         "design_system": None,
+        "extra": _extra_arguments(args, kind),
     }
     if kind == "comment":
         wanted = _int(args.get("version"))
@@ -452,6 +528,8 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         preview["body_total_chars"] = len(args["body"]) if preview["body"] else None
         preview["body_format"] = "markdown" if preview["body"] else None
         preview["quote"], preview["quote_truncated"] = _text(args.get("quote"), _QUOTE_MAX_CHARS)
+        preview["quote_prefix"], _ = _text(args.get("prefix"), _CONTEXT_MAX_CHARS)
+        preview["quote_suffix"], _ = _text(args.get("suffix"), _CONTEXT_MAX_CHARS)
     elif kind == "reply":
         preview["version"] = head
         preview["thread_id"], _ = _text(args.get("thread_id"), _TITLE_MAX_CHARS)
@@ -477,19 +555,26 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         # computed from a private title.
         if preview["title"] and artifact and artifact.get("title"):
             preview["title_changed"] = preview["title"] != str(artifact["title"])
-        # Preview what is PUBLISHED. `html` is the page readers get (its
-        # `markdown_source`, when sent, is kept alongside as source and is
-        # said so); `markdown` alone is rendered by the service. HTML is
-        # flagged so the client shows it as text, never rendered.
+        # Preview what is PUBLISHED. `html` is the page readers get; its
+        # `markdown_source`, when sent, is kept alongside and is what the
+        # Markdown export returns verbatim — so it is shown as its own
+        # bounded block, never just "a source is kept" (a long HTML body
+        # pushes it out of the truncated `command`). `markdown` alone is
+        # rendered by the service. HTML is flagged so the client shows it
+        # as text, never rendered.
         content = None
         fmt = None
         if isinstance(args.get("html"), str) and args["html"]:
             content, fmt = args["html"], "html"
-            preview["markdown_source_provided"] = isinstance(args.get("markdown_source"), str) and bool(
-                args["markdown_source"]
-            )
         elif isinstance(args.get("markdown"), str) and args["markdown"]:
             content, fmt = args["markdown"], "markdown"
+        source = args.get("markdown_source")
+        if isinstance(source, str) and source and source != content:
+            preview["markdown_source_provided"] = True
+            preview["markdown_source"], preview["markdown_source_truncated"] = _text(source, PREVIEW_TEXT_MAX_CHARS)
+            preview["markdown_source_total_chars"] = len(source)
+        preview["summary"], preview["summary_truncated"] = _text(args.get("summary"), SUMMARY_MAX_CHARS)
+        preview["keywords"], preview["keywords_omitted"] = _keywords(args.get("keywords"))
         preview["body"], preview["body_truncated"] = _text(content, PREVIEW_TEXT_MAX_CHARS)
         preview["body_total_chars"] = len(content) if preview["body"] else None
         preview["body_format"] = fmt if preview["body"] else None
@@ -571,9 +656,14 @@ __all__ = [
     "AGNES_MCP_SERVER",
     "ARTIFACT_APPROVAL_REASON",
     "ENGINE_MCP_SERVER",
+    "EXTRA_VALUE_MAX_CHARS",
+    "GENERIC_ARGUMENTS",
+    "KEYWORDS_MAX",
     "LIVE_DATA_MAX_QUERIES",
+    "PREVIEWED_ARGUMENTS",
     "PREVIEW_TEXT_MAX_CHARS",
     "QUERY_SQL_MAX_CHARS",
+    "SUMMARY_MAX_CHARS",
     "THREAD_LABEL_MAX_CHARS",
     "artifact_write_kind",
     "attach_artifact_preview",

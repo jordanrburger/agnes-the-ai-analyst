@@ -15,7 +15,13 @@
   listed; "review before allowing" when the current
   bundle cannot be checked) and to the design system (a reference replaced,
   added, or cleared by omitting it), and a Markdown update over an HTML-only
-  version is sized against its HTML page rather than reported as 0 B. The header copy reads "Nothing is posted
+  version is sized against its HTML page rather than reported as 0 B. The
+  card shows every argument the write carries: the Markdown source kept
+  beside an HTML version as its own "Markdown export" block, the version's
+  listing summary and keywords, a passage comment's surrounding text, and
+  any argument the card has no wording for as "Also sets <name>: <value>" —
+  nothing is left to the truncated raw call. A guard test holds the card to
+  each tool's full parameter list. The header copy reads "Nothing is posted
   until you allow it."; other tools keep their card unchanged, and so do the
   buttons and "Allow for session". The artifact companion draws the same card.
   Only these three writes are previewed — a share, password, trash or purge
