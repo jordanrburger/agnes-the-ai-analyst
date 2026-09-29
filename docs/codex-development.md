@@ -1,0 +1,71 @@
+# Developing Agnes with Codex
+
+The Claude Code kit in `.claude/` is also the Codex kit. `CLAUDE.md` holds the
+conventions and Codex reads it through `AGENTS.md`; this page covers the
+one-time setup and what differs.
+
+## One-time setup
+
+1. **Trust the main checkout.** Accept Codex's trust prompt, or add the path to
+   `~/.codex/config.toml`:
+
+   ```toml
+   [projects."/path/to/agnes-the-ai-analyst"]
+   trust_level = "trusted"
+   ```
+
+   Linked worktrees inherit the main checkout's trust. In an untrusted checkout
+   Codex ignores the repository's `.codex/` directory: `CLAUDE.md` is cut at
+   32 KiB and no project hook runs. A `-c projects...` override on the command
+   line does not count as trust.
+2. **Approve the hooks** when Codex asks you to review them (`/hooks` in the
+   CLI). Codex asks again whenever `.codex/hooks.json` changes.
+3. **Keep the main checkout on a recent commit.** In a linked worktree Codex
+   takes the project hooks from the main checkout's `.codex/hooks.json`, not
+   the worktree's. A main checkout on a commit without that file leaves every
+   worktree without hooks. The hooks then run the worktree's own scripts.
+4. **Windows:** enable symlinks (Developer Mode and `git config core.symlinks
+   true`) before cloning. `AGENTS.md` and `.agents/skills/` are symlinks.
+
+## What you get
+
+| Claude Code | Codex |
+|---|---|
+| `CLAUDE.md` in every session | the same file, through `AGENTS.md` and `project_doc_max_bytes` in `.codex/config.toml` |
+| skills in `.claude/skills/` | the same skills, through `.agents/skills/`; `agnes-wayfinder` only as `$agnes-wayfinder` |
+| `/agnes-review`, `/agnes-build` | `$agnes-review`, `$agnes-build` |
+| agents in `.claude/agents/` | Codex subagents of the same names, from `.codex/agents/` |
+| the `SessionStart` worktree link | the same script, from `.codex/hooks.json` |
+| the `PostToolUse` quality hook | the same script, once per file an edit touched |
+| path rules in `.claude/rules/` | the rule text added to the context before an edit to a matching file, plus a skill of the same name |
+
+## Check that it loaded
+
+```bash
+codex debug prompt-input | grep -c 'merge queue, not a review badge'
+```
+
+`1` means Codex has all of `CLAUDE.md`; that sentence sits near its end. `0`
+means the checkout is not trusted or the limit is too low. In a session,
+`/skills` lists the repository skills.
+
+## Changing the kit
+
+Edit `.claude/` only, then regenerate and commit the result:
+
+```bash
+.venv/bin/python scripts/dev/sync_codex_kit.py
+```
+
+`tests/test_codex_kit.py` fails in CI when the generated layer is stale. A new
+hook in `.claude/settings.json` needs a matching entry in `.codex/hooks.json`.
+
+## Known gaps
+
+- **Shell edits are not checked.** An edit made through a shell command rather
+  than the editing tool triggers no hook, in Codex as in Claude Code.
+- **Implicit rule skills are unreliable.** Codex does not always pick up the
+  `frontend-patterns` skill on its own; the pre-edit hook is what delivers the
+  rule.
+- **Network in the sandbox.** Reviewers call `gh`; your Codex sandbox may need
+  to approve that network access.

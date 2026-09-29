@@ -100,6 +100,7 @@ Working on the Agnes codebase.
 - [`architecture.md`](architecture.md) — detailed architecture reference (module map, extract.duckdb contract, components)
 - [`product/vision.md`](product/vision.md) — product vision and design envelope (MVP draft): observed facts plus the open product decisions V1–V11
 - [`../CLAUDE.md`](../CLAUDE.md) — project instructions for AI agents working in this repo
+- [`codex-development.md`](codex-development.md) — developing Agnes with Codex: trust, hooks in worktrees, the generated kit layer, known gaps
 - [`development.md`](development.md) — logging, request correlation, debug toolbar
 - [`feature-flags.md`](feature-flags.md) — canonical feature-flag convention (`feature_enabled`, the `FEATURE_FLAGS` registry, admin inventory)
 - [`superpowers/specs/2026-09-23-web-frontend-contracts-and-react-design.md`](superpowers/specs/2026-09-23-web-frontend-contracts-and-react-design.md) — the web frontend direction: language-agnostic contracts (brand schema, UI vocabulary, typed OpenAPI) under a React + TypeScript SPA replacing Jinja pages route by route
