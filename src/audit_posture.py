@@ -1415,6 +1415,8 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.data_packages --
     "GET /api/admin/data-packages": "exempt:ui_support",
     "GET /api/admin/data-packages/{pkg_id}": "exempt:ui_support",
+    "GET /api/admin/data-packages/overview": "exempt:ui_support",
+    "GET /api/admin/data-packages/{pkg_id}/overview": "exempt:ui_support",
     # -- app.api.db_state --
     "GET /api/admin/db/job/{job_id}": "exempt:noise",
     "GET /api/admin/db/state": "exempt:noise",
@@ -1434,6 +1436,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/graph/ingest-runs": "exempt:ui_support",
     "GET /api/graph/type-map": "exempt:ui_support",
     "GET /api/graph/{subject_id}/claims": "graph.claims",
+    # -- app.api.documentation --
+    "GET /api/documentation": "exempt:static",
+    "GET /api/documentation/{slug}": "exempt:static",
     # -- app.api.glossary --
     "GET /api/glossary": "exempt:ui_support",
     "GET /api/glossary/search": "exempt:ui_support",
@@ -1726,6 +1731,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/data-packages": "exempt:ui_support",
     "GET /admin/data-packages/new": "exempt:ui_support",
     "GET /admin/data-packages/{package_id}": "exempt:ui_support",
+    "GET /_legacy/admin/data-packages/{package_id}": "exempt:ui_support",
     "GET /admin/data-sources": "exempt:ui_support",
     "GET /admin/database": "exempt:ui_support",
     "GET /admin/datasource-credentials": "exempt:ui_support",
@@ -1797,6 +1803,8 @@ READ_POSTURE: dict[str, str] = {
     "GET /data-packages": "exempt:ui_support",
     "GET /dashboard": "exempt:ui_support",
     "GET /documentation/api": "exempt:ui_support",
+    "GET /documentation": "exempt:static",
+    "GET /documentation/{slug}": "exempt:static",
     "GET /first-time-setup": "exempt:ui_support",
     "GET /home": "exempt:ui_support",
     "GET /how-it-works": "exempt:ui_support",
@@ -2405,6 +2413,8 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     "admin_store_lint_audit": "run_store_lint_audit",
     "admin_store_lint_dismiss": "dismiss_store_lint_finding",
     "documentation_api": "exempt:static",  # reads a bundled markdown file, no self-call
+    "documentation_search": "exempt:static",  # GET /api/documentation — shipped user-guide pages
+    "documentation_get": "exempt:static",  # GET /api/documentation/{slug}
     "tool_docs": "exempt:static",  # reads TOOL_DOCS in-process, no self-call
     "list_contributed_skills": "exempt:ui_support",
     "contribute_skill": "contributed_skill.create",

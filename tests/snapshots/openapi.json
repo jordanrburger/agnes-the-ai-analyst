@@ -10079,6 +10079,38 @@
         "title": "CuratedPlugin",
         "type": "object"
       },
+      "DataPackagesOverview": {
+        "properties": {
+          "domains": {
+            "items": {
+              "$ref": "#/components/schemas/InventoryDomain"
+            },
+            "title": "Domains",
+            "type": "array"
+          },
+          "packages": {
+            "items": {
+              "$ref": "#/components/schemas/InventoryPackage"
+            },
+            "title": "Packages",
+            "type": "array"
+          },
+          "unpackaged_tables": {
+            "items": {
+              "$ref": "#/components/schemas/InventoryTable"
+            },
+            "title": "Unpackaged Tables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "packages",
+          "domains",
+          "unpackaged_tables"
+        ],
+        "title": "DataPackagesOverview",
+        "type": "object"
+      },
       "DataSettingsUpdate": {
         "properties": {
           "data_identity_user_id": {
@@ -11027,6 +11059,172 @@
           "url"
         ],
         "title": "DocEntry",
+        "type": "object"
+      },
+      "DocumentationEntry": {
+        "properties": {
+          "audience": {
+            "title": "Audience",
+            "type": "string"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "section": {
+            "title": "Section",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "snippet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snippet"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "title",
+          "summary",
+          "section",
+          "audience",
+          "url"
+        ],
+        "title": "DocumentationEntry",
+        "type": "object"
+      },
+      "DocumentationList": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/DocumentationEntry"
+            },
+            "title": "Pages",
+            "type": "array"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query"
+          }
+        },
+        "required": [
+          "query",
+          "pages",
+          "count"
+        ],
+        "title": "DocumentationList",
+        "type": "object"
+      },
+      "DocumentationPage": {
+        "properties": {
+          "audience": {
+            "title": "Audience",
+            "type": "string"
+          },
+          "headings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Headings",
+            "type": "array"
+          },
+          "markdown": {
+            "title": "Markdown",
+            "type": "string"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "section": {
+            "title": "Section",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "snippet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snippet"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "title",
+          "summary",
+          "section",
+          "audience",
+          "url",
+          "markdown",
+          "headings"
+        ],
+        "title": "DocumentationPage",
         "type": "object"
       },
       "DryRunResponse": {
@@ -13351,6 +13549,162 @@
         "title": "InstallResponse",
         "type": "object"
       },
+      "InventoryDomain": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "drilldown_url": {
+            "title": "Drilldown Url",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "items_count": {
+            "title": "Items Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "required_count": {
+            "title": "Required Count",
+            "type": "integer"
+          },
+          "sharing": {
+            "items": {
+              "$ref": "#/components/schemas/InventoryShare"
+            },
+            "title": "Sharing",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "items_count",
+          "required_count",
+          "drilldown_url",
+          "sharing"
+        ],
+        "title": "InventoryDomain",
+        "type": "object"
+      },
+      "InventoryPackage": {
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "drilldown_url": {
+            "title": "Drilldown Url",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sharing": {
+            "items": {
+              "$ref": "#/components/schemas/InventoryShare"
+            },
+            "title": "Sharing",
+            "type": "array"
+          },
+          "source_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Types",
+            "type": "array"
+          },
+          "table_count": {
+            "title": "Table Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "table_count",
+          "source_types",
+          "drilldown_url",
+          "sharing"
+        ],
+        "title": "InventoryPackage",
+        "type": "object"
+      },
+      "InventoryShare": {
+        "properties": {
+          "grant_id": {
+            "title": "Grant Id",
+            "type": "string"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "group_name": {
+            "title": "Group Name",
+            "type": "string"
+          },
+          "requirement": {
+            "enum": [
+              "required",
+              "available"
+            ],
+            "title": "Requirement",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grant_id",
+          "group_id",
+          "group_name",
+          "requirement"
+        ],
+        "title": "InventoryShare",
+        "type": "object"
+      },
+      "InventoryTable": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "InventoryTable",
+        "type": "object"
+      },
       "InviteBody": {
         "properties": {
           "invitee_email": {
@@ -15590,6 +15944,336 @@
         "title": "OpenInFullChatResponse",
         "type": "object"
       },
+      "OverviewDelivery": {
+        "properties": {
+          "auto_people": {
+            "title": "Auto People",
+            "type": "integer"
+          },
+          "cutoff_days": {
+            "title": "Cutoff Days",
+            "type": "integer"
+          },
+          "nothing_to_deliver": {
+            "title": "Nothing To Deliver",
+            "type": "boolean"
+          },
+          "optional_only": {
+            "title": "Optional Only",
+            "type": "integer"
+          },
+          "pulled": {
+            "title": "Pulled",
+            "type": "integer"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "integer"
+          },
+          "withheld": {
+            "anyOf": [
+              {
+                "enum": [
+                  "hidden",
+                  "undeliverable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Withheld"
+          },
+          "withheld_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Withheld Status"
+          }
+        },
+        "required": [
+          "auto_people",
+          "pulled",
+          "stale",
+          "optional_only",
+          "cutoff_days",
+          "nothing_to_deliver"
+        ],
+        "title": "OverviewDelivery",
+        "type": "object"
+      },
+      "OverviewGroup": {
+        "description": "``?from=access&group=<id>`` \u2014 mirrors :func:`resolve_access_group_ctx`'s\nreturn dict.",
+        "properties": {
+          "back_href": {
+            "title": "Back Href",
+            "type": "string"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_id",
+          "name",
+          "back_href"
+        ],
+        "title": "OverviewGroup",
+        "type": "object"
+      },
+      "OverviewPackage": {
+        "description": "The package's own standing facts \u2014 the subset ``admin_package_detail.\nhtml`` reads off ``pkg.*`` (verified by grepping the template).",
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status"
+        ],
+        "title": "OverviewPackage",
+        "type": "object"
+      },
+      "OverviewPreview": {
+        "description": "``?from=simulate&user=<id>`` \u2014 mirrors :func:`resolve_simulate_preview_ctx`'s\nreturn dict.",
+        "properties": {
+          "back_href": {
+            "title": "Back Href",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "name",
+          "groups",
+          "back_href"
+        ],
+        "title": "OverviewPreview",
+        "type": "object"
+      },
+      "OverviewShare": {
+        "properties": {
+          "grant_id": {
+            "title": "Grant Id",
+            "type": "string"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "group_name": {
+            "title": "Group Name",
+            "type": "string"
+          },
+          "is_everyone": {
+            "title": "Is Everyone",
+            "type": "boolean"
+          },
+          "member_count": {
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "requirement": {
+            "enum": [
+              "available",
+              "required"
+            ],
+            "title": "Requirement",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grant_id",
+          "group_id",
+          "group_name",
+          "requirement",
+          "member_count",
+          "is_everyone"
+        ],
+        "title": "OverviewShare",
+        "type": "object"
+      },
+      "OverviewTable": {
+        "properties": {
+          "age_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Minutes"
+          },
+          "bucket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bucket"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_sync": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sync"
+          },
+          "missing": {
+            "title": "Missing",
+            "type": "boolean"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/OverviewTableMode"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Type"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "mode",
+          "missing"
+        ],
+        "title": "OverviewTable",
+        "type": "object"
+      },
+      "OverviewTableMode": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "word": {
+            "title": "Word",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "word"
+        ],
+        "title": "OverviewTableMode",
+        "type": "object"
+      },
       "OwnerOption": {
         "properties": {
           "display_name": {
@@ -15651,6 +16335,88 @@
           }
         },
         "title": "PackageDraft",
+        "type": "object"
+      },
+      "PackageOverview": {
+        "properties": {
+          "delivery": {
+            "$ref": "#/components/schemas/OverviewDelivery"
+          },
+          "group": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OverviewGroup"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "newest_sync": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newest Sync"
+          },
+          "newest_sync_age_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newest Sync Age Minutes"
+          },
+          "package": {
+            "$ref": "#/components/schemas/OverviewPackage"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OverviewPreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sharing": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewShare"
+            },
+            "title": "Sharing",
+            "type": "array"
+          },
+          "source_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Types",
+            "type": "array"
+          },
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewTable"
+            },
+            "title": "Tables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "package",
+          "tables",
+          "source_types",
+          "sharing",
+          "delivery"
+        ],
+        "title": "PackageOverview",
         "type": "object"
       },
       "PackageTurnRequest": {
@@ -26276,7 +27042,7 @@
     },
     "/admin/data-packages/{package_id}": {
       "get": {
-        "description": "ONE package, end to end \u2014 what is in it, who can use it, who has it.\n\nThe package is the unit an analyst actually receives, and until this page\nexisted it was the one object in the Data section with no home: its\ncomposition was edited inside the package-grouped layout on /admin/tables,\nits sharing on /admin/data-packages, and the card's own drilldown left the\nadmin area entirely for the analyst-facing /catalog/p/<slug>. Three places,\nnone of them about the package.\n\nEverything here rides EXISTING repositories and endpoints \u2014 the page adds\nno repo method, so there is no DuckDB\u2194Postgres parity sibling to write\n(CLAUDE.md). Composition writes through ``/api/admin/data-packages/{id}\n/tables``; sharing writes the same ``/api/admin/grants`` rows a group's\nAccess tab does, so the two ends of one relationship can never disagree.\n\nThe delivery read-out is the part the product could not draw anywhere:\na grant is a PERMISSION, and the data only lands once `agnes pull` runs.\n``users.last_pull_at`` (stamped by app/api/sync.py on every human pull) is\nwhat turns \"shared with 14 people\" into \"11 of them actually have it\".",
+        "description": "ONE package, end to end \u2014 what is in it, who can use it, who has it.\n\nThe package is the unit an analyst actually receives, and until this page\nexisted it was the one object in the Data section with no home: its\ncomposition was edited inside the package-grouped layout on /admin/tables,\nits sharing on /admin/data-packages, and the card's own drilldown left the\nadmin area entirely for the analyst-facing /catalog/p/<slug>. Three places,\nnone of them about the package.\n\nEverything here rides EXISTING repositories and endpoints \u2014 the page adds\nno repo method, so there is no DuckDB\u2194Postgres parity sibling to write\n(CLAUDE.md). Composition writes through ``/api/admin/data-packages/{id}\n/tables``; sharing writes the same ``/api/admin/grants`` rows a group's\nAccess tab does, so the two ends of one relationship can never disagree.\n\nThe delivery read-out is the part the product could not draw anywhere:\na grant is a PERMISSION, and the data only lands once `agnes pull` runs.\n``users.last_pull_at`` (stamped by app/api/sync.py on every human pull) is\nwhat turns \"shared with 14 people\" into \"11 of them actually have it\".\n\nThe computation itself lives in\n`app.services.package_overview.build_package_overview` \u2014 the same\nfunction `GET /api/admin/data-packages/{pkg_id}/overview` calls \u2014 so the\ntwo surfaces can never drift. This handler only resolves the query\nstring, 404s on a missing package, and maps the typed result back onto\nthe template's existing context keys (`pkg`, `preview_ctx`, `group_ctx`,\n\u2026) so the Jinja template itself needed no change.",
         "operationId": "admin_package_detail_admin_data_packages__package_id__get",
         "parameters": [
           {
@@ -32458,6 +33224,62 @@
         ]
       }
     },
+    "/api/admin/data-packages/overview": {
+      "get": {
+        "description": "Typed read model for the admin index \u2014 every Data Package and Memory\nDomain with its sharing, plus the distributable tables no package carries.\nThe exact computation /admin/data-packages renders, as JSON.\n\nDeclared ahead of ``GET /{pkg_id}`` so the literal segment is never read\nas a package id.",
+        "operationId": "get_data_packages_overview_api_admin_data_packages_overview_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataPackagesOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Data Packages Overview",
+        "tags": [
+          "data-packages"
+        ]
+      }
+    },
     "/api/admin/data-packages/{pkg_id}": {
       "delete": {
         "description": "v54: soft delete \u2014 sets ``deleted_at`` instead of hard-removing the\nrow, so the junction (``data_package_tables``) + any resource_grants\nsurvive intact for the undo flow (POST /restore). Hard delete is\navailable via ``repo.hard_delete`` but not currently exposed.",
@@ -32643,6 +33465,119 @@
           }
         },
         "summary": "Update Data Package",
+        "tags": [
+          "data-packages"
+        ]
+      }
+    },
+    "/api/admin/data-packages/{pkg_id}/overview": {
+      "get": {
+        "description": "Typed read model for ONE package \u2014 the exact computation\n/admin/data-packages/{pkg_id} renders, as JSON.\n\nDeclared ahead of ``GET /{pkg_id}`` so the more specific path always\nwins; FastAPI's own routing already only matches a single unslashed\nsegment against ``{pkg_id}``, but a suffix route stays above its\nsingle-segment sibling as the readable, order-independent choice.",
+        "operationId": "get_data_package_overview_api_admin_data_packages__pkg_id__overview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pkg_id",
+            "required": true,
+            "schema": {
+              "title": "Pkg Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User"
+            }
+          },
+          {
+            "in": "query",
+            "name": "group",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackageOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Data Package Overview",
         "tags": [
           "data-packages"
         ]
@@ -66625,6 +67560,157 @@
         ]
       }
     },
+    "/api/documentation": {
+      "get": {
+        "description": "The documentation pages on this instance, in index order \u2014 or, with\n``q``, ranked by how well they match.",
+        "operationId": "list_documentation_api_documentation_get",
+        "parameters": [
+          {
+            "description": "Search terms; omit to list every page",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search terms; omit to list every page",
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentationList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Documentation",
+        "tags": [
+          "documentation"
+        ]
+      }
+    },
+    "/api/documentation/{slug}": {
+      "get": {
+        "description": "One page as Markdown.",
+        "operationId": "get_documentation_page_api_documentation__slug__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentationPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Documentation Page",
+        "tags": [
+          "documentation"
+        ]
+      }
+    },
     "/api/glossary": {
       "get": {
         "description": "List glossary terms, ordered by term.",
@@ -89950,6 +91036,72 @@
         ]
       }
     },
+    "/documentation": {
+      "get": {
+        "description": "The user guide shipped with this instance (``app/user_docs/``).\n\nAny authenticated user. Lists the pages whose feature is on here,\ngrouped by section; ``?q=`` searches them with the same ranking as\n``GET /api/documentation`` and ``agnes docs list TERM``. See\n``app/documentation.py`` for the page format and the per-instance rules.\nRegistered after ``/documentation/api`` so that page keeps its path.",
+        "operationId": "documentation_index_documentation_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Documentation Index",
+        "tags": [
+          "web"
+        ]
+      }
+    },
     "/documentation/api": {
       "get": {
         "description": "Render docs/api-reference.md as a logged-in HTML page.\n\nSame pattern and rationale as /marketplace/format-guide above: the\nMarkdown source lives in docs/ so it's readable on the GitHub mirror;\nthe web rendering is the in-product entry point (Admin menu \u2192\nDocumentation). Auth is ``get_current_user`` only \u2014 the audience is\n\"anyone scripting against the API\", which is broader than admins.\nFreshness is enforced by tests/test_api_docs_coverage.py, which fails\nCI when a public /api/* route is missing from the document.",
@@ -89995,6 +91147,65 @@
           }
         },
         "summary": "Documentation Api",
+        "tags": [
+          "web"
+        ]
+      }
+    },
+    "/documentation/{slug}": {
+      "get": {
+        "description": "One page of the user guide, rendered. 404 for an unknown slug or a\npage whose feature is switched off on this instance.",
+        "operationId": "documentation_page_documentation__slug__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Documentation Page",
         "tags": [
           "web"
         ]

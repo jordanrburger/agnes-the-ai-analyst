@@ -27,6 +27,13 @@ from pathlib import Path
 # (the policy is a ratchet, not a sweep). Tuple of (cli_cmd, mcp_tool).
 _COHORT: dict[str, tuple[str, str]] = {
     "/documentation/api": ("docs api", "documentation_api"),
+    # The user guide shipped with the instance (app/user_docs/). The MCP half
+    # is the point: it is how the chat agent answers "how do I…?" from the
+    # same pages a person reads at /documentation.
+    "/documentation": ("docs list", "documentation_search"),
+    "/documentation/{slug}": ("docs show", "documentation_get"),
+    "/api/documentation": ("docs list", "documentation_search"),
+    "/api/documentation/{slug}": ("docs show", "documentation_get"),
     # The metric registry. Grandfathered until the MCP half existed: REST and
     # CLI have always been able to read a canonical metric definition, but no
     # agent surface could, so a chat sandbox without the `agnes` binary had to
@@ -1628,6 +1635,16 @@ _EXEMPT: dict[str, str] = {
     "/api/store/entities/builder/turn": _ENTITY_BUILDER_TURN_REASON,
     "/api/store/entities/builder/preview-agent": _ENTITY_PREVIEW_AGENT_REASON,
     "/api/admin/data-packages/builder/turn": _PACKAGE_BUILDER_TURN_REASON,
+    "/api/admin/data-packages/overview": (
+        "admin-only read model for the /admin/data-packages web page — "
+        "the same data the grandfathered GET /api/admin/data-packages "
+        "plus /api/admin/grants expose to CLI/MCP"
+    ),
+    "/api/admin/data-packages/{pkg_id}/overview": (
+        "admin-only read model for the /admin/data-packages/{id} web page — "
+        "the same data the grandfathered GET /api/admin/data-packages/{pkg_id} "
+        "plus /api/admin/grants expose to CLI/MCP"
+    ),
     "/api/admin/mcp-sources/builder/turn": _MCP_BUILDER_TURN_REASON,
     "/api/semantic-models/builder/turn": _SEMANTIC_MODEL_BUILDER_TURN_REASON,
     "/api/admin/mcp-sources/preview-introspect": _MCP_PREVIEW_INTROSPECT_REASON,

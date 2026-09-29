@@ -1675,13 +1675,17 @@ def test_a_fixed_layout_admin_table_has_a_width_floor() -> None:
     /admin/users at 900px before this: "DATA ACCESS" overlapping "LAST
     PULL", "DEACTIVATED" cut mid-word, and no scrollbar anywhere because
     nothing technically overflowed. A floor turns that back into a scroll,
-    which the wrap and the pinned column are built for."""
-    for name, selector in (
-        ("admin_users.html", "#users-table"),
-        ("admin_tables.html", "#adminTablesFlat"),
-        ("admin_data_packages.html", ".adp-table"),
+    which the wrap and the pinned column are built for.
+
+    /admin/data-packages keeps its rules in a sheet of its own, shared with
+    the page's React twin, so its floor is read from there."""
+    for path, selector in (
+        (TEMPLATES / "admin_users.html", "#users-table"),
+        (TEMPLATES / "admin_tables.html", "#adminTablesFlat"),
+        (STATIC / "css" / "admin_data_packages.css", ".adp-table"),
     ):
-        src = (TEMPLATES / name).read_text(encoding="utf-8")
+        name = path.name
+        src = path.read_text(encoding="utf-8")
         block = src[src.index(selector + " { table-layout: fixed") :][:120]
         assert "min-width" in block, (
             f"{name}: {selector} is `table-layout: fixed` with no min-width — a "

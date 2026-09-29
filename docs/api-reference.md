@@ -598,6 +598,8 @@ guardrail bullets, example questions, icon, color, and a cover image.
 | `GET` | `/api/admin/data-packages` | — | List all packages (flat array). Accepts `?include_table_ids=true` to embed table id arrays. |
 | `POST` | `/api/admin/data-packages` | see §4.3 | Create — `name` + `slug` required |
 | `GET` | `/api/admin/data-packages/{pkg_id}` | — | Get one — includes `tables` array and `related_tools` |
+| `GET` | `/api/admin/data-packages/overview` | — | Everything the admin index at `/admin/data-packages` shows in one payload: every package and memory domain with its counts, drilldown link and sharing grants, plus the distributable tables no package carries. Sorted by name |
+| `GET` | `/api/admin/data-packages/{pkg_id}/overview` | — | Everything the package detail page shows in one payload: header, tables with sync freshness, sharing grants with their reach, at-a-glance facts. Accepts `?from=access&group=<id>` or `?from=simulate&user=<id>` for the back link. 404 for an unknown package |
 | `PUT` | `/api/admin/data-packages/{pkg_id}` | see §4.3 | Update (idempotent partial) |
 | `DELETE` | `/api/admin/data-packages/{pkg_id}` | — | Soft-delete (reversible via /restore) |
 | `POST` | `/api/admin/data-packages/{pkg_id}/restore` | — | Undo a soft-delete |
@@ -5036,6 +5038,20 @@ declaration whose app row is gone. Caps (`tables_max_tables_per_app`,
 ### `/api/debug` — Debug utilities
 
 - /api/debug/throw
+
+### `/api/documentation` — The user guide shipped with the instance (user-facing)
+
+The pages in `app/user_docs/` (the same ones `/documentation` renders), with
+the instance's brand and URL substituted. A page whose feature is switched off
+on this instance is neither listed nor served (404). Any authenticated user.
+
+- /api/documentation — list in index order; `?q=` ranks by match and adds
+  `score` + `snippet`; `?limit=` (1–100, default 50).
+- /api/documentation/{slug} — one page: `markdown`, `headings`, `url`, plus
+  the list fields.
+
+CLI: `agnes docs list [TERM…] [--limit N] [--json]` and `agnes docs show
+<slug> [--raw] [--json]`. MCP: `documentation_search` and `documentation_get`.
 
 ### `/api/glossary` — Keboola-imported business-term glossary (user-facing)
 

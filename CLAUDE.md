@@ -95,6 +95,7 @@ Read the linked file before changing the area.
 | A setting, secret or feature switch | [`docs/CONFIGURATION.md`](docs/CONFIGURATION.md#adding-a-configuration-value-or-secret), [`docs/feature-flags.md`](docs/feature-flags.md) |
 | `app/web/templates/**`, any UI | [`web-page.md`](.claude/skills/agnes-conventions/references/web-page.md), [`design-system.md`](.claude/skills/agnes-conventions/references/design-system.md) |
 | `web/**` (React SPA pages) | [`docs/frontend-spa.md`](docs/frontend-spa.md) |
+| A change users can see (page, label, CLI command, default), `app/user_docs/**` | the matching page in `app/user_docs/`, same PR — [`docs/user-documentation.md`](docs/user-documentation.md) |
 | A CLI command, MCP tool or search box | [`command-ux.md`](.claude/skills/agnes-conventions/references/command-ux.md) |
 | `src/artifacts/**`, `app/artifacts/**`, `app/api/artifacts*.py` | [`docs/artifacts.md`](docs/artifacts.md#invariants) |
 | Agent profiles, the agent API, delegation | [`docs/agents.md`](docs/agents.md#agent-profiles-authority-model) |
