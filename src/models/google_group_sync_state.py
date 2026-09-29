@@ -1,5 +1,5 @@
 """``google_group_sync_state`` — per-user Workspace group sync clock
-(migration ``0174_google_group_sync_state``).
+(migration ``0175_google_group_sync_state``).
 
 PG-ONLY (A3 PG-first ratchet). Read and written by
 ``src/repositories/google_group_sync_state_pg.py`` through

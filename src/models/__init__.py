@@ -112,6 +112,7 @@ from src.models.misc import (
 from src.models.oauth import OAuthAccessToken, OAuthAuthCode, OAuthClient, OAuthRefreshToken
 from src.models.ontology_drafts import OntologyDraft
 from src.models.ops import SyncHistory, SyncState, TableRegistry
+from src.models.process_restart import ProcessRestartRequest
 from src.models.rbac import (
     ResourceGrant,
     User,
@@ -270,6 +271,7 @@ __all__ = [
     "OntologyDraft",
     "PendingCode",
     "PersonalAccessToken",
+    "ProcessRestartRequest",
     "Recipe",
     "ResourceGrant",
     "ResourceSourceTag",

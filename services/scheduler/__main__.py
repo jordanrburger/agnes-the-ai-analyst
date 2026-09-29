@@ -30,6 +30,7 @@ import json
 import logging
 import os
 import signal
+import socket
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
@@ -40,6 +41,14 @@ from typing import Optional
 import httpx
 
 from app.logging_config import setup_logging
+from src.process_restart import (
+    OUTCOME_RESTARTING,
+    OUTCOME_SKIPPED_UNSUPERVISED,
+    RESTART_EXIT_CODE,
+    SCHEDULER_DRAIN_SECONDS,
+    TARGET_SCHEDULER,
+    supervisor_detected,
+)
 from src.scheduler import is_table_due
 
 setup_logging(__name__)
@@ -1499,9 +1508,188 @@ def _call_api(
         return False
 
 
+# --- Admin-triggered restart (spec 2026-09-29) --------------------------------
+#
+# An admin asks for a scheduler restart through POST
+# /api/admin/processes/restart (the /admin/server-config "Restart scheduler
+# now" button, `agnes admin process restart scheduler`). The scheduler has no
+# database, so it polls the app once per tick for a request newer than the
+# baseline it read at start, acks it, lets in-flight job calls finish for a
+# bounded moment, and exits; the container's restart policy starts it again,
+# and the fresh process runs build_jobs() against the current config.
+
+_RESTART_SIGNAL_ENDPOINT = "/api/admin/processes/restart-signal"
+_RESTART_SIGNAL_TIMEOUT_SEC = 10
+#: After the app answers that it has no restart feature (404, or 501 on the
+#: DuckDB app-state backend), ask again only this many ticks later.
+_RESTART_SIGNAL_BACKOFF_TICKS = 10
+
+_restart_requested = False
+#: Wall-clock start of this scheduler process — see _check_restart's
+#: no-baseline branch.
+_process_started_at: "datetime | None" = None
+#: Clock skew tolerated between this container and the database when judging
+#: whether a request is newer than this process.
+_RESTART_CLOCK_SKEW_SECONDS = 120
+
+
+class _RestartSignalUnsupported(Exception):
+    """The app has no restart feature to ask (older image, or DuckDB state)."""
+
+
+def _process_identity() -> str:
+    return f"{socket.gethostname()}:{os.getpid()}"
+
+
+def _auth_headers() -> dict:
+    token = _get_auth_token()
+    return {"Authorization": f"Bearer {token}"} if token else {}
+
+
+def _poll_restart_signal(after: int) -> tuple[int, "dict | None"]:
+    """``(latest_id, pending)`` from the app; ``pending`` is the newest
+    scheduler restart request with an id above ``after``.
+
+    Raises :class:`_RestartSignalUnsupported` on 404/501 and any other
+    exception on a transport or HTTP failure (the caller keeps its baseline).
+    """
+    resp = httpx.get(
+        f"{API_URL}{_RESTART_SIGNAL_ENDPOINT}",
+        params={"target": TARGET_SCHEDULER, "after": after},
+        headers=_auth_headers(),
+        timeout=_RESTART_SIGNAL_TIMEOUT_SEC,
+    )
+    if resp.status_code in (404, 501):
+        raise _RestartSignalUnsupported(resp.status_code)
+    resp.raise_for_status()
+    body = resp.json()
+    return int(body.get("latest_id") or 0), body.get("pending")
+
+
+def _ack_restart(request_id: int, outcome: str) -> None:
+    """Best effort — the restart itself never waits on the ack."""
+    try:
+        httpx.post(
+            f"{API_URL}/api/admin/processes/restarts/{int(request_id)}/ack",
+            json={"process_id": _process_identity(), "roles": [TARGET_SCHEDULER], "lanes": [], "outcome": outcome},
+            headers=_auth_headers(),
+            timeout=_RESTART_SIGNAL_TIMEOUT_SEC,
+        )
+    except Exception:
+        logger.warning("scheduler: could not ack restart request %s", request_id, exc_info=True)
+
+
+def _restart_baseline() -> "int | None":
+    """The newest restart request id at start — every older one is already
+    satisfied by this process having started. ``None`` when the app cannot
+    be asked yet; the first successful poll then sets it, honouring a request
+    made in the meantime (see :func:`_check_restart`)."""
+    try:
+        latest, _pending = _poll_restart_signal(0)
+        return latest
+    except Exception:
+        logger.info("scheduler: restart signal unavailable at start; will retry each tick", exc_info=True)
+        return None
+
+
+def _check_restart(baseline: "int | None") -> tuple["int | None", bool]:
+    """One poll. Returns ``(new_baseline, restart_now)``.
+
+    Raises :class:`_RestartSignalUnsupported` so the caller can back off.
+    """
+    if baseline is None:
+        # The app was unreachable at start, so no baseline was read. A request
+        # made since then must not be swallowed by taking today's newest id:
+        # honour the newest scheduler request if no scheduler has answered it
+        # and it is no older than this process.
+        latest, pending = _poll_restart_signal(0)
+        if not pending or pending.get("acks") or not _requested_since_start(pending):
+            return latest, False
+        baseline = latest
+    else:
+        _latest, pending = _poll_restart_signal(baseline)
+        if not pending:
+            return baseline, False
+    request_id = int(pending["id"])
+    if not supervisor_detected():
+        logger.warning(
+            "scheduler: restart request %s received, but this process is not the main process of a container, "
+            "so nothing would start it again; not restarting",
+            request_id,
+        )
+        _ack_restart(request_id, OUTCOME_SKIPPED_UNSUPERVISED)
+        return request_id, False
+    logger.warning("scheduler: restart request %s (by %s) — restarting", request_id, pending.get("requested_by"))
+    _ack_restart(request_id, OUTCOME_RESTARTING)
+    return request_id, True
+
+
+def _requested_since_start(pending: dict) -> bool:
+    if _process_started_at is None:
+        return False
+    try:
+        requested = datetime.fromisoformat(str(pending.get("requested_at")))
+    except ValueError:
+        return False
+    if requested.tzinfo is None:
+        requested = requested.replace(tzinfo=timezone.utc)
+    return (requested - _process_started_at).total_seconds() >= -_RESTART_CLOCK_SKEW_SECONDS
+
+
+def _drain_for_restart(
+    in_flight: set[str],
+    in_flight_lock: threading.Lock,
+    in_flight_started: dict[str, str],
+    last_run: dict[str, "str | None"],
+    *,
+    budget_s: float = SCHEDULER_DRAIN_SECONDS,
+    poll_s: float = 0.5,
+) -> list[str]:
+    """Wait up to ``budget_s`` for in-flight job calls, then record the
+    start time of any still running as its ``last_run``: the app is already
+    executing it, and a restarted scheduler would otherwise fire it again on
+    its first tick. Returns the names still in flight."""
+    deadline = time.monotonic() + budget_s
+    while time.monotonic() < deadline:
+        with in_flight_lock:
+            if not in_flight:
+                break
+        time.sleep(poll_s)
+    with in_flight_lock:
+        remaining = sorted(in_flight)
+    if remaining:
+        for name in remaining:
+            started = in_flight_started.get(name)
+            if started:
+                last_run[name] = started
+        _persist_last_run(last_run)
+        logger.warning("scheduler: restarting with job calls still in flight (left to the app): %s", remaining)
+    return remaining
+
+
+def _exit_for_restart() -> None:
+    for handler in logging.getLogger().handlers:
+        try:
+            handler.flush()
+        except (OSError, ValueError):
+            logger.debug("scheduler: log handler flush failed before restart exit")
+    # os._exit, not a return: a job call still in flight is a non-daemon
+    # executor thread the interpreter would join for up to its whole timeout.
+    # Non-zero (EX_TEMPFAIL) so an `on-failure` restart policy restarts it too.
+    os._exit(RESTART_EXIT_CODE)
+
+
 def run():
+    global _running, _restart_requested, _process_started_at
+    _process_started_at = datetime.now(timezone.utc)
     signal.signal(signal.SIGTERM, _signal_handler)
     signal.signal(signal.SIGINT, _signal_handler)
+
+    # Read BEFORE build_jobs(): a config save followed by a restart request
+    # then either precedes this baseline (and build_jobs() below sees the
+    # save) or follows it (and the poll below restarts us).
+    restart_baseline = _restart_baseline()
+    restart_backoff = 0
 
     jobs = build_jobs()
     tick = resolved_tick_seconds()
@@ -1557,6 +1745,7 @@ def run():
     # admin endpoint's per-processor lock would 409 most of them, but
     # they'd still be wasted requests + audit-log noise).
     in_flight: set[str] = set()
+    in_flight_started: dict[str, str] = {}
     in_flight_lock = threading.Lock()
     executor = ThreadPoolExecutor(max_workers=max(4, len(jobs)))
 
@@ -1574,6 +1763,7 @@ def run():
                     # Previous tick's invocation hasn't returned yet; skip.
                     continue
                 in_flight.add(name)
+                in_flight_started[name] = now_iso
             logger.info("Running job: %s (%s)", name, schedule)
             executor.submit(
                 _run_job,
@@ -1587,7 +1777,30 @@ def run():
                 in_flight_lock,
                 json_body,
             )
+        if restart_backoff > 0:
+            restart_backoff -= 1
+        else:
+            try:
+                restart_baseline, restart_now = _check_restart(restart_baseline)
+            except _RestartSignalUnsupported:
+                restart_backoff = _RESTART_SIGNAL_BACKOFF_TICKS
+                restart_now = False
+            except Exception:
+                logger.debug("scheduler: restart signal poll failed; retrying next tick", exc_info=True)
+                restart_now = False
+            if restart_now:
+                _restart_requested = True
+                _running = False
+                break
         time.sleep(tick)
+
+    if _restart_requested:
+        logger.info("Scheduler restarting; waiting up to %.0fs for in-flight jobs.", SCHEDULER_DRAIN_SECONDS)
+        _drain_for_restart(in_flight, in_flight_lock, in_flight_started, last_run)
+        executor.shutdown(wait=False, cancel_futures=True)
+        logger.info("Scheduler exiting for restart.")
+        _exit_for_restart()
+        return
 
     logger.info("Scheduler stopping; waiting for in-flight jobs.")
     executor.shutdown(wait=True)

@@ -1618,6 +1618,19 @@ CATALOG: dict[str, AuditEvent] = {
         "An admin force-cancelled a running (or stalled) SharePoint extraction run — the job was "
         "finalized failed and the run row closed interrupted, whether or not the crawl itself ever noticed.",
     ),
+    # -- Admin-triggered process restarts (spec 2026-09-29) ------------------
+    "process.restart.request": AuditEvent(
+        "process.restart.request",
+        "mutation",
+        "An admin asked Agnes's own processes of one kind (scheduler, worker, api or gateway) to restart "
+        "themselves; each addressed process restarts gracefully through its container's restart policy.",
+    ),
+    "process.restart.ack": AuditEvent(
+        "process.restart.ack",
+        "mutation",
+        "The scheduler answered a restart request — restarting, or declining because nothing would start "
+        "it again.",
+    ),
     # -- Per-connection retry-policy override (cost-levers task, lever A) ----
     "extraction.facts_retry_mode_set": AuditEvent(
         "extraction.facts_retry_mode_set",

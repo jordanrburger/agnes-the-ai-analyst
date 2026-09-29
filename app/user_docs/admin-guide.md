@@ -160,8 +160,20 @@ database is reachable, typically on the server.
 
 [Server config](/admin/server-config) holds the instance's settings: feature
 switches, limits and sign-in providers. Most changes apply as soon as you
-save. When a change needs a restart, the save confirmation tells you.
-Secret values are masked; re-enter a secret to change it.
+save. When a change needs a restart, the save confirmation tells you and
+offers a button to restart what needs it, for example **Restart scheduler
+now**. Secret values are masked; re-enter a secret to change it.
+
+The **Restart processes** card on the same page restarts the scheduler,
+the worker, the API or the gateway without host access. Use it after a
+change that needs a restart, or to free a job queue that a stuck job is
+holding: cancel that job's run first, then restart the worker. Each
+process shuts down the way a deploy stops it and is back within about a
+minute. On an instance that runs everything in one process, restarting
+the worker, the API or the gateway briefly takes the whole site offline.
+The card needs the Postgres app-state backend. The same actions are
+available as `agnes admin process restart` and `agnes admin process
+restarts`.
 
 Several features are off until you turn them on here, for example row and
 column access policies, conversation analysis and some content pages. If a

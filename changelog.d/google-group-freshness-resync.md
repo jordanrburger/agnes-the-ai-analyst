@@ -15,5 +15,5 @@
   would be refused at sign-in). A resync that changes memberships writes an `auth.refresh_groups`
   audit row (`trigger: freshness`, `added`, `removed`); a no-op sync writes
   none. Postgres app-state only (new table `google_group_sync_state`, migration
-  `0174`); on the DuckDB backend behaviour is unchanged. See
+  `0175`); on the DuckDB backend behaviour is unchanged. See
   `docs/auth-groups.md` → *Refresh semantics*.
