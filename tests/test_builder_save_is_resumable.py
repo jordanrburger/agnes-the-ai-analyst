@@ -100,6 +100,9 @@ const mount = el();
 global.window = global;
 global.window.location = { href: '' };
 global.self = global.window;
+// The page loads markdown_safe.js ahead of the shell, which renders the
+// assistant's replies through it. What it renders is not under test here.
+global.AgnesMarkdown = { render: (t) => String(t == null ? '' : t) };
 
 // A synthetic target: `closest` returns itself so the module's delegation
 // finds it, and attributes answer from the object the test passes in.

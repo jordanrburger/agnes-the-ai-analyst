@@ -61,6 +61,8 @@ logger = logging.getLogger(__name__)
 _ASSETS_DIR: Final = Path(__file__).resolve().parent / "brand_assets"
 BRAND_SCHEMA_PATH: Final = _ASSETS_DIR / "brand.schema.json"
 DEFAULT_BRAND_PATH: Final = _ASSETS_DIR / "agnes-paper.json"
+NAVY_BRAND_PATH: Final = _ASSETS_DIR / "agnes-navy.json"
+BLUE_BRAND_PATH: Final = _ASSETS_DIR / "agnes-blue.json"
 BRAND_FILE_ENV: Final = "AGNES_BRAND_FILE"
 
 
@@ -521,12 +523,53 @@ def spa_theme_css_vars(theme: Mapping[str, Any], scheme: str = "light") -> dict[
     return out
 
 
+#: ``instance.theme`` → (bundled brand for light mode, bundled brand whose
+#: ``colorsDark`` paints dark mode), mirroring what `_theme_resolve.html` puts on
+#: ``<html>``: ``auto`` in light mode is the bare ``:root`` look (navy), and a
+#: ``dark`` instance a user flips to light gets ``blue`` while its dark mode is
+#: the plain dark palette, no variant.
+_BUNDLED_THEME_BRANDS: Final[dict[str, tuple[Path, Path]]] = {
+    "paper": (DEFAULT_BRAND_PATH, DEFAULT_BRAND_PATH),
+    "blue": (BLUE_BRAND_PATH, BLUE_BRAND_PATH),
+    "navy": (NAVY_BRAND_PATH, NAVY_BRAND_PATH),
+    "auto": (NAVY_BRAND_PATH, NAVY_BRAND_PATH),
+    "dark": (BLUE_BRAND_PATH, NAVY_BRAND_PATH),
+}
+
+
+def _bundled_brand(path: Path) -> Brand:
+    """A bundled brand file, or the bundled default when it cannot be read."""
+    if path == DEFAULT_BRAND_PATH:
+        return _default_brand()
+    try:
+        return _load_cached(path)
+    except BrandError as exc:
+        _warn_once(f"brand-bundled:{path}", f"{exc}; using the bundled default brand")
+        return _default_brand()
+
+
+def bundled_spa_theme(instance_theme: str) -> dict[str, Any]:
+    """The SPA theme an instance with no operator brand paints for its
+    ``instance.theme`` — the bundled brand generated from that theme's own
+    stylesheet blocks, so the SPA matches the Jinja chrome around it."""
+    light_path, dark_path = _BUNDLED_THEME_BRANDS.get(instance_theme, _BUNDLED_THEME_BRANDS["paper"])
+    theme = brand_spa_theme(_bundled_brand(light_path))
+    if dark_path != light_path:
+        dark = brand_spa_theme(_bundled_brand(dark_path)).get("colorsDark")
+        theme = {**theme, **({"colorsDark": dark} if dark else {})}
+    return theme
+
+
 def brand_spa_tokens_css(brand: Brand, selector: str = SPA_TOKEN_SELECTOR) -> str:
     """CSS scoping ``brand``'s whole SPA theme — light and (if present) dark —
     to ``selector``, never ``:root``, so the Jinja chrome's own variables are
     untouched. Colour scheme follows ``<html data-theme="dark">``, matching
     how the Jinja chrome itself switches (`design-tokens.css`)."""
-    theme = brand_spa_theme(brand)
+    return spa_theme_tokens_css(brand_spa_theme(brand), selector)
+
+
+def spa_theme_tokens_css(theme: Mapping[str, Any], selector: str = SPA_TOKEN_SELECTOR) -> str:
+    """:func:`brand_spa_tokens_css` for a theme object rather than a brand."""
     light = spa_theme_css_vars(theme, "light")
     dark = spa_theme_css_vars(theme, "dark")
     parts = []
