@@ -2003,10 +2003,13 @@ treatment by the agent) — and hide them once the conversation has a message
 or the conversation is reset. With none defined the Ask page shows no chips
 and `/chat` keeps pre-filling its fixed starter question. The text is
 author-controlled and rendered as text only (`textContent`), never as HTML.
-The list is returned to every reader regardless of the instance switch and
-the artifact's `chat_enabled` (unlike `chat_available`): the switch gates the
-writes and the companion page, and a Discuss conversation uses the questions
-without the opt-in.
+The list does not depend on the artifact's `chat_enabled` opt-in (a Discuss
+conversation offers the questions without it) but it does follow the
+instance switch: while `artifacts.chat.enabled` is off every reader — over
+the API, on the detail and Ask pages, and in a Discuss conversation's
+subject — gets an empty list, the stored list is kept, setting a non-empty
+list answers `409 artifact_chat_disabled`, and clearing (`[]` / `null`) is
+allowed.
 
 Two entry points open the companion page, `<main origin>/artifacts/<share
 id>/ask` (`app.artifacts.pages.ask_page_path` — one builder, so the reader

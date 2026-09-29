@@ -8348,6 +8348,11 @@ def register_foundation_tools(
                                    puts the question in the composer for the
                                    reader to send (one line each, at most
                                    200 characters). ``[]`` clears them.
+                                   While the instance switch
+                                   ``artifacts.chat.enabled`` is off readers
+                                   are offered none, setting a non-empty
+                                   list is ``409 artifact_chat_disabled``,
+                                   and clearing is still allowed.
 
         Returns the updated artifact row (with ``chat_enabled``,
         ``chat_available`` — the switch AND the opt-in — and, for managers,

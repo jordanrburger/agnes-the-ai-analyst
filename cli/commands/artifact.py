@@ -1175,9 +1175,12 @@ def settings(
         "--chat-question",
         help="A suggested question readers are offered as a chip on the Ask Agnes page and in a Discuss "
         "conversation (a click puts it in the composer for them to send). Repeatable, up to 5; one line, "
-        "at most 200 characters each. Replaces the list.",
+        "at most 200 characters each. Replaces the list. Refused (409 artifact_chat_disabled) while the "
+        "instance's artifacts.chat.enabled switch is off; readers are offered none while it is off.",
     ),
-    no_chat_questions: bool = typer.Option(False, "--no-chat-questions", help="Clear the suggested questions."),
+    no_chat_questions: bool = typer.Option(
+        False, "--no-chat-questions", help="Clear the suggested questions (allowed even while the chat switch is off)."
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Show or change an artifact's settings (People & access, Lifecycle and Ask Agnes on the detail page).

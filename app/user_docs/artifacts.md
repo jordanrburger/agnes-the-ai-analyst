@@ -189,7 +189,10 @@ To set them, open the artifact from [Artifacts](/artifacts) and use the
 **Suggested questions** field in its **Ask {{ brand }}** section — one
 question per line. Each question is one line of at most **200 characters**;
 blank lines and duplicates are dropped. Editors and the owner can change the
-list at any time; it is not tied to a version.
+list at any time; it is not tied to a version. If your admins have turned the
+artifact chat off for the whole instance, readers are offered no questions
+anywhere and new ones cannot be set until it is on again; the list you wrote
+is kept, and you can still clear it.
 
 ## Best practices
 
