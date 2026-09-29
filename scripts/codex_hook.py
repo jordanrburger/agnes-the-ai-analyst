@@ -1,0 +1,205 @@
+#!/usr/bin/env python3
+"""Codex hook dispatcher for this repository's .codex/hooks.json.
+
+Codex reads project hooks from the MAIN checkout's .codex/hooks.json even in a
+linked worktree, so that file only dispatches here. This script is resolved
+from the session's git toplevel and therefore always runs the worktree's
+version of the logic.
+
+Subcommands (the Codex hook JSON arrives on stdin):
+
+  post-tool-use  run scripts/post-edit-quality.sh on every file an apply_patch
+                 added, updated or moved to -- Claude Code's PostToolUse quality
+                 hook, once per file. Exit 2 with the failures on stderr is the
+                 feedback channel Codex shows the model.
+  pre-tool-use   add the body of each .claude/rules/*.md whose `paths` match a
+                 patched file to the model's context, once per session.
+
+Stdlib only, Python 3.9-compatible syntax: hooks run under whatever `python3`
+is on PATH, not the project venv. A hook must never break a session, so every
+unexpected input exits 0.
+"""
+
+from __future__ import annotations
+
+import fnmatch
+import json
+import os
+import re
+import subprocess
+import sys
+import tempfile
+from collections.abc import Callable
+from pathlib import Path
+
+_PATCH_TARGETS = ("*** Add File: ", "*** Update File: ", "*** Move to: ")
+QUALITY_SCRIPT = os.path.join("scripts", "post-edit-quality.sh")
+RULES_DIR = os.path.join(".claude", "rules")
+STATE_DIR = Path(tempfile.gettempdir()) / "agnes-codex-rules"
+_EVENTS = ("post-tool-use", "pre-tool-use")
+
+
+def git_toplevel(cwd: str) -> str | None:
+    """Realpath of the git toplevel containing cwd, or None outside a repository."""
+    try:
+        result = subprocess.run(
+            ["git", "-C", cwd, "rev-parse", "--show-toplevel"], capture_output=True, text=True, check=False
+        )
+    except OSError:
+        return None
+    top = result.stdout.strip()
+    return os.path.realpath(top) if result.returncode == 0 and top else None
+
+
+def paths_from_patch(patch: str, cwd: str, root: str) -> list[str]:
+    """Absolute paths an apply_patch adds, updates or moves to, limited to files inside root."""
+    root = os.path.realpath(root)
+    seen = set()
+    out = []
+    for line in patch.splitlines():
+        for prefix in _PATCH_TARGETS:
+            if not line.startswith(prefix):
+                continue
+            raw = line[len(prefix) :].strip()
+            if not raw:
+                continue
+            path = os.path.realpath(os.path.join(cwd, raw))
+            if path.startswith(root + os.sep) and path not in seen:
+                seen.add(path)
+                out.append(path)
+    return out
+
+
+def _patch_of(payload: dict) -> str:
+    tool_input = payload.get("tool_input")
+    if not isinstance(tool_input, dict):
+        return ""
+    command = tool_input.get("command")
+    return command if isinstance(command, str) else ""
+
+
+def _cwd_of(payload: dict, fallback: str) -> str:
+    cwd = payload.get("cwd")
+    return cwd if isinstance(cwd, str) and cwd else fallback
+
+
+def run_quality(script: str, file_path: str) -> subprocess.CompletedProcess:
+    return subprocess.run(
+        [script],
+        input=json.dumps({"tool_input": {"file_path": file_path}}),
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+
+def post_tool_use(
+    payload: dict, root: str, runner: Callable[[str, str], subprocess.CompletedProcess] = run_quality
+) -> tuple[int, str]:
+    """(exit code, stderr text) for Codex: 2 when any file failed a blocking check."""
+    script = os.path.join(root, QUALITY_SCRIPT)
+    if not os.access(script, os.X_OK):
+        return 0, ""
+    code = 0
+    messages = []
+    for path in paths_from_patch(_patch_of(payload), _cwd_of(payload, root), root):
+        if not os.path.isfile(path):
+            continue
+        result = runner(script, path)
+        if result.returncode == 0:
+            continue
+        message = (result.stderr or result.stdout or "").strip()
+        if message:
+            messages.append(message)
+        if result.returncode == 2 or code == 2:
+            code = 2
+        elif code == 0:
+            code = result.returncode
+    return code, "\n\n".join(messages)
+
+
+def parse_rule(text: str) -> tuple[list[str], str]:
+    """(globs, body) of a rule whose frontmatter has a one-line JSON `paths` array; ([], text) otherwise."""
+    if not text.startswith("---\n"):
+        return [], text
+    end = text.find("\n---\n", 3)
+    if end == -1:
+        return [], text
+    globs = []
+    for line in text[4:end].splitlines():
+        if not line.startswith("paths:"):
+            continue
+        try:
+            value = json.loads(line[len("paths:") :].strip())
+        except ValueError:
+            value = None
+        if isinstance(value, list) and value and all(isinstance(g, str) for g in value):
+            globs = value
+    return globs, text[end + len("\n---\n") :].strip()
+
+
+def load_rules(root: str) -> list[tuple[str, list[str], str]]:
+    """(stem, globs, body) for every .claude/rules/*.md that declares its paths."""
+    rules = []
+    for path in sorted(Path(root, RULES_DIR).glob("*.md")):
+        globs, body = parse_rule(path.read_text(encoding="utf-8"))
+        if globs:
+            rules.append((path.stem, globs, body))
+    return rules
+
+
+def _safe(value: str) -> str:
+    return re.sub(r"[^A-Za-z0-9_.-]", "_", value)[:120] or "_"
+
+
+def pre_tool_use(payload: dict, root: str, state_dir: Path = STATE_DIR) -> str | None:
+    """JSON for Codex adding each matching, not-yet-injected rule to the context; None when nothing applies."""
+    paths = paths_from_patch(_patch_of(payload), _cwd_of(payload, root), root)
+    relative = [os.path.relpath(p, root).replace(os.sep, "/") for p in paths]
+    if not relative:
+        return None
+    session = _safe(str(payload.get("session_id") or "no-session"))
+    blocks = []
+    for stem, globs, body in load_rules(root):
+        if not any(fnmatch.fnmatchcase(p, g) for p in relative for g in globs):
+            continue
+        marker = state_dir / f"{session}-{_safe(stem)}"
+        if marker.exists():
+            continue
+        try:
+            state_dir.mkdir(parents=True, exist_ok=True)
+            marker.touch()
+        except OSError:
+            pass
+        blocks.append(f"Project rule `.claude/rules/{stem}.md` applies to {', '.join(globs)}:\n\n{body}")
+    if not blocks:
+        return None
+    return json.dumps({"hookSpecificOutput": {"hookEventName": "PreToolUse", "additionalContext": "\n\n".join(blocks)}})
+
+
+def main(argv: list[str]) -> int:
+    if len(argv) != 2 or argv[1] not in _EVENTS:
+        sys.stderr.write("usage: codex_hook.py post-tool-use|pre-tool-use < hook-input.json\n")
+        return 1
+    try:
+        payload = json.load(sys.stdin)
+    except ValueError:
+        return 0
+    if not isinstance(payload, dict):
+        return 0
+    root = git_toplevel(_cwd_of(payload, os.getcwd()))
+    if root is None:
+        return 0
+    if argv[1] == "post-tool-use":
+        code, message = post_tool_use(payload, root)
+        if message:
+            sys.stderr.write(message + "\n")
+        return code
+    output = pre_tool_use(payload, root)
+    if output:
+        sys.stdout.write(output + "\n")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv))
