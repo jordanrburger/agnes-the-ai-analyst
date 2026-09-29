@@ -29,9 +29,12 @@ const CONTRACT_KEYS = ['duration_ms', 'journey', 'layout_shift', 'long_task_ms',
 const QUIET_MS = 300
 
 interface JourneyHook {
-  start: (name: string) => void
-  end: (name: string) => void
+  start: (name: string) => object | null
+  end: (name: string, tag?: unknown) => void
   cancel: (name: string) => void
+  tag: (name: string, tag: unknown) => void
+  retag: (name: string, from: unknown, to: unknown) => void
+  drop: (name: string, entry: object | null) => void
   pending: () => string[]
   flush: () => void
 }
@@ -167,6 +170,41 @@ test.describe('chat journey metrics: only finished, visible journeys reach the w
     await journeys(page, [['end', 'chat_open'], ['flush']])
     await page.waitForTimeout(QUIET_MS)
     expect(posts, 'a journey that spanned a hidden tab was reported').toEqual([])
+    expect(errors).toEqual([])
+  })
+
+  test("a late failure drops only its own journey, not a newer gesture's", async ({ page }) => {
+    const { errors } = await openChat(page)
+    const pending = await page.evaluate(() => {
+      const hook = (window as unknown as { __agnesStreamBench: { journeys: JourneyHook } })
+        .__agnesStreamBench.journeys
+      document.body.dataset.webJourneyMetrics = '1'
+      const first = hook.start('chat_new')
+      hook.start('chat_new') // a second New chat before the first create failed
+      hook.drop('chat_new', first)
+      return hook.pending()
+    })
+    expect(pending).toEqual(['chat_new'])
+    expect(errors).toEqual([])
+  })
+
+  test('a retag moves a pending journey onto the reconnected socket', async ({ page }) => {
+    const { posts, errors } = await openChat(page)
+    await page.evaluate(() => {
+      const hook = (window as unknown as { __agnesStreamBench: { journeys: JourneyHook } })
+        .__agnesStreamBench.journeys
+      document.body.dataset.webJourneyMetrics = '1'
+      const oldSock = {}
+      const newSock = {}
+      hook.start('chat_open')
+      hook.tag('chat_open', oldSock)
+      hook.retag('chat_open', oldSock, newSock)
+      hook.end('chat_open', oldSock) // the dropped socket no longer owns it
+      if (!hook.pending().includes('chat_open')) throw new Error('old socket ended it')
+      hook.end('chat_open', newSock)
+      hook.flush()
+    })
+    await expect.poll(() => posts.length).toBe(1)
     expect(errors).toEqual([])
   })
 

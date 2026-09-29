@@ -85,6 +85,7 @@ from app.services.activity_summary import (
     resolve_period_days,
 )
 from app.services.package_overview import (
+    _mode_words,  # noqa: F401 — re-exported; tests import it from this module
     build_package_overview,
     resolve_access_group_ctx,
     resolve_simulate_preview_ctx,

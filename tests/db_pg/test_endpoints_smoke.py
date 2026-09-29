@@ -4067,6 +4067,16 @@ KNOWN_UNTESTED = {
     # not the actual grouping/paging/filtering. Behaviourally covered in
     # tests/db_pg/test_admin_llm_cost_pg.py (grouping, paging, 400s) and
     # tests/test_admin_llm_cost_api.py (admin gate, typed 501).
+    # Web chat journey metrics (#2951 phase 1): the ingest takes a JSON body
+    # and the admin read a `window`, and both resolve the Postgres-only
+    # web_journeys repo (A3) before anything else, so this sweep's DuckDB
+    # instance would only see the typed 501. Behaviourally covered on Postgres
+    # in tests/db_pg/test_web_journeys_api_pg.py (round trip, the five-sample
+    # floor, a smuggled key refused) and on DuckDB in
+    # tests/test_web_telemetry_api.py (501 before validation, 422s, switch off,
+    # restricted principal).
+    "POST /api/telemetry/web-journeys",
+    "GET /api/admin/telemetry/web-journeys",
     "GET /api/admin/telemetry/llm-cost",
     "GET /api/admin/telemetry/llm-calls",
     "GET /api/admin/telemetry/feedback",

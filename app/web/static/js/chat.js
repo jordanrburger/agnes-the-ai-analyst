@@ -60,6 +60,7 @@ const _journeyQueue = [];
 let _journeyIdleTimer = null;
 let _journeyObserver; // undefined = not tried yet, null = unsupported
 let _journeyEndpointGone = false; // a 404/501 once → silent for the page's life
+const _journeySocketChat = new WeakMap(); // socket -> the conversation it was opened for
 
 function _journeysEnabled() {
   try {
@@ -133,9 +134,9 @@ function _journeyFor(name, tag) {
 function _journeyStart(name, { at } = {}) {
   try {
     _journeys.delete(name);
-    if (!_journeysEnabled() || document.visibilityState === "hidden") return;
+    if (!_journeysEnabled() || document.visibilityState === "hidden") return null;
     _journeyEnsureObserver();
-    _journeys.set(name, {
+    const j = {
       start: typeof at === "number" ? at : performance.now(),
       tag: undefined,
       markRequested: false,
@@ -143,8 +144,10 @@ function _journeyStart(name, { at } = {}) {
       longTasks: 0,
       longTaskMs: 0,
       layoutShift: 0,
-    });
-  } catch (_) { /* never into the chat */ }
+    };
+    _journeys.set(name, j);
+    return j;
+  } catch (_) { return null; /* never into the chat */ }
 }
 
 /** Bind a pending, still-unbound journey to what will end it: the open that
@@ -153,6 +156,24 @@ function _journeyTag(name, tag) {
   try {
     const j = _journeys.get(name);
     if (j && j.tag === undefined) j.tag = tag;
+  } catch (_) { /* never into the chat */ }
+}
+
+/** Move a pending journey bound to `from` onto `to` — a reconnect of the
+ *  SAME conversation replaces the socket its answer will arrive on. */
+function _journeyRetag(name, from, to) {
+  try {
+    const j = _journeys.get(name);
+    if (j && j.tag === from) j.tag = to;
+  } catch (_) { /* never into the chat */ }
+}
+
+/** Drop `entry` — the object `_journeyStart` returned — only if it is still
+ *  the pending `name`: a caller that failed late must not cancel the journey
+ *  a later gesture has started since. */
+function _journeyDrop(name, entry) {
+  try {
+    if (entry && _journeys.get(name) === entry) _journeys.delete(name);
   } catch (_) { /* never into the chat */ }
 }
 
@@ -4524,6 +4545,8 @@ async function newChat(agentSlug, artifactId) {
   // A pending `chat_new` is this create's; the open below claims it.
   _journeyTag("chat_new", "opening");
   openSession(created.id, created.ws_url);
+  // `openSession` claimed `chat_new` for this generation before its first await.
+  const openGen = _openGeneration;
   // …and show the landing NOW. The session has nothing in it by construction,
   // so what it opens onto is known here, while `loadAndRenderHistory` (started
   // by the call above) shows it only once its fetch returns — the panel it has
@@ -4541,7 +4564,13 @@ async function newChat(agentSlug, artifactId) {
   // way (it never rejects), and after the first paint it is already resolved.
   await _agentsLoaded;
   const agent = _agentById(created.agent_id);
-  if (!(agent && agent.greeting)) showCapabilities();
+  if (!(agent && agent.greeting)) {
+    showCapabilities();
+    // The landing IS the new conversation, usable now: `chat_new` ends when
+    // it paints, not after the history fetch that re-derives it. A greeting
+    // agent is ready only once its greeting renders — the history path ends it.
+    _journeyEndAfterPaint("chat_new", openGen);
+  }
   // The session is already open at this point (claimed above by
   // `openSession`) — a sidebar refresh failure here must not reject
   // `newChat`, or a caller awaiting it (the `/chat?artifact=` deep link)
@@ -5022,6 +5051,7 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // transcript, `currentChatId` or `ws`.
   const openGen = ++_openGeneration;
   _journeyClaimOpen(openGen);
+  const prevSock = ws;
   if (ws) { ws.close(); ws = null; }
   // History and replay are one source or the other, never both — and this
   // function ALWAYS reloads history (`loadAndRenderHistory` below, which wipes
@@ -5275,6 +5305,12 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // THIS socket, captured for the handlers below: `ws` is a module global that
   // the next open — or any deliberate close — reassigns out from under them.
   const sock = ws;
+  _journeySocketChat.set(sock, chatId);
+  // A reopen of the same conversation (a reconnect after a drop) is where a
+  // submitted turn's answer now arrives: its first-token wait moves over.
+  if (prevSock && _journeySocketChat.get(prevSock) === chatId) {
+    _journeyRetag("chat_first_token", prevSock, sock);
+  }
   sock.onmessage = (ev) => handleFrame(JSON.parse(ev.data));
   sock.onclose = (ev) => {
     // Only the socket that is STILL the current one may act here. `close()`
@@ -10648,11 +10684,11 @@ async function startNewChatFromGesture() {
   // sidebar + history round trips and then popped it back up — or a thread,
   // where the hero is already hidden and the call did nothing. `newChat`
   // draws the new session's landing the moment the create returns.
-  _journeyStart("chat_new");
+  const journey = _journeyStart("chat_new");
   try {
     await newChat();
   } catch (err) {
-    _journeyCancel("chat_new");
+    _journeyDrop("chat_new", journey);
     // Session creation failed (backend down / chat disabled): restore the
     // pre-conversation state instead of leaving a blank panel, and say why.
     // Fully reset the session pointers too — otherwise the next submit
@@ -13930,6 +13966,9 @@ if (window.__AGNES_STREAM_BENCH__ === true) {
       start: _journeyStart,
       end: _journeyEnd,
       cancel: _journeyCancel,
+      tag: _journeyTag,
+      retag: _journeyRetag,
+      drop: _journeyDrop,
       pending: () => [..._journeys.keys()],
       flush: _journeyFlush,
     }),

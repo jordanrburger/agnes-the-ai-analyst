@@ -14565,8 +14565,10 @@ async def run_retention_prune(
     ``run-audit-prune``); admins can also run it on demand.
 
     Every trail's window comes from ``retention.<trail>_days`` in
-    ``instance.yaml`` and defaults to 0 (keep forever) — nothing is pruned
-    until an admin explicitly sets a window. ``audit_log`` has its own
+    ``instance.yaml``. It defaults to 0 (keep forever) — nothing is pruned
+    until an admin explicitly sets a window — except ``web_journeys``, which
+    defaults to 90 days: its rows hold only timings, never content or a
+    user id, so a bounded default is the safer one. ``audit_log`` has its own
     standalone job (``run-audit-prune`` above, unchanged); ``usage_events``
     keeps its own standalone job (``POST /api/admin/usage/prune``) — see
     ``src/audit_retention.py``'s module docstring for why those two aren't
