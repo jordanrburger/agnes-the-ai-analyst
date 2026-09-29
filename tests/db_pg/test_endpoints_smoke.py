@@ -3602,10 +3602,8 @@ KNOWN_UNTESTED = {
     # DB state (internal migration endpoint)
     "GET /api/admin/db-state",
     "POST /api/admin/db-state/migrate",
-    # Admin adoption / usage dashboards — DuckDB analytics, not business state
+    # Admin adoption / user-session dashboards — DuckDB analytics, not business state
     "GET /api/admin/adoption",
-    "GET /api/admin/usage",
-    "GET /api/admin/usage/summary",
     "GET /api/admin/user-sessions",
     # Cowork bundle — complex real-time feature, dedicated suite planned
     "GET /api/cowork/sessions",

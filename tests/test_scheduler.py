@@ -669,7 +669,7 @@ class TestUsagePruneJob:
         jobs = {name: (schedule, endpoint) for name, schedule, endpoint, *_ in build_jobs()}
         assert "usage-prune" in jobs, "usage-prune job must be registered in build_jobs()"
         _, endpoint = jobs["usage-prune"]
-        assert endpoint == "/api/admin/usage/prune"
+        assert endpoint == "/api/admin/telemetry/prune"
 
     def test_usage_prune_default_cadence_is_daily(self, monkeypatch) -> None:
         _clear_scheduler_env(monkeypatch)

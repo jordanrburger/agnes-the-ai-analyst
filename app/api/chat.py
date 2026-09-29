@@ -16,6 +16,7 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import exc as sa_exc
+from starlette.websockets import WebSocketState
 
 from app.auth.access import require_resource_access
 from app.auth.dependencies import _get_db
@@ -3317,6 +3318,16 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                             pass
         except WebSocketDisconnect:
             return
+        except RuntimeError:
+            # A sink send failed first (the client closed right after a
+            # frame, e.g. `cancel` then close on a preview Restart), which
+            # flips Starlette's state to DISCONNECTED; the next receive then
+            # raises RuntimeError("WebSocket is not connected") instead of
+            # WebSocketDisconnect. Same disconnect, so the same exit — any
+            # other RuntimeError is a real fault and propagates.
+            if WebSocketState.DISCONNECTED in (ws.application_state, ws.client_state):
+                return
+            raise
 
     try:
         await mgr.attach(chat_id_v, gate)

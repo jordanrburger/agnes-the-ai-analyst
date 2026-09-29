@@ -33,6 +33,8 @@
    inlined here. What stays in the <style> below is this page's own: the
    agent LIST (cards, bands, template picker) and its page head. #}
 <link rel="stylesheet" href="{{ static_url('css/builder.css') }}">
+{# `.msg-body` markdown typography, shared with /chat. #}
+<link rel="stylesheet" href="{{ static_url('css/markdown.css') }}">
 {# The Library's faceted filter, unmodified — the picker's pool is the same
    kind of thing the Library lists, and a second filter idiom in one product is
    one too many. See the FilterToolbar.init call in the script below. #}
@@ -308,6 +310,10 @@
 <script src="{{ static_url('js/filter_toolbar.js') }}"></script>
 <script src="{{ static_url('js/components/cadence_time.js') }}"></script>
 <script src="{{ static_url('js/components/run_status.js') }}"></script>
+<script src="{{ static_url('vendor/marked.min.js') }}"></script>
+{# The one markdown sanitizer (AgnesMarkdown) — classic, after marked and
+   before the shell, which renders assistant rows through it. #}
+<script src="{{ static_url('js/components/markdown_safe.js') }}"></script>
 <script src="{{ static_url('js/components/builder_shell.js') }}"></script>
 <script src="{{ static_url('js/components/builder_preview.js') }}"></script>
 {# The owner-only autonomy sections (§H of the autonomous-coding-agents
@@ -409,6 +415,8 @@
     var a = current();
     if (a) a.updated = new Date().toISOString();
     syncHeaderState();
+    // Every edit path comes through here, so the stale banner cannot miss one.
+    mirrorStale();
     /* A field changed — by hand, by a turn, by a picker. A standing file
        proposal or undo about that field now describes a panel that no longer
        exists; take it down at once, with its one-line reason, rather than
@@ -1151,7 +1159,7 @@
        agent is for — so the form opens on the thing itself and closes on
        what to call it. Safe to reorder: the section summary already renders
        `Unnamed`, so an un-named draft was never gated. */
-    return '<label class="ag-field"><span>Role <em>— one line</em></span>' +
+    return '<label class="ag-field"><span>Role <em>— one line, for people choosing the agent; the agent never sees it</em></span>' +
         '<input type="text" data-ag-field="role" value="' + esc(a.role) + '" placeholder="e.g. Answers revenue questions from our governed metrics." maxlength="90" autocomplete="off"></label>' +
       /* A git-bound prompt is owned by the template repo: the field is
          read-only and says where to edit it, rather than offering a
@@ -1168,13 +1176,13 @@
             '</code> in the template repository — edit it there. Ask an admin to unbind it to edit here.</small>'
           : '') +
         '</label>' +
-      '<div class="ag-field"><span>Tone</span><div class="ag-chips">' +
+      '<div class="ag-field"><span>Tone <em>— how the agent speaks</em></span><div class="ag-chips">' +
         TONES.map(function (t) {
           // `aria-pressed` is the selected state assistive tech reads; the
           // `.on` class only ever changed the font weight (TCRD-283).
           return '<button type="button" class="ag-chip' + (a.tone === t[0] ? ' on' : '') + '" aria-pressed="' + (a.tone === t[0] ? 'true' : 'false') + '" data-ag-tone="' + t[0] + '">' + t[1] + '</button>';
         }).join('') + '</div></div>' +
-      '<label class="ag-field"><span>Greeting</span>' +
+      '<label class="ag-field"><span>Greeting <em>— its first line; the agent knows it opened with it</em></span>' +
         '<textarea rows="2" data-ag-field="greeting" placeholder="Hi, I&#39;m …">' + esc(a.greeting) + '</textarea></label>' +
       '<label class="ag-field"><span>Name <em>— last, once you know what it is</em></span>' +
         '<input type="text" data-ag-field="name" value="' + esc(a.name) + '" placeholder="e.g. Revenue Analyst" maxlength="40" autocomplete="off"></label>' +
@@ -2141,13 +2149,65 @@
      header stops claiming unsaved changes for edits that were just saved. */
   var preview = BuilderPreview({
     label: 'agents',
+    resolveLabel: 'Saving configuration…',
+    /* Nothing picks a preview session up again, so a reload or a navigation
+       archives it like Restart does. Not the builder conversation below: its
+       session is re-adopted when this agent is reopened. */
+    archiveOnLeave: true,
     resolveSlug: function () {
       var a = current(); if (!a) return null;
-      return saveAgent().then(function () { return a.slug; });
+      return saveAgent().then(function () {
+        /* Taken after the save, so the slug is the one the session runs
+           under — and only COMMITTED when the service reports a fresh
+           session (`onSession`): a send on a live session must not move the
+           snapshot the banner compares against. */
+        pendingConfigKey = runtimeFingerprint(a);
+        return a.slug;
+      });
     },
+    onSession: function (session, o) { if (o.fresh) previewConfigKey = pendingConfigKey; },
+    onHandBack: function (text) { handBack('preview', text); },
     onUpdate: function () { renderConvPane(); },
   });
   var pv = preview.state;
+
+  /* ── Is the preview still running what is on the right? ──
+     The fingerprint is every field that reaches the persona, one rule with
+     no exceptions: the slug (which agent), the name (the agent-context
+     skill materialized at spawn names it, and a READY agent keeps its slug
+     on a rename), the instructions, the tone and the greeting
+     (build_profile tells the model both), and the knowledge and plugins
+     (its scope). `role` is deliberately NOT in it: it describes the agent
+     to the people choosing it — cards, pickers, the builder assistant — and
+     never reaches the model, so changing it changes nothing the preview is
+     running. `surfaces` and `status` are out for the same reason. */
+  function runtimeFingerprint(a) {
+    return JSON.stringify({
+      slug: a.slug, name: a.name, instructions: a.instructions, tone: a.tone, greeting: a.greeting,
+      knowledge: a.knowledge, plugins: a.plugins,
+    });
+  }
+  /* The snapshot a preview session was opened with, and the one the open in
+     flight will commit. Page state, not the service's: the service contract
+     is "read it, never write it". Cleared on Restart and on an agent switch. */
+  var previewConfigKey = null;
+  var pendingConfigKey = null;
+  /* Compared with the WORKING copy, not the saved row — every send saves
+     anyway, and "changed since the preview started" is true either way.
+     Sending while stale keeps the session (the persona the transcript was
+     built with); only Restart clears the banner. */
+  function previewStale(a) {
+    return !!pv.session && previewConfigKey !== null && runtimeFingerprint(a) !== previewConfigKey;
+  }
+  /* The greeting the preview shows at the head of its transcript: the one
+     its session opened with while that session is live — that is the
+     greeting the model was told it said — and the field as it is being
+     typed otherwise. Gated on the session, not on the snapshot alone: a
+     socket that fails before it opens clears the session but leaves the
+     snapshot, and the empty pane must keep following the field. */
+  function previewGreeting(a) {
+    return pv.session && previewConfigKey !== null ? JSON.parse(previewConfigKey).greeting : (a.greeting || '');
+  }
 
   /* ── Builder conversation on the chat engine ──
      A REAL session too — the same service as the preview — opened AS THE
@@ -2175,7 +2235,9 @@
   var builderEngine = BuilderPreview({
     label: 'agent-builder',
     noun: 'The assistant',
+    resolveLabel: 'Preparing the assistant…',
     resolveSlug: function () { return ''; },
+    onHandBack: function () {},   // sendEngineTurn's catch does it — or falls back
     sessionKey: function () { var a = current(); return a ? a.id : ''; },
     sessionExtras: function () {
       var a = current(); if (!a) return {};
@@ -2194,7 +2256,7 @@
       var back = lastEngineSend; lastEngineSend = null;
       if (!back) return;
       if (conv.length && conv[conv.length - 1].role === 'user' && conv[conv.length - 1].text === back.shown) conv.pop();
-      if (!convDraft) convDraft = back.text;
+      if (back.text) handBack('create', back.text);
       if (back.file && !convFile) convFile = back.file;
       turnAnswered = true;   // refused, not silent: the service reports the reason
     },
@@ -2472,14 +2534,22 @@
       .catch(function (err) { console.warn('agents: could not restore the builder conversation', err); });
   }
 
+  /* The conversation is only reset: it belongs to the agent and is
+     re-adopted when its builder is reopened (restoreConversation). The
+     preview is RESTARTED — its session archived — because nothing picks a
+     preview session up again, and a live one would hold a slot in the
+     per-user concurrency cap until its idle timeout. It goes after the
+     conversation's reset, so the repaint it triggers draws the blank state
+     rather than the agent being left. */
   function resetBuilderPanes() {
     conv = []; convBusy = false; convErr = null; convDraft = ''; convFile = null; fileEpoch++;
     turnFile = null; turnOrigin = null; convOffer = null; convUndo = null; convTurnNote = null;
     builderTab = 'create'; touched = {}; pendingSection = null;
-    preview.reset();
-    pv = preview.state;
     builderEngine.reset();
     be = builderEngine.state;
+    preview.restart();
+    pv = preview.state;
+    previewConfigKey = null; pendingConfigKey = null;
     engineTransport = true; fallbackShown = false; convResumed = false;
     qSel = { selected: {}, other: {} }; lastSentCfg = null; handKept = {}; turnSent = null;
     patchQueue = Promise.resolve();   // a request still pending for the previous agent must not hold this one
@@ -2533,25 +2603,35 @@
        under it, and a live composer — all of which fail identically. */
     if (llmUnavailable) {
       return BuilderShell.noModelNotice('configuration on the right') +
-        BuilderShell.conversation({ id: 'ag-conv', rows: conv, busy: false, err: null, about: aboutHtml() });
+        BuilderShell.conversation({ id: 'ag-conv', rows: BuilderShell.replies(conv), busy: false, err: null, about: aboutHtml() });
     }
     /* A parked card replaces the busy row: the turn is waiting on the
        reader, not on the model. The streaming text shows in the busy row
        with a half-open fence withheld (the trailer is for the panel). */
     var cards = (be.question ? BuilderShell.question(be.question, qSel) : '') +
                 (be.approval ? BuilderShell.approval(be.approval) : '');
-    var rows = [{ role: 'assistant', text: openingMessage() }].concat(conv);
+    /* Replies render as markdown through the one sanitizer, as they do on
+       the Preview tab and in /chat; the owner's own rows stay escaped text. */
+    var rows = BuilderShell.replies([{ role: 'assistant', text: openingMessage() }].concat(conv));
     var streamed = BuilderShell.visibleStream(be.stream);
     /* What the assistant had said BEFORE it parked on the card stays on
        screen as a plain row — "Before I set the tone, one question." is the
        question's own lead-in, and hiding it with the busy row would make
        the card appear out of nowhere. */
-    if (cards && streamed) rows.push({ role: 'assistant', text: streamed });
+    if (cards && streamed) rows.push({ role: 'assistant', text: streamed, markdown: true });
+    /* The busy row: streamed prose (markdown) once it arrives, the
+       session's phase until then — "Opening a session…", "Starting the
+       agent…" — so a slow first start says what it is doing. The one-shot
+       transport has no phases to report. */
+    if (convBusy && !cards) {
+      rows.push(streamed
+        ? { role: 'assistant', text: streamed, markdown: true, busy: true }
+        : { role: 'assistant', text: be.busy ? BuilderPreview.phaseLabel(be.phase) : 'Thinking…', busy: true });
+    }
     return (fallbackShown ? BuilderShell.fallbackNotice() : '') + BuilderShell.conversation({
       id: 'ag-conv',
       rows: rows,
-      busy: convBusy && !cards,
-      busyText: streamed || 'Thinking…',
+      busy: false,
       cards: cards,
       about: aboutHtml(),
       err: convErr,
@@ -2565,33 +2645,34 @@
       '</div>';
   }
 
-  /* Chips are a create-tab affordance only, and never while a turn is in
-     flight — a suggestion you cannot click is noise. */
-  function composerHtml(kind, value, placeholder, busy) {
-    return BuilderShell.composer({
-      kind: kind, value: value, busy: busy,
-      // readOnly, not disabled: a disabled textarea is unselectable in Chrome,
-      // so a restored message would be visible and impossible to copy out.
-      readOnly: kind === 'create' && llmUnavailable,
-      placeholder: (kind === 'create' && llmUnavailable)
-        ? 'No AI is configured here — fill the configuration on the right by hand.'
-        // Sending a file with nothing typed is a complete request; say so.
-        : (kind === 'create' && convFile ? 'Add a note, or just send it.' : placeholder),
-      chips: (kind === 'create' && !convBusy && !llmUnavailable && startersApply()) ? DEFAULT_CHIPS : [],
-      prefillChips: true,
-      /* While a turn runs, Send becomes Stop. Every builder routes through
-         BuilderShell.turn, so every one of them can be got out of. */
-      stoppable: true,
-      /* The paperclip, on the conversation only — the Preview talks to the
-         agent itself, which is a different question. Shown even with no
-         model (disabled with Send via `readOnly`) so the composer does not
-         change shape with an instance setting nobody can see. */
-      attach: kind === 'create' ? {
-        label: 'Attach a file to the conversation',
-        file: convFile ? { name: convFile.name, meta: attachMeta(convFile),
-          note: 'Read as notes to build from.' } : null,
-      } : null,
-    });
+  /* The Create composer. `readonly`, not `locked`, with no model: a disabled
+     textarea is unselectable in Chrome, so a restored message would be
+     visible and impossible to copy out. While a turn runs it is `busy` — Send
+     becomes Stop, and the author can keep typing. */
+  function createComposerState() {
+    return convBusy ? 'busy' : (llmUnavailable ? 'readonly' : 'idle');
+  }
+  function createPlaceholder() {
+    return llmUnavailable
+      ? 'No AI is configured here — fill the configuration on the right by hand.'
+      // Sending a file with nothing typed is a complete request; say so.
+      : (convFile ? 'Add a note, or just send it.' : 'Tell me what this agent should do — or attach a file…');
+  }
+  /* Starters only, and never while a turn is in flight — a suggestion you
+     cannot click is noise. */
+  function createChips() {
+    return (!convBusy && !llmUnavailable && startersApply()) ? DEFAULT_CHIPS : [];
+  }
+  /* The paperclip, on the conversation only — the Preview talks to the
+     agent itself, which is a different question. Shown even with no model
+     (disabled with Send by the `readonly` state) so the composer does not
+     change shape with an instance setting nobody can see. */
+  function createAttach() {
+    return {
+      label: 'Attach a file to the conversation',
+      file: convFile ? { name: convFile.name, meta: attachMeta(convFile),
+        note: 'Read as notes to build from.' } : null,
+    };
   }
 
   /* Which engine answered the last turn, so the pane can say when it is the
@@ -2602,37 +2683,40 @@
      four builders word it identically. */
   var convEngine = null;
 
-  function createPaneHtml() {
-    return BuilderShell.engineNotice(convEngine) + convHtml() +
-      composerHtml('create', convDraft, 'Tell me what this agent should do — or attach a file…', convBusy);
+  /* Each pane is the part ABOVE its composer, which is redrawn on every
+     update, and the composer, which is mounted once per tab and never
+     rebuilt mid-turn (see renderConvPane). */
+  function createPaneParts() {
+    return {
+      above: BuilderShell.engineNotice(convEngine) + convHtml(),
+      composer: BuilderShell.composer({
+        kind: 'create', value: convDraft, state: createComposerState(),
+        placeholder: createPlaceholder(), chips: createChips(), prefillChips: true,
+        attach: createAttach(),
+      }),
+    };
   }
 
-  function previewPaneHtml(a) {
-    var ready = (a.name || '').trim();
-    if (!ready) {
-      return BuilderShell.conversationEmpty({
-        id: 'ag-pv-conv', icon: CUBE_SVG, text: 'Start by defining your agent.',
-      }) + composerHtml('preview', '', 'Start by defining your agent.', true);
-    }
-    var rows = pv.msgs.slice();
-    if (pv.stream) rows.push({ role: 'assistant', text: pv.stream });
-    var body = rows.length || pv.err || pv.busy
-      ? BuilderShell.conversation({ id: 'ag-pv-conv', rows: rows, busy: pv.busy, err: pv.err })
-      : BuilderShell.conversationEmpty({
-          id: 'ag-pv-conv', icon: CUBE_SVG,
-          text: 'Talk to ' + a.name + ' the way your team will.',
-        });
-    /* Answers render as plain text (this page has no HTML sanitizer, and an
-       unsanitized model answer is exactly the innerHTML the security
-       playbook forbids). The full chat page has the real renderer — tables,
-       code blocks, tool cards — so link to the same session rather than
-       reimplementing it in the drawer. */
-    var full = pv.session
-      ? ' <a href="/chat?session=' + encodeURIComponent(pv.session.id) + '">Open in full chat →</a>'
-      : '';
-    return body +
-      '<p class="ag-live-note">A real session with this agent, using the configuration on the right.' + full + '</p>' +
-      composerHtml('preview', pv.draft, 'Ask ' + (a.name || 'your agent') + '…', pv.busy);
+  /* The Preview tab: the shared preview view (BuilderShell.previewPane, the
+     same one /skills renders), fed with what only this page knows. An
+     un-named draft has no slug worth previewing, so the composer is locked
+     with the reason as its placeholder rather than accepting a message that
+     would go nowhere. */
+  function previewPaneParts(a) {
+    var parts = BuilderShell.previewPane({
+      pv: pv,
+      id: 'ag-pv-conv',
+      icon: CUBE_SVG,
+      emptyText: 'Talk to ' + a.name + ' the way your team will.',
+      greeting: previewGreeting(a),
+      noteText: 'A real session with this agent, using the configuration on the right.',
+      stale: previewStale(a),
+      placeholder: 'Ask ' + a.name + '…',
+      locked: (a.name || '').trim()
+        ? null
+        : { text: 'Start by defining your agent.', placeholder: 'Start by defining your agent.' },
+    });
+    return { above: parts.transcriptHtml + parts.noteHtml, composer: parts.composerHtml };
   }
 
   function cfgBodyHtml(a) {
@@ -2747,7 +2831,7 @@
     /* A full rebuild replaces the panel node, so the reader's place in the
        configuration column is restored around it — otherwise picking a tone
        two thirds of the way down throws you back to the top. */
-    BuilderShell.keepCfgScroll('ag-cfg-body', function () {
+    BuilderShell.keepCfgScroll('ag-cfg-body', function () { BuilderShell.keepFocus(function () {
     builderView.innerHTML =
       BuilderShell.head({
         backLabel: 'All agents',
@@ -2761,33 +2845,182 @@
         left: BuilderShell.tabs({
           active: builderTab,
           tabs: [{ id: 'create', label: 'Create' }, { id: 'preview', label: 'Preview' }],
-        }) + (builderTab === 'create' ? createPaneHtml() : previewPaneHtml(a)),
+        }) + leftPaneHtml(a),
         cfgTitle: 'Configuration',
         cfgSub: 'what this agent is, editable by hand',
         cfgBodyId: 'ag-cfg-body',
         cfg: cfgBodyHtml(a),
       }) +
       '<div id="ag-picker"></div>';
-    });
+    }); });
     syncSkillDropdown();
     flagTouchedFields();
     scrollConvToEnd();
     renderPicker();
   }
 
-  /* Re-render ONLY the pane that changed. A full renderBuilder on every
-     keystroke or streamed token would pull the caret out of whichever
-     composer the owner is typing in, and rebuild the other pane for nothing. */
+  /* The open tab's pane, and what it was drawn from. `mounted` names the
+     composer that is on screen — its tab and its state, busy folded into
+     idle because busy is an attribute flip, not a different composer — so
+     renderConvPane can tell an update from a change of composer. `mirrored`
+     is what the preview last drew from the configuration, so an edit on the
+     right repaints the preview only when it changed something there. */
+  var mounted = null;
+  var mirrored = { name: null, greeting: null, stale: null };
+  function paneParts(a) {
+    var parts = builderTab === 'create' ? createPaneParts() : previewPaneParts(a);
+    var state = builderTab === 'create' ? createComposerState() : ((a.name || '').trim() ? 'idle' : 'locked');
+    parts.mount = builderTab + '|' + (state === 'busy' ? 'idle' : state);
+    mirrored = { name: a.name, greeting: previewGreeting(a), stale: previewStale(a) };
+    return parts;
+  }
+  function leftPaneHtml(a) {
+    var parts = paneParts(a);
+    mounted = parts.mount;
+    return parts.above + parts.composer;
+  }
+
+  /* Re-render ONLY what changed, and never the composer mid-turn. A streamed
+     token, a phase change, a landed reply: the part above the composer is
+     redrawn, the composer's Send/Stop is flipped (`setComposerBusy`), its
+     chips and placeholder are refreshed in place — and the textarea, with
+     whatever the owner is typing into it and the caret, is left alone. A
+     different composer (the other tab, a draft that just got a name, a
+     latched no-model state) is a full rebuild of the pane, which keeps the
+     focus where it was. */
   function renderConvPane() {
     var a = current(); if (!a) return;
     var pane = builderView.querySelector('.ag-pane');
     if (!pane) { renderBuilder(); return; }
     var tabs = pane.querySelector('.ag-tabs');
     if (!tabs) { renderBuilder(); return; }
-    // Keep the tab strip; replace everything after it.
-    while (tabs.nextSibling) pane.removeChild(tabs.nextSibling);
-    pane.insertAdjacentHTML('beforeend', builderTab === 'create' ? createPaneHtml() : previewPaneHtml(a));
+    var parts = paneParts(a);
+    var comp = pane.querySelector('.ag-comp');
+    if (!comp || parts.mount !== mounted) {
+      BuilderShell.keepFocus(function () {
+        // Keep the tab strip; replace everything after it.
+        while (tabs.nextSibling) pane.removeChild(tabs.nextSibling);
+        pane.insertAdjacentHTML('beforeend', parts.above + parts.composer);
+      });
+      mounted = parts.mount;
+    } else {
+      while (tabs.nextSibling && tabs.nextSibling !== comp) pane.removeChild(tabs.nextSibling);
+      comp.insertAdjacentHTML('beforebegin', parts.above);
+      var p = paneFor(builderTab);
+      BuilderShell.setComposerBusy(pane, builderTab, p.busy());
+      var chips = pane.querySelector('[data-ag-chips="' + builderTab + '"]');
+      if (chips) {
+        chips.outerHTML = BuilderShell.composerChips({
+          kind: builderTab, chips: builderTab === 'create' ? createChips() : [],
+          attach: builderTab === 'create' ? createAttach() : null,
+        });
+      }
+      /* The paperclip is off while a turn runs and while a file is already
+         attached (BuilderShell.composer); the composer is not rebuilt for
+         either, so its state is set here. */
+      var clip = pane.querySelector('[data-ag-attach="' + builderTab + '"]');
+      if (clip) {
+        clip.disabled = createComposerState() !== 'idle' || !!convFile;
+        clip.title = convFile ? 'One file at a time' : 'Attach a file to the conversation';
+      }
+      var box = pane.querySelector('[data-ag-comp="' + builderTab + '"]');
+      if (box) box.placeholder = builderTab === 'create' ? createPlaceholder() : 'Ask ' + a.name + '…';
+    }
     scrollConvToEnd();
+  }
+
+  /* The two tabs as one table, so the handlers below are written once. They
+     used to branch on `kind === 'create'` in four places, and the Stop
+     branch that fell through to the one-shot aborter is how Stop on the
+     Preview ended up doing nothing at all. */
+  function paneFor(kind) {
+    if (kind === 'create') {
+      return {
+        busy: function () { return convBusy; },
+        send: sendBuilderTurn,
+        stop: stopBuilderTurn,
+        setDraft: function (v) { convDraft = v; },
+      };
+    }
+    return {
+      busy: function () { return pv.busy; },
+      /* A render-only caller: a failed open is already on screen (the
+         error, the message handed back), so the rejection is ignored on
+         purpose rather than left unhandled. */
+      send: function (text) { preview.send(text).catch(function () { /* pane state already says what happened */ }); },
+      stop: function () { preview.cancel(); },
+      setDraft: function (v) { preview.setDraft(v); },
+    };
+  }
+
+  /* Send what is in the composer. Enter (or Send) while a turn is in flight
+     does nothing — the text stays, and the Stop button in the same corner is
+     the answer to "what now". Nothing is queued: a message queued behind a
+     turn the owner may be about to restart fires into a persona they have
+     already moved past. The box is cleared here because it is no longer
+     rebuilt on send. */
+  function submitComposer(kind) {
+    var p = paneFor(kind);
+    var box = builderView.querySelector('[data-ag-comp="' + kind + '"]');
+    var text = box ? box.value.trim() : '';
+    if (p.busy()) return;
+    // On Create, a file with nothing typed is a complete request.
+    if (!text && !(kind === 'create' && convFile)) return;
+    if (box) { box.value = ''; box.style.height = 'auto'; }
+    p.setDraft('');
+    p.send(text);
+  }
+
+  /* A message that never reached its turn comes back into the composer —
+     as it was into an empty one, or ahead of whatever the owner has typed
+     since, so neither is lost. No focus: the owner may be in the
+     configuration by now. */
+  function handBack(kind, text) {
+    var box = builderView.querySelector('[data-ag-comp="' + kind + '"]');
+    var typed = box ? box.value : '';
+    var v = typed.trim() ? text + '\n\n' + typed : text;
+    paneFor(kind).setDraft(v);
+    if (box) {
+      box.value = v;
+      box.style.height = 'auto';
+      box.style.height = Math.min(box.scrollHeight, 140) + 'px';
+    }
+  }
+
+  /* Stop the Create turn. On the engine transport the turn is the session's:
+     `cancel` asks the engine to stop and the pane clears on its end-of-turn
+     frames (or, before the socket is open, fails the open and the message
+     comes back). On the one-shot transport the shell rejects the in-flight
+     promise with kind `stopped`; the catch hands the message back like any
+     other failure. */
+  function stopBuilderTurn() {
+    if (engineTransport) {
+      // A turn the owner ended is accounted for, whether or not the engine
+      // gets a last word in — the "ended without an answer" notice is for a
+      // turn that stopped on its own.
+      turnAnswered = true;
+      builderEngine.cancel();
+      return;
+    }
+    BuilderShell.abortTurn();
+  }
+
+  /* Restart the preview: a fresh session with the configuration as it is
+     now. Works mid-turn — the service stops the turn before it closes the
+     socket — and archives the old session so it stops holding a slot in the
+     per-user concurrency cap (its transcript is kept). No confirmation: a
+     preview conversation is disposable, and a dialog in the edit→test loop is
+     exactly the friction this pane exists to remove. */
+  function restartPreview() {
+    preview.restart();
+    pv = preview.state;
+    previewConfigKey = null; pendingConfigKey = null;
+    /* The composer survives the restart (it is not rebuilt), and so does
+       what is in it — including a message a mid-open restart just handed
+       back. The fresh state has to know, or the next full render empties it. */
+    var box = builderView.querySelector('[data-ag-comp="preview"]');
+    if (box) preview.setDraft(box.value);
+    renderConvPane();
   }
 
   function renderCfgPane() {
@@ -3202,15 +3435,15 @@
     var applied = Object.keys(touched).length > 0;
     touch();
     renderCfgPane();
-    syncPreview();
+    mirrorTitle(); mirrorGreeting();
     // Whether anything of the model's actually reached the draft — a patch
     // whose every field the owner was holding changes nothing, and must not
     // be reported as though it had.
     return applied;
   }
 
-  /* One builder turn. The reply is inserted as TEXT (see .ag-msg-text) — the
-     model's output is untrusted and this page has no HTML sanitizer. */
+  /* One builder turn. The reply is model output, so it reaches the page only
+     through the one markdown sanitizer (BuilderShell.message). */
   function sendBuilderTurn(text) {
     /* The file leaves the composer with the turn that carries it, and comes
        back to it if that turn fails (see `handBack`). */
@@ -3478,6 +3711,9 @@
     var directive = (startersApply() && !file) ? OPENING_DIRECTIVE : '';
     var shown = visibleText(text, file);
     lastEngineSend = { text: text, file: file, shown: shown };
+    /* TODO: this pane pushes and pops its own optimistic row on `conv`, so
+       the service's pending row in `be.msgs` doubles it — harmless, since
+       `be.msgs` is never rendered. */
     conv.push({ role: 'user', text: shown });
     convBusy = true; convErr = null; convDraft = ''; turnAnswered = false; turnProposed = false;
     turnSent = deepCopy(agentPayload(a));
@@ -3496,8 +3732,10 @@
         return sendOneShotTurn(text, file);
       }
       /* Hand the message back, as the one-shot path does on a failure —
-         and the file with it, which existed nowhere else. */
-      convErr = err.message; convDraft = text;
+         and the file with it, which existed nowhere else. Stop before the
+         session opened is the owner's own doing, not an error. */
+      convErr = err.kind === 'stopped' ? null : err.message;
+      if (text) handBack('create', text);
       if (file) convFile = file;
       renderConvPane();
     });
@@ -3555,7 +3793,7 @@
          unless there is no model to read it, where parking it would offer
          what cannot succeed. */
       if (text || file) {
-        convDraft = text;
+        if (text) handBack('create', text);
         if (conv.length && conv[conv.length - 1].role === 'user') conv.pop();
       }
       if (file && !llmUnavailable) convFile = file;
@@ -3578,12 +3816,29 @@
 
 
 
-  /* Light-touch header sync while typing (no re-render → keeps focus). */
-  function syncPreview() {
+  /* Light-touch sync while typing in the configuration — the caret there is
+     never touched. Three concerns, three functions, rather than one grab-bag
+     that grows. */
+  /* The header title and the Identity summary; and the preview's own name
+     (its empty state, its placeholder, whether it is locked at all). */
+  function mirrorTitle() {
     var a = current(); if (!a) return;
     var el;
     if ((el = document.getElementById('ag-build-title'))) el.textContent = a.name || 'New agent';
     if ((el = document.querySelector('[data-sec="identity"] .ag-sec-sum'))) el.textContent = (a.name || 'Unnamed') + ' · ' + a.tone;
+    if (builderTab === 'preview' && a.name !== mirrored.name) renderConvPane();
+  }
+  /* The greeting at the head of an unopened preview follows the field as it
+     is typed (once a session exists it shows the greeting that session
+     opened with, and this changes nothing). */
+  function mirrorGreeting() {
+    var a = current(); if (!a) return;
+    if (builderTab === 'preview' && previewGreeting(a) !== mirrored.greeting) renderConvPane();
+  }
+  /* The stale banner, in the note line's fixed slot — only when it flips. */
+  function mirrorStale() {
+    var a = current(); if (!a) return;
+    if (builderTab === 'preview' && previewStale(a) !== mirrored.stale) renderConvPane();
   }
 
   /* Mint a blank agent and open its builder. The server owns the id, so
@@ -3711,7 +3966,7 @@
     // backdrop, not on the card inside it (which is a descendant, so a plain
     // closest() would swallow every click in the modal as a dismissal).
     if (picker && e.target.hasAttribute && e.target.hasAttribute('data-ag-pick-backdrop')) { closePicker(); return; }
-    var t = e.target.closest('[data-ag-new],[data-ag-open],[data-ag-del],[data-ag-back],[data-ag-save],[data-ag-status],[data-ag-toggle-sec],[data-ag-tone],[data-ag-kn],[data-ag-cap],[data-ag-surf],[data-ag-add],[data-ag-pick-close],[data-ag-tpl],[data-ag-tpl-close],[data-ag-sch-toggle],[data-ag-sch-del],[data-ag-sch-create],[data-ag-sch-edit],[data-ag-sch-save],[data-ag-sch-cancel],[data-ag-sch-run],[data-ag-tab],[data-ag-chip],[data-ag-send],[data-ag-stop],[data-ag-qopt],[data-ag-qsubmit],[data-ag-qdismiss],[data-ag-approve],[data-ag-attach],[data-ag-attach-rm],[data-ag-offer]');
+    var t = e.target.closest('[data-ag-new],[data-ag-restart],[data-ag-open],[data-ag-del],[data-ag-back],[data-ag-save],[data-ag-status],[data-ag-toggle-sec],[data-ag-tone],[data-ag-kn],[data-ag-cap],[data-ag-surf],[data-ag-add],[data-ag-pick-close],[data-ag-tpl],[data-ag-tpl-close],[data-ag-sch-toggle],[data-ag-sch-del],[data-ag-sch-create],[data-ag-sch-edit],[data-ag-sch-save],[data-ag-sch-cancel],[data-ag-sch-run],[data-ag-tab],[data-ag-chip],[data-ag-send],[data-ag-stop],[data-ag-qopt],[data-ag-qsubmit],[data-ag-qdismiss],[data-ag-approve],[data-ag-attach],[data-ag-attach-rm],[data-ag-offer]');
     if (!t) return;
     var a = current();
     /* The engine's cards. The shell drew them; the answers go back on the
@@ -3754,29 +4009,18 @@
         // Carry the half-typed line across the switch — losing it is the
         // cheapest possible way to make a tab feel destructive.
         var live = builderView.querySelector('[data-ag-comp]');
-        if (live) { if (builderTab === 'create') convDraft = live.value; else pv.draft = live.value; }
+        if (live) paneFor(builderTab).setDraft(live.value);
         builderTab = tab;
         renderBuilder();
       }
       return;
     }
     if (t.hasAttribute('data-ag-stop')) {
-      /* On the engine transport the turn is the session's: `cancel` asks
-         the engine to stop and the pane clears on its end-of-turn frames.
-         On the one-shot transport the shell rejects the in-flight promise
-         with kind `stopped`; the catch hands the message back like any
-         other failure. */
-      if (t.getAttribute('data-ag-stop') === 'create' && engineTransport && convBusy) {
-        // A turn the owner ended is accounted for, whether or not the engine
-        // gets a last word in — the "ended without an answer" notice below is
-        // for a turn that stopped on its own.
-        turnAnswered = true;
-        builderEngine.cancel();
-        return;
-      }
-      BuilderShell.abortTurn();
+      var stopKind = t.getAttribute('data-ag-stop');
+      if (paneFor(stopKind).busy()) paneFor(stopKind).stop();
       return;
     }
+    if (t.hasAttribute('data-ag-restart')) { restartPreview(); return; }
     if (t.hasAttribute('data-ag-attach')) {
       var ci = document.getElementById('ag-chat-file-input');
       if (ci) { ci.setAttribute('accept', CHAT_FILE_ACCEPT); ci.value = ''; ci.click(); }
@@ -3800,12 +4044,7 @@
       return;
     }
     if (t.hasAttribute('data-ag-send')) {
-      var kind = t.getAttribute('data-ag-send');
-      var box = builderView.querySelector('[data-ag-comp="' + kind + '"]');
-      var text = box ? box.value.trim() : '';
-      if (kind === 'create') { sendBuilderTurn(text); return; }
-      if (!text) return;
-      preview.send(text);
+      submitComposer(t.getAttribute('data-ag-send'));
       return;
     }
     if (t.hasAttribute('data-ag-new')) {
@@ -4220,7 +4459,7 @@
     // lived in the textarea would vanish under the owner mid-sentence.
     var comp = e.target.getAttribute && e.target.getAttribute('data-ag-comp');
     if (comp) {
-      if (comp === 'create') convDraft = e.target.value; else pv.draft = e.target.value;
+      paneFor(comp).setDraft(e.target.value);
       e.target.style.height = 'auto';
       e.target.style.height = Math.min(e.target.scrollHeight, 140) + 'px';
       return;
@@ -4230,7 +4469,9 @@
     var a = current(); if (!a) return;
     a[f] = e.target.value;
     a.updated = new Date().toISOString();
-    touch(); syncPreview();
+    touch();
+    if (f === 'name') mirrorTitle();
+    if (f === 'greeting') mirrorGreeting();
   });
 
   /* The in-page "← All agents" is not the only way out — a nav click, a
@@ -4353,6 +4594,7 @@
         var asNotes = fits ? pasted : box.value.slice(0, start) + pasted + box.value.slice(end);
         if (longTextToFile(asNotes)) {
           convDraft = fits ? kept : '';
+          box.value = convDraft;
           renderConvPane();
           var again = builderView.querySelector('[data-ag-comp="create"]');
           if (again) again.focus();
@@ -4372,10 +4614,7 @@
     var kind = e.target.getAttribute && e.target.getAttribute('data-ag-comp');
     if (!kind || e.key !== 'Enter' || e.shiftKey) return;
     e.preventDefault();
-    var text = (e.target.value || '').trim();
-    if (kind === 'create') { sendBuilderTurn(text); return; }
-    if (!text) return;
-    preview.send(text);
+    submitComposer(kind);
   });
 
   /* Keyboard access for the div-based cards/section headers. The Chat link is

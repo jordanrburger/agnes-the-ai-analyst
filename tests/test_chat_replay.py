@@ -794,3 +794,64 @@ class TestGapReplayGateFlushAtomicity:
             assert len(seqs) == len(set(seqs)), f"duplicate seq in delivery: {seqs}"
 
         asyncio.run(_run())
+
+
+class _SendFailedRouteWS(_RouteWS):
+    """The socket after a failed sink send: Starlette has flipped
+    ``application_state`` to DISCONNECTED, so the reader's next
+    ``receive_json`` raises ``RuntimeError`` ("WebSocket is not connected")
+    rather than ``WebSocketDisconnect``. Seen live when a client sends
+    ``cancel`` and closes the socket a few ms later (preview Restart)."""
+
+    def __init__(self, manager: ChatManager, *, application_state) -> None:
+        super().__init__(manager)
+        from starlette.websockets import WebSocketState
+
+        self.application_state = application_state
+        self.client_state = WebSocketState.CONNECTED
+
+    async def receive_json(self) -> dict:
+        raise RuntimeError('WebSocket is not connected. Need to call "accept" first.')
+
+
+class TestReaderLoopAfterFailedSend:
+    def _run_route(self, tmp_path: Path, application_state):
+        manager = _make_manager(tmp_path)
+        detached: list[str] = []
+
+        async def _run():
+            handle = FakeHandle()
+            manager._provider.spawn = AsyncMock(return_value=handle)
+            s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
+            real_detach = manager.detach_sink
+
+            async def _spy_detach(chat_id, sink):
+                detached.append(chat_id)
+                await real_detach(chat_id, sink)
+
+            manager.detach_sink = _spy_detach  # type: ignore[method-assign]
+            ticket = chat_mod._issue_ticket(s.id, "u@x")
+            ws = _SendFailedRouteWS(manager, application_state=application_state)
+            try:
+                await chat_mod.ws_stream(ws, s.id, ticket, last_seq=0)
+            finally:
+                await manager.kill(s.id, reason="test_done")
+                handle.emit_eof()
+            return s.id, ws
+
+        return asyncio.run(_run()), detached
+
+    def test_disconnected_socket_is_treated_as_a_disconnect(self, tmp_path: Path):
+        from starlette.websockets import WebSocketState
+
+        (chat_id, ws), detached = self._run_route(tmp_path, WebSocketState.DISCONNECTED)
+        assert detached == [chat_id], "the route's finally must still detach the sink"
+        assert ws.closed is None
+
+    def test_runtime_error_on_a_connected_socket_still_raises(self, tmp_path: Path):
+        """Only the send-failed sequence is swallowed; any other RuntimeError
+        is a real bug and must surface."""
+        from starlette.websockets import WebSocketState
+
+        with pytest.raises(RuntimeError, match="not connected"):
+            self._run_route(tmp_path, WebSocketState.CONNECTED)

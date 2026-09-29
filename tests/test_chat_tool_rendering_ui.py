@@ -2097,8 +2097,11 @@ def test_an_answer_that_is_a_document_reads_like_one():
     Two properties are pinned. The scale stays at reading sizes — a reply is
     not a page and never competes with a page title. And every heading carries
     more space ABOVE than below, which is the asymmetry that makes it read as
-    belonging to the block it introduces rather than floating between two."""
-    css = _read(CHAT_CSS)
+    belonging to the block it introduces rather than floating between two.
+
+    The rules live in markdown.css since the builder previews started sharing
+    them (ADR-PV-1)."""
+    css = Path("app/web/static/css/markdown.css").read_text(encoding="utf-8")
 
     def rule(sel):
         block = css[css.index(sel + " {") :]

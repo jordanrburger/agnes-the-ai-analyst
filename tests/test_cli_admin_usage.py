@@ -264,3 +264,44 @@ class TestExportValidation:
         assert result.exit_code != 0
         out = _clean(result.output)
         assert "bogus" in out or "format" in out.lower() or "csv" in out.lower()
+
+
+class TestPrune:
+    """`agnes admin telemetry prune` must not read a capped run as "everything expired is gone"."""
+
+    @staticmethod
+    def _run(monkeypatch, body):
+        import cli.commands.admin_usage as mod
+
+        class _Response:
+            status_code = 200
+
+            def json(self):
+                return body
+
+        class _Client:
+            def post(self, path):
+                return _Response()
+
+        monkeypatch.setattr(mod, "get_client", lambda timeout=30.0: _Client())
+        return CliRunner().invoke(mod.app, ["prune"])
+
+    def test_says_when_the_run_stopped_at_its_cap(self, monkeypatch):
+        result = self._run(
+            monkeypatch,
+            {"status": "ok", "retention_days": 30, "deleted": 100000, "remaining": 250000, "capped": True},
+        )
+        out = _clean(result.output)
+        assert result.exit_code == 0, out
+        assert "100000" in out
+        assert "capped" in out.lower()
+
+    def test_does_not_mention_a_cap_when_the_run_was_not_capped(self, monkeypatch):
+        result = self._run(
+            monkeypatch,
+            {"status": "ok", "retention_days": 30, "deleted": 12, "remaining": 40, "capped": False},
+        )
+        out = _clean(result.output)
+        assert result.exit_code == 0, out
+        assert "12" in out
+        assert "capped" not in out.lower()

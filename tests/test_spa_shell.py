@@ -12,7 +12,7 @@ from fastapi import APIRouter, FastAPI
 from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
-from app.branding import DEFAULT_BRAND_PATH
+from app.branding import DEFAULT_BRAND_PATH, _load_cached, brand_spa_tokens_css
 from app.web import spa
 from app.web.spa import (
     ENTITIES,
@@ -180,6 +180,43 @@ def test_brand_tokens_css_emits_tokens_for_the_bundled_default_brand(monkeypatch
     protect, so the bundled default drives it exactly as an operator brand
     would — never "" just because no operator configured a brand file."""
     monkeypatch.setattr(spa, "get_brand", lambda: _brand(DEFAULT_BRAND_PATH))
+    monkeypatch.setattr(spa, "get_instance_theme", lambda: "paper")
+    assert spa.brand_tokens_css() == brand_spa_tokens_css(_load_cached(DEFAULT_BRAND_PATH))
+
+
+@pytest.mark.parametrize(
+    ("instance_theme", "light_file", "dark_file"),
+    [
+        ("paper", "agnes-paper.json", "agnes-paper.json"),
+        ("blue", "agnes-blue.json", "agnes-blue.json"),
+        ("navy", "agnes-navy.json", "agnes-navy.json"),
+        # `auto` in light mode is the bare `:root` cascade — the navy look.
+        ("auto", "agnes-navy.json", "agnes-navy.json"),
+        # A `dark` instance flipped to light renders blue; its dark mode is the
+        # plain dark palette, which is navy's (no variant is stamped).
+        ("dark", "agnes-blue.json", "agnes-navy.json"),
+    ],
+)
+def test_brand_tokens_css_follows_the_instance_theme_without_an_operator_brand(
+    monkeypatch: pytest.MonkeyPatch, instance_theme: str, light_file: str, dark_file: str
+) -> None:
+    """A legacy-theme instance's SPA paints that theme, not paper's palette."""
+    assets = DEFAULT_BRAND_PATH.parent
+    monkeypatch.setattr(spa, "get_brand", lambda: _brand(DEFAULT_BRAND_PATH))
+    monkeypatch.setattr(spa, "get_instance_theme", lambda: instance_theme)
+    light = json.loads((assets / light_file).read_text())["theme"]
+    dark = json.loads((assets / dark_file).read_text())["theme"]["colorsDark"]
+    css = spa.brand_tokens_css()
+    light_block, dark_block = css.split("\n")
+    assert f"--primary: {light['colors']['primary']};" in light_block
+    assert f"--background: {light['colors']['background']};" in light_block
+    assert f"--primary: {dark['primary']};" in dark_block
+    assert f"--background: {dark['background']};" in dark_block
+
+
+def test_an_operator_brand_wins_over_the_instance_theme(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spa, "get_brand", lambda: _brand(Path("/operator/brand.json")))
+    monkeypatch.setattr(spa, "get_instance_theme", lambda: "navy")
     monkeypatch.setattr(spa, "brand_spa_tokens_css", lambda brand, selector=None: "#agnes-spa{--x:1}")
     assert spa.brand_tokens_css() == "#agnes-spa{--x:1}"
 
@@ -494,9 +531,10 @@ def test_shell_emits_brand_tokens_for_the_bundled_default_too(
     """The bundled default brand drives the SPA the same as an operator's would —
     `#agnes-spa`'s override is never gated on a configured brand file."""
     monkeypatch.setattr(spa, "get_brand", lambda: _brand(DEFAULT_BRAND_PATH))
+    monkeypatch.setattr(spa, "spa_theme_tokens_css", lambda theme, selector=None: "#agnes-spa{--bundled:1}")
     body = shell_app.get("/admin/widgets").text
     assert body.startswith("ADMIN|Widgets|")
-    assert "#agnes-spa{--x:1}" in body
+    assert "#agnes-spa{--bundled:1}" in body
 
 
 def test_app_chrome_uses_plain_shell_and_plain_user(shell_app: TestClient) -> None:
