@@ -34479,6 +34479,12 @@ export interface components {
             queries?: {
                 [key: string]: unknown;
             }[] | null;
+            /**
+             * Require Head
+             * @description Refuse with 409 base_not_head (naming head_version) when base_version is no longer the latest version — for edits that must not overwrite a publish that landed meanwhile. Off by default: a non-head base is otherwise accepted.
+             * @default false
+             */
+            require_head: boolean;
             /** Summary */
             summary?: string | null;
             /** Title */

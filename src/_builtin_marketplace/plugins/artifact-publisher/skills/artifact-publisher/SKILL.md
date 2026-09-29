@@ -311,6 +311,7 @@ The full settings list and every other operation: `references/tools.md`.
 | `422 design_system_invalid` | Send `<id or slug>@<version>` of an existing version (`design_system_get`). |
 | `400 invalid_content` | Send exactly one of `html`/`markdown`; `markdown_source` only with `html`. |
 | `429 quota_exceeded` | A per-day or per-hour limit; tell the user and retry later. |
+| `409 base_not_head` | With `require_head=True`: someone published since you read `base_version`. Re-read `head_version`, re-apply your change, publish against it — never re-send the same call. |
 | `503 storage_failed` | Nothing was published; retry once. |
 | `503 queries_unavailable` | The base version's live-data bundle (inherited when `queries` is omitted) could not be read; nothing was published. Retry once, or send `queries`. |
 

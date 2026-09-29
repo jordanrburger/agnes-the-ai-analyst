@@ -196,6 +196,14 @@ class VersionSubmit(BaseModel):
     # absurd body before it reaches the service).
     summary: str | None = Field(default=None, max_length=4000)
     keywords: list[str] | None = Field(default=None, max_length=200)
+    require_head: bool = Field(
+        default=False,
+        description=(
+            "Refuse with 409 base_not_head (naming head_version) when base_version is no "
+            "longer the latest version — for edits that must not overwrite a publish that "
+            "landed meanwhile. Off by default: a non-head base is otherwise accepted."
+        ),
+    )
 
     def content(self) -> dict:
         return _content_of(self.html, self.markdown, self.markdown_source)
@@ -693,6 +701,7 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
             queries=body.queries,
             summary=body.summary,
             keywords=body.keywords,
+            require_head=body.require_head,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc

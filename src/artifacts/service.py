@@ -62,6 +62,7 @@ from src.artifacts.diff import DiffError, VersionText, compute_diff
 from src.artifacts.errors import (
     AnchorNotFound,
     ArtifactError,
+    BaseNotHead,
     BuildFailed,
     DesignSystemInvalid,
     ExternalAccessDenied,
@@ -386,9 +387,14 @@ class ArtifactsService:
         summary: str | None = None,
         keywords: list[str] | None = None,
         rename_to: str | None = None,
+        require_head: bool = False,
     ) -> dict:
         """The two-phase publish, used by both :meth:`create` and
         :meth:`submit_version`. See the module docstring for the ordering.
+
+        ``require_head``: after the allocator has serialized this publish
+        against every concurrent one, refuse (rolling transaction A back)
+        if any live or in-flight version newer than ``base_version`` exists.
 
         ``rename_to`` (a live version's explicitly requested title) renames
         the artifact in transaction B, with the head move it belongs to —
@@ -423,6 +429,17 @@ class ArtifactsService:
                     hint="try again tomorrow, or raise artifacts.limits.max_versions_per_day",
                 )
             number = self.repo.allocate_version_number(conn, artifact_id)
+            if require_head and base_version is not None:
+                # Serialized by the allocator's row lock: a concurrent
+                # publish has either committed (its row is visible, live or
+                # still reserved) or waits behind this transaction.
+                newest = self.repo.newest_version_number(conn, artifact_id, states=("live", "reserved"))
+                if newest is not None and newest > int(base_version):
+                    raise BaseNotHead(
+                        f"base_version v{base_version} is no longer the latest: v{newest} was published meanwhile",
+                        hint="re-read the current head, re-apply your change on it and publish against that version",
+                        extra={"head_version": newest, "base_version": int(base_version)},
+                    )
             html_key = f"artifacts/{artifact_id}/v{number}/index.html"
             source_key = f"artifacts/{artifact_id}/v{number}/{source_name}" if source_name else None
             queries_key = f"artifacts/{artifact_id}/v{number}/queries.json" if queries else None
@@ -676,9 +693,18 @@ class ArtifactsService:
         queries: list[dict] | None = None,
         summary: str | None = None,
         keywords: list[str] | str | None = None,
+        require_head: bool = False,
     ) -> dict:
         """Publish a new ``live`` version — Editors only (the owner, the
-        ``manage`` level, an admin). Everyone else contributes a comment."""
+        ``manage`` level, an admin). Everyone else contributes a comment.
+
+        ``require_head`` (opt-in) refuses the publish with ``base_not_head``
+        (409, naming the current head) when ``base_version`` is no longer the
+        latest version — checked inside the write transaction, after the
+        version-number allocation that serializes concurrent publishes, so a
+        publish that lands between the caller's read and this call cannot
+        be overwritten. Off by default: a non-head base is legitimate
+        elsewhere (republishing an older version)."""
         from app.artifacts.access import at_least
 
         artifact = self._require(artifact_id)
@@ -717,6 +743,7 @@ class ArtifactsService:
             summary=summary,
             keywords=keywords,
             rename_to=title.strip() if title is not None else None,
+            require_head=require_head,
         )
         self.notify_changed(artifact_id, "version")
         usage_telemetry.emit(

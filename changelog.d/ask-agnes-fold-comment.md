@@ -14,6 +14,16 @@
   question in place, and a request that arrives after the person has switched
   conversations is dropped. (#2983)
 
+- **`require_head` on publishing an artifact version.** `POST
+  /api/artifacts/{id}/versions` (`require_head: true`), `agnes artifact
+  update --require-head` and MCP `artifact_update(require_head=True)`
+  refuse the publish with `409 base_not_head` — the body's `head_version`
+  naming the current head — when `base_version` is no longer the latest
+  version, checked inside the write transaction so a publish that lands
+  meanwhile cannot be overwritten. Off by default. The comment-fold
+  conversation publishes with it and re-reads the head on that refusal
+  instead of publishing stale content over another Editor's change. (#2983)
+
 ### Changed
 - **A new artifact version published without `queries` keeps its base
   version's live-data bundle.** `POST /api/artifacts/{id}/versions`,

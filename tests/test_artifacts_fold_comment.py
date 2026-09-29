@@ -624,6 +624,25 @@ def test_the_discuss_persona_pages_the_source_and_carries_the_version_forward():
         assert "artifact_update" in fold
 
 
+def test_the_persona_publishes_the_fold_with_require_head_and_never_retries_blindly():
+    """Another Editor may publish while the agent edits or waits for the
+    approval card; `submit_version` accepts any existing base, so the fold
+    would publish stale content over their change. The fold publishes with
+    `require_head=True` — a base that is no longer the latest is refused
+    (`409 base_not_head`, naming the head) — and on that refusal the persona
+    re-reads the new head and re-applies the comment, never re-sending the
+    same call."""
+    from app.chat.profiles import get_profile
+
+    p = get_profile("artifact-discuss")
+    for text in (p.claude_md, p.skill_body):
+        fold = text[text.index("Incorporat") :]
+        assert "require_head=True" in fold
+        assert "base_not_head" in fold
+        assert "re-read" in fold or "reread" in fold
+        assert "never" in fold and ("retry" in fold or "re-send" in fold or "resend" in fold)
+
+
 def test_the_persona_pins_the_version_while_paging_the_source():
     """`artifact_read` without `version` reads the CURRENT head on every
     call; a head that moves mid-paging (a colleague publishes) would splice

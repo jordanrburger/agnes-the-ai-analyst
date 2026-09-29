@@ -1301,7 +1301,15 @@ the agent then reads the comment (`artifact_comment_get`), edits the current
 source (`artifact_read(representation="source")`, `base_version` = head),
 publishes (`artifact_update`) and marks the comment addressed
 (`artifact_comment_status`) — each write through the chat's usual approval
-card. No new write path. The persona pages the source (`offset=next_offset`
+card. No new write path. The publish carries `require_head=True`: another
+Editor may publish while the agent edits or waits for the approval card,
+and `submit_version` otherwise accepts any existing `base_version`, so the
+fold would publish stale content over their change — with the opt-in the
+server refuses a base that is no longer the latest version (`409
+base_not_head`, `head_version` naming the new head; checked inside the
+write transaction after the version-number allocation that serializes
+concurrent publishes), and the persona re-reads that head and re-applies
+the comment rather than retrying. The persona pages the source (`offset=next_offset`
 until `truncated` is false, with `version=<base_version>` pinned on every
 page after the first so a head that moves mid-paging cannot splice two
 versions together) and publishes only the complete text, and carries

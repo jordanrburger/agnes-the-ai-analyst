@@ -205,6 +205,23 @@ class QueriesUnavailable(_Coded):
     STATUS = 503
 
 
+class BaseNotHead(_Coded):
+    """``require_head`` refused a publish whose ``base_version`` is no longer
+    the latest version — someone published in between. ``head_version`` in
+    the body names the version to re-read and re-apply the edit on.
+
+    Opt-in only: a non-head base is legitimate elsewhere (republishing an
+    older version, a deliberate branch), so ``submit_version`` keeps
+    accepting it unless the caller asked for the check.
+    """
+
+    CODE = "base_not_head"
+    STATUS = 409
+
+    def __init__(self, message: str, hint: str | None = None, extra: dict[str, Any] | None = None) -> None:
+        ArtifactError.__init__(self, self.CODE, self.STATUS, message, hint, extra)
+
+
 class InsufficientLevel(_Coded):
     """The caller can see the artifact but not do this to it.
 
@@ -239,6 +256,7 @@ CODE_STATUS: dict[str, int] = {
         BuildFailed,
         StorageFailed,
         QueriesUnavailable,
+        BaseNotHead,
         InsufficientLevel,
     )
 }

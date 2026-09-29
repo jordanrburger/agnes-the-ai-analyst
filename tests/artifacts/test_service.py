@@ -1776,6 +1776,46 @@ def test_the_base_row_is_read_once_so_a_deletion_in_between_cannot_drop_the_bund
     assert json.loads(store.objects[v3["queries_key"]])["queries"][0]["name"] == "revenue"
 
 
+def test_require_head_refuses_a_base_that_is_no_longer_the_latest(svc, store, catalog):
+    """Opt-in for a flow that must not publish over someone else's edit (an
+    agent folding in a comment while another Editor publishes): with
+    `require_head`, a base that is no longer the latest version is a typed
+    409 naming the current head, and nothing is written."""
+    pub = _create(svc)
+    _submit(svc, pub)  # v2 by another Editor, after the agent read v1
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub, base_version=1, require_head=True)
+    assert exc.value.code == "base_not_head" and exc.value.status == 409
+    assert exc.value.as_dict()["head_version"] == 2
+    assert svc.repo.get_version(pub["id"], 3) is None
+
+
+def test_require_head_publishes_when_the_base_is_the_latest(svc, store, catalog):
+    pub = _create(svc)
+    _submit(svc, pub)
+    v3 = _submit(svc, pub, base_version=2, require_head=True)
+    assert v3["number"] == 3 and v3["state"] == "live"
+
+
+def test_require_head_means_the_latest_version_not_the_pinned_one(svc, store, catalog):
+    """A pinned head is what the link SHOWS; what an edit must not overwrite
+    is the latest published version."""
+    pub = _create(svc)
+    _submit(svc, pub)
+    svc.set_head(actor=U1, artifact_id=pub["id"], mode="pinned", number=1)
+    v3 = _submit(svc, pub, base_version=2, require_head=True)
+    assert v3["number"] == 3
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub, base_version=1, require_head=True)
+    assert exc.value.code == "base_not_head" and exc.value.as_dict()["head_version"] == 3
+
+
+def test_without_require_head_a_non_head_base_still_publishes(svc, store, catalog):
+    pub = _create(svc)
+    _submit(svc, pub)
+    assert _submit(svc, pub, base_version=1)["number"] == 3
+
+
 def test_the_carry_forward_follows_the_base_version_not_the_latest(svc, store, catalog):
     """``base_version`` is what the edit was built against; its bundle is the
     one that is "unchanged"."""

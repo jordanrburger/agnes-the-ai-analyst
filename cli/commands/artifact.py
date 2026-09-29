@@ -273,10 +273,13 @@ def _submit_version(
     summary: str | None = None,
     summary_file: Path | None = None,
     keywords: str | None = None,
+    require_head: bool = False,
     as_json: bool,
 ) -> None:
     body = _content_body(html, markdown, markdown_source)
     body["base_version"] = base_version
+    if require_head:
+        body["require_head"] = True
     if title is not None:
         body["title"] = title
     if note is not None:
@@ -323,6 +326,12 @@ def update(
         help="queries.json — live-data bundle (spec §2.2). Omitted, the base version's bundle is kept; "
         'a file with "queries": [] removes it.',
     ),
+    require_head: bool = typer.Option(
+        False,
+        "--require-head",
+        help="Refuse (409 base_not_head) if --base-version is no longer the latest version, "
+        "so an edit built on an earlier read never overwrites a publish that landed meanwhile.",
+    ),
     summary: str | None = typer.Option(None, "--summary", help=_SUMMARY_HELP),
     summary_file: Path | None = typer.Option(
         None, "--summary-file", exists=True, dir_okay=False, help=_SUMMARY_FILE_HELP
@@ -344,6 +353,7 @@ def update(
         summary=summary,
         summary_file=summary_file,
         keywords=keywords,
+        require_head=require_head,
         as_json=as_json,
     )
 
