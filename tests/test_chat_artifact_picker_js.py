@@ -195,3 +195,31 @@ def test_the_chip_classes_have_css_rules():
     css = CHAT_CSS.read_text()
     for cls in ("cloud-chat-artifact-chip", "msg-artifact-chips", "msg-artifact-chip", "cloud-chat-artifact-row"):
         assert f".{cls}" in css, cls
+
+
+def test_restore_is_all_or_nothing_and_can_stage_says_so_first():
+    """Devin (round 3, red): `restore` merged a refused submit's chips ahead
+    of what was staged since and re-staged under the cap — five old chips
+    silently evicted the reader's newer pick. Now `canStage(items)` answers
+    whether the union (same de-duplication as `stage`) fits, and `restore`
+    either stages every item, ahead, and returns true, or changes nothing
+    and returns false."""
+    got = _run(
+        """
+const five = [1, 2, 3, 4, 5].map((i) => ({ ref: 'old' + i, id: 'old' + i, title: 'O' + i, version: i }));
+const before = { empty: P.canStage(five), six: P.canStage(five.concat([{ ref: 'old6', id: 'old6', title: '', version: null }])) };
+P.stage({ ref: 'new1', id: 'new1', title: 'N', version: 1 });
+const cannot = P.canStage(five);
+const refused = P.restore(five);
+const untouched = P.list().map((i) => i.ref);
+const dupFits = P.canStage([{ ref: 'shrNew1', id: 'new1', title: 'N', version: 1 }, five[0], five[1], five[2], five[3]]);
+P.unstage('new1');
+const ok = P.restore(five);
+console.log(JSON.stringify({ before, cannot, refused, untouched, dupFits, ok, after: P.list().map((i) => i.ref), none: P.restore([]) }));
+"""
+    )
+    assert got["before"] == {"empty": True, "six": False}
+    assert got["cannot"] is False and got["refused"] is False and got["untouched"] == ["new1"]
+    assert got["dupFits"] is True, "an item already staged (by id) costs no slot"
+    assert got["ok"] is True and got["after"] == ["old1", "old2", "old3", "old4", "old5"]
+    assert got["none"] is True, "nothing to restore is not a failure"

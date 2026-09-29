@@ -16,6 +16,7 @@ from __future__ import annotations
 import json
 import shutil
 import subprocess
+from pathlib import Path
 
 import pytest
 
@@ -71,12 +72,17 @@ function handleExpiredSession() { return false; }
 const _bubble = () => new El('article');
 """
 
+_PICKER_JS = Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "chat_artifact_picker.js"
+
+# The REAL picker (its staged list, cap and all-or-nothing `restore`), with
+# `restore` wrapped to log what it actually staged.
 _PICKER = r"""
 const restored = [];
-window.ChatArtifactPicker = {
-  restore: (items) => restored.push(items.map((i) => i.ref)),
-  chipLabel: (i) => (i.title || ('Artifact ' + i.ref)) + (Number.isInteger(i.version) ? ' · v' + i.version : ''),
-};
+{
+  const real = window.ChatArtifactPicker;
+  const _restore = real.restore;
+  real.restore = (items) => { const ok = _restore(items); if (ok && items.length) restored.push(items.map((i) => i.ref)); return ok; };
+}
 """
 
 
@@ -84,33 +90,158 @@ def _run(body: str) -> dict:
     node = shutil.which("node")
     if not node:
         pytest.skip("node not available")
-    script = _HARNESS + _undelivered_submit_block() + _helpers_block() + _PICKER + body
+    script = _HARNESS + _PICKER_JS.read_text() + "\n" + _undelivered_submit_block() + _helpers_block() + _PICKER + body
     out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout.strip().splitlines()[-1])
 
 
 ARTS = [{"ref": "art1", "id": "art1", "title": "Q3", "version": 2}]
+FIVE = [{"ref": f"old{i}", "id": f"old{i}", "title": f"O{i}", "version": i} for i in range(1, 6)]
 
 
-def test_a_refused_submit_returns_to_an_empty_composer_with_its_chips():
+def test_a_refused_submit_is_kept_as_not_sent_even_over_an_empty_composer():
+    """Round 3 (one rule instead of one patch per path): a not-sent row OWNS
+    its text and chips, and nothing moves them into the composer on its
+    own — not a refusal, whatever the composer holds. The row offers
+    Restore and Discard; Restore is the only way in."""
     out = _run(
         f"""
 const el = _bubble();
 _pendingUndeliveredSubmits.set('s1', {{ chatId: 'c1', text: 'compare these', el, afterMessageId: null }});
 _attachSubmitArtifacts('s1', {json.dumps(ARTS)});
 const took = _takeBackRefusedArtifacts('c1', 's1');
-console.log(JSON.stringify({{ took, composer: _composer.value, restored, removed: !el.isConnected, tracked: _pendingUndeliveredSubmits.size, notes: notes.map((n) => n.action) }}));
+const p = _pendingUndeliveredSubmits.get('s1');
+const before = {{ took, composer: _composer.value, restored: restored.slice(), staged: window.ChatArtifactPicker.count(), kept: el.isConnected, tracked: _pendingUndeliveredSubmits.size,
+  refused: !!(p && p.refused), buttons: {_unsent_buttons()}, notes: notes.length }};
+{_click("el", "Restore")};
+console.log(JSON.stringify({{ before, composer: _composer.value, restored, staged: window.ChatArtifactPicker.list().map((i) => i.ref), removed: !el.isConnected, tracked: _pendingUndeliveredSubmits.size }}));
 """
     )
-    assert out == {
+    assert out["before"] == {
         "took": True,
+        "composer": "",
+        "restored": [],
+        "staged": 0,
+        "kept": True,
+        "tracked": 1,
+        "refused": True,
+        "buttons": ["Restore", "Discard"],
+        "notes": 0,
+    }
+    assert out == {
+        **out,
         "composer": "compare these",
         "restored": [["art1"]],
+        "staged": ["art1"],
         "removed": True,
         "tracked": 0,
-        "notes": [],
     }
+
+
+def test_restore_is_all_or_nothing_when_the_rows_chips_would_not_fit_beside_the_staged_ones():
+    """Devin (round 3, red): restoring five refused chips over a newer pick
+    silently evicted the pick. Restore now refuses to restore partially: the
+    row stays, its button is usable again and a short note on the row says
+    what to do; the composer and the staged chips are untouched. Once the
+    reader makes room, Restore goes through whole."""
+    out = _run(
+        f"""
+const el = _bubble();
+_pendingUndeliveredSubmits.set('s1', {{ chatId: 'c1', text: 'five docs', el, afterMessageId: null }});
+_attachSubmitArtifacts('s1', {json.dumps(FIVE)});
+_takeBackRefusedArtifacts('c1', 's1');
+window.ChatArtifactPicker.stage({{ ref: 'new1', id: 'new1', title: 'N', version: 1 }});
+_composer.value = 'next question';
+{_click("el", "Restore")};
+const row = el.querySelector('msg-unsent');
+const btn = row.children.find((c) => c.textContent === 'Restore');
+const note = row.querySelector('msg-unsent__note');
+const blocked = {{ composer: _composer.value, staged: window.ChatArtifactPicker.list().map((i) => i.ref), tracked: _pendingUndeliveredSubmits.size, kept: el.isConnected,
+  usable: btn.disabled === false, note: note ? note.textContent : null, restored: restored.slice() }};
+window.ChatArtifactPicker.unstage('new1');
+btn.listeners.click[0]();
+console.log(JSON.stringify({{ blocked, composer: _composer.value, staged: window.ChatArtifactPicker.list().map((i) => i.ref), tracked: _pendingUndeliveredSubmits.size, removed: !el.isConnected }}));
+"""
+    )
+    assert out["blocked"] == {
+        "composer": "next question",
+        "staged": ["new1"],
+        "tracked": 1,
+        "kept": True,
+        "usable": True,
+        "note": "Remove some attached artifacts first.",
+        "restored": [],
+    }
+    assert out["composer"] == "next question\n\nfive docs"
+    assert out["staged"] == ["old1", "old2", "old3", "old4", "old5"] and out["tracked"] == 0 and out["removed"] is True
+
+
+def test_a_submit_that_never_started_keeps_a_resends_chips_on_its_row_and_returns_an_ordinary_submits_whole():
+    """Devin (round 3, red): when the ticket or socket failed before the
+    send, `submitUserMessage` put the submit's chips back into the composer
+    for a RESEND too — whose chips are its not-sent row's own — so the next,
+    unrelated message carried them as well. A resend's chips stay on the
+    row ("kept"). An ordinary submit's go back where they came from, whole
+    ("restored"); when they would not fit beside chips staged during the
+    wait, the submit is filed as a not-sent row that owns them ("filed"),
+    and only with no conversation to file it under is the reader told
+    ("told") — nothing is ever staged partially."""
+    out = _run(
+        f"""
+const P = window.ChatArtifactPicker;
+const kept = _returnNeverStartedArtifacts({{ keepComposer: true, submitId: 'r1', text: 'resend me', artifacts: {json.dumps(ARTS)}, afterMessageId: null }});
+const afterKept = {{ staged: P.count(), tracked: _pendingUndeliveredSubmits.size }};
+const restoredOut = _returnNeverStartedArtifacts({{ keepComposer: false, submitId: 'o1', text: 'plain', artifacts: {json.dumps(ARTS)}, afterMessageId: null }});
+const afterRestored = {{ staged: P.list().map((i) => i.ref), tracked: _pendingUndeliveredSubmits.size }};
+P.clear();
+P.stage({{ ref: 'new1', id: 'new1', title: 'N', version: 1 }});
+const filed = _returnNeverStartedArtifacts({{ keepComposer: false, submitId: 'o2', text: 'five docs', artifacts: {json.dumps(FIVE)}, afterMessageId: 'm9' }});
+const row = _pendingUndeliveredSubmits.get('o2');
+const afterFiled = {{ staged: P.list().map((i) => i.ref), tracked: [..._pendingUndeliveredSubmits.keys()], unsent: !!(row && row.unsent), arts: row ? row.artifacts.map((a) => a.ref) : null,
+  after: row ? row.afterMessageId : null, drawn: drawn.map((m) => m.content), buttons: {_unsent_buttons("row.el")}, notes: notes.length }};
+currentChatId = null;
+const told = _returnNeverStartedArtifacts({{ keepComposer: false, submitId: 'o3', text: 'orphan', artifacts: {json.dumps(FIVE)}, afterMessageId: null }});
+console.log(JSON.stringify({{ kept, afterKept, restoredOut, afterRestored, filed, afterFiled, told, afterTold: {{ staged: P.list().map((i) => i.ref), tracked: _pendingUndeliveredSubmits.size, notes: notes.map((n) => [n.text, n.tone]) }},
+  none: _returnNeverStartedArtifacts({{ keepComposer: false, submitId: 'o4', text: 'x', artifacts: [], afterMessageId: null }}) }}));
+"""
+    )
+    assert out["kept"] == "kept" and out["afterKept"] == {"staged": 0, "tracked": 0}
+    assert out["restoredOut"] == "restored" and out["afterRestored"] == {"staged": ["art1"], "tracked": 0}
+    assert out["filed"] == "filed"
+    assert out["afterFiled"] == {
+        "staged": ["new1"],
+        "tracked": ["o2"],
+        "unsent": True,
+        "arts": ["old1", "old2", "old3", "old4", "old5"],
+        "after": "m9",
+        "drawn": ["five docs"],
+        "buttons": ["Resend", "Discard"],
+        "notes": 0,
+    }
+    assert out["told"] == "told"
+    assert out["afterTold"] == {
+        "staged": ["new1"],
+        "tracked": 1,
+        "notes": [["Your attached artifacts could not be put back — remove some and attach them again.", "warn"]],
+    }
+    assert out["none"] == "restored"
+
+
+def test_submit_user_message_hands_a_never_started_submits_chips_to_the_one_helper():
+    """Source pin — `submitUserMessage` is not node-runnable: its pre-send
+    failure path routes the chips through `_returnNeverStartedArtifacts`
+    (never `picker.restore` directly), and skips the composer text refill
+    when the submit was filed as a not-sent row instead."""
+    js = _read()
+    body = js[js.index("async function submitUserMessage(") :]
+    body = body[: body.index("\n}\n")]
+    assert "picker.restore(" not in body, "the composer is never staged into directly from the submit"
+    assert (
+        "const returned = _returnNeverStartedArtifacts({ keepComposer, submitId, text, artifacts: pendingArtifacts, afterMessageId: _lastPersistedMessageId() });"
+        in body
+    )
+    assert 'if (taFailed && !keepComposer && !taFailed.value && returned !== "filed") {' in body
 
 
 def _unsent_buttons(var: str = "el") -> str:

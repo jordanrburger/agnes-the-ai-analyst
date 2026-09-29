@@ -36,10 +36,12 @@ action and tells you.
 If your connection drops while you send, the message is marked **Not sent**
 with a **Resend** button, so nothing you typed is lost. A message
 {{ brand }} refuses before it is sent — an attached artifact you cannot
-read, for example — comes straight back into the message box with its
-attachments; if you had already started typing the next one, it is marked
-**Not sent** with a **Restore** button instead, so you can put it back into
-the box when you are ready, or **Discard** it.
+read, for example — is marked **Not sent** with a **Restore** button: press
+it to put the message and its attachments back into the box, edit it and
+send again, or **Discard** it. Nothing is moved into the box until you say
+so, so a message you are already typing is never mixed up with it; if the
+attachments would not fit beside the ones you have staged (five per
+message), remove some first and press Restore again.
 
 ## The chats list
 
@@ -96,8 +98,9 @@ link. Each pick becomes a chip above the message box — remove one with its
 ×. When you send, {{ brand }} reads the attached documents before answering,
 and the conversation shows the chips with your question. A chip you cannot
 actually read (a link someone forwarded without sharing the artifact with
-you, for example) is refused: the message is not sent, and comes back into
-the message box with its chips so you can drop that one and send again.
+you, for example) is refused: the message is marked **Not sent** with a
+**Restore** button, so you can put it back into the box, drop that chip and
+send again.
 This works in any web chat, including a conversation opened from an
 artifact.
 

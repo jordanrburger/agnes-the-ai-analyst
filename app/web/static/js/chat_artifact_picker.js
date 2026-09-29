@@ -169,14 +169,41 @@
     return out;
   }
 
-  /* A refused or never-sent message puts its chips back, ahead of
-     whatever was staged meanwhile, still under the cap. */
+  /* Whether `items` fit beside what is staged, under the cap — the same
+     de-duplication as `stage`, so an item already staged (by id or ref)
+     costs no slot. Pure over the current list. */
+  function canStage(items) {
+    var seen = staged.slice();
+    var extra = 0;
+    for (var i = 0; i < (Array.isArray(items) ? items.length : 0); i++) {
+      var item = items[i];
+      if (!item || typeof item.ref !== "string" || !REF_RE.test(item.ref)) continue;
+      var key = _key(item);
+      var dup = false;
+      for (var j = 0; j < seen.length; j++) {
+        if (_key(seen[j]) === key || seen[j].ref === item.ref) { dup = true; break; }
+      }
+      if (dup) continue;
+      seen.push(item);
+      extra += 1;
+    }
+    return staged.length + extra <= MAX;
+  }
+
+  /* A not-sent message's chips back into the list, ahead of whatever is
+     staged — whole or not at all: true when every item is now staged, false
+     (and nothing changed) when they would not fit under the cap. Restoring
+     under the cap by re-staging used to evict the reader's newer picks
+     silently (Devin on #3021, round 3); the caller keeps the message and
+     says so instead. */
   function restore(items) {
-    if (!Array.isArray(items) || !items.length) return;
+    if (!Array.isArray(items) || !items.length) return true;
+    if (!canStage(items)) return false;
     var merged = items.concat(staged);
     staged = [];
     for (var i = 0; i < merged.length; i++) stage(merged[i]);
     _notify();
+    return true;
   }
 
   function clear() {
@@ -251,6 +278,7 @@
     count: count,
     isFull: isFull,
     take: take,
+    canStage: canStage,
     restore: restore,
     clear: clear,
     onChange: onChange,

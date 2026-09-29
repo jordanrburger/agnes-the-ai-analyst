@@ -7051,8 +7051,13 @@ function _markUnsent(id, p) {
     // Disabled at once: the send takes an await or two, and a double-click
     // is faster than that.
     resend.disabled = true;
-    if (p.refused) _restoreRefusedSubmit(id);
-    else void _resendUnsentSubmit(id);
+    if (p.refused) {
+      // A Restore that could not go through (the chips would not fit
+      // beside the staged ones) leaves the row, and the button, in play.
+      if (!_restoreRefusedSubmit(id)) resend.disabled = false;
+    } else {
+      void _resendUnsentSubmit(id);
+    }
   });
   const discard = document.createElement("button");
   discard.type = "button";
@@ -7207,6 +7212,37 @@ function _restoreUndeliveredSubmits(chatId, { note = true, only = null } = {}) {
   const fresh = entries.filter(([, p]) => !p.unsent).length;
   for (const [id, p] of entries) _markUnsent(id, p);
   if (note && fresh) renderSystemNote(SAY.undeliveredSubmit, "warn");
+}
+
+/** The chips a submit took, when it never started (the ticket or socket
+ *  failed before the send — `submitUserMessage`'s first catch, where the
+ *  text goes back into the composer). A RESEND's chips are its not-sent
+ *  row's own and stay there — "kept": putting them into the composer
+ *  attached them to the next, unrelated message as well (Devin on #3021,
+ *  round 3). An ordinary submit's go back where they came from, whole —
+ *  "restored" — or, when they would not fit beside chips staged during the
+ *  wait, the submit is filed as a not-sent row that owns them (with its
+ *  text, so the caller leaves the composer alone) — "filed". Only with no
+ *  conversation to file it under is the reader told — "told" — and even
+ *  then nothing is staged partially. */
+function _returnNeverStartedArtifacts({ keepComposer, submitId, text, artifacts, afterMessageId }) {
+  const picker = window.ChatArtifactPicker || null;
+  const arts = Array.isArray(artifacts) ? artifacts : [];
+  if (keepComposer) return "kept";
+  if (!picker || !arts.length || picker.restore(arts)) return "restored";
+  // Filed under the conversation on screen: the submit failed before its
+  // own conversation was settled (`submitChatId`), and `openSession` set
+  // this one before the ticket or socket could fail.
+  const chatId = currentChatId;
+  if (chatId) {
+    _pendingUndeliveredSubmits.set(submitId, { chatId, text, el: null, afterMessageId: afterMessageId || null });
+    _persistPendingSubmits(chatId);
+    _attachSubmitArtifacts(submitId, arts);
+    _restoreUndeliveredSubmits(chatId, { only: submitId, note: false });
+    return "filed";
+  }
+  renderSystemNote("Your attached artifacts could not be put back — remove some and attach them again.", "warn");
+  return "told";
 }
 
 /** Forget a submit the server answered without a resend being wanted: an
@@ -10335,14 +10371,13 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // always finished uploading and the wait costs nothing.
   const pendingAttachments = !keepComposer && ChatAttachments.count() ? ChatAttachments.take() : [];
   // Artifacts staged from "+ → Artifact" (#2983 PR D) go the same way: taken
-  // with the text, sent as `artifacts: [{ref}]` on the frame, and put back
-  // by every path below that never sends. A resend hands its own back in.
+  // with the text, sent as `artifacts: [{ref}]` on the frame, and owned by
+  // the not-sent row every path below that never sends files them under
+  // (`_neverLeft`) — never put back into the composer, which is the
+  // reader's NEXT message. A resend hands its own row's back in.
   const picker = window.ChatArtifactPicker || null;
   const pendingArtifacts = _resendArtifacts.get(submitId) || (!keepComposer && picker && picker.count() ? picker.take() : []);
   _resendArtifacts.delete(submitId);
-  const _restoreArtifacts = () => {
-    if (picker && pendingArtifacts.length) picker.restore(pendingArtifacts);
-  };
   // A screenshot with no words is a complete message ("what is this?" is
   // implied by sending it) — so is a document ("read this") — so an empty box
   // is only empty when nothing came with it.
@@ -10471,15 +10506,19 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // give the text back rather than destroying what they typed. A chat
     // backend that is down must cost a retry, not the message — otherwise
     // the only record of a long prompt is the user's memory of it.
+    // The chips first, and through ONE helper: a resend's stay on its
+    // not-sent row, an ordinary submit's go back whole or the submit is
+    // filed as a not-sent row that owns them (and its text — so the refill
+    // below is skipped for it). See `_returnNeverStartedArtifacts`.
+    const returned = _returnNeverStartedArtifacts({ keepComposer, submitId, text, artifacts: pendingArtifacts, afterMessageId: _lastPersistedMessageId() });
     const taFailed = $("chat-input");
-    if (taFailed && !keepComposer && !taFailed.value) {
+    if (taFailed && !keepComposer && !taFailed.value && returned !== "filed") {
       taFailed.value = text;
       autosizeComposer();
     }
     // Same reasoning for what was attached: the turn never started, so the
     // screenshot belongs to the retry, not to the void.
     ChatAttachments.restore(pendingAttachments);
-    _restoreArtifacts();
     // The turn never started, so nothing is settled — hand the empty state
     // back with the dashboard. Otherwise a chat backend that is down strands
     // the reader in thread chrome for a conversation that never began.
@@ -10791,61 +10830,69 @@ function _decorateArtifactChips(el, items) {
 
 /** A submit the server refused for its artifacts (`artifact_not_found`,
  *  `artifacts_invalid` — an `error` frame naming the submit, `persisted:
- *  false`): the message never became a row, so its bubble comes down, the
- *  text goes back into the composer and its chips are staged again, so the
- *  reader can drop the one they cannot read and send once more. The note the
- *  generic error path renders right after says why. */
+ *  false`): the message never became a row. ONE rule for it (#3021, round
+ *  3), the same as for a delivery that failed: the not-sent row OWNS its
+ *  text and chips, and nothing moves them into the composer on its own —
+ *  not this refusal, not a reload — because the composer is the reader's
+ *  NEXT message: text put back there merged with a draft typed since, chips
+ *  put back there evicted the reader's newer picks under the cap, and a
+ *  one-time note offering them back was retired by the next user bubble
+ *  (Devin, rounds 1–3). So the entry STAYS in the tracker, flagged, drawn
+ *  as "Not sent" with Restore and Discard — durable across a reload, spared
+ *  by the nack that follows the error frame (`_settlePendingSubmit`), and
+ *  the reader's to settle: Restore (`_restoreRefusedSubmit`) is the only way
+ *  its text and chips enter the composer. The note the generic error path
+ *  renders right after says why it was refused. */
 function _takeBackRefusedArtifacts(chatId, clientMsgId) {
   if (!clientMsgId || chatId !== currentChatId) return false;
   const p = _pendingUndeliveredSubmits.get(clientMsgId);
   if (!p) return false;
-  const ta = $("chat-input");
-  const draft = ta ? ta.value : "";
-  if (draft.trim() && draft.trim() !== String(p.text || "").trim()) {
-    // The reader is already on their next message: keep it (review P2),
-    // and keep the refused one somewhere a later send cannot retire. A
-    // one-time note action used to offer it back — but the next user bubble
-    // withdraws every note action, and with the entry already deleted the
-    // message and its chips were gone for good (Devin on #3021, round 2).
-    // So the entry STAYS in the tracker, flagged, drawn as "Not sent" with
-    // Restore and Discard like any other unsent submit — durable across a
-    // reload, and the reader's to settle: the nack that follows the error
-    // frame leaves it alone (`_settlePendingSubmit`).
-    p.refused = true;
-    _markUnsent(clientMsgId, p);
-    return true;
-  }
-  _pendingUndeliveredSubmits.delete(clientMsgId);
-  _persistPendingSubmits(p.chatId);
-  if (p.el && p.el.isConnected) p.el.remove();
-  _restoreRefusedInto(ta, p);
+  p.refused = true;
+  _markUnsent(clientMsgId, p);
   return true;
-}
-
-/** The refused submit back where it can be edited and sent again: its text
- *  into the composer — never over a draft typed since: appended after it,
- *  on its own paragraph, so nothing the reader wrote is lost either way —
- *  and its chips re-staged. */
-function _restoreRefusedInto(ta, p) {
-  if (ta && p.text) {
-    ta.value = ta.value.trim() ? ta.value.replace(/\s+$/, "") + "\n\n" + p.text : p.text;
-    autosizeComposer();
-  }
-  const picker = window.ChatArtifactPicker;
-  if (picker && Array.isArray(p.artifacts) && p.artifacts.length) picker.restore(p.artifacts);
 }
 
 /** Restore on a kept refused submit's "Not sent" row (and what a Resend on
  *  one does instead of sending — the same unreadable reference would only
- *  be refused again): out of the tracker, its bubble down, its text and
- *  chips back into the composer. */
+ *  be refused again): out of the tracker, its bubble down, its text into
+ *  the composer — never over a draft typed since: appended after it, on
+ *  its own paragraph — and its chips staged. ALL OR NOTHING: when the
+ *  row's chips would not fit beside the ones staged since, nothing moves
+ *  (no chip is dropped from either side), the row stays and says what to
+ *  do. True when restored. */
 function _restoreRefusedSubmit(id) {
   const p = _pendingUndeliveredSubmits.get(id);
-  if (!p || !p.refused || p.chatId !== currentChatId) return;
+  if (!p || !p.refused || p.chatId !== currentChatId) return false;
+  const picker = window.ChatArtifactPicker || null;
+  const arts = Array.isArray(p.artifacts) ? p.artifacts : [];
+  if (picker && arts.length && !picker.canStage(arts)) {
+    _noteOnUnsentRow(p.el, "Remove some attached artifacts first.");
+    return false;
+  }
   _pendingUndeliveredSubmits.delete(id);
   _persistPendingSubmits(p.chatId);
   if (p.el && p.el.isConnected) p.el.remove();
-  _restoreRefusedInto($("chat-input"), p);
+  const ta = $("chat-input");
+  if (ta && p.text) {
+    ta.value = ta.value.trim() ? ta.value.replace(/\s+$/, "") + "\n\n" + p.text : p.text;
+    autosizeComposer();
+  }
+  if (picker && arts.length) picker.restore(arts);
+  return true;
+}
+
+/** One short sentence on a "Not sent" row (replacing the last one), for a
+ *  Restore that could not go through. */
+function _noteOnUnsentRow(el, text) {
+  const row = el && el.isConnected ? el.querySelector(".msg-unsent") : null;
+  if (!row) return;
+  let note = row.querySelector(".msg-unsent__note");
+  if (!note) {
+    note = document.createElement("span");
+    note.className = "msg-unsent__note";
+    row.appendChild(note);
+  }
+  note.textContent = text;
 }
 
 /** Publish the composer's REAL height as `--chat-composer-h` on the shell.

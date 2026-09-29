@@ -1324,7 +1324,7 @@ def test_resend_keeps_the_original_submit_id_and_leaves_the_composer_alone():
         "const pendingAttachments = !keepComposer && ChatAttachments.count() ? ChatAttachments.take() : [];" in submit
     )
     assert "const nextActionSeed = keepComposer ? null : _takeComposerSeed();" in submit
-    assert "if (taFailed && !keepComposer && !taFailed.value) {" in submit
+    assert 'if (taFailed && !keepComposer && !taFailed.value && returned !== "filed") {' in submit
     assert 'querySelectorAll(".msg.msg-user")].pop() || null : givenEl;' in submit
 
 
