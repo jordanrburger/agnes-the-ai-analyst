@@ -1354,6 +1354,22 @@ function _artifactsFromHistory(history) {
 //: The first question a Discuss conversation is pre-filled with — when the
 //: artifact's Editor wrote no suggested questions of their own.
 const ARTIFACT_STARTER_PROMPT = "Summarize this artifact and its key numbers.";
+//: Advanced by every `input` event on the composer — "has the reader typed
+//: since X" is a comparison against the value X recorded.
+let _composerInputGen = 0;
+//: The generation the generic starter was inserted at, null when it was not
+//: (or was already replaced). Chips arriving later replace the starter only
+//: while this still equals `_composerInputGen`.
+let _starterPrefillGen = null;
+
+/** Whether the open conversation's cached row already says the Editor wrote
+ *  suggested questions — in which case the chips are on their way with the
+ *  history fetch and the generic starter must not be inserted at all. */
+function _sessionCarriesSuggestedQuestions() {
+  const meta = _sessionsCache.find(s => s.id === currentChatId);
+  const questions = meta && meta.subject && meta.subject.kind === "artifact" ? meta.subject.suggested_questions : null;
+  return Array.isArray(questions) && questions.length > 0;
+}
 
 /** The Editor's suggested questions (issue #2983) as chips under the
  *  "Discussing" line, from the session's `subject.suggested_questions`,
@@ -1380,12 +1396,24 @@ function _syncArtifactStarterChips(meta) {
     chips.clear(box);
     return 0;
   }
-  return chips.render(box, questions, (text) => {
+  const n = chips.render(box, questions, (text) => {
     fillComposer(text);
     // Not a dashboard suggestion chip: a seed one of those left behind must
     // not be recorded as accepted when this question is sent.
     _composerSeed = null;
   });
+  // The chips replace the generic starter: `newChat` resolves after the
+  // sidebar fetch, not after the history fetch that draws these, so on a
+  // slow history the deep link may already have put the fixed first question
+  // in the composer. Cleared only while it is exactly that text and the
+  // reader has not typed since it went in — an edit is theirs to keep.
+  const ta = $("chat-input");
+  if (n && ta && ta.value === ARTIFACT_STARTER_PROMPT && _starterPrefillGen !== null && _starterPrefillGen === _composerInputGen) {
+    _setComposerText(ta, "");
+    autosizeComposer();
+  }
+  _starterPrefillGen = null;
+  return n;
 }
 
 function _artifactStarterChipsShown() {
@@ -1401,6 +1429,7 @@ function _prefillArtifactStarter() {
   const ta = $("chat-input");
   if (!ta || ta.value.trim()) return;
   _setComposerText(ta, ARTIFACT_STARTER_PROMPT);
+  _starterPrefillGen = _composerInputGen;
   autosizeComposer();
   ta.focus();
 }
@@ -11331,6 +11360,7 @@ $("chat-input").addEventListener("keydown", (e) => {
   }
 });
 $("chat-input").addEventListener("input", () => {
+  _composerInputGen += 1;
   // A composer emptied by hand no longer holds a suggestion: whatever the
   // reader types next is theirs, not an edit of a chip (spec 2026-09-16 §1.1).
   if (_composerSeed && !$("chat-input").value.trim()) _composerSeed = null;
@@ -14618,11 +14648,13 @@ if (_recoveredDraftAttachments.length) {
   if ((_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession) {
     hideCapabilities();
     newChat(_artifactId ? null : _agentSlug || null, _artifactId || null)
-      // The conversation is open, its "Discussing" line drawn and the
-      // Editor's suggested questions offered as chips (from the created
-      // row, openSession). Without any, offer the fixed first question in
-      // the composer without sending it.
-      .then(() => { if (_artifactId && currentChatId && !_artifactStarterChipsShown()) _prefillArtifactStarter(); })
+      // The conversation is open and its "Discussing" line drawn. The
+      // Editor's suggested questions become chips once the history fetch
+      // proves the conversation empty — which may be after this resolves
+      // (`newChat` awaits the sidebar, not the history) — so a row that
+      // carries questions gets no generic starter at all; without any,
+      // offer the fixed first question in the composer without sending it.
+      .then(() => { if (_artifactId && currentChatId && !_artifactStarterChipsShown() && !_sessionCarriesSuggestedQuestions()) _prefillArtifactStarter(); })
       .catch((err) => {
         console.error("chat: could not start a session for this deep link", err);
         if (!handleExpiredSession(err) && window.appToast) {

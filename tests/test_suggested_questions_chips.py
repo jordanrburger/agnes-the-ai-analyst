@@ -248,14 +248,19 @@ async function submitUserMessage(text) { sends.push(text); }
 function _setComposerText(ta, value) { ta.value = value; _composerSeed = null; }
 function autosizeComposer() {}
 const SUBJECT_TITLE_MAX = 120;
+let _composerInputGen = 0;
+let _starterPrefillGen = null;
+els["chat-input"].focus = function () {};
 """
 
 
 def _run_chat(script: str) -> dict:
+    src = _chat()
+    starter = _slice(src, "const ARTIFACT_STARTER_PROMPT = ", "\n") + "\n"
     fns = "\n".join(
         _fn(name) + "\n}\n" for name in ("_syncArtifactStarterChips", "_artifactStarterChipsShown", "_syncSubjectLine")
     )
-    return _run(_CHAT_STUBS + fns + "\n" + script)
+    return _run(_CHAT_STUBS + starter + fns + "\n" + script)
 
 
 _META = {
@@ -398,12 +403,86 @@ def test_chat_draws_chips_on_open_and_clears_them_once_started():
     assert "_syncArtifactStarterChips(null);" in _fn("_markConversationStarted")
 
 
+def _run_chat_with_starter(script: str) -> dict:
+    return _run_chat(
+        _fn("_prefillArtifactStarter") + "\n}\n" + _fn("_sessionCarriesSuggestedQuestions") + "\n}\n" + script
+    )
+
+
+def test_chips_arriving_after_the_generic_starter_replace_it():
+    """Review round: `newChat` resolves after the sidebar fetch, not after
+    the history fetch that draws the chips, so on a slow history the deep
+    link had already put the generic starter in the composer when the
+    Editor's questions arrived — and it stayed. Chips drawn for a session
+    clear a composer that still holds exactly that starter, untouched."""
+    got = _run_chat_with_starter(
+        f"""
+        _prefillArtifactStarter();
+        const before = els["chat-input"].value;
+        const n = _syncArtifactStarterChips({json.dumps(_META)});
+        process.stdout.write(JSON.stringify({{ before, n, value: els["chat-input"].value, shown: _artifactStarterChipsShown() }}));
+        """
+    )
+    assert got["before"] == "Summarize this artifact and its key numbers."
+    assert got == {"before": got["before"], "n": 2, "value": "", "shown": True}
+
+
+@pytest.mark.parametrize(
+    "edit",
+    [
+        'els["chat-input"].value += " Focus on Q3."; _composerInputGen += 1;',  # typed on
+        "_composerInputGen += 1;",  # typed and put the same text back
+    ],
+)
+def test_a_starter_the_reader_has_typed_into_is_kept_when_chips_arrive(edit):
+    got = _run_chat_with_starter(
+        f"""
+        _prefillArtifactStarter();
+        {edit}
+        const value = els["chat-input"].value;
+        const n = _syncArtifactStarterChips({json.dumps(_META)});
+        process.stdout.write(JSON.stringify({{ n, kept: els["chat-input"].value === value, shown: _artifactStarterChipsShown() }}));
+        """
+    )
+    assert got == {"n": 2, "kept": True, "shown": True}
+
+
+def test_no_generic_starter_when_the_session_row_already_carries_questions():
+    """The deep link does not insert the generic starter at all when the
+    created row already says the Editor wrote questions — the chips are on
+    their way with the history fetch."""
+    got = _run_chat_with_starter(
+        f"""
+        let currentChatId = "c1";
+        let _sessionsCache = [{json.dumps(_META)}];
+        const withQuestions = _sessionCarriesSuggestedQuestions();
+        _sessionsCache = [{{ ...{json.dumps(_META)}, subject: {{ kind: "artifact", title: "Q3", suggested_questions: [] }} }}];
+        const without = _sessionCarriesSuggestedQuestions();
+        _sessionsCache = [];
+        const unknown = _sessionCarriesSuggestedQuestions();
+        process.stdout.write(JSON.stringify({{ withQuestions, without, unknown }}));
+        """
+    )
+    assert got == {"withQuestions": True, "without": False, "unknown": False}
+    src = _chat()
+    deep_link = _slice(src, "const _artifactId = _takeArtifactIdFromUrl();", "initChatOnboarding(")
+    assert (
+        "if (_artifactId && currentChatId && !_artifactStarterChipsShown() && !_sessionCarriesSuggestedQuestions()) _prefillArtifactStarter();"
+        in deep_link
+    )
+    # The composer's input listener is what advances the generation.
+    listener = _slice(src, '$("chat-input").addEventListener("input", () => {', "\n});\n")
+    assert "_composerInputGen += 1;" in listener
+
+
 def test_the_fixed_starter_prefill_stays_the_fallback():
     """With no questions, `/chat?artifact=` keeps today's behaviour: the
     fixed starter is pre-filled — never sent."""
     src = _chat()
     deep_link = _slice(src, "const _artifactId = _takeArtifactIdFromUrl();", "initChatOnboarding(")
-    assert "if (_artifactId && currentChatId && !_artifactStarterChipsShown()) _prefillArtifactStarter();" in deep_link
+    assert (
+        "!_artifactStarterChipsShown() && !_sessionCarriesSuggestedQuestions()) _prefillArtifactStarter();" in deep_link
+    )
     assert "Summarize this artifact and its key numbers." in src
     assert "!box.hidden" in _fn("_artifactStarterChipsShown")
 
