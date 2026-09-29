@@ -340,3 +340,23 @@ def test_an_edge_heavy_file_does_not_crowd_out_its_nodes(pg_env, repo, monkeypat
     s = repo.file_graph_summary(caller, "cf_a1", corpus_id=CORPUS_A)
     assert [n["id"] for n in s["nodes"]] == [a]
     assert s["limit_applied"] is True
+
+
+def test_the_quotes_shown_are_the_newest(pg_env, repo):
+    _seed_uploader("uploader1")
+    _seed_collection(collection_id=CORPUS_A, created_by="uploader1")
+    _seed_corpus_file(corpus_id=CORPUS_A, file_id="cf_a1")
+    nid = repo.create_node(type="client")
+    for month in (1, 4, 2, 3):
+        repo.add_claim(
+            fact_id=nid,
+            corpus_file_id="cf_a1",
+            corpus_id=CORPUS_A,
+            file_sha256="sha1",
+            quote=f"Month {month}.",
+            document_date=dt.date(2026, month, 1),
+        )
+    caller = _reader_of("rita", CORPUS_A)
+
+    (node,) = repo.file_graph_summary(caller, "cf_a1", corpus_id=CORPUS_A, quotes_per_subject=2)["nodes"]
+    assert [q["quote"] for q in node["quotes"]] == ["Month 4.", "Month 3."]

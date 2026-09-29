@@ -4526,6 +4526,11 @@ class GraphPgRepository:
               AND (e.id IN (SELECT subject_id FROM revealed_edges) OR ({vis_fc}))
             ORDER BY e.type, fc.document_date DESC NULLS LAST, fc.id
             LIMIT :fetch_cap)
+            -- The branches' own ORDER BYs only choose what survives each cap;
+            -- a UNION guarantees no order, so the rows are re-sorted here
+            -- (newest first within a subject: the quotes shown are the
+            -- first few per subject).
+            ORDER BY kind, subject_type, document_date DESC NULLS LAST, id
             """
         )
         params: Dict[str, Any] = {"file_id": file_id, "fetch_cap": _CLAIMS_FETCH_CAP}
