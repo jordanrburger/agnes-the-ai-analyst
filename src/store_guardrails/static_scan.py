@@ -78,8 +78,8 @@ def _strip_template_placeholders(line: str) -> str:
     search must start from is strictly increasing too — a single forward-only
     cursor resolves every opener in amortized O(1) instead of re-scanning the
     remaining line, with no per-character lookup structure: an earlier draft
-    (Devin Review on this PR, same finding as the sibling fix in
-    `content_check.py`) precomputed one array entry per character, which is
+    (same finding as the sibling fix in `content_check.py`) precomputed one
+    array entry per character, which is
     O(n) memory beyond the output regardless of content — for a template-free
     256 KiB file at this module's own per-file cap, over 2 MB wasted on every
     line of every file in every uploaded bundle.

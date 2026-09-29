@@ -120,8 +120,8 @@ def _has_placeholder_token(raw: str) -> bool:
     pair. A stray, un-paired ``}`` blocks the match outright — ``[^}]*``
     cannot step over it either, so this is not a relaxation.
 
-    Devin Review on this PR: an earlier version of this function precomputed
-    ``next_close[i]`` for every index ``i`` in one array — O(1) per lookup,
+    An earlier version of this function precomputed ``next_close[i]`` for
+    every index ``i`` in one array — O(1) per lookup,
     but O(n) memory regardless of content, so a 190 MB brace-free description
     (well within the ZIP's own uncompressed cap, and this check has no
     length cap of its own) allocated roughly 1.5 GB before returning

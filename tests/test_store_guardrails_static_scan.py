@@ -139,7 +139,7 @@ class TestScanDirStillStripsBeforeMatching:
 
 
 class TestStripTemplatePlaceholdersDoesNotAddPerCharacterMemory:
-    """An earlier draft (same Devin Review finding as the sibling fix in
+    """An earlier draft (same finding as the sibling fix in
     content_check.py) precomputed one lookup-array entry per character — an
     EXTRA O(n) allocation on top of the O(n) the output string itself
     already needs. The replacement adds none: the total stays close to what

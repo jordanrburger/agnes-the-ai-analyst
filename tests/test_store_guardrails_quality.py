@@ -152,7 +152,7 @@ class TestTodoFloorReadsExactlyAsTheRegexDid:
 
 
 class TestTodoFloorUsesConstantMemory:
-    """Devin Review on this PR: a first draft was linear in TIME but not in
+    """A first draft was linear in TIME but not in
     SPACE — ``text.split("\\n")`` materializes every line into a list before
     looking at any of them, so a newline-heavy 150 MB file (accepted by the
     ZIP's own 200 MB uncompressed cap; nothing caps an individual file here)

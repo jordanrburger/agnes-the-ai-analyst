@@ -477,7 +477,7 @@ class TestPlaceholderTokenReadsExactlyAsTheRegexDid:
 
 
 class TestPlaceholderTokenUsesConstantMemory:
-    """Devin Review on this PR: a first draft was linear in TIME but not in
+    """A first draft was linear in TIME but not in
     SPACE — it precomputed one array entry per character of ``raw``, so a
     190 MB brace-free description (accepted by the ZIP's own 200 MB
     uncompressed cap; nothing caps a component description on its own)

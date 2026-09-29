@@ -56,7 +56,7 @@ def _has_bare_todo_line(text: str) -> bool:
     ``TODO`` and everything after that — stripped of whitespace — is empty or
     exactly one colon; no regex is needed for either half.
 
-    Devin Review on this PR: ``text.split("\\n")`` (an earlier version of
+    ``text.split("\\n")`` (an earlier version of
     this function) materializes every line into a list before looking at
     any of them — for a 150 MB file that is mostly newlines, tens of
     millions of list entries (measured: ~311 MB of extra allocation for an
