@@ -11,10 +11,11 @@ Patches `app.web.router._issue_reporting_available` directly rather than
 `src.repositories.use_pg` — `/library`'s own body touches a lot of
 DuckDB-backed repositories on every render, and flipping `use_pg()` globally
 for the whole page (rather than just the one gate under test) would exercise
-an untested PG code path this test isn't about. Behaviour of
-`_issue_reporting_available()` itself (the `use_pg()` read) is a one-line
-pass-through, exercised implicitly by every `tests/db_pg/` run of the
-Postgres-backed test suite.
+an untested PG code path this test isn't about. `_issue_reporting_available()`
+itself is now switch x backend (TCRD-396: OFF by default everywhere via the
+`issue_reports` switch, `app/switches.py`), unit-tested directly below in
+`TestIssueReportingAvailableFlag` rather than through a full page render —
+same reasoning as `TestWebJourneyMetricsFlag` in `tests/test_chat_web_route.py`.
 """
 
 from __future__ import annotations
@@ -26,6 +27,50 @@ def _auth_client(seeded_app, token: str):
     client = seeded_app["client"]
     client.cookies.set("access_token", token)
     return client
+
+
+class TestIssueReportingAvailableFlag:
+    """``_issue_reporting_available()`` (TCRD-396) — the pure switch x backend
+    predicate behind ``can_report_issue``, unit-tested directly rather than
+    through a full page render (see the module docstring)."""
+
+    def test_true_when_switch_on_and_backend_is_postgres(self, monkeypatch):
+        from app.web.router import _issue_reporting_available
+
+        monkeypatch.setattr("app.switches.switch_value", lambda name: True)
+        monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+        assert _issue_reporting_available() is True
+
+    def test_false_when_switch_off_even_with_postgres_backend(self, monkeypatch):
+        """OFF is the default (TCRD-396) — the feature shipped to every
+        instance, Cuesta included, with no way to withhold it."""
+        from app.web.router import _issue_reporting_available
+
+        monkeypatch.setattr("app.switches.switch_value", lambda name: False)
+        monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+        assert _issue_reporting_available() is False
+
+    def test_false_when_backend_is_duckdb_even_with_switch_on(self, monkeypatch):
+        """The switch alone is not enough — issue_reports/issue_comments are
+        a Postgres-only table pair (A3 ratchet), so opting in on DuckDB must
+        still show no button rather than one that 501s."""
+        from app.web.router import _issue_reporting_available
+
+        monkeypatch.setattr("app.switches.switch_value", lambda name: True)
+        monkeypatch.setattr("src.repositories.use_pg", lambda: False)
+        assert _issue_reporting_available() is False
+
+    def test_false_when_use_pg_raises(self, monkeypatch):
+        """A repo-factory error must not surface here — the gate is decoration
+        (a hidden button), not a page the reader needs answered."""
+        from app.web.router import _issue_reporting_available
+
+        def _boom():
+            raise RuntimeError("backend unavailable")
+
+        monkeypatch.setattr("app.switches.switch_value", lambda name: True)
+        monkeypatch.setattr("src.repositories.use_pg", _boom)
+        assert _issue_reporting_available() is False
 
 
 class TestRailReportButton:
