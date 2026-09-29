@@ -26284,6 +26284,8 @@ export interface components {
             }[] | null;
             /** Reader Menu */
             reader_menu?: boolean | null;
+            /** Reader Menu Hidden */
+            reader_menu_hidden?: string[] | null;
             /** Summary */
             summary?: string | null;
             /** Title */
@@ -26451,6 +26453,8 @@ export interface components {
             raw_url?: string | null;
             /** Reader Menu */
             reader_menu?: boolean | null;
+            /** Reader Menu Hidden */
+            reader_menu_hidden?: string[] | null;
             /** Readership Enabled */
             readership_enabled?: boolean | null;
             /** Refresh Min Interval S */
@@ -26616,6 +26620,8 @@ export interface components {
             raw_url?: string | null;
             /** Reader Menu */
             reader_menu?: boolean | null;
+            /** Reader Menu Hidden */
+            reader_menu_hidden?: string[] | null;
             /** Readership Enabled */
             readership_enabled?: boolean | null;
             /** Refresh Min Interval S */
@@ -26744,6 +26750,8 @@ export interface components {
             raw_url?: string | null;
             /** Reader Menu */
             reader_menu?: boolean | null;
+            /** Reader Menu Hidden */
+            reader_menu_hidden?: string[] | null;
             /** Readership Enabled */
             readership_enabled?: boolean | null;
             /** Refresh Min Interval S */
@@ -32829,6 +32837,8 @@ export interface components {
             presentation?: string | null;
             /** Reader Menu */
             reader_menu?: boolean | null;
+            /** Reader Menu Hidden */
+            reader_menu_hidden?: string[] | null;
             /** Readership Enabled */
             readership_enabled?: boolean | null;
             /** Status */

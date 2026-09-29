@@ -118,16 +118,27 @@ queries to your artifact, or use the `agnes artifact data-settings` command.
   row at [Artifacts](/artifacts) — to be told about new versions and
   comments. Manage what you watch and where the updates go at
   [Artifact watches](/me/artifact-watches).
-- **Present** shows an artifact as slides — choose *Present* in the
-  document's reader menu (authors can switch the reader menu and the
-  Present option off).
-- The reader menu can also open the document **in a {{ brand }} chat**, so
-  you can ask questions about it or have {{ brand }} work with its data.
-  In any chat, an answer built from an artifact lists it by title in its
+- Every document has a **document menu**, opened from the round menu
+  button (three lines) on the document. At the top it tells you the version, whether it is a
+  draft or final, until when it is valid, whether reads are recorded and how
+  fresh its live data is. Below that: *Copy link* and *Comment*, then
+  *Present as slides*, *Version history* and *Download Markdown*, then
+  **Ask {{ brand }}** (or *Open in {{ brand }} chat*) to ask questions about
+  the document or have {{ brand }} work with its data, and *Copy for an AI
+  assistant*, which copies the link with instructions for your own
+  assistant.
+- In any chat, an answer built from an artifact lists it by title in its
   **Sources** row (with the version read and, for live data, when the data
   was last computed), and a strip at the head of the conversation shows
   every artifact the conversation read, commented on or published — see
   [Artifacts in a conversation](/documentation/chats#artifacts-in-a-conversation).
+- **Present** shows an artifact as slides — choose *Present as slides* in the
+  document menu.
+- As the author, choose what readers see in the artifact's **For readers**
+  panel: turn the whole document menu off, or untick individual *Menu
+  shortcuts*. Hiding a shortcut only removes it from the menu — it does not
+  stop anyone who can open the document from reaching that page by its
+  address. The status lines at the top cannot be hidden.
 
 ## Best practices
 
