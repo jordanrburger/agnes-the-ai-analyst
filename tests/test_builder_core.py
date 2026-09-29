@@ -161,6 +161,23 @@ class TestTheEnvelope:
         )
         assert body["agent"] == {"id": "a"}
 
+    def test_the_reply_keeps_its_markdown_and_chips_stay_plain(self):
+        """Every builder page renders the reply through `AgnesMarkdown.render`,
+        so stripping it server-side only flattened lists, bold and headings —
+        the streamed row showed a list, then the final row swapped in the
+        flattened copy. Chips are plain buttons and are still stripped."""
+        reply = "I would start with 1-4:\n\n1. **First** thing\n2. Second\n- bullet\n## Heading"
+        body = turn_response(
+            {"reply": reply, "suggestions": ["**Just** sales"]},
+            patch={},
+            engine="model",
+            slots=(),
+            draft={},
+            fallback_reply="x",
+        )
+        assert body["reply"] == reply
+        assert body["suggestions"] == ["Just sales"]
+
 
 class TestTheStubGate:
     def test_testing_forces_it(self, monkeypatch):

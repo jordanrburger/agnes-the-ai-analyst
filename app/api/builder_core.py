@@ -421,22 +421,22 @@ def history_prompt_section(history: Sequence[BuilderMessage]) -> list[str]:
     return lines
 
 
-#: Markdown emphasis the reply is not supposed to contain. Every adapter's
-#: prompt says plain text, and models emit ``**bold**`` anyway — and the
-#: transcript inserts the reply as TEXT (model output is never trusted as
-#: HTML), so the asterisks are shown literally to the reader. Stripping the
-#: markers is the fix that keeps that rule intact; rendering the markdown
-#: would break it.
+#: Markdown markers a suggestion CHIP must not carry. A chip is a plain
+#: button, so ``**Just** sales`` would show its asterisks. The reply is NOT
+#: stripped: every builder page renders it through ``AgnesMarkdown.render``
+#: (the one sanitizer — see
+#: ``tests/test_every_builder_behaves_the_same.py::test_replies_render_as_markdown_and_the_authors_words_do_not``),
+#: and stripping it there only flattened its lists, bold and headings.
 _EMPHASIS_RE = re.compile(r"(\*\*|__)(?=\S)(.+?)(?<=\S)\1", re.DOTALL)
 _LEADING_MARKUP_RE = re.compile(r"^\s{0,3}(#{1,6}\s+|[-*+]\s+|\d+\.\s+)", re.MULTILINE)
 
 
 def plain_reply(text: str) -> str:
-    """The reply as prose, with markdown markers the contract forbids removed.
+    """A suggestion chip's text with markdown markers removed.
 
-    Not a markdown renderer and not a sanitizer — the transcript still inserts
-    this as text. It only stops ``**who is it for?**`` reaching a reader as
-    literal asterisks.
+    For chips only — they are plain buttons, so ``**Just** sales`` would show
+    literal asterisks. Not a markdown renderer and not a sanitizer. Replies
+    keep their markdown: the builder pages render it (see ``_EMPHASIS_RE``).
     """
     if not isinstance(text, str) or not text:
         return ""
@@ -510,7 +510,10 @@ def turn_response(
     caller, so the progress the page renders is the progress this turn produced
     rather than the state it started from.
     """
-    reply = plain_reply(result.get("reply") if isinstance(result.get("reply"), str) else "") or fallback_reply
+    raw_reply = result.get("reply")
+    # As-is: the page renders it as markdown. Only a missing or blank reply
+    # is replaced.
+    reply = raw_reply if isinstance(raw_reply, str) and raw_reply.strip() else fallback_reply
     body: dict[str, Any] = {
         "reply": reply,
         "patch": patch,

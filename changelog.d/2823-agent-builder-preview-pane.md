@@ -26,6 +26,11 @@
   model on every surface. The `role` field stays what it always was — a
   one-line description for people choosing the agent — and the form, the
   builder assistant and the MCP `agent_builder_propose` tool now say so.
+- **Builder replies keep their markdown.** Lists, bold and headings in an
+  assistant reply on every builder page now render as written; the server
+  used to flatten them to plain text before the page rendered them, so a
+  streamed reply shown as a list turned into run-together lines when it
+  finished.
 - **The `/skills` builder page renders again.** Since the named-browse-
   destinations change its "back" target was set in one template block and
   read in another, where Jinja no longer sees it, so the page's script
