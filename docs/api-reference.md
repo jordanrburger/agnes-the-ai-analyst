@@ -598,6 +598,7 @@ guardrail bullets, example questions, icon, color, and a cover image.
 | `GET` | `/api/admin/data-packages` | — | List all packages (flat array). Accepts `?include_table_ids=true` to embed table id arrays. |
 | `POST` | `/api/admin/data-packages` | see §4.3 | Create — `name` + `slug` required |
 | `GET` | `/api/admin/data-packages/{pkg_id}` | — | Get one — includes `tables` array and `related_tools` |
+| `GET` | `/api/admin/data-packages/overview` | — | Everything the admin index at `/admin/data-packages` shows in one payload: every package and memory domain with its counts, drilldown link and sharing grants, plus the distributable tables no package carries. Sorted by name |
 | `GET` | `/api/admin/data-packages/{pkg_id}/overview` | — | Everything the package detail page shows in one payload: header, tables with sync freshness, sharing grants with their reach, at-a-glance facts. Accepts `?from=access&group=<id>` or `?from=simulate&user=<id>` for the back link. 404 for an unknown package |
 | `PUT` | `/api/admin/data-packages/{pkg_id}` | see §4.3 | Update (idempotent partial) |
 | `DELETE` | `/api/admin/data-packages/{pkg_id}` | — | Soft-delete (reversible via /restore) |
@@ -1347,6 +1348,7 @@ authoring-suggestions queue (never an admin-direct write).
 - /api/admin/telemetry/query
 - /api/admin/telemetry/reprocess
 - /api/admin/telemetry/summary
+- /api/admin/telemetry/web-journeys
 
   `llm-cost`, `llm-calls` and `feedback` are the LLM observability read
   surfaces (design 2026-09-08): cross-workload cost grouped by workload /
@@ -1355,6 +1357,17 @@ authoring-suggestions queue (never an admin-direct write).
   three are admin-only, Postgres-backed only (typed `501
   requires_postgres_backend` on the frozen DuckDB app-state backend), and
   mirrored by `agnes admin telemetry llm-cost|llm-calls|feedback`.
+
+  `GET /api/admin/telemetry/web-journeys?window=1d|7d|30d` (default `7d`) is
+  the read side of client-measured web-chat journey timings (#2951 phase 1,
+  see [`observability.md`](observability.md) → *Web journey metrics*):
+  p50/p75/p95 duration plus mean long-task count, p95 long-task time and p75
+  layout shift per journey (`chat_load`/`chat_new`/`chat_open`/
+  `chat_first_token`). A journey with fewer than 5 samples in the window is
+  still listed (its `n`) but its percentiles come back `null`, called out in
+  `notes` rather than shown on a handful of points. Admin-only,
+  Postgres-backed only (typed `501` on the frozen DuckDB backend), mirrored
+  by `agnes admin telemetry web-journeys`.
 ### `/api/admin/conversations/corpus` — Conversation corpus export (evaluation, design 2026-09-08 §3.12)
 
 One COMPLETE record per chat session (every surface), for an evaluation pipeline —
@@ -5038,6 +5051,20 @@ declaration whose app row is gone. Caps (`tables_max_tables_per_app`,
 
 - /api/debug/throw
 
+### `/api/documentation` — The user guide shipped with the instance (user-facing)
+
+The pages in `app/user_docs/` (the same ones `/documentation` renders), with
+the instance's brand and URL substituted. A page whose feature is switched off
+on this instance is neither listed nor served (404). Any authenticated user.
+
+- /api/documentation — list in index order; `?q=` ranks by match and adds
+  `score` + `snippet`; `?limit=` (1–100, default 50).
+- /api/documentation/{slug} — one page: `markdown`, `headings`, `url`, plus
+  the list fields.
+
+CLI: `agnes docs list [TERM…] [--limit N] [--json]` and `agnes docs show
+<slug> [--raw] [--json]`. MCP: `documentation_search` and `documentation_get`.
+
 ### `/api/glossary` — Keboola-imported business-term glossary (user-facing)
 
 Read/search over `glossary_terms`, populated by the Keboola semantic-layer
@@ -5738,6 +5765,23 @@ fanned out into group members' installs and cannot be uninstalled
 - /api/telegram/status
 - /api/telegram/unlink
 - /api/telegram/verify
+
+### `/api/telemetry` — Client-side telemetry ingest
+
+- /api/telemetry/web-journeys
+
+  `POST /api/telemetry/web-journeys` is the client-side half of #2951 phase
+  1 (see [`observability.md`](observability.md) → *Web journey metrics*):
+  the browser measures four web-chat journeys (`chat_load`, `chat_new`,
+  `chat_open`, `chat_first_token` — duration, long-task count/time, summed
+  layout shift; no content, no user id) and posts 1-20 samples per call.
+  Same auth as the chat API (restricted/agent principals refused), rate
+  limited (60/minute), `extra="forbid"` so no extra key can smuggle content,
+  `204` on success. Returns `204` and stores nothing when
+  `features.web_journey_metrics` is off, and typed `501` on the frozen
+  DuckDB app-state backend (storage is Postgres-only, A3) — resolved before
+  the body is even validated. The `/chat` page only sends this when both
+  are true, stamped as `data-web-journey-metrics` on `<body>`.
 
 ### `/api/upload` — Session and artifact upload
 
