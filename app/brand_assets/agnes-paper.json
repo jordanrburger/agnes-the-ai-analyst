@@ -4,7 +4,7 @@
   "name": "Agnes (paper)",
   "theme": {
     "colors": {
-      "primary": "2 132 199",
+      "primary": "3 105 161",
       "primaryForeground": "255 255 255",
       "background": "243 246 250",
       "foreground": "15 23 42",
@@ -17,10 +17,10 @@
       "secondary": "234 238 242",
       "secondaryForeground": "15 23 42",
       "accent": "224 242 254",
-      "accentForeground": "3 105 161",
+      "accentForeground": "7 89 133",
       "border": "226 232 240",
       "input": "226 232 240",
-      "ring": "2 132 199",
+      "ring": "3 105 161",
       "destructive": "220 38 38",
       "destructiveForeground": "255 255 255",
       "success": "15 118 110",
@@ -69,8 +69,8 @@
   "extensions": {
     "agnes": {
       "tokens": {
-        "--ds-primary": "#0284c7",
-        "--ds-primary-dark": "#0369a1",
+        "--ds-primary": "#0369a1",
+        "--ds-primary-dark": "#075985",
         "--ds-primary-light": "#e0f2fe",
         "--ds-primary-ink": "#ffffff",
         "--ds-brand-accent": "#7dd3fc",

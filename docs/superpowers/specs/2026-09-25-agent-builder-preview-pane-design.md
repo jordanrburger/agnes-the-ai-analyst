@@ -203,11 +203,29 @@ announced — streamed text is never hidden to make room for a label.
 ### 6. Stale-configuration banner
 
 - The page fingerprints the fields that reach the persona — `slug`,
-  `instructions`, `tone`, `greeting`, `knowledge`, `plugins` — one rule with
-  no exceptions. `role` is not in it: it describes the agent to people
-  looking at it from the outside (cards, pickers, the builder assistant) and
-  is never part of what the agent runs on. `surfaces`, `status` and `name`
-  are not in it either (a rename changes the slug, which is).
+  `name`, `instructions`, `tone`, `greeting`, `knowledge`, `plugins` — one
+  rule with no exceptions. `name` is in because the agent-context skill
+  materialized at spawn names the agent, and a ready agent keeps its slug on
+  a rename. `role` is not in it: it describes the agent to people looking at
+  it from the outside (cards, pickers, the builder assistant) and is never
+  part of what the agent runs on. `surfaces` and `status` are not in it
+  either.
+- The fingerprint is of the configuration the preview's save SENT, copied
+  before the request goes out, with the slug the save returned. An edit made
+  while the save is in flight therefore reads as a change. A failed save
+  opens no preview: the open fails and the message comes back. A session
+  already running on an OPEN socket keeps taking messages when a save
+  fails, since the banner covers the edits; a dropped socket plus a failed
+  save is refused and the message handed back, because the reticket can
+  404 and fall through to a fresh open on the previous configuration.
+- The preview session is keyed by the agent's id, not its slug. A draft
+  rename re-derives the slug; the server binds the session to the id, so the
+  next send keeps the session it was built with and the banner stays up
+  until Restart. One known inexactness, older than this design: when a reused
+  session's sandbox is re-spawned (a failed resume, a reaped sandbox, a
+  protocol re-spawn), the spawn re-reads the agent row by id and runs the
+  LATEST saved configuration, so the banner can call it older than it is. It
+  errs toward a false "changed", and Restart resolves it.
 - The snapshot is taken when a session is actually opened fresh, not when
   one is reused: the page computes the fingerprint while resolving the slug
   and commits it when the service reports a fresh session. A reconnect that

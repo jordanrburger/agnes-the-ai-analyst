@@ -704,7 +704,7 @@ def world(state_backend, seeded_app_both) -> World:
     reader = {}
     for uid in PEOPLE:
         rc = TestClient(client.app, base_url=READER_BASE)
-        rc.cookies.set(VIEWER_COOKIE, mint_viewer_cookie(uid, HOST), domain=HOST)
+        rc.cookies.set(f"__Host-{VIEWER_COOKIE}", mint_viewer_cookie(uid, HOST), domain=HOST)
         reader[uid] = rc
     return World(client=client, reader=reader, tokens=tokens, group_ids=group_ids, account_id=r.json()["id"])
 

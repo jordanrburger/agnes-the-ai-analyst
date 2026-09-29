@@ -115,8 +115,9 @@ _HOSTILE_REPLIES = {
 
 
 class TestReplyProseIsLinear:
-    """`plain_reply` runs on every builder turn over the model's reply, text whoever writes the
-    prompt steers, and `re` holds the GIL for a whole match (security playbook, section 5).
+    """`plain_reply` runs on every suggestion chip a builder turn returns (the reply itself is
+    no longer stripped). A chip is model text too, steered by whoever writes the prompt, and
+    `re` holds the GIL for a whole match (security playbook, section 5).
 
     `_EMPHASIS_RE` (`(\\*\\*|__)(?=\\S)(.+?)(?<=\\S)\\1`) is a lazy body after an opener whose
     closer a lookbehind can refuse, so an opener that never closes rescans to the end of the

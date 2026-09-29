@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
 import { DeckGoneError, type DeckPreview } from './api'
-import { filesUrl, type DeckRef, type DeckTarget } from './events'
+import { FILE_PREVIEW, filesUrl, type DeckRef, type DeckTarget } from './events'
 
 /** Below this width the pane is already a full-screen sheet (chat.css). */
 export const SMALL_SCREEN_QUERY = '(max-width: 768px)'
@@ -27,12 +27,6 @@ type Props = {
 export const SLIDE_RELOAD_THROTTLE_MS = 30_000
 /** How long a render may run before the pane says it is taking a while. */
 export const SLOW_RENDER_MS = 8_000
-
-declare global {
-  interface Window {
-    openFilePreview?: (opts: Record<string, unknown>) => void
-  }
-}
 
 // Lucide paths (the icon set the rest of the chat uses, see chat_icons.js),
 // inline because the page's sprite has no maximize/minimize/presentation.
@@ -398,12 +392,16 @@ export function DeckPreviewPane({
     }
   }
   const showText = () =>
-    window.openFilePreview?.({
-      previewUrl: filesUrl(target, 'preview'),
-      filename: target.name,
-      downloadHref: filesUrl(target, 'download'),
-      downloadName: target.name,
-    })
+    document.dispatchEvent(
+      new CustomEvent(FILE_PREVIEW, {
+        detail: {
+          previewUrl: filesUrl(target, 'preview'),
+          filename: target.name,
+          downloadHref: filesUrl(target, 'download'),
+          downloadName: target.name,
+        },
+      }),
+    )
 
   const decks = target.decks && target.decks.length > 1 ? target.decks : null
   const downloadHref = filesUrl(target, 'download')

@@ -141,6 +141,9 @@ ways they can run:
   only the rows they are allowed to see. Good for a "my accounts" report.
   Publishing per-reader data needs an admin to approve you as a live-data
   author, and each version is security-checked before its data is shown.
+  The queries that run are always the current version's, so an older
+  version shows per-reader data only while the current version's author is
+  approved and its check has passed too.
 
 Live data is easiest to set up with an assistant: ask it to add live
 queries to your artifact, or use the `agnes artifact data-settings` command.

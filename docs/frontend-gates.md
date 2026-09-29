@@ -379,8 +379,8 @@ python3 -c "import json;p=json.load(open('web/gates/pages.json'))['pages'];print
 
 ## The accessibility allowlist only shrinks
 
-`web/gates/a11y-allowlist.json` is the recorded baseline — 607 findings
-across 68 pages, as of the last re-record. Those two numbers move with every
+`web/gates/a11y-allowlist.json` is the recorded baseline — 406 findings
+across 69 pages, as of the last re-record. Those two numbers move with every
 recording pass, so read them from the file rather than from here when it
 matters:
 
@@ -438,6 +438,9 @@ finding, which is how the missing `title` on the news preview was found.
 
 What the baseline is made of:
 
+The table is the historical baseline of 614 findings, recorded before the
+primary moved to `#0369a1`; the current allowlist is smaller (see below).
+
 | Cause | Entries |
 |---|---|
 | The paper theme's muted text token (the `#64748b`–`#888888` slate greys at 4.0–4.4:1 on near-white) | 308 |
@@ -450,7 +453,9 @@ What the baseline is made of:
 Nearly all of it is three design-token decisions and one third-party
 widget, not 582 page bugs: change the contrast of the primary, muted and
 status tokens once and the allowlist loses 549-odd entries in a single
-commit.
+commit. The primary went first: moving it to sky-700 `#0369a1` (5.9:1) took the
+allowlist from 614 findings to 406 in one re-record, and the table above
+is the baseline as it stood before that.
 
 ## Adding a page
 

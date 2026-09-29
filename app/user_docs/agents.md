@@ -63,7 +63,12 @@ The configuration panel's sections:
 | **Boundaries** | Set by your admin and shown read-only: the model, the monthly token cap, and that sensitive actions need confirmation |
 
 Try it in **Preview** before you finish. Preview is a real conversation with
-the agent, using the configuration as it stands.
+the agent. Your changes are saved before each message, and the conversation
+keeps the configuration it started with: if you change the configuration
+afterwards, Preview says so. Choose **Restart preview** to start a fresh
+conversation with the configuration as it now stands. If a save fails
+before a conversation is running, Preview does not start and your message
+comes back to the box.
 
 When you are happy, **Mark ready**. An agent needs a name and a role before
 it can be marked ready. Marking it ready does two things: it puts the agent

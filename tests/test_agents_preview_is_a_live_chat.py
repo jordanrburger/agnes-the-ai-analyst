@@ -316,7 +316,7 @@ class TestTheStaleBanner:
     def test_the_snapshot_is_taken_when_a_session_opens_fresh(self, markup):
         block = re.search(r"var preview = BuilderPreview\(\{(.*?)\n  \}\);", markup, re.DOTALL)
         body = block.group(1)
-        assert "pendingConfigKey = runtimeFingerprint(a);" in body
+        assert "pendingConfigKey = runtimeFingerprint(sent);" in body
         assert "onSession: function (session, o) { if (o.fresh) previewConfigKey = pendingConfigKey; }," in body
         reset = re.search(r"function resetBuilderPanes\(\) \{(.*?)\n  \}", markup, re.DOTALL)
         assert "previewConfigKey = null;" in reset.group(1)
@@ -344,6 +344,113 @@ console.log(JSON.stringify({
         # The stale sentence keeps the way to the session it is warning about.
         stale_half = out["stale"].split('class="ag-live-note-stale"')[1]
         assert "/chat?session=s1" in stale_half and "Open in full chat" in stale_half
+
+
+class TestTheSnapshotIsWhatTheServerRuns:
+    """The snapshot the banner compares against must be the configuration
+    the session actually runs: not an unsaved one, not one edited while the
+    save was in flight, and not a different session's after a rename."""
+
+    @staticmethod
+    def _preview_block(markup):
+        block = re.search(r"var preview = BuilderPreview\(\{(.*?)\n  \}\);", markup, re.DOTALL)
+        assert block
+        return block.group(1)
+
+    def test_a_failed_save_does_not_open_a_preview(self, markup):
+        """`saveAgent` resolves null on failure. Opening anyway ran the
+        previous configuration while the pane showed the new greeting and
+        no banner; the open now fails and the message comes back."""
+        body = self._preview_block(markup)
+        assert "return saveAgent().then(function (saved) {" in body
+        assert "if (!saved && !(preview.state.session && preview.state.socket)) {" in body
+
+    def test_an_edit_during_the_save_stays_unsaved(self, markup):
+        """`saveAgent` re-snapshotted the LIVE object on success, so a field
+        typed while the PUT was in flight read as saved. The baseline is now
+        what the request sent."""
+        def fn(name):
+            m = re.search(r"(  function " + name + r"\(.*?\n  \})", markup, re.DOTALL)
+            assert m, name
+            return m.group(1) + "\n"
+        editable = re.search(r"var EDITABLE = (\[.*?\]);", markup).group(1)
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node not available")
+        script = (
+            f"var EDITABLE = {editable};\n"
+            "var baseline = null, saving = false, isNewAgent = false;\n"
+            "const window = {};\n"
+            "const a = { id: 'x', name: 'Sales', role: '', instructions: 'i', tone: 'concise', greeting: 'Hi',"
+            " knowledge: [], plugins: [], surfaces: {}, status: 'draft', slug: 'sales' };\n"
+            "const current = () => a; const syncHeaderState = () => {}; const agentPayload = (x) => x;\n"
+            "let finish; global.fetch = () => new Promise((r) => { finish = r; });\n"
+            + fn("snapshot") + fn("isDirty") + fn("saveAgent")
+            + r"""
+(async () => {
+  baseline = snapshot(a);
+  a.greeting = 'Hello';
+  let p = saveAgent();
+  a.greeting = 'Welcome';                        // typed while the PUT is pending
+  finish({ ok: true, json: async () => ({ slug: 'sales-2' }) });
+  await p;
+  const dirtyAfterEdit = isDirty();
+  p = saveAgent();
+  finish({ ok: true, json: async () => ({ slug: 'sales-3' }) });
+  await p;
+  console.log(JSON.stringify({ dirtyAfterEdit, cleanAfterPlainSave: !isDirty(), slug: a.slug }));
+})();
+"""
+        )
+        out = subprocess.run([node, "-e", script], capture_output=True, text=True)
+        assert out.returncode == 0, out.stderr
+        got = json.loads(out.stdout.strip().splitlines()[-1])
+        assert got == {"dirtyAfterEdit": True, "cleanAfterPlainSave": True, "slug": "sales-3"}
+
+    def test_the_fingerprint_is_of_what_the_save_sent(self, markup):
+        """An edit made while the PUT is in flight never reached the server,
+        so it must read as a change rather than be folded into the snapshot."""
+        body = self._preview_block(markup)
+        sent = body.index("var sent = deepCopy(a);")
+        assert sent < body.index("return saveAgent()")
+        assert "sent.slug = a.slug;" in body
+        assert "pendingConfigKey = runtimeFingerprint(sent);" in body
+
+
+
+class TestAnOversizedMessageIsNotLost:
+    def test_a_refused_send_leaves_the_text_in_the_box(self, markup):
+        """`sendBuilderTurn` refuses an oversized message it cannot turn into
+        an attachment (a file is already attached, or it is past the file
+        ceiling). The box used to be cleared before that refusal, so the text
+        was gone."""
+        fn = re.search(r"(  function submitComposer\(kind\) \{.*?\n  \})", markup, re.DOTALL)
+        assert fn
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node not available")
+        script = fn.group(1) + r"""
+const box = { value: '  long text  ', style: {} };
+const builderView = { querySelector: () => box };
+let convFile = null, draft = 'long text', accept = false;
+const paneFor = () => ({ busy: () => false, send: () => accept, setDraft: (v) => { draft = v; } });
+submitComposer('create');
+const refused = { box: box.value, draft };
+accept = true; submitComposer('create');
+console.log(JSON.stringify({ refused, accepted: { box: box.value, draft } }));
+"""
+        out = subprocess.run([node, "-e", script], capture_output=True, text=True)
+        assert out.returncode == 0, out.stderr
+        got = json.loads(out.stdout.strip().splitlines()[-1])
+        assert got["refused"] == {"box": "  long text  ", "draft": "long text"}
+        assert got["accepted"] == {"box": "", "draft": ""}
+
+    def test_send_builder_turn_says_when_it_refused(self, markup):
+        fn = re.search(r"function sendBuilderTurn\(text\) \{(.*?)\n  \}", markup, re.DOTALL)
+        body = fn.group(1)
+        assert "if (!longTextToFile(text)) return false;" in body
+        assert "if (convBusy || !current()) return false;" in body
+        assert "if (!text && !file) return false;" in body
 
 
 class TestTheBusyRow:
