@@ -326,6 +326,27 @@ def test_default_brand_dark_fills_carry_a_readable_label():
         assert branding.contrast_ratio(dark[fill], dark[label]) >= 4.5, (fill, dark[fill], dark[label])
 
 
+def test_jinja_dark_primary_fill_carries_a_readable_label():
+    """The server-rendered chrome's dark themes lighten --ds-primary for AA on
+    dark surfaces, so the label on that fill (.btn-primary) cannot stay the
+    light theme's white. Checked per dark variant, with each variant block
+    layered over the shared dark block the way the cascade does."""
+    css_path = Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "css" / "design-tokens.css"
+    css = re.sub(r"/\*.*?\*/", "", css_path.read_text(encoding="utf-8"), flags=re.DOTALL)
+    block_re = re.compile(r':root\[data-theme="dark"\](?:\[data-theme-variant="(\w+)"\])?\s*\{(.*?)\}', re.DOTALL)
+    decl_re = re.compile(r"(--ds-primary(?:-ink)?)\s*:\s*(#[0-9a-fA-F]{6})\s*;")
+    shared: dict[str, str] = {}
+    variants: dict[str, dict[str, str]] = {}
+    for m in block_re.finditer(css):
+        target = shared if m.group(1) is None else variants.setdefault(m.group(1), {})
+        target.update(decl_re.findall(m.group(2)))
+    assert {"blue", "paper"} <= variants.keys()
+    for name, overlay in {"dark": {}, **variants}.items():
+        tokens = {**shared, **overlay}
+        fill, ink = (branding.hex_to_rgb_triplet(tokens[k]) for k in ("--ds-primary", "--ds-primary-ink"))
+        assert branding.contrast_ratio(fill, ink) >= 4.5, (name, tokens)
+
+
 def test_default_brand_spa_tokens_css_carries_a_dark_block():
     """agnes-paper.json ships colorsDark, so the bundled default's SPA CSS
     switches with <html data-theme="dark"> exactly like the Jinja chrome."""

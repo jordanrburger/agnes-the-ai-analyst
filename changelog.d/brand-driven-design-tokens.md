@@ -18,6 +18,12 @@
   HTML-escaped into an invalid declaration. The bundled default brand is
   unaffected.
 
+### Fixed
+- **Primary buttons are readable in dark mode.** The dark themes lighten the
+  primary fill for contrast on dark surfaces, but its label stayed white at
+  about 2:1; it now uses the dark canvas colour (over 4.5:1) in every dark
+  variant.
+
 ### Internal
 - A new cross-language contract test
   (`web/src/theme/spa-brand-css-vars.contract.test.tsx`) mounts the real
