@@ -48,16 +48,19 @@
  *                 chart: {kind, dataset?, label?, value?} | null,
  *                 image: PNG data URL | null, image_error: reason | null,
  *                 section ≤ 200}
- *   `ask-region` {rect, text ≤ 4000, queries ≤ 10 × 64, keys ≤ 20 × 200,
- *                 images ≤ 3, image_errors ≤ 3}
+ *   `ask-region` {rect, text ≤ 4000, queries ≤ 10 × 64 (ranked by how much
+ *                 of each bound element the box covers) + queries_omitted,
+ *                 keys ≤ 20 × 200, images ≤ 3, image_errors ≤ 3}
  * Nothing else, ever.
  *
  * Images are made here because only this frame can read its own canvases:
  * a `<canvas>` via `toDataURL` (shrunk until the PNG fits MAX_IMAGE_BYTES),
- * an `<svg>` by serialising a clone — with the computed presentation
- * inlined, cross-document `<use>` targets copied into its `<defs>` and the
- * nearest painted ancestor's background as a ground — into a `data:` image
- * drawn on a canvas. All of it stays inside the reader host's own CSP
+ * an `<svg>` by REBUILDING it from an allowlist of shapes and text with
+ * their computed presentation (see the SVG allowlist below — `<use>`,
+ * `<image>`, `<style>` and every reference are left out, so a sprite-based
+ * chart is captured WITHOUT its reused shapes) on the nearest painted
+ * ancestor's background as a ground, into a `data:` image drawn on a
+ * canvas. All of it stays inside the reader host's own CSP
  * (`img-src data: blob:`); nothing is fetched. A WebGL canvas drawn without
  * `preserveDrawingBuffer` reads back fully transparent, which is reported
  * as `image_error: "blank"` rather than sent as an empty rectangle; an SVG
@@ -321,12 +324,14 @@
       var f = imageFields(list[i]);
       if (f.image) { images.push(f.image); } else if (f.image_error) { errors.push(f.image_error); }
     }
+    var omitted = Number(parts.queries_omitted) || 0;
     return {
       type: "ask-region",
       capture_id: String(parts.capture_id || ""),
       rect: roundRect(parts.rect),
       text: clip(parts.text, MAX_REGION_TEXT),
       queries: clipList(parts.queries || [], MAX_QUERIES, MAX_QUERY),
+      queries_omitted: Math.max(0, Math.min(10000, Math.round(omitted))),
       keys: clipList(parts.keys || [], MAX_KEYS, MAX_KEY),
       images: images,
       image_errors: errors
@@ -830,6 +835,29 @@
     box.style.left = r.x + "px"; box.style.top = r.y + "px"; box.style.width = r.width + "px"; box.style.height = r.height + "px";
   }
 
+  /* The bound queries a region covers, ranked by how much of each element
+     the box overlaps (intersection area, larger first; ties keep DOM
+     order), the first `max` distinct names kept and the rest counted —
+     a box over a dashboard with twelve panels names the ten it covers
+     most, and says two were left out. `entries` are {name, rect}. */
+  function rankQueries(entries, rect, max) {
+    var scored = [];
+    for (var i = 0; i < entries.length; i++) {
+      var r = entries[i].rect;
+      var name = clip(entries[i].name, MAX_QUERY);
+      if (!name || !intersects(r, rect)) { continue; }
+      var w = Math.min(r.right, rect.x + rect.width) - Math.max(r.left, rect.x);
+      var h = Math.min(r.bottom, rect.y + rect.height) - Math.max(r.top, rect.y);
+      scored.push({ name: name, area: Math.max(0, w) * Math.max(0, h), order: i });
+    }
+    scored.sort(function (a, b) { return b.area - a.area || a.order - b.order; });
+    var names = [];
+    for (var s = 0; s < scored.length; s++) {
+      if (names.indexOf(scored[s].name) < 0) { names.push(scored[s].name); }
+    }
+    return { names: names.slice(0, max), omitted: Math.max(0, names.length - max) };
+  }
+
   /* The words of a text node's value with their offsets. */
   function wordSpans(value) {
     var out = [];
@@ -892,10 +920,12 @@
       if (words) { text += (text && !/\s$/.test(text) ? " " : "") + words; }
     }
     /* 2. bound queries, keys and chart elements intersecting the rectangle. */
-    var queries = [], qEls = document.querySelectorAll("[data-agnes-query]");
+    var qEntries = [], qEls = document.querySelectorAll("[data-agnes-query]");
     for (var q = 0; q < qEls.length; q++) {
-      if (intersects(qEls[q].getBoundingClientRect(), rect)) { queries.push(qEls[q].getAttribute("data-agnes-query")); }
+      qEntries.push({ name: qEls[q].getAttribute("data-agnes-query"), rect: qEls[q].getBoundingClientRect() });
     }
+    var ranked = rankQueries(qEntries, rect, MAX_QUERIES);
+    var queries = ranked.names;
     var keys = [], kEls = document.querySelectorAll("[data-agnes-key]");
     for (var k = 0; k < kEls.length && keys.length < MAX_KEYS; k++) {
       if (intersects(kEls[k].getBoundingClientRect(), rect)) { keys.push(kEls[k].getAttribute("data-agnes-key")); }
@@ -913,7 +943,7 @@
     Promise.all(jobs).then(function (imgs) {
       busy = false;
       if (mode !== "region") { return; }
-      post(regionMessage({ capture_id: captureId, rect: rect, text: text, queries: queries, keys: keys, images: imgs }));
+      post(regionMessage({ capture_id: captureId, rect: rect, text: text, queries: queries, queries_omitted: ranked.omitted, keys: keys, images: imgs }));
     });
   }
 

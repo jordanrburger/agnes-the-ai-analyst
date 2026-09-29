@@ -828,3 +828,47 @@ def test_unprofiled_session_still_sees_workspace_skills(workdir_mgr: WorkdirMana
     sdir = workdir_mgr.prepare_session_dir("u@x", "chat_plain")
 
     assert (sdir / ".claude" / "skills" / "agnes-web-guide" / "SKILL.md").exists()
+
+
+# ---------------------------------------------------------------------------
+# session_dir_for — validated and contained (Devin on #3026)
+# ---------------------------------------------------------------------------
+
+
+def test_session_dir_for_names_the_prepared_session_dir(tmp_path, monkeypatch):
+    from app.chat.workdir import CHAT_ID_RE, _safe_email_dir, session_dir_for
+
+    monkeypatch.setattr("app.utils.get_data_dir", lambda: tmp_path)
+    root = tmp_path / "users" / _safe_email_dir("a@example.com") / "sessions"
+    assert session_dir_for("a@example.com", "chat_0123abcd") == (root / "chat_0123abcd").resolve()
+    assert (
+        session_dir_for("a@example.com", "3f2c1a9e-5b6d-4e7f-8a9b-0c1d2e3f4a5b")
+        == (root / "3f2c1a9e-5b6d-4e7f-8a9b-0c1d2e3f4a5b").resolve()
+    )
+    assert CHAT_ID_RE.match("chat-1")
+
+
+@pytest.mark.parametrize(
+    "bad", ["../x", "..", "/etc/passwd", "", "a/b", "a\\b", ".hidden", "-lead", "x" * 129, "a b", "ünïcode", None, 42]
+)
+def test_session_dir_for_refuses_anything_but_a_chat_id(tmp_path, monkeypatch, bad):
+    """``../x`` and friends: a cleanup that unlinks ``<dir>/uploads/<name>``
+    must never be handed a directory outside the user's sessions root."""
+    from app.chat.workdir import session_dir_for
+
+    monkeypatch.setattr("app.utils.get_data_dir", lambda: tmp_path)
+    with pytest.raises(ValueError):
+        session_dir_for("a@example.com", bad)  # type: ignore[arg-type]
+
+
+def test_session_dir_for_refuses_a_symlinked_escape(tmp_path, monkeypatch):
+    from app.chat.workdir import _safe_email_dir, session_dir_for
+
+    monkeypatch.setattr("app.utils.get_data_dir", lambda: tmp_path)
+    root = tmp_path / "users" / _safe_email_dir("a@example.com") / "sessions"
+    root.mkdir(parents=True)
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (root / "chat_link").symlink_to(outside)
+    with pytest.raises(ValueError):
+        session_dir_for("a@example.com", "chat_link")

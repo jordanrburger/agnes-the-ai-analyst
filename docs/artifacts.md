@@ -2220,10 +2220,12 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   *Images* are made only from the document's own pixels, inside the
   reader host's existing CSP (`img-src data: blob:` — no change): a canvas
   via `toDataURL`, shrunk until the PNG is ≤ 1.5 MB and ≤ 2048 px a side;
-  an SVG by serialising a clone with the computed presentation inlined,
-  cross-document `<use>` targets copied into its `<defs>` and the nearest
-  painted ancestor's background as a ground, into a `data:` image drawn on
-  a canvas. Nothing is fetched. A WebGL canvas drawn without
+  an SVG by REBUILDING it from the allowlist below (shapes and text with
+  their computed presentation — a sprite-based chart, one drawn with
+  `<use>`, is captured WITHOUT its reused shapes; a chart that is only
+  `<use>`/`<image>` captures as an empty ground) on the nearest painted
+  ancestor's background, into a `data:` image drawn on a canvas. Nothing
+  is fetched. A WebGL canvas drawn without
   `preserveDrawingBuffer` reads back fully transparent and is reported as
   `image_error: "blank"`; a tainted canvas (unreachable under this CSP,
   kept as a guard) as `"tainted"`; a PNG that will not shrink under the cap

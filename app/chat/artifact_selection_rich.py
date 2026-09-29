@@ -147,7 +147,9 @@ IMAGE_ERRORS = frozenset({"blank", "tainted", "too_large", "failed", "external_r
 _CHART_KINDS = frozenset({"chartjs", "echarts", "svg", "canvas"})
 _CHART_FIELDS = frozenset({"kind", "dataset", "label", "value"})
 _PICK_FIELDS = frozenset({"kind", "text", "query", "keys", "chart", "image", "image_error", "section"})
-_REGION_FIELDS = frozenset({"kind", "rect", "text", "queries", "keys", "images", "image_errors"})
+_REGION_FIELDS = frozenset({"kind", "rect", "text", "queries", "queries_omitted", "keys", "images", "image_errors"})
+#: Bound queries a region covered beyond the ten it names — a count only.
+MAX_QUERIES_OMITTED = 10000
 _RECT_FIELDS = frozenset({"x", "y", "width", "height"})
 
 
@@ -164,6 +166,8 @@ class RichSelection:
     images: tuple[str, ...] = ()
     image_errors: tuple[str, ...] = ()
     rect: dict[str, int] | None = None
+    #: How many more bound queries the region covered than it names.
+    queries_omitted: int = 0
 
     @property
     def query_names(self) -> tuple[str, ...]:
@@ -383,6 +387,11 @@ def parse_rich_selection(raw: Any) -> RichSelection:
         if not isinstance(errors, list) or len(errors) > MAX_REGION_IMAGES:
             raise _refuse()
         parsed_errors = tuple(e for e in (_image_error(v) for v in errors) if e)
+        omitted = raw.get("queries_omitted", 0)
+        if omitted is None:
+            omitted = 0
+        if isinstance(omitted, bool) or not isinstance(omitted, int) or omitted < 0 or omitted > MAX_QUERIES_OMITTED:
+            raise _refuse()
         sel = RichSelection(
             kind="region",
             text=_text(raw.get("text", ""), max_len=MAX_REGION_TEXT, allow_empty=True),
@@ -391,6 +400,7 @@ def parse_rich_selection(raw: Any) -> RichSelection:
             keys=_text_list(raw.get("keys"), max_items=MAX_KEYS, max_len=MAX_KEY),
             images=parsed_images,
             image_errors=parsed_errors,
+            queries_omitted=omitted,
         )
         if not (sel.has_text or sel.images or sel.queries):
             raise _refuse()
@@ -733,7 +743,12 @@ def discard_staged_images(user_email: str, names: list[str], chat_id: str | None
     from app.chat.workdir import UPLOADS_DIRNAME, session_dir_for, user_uploads_dir
 
     uploads = user_uploads_dir(user_email)
-    session_uploads = session_dir_for(user_email, chat_id) / UPLOADS_DIRNAME if chat_id else None
+    session_uploads = None
+    if chat_id:
+        try:
+            session_uploads = session_dir_for(user_email, chat_id) / UPLOADS_DIRNAME
+        except ValueError:
+            logger.warning("selection grounding: refusing to touch a session dir for an invalid chat id")
     for name in names:
         for path in [uploads / name] + ([session_uploads / name] if session_uploads is not None else []):
             try:
@@ -826,6 +841,8 @@ def render_rich(grounded: GroundedRich, question: str, *, image_paths: list[str]
     else:
         payload["rect"] = sel.rect
         payload["queries"] = list(sel.queries)
+        if sel.queries_omitted:
+            payload["queries_omitted"] = sel.queries_omitted
     if sel.keys:
         payload["keys"] = list(sel.keys)
     if sel.chart is not None:

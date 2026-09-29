@@ -172,6 +172,23 @@ console.log(JSON.stringify({ p: p && p.image_error, pText: panel.describe(p).tex
     assert out["r"] == ["external_refs", "blank"] and "2 images unavailable" in out["rText"]
 
 
+def test_omitted_queries_are_accepted_bounded_and_said_in_the_chip():
+    out = _node(
+        r"""
+panel.setMode('region');
+const r = panel.accept(region({ queries_omitted: 2 }));
+const chip = panel.describe().text;
+panel.clear();
+const bad = [panel.accept(region({ queries_omitted: -1 })), panel.accept(region({ queries_omitted: 1.5 })), panel.accept(region({ queries_omitted: '2' })), panel.accept(region({ queries_omitted: 10001 }))];
+const one = panel.accept(region({ queries_omitted: 1 })) && panel.describe().text;
+console.log(JSON.stringify({ omitted: r.queries_omitted, chip, bad, one, payload: panel.payload().queries_omitted }));
+"""
+    )
+    assert out["omitted"] == 2 and "(+2 more queries omitted)" in out["chip"]
+    assert out["bad"] == [None, None, None, None]
+    assert "(+1 more query omitted)" in out["one"] and out["payload"] == 1
+
+
 def test_the_caps_are_inclusive_and_blank_keys_are_dropped():
     out = _node(
         r"""
@@ -417,7 +434,17 @@ console.log(JSON.stringify(r));
     assert out["pick"]["kind"] == "pick" and out["pick"]["image"].startswith("data:image/png;base64,")
     # An image present makes the error irrelevant: never both.
     assert out["pick"]["image_error"] is None
-    assert list(out["region"]) == ["kind", "rect", "text", "queries", "keys", "images", "image_errors"]
+    assert list(out["region"]) == [
+        "kind",
+        "rect",
+        "text",
+        "queries",
+        "queries_omitted",
+        "keys",
+        "images",
+        "image_errors",
+    ]
+    assert out["region"]["queries_omitted"] == 0
     assert len(out["region"]["images"]) == 2 and out["region"]["image_errors"] == ["blank"]
     assert out["afterClear"] is True and out["stagedAfterClear"] is None
 

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 from collections.abc import Callable
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -279,16 +280,35 @@ def _safe_email_dir(email: str) -> str:
     return "".join(c if c.isalnum() or c in "._-@" else "_" for c in email.lower())
 
 
+#: The shape of a chat session id as the repository mints it — ``chat_<hex>``
+#: (``ChatRepository.create_session``) or a UUID (the kai-agent engine's
+#: ``_engine_chat_id``) — with room for the ids tests and older rows carry:
+#: one path segment of URL-safe characters, never a separator, a dot or a
+#: leading dash. What :func:`session_dir_for` joins under the sessions root.
+CHAT_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$")
+
+
 def session_dir_for(user_email: str, chat_id: str) -> Path:
     """Where :meth:`WorkdirManager.prepare_session_dir` puts ``chat_id``'s
     session dir for ``user_email`` — resolved from the same root as
     :func:`user_uploads_dir`, for a writer that needs to reach a RUNNING
     session's ``uploads/`` mount point without a manager in hand (the
     companion's selection images, staged mid-conversation). Does not
-    create it: a missing dir means no session has been prepared."""
+    create it: a missing dir means no session has been prepared.
+
+    ``chat_id`` is validated against :data:`CHAT_ID_RE` and the result is
+    realpath-contained under the user's sessions root; anything else —
+    ``../x``, an absolute path, an empty id — raises ``ValueError`` rather
+    than naming a path a cleanup could unlink under."""
     from app.utils import get_data_dir
 
-    return get_data_dir() / "users" / _safe_email_dir(user_email) / "sessions" / chat_id
+    if not isinstance(chat_id, str) or not CHAT_ID_RE.match(chat_id):
+        raise ValueError("invalid chat id")
+    root = (get_data_dir() / "users" / _safe_email_dir(user_email) / "sessions").resolve()
+    target = (root / chat_id).resolve()
+    if target.parent != root:
+        raise ValueError("chat id escapes the sessions root")
+    return target
 
 
 def user_uploads_dir(user_email: str) -> Path:

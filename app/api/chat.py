@@ -1087,7 +1087,9 @@ async def open_in_full_chat(
         # image staged under the reader's uploads/ and scoped to the
         # companion chat. Widen each such upload's visibility to the copy
         # (the attach mechanism, no file copy) so the new chat can open it.
-        rescoped = rescope_referenced_uploads(user["email"], (m.content for m in rows if m.role == "user"), s.id)
+        rescoped = rescope_referenced_uploads(
+            user["email"], (m.content for m in rows if m.role == "user"), s.id, source_chat_id=chat_id
+        )
         return len(rows), rescoped
 
     try:
@@ -2978,14 +2980,18 @@ async def _deliver_with_selection_cleanup(
     ``uploads/`` BEFORE the row could exist, so a submit that never lands
     (``persisted: false``, or an exception out of delivery) discards them
     again — a retry stages afresh, and nothing orphaned rides a later
-    turn. A persisted row keeps them, whatever happened after the persist."""
+    turn. A persisted row keeps them, whatever happened after the persist —
+    including an ack that never reached a socket gone by then: "persisted"
+    is read from the manager's outcome, recorded before the ack is sent,
+    never from whether the ack send returned."""
     delivered = False
+    outcome: dict[str, Any] = {}
     try:
         delivered = await _deliver_user_msg(
-            ws, mgr, chat_id, text, sender_email=sender_email, client_msg_id=client_msg_id
+            ws, mgr, chat_id, text, sender_email=sender_email, client_msg_id=client_msg_id, outcome=outcome
         )
     finally:
-        if not delivered and staged_images:
+        if not (delivered or outcome.get("persisted")) and staged_images:
             from app.chat.artifact_selection_rich import discard_staged_images
 
             await asyncio.to_thread(discard_staged_images, sender_email, list(staged_images), chat_id)
@@ -3007,6 +3013,7 @@ async def _deliver_user_msg(
     *,
     sender_email: str,
     client_msg_id: str | None,
+    outcome: dict[str, Any] | None = None,
 ) -> bool:
     """Hand one ``user_msg`` frame to the manager and answer its fate on the
     SAME socket — shared by the owner's ``ws_stream`` and the co-driver's
@@ -3028,7 +3035,11 @@ async def _deliver_user_msg(
     Returns whether a ROW for this submit exists after the call — the ack
     (fresh or duplicate) and the persisted-but-undelivered answers — so a
     caller that staged files for the submit knows whether to keep them.
-    ``False`` on every answer that says ``persisted: false``.
+    ``False`` on every answer that says ``persisted: false``. ``outcome``,
+    when given, has ``persisted`` set to ``True`` the moment the manager
+    reports the row — BEFORE the ack is sent — so a caller that must know
+    (the selection-image cleanup) decides from the persist, not from
+    whether an ack reached a socket that may be gone by then.
     """
     waiting_on = "runner"
     attempts_left = _DELIVER_RETRY_ATTEMPTS  # up to 30 s total at 0.5 s ticks
@@ -3059,6 +3070,8 @@ async def _deliver_user_msg(
                 await asyncio.sleep(_DELIVER_RETRY_SLEEP_S)
                 state = await mgr.poll_busy_claim(chat_id, client_msg_id)
             if state == "landed":
+                if outcome is not None:
+                    outcome["persisted"] = True
                 await _send_answer_frame(
                     ws, chat_id, {"type": "user_message_ack", "client_msg_id": client_msg_id, "duplicate": True}
                 )
@@ -3071,6 +3084,8 @@ async def _deliver_user_msg(
             # 4512, not the retry-scheduling here).
             raise
         except UserMessagePersistedButUndelivered as exc:
+            if outcome is not None:
+                outcome["persisted"] = True
             await _answer_delivery_failed(
                 ws, chat_id, persisted=True, client_msg_id=exc.client_msg_id, message_id=exc.message_id
             )
@@ -3094,6 +3109,8 @@ async def _deliver_user_msg(
             # AFTER its persist (the type itself stays what the Slack bot
             # catches); unmarked, the row does not exist.
             persisted_id = getattr(exc, "persisted_message_id", None)
+            if outcome is not None and persisted_id is not None:
+                outcome["persisted"] = True
             await _answer_delivery_failed(
                 ws,
                 chat_id,
@@ -3140,6 +3157,9 @@ async def _deliver_user_msg(
             # uvicorn close it; the traceback is logged by the helper.
             await _answer_delivery_failed(ws, chat_id, client_msg_id=client_msg_id)
             return False
+        # The row exists from here on, whatever happens to the ack below.
+        if outcome is not None:
+            outcome["persisted"] = True
         ack: dict[str, Any] = {"type": "user_message_ack"}
         if client_msg_id:
             ack["client_msg_id"] = client_msg_id

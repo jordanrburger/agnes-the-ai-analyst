@@ -49,7 +49,7 @@
   var CAPS = {
     exact: 2000, context: 64,
     pickText: 2000, regionText: 4000, query: 64, queries: 10, keys: 20, key: 200, section: 200,
-    chartField: 200, chartValue: 64, regionImages: 3, imageChars: 2100000, rect: 65535
+    chartField: 200, chartValue: 64, regionImages: 3, imageChars: 2100000, rect: 65535, queriesOmitted: 10000
   };
   var IMAGE_PREFIX = "data:image/png;base64,";
   /* How long a capture announced by `ask-capture-start` stays acceptable:
@@ -186,8 +186,10 @@
     var errors = data.image_errors === undefined || data.image_errors === null ? [] : data.image_errors;
     if (!Array.isArray(errors) || errors.length > CAPS.regionImages) return null;
     for (var e = 0; e < errors.length; e++) { if (IMAGE_ERRORS.indexOf(errors[e]) < 0) return null; }
+    var omitted = data.queries_omitted === undefined || data.queries_omitted === null ? 0 : data.queries_omitted;
+    if (typeof omitted !== "number" || !isFinite(omitted) || omitted < 0 || omitted > CAPS.queriesOmitted || Math.floor(omitted) !== omitted) return null;
     if (!text.replace(/\s+/g, "") && !images.length && !queries.length) return null;
-    return { kind: "region", rect: rect, text: text, queries: queries, keys: keys, images: images.slice(), image_errors: errors.slice() };
+    return { kind: "region", rect: rect, text: text, queries: queries, queries_omitted: omitted, keys: keys, images: images.slice(), image_errors: errors.slice() };
   }
 
   /* The mode a message kind needs — the gate. */
@@ -225,7 +227,7 @@
     }
     if (sel.kind === "region") {
       var bits = [excerpt(sel.text) || wordless(sel)];
-      if (sel.queries.length) bits.push("queries: " + sel.queries.join(", "));
+      if (sel.queries.length) bits.push("queries: " + sel.queries.join(", ") + (sel.queries_omitted ? " (+" + sel.queries_omitted + " more " + (sel.queries_omitted === 1 ? "query" : "queries") + " omitted)" : ""));
       if (sel.images.length) bits.push(plural(sel.images.length, "chart image") + " attached");
       if (sel.image_errors.length) bits.push(plural(sel.image_errors.length, "image") + " unavailable");
       return { label: "Region", text: bits.join(" \u00B7 "), full: sel.text, images: sel.images.slice() };
@@ -252,8 +254,8 @@
       return { kind: "pick", text: sel.text, query: sel.query, keys: sel.keys.slice(), chart: sel.chart,
         image: sel.image, image_error: sel.image_error, section: sel.section };
     }
-    return { kind: "region", rect: sel.rect, text: sel.text, queries: sel.queries.slice(), keys: sel.keys.slice(),
-      images: sel.images.slice(), image_errors: sel.image_errors.slice() };
+    return { kind: "region", rect: sel.rect, text: sel.text, queries: sel.queries.slice(), queries_omitted: sel.queries_omitted || 0,
+      keys: sel.keys.slice(), images: sel.images.slice(), image_errors: sel.image_errors.slice() };
   }
 
   function create(options) {

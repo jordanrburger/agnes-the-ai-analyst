@@ -172,11 +172,14 @@ document on one side, a conversation about it on the other. On that page:
   text (an excerpt, with **Show all** when it is long), the name of each
   data query the element is bound to, and a thumbnail of every chart
   image. {{ brand }} sees a chart image as a picture; the numbers it
-  answers from are the data of the version you are looking at, read on the
-  server, never the picture. A chart that could not be captured (some 3D
-  scenes, a drawing that loads something from outside the document) or
-  that is too large to send with one question is reported as unavailable,
-  and the rest of the selection still goes.
+  answers from are the live data the page shows — always the artifact's
+  current version's data, read on the server, never the picture. When you
+  are looking at an older version, {{ brand }} is told that those numbers
+  belong to the current version and answers figures printed in that
+  version from the document text. A chart that could not be captured
+  (some 3D scenes, a drawing that loads something from outside the
+  document) or that is too large to send with one question is reported as
+  unavailable, and the rest of the selection still goes.
 - The page brings back your latest conversation for the version you are
   viewing. **New conversation** starts a fresh one; the old one is kept as
   it is, and is the one you find again until the new one has a message.

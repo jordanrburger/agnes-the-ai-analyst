@@ -315,6 +315,10 @@ def test_parse_accepts_the_minimal_shapes():
             "image_errors": ["blank"] * 4,
         },
         {"kind": "region", "rect": {"x": 0, "y": 0, "width": 5, "height": 5}, "text": "x", "query": "q"},
+        {"kind": "region", "rect": {"x": 0, "y": 0, "width": 5, "height": 5}, "text": "x", "queries_omitted": -1},
+        {"kind": "region", "rect": {"x": 0, "y": 0, "width": 5, "height": 5}, "text": "x", "queries_omitted": 10001},
+        {"kind": "region", "rect": {"x": 0, "y": 0, "width": 5, "height": 5}, "text": "x", "queries_omitted": "2"},
+        {"kind": "region", "rect": {"x": 0, "y": 0, "width": 5, "height": 5}, "text": "x", "queries_omitted": True},
         {"kind": "text", "exact": "x"},
         {"kind": "screenshot", "text": "x"},
     ],
@@ -981,3 +985,16 @@ def test_the_image_budget_is_measured_on_the_rendered_utf8_bytes(world, monkeypa
     assert len(cjk_text) - len(latin_text) < 100
     # And it is the rendered block, not a reservation: the placeholder path has the real path's length.
     assert cjk_text.count("uploads/artifact-selection-") == 1
+
+
+def test_a_region_says_how_many_bound_queries_it_left_out(world):
+    from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection, render_rich
+
+    sel = parse_rich_selection(_region(queries_omitted=2))
+    assert sel.queries_omitted == 2
+    _, payload, _ = _fenced_payload(render_rich(ground_rich(USER, BINDING, sel), "q", image_paths=[]))
+    assert payload["queries_omitted"] == 2
+    _, plain, _ = _fenced_payload(
+        render_rich(ground_rich(USER, BINDING, parse_rich_selection(_region())), "q", image_paths=[])
+    )
+    assert "queries_omitted" not in plain

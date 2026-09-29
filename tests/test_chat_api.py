@@ -1177,21 +1177,29 @@ def test_open_in_full_chat_rescopes_the_uploads_the_copied_messages_name(monkeyp
         def get_by_filename(self, owner_email, filename):
             return rows.get(filename)
 
+        def visible_filenames(self, owner_email, chat_id):
+            # The companion is scoped to its own selection image only; the
+            # pasted screenshot belongs to ANOTHER chat of the same user.
+            return {"artifact-selection-20260929-100000-abcdef01-1.png"} if chat_id == "companion-1" else set()
+
         def attach(self, *, owner_email, upload_id, chat_id):
             attached.append((owner_email, upload_id, chat_id))
             return {"id": upload_id}
 
     monkeypatch.setattr("src.repositories.chat_uploads_repo", lambda: _Uploads())
-    assert rescope_referenced_uploads("a@example.com", texts, "new-1") == 2
-    assert attached == [("a@example.com", "u1", "new-1"), ("a@example.com", "u3", "new-1")]
-    assert rescope_referenced_uploads("a@example.com", ["no uploads here"], "new-1") == 0
+    # COPIES the source chat's visibility, never widens it: the other
+    # chat's upload the message names stays out of the copy.
+    assert rescope_referenced_uploads("a@example.com", texts, "new-1", source_chat_id="companion-1") == 1
+    assert attached == [("a@example.com", "u1", "new-1")]
+    assert rescope_referenced_uploads("a@example.com", texts, "new-2", source_chat_id="unrelated") == 0
+    assert rescope_referenced_uploads("a@example.com", ["no uploads here"], "new-1", source_chat_id="companion-1") == 0
     # The route's copy step calls it with the copied USER messages and audits the count.
     import inspect
 
     from app.api import chat as chat_mod
 
     src = inspect.getsource(chat_mod.open_in_full_chat)
-    assert 'rescope_referenced_uploads(user["email"], (m.content for m in rows if m.role == "user"), s.id)' in src
+    assert "rescope_referenced_uploads(" in src and "source_chat_id=chat_id" in src
     assert '"uploads_rescoped": rescoped' in src
 
 
@@ -1435,6 +1443,27 @@ def test_deliver_reports_whether_a_row_exists_and_selection_images_follow_that(m
         )
     )
     assert ok is False and discarded[-1] == ("alice@example.com", ["d.png"])
+
+    # The row WAS persisted but the ack could not be sent (socket gone):
+    # "persisted" comes from the manager's outcome, so the images stay.
+    class _GoneWs(_RecordingWs):
+        async def send_json(self, frame):
+            raise RuntimeError("socket closed")
+
+    before = len(discarded)
+    with pytest.raises(RuntimeError):
+        asyncio.run(
+            chat_mod._deliver_with_selection_cleanup(
+                _GoneWs(),
+                _Lands(),
+                "chat-x",
+                "hello",
+                sender_email="alice@example.com",
+                client_msg_id="s5",
+                staged_images=["e.png"],
+            )
+        )
+    assert len(discarded) == before, "a persisted row keeps its images even when the ack send raised"
     # Nothing staged: nothing discarded, whatever happened.
     asyncio.run(
         chat_mod._deliver_with_selection_cleanup(

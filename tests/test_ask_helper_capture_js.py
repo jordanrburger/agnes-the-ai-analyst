@@ -37,6 +37,7 @@ _PURE = (
     "allowlistTree",
     "wordSpans",
     "wordsInRect",
+    "rankQueries",
 )
 
 _CAPS = r"""
@@ -195,7 +196,17 @@ const m = regionMessage({
 console.log(JSON.stringify(m));
 """
     )
-    assert list(out) == ["type", "capture_id", "rect", "text", "queries", "keys", "images", "image_errors"]
+    assert list(out) == [
+        "type",
+        "capture_id",
+        "rect",
+        "text",
+        "queries",
+        "queries_omitted",
+        "keys",
+        "images",
+        "image_errors",
+    ]
     assert out["rect"] == {"x": 10, "y": 0, "width": 301, "height": 200}
     assert len(out["text"]) == 4000 and out["text"].startswith("a b x")
     assert out["queries"] == [f"q{i}" for i in range(10)]
@@ -521,3 +532,30 @@ console.log(JSON.stringify([
     assert out[2] == {"kind": "echarts"}
     assert out[3] == {"kind": "echarts", "dataset": "Revenue", "label": "CZ", "value": 95}
     assert out[4] == {"kind": "echarts"} and out[5] == {"kind": "echarts"}
+
+
+def test_region_queries_are_ranked_by_overlap_area_and_the_rest_counted():
+    out = _node(
+        r"""
+const R = (l, t, w, h) => ({ left: l, top: t, right: l + w, bottom: t + h, width: w, height: h });
+const box = { x: 0, y: 0, width: 100, height: 100 };
+const entries = [
+  { name: 'edge', rect: R(90, 0, 100, 100) },      // 10x100 = 1000 inside
+  { name: 'big', rect: R(0, 0, 100, 100) },        // 10000
+  { name: 'half', rect: R(50, 0, 100, 100) },      // 5000
+  { name: 'outside', rect: R(200, 200, 10, 10) },  // none
+  { name: 'big', rect: R(0, 0, 50, 50) },          // duplicate name
+  { name: 'tie-a', rect: R(0, 80, 20, 100) },      // 20x20 = 400
+  { name: 'tie-b', rect: R(80, 80, 20, 100) },     // 400, later in DOM
+];
+const all = rankQueries(entries, box, 10);
+const capped = rankQueries(entries, box, 2);
+const many = rankQueries(Array.from({ length: 15 }, (_, i) => ({ name: 'q' + i, rect: R(i, 0, 100, 100) })), box, 10);
+console.log(JSON.stringify({ all, capped, many, msg: regionMessage({ rect: box, text: 't', queries: ['a'], queries_omitted: 3.7 }).queries_omitted,
+  neg: regionMessage({ rect: box, text: 't', queries_omitted: -4 }).queries_omitted }));
+"""
+    )
+    assert out["all"] == {"names": ["big", "half", "edge", "tie-a", "tie-b"], "omitted": 0}
+    assert out["capped"] == {"names": ["big", "half"], "omitted": 3}
+    assert out["many"]["names"] == [f"q{i}" for i in range(10)] and out["many"]["omitted"] == 5
+    assert out["msg"] == 4 and out["neg"] == 0

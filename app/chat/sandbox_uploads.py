@@ -383,22 +383,28 @@ def referenced_upload_names(texts: Iterable[str]) -> list[str]:
     return seen
 
 
-def rescope_referenced_uploads(owner_email: str, texts: Iterable[str], chat_id: str) -> int:
-    """Make every upload the copied messages reference visible in ``chat_id``
+def rescope_referenced_uploads(owner_email: str, texts: Iterable[str], chat_id: str, *, source_chat_id: str) -> int:
+    """Make the uploads the copied messages reference visible in ``chat_id``
     too — the same per-chat visibility widening ``POST /api/chat/uploads/
-    {id}/attach`` performs (no file copy; the owner's own uploads only).
-    "Open in full chat" copies a companion's messages, and a message that
-    names a selection image the new chat could not open would send the
-    model after a file it cannot read. Returns how many were attached.
-    Best effort: an upload row that no longer exists is skipped."""
+    {id}/attach`` performs (no file copy). "Open in full chat" copies a
+    companion's messages, and a message that names a selection image the
+    new chat could not open would send the model after a file it cannot
+    read. COPIES, never widens: only a name the SOURCE chat is itself
+    scoped to travels — a message that merely mentions another chat's
+    upload (author-controlled text can name anything) attaches nothing.
+    Returns how many were attached. Best effort: an upload row that no
+    longer exists is skipped."""
     names = referenced_upload_names(texts)
     if not names:
         return 0
     from src.repositories import chat_uploads_repo
 
     repo = chat_uploads_repo()
+    visible = set(repo.visible_filenames(owner_email, source_chat_id) or ())
     attached = 0
     for name in names:
+        if name not in visible:
+            continue
         row = repo.get_by_filename(owner_email, name)
         if row is None:
             continue

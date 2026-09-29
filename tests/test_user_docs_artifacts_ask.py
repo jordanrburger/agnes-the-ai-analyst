@@ -37,7 +37,14 @@ def test_the_guide_says_what_a_chip_shows_and_how_an_image_reaches_the_model():
     assert "name of each\n  data query" in section or "name of each data query" in section
     assert "thumbnail of every chart" in section
     assert "sees a chart image as a picture" in section
-    assert "read on the\n  server, never the picture" in section or "read on the server, never the picture" in section
+    flat = " ".join(section.split())
+    assert "always the artifact's current version's data, read on the server, never the picture" in flat
+    # Round-2 decision: an older version's page shows the CURRENT version's live data, and the guide says so.
+    assert (
+        "When you are looking at an older version, {{ brand }} is told that those numbers belong to the current version"
+        in flat
+    )
+    assert "answers figures printed in that version from the document text" in flat
     assert "too large to send" in section and "unavailable" in section
 
 
