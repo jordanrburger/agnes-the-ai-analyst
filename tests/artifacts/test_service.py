@@ -460,7 +460,7 @@ def test_html_without_a_markdown_source_stores_no_second_copy(svc, store):
 
 @pytest.mark.parametrize("kind", ["agent", "co-session", "viewer"])
 def test_a_restricted_principal_never_chooses_the_reminder_agent_even_as_owner(svc, monkeypatch, kind):
-    """Devin 4113370452: the reminder agent later runs as the HUMAN owner, so
+    """review 4113370452: the reminder agent later runs as the HUMAN owner, so
     only that person (or an admin) may set or change it. A restricted
     principal — even one at ``owner`` level on an artifact it published —
     gets ``403 agent_owner_only``; re-sending the stored value stays open."""
@@ -2109,7 +2109,7 @@ def test_a_share_and_a_data_settings_change_cannot_both_pass_against_the_old_sta
     assert audience_covers(stored, [r["group_id"] for r in grants.rows])
 
 
-# -- card ⟺ write parity (#3018, Devin rounds 5–8) --------------------------
+# -- card ⟺ write parity (#3018, review rounds 5–8) --------------------------
 #
 # The approval card in chat previews an artifact write from the same dry run
 # the write itself runs first. This table pins the two together on the REAL
@@ -2275,7 +2275,7 @@ def test_the_approval_card_agrees_with_the_real_write_on_require_head_and_the_in
 
 def test_the_approval_card_derives_nothing_the_write_does_not(svc, monkeypatch):
     """Every DERIVED statement on the card comes from the function the write
-    uses (Devin round 9): the rename verdict from the write's `title.strip()`
+    uses (review round 9): the rename verdict from the write's `title.strip()`
     rule and the builder's `_clean`, the sizes from the builder's output as
     `_write_version` stores them, `require_head` from the service's own
     newest-live-or-reserved number (a deleted newest version does not

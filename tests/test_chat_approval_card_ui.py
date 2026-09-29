@@ -438,7 +438,7 @@ def test_a_cut_title_or_quote_is_said_never_silent():
     """The server's title / quote caps are the routes' own input limits, so
     a cut means the run will refuse the write — but the card must still say
     the field is not shown whole rather than present the head as the whole
-    (Devin #4)."""
+    (review finding #4)."""
     res = _describe(
         {
             "title": {
@@ -691,7 +691,7 @@ def test_pinned_head_and_markdown_source_are_said():
     assert res["html"]["bodyFormat"] == "html"
 
 
-# ── live data, the design system, an HTML-only head (Devin round 2) ─────────
+# ── live data, the design system, an HTML-only head (review round 2) ─────────
 
 
 def _version(**over):
@@ -840,7 +840,7 @@ def test_live_data_changes_are_said_by_query_name_and_the_sql_is_listed():
 
 def test_a_changed_row_limit_or_description_is_said_per_query():
     """A query whose SQL is the same but whose row limit or description
-    changed is a change (Devin round 3): the sentence says which field,
+    changed is a change (review round 3): the sentence says which field,
     with the limit's old and new value."""
     base = {
         "submitted": 2,
@@ -956,7 +956,7 @@ def test_render_puts_query_names_and_sql_in_text_nodes():
         assert f".ask-preview{cls}" in _read(ASK_HTML), cls
 
 
-# ── every argument is on the card (Devin round 4) ───────────────────────────
+# ── every argument is on the card (review round 4) ───────────────────────────
 
 
 def test_markdown_source_listing_context_and_generic_arguments_are_described():
@@ -1057,7 +1057,7 @@ def test_render_puts_the_markdown_source_listing_and_generic_lines_in_text_nodes
     assert ".cloud-chat-approval-preview-source" in _read(CHAT_CSS) and ".ask-preview-source" in _read(ASK_HTML)
 
 
-# ── a refused write is said; every cut field is said (Devin round 6) ────────
+# ── a refused write is said; every cut field is said (review round 6) ────────
 
 
 def test_every_truncation_flag_and_a_refusal_are_said():

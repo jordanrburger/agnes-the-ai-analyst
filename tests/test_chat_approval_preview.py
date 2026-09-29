@@ -383,7 +383,7 @@ def test_text_fields_are_bounded(readable):
     comment body is shown whole up to what the route accepts — every
     accepted comment is fully inspectable — and the title / quote caps are
     the route's, so nothing a run would accept is ever cut silently, and a
-    cut is reported (Devin #4, round 5)."""
+    cut is reported (review finding #4, round 5)."""
     limits = ap.preview_limits("comment")
     long_body = "x" * (limits["body"] + 10)
     preview = ap.build_artifact_preview(
@@ -827,14 +827,14 @@ def test_pump_tells_the_engine_provider_apart_by_its_credentials_flag(tmp_path, 
 
 
 # ---------------------------------------------------------------------------
-# Devin round: what is published, pinned heads, the reply's target thread
+# review round: what is published, pinned heads, the reply's target thread
 # ---------------------------------------------------------------------------
 
 
 def test_html_with_markdown_source_previews_the_html_that_is_published(readable, monkeypatch):
     """`artifact_update(html=…, markdown_source=…)` publishes the HTML; the
     Markdown is kept alongside as source. Previewing the Markdown would show
-    readers something they never get (Devin #1)."""
+    readers something they never get (review finding #1)."""
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: MagicMock(get_version=lambda *a: None))
     preview = ap.build_artifact_preview(
         "mcp__agnes__artifact_update",
@@ -877,7 +877,7 @@ def test_a_pinned_head_is_reported_so_the_card_does_not_promise_a_replacement(mo
 def test_a_reply_names_the_thread_it_answers(readable, monkeypatch):
     """A reply card must say WHICH comment: the thread's title, else the
     first words of its body — resolved by the server as the session's
-    principal through the service's own visibility rule (Devin #3)."""
+    principal through the service's own visibility rule (review finding #3)."""
     seen: list[tuple] = []
 
     def _load(artifact, user, level, thread_id):
@@ -984,7 +984,7 @@ def test_pump_skips_the_identity_lookups_for_non_artifact_tools(tmp_path, monkey
 
 
 # ---------------------------------------------------------------------------
-# Devin round 2: live data, the design system, and an HTML-only head's size
+# review round 2: live data, the design system, and an HTML-only head's size
 # ---------------------------------------------------------------------------
 
 
@@ -1007,7 +1007,7 @@ def test_a_markdown_update_over_an_html_only_head_sizes_the_html_page(readable, 
     """An HTML-only version retains no source (``source_bytes`` 0), but the
     page is there: the card sizes what the write will STORE — the BUILT
     page (the builder's own output) and the retained source — against the
-    head's stored bytes, so a 4 KB document is never called 0 B (Devin
+    head's stored bytes, so a 4 KB document is never called 0 B (review
     round 2, #3; round 9: the builder, not a count over the arguments)."""
     from src.artifacts.builder import build_from_markdown
 
@@ -1048,7 +1048,7 @@ def test_a_version_that_changes_live_data_says_which_queries_and_shows_their_sql
     must say what that does to live data — by query name, against the
     head's bundle — and show the SQL, bounded and said so, because the raw
     `command` is cut at 2 000 chars and hides it after a long document
-    (Devin round 2, #1)."""
+    (review round 2, #1)."""
     repo = MagicMock()
     repo.get_version.return_value = _head_row(queries_key="artifacts/x/v5/queries.json")
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
@@ -1188,7 +1188,7 @@ def test_an_unreadable_artifact_still_shows_the_submitted_queries_but_nothing_fr
 def test_the_design_system_reference_is_compared_with_the_artifacts_current_one(monkeypatch):
     """A version is branded only by what it declares: publishing without
     `design_system` CLEARS the artifact's reference. The card says the new
-    reference and what it replaces or clears (Devin round 2, #1)."""
+    reference and what it replaces or clears (review round 2, #1)."""
     branded = {**ARTIFACT, "design_system_ref": "acme@2"}
     monkeypatch.setattr(access, "resolve_agent_artifact", lambda ref: dict(branded))
     monkeypatch.setattr(access, "effective_level", lambda user, artifact: "read")
@@ -1219,7 +1219,7 @@ def test_the_design_system_reference_is_compared_with_the_artifacts_current_one(
 def test_a_changed_row_limit_or_description_is_a_change_and_is_said_per_query(readable, monkeypatch):
     """`max_rows` caps what the live-data reader returns and `description`
     is published with the query: a version that changes only those must
-    not read as "unchanged" (Devin round 3). The comparison is over every
+    not read as "unchanged" (review round 3). The comparison is over every
     field `_shape` keeps — name, sql (stripped, as it is stored), description,
     max_rows (defaulted, as it is stored) — and the card is told WHAT
     changed per query."""
@@ -1259,7 +1259,7 @@ def test_a_changed_row_limit_or_description_is_a_change_and_is_said_per_query(re
 
 
 # ---------------------------------------------------------------------------
-# Devin round 4: EVERY argument of a previewed tool is on the card
+# review round 4: EVERY argument of a previewed tool is on the card
 # ---------------------------------------------------------------------------
 
 
@@ -1340,7 +1340,7 @@ def test_every_argument_value_reaches_the_preview(tool_name, readable, monkeypat
 def test_markdown_source_beside_html_is_shown_as_its_own_block(readable, monkeypatch):
     """The retained source is what Markdown export returns verbatim; a
     boolean "source kept" let an approver publish text they never saw
-    (Devin round 4). Shown bounded, with its own truncation notice; absent
+    (review round 4). Shown bounded, with its own truncation notice; absent
     when it is the body itself."""
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: MagicMock(get_version=lambda *a: None))
     long_source = "# S\n" + "s" * ap.PREVIEW_TEXT_MAX_CHARS
@@ -1415,7 +1415,7 @@ def test_a_passage_comments_context_and_an_unknown_argument_are_shown(readable):
 
 
 # ---------------------------------------------------------------------------
-# Devin round 5: the EFFECTIVE payload, the server's own limits
+# review round 5: the EFFECTIVE payload, the server's own limits
 # ---------------------------------------------------------------------------
 
 
@@ -1470,7 +1470,7 @@ def test_passage_context_is_shown_whole_up_to_the_selectors_own_limit(readable):
 def test_the_card_previews_the_effective_payload_not_the_raw_arguments(readable, monkeypatch):
     """The MCP tool transforms its arguments before the write — the payload
     builder drops `markdown_source` for a Markdown update — so a card built
-    from the raw arguments promised an export that never publishes (Devin
+    from the raw arguments promised an export that never publishes (review
     round 5). The preview is built from the very function the tool uses,
     and a dropped argument is said as ignored, never shown as published."""
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: MagicMock(get_version=lambda *a: None))
@@ -1518,7 +1518,7 @@ def test_the_preview_uses_the_tools_own_payload_builders(monkeypatch, readable):
 
 
 # ---------------------------------------------------------------------------
-# Devin round 6: the retained export is always shown; a refused write is said
+# review round 6: the retained export is always shown; a refused write is said
 # ---------------------------------------------------------------------------
 
 
@@ -1526,7 +1526,7 @@ def test_markdown_source_equal_to_the_page_is_still_shown(readable, monkeypatch)
     """The service saves any non-empty `markdown_source` beside HTML as
     `source.md` — equality with the page does not stop that — so the card
     shows the block whenever the effective payload carries one; equality
-    only changes the label (Devin round 6)."""
+    only changes the label (review round 6)."""
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: MagicMock(get_version=lambda *a: None))
     same = ap.build_artifact_preview(
         "mcp__agnes__artifact_update",
@@ -1627,7 +1627,7 @@ def test_refusals_come_from_the_servers_own_validators(readable, monkeypatch):
 
 
 # ---------------------------------------------------------------------------
-# Devin round 7: the service's OWN dry run; the published query form
+# review round 7: the service's OWN dry run; the published query form
 # ---------------------------------------------------------------------------
 
 
@@ -1635,7 +1635,7 @@ def test_a_multibyte_comment_over_the_services_byte_cap_is_refused(readable, mon
     """The route caps characters, the service caps UTF-8 BYTES
     (`_check_document_body`): 70 000 emoji are 280 000 bytes. The preview
     runs the service's own side-effect-free dry run, so the card refuses
-    exactly what the write would (Devin round 7)."""
+    exactly what the write would (review round 7)."""
     from src.artifacts.service import MAX_DOCUMENT_COMMENT_BYTES
 
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: MagicMock(get_version=lambda *a: None))
@@ -1787,7 +1787,7 @@ def test_query_bundles_are_compared_in_their_published_form(readable, monkeypatc
 
 
 # ---------------------------------------------------------------------------
-# Devin round 8: the FULL bundle validation, and NORMALISED values on the card
+# review round 8: the FULL bundle validation, and NORMALISED values on the card
 # ---------------------------------------------------------------------------
 
 
@@ -1842,7 +1842,7 @@ def test_the_card_shows_the_normalised_values_the_write_stores(readable, monkeyp
     """Case-variant keywords are de-duplicated and lower-cased, a summary is
     trimmed, a comment title's whitespace is collapsed, a selector is
     stored with its context — by the service; the card shows THAT, from
-    the dry run's result, never the raw input (Devin round 8)."""
+    the dry run's result, never the raw input (review round 8)."""
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: MagicMock(get_version=lambda *a: _head_row()))
     version = ap.build_artifact_preview(
         "mcp__agnes__artifact_update",
@@ -1911,7 +1911,7 @@ def test_require_head_refuses_a_stale_base_on_the_card(readable, monkeypatch):
     assert version(base_version=3)["refusals"] == [] and version(base_version=3)["require_head"] is False
     # The newest version was DELETED (v5 gone, v4 the newest live row while
     # `next_version` stays 6): the service's own live-or-reserved number
-    # decides, so a publish from v4 is NOT refused (Devin round 9).
+    # decides, so a publish from v4 is NOT refused (review round 9).
     svc._latest_version_number.return_value = 4
     assert version(base_version=4, require_head=True)["refusals"] == []
     assert version(base_version=3, require_head=True)["refusals"] == [
@@ -1971,7 +1971,7 @@ def test_the_title_is_the_builders_cleaned_one_and_the_rename_verdict_is_the_wri
     it on the version, and the write renames the artifact to `title.strip()`
     — so `"  Infra cost review — September  "` renames nothing. The card
     shows the cleaned title and judges the rename by the write's rule,
-    never a raw comparison (Devin round 9)."""
+    never a raw comparison (review round 9)."""
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: MagicMock(get_version=lambda *a: _head_row()))
 
     def version(title):

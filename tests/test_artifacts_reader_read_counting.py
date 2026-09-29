@@ -77,7 +77,7 @@ def test_the_review_page_does_not_record_a_hidden_proposal(reader_client, reader
     deleted or never-existing version — the redirect lands on the head's
     page the viewer can already open — and is indistinguishable from it:
     same status, same Location, same body, so the response reveals nothing
-    about the proposal's existence (Devin round 8)."""
+    about the proposal's existence (review round 8)."""
     from tests.artifacts.reader_fixtures import make_version
 
     reader_state["repo"].versions.append(make_version(2, state="proposed", author_user_id="someone-else"))
