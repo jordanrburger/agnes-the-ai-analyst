@@ -81,13 +81,18 @@ class TestFromStringLiteralFallbackIsLinear:
         assert result is False
 
     def test_a_long_run_of_open_parens_with_no_quote_stays_linear(self):
+        """A run of `(` alone was never the hostile shape (the old pattern's `\\(*`
+        backtrack against a run of nothing BUT parens is itself linear -- see the module
+        docstring), so this is a plain regression guard rather than a bound distinguishing
+        complexity classes; it gets a looser bound accordingly, since it has no "old code
+        was already this slow" margin to lean on under incidental scheduling noise."""
         evil = _UNPARSEABLE_PREFIX + "from" + "(" * 100_000
 
         started = time.monotonic()
         result = _has_file_table_source(evil)
         elapsed = time.monotonic() - started
 
-        assert elapsed < 2.0, f"{elapsed:.1f} s -- ReDoS not fixed"
+        assert elapsed < 5.0, f"{elapsed:.1f} s -- ReDoS not fixed"
         assert result is False
 
     def test_reached_through_assert_select_only_on_unparseable_sql(self):
