@@ -22,4 +22,8 @@
   or an agent folding in a comment while live data was off, when the
   manifest shows no queries to re-send — silently erased the queries.
   Omitted now means "unchanged": the base version's bundle is carried
-  forward byte for byte; an explicit `[]` still removes it. (#2983)
+  forward byte for byte; an explicit `[]` still removes it. A bundle the
+  object store cannot return refuses the publish with `503
+  queries_unavailable` (retryable), and one that reads back empty or
+  unparseable with `422 invalid_queries` — never a version quietly
+  published without its queries. (#2983)

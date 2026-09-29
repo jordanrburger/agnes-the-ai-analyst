@@ -309,6 +309,7 @@ The full settings list and every other operation: `references/tools.md`.
 | `400 invalid_content` | Send exactly one of `html`/`markdown`; `markdown_source` only with `html`. |
 | `429 quota_exceeded` | A per-day or per-hour limit; tell the user and retry later. |
 | `503 storage_failed` | Nothing was published; retry once. |
+| `503 queries_unavailable` | The base version's live-data bundle (inherited when `queries` is omitted) could not be read; nothing was published. Retry once, or send `queries`. |
 
 Everything else: `references/errors-and-limits.md`.
 

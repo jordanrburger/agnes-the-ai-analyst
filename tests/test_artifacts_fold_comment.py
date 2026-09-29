@@ -373,7 +373,7 @@ def test_the_chat_page_reads_only_the_comment_id_from_the_url():
     deep_link = js[js.index("const _artifactId = _takeArtifactIdFromUrl();") :]
     deep_link = deep_link[: deep_link.index("initChatOnboarding(")]
     assert "const _foldCommentId = _takeFoldCommentIdFromUrl();" in deep_link
-    assert "_prefillArtifactStarter(_artifactId, _foldCommentId, sessionId)" in deep_link
+    assert "_prefillArtifactStarter(_artifactId, _foldCommentId, sessionId, _composerGenAtStart)" in deep_link
 
 
 def test_the_deep_link_pins_the_prefill_to_the_session_new_chat_created():
@@ -390,7 +390,14 @@ def test_the_deep_link_pins_the_prefill_to_the_session_new_chat_created():
     deep_link = code[code.index("const _artifactId = _takeArtifactIdFromUrl();") :]
     deep_link = deep_link[: deep_link.index("initChatOnboarding(")]
     assert ".then((sessionId) =>" in deep_link
-    assert "if (_artifactId && sessionId) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId);" in deep_link
+    assert (
+        "if (_artifactId && sessionId) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId, _composerGenAtStart);"
+        in deep_link
+    )
+    # The composer's input generation is captured BEFORE `newChat` starts —
+    # a message typed or sent during its awaits moves it, and the prefill
+    # then stands down.
+    assert deep_link.index("const _composerGenAtStart = _composerInputGen;") < deep_link.index("newChat(")
     # The old pin — "some session is current" — is gone.
     assert "if (_artifactId && currentChatId)" not in deep_link
 
@@ -419,6 +426,11 @@ def _run_prefill(
     typed: str | None = None,
     input_events: int = 0,
     current_at_call: str = "s1",
+    has_turns: bool = False,
+    in_flight: bool = False,
+    gen_before_call: int = 0,
+    gen_at_start: int = 0,
+    turn_during_fetch: bool = False,
 ) -> dict:
     """Run the shipped `_prefillArtifactStarter` under node, asked for session
     `s1` (the id `newChat` created) while `current_at_call` is open: the
@@ -434,16 +446,19 @@ def _run_prefill(
             "const ARTIFACT_STARTER_PROMPT = 'Summarize this artifact and its key numbers.';",
             "function _setComposerText(el, v) { el.value = v; }",
             "function autosizeComposer() {}",
-            "let _composerInputGen = 0;",
+            f"let _composerInputGen = {int(gen_before_call)};",
+            f"let _sessionHasTurns = {json.dumps(has_turns)};",
+            f"let _turnInFlight = {json.dumps(in_flight)};",
             "let notes = [];",
             "function _setFoldCommentNote(chatId, label) { notes.push([chatId, label]); }",
             "let release;",
             "const gate = new Promise((r) => { release = r; });",
             f"function loadFoldCommentPrefill() {{ return gate.then(() => ({json.dumps(fold)})); }}",
             _prefill_source(),
-            "_prefillArtifactStarter('shr_1', 'pct_1', 's1');",
+            f"_prefillArtifactStarter('shr_1', 'pct_1', 's1', {int(gen_at_start)});",
             "const afterStarter = ta.value;",
             f"if ({json.dumps(switch_session)}) currentChatId = 's2';",
+            f"if ({json.dumps(turn_during_fetch)}) {{ _turnInFlight = true; _sessionHasTurns = true; }}",
             f"if ({json.dumps(typed)} !== null) ta.value = {json.dumps(typed)};",
             f"_composerInputGen += {int(input_events)};",
             "release();",
@@ -483,6 +498,31 @@ def test_an_edit_undone_back_to_the_starter_still_counts_as_typing():
     starter = "Summarize this artifact and its key numbers."
     out = _run_prefill(switch_session=False, fold={"text": "Incorporate…", "label": "R"}, typed=starter, input_events=2)
     assert out["composer"] == starter
+    assert out["notes"] == []
+
+
+@pytest.mark.parametrize("state", [{"has_turns": True}, {"in_flight": True}, {"gen_before_call": 3, "gen_at_start": 0}])
+def test_a_conversation_already_used_gets_neither_starter_nor_request(state):
+    """`newChat` awaits the agent list and a sidebar refresh AFTER the
+    session is open, so the person may already have typed — or sent — a
+    message by the time the deep link's prefill runs. A session with a
+    turn, a send in flight, or a composer touched since `newChat` started
+    (`_composerInputGen` moved past the value captured then) is theirs:
+    nothing is pre-filled."""
+    out = _run_prefill(switch_session=False, fold={"text": "Incorporate…", "label": "R"}, **state)
+    assert out["afterStarter"] == ""
+    assert out["composer"] == ""
+    assert out["notes"] == []
+
+
+def test_a_turn_started_while_the_comment_loaded_wins():
+    """The starter went in; the person sent something (the composer was
+    re-filled with the starter text by, say, history recall) before the
+    comment fetch returned: no request lands on a conversation under way."""
+    fold = {"text": "Incorporate…", "label": "R"}
+    out = _run_prefill(switch_session=False, fold=fold, turn_during_fetch=True)
+    assert out["afterStarter"] == "Summarize this artifact and its key numbers."
+    assert out["composer"] == "Summarize this artifact and its key numbers."
     assert out["notes"] == []
 
 
@@ -676,6 +716,8 @@ def _note_harness(steps: str) -> dict:
             "function autosizeComposer() {}",
             "let _foldCommentNote = null;",
             "let _composerInputGen = 0;",
+            "let _sessionHasTurns = false;",
+            "let _turnInFlight = false;",
             f"const REQUEST = {json.dumps(REQUEST_TEXT)};",
             "function loadFoldCommentPrefill() { return Promise.resolve({ text: REQUEST, label: 'Round 1' }); }",
             fn("_setComposerText"),
@@ -683,7 +725,7 @@ def _note_harness(steps: str) -> dict:
             fn("_syncFoldCommentNote"),
             fn("_prefillArtifactStarter"),
             fn("fillComposer"),
-            "_prefillArtifactStarter('shr_1', 'pct_1', 's1');",
+            "_prefillArtifactStarter('shr_1', 'pct_1', 's1', 0);",
             "await new Promise((r) => setTimeout(r, 0));",
             "const landed = { composer: ta.value, note: span.textContent, pinned: !!_foldCommentNote };",
             steps,

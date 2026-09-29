@@ -99,7 +99,10 @@ def test_the_deep_link_prefills_but_never_sends():
     # tests/test_artifacts_fold_comment.py; without one the starter is as before.)
     # Pinned to the id `newChat` resolves with — the session it created —
     # not to whatever conversation is current once its awaits settle.
-    assert "if (_artifactId && sessionId) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId);" in deep_link
+    assert (
+        "if (_artifactId && sessionId) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId, _composerGenAtStart);"
+        in deep_link
+    )
 
 
 def test_css_uses_design_tokens_only():

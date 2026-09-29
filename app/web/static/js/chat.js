@@ -1372,8 +1372,15 @@ const ARTIFACT_STARTER_PROMPT = "Summarize this artifact and its key numbers.";
  *  tell an untouched starter from a draft edited and undone back to the
  *  same words. A comment that cannot be read yields no request, and the
  *  starter simply stays. */
-function _prefillArtifactStarter(artifactRef, commentId, sessionId) {
+function _prefillArtifactStarter(artifactRef, commentId, sessionId, inputGenAtStart) {
   if (!sessionId || currentChatId !== sessionId) return;
+  // `newChat` awaited the agent list and a sidebar refresh with the
+  // composer live: a conversation that already has a turn, a send in
+  // flight, or a composer touched since `newChat` started (its input
+  // generation moved past `inputGenAtStart`, captured before the call) is
+  // the person's — nothing is pre-filled over it.
+  if (_sessionHasTurns || _turnInFlight) return;
+  if (Number.isInteger(inputGenAtStart) && _composerInputGen !== inputGenAtStart) return;
   const ta = $("chat-input");
   if (!ta || ta.value.trim()) return;
   _setComposerText(ta, ARTIFACT_STARTER_PROMPT);
@@ -1382,8 +1389,10 @@ function _prefillArtifactStarter(artifactRef, commentId, sessionId) {
   if (!commentId) return;
   const untouched = _composerInputGen;
   loadFoldCommentPrefill(artifactRef, commentId).then((fold) => {
-    // Still the conversation the request was asked for, still untouched.
+    // Still the conversation the request was asked for, still untouched,
+    // still not under way.
     if (!fold || currentChatId !== sessionId) return;
+    if (_sessionHasTurns || _turnInFlight) return;
     if (_composerInputGen !== untouched) return;
     if (ta.value.trim() !== ARTIFACT_STARTER_PROMPT) return;
     _setComposerText(ta, fold.text);
@@ -14676,12 +14685,16 @@ if (_recoveredDraftAttachments.length) {
   const _foldCommentId = _takeFoldCommentIdFromUrl();
   if ((_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession) {
     hideCapabilities();
+    // Captured before `newChat` starts: anything typed or sent during its
+    // awaits moves the composer's input generation, and the prefill below
+    // then stands down instead of overwriting the person's conversation.
+    const _composerGenAtStart = _composerInputGen;
     newChat(_artifactId ? null : _agentSlug || null, _artifactId || null)
       // The conversation is open and its "Discussing" line drawn (from the
       // created row); offer the first question without sending it.
       // Pinned to the session `newChat` created, not to whatever is current
       // once its awaits settle — the reader may have opened another chat.
-      .then((sessionId) => { if (_artifactId && sessionId) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId); })
+      .then((sessionId) => { if (_artifactId && sessionId) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId, _composerGenAtStart); })
       .catch((err) => {
         console.error("chat: could not start a session for this deep link", err);
         if (!handleExpiredSession(err) && window.appToast) {

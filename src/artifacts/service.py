@@ -1349,30 +1349,41 @@ class ArtifactsService:
 
         ``None`` ONLY for a base version whose ``queries_key`` is absent. A
         key the object store cannot return (or raises on) is
-        ``queries_unavailable`` (503, retryable) and an unparseable document
-        is ``invalid_queries`` (422): both refuse the publish, because a
-        version written without the bundle would have lost it for good —
-        send a bundle with the version to replace it.
+        ``queries_unavailable`` (503, retryable); a document that does not
+        parse, or parses to NOTHING (``null``, ``[]``, ``{}``, an empty
+        ``queries`` list — a version recorded as carrying queries has a
+        non-empty bundle by construction) is ``invalid_queries`` (422).
+        Both refuse the publish, because a version written without the
+        bundle would have lost it for good — send a bundle with the version
+        to replace it, or ``[]`` to drop the queries on purpose.
         """
         from src.artifacts.queries import parse_manifest
 
         if not base.get("queries_key"):
             return None
+        number = base["number"]
         try:
-            raw = self._stored_queries(base)
-        except ArtifactError:
-            raise
+            text = self._queries_text(base)
         except Exception as exc:  # the store itself failed — not an absence
             raise QueriesUnavailable(
-                f"v{base['number']}'s queries.json could not be read from the object store",
+                f"v{number}'s queries.json could not be read from the object store",
                 hint="retry, or send this version's queries bundle",
             ) from exc
-        if raw is None:
+        if text is None:
             raise QueriesUnavailable(
-                f"v{base['number']}'s queries.json is missing from the object store",
+                f"v{number}'s queries.json is missing from the object store",
                 hint="retry, or send this version's queries bundle",
             )
-        return parse_manifest(raw)
+        hint = "send this version's queries bundle to replace it, or [] to drop the queries"
+        try:
+            manifest = parse_manifest(json.loads(text))
+        except ValueError as exc:
+            raise ArtifactError("invalid_queries", 422, f"v{number}'s queries.json could not be read", hint=hint) from exc
+        if not manifest:
+            raise ArtifactError(
+                "invalid_queries", 422, f"v{number}'s queries.json is recorded but declares no queries", hint=hint
+            )
+        return manifest
 
     def _validate_queries(self, queries: Any, *, remote_allowed: bool) -> Manifest | None:
         """Validate a bundle's ``queries.json``, or ``None`` when it has none.

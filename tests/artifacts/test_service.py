@@ -1717,6 +1717,39 @@ def test_an_unparseable_base_bundle_is_invalid_queries_not_silently_dropped(svc,
     assert v2["number"] == 2
 
 
+@pytest.mark.parametrize("stored", [b"null", b"[]", b"{}", b'{"schema": 1, "queries": []}'])
+def test_a_base_bundle_that_parses_to_nothing_is_invalid_queries_not_no_bundle(svc, store, catalog, stored):
+    """A base row WITH a `queries_key` inherits a NON-EMPTY manifest. Bytes
+    that decode to `null`, an empty list or an empty document are not "no
+    bundle" — a version was recorded as carrying queries — so the publish is
+    refused (422) rather than quietly published without them."""
+    pub = _create(svc, queries=_QUERIES)
+    v1 = svc.repo.get_version(pub["id"], 1)
+    store.objects[v1["queries_key"]] = stored
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub)
+    assert exc.value.code == "invalid_queries" and exc.value.status == 422
+    assert svc.repo.get_version(pub["id"], 2) is None
+
+
+def test_every_coded_error_is_in_the_code_status_catalog():
+    """`CODE_STATUS` is what the CLI and MCP map a code back to a status
+    with; a `_Coded` subclass missing from it answers with the wrong
+    status over those boundaries."""
+    from src.artifacts import errors
+
+    def subclasses(cls):
+        for sub in cls.__subclasses__():
+            yield sub
+            yield from subclasses(sub)
+
+    coded = {cls for cls in subclasses(errors._Coded) if cls.__module__ == errors.__name__}
+    assert coded, "no _Coded subclasses found"
+    for cls in coded:
+        assert errors.CODE_STATUS.get(cls.CODE) == cls.STATUS, f"{cls.__name__} ({cls.CODE}) is not in CODE_STATUS"
+    assert errors.CODE_STATUS["queries_unavailable"] == 503
+
+
 def test_the_base_row_is_read_once_so_a_deletion_in_between_cannot_drop_the_bundle(svc, store, catalog, monkeypatch):
     """The row that passed `base_version` validation is the row whose bundle
     is inherited. Read twice, a non-head base deleted between the reads

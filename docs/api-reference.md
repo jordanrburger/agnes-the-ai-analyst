@@ -3734,7 +3734,10 @@ translation every surface (REST, reader host, CLI, MCP) shares:
 `quota_exceeded` 429, `too_large` 413, `anchor_not_found` 422,
 `invalid_state` 409, `external_access_denied` 403, `password_required` 401,
 `password_wrong` 403, `design_system_invalid` 422, `invalid_content` 400,
-`build_failed` 422, `storage_failed` 503, `insufficient_level` 403. An
+`build_failed` 422, `storage_failed` 503, `queries_unavailable` 503 (a
+version published without `queries` inherits its base version's bundle,
+and that bundle could not be read from the object store — retry, or send
+one), `insufficient_level` 403. An
 unconfigured object store on an otherwise-Postgres instance answers a clean
 `503 storage_unavailable` rather than crashing — the startup guard already
 refuses `artifacts.enabled: true` without a bucket, so this only fires

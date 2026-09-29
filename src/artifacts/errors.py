@@ -238,6 +238,7 @@ CODE_STATUS: dict[str, int] = {
         InvalidContent,
         BuildFailed,
         StorageFailed,
+        QueriesUnavailable,
         InsufficientLevel,
     )
 }
