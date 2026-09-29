@@ -5116,7 +5116,15 @@ def _approval_decisions_written(handle) -> list[dict]:
 
 
 async def _pump_one_approval_request(mgr: ChatManager, live, *, request_id: str = "appr-1"):
-    """Run the pump over a single approval_request frame and stop."""
+    """Run the pump over a single approval_request frame and stop.
+
+    ``pending_approvals`` going non-empty is not "the frame is handled": the
+    pump registers the card BEFORE the fan-out it awaits, and only after that
+    does ``_resolve_if_unattended`` write the ``unattended`` decision. Cancelling
+    on the first flag cut that tail off on a loaded CI runner and flaked
+    ``test_agent_api_one_shot_denies_approval_immediately`` with ``[] == [...]``.
+    Wait for ``pump_parked`` too — the pump back at the top of its loop.
+    """
     pump = asyncio.create_task(mgr._pump_subprocess_to_ws(live))
     live.handle.emit(
         {
@@ -5129,6 +5137,7 @@ async def _pump_one_approval_request(mgr: ChatManager, live, *, request_id: str 
         }
     )
     await _wait_until(lambda: bool(live.pending_approvals))
+    await _wait_until(lambda: pump.done() or live.handle.pump_parked)
     pump.cancel()
     try:
         await pump
