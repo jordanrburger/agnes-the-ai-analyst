@@ -165,26 +165,19 @@ document on one side, a conversation about it on the other. On that page:
 - **Pick** stages what you click: a card, a table row, a chart or one bar
   of it (a chart made with Chart.js or ECharts names the bar's series,
   label and value). **Region** stages what you drag a box around: the text
-  inside it, the charts it covers and the data they are bound to. Nothing
-  is staged unless you are clicking or dragging yourself — the document's
-  own code cannot stage or swap a chip for you.
+  inside it and the data the charts and cards it covers are bound to.
+  Nothing is staged unless you are clicking or dragging yourself — the
+  document's own code cannot stage or swap a chip for you.
 - **What a chip shows** is exactly what will go with your question: the
-  text (an excerpt, with **Show all** when it is long), the name of each
-  data query the element is bound to, and a thumbnail of every chart
-  image. {{ brand }} sees a chart image as a picture; the numbers it
-  answers from are the live data the page shows — always the artifact's
-  current version's data, read on the server, never the picture. When you
-  are looking at an older version, {{ brand }} is told that those numbers
+  text (an excerpt, with **Show all** when it is long), the chart's series
+  and value when you picked one, and the name of each data query the
+  element is bound to. A chart pick carries the chart's series, label and
+  value and its bound data — not a picture of the chart. The numbers
+  {{ brand }} answers from are the live data the page shows — always the
+  artifact's current version's data, read on the server. When you are
+  looking at an older version, {{ brand }} is told that those numbers
   belong to the current version and answers figures printed in that
-  version from the document text. A chart drawn as an SVG (d3 and the
-  like) is not sent as a picture — its text and its bound data go instead
-  and the chip says the image is unavailable; the same happens for a chart
-  that could not be captured (some 3D scenes) or that is too large to send
-  with one question, and the rest of the selection still goes. A chart
-  image that is listed with your question but did not fit into the same
-  delivery as an earlier file you attached reaches {{ brand }} with the
-  next question; a chart too large to send at all is dropped and reported
-  as unavailable.
+  version from the document text.
 - The page brings back your latest conversation for the version you are
   viewing. **New conversation** starts a fresh one; the old one is kept as
   it is, and is the one you find again until the new one has a message.

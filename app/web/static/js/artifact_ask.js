@@ -24,8 +24,7 @@
  *     Pick / Region), checks the shape and re-caps every field (the helper
  *     caps too; a forged message need not). A selection is only STAGED as
  *     a text-only chip (`textContent`, never markup — an excerpt, the bound
- *     query, "chart image attached" or "image unavailable"); an image sits
- *     in this page's memory and nothing is sent, run or charged until the
+ *     query, the chart hit); nothing is sent, run or charged until the
  *     reader presses Send in this trusted panel. Parent → frame messages
  *     (`ask-mode`) use targetOrigin "*": the sandboxed frame's origin is
  *     null, so no named origin can address it, and the message carries
@@ -87,7 +86,6 @@
   var chipText = $("ask-selection-text");
   var chipMore = $("ask-selection-more");
   var chipFull = $("ask-selection-full");
-  var chipImages = $("ask-selection-images");
   var chipClear = $("ask-selection-clear");
   var form = $("ask-form");
   var composer = $("ask-composer");
@@ -206,10 +204,9 @@
   }
 
   /* The chip: the panel's description of what is staged, as `textContent`
-     and `src` only. What rides with the question is on screen before
-     Send: every staged image as a thumbnail (a data URL — the page CSP
-     allows `img-src data:`), and the FULL text behind "Show all" when the
-     excerpt cut it. */
+     only. What rides with the question is on screen before Send — the
+     bound query names, the chart hit, and the FULL text behind "Show all"
+     when the excerpt cut it. */
   var chipExpanded = false;
 
   function renderChip() {
@@ -227,17 +224,6 @@
     if (chipFull) {
       chipFull.textContent = cut ? d.full : "";
       chipFull.hidden = !(cut && chipExpanded);
-    }
-    if (chipImages) {
-      chipImages.replaceChildren();
-      d.images.forEach(function (src, i) {
-        var img = document.createElement("img");
-        img.className = "ask-selection__thumb";
-        img.setAttribute("alt", "Staged chart image " + (i + 1));
-        img.setAttribute("src", src);
-        chipImages.appendChild(img);
-      });
-      chipImages.hidden = !d.images.length;
     }
     chip.hidden = !staged;
   }

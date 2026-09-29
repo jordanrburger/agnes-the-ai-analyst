@@ -1718,9 +1718,6 @@ def test_ask_helper_bounds_every_field_it_posts():
     assert "var MAX_KEY = 200;" in js
     assert "var MAX_QUERIES = 10;" in js
     assert "var MAX_SECTION = 200;" in js
-    assert "var MAX_IMAGE_BYTES = 1.5 * 1024 * 1024;" in js
-    assert "var MAX_REGION_IMAGES = 3;" in js
-    assert "var MAX_SIDE = 2048;" in js
     assert 'post({ type: "ask-select", exact: exact, prefix: prefix, suffix: suffix });' in js
     assert "post(pickMessage({" in js
     assert "post(regionMessage({" in js
@@ -1732,24 +1729,23 @@ def test_ask_helper_bounds_every_field_it_posts():
     assert "ask-error" not in js and "spike" not in js
 
 
-def test_ask_helper_makes_images_only_from_canvases():
-    """Canvas charts capture via ``toDataURL``; an inline SVG is not
-    rasterised at all; the overlay is a fixed div in this frame; Escape
-    abandons a drag."""
+def test_ask_helper_makes_no_image_of_any_kind():
+    """Chart picks carry the chart's series, label and value and the bound
+    data — never a picture: no canvas read-back, no serialiser, no `data:`
+    image. The overlay is a fixed div in this frame; Escape abandons a
+    drag."""
     js = _code(STATIC / "ask-helper.js")
-    # An inline SVG is never rasterised here — no serialiser, no data: SVG
-    # image, no clone; it ships text + bindings and says so.
     for forbidden in (
+        "toDataURL",
+        "getImageData",
         "XMLSerializer",
-        "data:image/svg+xml",
+        "data:image/",
         "cloneNode(true)",
-        "encodeSvg",
-        "allowlistTree",
         "new Image(",
+        "image_error",
+        "images",
     ):
         assert forbidden not in js, forbidden
-    assert 'return Promise.resolve({ error: "svg_not_captured" });' in js
-    assert "function captureScale(w, h)" in js and "var MAX_PIXELS = 2048 * 2048;" in js
     assert "position:fixed;inset:0;z-index:2147483647;cursor:crosshair" in js
     assert 'if (e.key === "Escape" && dragFrom) { cancelDrag(); }' in js
 

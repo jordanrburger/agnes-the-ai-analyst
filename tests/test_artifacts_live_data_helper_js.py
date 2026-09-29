@@ -488,6 +488,6 @@ def test_bind_marks_an_element_with_its_query_and_row_key():
     assert result["card"] == {"data-agnes-query": "kpis", "data-agnes-key": "42"}
     assert (result["plainQuery"], result["plainKey"]) == (64, 200)
     assert result["rebound"] == {}
-    # A rebind to another query without a key drops the earlier key (Devin on #3026).
+    # A rebind to another query without a key drops the earlier key.
     assert result["stale"] == {"data-agnes-query": "revenue_by_region"}
     assert result["nothing"] is True

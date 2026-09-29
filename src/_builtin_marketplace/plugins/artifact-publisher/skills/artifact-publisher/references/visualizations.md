@@ -44,26 +44,16 @@ which is why pages with per-reader live data get an extra security review
   heading), put the underlying numbers in an adjacent `<table>`, and send
   them in `markdown_source` too.
 - **Bind charts and cards to their query (Ask Agnes).** A reader can click
-  a chart or drag a box in the companion page and send it with a question;
-  the server resolves the rows itself, but only from a bound name. Put
+  a chart or drag a box in the companion page and send it with a question
+  — the chart's series, label and value plus its bound data, never a
+  picture of it; the server resolves the rows itself, but only from a
+  bound name. Put
   `data-agnes-query="<query name>"` on every chart canvas/container, KPI
   card and table that shows live data, and `data-agnes-key="<row key>"` on
   anything that shows one row (a card, a `<tr>`, an SVG bar's `<g>`) — or
   call `Agnes.bind(el, name, key?)` when the live-data helper is loaded.
   Chart.js and cartesian ECharts charts name the clicked bar on their own;
   a hand-rolled SVG needs the key on each bar's group.
-- **WebGL: keep the drawing buffer.** The companion page captures a chart
-  as a PNG from the canvas; a WebGL context created without
-  `preserveDrawingBuffer: true` (Three.js's default) reads back blank and
-  the reader gets "image unavailable". Pass `{ preserveDrawingBuffer: true }`
-  to the renderer/context when the scene is something a reader might ask
-  about. **Inline SVG charts are not captured as images** (d3, ECharts'
-  `renderer: 'svg'`, hand-drawn SVG): the reader's question carries their
-  text and their binding, and the chip says "image unavailable". For a
-  chart the reader may want to show to Agnes, use a canvas renderer
-  — Chart.js, or ECharts' default `renderer: 'canvas'` — or bind the SVG
-  to its query (`data-agnes-query`) so the numbers ride even without a
-  picture.
 - **Verify after publishing.** Open the published link and confirm the
   visualization rendered with no CSP error in the browser console — a wrong
   `/_static/` name or a stray `https://` URL fails silently for the author

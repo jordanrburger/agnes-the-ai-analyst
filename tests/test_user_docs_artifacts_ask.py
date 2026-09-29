@@ -1,11 +1,12 @@
 """The SHIPPED user guide (``app/user_docs/artifacts.md``, served at
 ``/documentation``) describes the companion page's Pick and Region
 selections (Ask Agnes phase 3) in the same terms the page uses — the four
-Select modes, what a chip shows, that a chart image reaches the model as a
-picture while the numbers come from the server, that nothing is staged
-without the reader's own click or drag, that an image may be dropped as
-too large — and carries the authoring note on ``data-agnes-query`` /
-``Agnes.bind``. Wording pins, so the guide and the feature move together."""
+Select modes, what a chip shows, that a chart pick carries the chart's
+series/label/value and bound data while the numbers come from the server,
+that nothing is staged without the reader's own click or drag — and
+carries the authoring note on ``data-agnes-query`` / ``Agnes.bind``.
+Wording pins, so the guide and the feature move together. Chart pictures
+are out of scope: the guide must not promise them."""
 
 from __future__ import annotations
 
@@ -21,6 +22,10 @@ def _ask_section() -> str:
     return text[start:end]
 
 
+def _flat(section: str) -> str:
+    return " ".join(section.split())
+
+
 def test_the_guide_names_the_four_select_modes_and_what_each_stages():
     section = _ask_section()
     assert "**Select** starts at **Text**" in section
@@ -30,37 +35,35 @@ def test_the_guide_names_the_four_select_modes_and_what_each_stages():
     assert "one bar" in section and "Chart.js or ECharts" in section
 
 
-def test_the_guide_says_what_a_chip_shows_and_how_an_image_reaches_the_model():
-    section = _ask_section()
-    assert "**What a chip shows**" in section
-    assert "**Show all**" in section
-    assert "name of each\n  data query" in section or "name of each data query" in section
-    assert "thumbnail of every chart" in section
-    assert "sees a chart image as a picture" in section
-    flat = " ".join(section.split())
-    assert "always the artifact's current version's data, read on the server, never the picture" in flat
+def test_the_guide_says_what_a_chip_shows_and_where_the_numbers_come_from():
+    flat = _flat(_ask_section())
+    assert "**What a chip shows**" in flat
+    assert "**Show all**" in flat
+    assert "the chart's series and value when you picked one" in flat
+    assert "the name of each data query the element is bound to" in flat
+    assert (
+        "A chart pick carries the chart's series, label and value and its bound data — not a picture of the chart"
+        in flat
+    )
+    assert "always the artifact's current version's data, read on the server" in flat
     # Round-2 decision: an older version's page shows the CURRENT version's live data, and the guide says so.
     assert (
         "When you are looking at an older version, {{ brand }} is told that those numbers belong to the current version"
         in flat
     )
     assert "answers figures printed in that version from the document text" in flat
-    assert "too large to send" in section and "unavailable" in section
-    flat = " ".join(section.split())
-    assert "A chart drawn as an SVG (d3 and the like) is not sent as a picture" in flat
-    assert (
-        "did not fit into the same delivery as an earlier file you attached reaches {{ brand }} with the next question"
-        in flat
-    )
-    assert "a chart too large to send at all is dropped and reported as unavailable" in flat
+
+
+def test_the_guide_promises_no_chart_picture():
+    flat = _flat(_ask_section()).lower()
+    for promise in ("thumbnail", "chart image", "sent as a picture", "sees a chart image"):
+        assert promise not in flat, promise
 
 
 def test_the_guide_promises_nothing_is_staged_without_the_readers_own_gesture():
-    section = _ask_section()
-    assert "Nothing\n  is staged unless you are clicking or dragging yourself" in section or (
-        "Nothing is staged unless you are clicking or dragging yourself" in section
-    )
-    assert "cannot stage or swap a chip for you" in section
+    flat = _flat(_ask_section())
+    assert "Nothing is staged unless you are clicking or dragging yourself" in flat
+    assert "cannot stage or swap a chip for you" in flat
 
 
 def test_the_guide_tells_authors_how_to_bind_charts_to_their_data():

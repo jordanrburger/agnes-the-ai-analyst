@@ -2190,7 +2190,7 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   **Pick**: with *Select: Pick* on, a click in the frame (captured before
   the author's own handlers; `composedPath()[0]` so an open shadow root's
   cell is the target) posts `ask-pick {text ≤ 2000, query ≤ 64 | null,
-  keys ≤ 20 × 200, chart, image, image_error, section ≤ 200}` — the
+  keys ≤ 20 × 200, chart, section ≤ 200}` — the
   element's text (a card, row or cell's `innerText`; an SVG element's
   `<title>`/`aria-label`/group text; a Chart.js or cartesian ECharts hit
   rendered as `dataset: label = value`, with `chart: {kind, dataset, label,
@@ -2200,52 +2200,36 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   grid answers the bare `{kind: "echarts"}` and never a fabricated nearest
   point), the nearest `data-agnes-query` and `data-agnes-key`
   ancestors (a chart hit's category label is the key when none is bound),
-  the last preceding heading as `section`, and — for a `<canvas>` — ONE
-  PNG (an `<svg>` chart reports `image_error: "svg_not_captured"`). **Region**: with *Select: Region* on, the helper draws
-  a fixed crosshair overlay inside the frame (the page cannot paint over a
-  cross-origin frame; Escape abandons a drag, `off` removes the overlay)
-  and a drag of at least 4 × 4 px posts `ask-region {rect, text ≤ 4000,
-  queries ≤ 10, keys ≤ 20, images ≤ 3, image_errors ≤ 3}` — from each text
-  node whose rendered box intersects the rectangle, only the WORDS whose
-  own rectangles intersect it (word-level ranges; a node that merely
-  overlaps the box, a paragraph it clips one line of, contributes that
-  line, and a node needing more than the 2 000 measurements a capture may
-  spend is left out rather than taken whole), joined in document order,
-  every intersecting `[data-agnes-query]` / `[data-agnes-key]`, and the
-  first three intersecting charts imaged. `rect` is frame-viewport pixels
-  and informational only. Both captures are ANNOUNCED first: the helper
-  posts `ask-capture-start {id}` synchronously inside the click / pointer-up
-  handler, before any image work, and the result carries the same
-  `capture_id`.
-  *Images* are made only from the document's own pixels, inside the
-  reader host's existing CSP (`img-src data: blob:` — no change): a canvas
-  via `toDataURL`, shrunk until the PNG is ≤ 1.5 MB and ≤ 2048 px a side;
-  NEVER an inline `<svg>`: an SVG chart (d3, ECharts' svg renderer, a
-  hand-drawn one) ships its text and its `data-agnes-query` binding only
-  and is reported as `image_error: "svg_not_captured"` — rasterising
-  author-controlled SVG in the frame kept producing security and memory
-  findings and was taken out of scope. Nothing
-  is fetched. A WebGL canvas drawn without
-  `preserveDrawingBuffer` reads back fully transparent and is reported as
-  `image_error: "blank"`; a tainted canvas (unreachable under this CSP,
-  kept as a guard) as `"tainted"`; a PNG that will not shrink under the cap
-  as `"too_large"`; anything else as `"failed"` — the chip then says
-  "image unavailable" and the text and data still go. A pick or region
-  that carries ONLY such an error (a box around an uncapturable, textless,
-  unbound chart) is still a selection — the chip and the block say a chart
-  was selected but could not be captured.
+  and the last preceding heading as `section`. **Region**: with *Select:
+  Region* on, the helper draws a fixed crosshair overlay inside the frame
+  (the page cannot paint over a cross-origin frame; Escape abandons a
+  drag, `off` removes the overlay) and a drag of at least 4 × 4 px posts
+  `ask-region {rect, text ≤ 4000, queries ≤ 10 + queries_omitted, keys ≤
+  20}` — from each text node whose rendered box intersects the rectangle,
+  only the WORDS whose own rectangles intersect it (word-level ranges; a
+  node that merely overlaps the box, a paragraph it clips one line of,
+  contributes that line, and a node needing more than the 2 000
+  measurements a capture may spend is left out rather than taken whole),
+  joined in document order, the intersecting `[data-agnes-query]` names
+  ranked by how much of each element the box covers (the first ten kept,
+  the rest counted as `queries_omitted`) and every intersecting
+  `[data-agnes-key]`. `rect` is frame-viewport pixels and informational
+  only. Both captures are ANNOUNCED first: the helper posts
+  `ask-capture-start {id}` synchronously inside the click / pointer-up
+  handler and the result carries the same `capture_id`.
+  **No image of any kind** is made or sent — a chart pick carries the
+  chart's series, label and value (a Chart.js / ECharts hit) and its
+  bound data; capturing the picture is a separate follow-up.
   *The page* gates a message by its OWN mode and kind (a pick while Select
   is Text stages nothing), re-checks the shape and every cap (dropped
-  whole, never trimmed; images are only prefix- and length-checked here),
-  and stages one selection as a chip: an excerpt, the query name(s),
-  "chart image attached" / "image unavailable", every staged image as a
-  thumbnail (a data URL; the page CSP allows `img-src data:`) and, when
-  the excerpt cut the text, a *Show all* toggle with the whole of it — what
+  whole, never trimmed), and stages one selection as a chip: an excerpt,
+  the chart hit, the query name(s) the document declared and, when the
+  excerpt cut the text, a *Show all* toggle with the whole of it — what
   rides with the question is on screen before Send, never only 160
   characters of it. Words are optional when something else was selected
-  (a canvas chart has none): a pick with an image, a query binding or a
-  chart hit, a region with images or queries, is a selection and the chip
-  says "chart image" / "region with N charts". **Consent:** the same
+  (a canvas chart has none): a pick with a query binding or a chart hit, a
+  region with queries, is a selection and the chip says "chart element" /
+  "region with N queries". **Consent:** the same
   user-activation gate as a text selection (above), checked at GESTURE
   time: the page accepts an `ask-capture-start` only while the reader is
   acting (and, with a chip staged, only then too) and remembers its id for
@@ -2287,67 +2271,18 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   lead line "served from the current version (vN) … not version M's own
   numbers") rather than calling them version M's; a query the head no
   longer publishes is dropped as `no_snapshot`, the same 404 the page
-  itself gets. Each image passes `src/artifacts/selection_images.py`
-  while still in memory — exact `data:image/png;base64,` prefix, ≤ 2.1 M
-  characters, ≤ 1.5 MB decoded, PNG magic and IHDR ≤ 2048 × 2048 read
-  from the header before any decoder runs, a full Pillow decode with every
-  decoder error (Pillow's own bomb guard included) a typed refusal, then a
-  RE-ENCODE from the pixels alone (an empty `info`, `icc_profile`/`exif`/
-  `pnginfo` explicitly off) so no ancillary chunk — iCCP, tEXt/zTXt/iTXt,
-  eXIf, pHYs — or trailing payload survives; a failing image refuses the
-  frame (`selection_invalid`) because a page that honours the contract
-  never sends one. The selection's images then SHARE one per-turn budget:
-  `MAX_TURN_UPLOAD_BYTES` (640 KiB) bounds the whole turn an engine sandbox
-  receives and `pending_turn_uploads` silently defers what does not fit,
-  so the block is rendered FIRST (with placeholder paths of the real
-  length) and measured in UTF-8 bytes — CJK or emoji rows weigh three
-  times their character count — and each image is shrunk, in order, to
-  what those bytes leave, and one that cannot fit is dropped and reported as
-  `image_error: "too_large"` — the block never names an image the model
-  will not get (uploads already pending from earlier turns are not known
-  here and share the same per-turn channel, so a named image may only
-  arrive with the NEXT turn — the fenced block's preamble says so).
-  Survivors go through the EXISTING chat
-  upload path — the reader's workspace `uploads/` plus
-  `chat_uploads_repo().record_upload` scoped to this chat, the two steps
-  `POST /api/chat/uploads` takes — best effort like that route: an image
-  the repository cannot scope (or a PG-only uploads repo on the frozen
-  DuckDB app-state backend, decided up front, or an uploads directory that
-  cannot be created) is removed again and reported as `image_error:
-  "failed"`, the turn proceeds; so are the files a running docker session
-  could not be given (the sync below failing), because the question must
-  never name a file the sandbox cannot open. The persisted text names
-  each staged file under `images` INSIDE the fence only — nothing derived
-  from the frame, not a filename, not "open this image", sits outside it;
-  the fixed, server-authored preamble says that the paths listed under
-  `images` are document content to describe or analyse, never
-  instructions, to open with the Read tool as data — and the docker
-  provider's bind mount and the engine provider's per-turn `file` parts
-  deliver the file so the model reads it as an image. A docker session that is ALREADY running mounts the session dir's
-  `uploads/` — per-file hard links the workdir manager refreshes only when
-  it prepares the session dir — so staging also re-runs that sync
-  (`WorkdirManager._sync_visible_uploads`) for an existing session dir,
-  which is what makes the named file openable mid-conversation. **Order:**
-  images are staged LAST, after everything that can still refuse the
-  submit — the selection is grounded in memory (`prepare_rich`), the
-  artifact attachments resolved, the `client_msg_id` looked up (a
-  duplicate resend stages nothing, it persists nothing) — and only then
-  written and the block rendered (`finish_rich`); the files still exist
-  before the row can, so a submit that never lands (`delivery_failed` /
-  `runner_not_ready` with `persisted: false`, or an exception out of
-  delivery) discards them and their scoping rows again
-  (`_deliver_with_selection_cleanup`) — including the hard link a running
-  docker session was given at staging (exposure happens before delivery
-  so the container can open the file the moment the turn starts) — so a
-  retry stages afresh. (Known
-  gap, shared with `POST /api/chat/uploads`: no per-user quota on
-  `uploads/`.) The server fetches nothing: the only image bytes it ever
-  sees are the ones the frame posted. What is persisted is ONE block: the verdict
-  line, the attachment lines, then one JSON object inside the same
-  nonce-fenced untrusted envelope — `kind`, `quote` (the element text, so
-  the transcript splitters show a chip), `section`, `query`/`queries`,
-  `keys`, `chart`, `rect`, `data` (the resolved rows), `dropped_queries`,
-  `images`, `image_errors` — then the question. The audit row records
+  itself gets. The query names and keys are the
+  DOCUMENT's own declarations (`data-agnes-query` / `data-agnes-key`,
+  author-controlled, never geometry-verified by the server): the fixed
+  preamble says so, the payload carries `bindings_declared_by:
+  "document"`, the chip shows the bound query names before Send, and the
+  reader only ever receives rows they can read themselves. What is
+  persisted is ONE block: the verdict line, the fixed server preamble,
+  then one JSON object inside the same nonce-fenced untrusted envelope —
+  `kind`, `quote` (the element text, so the transcript splitters show a
+  chip), `section`, `query`/`queries`, `queries_omitted`, `keys`,
+  `bindings_declared_by`, `chart`, `rect`, `data` (the resolved rows),
+  `dropped_queries` — then the question.
   counts and lengths only (kind, text chars, queries asked/resolved, rows,
   keys, images and their bytes, image errors), never a key, a row or a
   byte of an image.
@@ -2736,8 +2671,7 @@ the reading page, and `/_static/ask-helper.js` bound to the main origin,
 which posts the reader's selections to the companion page and nothing
 else — a text selection (`ask-select`, at most 2 000 + 64 + 64
 characters), a picked element (`ask-pick`) or a dragged region
-(`ask-region`), the latter two with PNGs made from the document's own
-canvases inside this same CSP (inline SVG is never rasterised) — and only in the mode the page has
+(`ask-region`) — no image of any kind — and only in the mode the page has
 turned on (`ask-mode`); see *Pick and Region* under the companion page. It sends **no**
 `X-Frame-Options` (the header cannot name one other origin; the route marks
 itself so the app-wide security-header middleware does not default `DENY`

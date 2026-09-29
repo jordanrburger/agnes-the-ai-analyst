@@ -207,11 +207,7 @@ def _seed_transcript(api, chat_id: str) -> list[tuple[str, str]]:
     rows = [
         ("user", "Selection from the document — verified …\nquote: grew 12 %\n\nWhy did it grow?"),
         ("assistant", "Because enterprise deals closed in Q3."),
-        # A pick that staged a chart image, scoped to the companion chat.
-        (
-            "user",
-            'Selection … {"images": ["uploads/artifact-selection-20260929-100000-abcdef01-1.png"]}\n\nAnd the EU?',
-        ),
+        ("user", "And the EU?"),
         ("assistant", "Flat."),
     ]
     for role, content in rows:
@@ -224,11 +220,6 @@ def test_open_in_full_chat_copies_the_whole_transcript_into_a_new_discuss_sessio
     assert created.status_code == 201, created.text
     companion_id = created.json()["id"]
     rows = _seed_transcript(api, companion_id)
-    from src.repositories import chat_uploads_repo
-
-    chat_uploads_repo().record_upload(
-        owner_email=READER["email"], chat_id=companion_id, filename="artifact-selection-20260929-100000-abcdef01-1.png"
-    )
 
     resp = _open_full(api, companion_id)
     assert resp.status_code == 201, resp.text
@@ -266,14 +257,7 @@ def test_open_in_full_chat_copies_the_whole_transcript_into_a_new_discuss_sessio
     audits = [a for a in api["state"]["audits"] if a["action"] == "chat.session.open_in_full_chat"]
     assert len(audits) == 1
     assert audits[0]["resource"] == f"session:{new_id}"
-    assert audits[0]["params"] == {"source_session_id": companion_id, "messages": 4, "uploads_rescoped": 1}
-    # The selection image the copied message names is visible in the copy
-    # too (Devin on #3026): attached, not copied, and still in the companion.
-    from src.repositories import chat_uploads_repo
-
-    image = "artifact-selection-20260929-100000-abcdef01-1.png"
-    assert image in chat_uploads_repo().visible_filenames(READER["email"], new_id)
-    assert image in chat_uploads_repo().visible_filenames(READER["email"], companion_id)
+    assert audits[0]["params"] == {"source_session_id": companion_id, "messages": 4}
 
 
 def test_open_in_full_chat_copies_an_empty_transcript_too(api):

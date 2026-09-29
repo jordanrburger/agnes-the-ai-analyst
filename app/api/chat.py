@@ -1069,9 +1069,7 @@ async def open_in_full_chat(
         except ConcurrencyCapHit as again:
             raise _concurrency_cap_http(again) from again
 
-    def _copy() -> tuple[int, int]:
-        from app.chat.sandbox_uploads import rescope_referenced_uploads
-
+    def _copy() -> int:
         rows = _all_messages(repo, chat_id)
         for m in rows:
             repo.append_message(
@@ -1083,17 +1081,10 @@ async def open_in_full_chat(
                 model=m.model,
                 sender_email=m.sender_email,
             )
-        # The copy names what the companion's messages named — a selection
-        # image staged under the reader's uploads/ and scoped to the
-        # companion chat. Widen each such upload's visibility to the copy
-        # (the attach mechanism, no file copy) so the new chat can open it.
-        rescoped = rescope_referenced_uploads(
-            user["email"], (m.content for m in rows if m.role == "user"), s.id, source_chat_id=chat_id
-        )
-        return len(rows), rescoped
+        return len(rows)
 
     try:
-        copied, rescoped = await asyncio.to_thread(_copy)
+        copied = await asyncio.to_thread(_copy)
     except Exception as exc:
         # The target was created before the copy; a read or write failing
         # part-way must not leave a half-copied conversation in the rail (or
@@ -1108,7 +1099,7 @@ async def open_in_full_chat(
         user_id=user["id"],
         action="chat.session.open_in_full_chat",
         resource=f"session:{s.id}",
-        params={"source_session_id": chat_id, "messages": copied, "uploads_rescoped": rescoped},
+        params={"source_session_id": chat_id, "messages": copied},
     )
     return {"id": s.id, "url": f"/chat?session={s.id}", "messages_copied": copied}
 
@@ -2817,7 +2808,6 @@ async def _compose_user_msg(
     client_msg_id: str | None,
     raw_artifacts: Any = None,
     budget: _RefusalBudget | None = None,
-    staged_images: list[str] | None = None,
 ) -> str | None:
     """The text ONE ``user_msg`` frame persists — ``text`` itself, or, for a
     frame carrying a ``selection`` on an ``artifact-companion`` session, the
@@ -2825,8 +2815,7 @@ async def _compose_user_msg(
     caps re-applied, the quote verified against the BOUND version as the
     reader, rendered inside the untrusted-content fence; a ``pick`` or
     ``region`` kind — ``app.chat.artifact_selection_rich`` — also resolves
-    its bound queries as the reader and stages its validated images through
-    the chat upload path before the block is rendered), or, for a frame
+    its bound queries as the reader), or, for a frame
     carrying ``artifacts`` (the composer's "+ → Artifact" chips, on ANY
     web session), the attached-artifacts block ahead of that
     (``app.chat.artifact_attachments``: every ref resolved as the sender
@@ -2848,10 +2837,6 @@ async def _compose_user_msg(
     HTML from the object store; attaching reads the artifact rows. The
     audit rows record the verdict and lengths, or the artifact ids and a
     count — a quote or a title is content and never enters ``params``.
-
-    ``staged_images``, when given, receives the ``uploads/`` filenames a
-    pick/region wrote for this submit — the caller discards them again if
-    the submit never lands (``_deliver_with_selection_cleanup``).
     """
     if raw_selection is None and raw_artifacts is None:
         # An accepted frame all the same: it clears the socket's run of
@@ -2861,8 +2846,8 @@ async def _compose_user_msg(
         if budget is not None:
             budget.note_accepted()
         return text
-    from app.chat.artifact_attachments import AttachmentRefused
-    from app.chat.artifact_selection import SelectionRefused
+    from app.chat.artifact_attachments import AttachmentRefused, compose_attached
+    from app.chat.artifact_selection import SelectionRefused, compose_user_text
     from src.repositories import RequiresPostgresBackend
 
     async def _refuse(kind: str, message: str | None) -> None:
@@ -2884,8 +2869,6 @@ async def _compose_user_msg(
         return None
 
     def _compose() -> tuple[str, Any, list[Any]]:
-        from app.chat.artifact_attachments import parse_refs, render_attached, resolve_attachments
-        from app.chat.artifact_selection import prepare_selection
         from src.repositories import users_repo
 
         session = repo.get_session(chat_id)
@@ -2894,18 +2877,8 @@ async def _compose_user_msg(
         # an attachment. A row for them must exist for the read to be
         # theirs; without one the composers refuse below.
         user = users_repo().get_by_email(user_email) if session is not None else None
-        # ORDER (Devin on #3026): everything that can refuse the submit runs
-        # BEFORE a selection image touches the disk — the selection is
-        # grounded in memory, the attachments resolved, the duplicate
-        # `client_msg_id` looked up — and only then are the images staged
-        # (a duplicate stages nothing: it persists nothing), then rendered.
-        pending = prepare_selection(session, user, raw_selection, text)
-        attached = resolve_attachments(user, parse_refs(raw_artifacts)) if raw_artifacts is not None else []
-        lookup = getattr(repo, "get_message_by_client_msg_id", None)
-        duplicate = bool(client_msg_id) and lookup is not None and lookup(chat_id, client_msg_id) is not None
-        composed, grounded = pending.finish(user_email=user_email, chat_id=chat_id, stage=not duplicate)
-        if raw_artifacts is not None:
-            composed = render_attached(attached, composed)
+        composed, grounded = compose_user_text(session, user, raw_selection, text)
+        composed, attached = compose_attached(user, raw_artifacts, composed)
         return composed, grounded, attached
 
     try:
@@ -2942,11 +2915,9 @@ async def _compose_user_msg(
     if budget is not None:
         budget.note_accepted()
     if grounded is not None:
-        if staged_images is not None:
-            staged_images.extend(getattr(grounded, "staged_names", None) or [])
         # Verdict, lengths and counts only — a text selection's quote, a
-        # pick's keys and rows, an image's bytes are content and never
-        # enter ``params`` (each kind's ``audit_params`` keeps to that).
+        # pick's keys and rows are content and never enter ``params`` (each
+        # kind's ``audit_params`` keeps to that).
         log_safe(
             action="chat.companion_selection",
             resource=f"session:{chat_id}",
@@ -2965,39 +2936,6 @@ async def _compose_user_msg(
     return composed
 
 
-async def _deliver_with_selection_cleanup(
-    ws: WebSocket,
-    mgr: Any,
-    chat_id: str,
-    text: str,
-    *,
-    sender_email: str,
-    client_msg_id: str | None,
-    staged_images: list[str],
-) -> bool:
-    """``_deliver_user_msg`` for a submit that staged selection images
-    (Ask Agnes pick/region): the files were written under the reader's
-    ``uploads/`` BEFORE the row could exist, so a submit that never lands
-    (``persisted: false``, or an exception out of delivery) discards them
-    again — a retry stages afresh, and nothing orphaned rides a later
-    turn. A persisted row keeps them, whatever happened after the persist —
-    including an ack that never reached a socket gone by then: "persisted"
-    is read from the manager's outcome, recorded before the ack is sent,
-    never from whether the ack send returned."""
-    delivered = False
-    outcome: dict[str, Any] = {}
-    try:
-        delivered = await _deliver_user_msg(
-            ws, mgr, chat_id, text, sender_email=sender_email, client_msg_id=client_msg_id, outcome=outcome
-        )
-    finally:
-        if not (delivered or outcome.get("persisted")) and staged_images:
-            from app.chat.artifact_selection_rich import discard_staged_images
-
-            await asyncio.to_thread(discard_staged_images, sender_email, list(staged_images), chat_id)
-    return delivered
-
-
 #: How long ``_deliver_user_msg`` keeps asking the manager — a booting sandbox
 #: (``SessionNotFound``) or a submit id another producer is still saving under
 #: (``UserMessageClaimBusy``) — before answering the submit as not delivered.
@@ -3013,8 +2951,7 @@ async def _deliver_user_msg(
     *,
     sender_email: str,
     client_msg_id: str | None,
-    outcome: dict[str, Any] | None = None,
-) -> bool:
+) -> None:
     """Hand one ``user_msg`` frame to the manager and answer its fate on the
     SAME socket — shared by the owner's ``ws_stream`` and the co-driver's
     ``/join`` loop so both classify a failure identically (Devin Review on
@@ -3031,15 +2968,6 @@ async def _deliver_user_msg(
     this submit was persisted (a later ``runner_ready`` or another turn's
     frames are not). Every one of these answers is private to this socket and
     goes out unsequenced (``_send_answer_frame``).
-
-    Returns whether a ROW for this submit exists after the call — the ack
-    (fresh or duplicate) and the persisted-but-undelivered answers — so a
-    caller that staged files for the submit knows whether to keep them.
-    ``False`` on every answer that says ``persisted: false``. ``outcome``,
-    when given, has ``persisted`` set to ``True`` the moment the manager
-    reports the row — BEFORE the ack is sent — so a caller that must know
-    (the selection-image cleanup) decides from the persist, not from
-    whether an ack reached a socket that may be gone by then.
     """
     waiting_on = "runner"
     attempts_left = _DELIVER_RETRY_ATTEMPTS  # up to 30 s total at 0.5 s ticks
@@ -3070,12 +2998,10 @@ async def _deliver_user_msg(
                 await asyncio.sleep(_DELIVER_RETRY_SLEEP_S)
                 state = await mgr.poll_busy_claim(chat_id, client_msg_id)
             if state == "landed":
-                if outcome is not None:
-                    outcome["persisted"] = True
                 await _send_answer_frame(
                     ws, chat_id, {"type": "user_message_ack", "client_msg_id": client_msg_id, "duplicate": True}
                 )
-                return True
+                return
             if state == "released":
                 continue
             break
@@ -3084,12 +3010,10 @@ async def _deliver_user_msg(
             # 4512, not the retry-scheduling here).
             raise
         except UserMessagePersistedButUndelivered as exc:
-            if outcome is not None:
-                outcome["persisted"] = True
             await _answer_delivery_failed(
                 ws, chat_id, persisted=True, client_msg_id=exc.client_msg_id, message_id=exc.message_id
             )
-            return True
+            return
         except CompanionRefused as refused:
             # `send_user_message` may spawn/resume the session before its own
             # per-turn gate runs, and THAT refusal is the lifecycle's typed
@@ -3103,14 +3027,12 @@ async def _deliver_user_msg(
                     chat_id,
                     {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "companion_access"},
                 )
-            return False
+            return
         except inbound.InboundPublishFailed as exc:
             # The forwarding producer marks the publish failure that came
             # AFTER its persist (the type itself stays what the Slack bot
             # catches); unmarked, the row does not exist.
             persisted_id = getattr(exc, "persisted_message_id", None)
-            if outcome is not None and persisted_id is not None:
-                outcome["persisted"] = True
             await _answer_delivery_failed(
                 ws,
                 chat_id,
@@ -3118,7 +3040,7 @@ async def _deliver_user_msg(
                 client_msg_id=client_msg_id,
                 message_id=persisted_id,
             )
-            return persisted_id is not None
+            return
         except RuntimeError as exc:
             if str(exc) in SENDER_LIMIT_REASONS:
                 # A sender-limit refusal (daily spend, conversation token
@@ -3144,22 +3066,19 @@ async def _deliver_user_msg(
                             "reason": "companion_access" if str(exc) == "companion_access_revoked" else "sender_limit",
                         },
                     )
-                return False
+                return
             # Any OTHER RuntimeError — including SandboxCapacityError at
             # attach on the docker provider — was never persisted either, so
             # it gets the same answer as the generic case below.
             await _answer_delivery_failed(ws, chat_id, client_msg_id=client_msg_id)
-            return False
+            return
         except Exception:  # noqa: BLE001 — deliberately broad, see _answer_delivery_failed
             # TEAG-126 / gap B: anything else between receiving this submit
             # and persisting it — an InboundPublishFailed, a DB error out of
             # append_message. Answer on the SAME socket instead of letting
             # uvicorn close it; the traceback is logged by the helper.
             await _answer_delivery_failed(ws, chat_id, client_msg_id=client_msg_id)
-            return False
-        # The row exists from here on, whatever happens to the ack below.
-        if outcome is not None:
-            outcome["persisted"] = True
+            return
         ack: dict[str, Any] = {"type": "user_message_ack"}
         if client_msg_id:
             ack["client_msg_id"] = client_msg_id
@@ -3171,7 +3090,7 @@ async def _deliver_user_msg(
             # after all): acknowledged, but nothing new is on screen for it.
             ack["duplicate"] = True
         await _send_answer_frame(ws, chat_id, ack)
-        return True
+        return
     # Out of budget — while waiting on the runner or on another producer's claim.
     if waiting_on == "claim":
         # The claim never resolved either way within the wait: the submit is
@@ -3179,7 +3098,7 @@ async def _deliver_user_msg(
         # client marks it "Not sent", and a later Resend under the same id is
         # judged afresh (the row's unique index keeps it from landing twice).
         await _answer_delivery_failed(ws, chat_id, client_msg_id=client_msg_id)
-        return False
+        return
     # Sent directly on the WS before any LiveSession exists (so it can't go
     # through ChatManager._broadcast). The submit was never persisted, and
     # the frame says which submit: without the id the client kept waiting on
@@ -3194,7 +3113,6 @@ async def _deliver_user_msg(
     if client_msg_id:
         not_ready["client_msg_id"] = client_msg_id
     await _send_answer_frame(ws, chat_id, not_ready)
-    return False
 
 
 @router.websocket("/sessions/{chat_id}/stream")
@@ -3249,7 +3167,6 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                     # resolved as the sender or the frame is refused the
                     # same way. Absent on every other client — the text
                     # goes through untouched.
-                    staged_images: list[str] = []
                     composed = await _compose_user_msg(
                         ws,
                         ws.app.state.chat_repo,
@@ -3260,21 +3177,11 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                         client_msg_id=client_msg_id,
                         raw_artifacts=frame.get("artifacts"),
                         budget=refusal_budget,
-                        staged_images=staged_images,
                     )
                     if composed is None:
                         continue
-                    # Through the cleanup wrapper always: with nothing staged
-                    # it is exactly `_deliver_user_msg`, and a submit that
-                    # staged selection images and never lands drops them.
-                    await _deliver_with_selection_cleanup(
-                        ws,
-                        mgr,
-                        chat_id_v,
-                        composed,
-                        sender_email=user_email,
-                        client_msg_id=client_msg_id,
-                        staged_images=staged_images,
+                    await _deliver_user_msg(
+                        ws, mgr, chat_id_v, composed, sender_email=user_email, client_msg_id=client_msg_id
                     )
                 elif kind == "cancel":
                     await mgr.cancel(chat_id_v)

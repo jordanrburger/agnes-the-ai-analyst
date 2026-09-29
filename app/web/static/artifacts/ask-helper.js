@@ -1,6 +1,6 @@
 /* The selection helper inside the companion page's frame (Ask Agnes,
  * design spec 2026-09-27 §5.6 — text selection, element pick and region
- * drag, with a chart image where there is one).
+ * drag).
  *
  * WHERE THIS RUNS. Appended by the reader router to the document served at
  * `/p/{share_id}/v/{n}/embed?ask=1` (with a code minted for `ask`), which the
@@ -18,11 +18,10 @@
  * every message, caps every field again, never renders a byte of it as HTML,
  * and only STAGES the selection as a chip — nothing runs or is charged until
  * the reader presses Send in the trusted panel. The server then re-verifies
- * the text against the version, resolves every named query itself as the
- * reader (the numbers here are never used), and validates, decodes and
- * re-encodes every image before a model sees it. A malicious author script
- * can at worst propose a wrong selection from its own document; it cannot
- * send a message, read the chat, or reach the parent.
+ * the text against the version and resolves every named query itself as the
+ * reader (the numbers here are never used). A malicious author script can at
+ * worst propose a wrong selection from its own document; it cannot send a
+ * message, read the chat, or reach the parent.
  *
  * `data-origin` is why the target origin is not `"*"`: the parent's origin is
  * the main Agnes origin, the router knows it, and naming it means a nested
@@ -37,30 +36,21 @@
  * Messages out, all bounded by the caps below:
  *   `ask-ready`
  *   `ask-capture-start` {id} — posted SYNCHRONOUSLY inside the click /
- *                 pointer-up handler that starts a pick or region capture,
- *                 before any (possibly slow) image work; the parent checks
- *                 the reader's activation at THAT moment and remembers the
- *                 id for a bounded window, so a capture that outlives the
- *                 gesture is still the reader's. The final message carries
- *                 the same id as `capture_id`.
+ *                 pointer-up handler that starts a pick or region capture;
+ *                 the parent checks the reader's activation at THAT moment
+ *                 and remembers the id for a bounded window, so a capture
+ *                 is always the reader's. The result carries the same id
+ *                 as `capture_id`.
  *   `ask-select` {exact ≤ 2000, prefix ≤ 64, suffix ≤ 64}
- *   `ask-pick`   {text ≤ 2000, query ≤ 64 | null, keys ≤ 20 × 200,
- *                 chart: {kind, dataset?, label?, value?} | null,
- *                 image: PNG data URL | null, image_error: reason | null,
- *                 section ≤ 200}
- *   `ask-region` {rect, text ≤ 4000, queries ≤ 10 × 64 (ranked by how much
- *                 of each bound element the box covers) + queries_omitted,
- *                 keys ≤ 20 × 200, images ≤ 3, image_errors ≤ 3}
- * Nothing else, ever.
- *
- * Images are made here because only this frame can read its own canvases:
- * a `<canvas>` via `toDataURL` (shrunk until the PNG fits MAX_IMAGE_BYTES),
- * never an inline `<svg>` — an SVG chart ships its text and its binding
- * only and is reported as `image_error: "svg_not_captured"` (rasterising
- * author SVG is not done here at all). All of it stays inside the reader host's own CSP
- * (`img-src data: blob:`); nothing is fetched. A WebGL canvas drawn without
- * `preserveDrawingBuffer` reads back fully transparent, which is reported
- * as `image_error: "blank"` rather than sent as an empty rectangle.
+ *   `ask-pick`   {capture_id, text ≤ 2000, query ≤ 64 | null,
+ *                 keys ≤ 20 × 200, chart: {kind, dataset?, label?, value?}
+ *                 | null, section ≤ 200}
+ *   `ask-region` {capture_id, rect, text ≤ 4000, queries ≤ 10 × 64 (ranked
+ *                 by how much of each bound element the box covers) +
+ *                 queries_omitted, keys ≤ 20 × 200}
+ * Nothing else, ever. No image of any kind is made or posted: a chart pick
+ * carries the chart's series, label and value (Chart.js / ECharts hit) and
+ * its binding; capturing the picture is out of scope here.
  *
  * Data binding: an element carrying `data-agnes-query="<name>"` (optionally
  * `data-agnes-key="<row key>"`) declares which live query fed it; the
@@ -93,19 +83,15 @@
   var MAX_SECTION = 200;
   var MAX_CHART_FIELD = 200;
   var MAX_CHART_VALUE = 64;
-  var MAX_IMAGE_BYTES = 1.5 * 1024 * 1024;   /* of the encoded PNG, not the data URL */
-  var MAX_REGION_IMAGES = 3;
-  var MAX_SIDE = 2048;                       /* longest side of a captured PNG, px */
   var MIN_DRAG = 4;                          /* px; a smaller drag is a click, not a region */
   var CAPTURE_TIMEOUT_MS = 5000;             /* the parent's capture window is this plus a margin */
-  var MAX_PIXELS = 2048 * 2048;              /* area of any copy canvas this helper allocates */
   var MAX_RANGE_MEASURES = 2000;             /* word rectangles measured per region capture */
   var MODES = ["off", "text", "pick", "region"];
   var captureSeq = 0;
 
   var mode = "off";
-  /* One capture at a time: a second click or drag while an image is still
-     being encoded is ignored rather than queued. */
+  /* One capture at a time: a second click or drag while one is being
+     assembled is ignored rather than queued. */
   var busy = false;
 
   function post(message) {
@@ -227,8 +213,8 @@
   });
 
   /* ---------------------------------------------------------------------
-   * Pure helpers: bounded strings, PNG size, rectangles, message builders.
-   * No DOM in any of them, so they run under node in the tests.
+   * Pure helpers: bounded strings, rectangles, message builders. No DOM in
+   * any of them, so they run under node in the tests.
    * ------------------------------------------------------------------- */
 
   function clip(s, n) {
@@ -243,14 +229,6 @@
       if (v && out.indexOf(v) < 0) { out.push(v); }
     }
     return out;
-  }
-
-  function pngBytes(dataUrl) {
-    /* base64 length -> byte length, no decode. */
-    var i = dataUrl.indexOf(",");
-    var b64 = i < 0 ? "" : dataUrl.slice(i + 1);
-    var pad = /==$/.test(b64) ? 2 : (/=$/.test(b64) ? 1 : 0);
-    return Math.floor(b64.length * 3 / 4) - pad;
   }
 
   function normRect(a, b) {
@@ -269,18 +247,6 @@
     return r.width > 0 && r.height > 0 && r.left < rect.x + rect.width && r.right > rect.x && r.top < rect.y + rect.height && r.bottom > rect.y;
   }
 
-  var IMAGE_ERRORS = ["blank", "tainted", "too_large", "failed", "svg_not_captured"];
-
-  /* An image result ({image} | {error}) -> the two fields a message
-     carries. Only the closed error vocabulary goes out. */
-  function imageFields(img) {
-    if (img && img.image) { return { image: img.image, image_error: null }; }
-    var reason = img && img.error ? img.error : null;
-    if (!reason) { return { image: null, image_error: null }; }
-    if (IMAGE_ERRORS.indexOf(reason) < 0) { reason = "failed"; }
-    return { image: null, image_error: reason };
-  }
-
   function chartField(hit) {
     if (!hit || !hit.kind) { return null; }
     var out = { kind: hit.kind };
@@ -293,7 +259,6 @@
 
   /* The `ask-pick` message from its raw parts, every field capped. */
   function pickMessage(parts) {
-    var img = imageFields(parts.image);
     return {
       type: "ask-pick",
       capture_id: String(parts.capture_id || ""),
@@ -301,20 +266,12 @@
       query: parts.query ? clip(parts.query, MAX_QUERY) : null,
       keys: clipList(parts.keys || [], MAX_KEYS, MAX_KEY),
       chart: chartField(parts.chart),
-      image: img.image,
-      image_error: img.image_error,
       section: clip(parts.section, MAX_SECTION)
     };
   }
 
   /* The `ask-region` message from its raw parts, every field capped. */
   function regionMessage(parts) {
-    var images = [], errors = [];
-    var list = parts.images || [];
-    for (var i = 0; i < list.length && i < MAX_REGION_IMAGES; i++) {
-      var f = imageFields(list[i]);
-      if (f.image) { images.push(f.image); } else if (f.image_error) { errors.push(f.image_error); }
-    }
     var omitted = Number(parts.queries_omitted) || 0;
     return {
       type: "ask-region",
@@ -323,73 +280,13 @@
       text: clip(parts.text, MAX_REGION_TEXT),
       queries: clipList(parts.queries || [], MAX_QUERIES, MAX_QUERY),
       queries_omitted: Math.max(0, Math.min(10000, Math.round(omitted))),
-      keys: clipList(parts.keys || [], MAX_KEYS, MAX_KEY),
-      images: images,
-      image_errors: errors
+      keys: clipList(parts.keys || [], MAX_KEYS, MAX_KEY)
     };
   }
 
   /* ---------------------------------------------------------------------
-   * Images
+   * Pick: what the reader clicked, in words and data
    * ------------------------------------------------------------------- */
-
-  /* A canvas whose every pixel is fully transparent — what a WebGL canvas
-     drawn without `preserveDrawingBuffer` reads back as. Sampled on a small
-     copy so the check costs nothing. */
-  function isBlank(source) {
-    try {
-      var c = document.createElement("canvas");
-      c.width = 32; c.height = 32;
-      var ctx = c.getContext("2d");
-      ctx.drawImage(source, 0, 0, 32, 32);
-      var px = ctx.getImageData(0, 0, 32, 32).data;
-      for (var i = 3; i < px.length; i += 4) { if (px[i] !== 0) { return false; } }
-      return true;
-    } catch (err) {
-      return false; /* a tainted read: let toDataURL report it */
-    }
-  }
-
-  /* toDataURL of a canvas, shrunk until the PNG fits MAX_IMAGE_BYTES.
-     Returns {image} or {error}. A tainted canvas throws SecurityError on the
-     first toDataURL. */
-  /* The scale a copy of a w×h source is drawn at: never a side over
-     MAX_SIDE, never an area over MAX_PIXELS — the copy canvas is
-     pre-sized to the scaled dimensions and `drawImage` scales while
-     drawing, so a huge source never gets a huge copy allocated. */
-  function captureScale(w, h) {
-    if (!w || !h || w < 0 || h < 0) { return 0; }
-    return Math.min(1, MAX_SIDE / Math.max(w, h), Math.sqrt(MAX_PIXELS / (w * h)));
-  }
-
-  function encodeCanvas(source) {
-    var w = source.width, h = source.height;
-    if (!w || !h) { return { error: "failed" }; }
-    if (isBlank(source)) { return { error: "blank" }; }
-    var scale = captureScale(w, h);
-    var attempts = 0;
-    while (attempts++ < 6) {
-      var out;
-      try {
-        if (scale === 1) {
-          out = source.toDataURL("image/png");
-        } else {
-          var c = document.createElement("canvas");
-          c.width = Math.max(1, Math.round(w * scale));
-          c.height = Math.max(1, Math.round(h * scale));
-          c.getContext("2d").drawImage(source, 0, 0, c.width, c.height);
-          out = c.toDataURL("image/png");
-        }
-      } catch (err) {
-        return { error: "tainted" };
-      }
-      if (!out || out.indexOf("data:image/png;base64,") !== 0) { return { error: "failed" }; }
-      var bytes = pngBytes(out);
-      if (bytes <= MAX_IMAGE_BYTES) { return { image: out }; }
-      scale *= Math.sqrt(MAX_IMAGE_BYTES / bytes) * 0.9;
-    }
-    return { error: "too_large" };
-  }
 
   function chartRoot(el) {
     /* The nearest chart the element belongs to: a canvas, or the OUTERMOST
@@ -401,23 +298,6 @@
     while (s && s.ownerSVGElement) { s = s.ownerSVGElement; }
     return s;
   }
-
-  function imageOf(el) {
-    /* -> Promise of {image} | {error} | null when `el` is not a chart. */
-    if (!el) { return Promise.resolve(null); }
-    if (el.tagName === "CANVAS") { return Promise.resolve(encodeCanvas(el)); }
-    /* An inline SVG chart is NOT captured as an image: its text and its
-       `data-agnes-query` binding ride, and the parent's chip says "image
-       unavailable" (rasterising author SVG kept producing security and
-       memory findings; canvas charts — Chart.js, ECharts' default
-       renderer — capture as before). */
-    if (el.tagName && el.tagName.toLowerCase() === "svg") { return Promise.resolve({ error: "svg_not_captured" }); }
-    return Promise.resolve(null);
-  }
-
-  /* ---------------------------------------------------------------------
-   * Pick: what the reader clicked, in words and data
-   * ------------------------------------------------------------------- */
 
   function sectionOf(el) {
     /* The last heading before `el` in document order, as the reader's
@@ -461,19 +341,17 @@
     } catch (err) { return { kind: "chartjs" }; }
   }
 
-  /* ECharts, cartesian series only: a REAL hit or nothing. The pixel is
-     converted to data coordinates on each bar/line/scatter series in turn
-     (public API only: `containPixel`, `convertFromPixel`,
-     `convertToPixel`, `getOption`), and the candidate category's own
-     point is converted BACK to pixels and compared with the pointer: a
-     bar is a hit when the pointer is inside the bar's box (half a band
-     wide, from the baseline to the value), a line/scatter point when it
-     is within HIT_PX. An empty stretch of grid — the most common click —
-     answers the generic descriptor; nothing is ever fabricated from the
-     nearest index. Pie/map/treemap need `Agnes.bind`. Pure over the
-     chart object, so it runs under node against a scripted chart. */
+  /* ECharts, cartesian series only: a REAL hit or nothing. Public API
+     only (`containPixel`, `convertFromPixel`, `convertToPixel`,
+     `getOption`), plus — for bars — the series' own rendered layout when
+     the instance exposes it (`getModel().getSeriesByIndex(i).getData()
+     .getItemLayout(idx)`: the bar's rectangle, which is what makes GROUPED
+     bars name the right series instead of the category's centre). An
+     empty stretch of grid answers the generic descriptor; nothing is ever
+     fabricated from the nearest index. Pie/map/treemap need `Agnes.bind`.
+     Pure over the chart object, so it runs under node against a scripted
+     chart. */
   var HIT_PX = 12;
-
   var MAX_PAIR_POINTS = 5000;
 
   function pairValue(raw) {
@@ -501,6 +379,19 @@
     }
     if (!best) { return null; }
     return { kind: "echarts", dataset: s.name || ("series " + finder.seriesIndex), label: best[0], value: best[1] };
+  }
+
+  /* The rendered rectangle of bar `idx` of series `i` — {x, y, width,
+     height} — when the instance exposes its layout, else null. */
+  function barLayout(chart, i, idx) {
+    try {
+      var model = chart.getModel ? chart.getModel() : null;
+      var sm = model && model.getSeriesByIndex ? model.getSeriesByIndex(i) : null;
+      var data = sm && sm.getData ? sm.getData() : null;
+      var layout = data && data.getItemLayout ? data.getItemLayout(idx) : null;
+      if (!layout || typeof layout.x !== "number" || typeof layout.width !== "number") { return null; }
+      return layout;
+    } catch (err) { return null; }
   }
 
   function echartsHitFor(chart, px) {
@@ -541,20 +432,29 @@
       var raw = data[idx];
       var value = raw && typeof raw === "object" ? (raw.value !== undefined ? raw.value : null) : raw;
       if (typeof value !== "number" || !isFinite(value)) { continue; }
-      try {
-        here = chart.convertToPixel(finder, coord(idx, value));
-        base = chart.convertToPixel(finder, coord(idx, 0));
-        next = chart.convertToPixel(finder, coord(idx + 1, 0));
-      } catch (err) { continue; }
-      if (!here || !base) { continue; }
       var hit = false;
       if (s.type === "bar") {
-        /* Along the category axis: within 0.4 of a band of the bar's centre;
-           along the value axis: between the baseline and the value. */
-        var band = next && isFinite(next[ci]) ? Math.abs(next[ci] - base[ci]) : 2 * HIT_PX;
-        var lo = Math.min(here[vi], base[vi]) - 2, hi = Math.max(here[vi], base[vi]) + 2;
-        hit = Math.abs(px[ci] - base[ci]) <= band * 0.4 && px[vi] >= lo && px[vi] <= hi;
+        /* The bar's OWN rectangle when the instance exposes it (grouped
+           bars sit side by side inside one band); else the band around
+           the category centre, from the baseline to the value. */
+        var layout = barLayout(chart, i, idx);
+        if (layout) {
+          hit = px[0] >= layout.x - 2 && px[0] <= layout.x + layout.width + 2 &&
+                px[1] >= layout.y - 2 && px[1] <= layout.y + layout.height + 2;
+        } else {
+          try {
+            here = chart.convertToPixel(finder, coord(idx, value));
+            base = chart.convertToPixel(finder, coord(idx, 0));
+            next = chart.convertToPixel(finder, coord(idx + 1, 0));
+          } catch (err) { continue; }
+          if (!here || !base) { continue; }
+          var band = next && isFinite(next[ci]) ? Math.abs(next[ci] - base[ci]) : 2 * HIT_PX;
+          var lo = Math.min(here[vi], base[vi]) - 2, hi = Math.max(here[vi], base[vi]) + 2;
+          hit = Math.abs(px[ci] - base[ci]) <= band * 0.4 && px[vi] >= lo && px[vi] <= hi;
+        }
       } else {
+        try { here = chart.convertToPixel(finder, coord(idx, value)); } catch (err) { continue; }
+        if (!here) { continue; }
         var dx = px[0] - here[0], dy = px[1] - here[1];
         hit = Math.sqrt(dx * dx + dy * dy) <= HIT_PX;
       }
@@ -616,7 +516,7 @@
 
   /* A fresh capture id, announced to the parent NOW — inside the
      gesture's own handler — so the parent can tie the capture to the
-     reader's activation before any async image work runs. */
+     reader's activation. */
   function startCapture() {
     captureSeq += 1;
     var id = "c" + captureSeq + "-" + Math.random().toString(36).slice(2, 10);
@@ -629,7 +529,9 @@
     event.preventDefault();
     event.stopImmediatePropagation();
     if (busy) { return; }
-    try { pick(event); } catch (err) { busy = false; }
+    busy = true;
+    try { pick(event); } catch (err) { /* nothing posted for a failed pick */ }
+    busy = false;
   }
 
   function pick(event) {
@@ -638,7 +540,7 @@
     var captureId = startCapture();
     var root = chartRoot(el);
     var hit = null;
-    if (root && root.tagName === "CANVAS") { hit = chartJsHit(root, event) || echartsHit(root, event); }
+    if (root && root.tagName === "CANVAS") { hit = chartJsHit(root, event) || echartsHit(root, event) || { kind: "canvas" }; }
     else if (root) { hit = { kind: "svg" }; }
     var keys = boundKeys(el);
     var text = pickText(el);
@@ -646,15 +548,7 @@
       if (keys.length === 0) { keys.push(String(hit.label)); }
       text = hit.dataset + ": " + hit.label + " = " + hit.value + (text ? " | " + text : "");
     }
-    if (root && root.tagName === "CANVAS" && !hit) { hit = { kind: "canvas" }; }
-    var query = boundQuery(el);
-    var section = sectionOf(el);
-    busy = true;
-    imageOf(root).catch(function () { return { error: "failed" }; }).then(function (img) {
-      busy = false;
-      if (mode !== "pick") { return; }
-      post(pickMessage({ capture_id: captureId, text: text, query: query, keys: keys, chart: hit, image: img, section: section }));
-    });
+    post(pickMessage({ capture_id: captureId, text: text, query: boundQuery(el), keys: keys, chart: hit, section: sectionOf(el) }));
   }
   document.addEventListener("click", onPick, true);
 
@@ -766,7 +660,8 @@
   function captureRegion(rect, captureId) {
     if (busy) { return; }
     busy = true;
-    try { captureRegionInner(rect, captureId); } catch (err) { busy = false; }
+    try { captureRegionInner(rect, captureId); } catch (err) { /* nothing posted for a failed capture */ }
+    busy = false;
   }
 
   function captureRegionInner(rect, captureId) {
@@ -794,32 +689,18 @@
       }, budget);
       if (words) { text += (text && !/\s$/.test(text) ? " " : "") + words; }
     }
-    /* 2. bound queries, keys and chart elements intersecting the rectangle. */
+    /* 2. bound queries (ranked by overlap) and keys intersecting the rectangle. */
     var qEntries = [], qEls = document.querySelectorAll("[data-agnes-query]");
     for (var q = 0; q < qEls.length; q++) {
       qEntries.push({ name: qEls[q].getAttribute("data-agnes-query"), rect: qEls[q].getBoundingClientRect() });
     }
     var ranked = rankQueries(qEntries, rect, MAX_QUERIES);
-    var queries = ranked.names;
     var keys = [], kEls = document.querySelectorAll("[data-agnes-key]");
     for (var k = 0; k < kEls.length && keys.length < MAX_KEYS; k++) {
       if (intersects(kEls[k].getBoundingClientRect(), rect)) { keys.push(kEls[k].getAttribute("data-agnes-key")); }
     }
-    var charts = [], cEls = document.querySelectorAll("canvas, svg");
-    for (var c = 0; c < cEls.length && charts.length < MAX_REGION_IMAGES; c++) {
-      var ce = cEls[c];
-      if (ce.ownerSVGElement) { continue; } /* nested svg */
-      if (overlay && overlay.contains(ce)) { continue; }
-      if (intersects(ce.getBoundingClientRect(), rect)) { charts.push(ce); }
-    }
-    var jobs = charts.map(function (el) {
-      return imageOf(el).catch(function () { return { error: "failed" }; });
-    });
-    Promise.all(jobs).then(function (imgs) {
-      busy = false;
-      if (mode !== "region") { return; }
-      post(regionMessage({ capture_id: captureId, rect: rect, text: text, queries: queries, queries_omitted: ranked.omitted, keys: keys, images: imgs }));
-    });
+    if (mode !== "region") { return; }
+    post(regionMessage({ capture_id: captureId, rect: rect, text: text, queries: ranked.names, queries_omitted: ranked.omitted, keys: keys }));
   }
 
   post({ type: "ask-ready" });

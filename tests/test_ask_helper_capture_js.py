@@ -1,10 +1,11 @@
 """The pure half of ``ask-helper.js`` (Ask Agnes phase 3) run under node:
 the message builders cap every field of an ``ask-pick`` / ``ask-region``
-exactly as the server re-caps them, the image result maps to the closed
-``image_error`` vocabulary, and the geometry helpers behave. No DOM: the
-functions are sliced out of the helper by name, so a drift between the
-builder and the caps the server pins (``app/chat/artifact_selection_rich``)
-fails here."""
+exactly as the server re-caps them, the chart hit-testing names a real
+bar or point and never fabricates one, the region helpers keep only the
+words and the bound queries the box actually covers. No DOM: the functions
+are sliced out of the helper by name, so a drift between the builder and
+the caps the server pins (``app/chat/artifact_selection_rich``) fails
+here."""
 
 from __future__ import annotations
 
@@ -21,28 +22,25 @@ HELPER = ROOT / "app" / "web" / "static" / "artifacts" / "ask-helper.js"
 _PURE = (
     "clip",
     "clipList",
-    "pngBytes",
     "normRect",
     "roundRect",
     "intersects",
-    "imageFields",
     "chartField",
     "pickMessage",
     "regionMessage",
-    "echartsHitFor",
     "pairValue",
     "pairHit",
-    "captureScale",
+    "barLayout",
+    "echartsHitFor",
+    "rankQueries",
     "wordSpans",
     "wordsInRect",
-    "rankQueries",
 )
 
 _CAPS = r"""
 var MAX_PICK_TEXT = 2000, MAX_REGION_TEXT = 4000, MAX_QUERY = 64, MAX_KEYS = 20, MAX_KEY = 200,
-    MAX_QUERIES = 10, MAX_SECTION = 200, MAX_CHART_FIELD = 200, MAX_CHART_VALUE = 64, MAX_REGION_IMAGES = 3, HIT_PX = 12;
-var IMAGE_ERRORS = ["blank", "tainted", "too_large", "failed", "svg_not_captured"];
-var MAX_SIDE = 2048, MAX_PIXELS = 2048 * 2048, MAX_PAIR_POINTS = 5000;
+    MAX_QUERIES = 10, MAX_SECTION = 200, MAX_CHART_FIELD = 200, MAX_CHART_VALUE = 64, HIT_PX = 12,
+    MAX_PAIR_POINTS = 5000;
 """
 
 
@@ -85,7 +83,6 @@ def test_the_helper_caps_match_the_servers():
         ("MAX_KEY", rich.MAX_KEY),
         ("MAX_QUERIES", rich.MAX_QUERIES),
         ("MAX_SECTION", rich.MAX_SECTION),
-        ("MAX_REGION_IMAGES", rich.MAX_REGION_IMAGES),
         ("MAX_CHART_FIELD", rich.MAX_CHART_FIELD),
         ("MAX_CHART_VALUE", rich.MAX_CHART_VALUE),
     ):
@@ -97,29 +94,29 @@ def test_a_pick_message_caps_every_field_and_keeps_the_schema():
         r"""
 const long = 'x'.repeat(5000);
 const m = pickMessage({
+  capture_id: 'c1-abc',
   text: '  Revenue\n\n($k):   DE = 210 ' + long, query: 'q'.repeat(100),
   keys: Array.from({length: 30}, (_, i) => 'k' + i + 'z'.repeat(300)).concat(['', '  ', 'k0']),
   chart: { kind: 'chartjs', dataset: 'd'.repeat(300), label: 'DE', value: 210, extra: 'dropped' },
-  image: { image: 'data:image/png;base64,AAAA' }, section: 's'.repeat(300),
+  section: 's'.repeat(300),
 });
 console.log(JSON.stringify({ keys: Object.keys(m), type: m.type, text: m.text.length, textHead: m.text.slice(0, 22),
-  query: m.query.length, nkeys: m.keys.length, keylen: m.keys[0].length, chart: m.chart, image: m.image,
-  err: m.image_error, section: m.section.length, chartKeys: Object.keys(m.chart) }));
+  query: m.query.length, nkeys: m.keys.length, keylen: m.keys[0].length, chart: m.chart,
+  section: m.section.length, chartKeys: Object.keys(m.chart), cid: m.capture_id }));
 """
     )
-    assert out["keys"] == ["type", "capture_id", "text", "query", "keys", "chart", "image", "image_error", "section"]
-    assert out["type"] == "ask-pick"
+    assert out["keys"] == ["type", "capture_id", "text", "query", "keys", "chart", "section"]
+    assert out["type"] == "ask-pick" and out["cid"] == "c1-abc"
     assert out["text"] == 2000 and out["textHead"] == "Revenue ($k): DE = 210"
     assert out["query"] == 64 and out["nkeys"] == 20 and out["keylen"] == 200 and out["section"] == 200
     assert out["chartKeys"] == ["kind", "dataset", "label", "value"]
     assert out["chart"]["dataset"] == "d" * 200 and out["chart"]["value"] == 210
-    assert out["image"] == "data:image/png;base64,AAAA" and out["err"] is None
 
 
 def test_a_pick_without_binding_or_chart_sends_nulls_not_strings():
     out = _node(
         r"""
-const m = pickMessage({ text: 'Plain card', query: null, keys: [], chart: null, image: null, section: '' });
+const m = pickMessage({ text: 'Plain card', query: null, keys: [], chart: null, section: '' });
 console.log(JSON.stringify(m));
 """
     )
@@ -130,29 +127,8 @@ console.log(JSON.stringify(m));
         "query": None,
         "keys": [],
         "chart": None,
-        "image": None,
-        "image_error": None,
         "section": "",
     }
-
-
-@pytest.mark.parametrize(
-    "result, image, error",
-    [
-        ("{ image: 'data:image/png;base64,AA==' }", "data:image/png;base64,AA==", None),
-        ("{ error: 'blank' }", None, "blank"),
-        ("{ error: 'tainted' }", None, "tainted"),
-        ("{ error: 'too_large' }", None, "too_large"),
-        ("{ error: 'failed' }", None, "failed"),
-        ("{ error: 'svg_not_captured' }", None, "svg_not_captured"),
-        ("{ error: 'SecurityError: whatever' }", None, "failed"),
-        ("null", None, None),
-        ("undefined", None, None),
-    ],
-)
-def test_image_results_map_onto_the_closed_error_vocabulary(result, image, error):
-    out = _node(f"console.log(JSON.stringify(imageFields({result})));")
-    assert out == {"image": image, "image_error": error}
 
 
 def test_a_chart_hit_with_a_string_or_non_finite_value_is_bounded():
@@ -173,56 +149,49 @@ console.log(JSON.stringify([
     assert out[3] == {"kind": "svg"} and out[4] is None
 
 
-def test_a_region_message_caps_lists_dedupes_and_splits_images_from_errors():
+def test_a_region_message_caps_lists_dedupes_and_carries_the_omitted_count():
     out = _node(
         r"""
 const m = regionMessage({
+  capture_id: 'c2-def',
   rect: { x: 10.4, y: -3, width: 300.6, height: 200 },
   text: ' a  b ' + 'x'.repeat(5000),
   queries: Array.from({length: 15}, (_, i) => 'q' + (i % 12)),
+  queries_omitted: 3.7,
   keys: ['k1', 'k1', 'k2'],
-  images: [{ image: 'data:image/png;base64,AA==' }, { error: 'blank' }, { error: 'weird' }, { image: 'data:image/png;base64,BB==' }],
 });
 console.log(JSON.stringify(m));
 """
     )
-    assert list(out) == [
-        "type",
-        "capture_id",
-        "rect",
-        "text",
-        "queries",
-        "queries_omitted",
-        "keys",
-        "images",
-        "image_errors",
-    ]
+    assert list(out) == ["type", "capture_id", "rect", "text", "queries", "queries_omitted", "keys"]
+    assert out["capture_id"] == "c2-def"
     assert out["rect"] == {"x": 10, "y": 0, "width": 301, "height": 200}
     assert len(out["text"]) == 4000 and out["text"].startswith("a b x")
     assert out["queries"] == [f"q{i}" for i in range(10)]
+    assert out["queries_omitted"] == 4
     assert out["keys"] == ["k1", "k2"]
-    # Only the first MAX_REGION_IMAGES results are considered: one image, two errors.
-    assert out["images"] == ["data:image/png;base64,AA=="]
-    assert out["image_errors"] == ["blank", "failed"]
 
 
-def test_png_bytes_and_geometry_helpers():
+def test_geometry_helpers():
     out = _node(
         r"""
 console.log(JSON.stringify({
-  b0: pngBytes('data:image/png;base64,'), b1: pngBytes('data:image/png;base64,AA=='), b3: pngBytes('data:image/png;base64,AAAA'),
-  b2: pngBytes('data:image/png;base64,AAA='), none: pngBytes('nope'),
   rect: normRect({ x: 50, y: 60 }, { x: 10, y: 20 }),
   hit: intersects({ left: 0, right: 10, top: 0, bottom: 10, width: 10, height: 10 }, { x: 5, y: 5, width: 20, height: 20 }),
   miss: intersects({ left: 0, right: 10, top: 0, bottom: 10, width: 10, height: 10 }, { x: 10, y: 10, width: 20, height: 20 }),
   empty: intersects({ left: 0, right: 0, top: 0, bottom: 0, width: 0, height: 0 }, { x: -5, y: -5, width: 20, height: 20 }),
+  neg: regionMessage({ rect: { x: 0, y: 0, width: 1, height: 1 }, text: 't', queries_omitted: -4 }).queries_omitted,
 }));
 """
     )
-    assert (out["b0"], out["b1"], out["b3"], out["b2"], out["none"]) == (0, 1, 3, 2, 0)
     assert out["rect"] == {"x": 10, "y": 20, "width": 40, "height": 40}
     assert out["hit"] is True and out["miss"] is False and out["empty"] is False
+    assert out["neg"] == 0
 
+
+# ---------------------------------------------------------------------------
+# ECharts hit-testing on scripted charts
+# ---------------------------------------------------------------------------
 
 _ECHARTS_FAKE = r"""
 /* A cartesian bar+line chart, 4 categories centred at x=100/200/300/400
@@ -274,59 +243,6 @@ console.log(JSON.stringify(echartsHitFor(chart, [10, 10])));
     assert out == {"kind": "echarts"}
 
 
-def test_capture_scale_bounds_every_copy_canvas_by_side_and_by_area():
-    """No copy canvas is ever allocated above MAX_SIDE a side or MAX_PIXELS
-    in area: the copy is pre-sized to the scaled dimensions and drawImage
-    scales while drawing (the same guard the removed SVG path lacked)."""
-    out = _node(
-        r"""
-console.log(JSON.stringify([
-  captureScale(600, 320), captureScale(2048, 2048), captureScale(10000, 100), captureScale(3000, 3000),
-  captureScale(4096, 1024), captureScale(0, 10), captureScale(-5, 10), captureScale(20000, 20000),
-]));
-"""
-    )
-    assert out[0] == 1 and out[1] == 1
-    assert abs(out[2] - 2048 / 10000) < 1e-9
-    assert 3000 * out[3] <= 2048 + 1e-6 and (3000 * out[3]) ** 2 <= 2048 * 2048 + 1
-    assert 4096 * out[4] <= 2048 + 1e-6 and (4096 * out[4]) * (1024 * out[4]) <= 2048 * 2048 + 1
-    assert out[5] == 0 and out[6] == 0
-    assert (20000 * out[7]) * (20000 * out[7]) <= 2048 * 2048 + 1
-
-
-def test_words_in_rect_keeps_only_intersecting_words_and_respects_the_budget():
-    out = _node(
-        r"""
-const rect = { x: 0, y: 20, width: 300, height: 20 };
-const rectsFor = (start) => [start < 12 ? { left: start * 10, right: start * 10 + 40, top: 0, bottom: 20, width: 40, height: 20 }
-                                        : { left: (start - 12) * 10, right: (start - 12) * 10 + 40, top: 20, bottom: 40, width: 40, height: 20 }];
-const b1 = { left: 100 };
-const a = wordsInRect('alpha beta  gamma delta', rect, rectsFor, b1);
-const b2 = { left: 2 };
-const short = wordsInRect('alpha beta  gamma delta', rect, rectsFor, b2);
-console.log(JSON.stringify({ spans: wordSpans('  a  bb ccc '), a, left: b1.left, short, left2: b2.left, empty: wordsInRect('   ', rect, rectsFor, { left: 5 }) }));
-"""
-    )
-    assert out["spans"] == [
-        {"start": 2, "end": 3, "word": "a"},
-        {"start": 5, "end": 7, "word": "bb"},
-        {"start": 8, "end": 11, "word": "ccc"},
-    ]
-    assert out["a"] == "gamma delta" and out["left"] == 96
-    assert out["short"] is None and out["left2"] == 0
-    assert out["empty"] == ""
-
-
-def test_pick_and_region_messages_carry_the_capture_id_they_were_started_with():
-    out = _node(
-        r"""
-console.log(JSON.stringify([pickMessage({ capture_id: 'c1-abc', text: 't' }).capture_id, regionMessage({ capture_id: 'c2-def', rect: { x: 0, y: 0, width: 1, height: 1 }, text: 't' }).capture_id,
-  pickMessage({ text: 't' }).capture_id, Object.keys(pickMessage({ text: 't' }))[1], Object.keys(regionMessage({ rect: { x: 0, y: 0, width: 1, height: 1 } }))[1]]));
-"""
-    )
-    assert out == ["c1-abc", "c2-def", "", "capture_id", "capture_id"]
-
-
 def test_a_horizontal_echarts_bar_chart_swaps_the_category_axis_and_the_pixel_round_trip():
     """Categories on y: the index comes from pt[1], the value from pt[0],
     and the hit box runs along x from the baseline to the value."""
@@ -358,31 +274,41 @@ console.log(JSON.stringify([
     assert out[4] == {"kind": "echarts"} and out[5] == {"kind": "echarts"}
 
 
-def test_region_queries_are_ranked_by_overlap_area_and_the_rest_counted():
+def test_grouped_echarts_bars_are_hit_by_their_own_rendered_rectangle():
+    """Two bar series share each category band, side by side. With the
+    instance's own layout (`getModel().getSeriesByIndex(i).getData()
+    .getItemLayout(idx)`) a click on the SECOND series' bar names the
+    second series — the category centre would have named the first."""
     out = _node(
         r"""
-const R = (l, t, w, h) => ({ left: l, top: t, right: l + w, bottom: t + h, width: w, height: h });
-const box = { x: 0, y: 0, width: 100, height: 100 };
-const entries = [
-  { name: 'edge', rect: R(90, 0, 100, 100) },      // 10x100 = 1000 inside
-  { name: 'big', rect: R(0, 0, 100, 100) },        // 10000
-  { name: 'half', rect: R(50, 0, 100, 100) },      // 5000
-  { name: 'outside', rect: R(200, 200, 10, 10) },  // none
-  { name: 'big', rect: R(0, 0, 50, 50) },          // duplicate name
-  { name: 'tie-a', rect: R(0, 80, 20, 100) },      // 20x20 = 400
-  { name: 'tie-b', rect: R(80, 80, 20, 100) },     // 400, later in DOM
-];
-const all = rankQueries(entries, box, 10);
-const capped = rankQueries(entries, box, 2);
-const many = rankQueries(Array.from({ length: 15 }, (_, i) => ({ name: 'q' + i, rect: R(i, 0, 100, 100) })), box, 10);
-console.log(JSON.stringify({ all, capped, many, msg: regionMessage({ rect: box, text: 't', queries: ['a'], queries_omitted: 3.7 }).queries_omitted,
-  neg: regionMessage({ rect: box, text: 't', queries_omitted: -4 }).queries_omitted }));
+/* Category DE centred at x=200; series A's bar spans x 160..195, series B's x 205..240 (both from y=300 up). */
+const opt = { xAxis: [{ type: 'category', data: ['US', 'DE'] }],
+  series: [{ type: 'bar', name: 'A', data: [100, 210] }, { type: 'bar', name: 'B', data: [80, 150] }] };
+const layouts = {
+  0: { 0: { x: 60, y: 200, width: 35, height: 100 }, 1: { x: 160, y: 90, width: 35, height: 210 } },
+  1: { 0: { x: 105, y: 220, width: 35, height: 80 }, 1: { x: 205, y: 150, width: 35, height: 150 } },
+};
+const chart = {
+  getOption: () => opt,
+  containPixel: () => true,
+  convertFromPixel: (f, px) => [(px[0] - 100) / 100, 300 - px[1]],
+  convertToPixel: (f, pt) => [100 + pt[0] * 100, 300 - pt[1]],
+  getModel: () => ({ getSeriesByIndex: (i) => ({ getData: () => ({ getItemLayout: (idx) => layouts[i][idx] }) }) }),
+};
+const noLayout = Object.assign({}, chart, { getModel: undefined });
+console.log(JSON.stringify([
+  echartsHitFor(chart, [220, 200]),    // inside B's DE bar
+  echartsHitFor(chart, [175, 200]),    // inside A's DE bar
+  echartsHitFor(chart, [200, 200]),    // the gap between the two bars: nothing
+  echartsHitFor(chart, [220, 120]),    // above B's bar top (150): nothing
+  echartsHitFor(noLayout, [220, 200]), // no layout exposed: the band fallback names the category's first series
+]));
 """
     )
-    assert out["all"] == {"names": ["big", "half", "edge", "tie-a", "tie-b"], "omitted": 0}
-    assert out["capped"] == {"names": ["big", "half"], "omitted": 3}
-    assert out["many"]["names"] == [f"q{i}" for i in range(10)] and out["many"]["omitted"] == 5
-    assert out["msg"] == 4 and out["neg"] == 0
+    assert out[0] == {"kind": "echarts", "dataset": "B", "label": "DE", "value": 150}
+    assert out[1] == {"kind": "echarts", "dataset": "A", "label": "DE", "value": 210}
+    assert out[2] == {"kind": "echarts"} and out[3] == {"kind": "echarts"}
+    assert out[4] == {"kind": "echarts", "dataset": "A", "label": "DE", "value": 210}
 
 
 def test_an_echarts_scatter_of_coordinate_pairs_names_the_nearest_point():
@@ -411,3 +337,56 @@ console.log(JSON.stringify([
     assert out[1] == {"kind": "echarts", "dataset": "Deals", "label": 30, "value": 40}
     assert out[2] == {"kind": "echarts"}
     assert out[3] == {"kind": "echarts", "dataset": "S", "label": "B", "value": 7}
+
+
+# ---------------------------------------------------------------------------
+# Region helpers
+# ---------------------------------------------------------------------------
+
+
+def test_region_queries_are_ranked_by_overlap_area_and_the_rest_counted():
+    out = _node(
+        r"""
+const R = (l, t, w, h) => ({ left: l, top: t, right: l + w, bottom: t + h, width: w, height: h });
+const box = { x: 0, y: 0, width: 100, height: 100 };
+const entries = [
+  { name: 'edge', rect: R(90, 0, 100, 100) },      // 10x100 = 1000 inside
+  { name: 'big', rect: R(0, 0, 100, 100) },        // 10000
+  { name: 'half', rect: R(50, 0, 100, 100) },      // 5000
+  { name: 'outside', rect: R(200, 200, 10, 10) },  // none
+  { name: 'big', rect: R(0, 0, 50, 50) },          // duplicate name
+  { name: 'tie-a', rect: R(0, 80, 20, 100) },      // 20x20 = 400
+  { name: 'tie-b', rect: R(80, 80, 20, 100) },     // 400, later in DOM
+];
+const all = rankQueries(entries, box, 10);
+const capped = rankQueries(entries, box, 2);
+const many = rankQueries(Array.from({ length: 15 }, (_, i) => ({ name: 'q' + i, rect: R(i, 0, 100, 100) })), box, 10);
+console.log(JSON.stringify({ all, capped, many }));
+"""
+    )
+    assert out["all"] == {"names": ["big", "half", "edge", "tie-a", "tie-b"], "omitted": 0}
+    assert out["capped"] == {"names": ["big", "half"], "omitted": 3}
+    assert out["many"]["names"] == [f"q{i}" for i in range(10)] and out["many"]["omitted"] == 5
+
+
+def test_words_in_rect_keeps_only_intersecting_words_and_respects_the_budget():
+    out = _node(
+        r"""
+const rect = { x: 0, y: 20, width: 300, height: 20 };
+const rectsFor = (start) => [start < 12 ? { left: start * 10, right: start * 10 + 40, top: 0, bottom: 20, width: 40, height: 20 }
+                                        : { left: (start - 12) * 10, right: (start - 12) * 10 + 40, top: 20, bottom: 40, width: 40, height: 20 }];
+const b1 = { left: 100 };
+const a = wordsInRect('alpha beta  gamma delta', rect, rectsFor, b1);
+const b2 = { left: 2 };
+const short = wordsInRect('alpha beta  gamma delta', rect, rectsFor, b2);
+console.log(JSON.stringify({ spans: wordSpans('  a  bb ccc '), a, left: b1.left, short, left2: b2.left, empty: wordsInRect('   ', rect, rectsFor, { left: 5 }) }));
+"""
+    )
+    assert out["spans"] == [
+        {"start": 2, "end": 3, "word": "a"},
+        {"start": 5, "end": 7, "word": "bb"},
+        {"start": 8, "end": 11, "word": "ccc"},
+    ]
+    assert out["a"] == "gamma delta" and out["left"] == 96
+    assert out["short"] is None and out["left2"] == 0
+    assert out["empty"] == ""

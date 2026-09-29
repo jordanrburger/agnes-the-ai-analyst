@@ -53,14 +53,12 @@ __all__ = [
     "SELECTION_MAX_CONTEXT",
     "SELECTION_MAX_EXACT",
     "GroundedSelection",
-    "PendingSelection",
     "Selection",
     "SelectionRefused",
     "bound_version_text",
     "compose_user_text",
     "ground_selection",
     "parse_selection",
-    "prepare_selection",
     "question_of",
     "render_grounded",
     "split_grounded",
@@ -276,45 +274,6 @@ def question_of(text: str) -> str:
         text = attached[1]
     parsed = split_grounded(text)
     return parsed[1] if parsed is not None else text
-
-
-@dataclasses.dataclass(frozen=True)
-class PendingSelection:
-    """A selection of any kind, grounded but not yet rendered/staged: what
-    the WS route holds while the other refusers (attachments, the
-    duplicate check) run. ``finish`` stages (pick/region images) and
-    renders; a text selection has nothing to stage."""
-
-    text: str
-    grounded: Any = None
-    rich: Any = None
-
-    def finish(self, *, user_email: str, chat_id: str, stage: bool = True) -> tuple[str, Any]:
-        if self.rich is not None:
-            from app.chat.artifact_selection_rich import finish_rich
-
-            return finish_rich(self.rich, user_email=user_email, chat_id=chat_id, stage=stage)
-        if self.grounded is None:
-            return self.text, None
-        return render_grounded(self.grounded, self.text), self.grounded
-
-
-def prepare_selection(session: Any, user: Any, raw_selection: Any, text: str) -> PendingSelection:
-    """The refusing half of :func:`compose_user_text` — parse, validate the
-    binding, ground — with nothing written. Raises the same exceptions."""
-    if raw_selection is None:
-        return PendingSelection(text=text)
-    if not is_companion_session(session):
-        raise SelectionRefused("selection_unsupported")
-    if isinstance(raw_selection, dict) and raw_selection.get("kind") in ("pick", "region"):
-        from app.chat.artifact_selection_rich import prepare_rich
-
-        return PendingSelection(text=text, rich=prepare_rich(session, user, raw_selection, text))
-    if isinstance(raw_selection, dict) and raw_selection.get("kind") == "text":
-        raw_selection = {k: v for k, v in raw_selection.items() if k != "kind"}
-    selection = parse_selection(raw_selection)
-    binding = CompanionBinding.from_stored(getattr(session, "profile_context", None))
-    return PendingSelection(text=text, grounded=ground_selection(user, binding, selection))
 
 
 def compose_user_text(session: Any, user: Any, raw_selection: Any, text: str) -> tuple[str, Any]:

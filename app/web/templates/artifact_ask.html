@@ -10,8 +10,7 @@
   posts is a CLAIM: js/artifact_ask.js checks `event.source` and the
   origin, then the shared js/artifact_selection_panel.js gates it by this
   page's mode (Off / Text / Pick / Region), checks the shape and the caps,
-  and describes the staged selection as a text-only chip (images stay in
-  memory until Send; the server validates and re-encodes them). The
+  and describes the staged selection as a text-only chip. The
   chat is a `BuilderPreview` session on the `artifact-companion` profile;
   assistant Markdown goes through `AgnesIssueMarkdown.render` (an AST built
   with createElement — no HTML string, no innerHTML). The page's own CSP
@@ -80,8 +79,7 @@
   .ask-selection__more { flex-shrink: 0; min-height: 24px; font-size: 12px; }
   .ask-selection__full { flex-basis: 100%; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto;
     font: inherit; color: var(--ds-text-primary); border-left: 3px solid var(--ds-border); padding: 4px 8px; }
-  .ask-selection__images { flex-basis: 100%; display: flex; gap: 8px; flex-wrap: wrap; }
-  .ask-selection__thumb { max-height: 120px; max-width: 240px; border: 1px solid var(--ds-border); border-radius: 4px; background: var(--ds-surface); }
+
   .ask-selection__label { flex-shrink: 0; font-weight: 600; color: var(--ds-text-muted); }
   .ask-selection__text { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ds-text-primary);
     max-height: 4.5em; overflow: hidden; }
@@ -174,10 +172,8 @@
         <button type="button" class="btn btn-secondary btn-sm ask-selection__more" id="ask-selection-more" aria-expanded="false" hidden>Show all</button>
         <button type="button" class="btn btn-secondary btn-sm ask-selection__clear" id="ask-selection-clear" aria-label="Remove the selection">×</button>
         {# What rides with the question, in full: the whole text when the
-           excerpt cut it, and every staged image as a thumbnail (data URLs;
-           the page CSP allows img-src data:). #}
+           excerpt cut it. #}
         <pre id="ask-selection-full" class="ask-selection__full" hidden></pre>
-        <div id="ask-selection-images" class="ask-selection__images" hidden></div>
       </div>
       <form id="ask-form" class="ask-composer">
         <textarea id="ask-composer" rows="2" placeholder="Ask about this document…" aria-label="Your question"></textarea>

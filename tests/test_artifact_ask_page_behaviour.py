@@ -80,7 +80,7 @@ const toolbar = new El('div'); toolbar.className = 'ask-toolbar'; page.appendChi
 const frame = el('ask-frame', 'iframe'); const POSTED = [];
 frame.contentWindow = { postMessage(m) { POSTED.push(m); } };
 ['ask-frame-status', 'ask-transcript', 'ask-error', 'ask-selection', 'ask-selection-label', 'ask-selection-text', 'ask-selection-clear',
- 'ask-selection-more', 'ask-selection-full', 'ask-selection-images',
+ 'ask-selection-more', 'ask-selection-full',
  'ask-form', 'ask-composer', 'ask-send', 'ask-mode', 'ask-open-full', 'ask-open-full-btn', 'ask-new-conversation'].forEach((id) => el(id));
 /* As the template ships them: the chip and the full-chat slot start hidden. */
 IDS['ask-selection'].hidden = true; IDS['ask-open-full'].hidden = true;
@@ -258,16 +258,15 @@ def test_a_staged_selection_rides_on_the_next_send_only():
 def test_a_pick_or_region_is_staged_only_in_its_own_mode_as_a_text_only_chip():
     """Phase 3: the page's mode gates the KIND too — a pick while Select is
     Text stages nothing — and the chip is the panel's text-only description
-    (excerpt, query, "chart image attached"), never the image itself."""
+    (excerpt, chart hit, query names)."""
     out = _run(
         r"""
 (async () => {
   await settle();
-  const png = 'data:image/png;base64,' + 'A'.repeat(40);
   const pick = { type: 'ask-pick', text: 'Revenue ($k): DE = 210', query: 'revenue_by_region', keys: ['DE'],
-    chart: { kind: 'chartjs', dataset: 'Revenue ($k)', label: 'DE', value: 210 }, image: png, image_error: null, section: 'Revenue' };
+    chart: { kind: 'chartjs', dataset: 'Revenue ($k)', label: 'DE', value: 210 }, section: 'Revenue' };
   const region = { type: 'ask-region', rect: { x: 1, y: 2, width: 300, height: 200 }, text: 'Costs stayed flat.',
-    queries: ['kpis'], keys: [], images: [png], image_errors: ['blank'] };
+    queries: ['kpis'], keys: [] };
   setMode('text');
   capture(pick); capture(region);
   const whileText = IDS['ask-selection-text'].textContent;
@@ -291,32 +290,25 @@ def test_a_pick_or_region_is_staged_only_in_its_own_mode_as_a_text_only_chip():
     assert out["picked"] == {
         "hidden": False,
         "label": "Picked",
-        "text": "Revenue ($k): DE = 210 · query: revenue_by_region · chart image attached · under “Revenue”",
+        "text": "Revenue ($k): DE = 210 · chart: Revenue ($k) · query: revenue_by_region · under “Revenue”",
     }
     # Over a cap: dropped whole, the earlier chip stays.
     assert out["overCap"] == out["picked"]["text"]
-    assert out["regioned"] == {
-        "label": "Region",
-        "text": "Costs stayed flat. · queries: kpis · 1 chart image attached · 1 image unavailable",
-    }
-    assert "data:image" not in out["picked"]["text"] and "data:image" not in out["regioned"]["text"]
+    assert out["regioned"] == {"label": "Region", "text": "Costs stayed flat. · queries: kpis"}
     assert out["cleared"] is True
     assert out["modes"] == ["text", "pick", "region"]
 
 
-def test_the_chip_shows_the_staged_image_as_a_thumbnail_and_the_full_text_behind_a_toggle():
-    """Consent: what rides with the question is on screen before Send — a
-    thumbnail of every staged image (a data URL; the page CSP allows
-    `img-src data:`) and, when the excerpt cuts the text, a toggle that
-    reveals all of it. A message arriving while the reader is not acting
-    cannot replace the chip."""
+def test_the_chip_shows_the_full_text_behind_a_toggle_and_never_swaps_without_a_gesture():
+    """Consent: what rides with the question is on screen before Send —
+    when the excerpt cuts the text, a toggle reveals all of it. A message
+    arriving while the reader is not acting cannot replace the chip, and a
+    result without an announced capture is refused."""
     out = _run(
         r"""
 (async () => {
   await settle(); setMode('pick');
-  const png = 'data:image/png;base64,' + 'A'.repeat(40);
-  capture({ type: 'ask-pick', text: 'T'.repeat(500), query: null, keys: [], chart: null, image: png, image_error: null, section: '' });
-  const imgs = IDS['ask-selection-images'].children.map((c) => ({ tag: c.tagName, src: c.src, alt: c.attrs.alt }));
+  capture({ type: 'ask-pick', text: 'T'.repeat(500), query: null, keys: [], chart: null, section: '' });
   const more = { hidden: IDS['ask-selection-more'].hidden, label: IDS['ask-selection-more'].textContent };
   const fullHidden = IDS['ask-selection-full'].hidden;
   IDS['ask-selection-more'].click();
@@ -324,34 +316,30 @@ def test_the_chip_shows_the_staged_image_as_a_thumbnail_and_the_full_text_behind
   IDS['ask-selection-more'].click();
   const collapsed = IDS['ask-selection-full'].hidden;
   navigator.userActivation.isActive = false;
-  capture({ type: 'ask-pick', text: 'swapped', query: null, keys: [], chart: null, image: null, image_error: null, section: '' });
+  capture({ type: 'ask-pick', text: 'swapped', query: null, keys: [], chart: null, section: '' });
   const idleSwap = IDS['ask-selection-text'].textContent.slice(0, 5);
   navigator.userActivation.isActive = true;
-  /* A result without a capture the reader started is refused outright. */
-  message({ type: 'ask-pick', text: 'unannounced', query: null, keys: [], chart: null, image: null, image_error: null, section: '' });
+  message({ type: 'ask-pick', text: 'unannounced', query: null, keys: [], chart: null, section: '' });
   const unannounced = IDS['ask-selection-text'].textContent.slice(0, 5);
-  capture({ type: 'ask-pick', text: 'short', query: null, keys: [], chart: null, image: null, image_error: null, section: '' });
+  capture({ type: 'ask-pick', text: 'short', query: null, keys: [], chart: null, section: '' });
   const shortMore = IDS['ask-selection-more'].hidden;
-  const shortImgs = IDS['ask-selection-images'].children.length;
-  console.log(JSON.stringify({ imgs, more, fullHidden, expanded, collapsed, idleSwap, unannounced, shortMore, shortImgs }));
+  console.log(JSON.stringify({ more, fullHidden, expanded, collapsed, idleSwap, unannounced, shortMore }));
 })();
 """
     )
-    assert out["imgs"] == [{"tag": "IMG", "src": "data:image/png;base64," + "A" * 40, "alt": "Staged chart image 1"}]
     assert out["more"] == {"hidden": False, "label": "Show all"} and out["fullHidden"] is True
     assert out["expanded"] == {"fullHidden": False, "full": 500, "label": "Show less"}
     assert out["collapsed"] is True
     assert out["idleSwap"] == "TTTTT" and out["unannounced"] == "TTTTT"
-    assert out["shortMore"] is True and out["shortImgs"] == 0
+    assert out["shortMore"] is True
 
 
-def test_a_staged_pick_rides_on_send_with_its_kind_and_image_then_shows_as_a_quote():
+def test_a_staged_pick_rides_on_send_with_its_kind_then_shows_as_a_quote():
     out = _run(
         r"""
 (async () => {
   await settle(); setMode('pick');
-  const png = 'data:image/png;base64,' + 'A'.repeat(40);
-  capture({ type: 'ask-pick', text: 'Plain card', query: null, keys: [], chart: null, image: png, image_error: null, section: '' });
+  capture({ type: 'ask-pick', text: 'Plain card', query: null, keys: [], chart: null, section: '' });
   IDS['ask-composer'].value = 'What is this?';
   IDS['ask-form'].listeners.submit[0]({ preventDefault() {} });
   await settle();
@@ -371,15 +359,13 @@ def test_a_staged_pick_rides_on_send_with_its_kind_and_image_then_shows_as_a_quo
                     "query": None,
                     "keys": [],
                     "chart": None,
-                    "image": "data:image/png;base64," + "A" * 40,
-                    "image_error": None,
                     "section": "",
                 }
             },
         ]
     ]
     assert out["chip"] is True
-    assert out["quotes"] == ["Plain card · chart image attached"]
+    assert out["quotes"] == ["Plain card"]
 
 
 _SVC_BEFORE = r"""
