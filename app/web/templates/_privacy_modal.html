@@ -64,13 +64,20 @@
     el.addEventListener("click", function (e) { if (e.target === el) closeModal(el.id); });
   });
   document.addEventListener("keydown", function (e) {
-    if (e.key === "Escape") {
-      document.querySelectorAll(".modal-backdrop.is-open").forEach(function (m) { closeModal(m.id); });
-      return;
-    }
+    // Scoped to THIS modal only — this partial is included on every page
+    // that has a footer, alongside whatever page-local modals that page
+    // manages, and a bare `.modal-backdrop.is-open` query used to catch
+    // every one of them regardless of owner. Harmless while at most one
+    // modal was ever open anywhere on a page; wrong the moment a page
+    // nests one modal inside another (the MCP catalog's own takeover, with
+    // its "Connect" step on top) — Escape closing only the top one is that
+    // page's whole point, and this handler was undoing it by also closing
+    // the one underneath.
+    var mine = document.getElementById("privacy-modal");
+    if (!mine || !mine.classList.contains("is-open")) return;
+    if (e.key === "Escape") { closeModal("privacy-modal"); return; }
     if (e.key !== "Tab") return;
-    var open = document.querySelector(".modal-backdrop.is-open");
-    if (!open) return;
+    var open = mine;
     var focusables = open.querySelectorAll('button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])');
     if (!focusables.length) return;
     var first = focusables[0];
