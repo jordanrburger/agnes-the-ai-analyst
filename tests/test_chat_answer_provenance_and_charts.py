@@ -941,7 +941,9 @@ def _render_answer(md: str, *, answer: bool = True) -> str:
         + _svg_fence_helpers()
         + f"\nprocess.stdout.write(marked.parse({json.dumps(md)}, {opts}));\n"
     )
-    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    # A bounded run: a helper that backtracks on hostile input fails the test
+    # instead of hanging the suite.
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False, timeout=20)
     assert out.returncode == 0, f"node failed:\n{out.stderr}"
     return out.stdout
 
@@ -987,6 +989,15 @@ def test_a_matplotlib_file_fenced_as_xml_renders_without_its_prolog():
         pytest.param('```svg\n<svg viewBox="0 0 10 10">\n<text>half</text>\n', id="still-streaming"),
         pytest.param('```svg\n<svg viewBox="0 0 10 10"></svg>\nand a note\n```\n', id="prose-after-the-document"),
         pytest.param('```html\n<div><svg viewBox="0 0 10 10"></svg></div>\n```\n', id="markup-around-it"),
+        pytest.param(
+            '```svg\n<svg viewBox="0 0 10 10"></svg>\nExplanation\n<svg viewBox="0 0 10 10"></svg>\n```\n',
+            id="two-documents-with-prose-between",
+        ),
+        pytest.param(
+            '```svg\n<svg viewBox="0 0 10 10"></svg><svg viewBox="0 0 10 10"></svg>\n```\n',
+            id="two-documents-back-to-back",
+        ),
+        pytest.param('```svg\n<!-- a note\n<svg viewBox="0 0 10 10"></svg>\n```\n', id="unterminated-comment"),
     ],
 )
 def test_a_fence_that_is_not_one_svg_document_stays_code(fence):
@@ -995,6 +1006,16 @@ def test_a_fence_that_is_not_one_svg_document_stays_code(fence):
     to show."""
     html = _render_answer(fence)
     assert html.startswith("<pre><code"), f"expected a code block, got:\n{html}"
+
+
+def test_a_run_of_comments_before_no_svg_is_rejected_in_linear_time():
+    """An answer streams through this check on every render tick, so it must
+    stay linear on hostile input. The first version was a regex whose repeated
+    lazy comment group backtracked across every way of splitting a comment
+    run: measured, 22 comments took 17 ms and each two more roughly tripled
+    it, so this 60-comment fence would have frozen the tab for hours."""
+    html = _render_answer("```svg\n" + "<!-- a -->" * 60 + "x\n```\n")
+    assert html.startswith("<pre><code"), "comments with no document after them are code"
 
 
 def test_only_answers_render_svg_fences():

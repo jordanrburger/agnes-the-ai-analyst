@@ -419,18 +419,36 @@ function _sanitizeFragment(root) {
 // tests/test_chat_answer_provenance_and_charts.py runs this block under node
 // with the vendored marked, so it may reach for `marked` but not the DOM.
 const _SVG_FENCE_LANGS = new Set(["svg", "xml", "html"]);
-// An optional XML prolog, doctype and leading comments (matplotlib writes all
-// three), then one <svg>…</svg> with nothing after it.
-const _SVG_FENCE_DOC_RE =
-  /^\s*(?:<\?xml[^>]*\?>\s*)?(?:<!DOCTYPE[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*(<svg\b[\s\S]*<\/svg>)\s*$/i;
+// What may stand ahead of the root — matplotlib writes all three — and the
+// string that ends each. Skipped by index, never by a regex: this runs on
+// every streaming tick, and the first version's `(?:<!--[\s\S]*?-->\s*)*`
+// backtracked across every way of splitting a comment run (22 comments took
+// 17 ms and each two more roughly tripled it).
+const _SVG_FENCE_PREAMBLE = [["<?xml", "?>"], ["<!doctype", ">"], ["<!--", "-->"]];
+const _SVG_CLOSE = "</svg>";
 
 /** The SVG document a fenced code block holds, or null when it holds anything
  *  else. `infostring` is the fence's info string (`svg`, `xml title=…`). */
 function svgFenceDocument(infostring, body) {
   const lang = String(infostring || "").trim().split(/\s+/)[0].toLowerCase();
   if (!_SVG_FENCE_LANGS.has(lang)) return null;
-  const m = _SVG_FENCE_DOC_RE.exec(String(body || ""));
-  return m ? m[1] : null;
+  const text = String(body || "").trim();
+  const lower = text.toLowerCase();
+  let at = 0;
+  for (;;) {
+    while (at < text.length && /\s/.test(text[at])) at++;
+    const skip = _SVG_FENCE_PREAMBLE.find(([open]) => lower.startsWith(open, at));
+    if (!skip) break;
+    const end = lower.indexOf(skip[1], at + skip[0].length);
+    if (end < 0) return null; // an unterminated prolog or comment is not a document
+    at = end + skip[1].length;
+  }
+  if (!/^<svg\b/.test(lower.slice(at, at + 5))) return null;
+  // ONE document: its root's </svg> is the first in the fence and the last
+  // thing in it. A second document, prose between two, or a nested <svg>
+  // closes one earlier and stays code; one still streaming in has none yet.
+  const close = lower.indexOf(_SVG_CLOSE, at);
+  return close >= 0 && close === text.length - _SVG_CLOSE.length ? text.slice(at) : null;
 }
 
 let _answerParseOptions = null;
