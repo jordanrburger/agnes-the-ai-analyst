@@ -43,8 +43,8 @@ can always go straight to [a new chat](/chat).
 
 ### 2. Follow the Getting started checklist
 
-Most instances show a **Getting started** row in the navigation, next to your
-account, with the number of steps you have left. Open it to see them. Each
+Most instances show a **Getting started** row in the navigation, with the
+number of steps you have left. Open it to see them. Each
 step links to the place where you do it, and it ticks itself off when you
 actually do the thing — you do not need to tick boxes by hand:
 
@@ -63,8 +63,8 @@ instance, in which case you will not see it at all.
 If you are an admin and your instance is not fully set up yet, the row reads
 **Finish setup** instead, with the number of setup steps left. Open it to see
 the steps — connect a source, choose tables, invite people and so on — each
-leading to the admin page where you do it; **Open setup on Admin** at the
-bottom takes you to the full setup checklist. Getting started takes its place
+leading to the admin page where you do it; the panel's **Open setup on
+Admin** link takes you to the full setup checklist. Getting started takes its place
 once setup is complete.
 
 ### 3. Ask a first question
@@ -102,8 +102,8 @@ its address.
 
 ### The Help menu
 
-The **Help** row in the navigation, next to your account, opens a menu with
-everything for getting unstuck. Press `?` anywhere to open it (except while you
+The **Help** row in the navigation opens a menu with everything for getting
+unstuck. Press `?` anywhere to open it (except while you
 are typing):
 
 - **Report a problem** and **My reports**, if your instance has issue

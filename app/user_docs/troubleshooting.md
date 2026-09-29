@@ -126,8 +126,8 @@ trouble?** section on [How it works](/how-it-works#reference) lists more.
 ## Reporting a problem
 
 If your instance has issue reports turned on, you'll find **Report a
-problem** in the **Help** menu (the Help row in the navigation, next to your
-account — or press `?`). It opens a short form:
+problem** in the **Help** menu (the **Help** row in the navigation, or press
+`?`). It opens a short form:
 
 - **Title:** one line saying what's wrong.
 - **What happened:** what you were doing, what you expected and what
