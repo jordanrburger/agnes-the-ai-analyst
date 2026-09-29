@@ -1,0 +1,3 @@
+### Fixed
+
+- **A failing query whose DuckDB error named a very long, unresolved table reference could stall the request that hit it, and every other request on the same worker (Python's `re` holds the GIL for a whole match).** The "table does not exist" hint was found with a pattern that is quadratic on a long run of the fixed error phrase with no closing text (96,000 characters: ~2 seconds, quadrupling per doubling) — the table name in that error is DuckDB's verbatim echo of whatever the caller's SQL referenced, with no length cap upstream. The hint is now found in linear time, and every error that produced a hint before still produces the same one.
