@@ -276,7 +276,9 @@ class TestStopAndRestart:
 
     def test_enter_while_busy_does_nothing(self, markup):
         block = re.search(r"function submitComposer\(kind\) \{(.*?)\n  \}", markup, re.DOTALL)
-        assert block and "if (!text || p.busy()) return;" in block.group(1)
+        assert block and "if (p.busy()) return;" in block.group(1)
+        # Idle, a Create message may be a file alone; busy, nothing is sent.
+        assert "if (!text && !(kind === 'create' && convFile)) return;" in block.group(1)
 
     def test_restart_is_wired_and_clears_the_snapshot(self, markup):
         sel = re.search(r"var t = e\.target\.closest\('([^']*)'\)", markup)

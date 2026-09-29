@@ -183,12 +183,27 @@ class VersionSubmit(BaseModel):
     note: str | None = Field(default=None, max_length=500)
     base_version: int
     design_system: str | None = None
-    queries: list[dict] | None = None
+    queries: list[dict] | None = Field(
+        default=None,
+        description=(
+            "Live-data bundle for this version. Omitted or null keeps the base "
+            "version's bundle (carried forward unchanged); [] removes it; a list "
+            "replaces it."
+        ),
+    )
     # Wave 3: the version's summary and keywords (``src/artifacts/summaries.py``
     # enforces the bounds and normalization; the loose caps here only stop an
     # absurd body before it reaches the service).
     summary: str | None = Field(default=None, max_length=4000)
     keywords: list[str] | None = Field(default=None, max_length=200)
+    require_head: bool = Field(
+        default=False,
+        description=(
+            "Refuse with 409 base_not_head (naming head_version) when base_version is no "
+            "longer the latest version — for edits that must not overwrite a publish that "
+            "landed meanwhile. Off by default: a non-head base is otherwise accepted."
+        ),
+    )
 
     def content(self) -> dict:
         return _content_of(self.html, self.markdown, self.markdown_source)
@@ -686,6 +701,7 @@ def submit_version(body: VersionSubmit, ctx: Any = Depends(_require_read), svc: 
             queries=body.queries,
             summary=body.summary,
             keywords=body.keywords,
+            require_head=body.require_head,
         )
     except ArtifactError as exc:
         raise _translate(exc) from exc

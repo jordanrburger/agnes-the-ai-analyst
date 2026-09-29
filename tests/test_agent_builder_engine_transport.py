@@ -109,9 +109,9 @@ def test_the_merge_baseline_is_per_turn_and_follows_only_the_models_writes():
     next proposal of the same turn; a field the model set in proposal one
     must still be correctable by proposal two. Both hold when the baseline
     is snapshotted at dispatch and updated only by mergePatch."""
-    merge = _block(PAGE, "function mergePatch(a, patch, sent)")
+    merge = _block(PAGE, "function mergePatch(a, patch, sent)", 4000)
     assert "sent[k] = deepCopy(patch[k]);" in merge
-    send = _block(PAGE, "function sendEngineTurn(text)")
+    send = _block(PAGE, "function sendEngineTurn(text, file)")
     assert "turnSent = deepCopy(agentPayload(a));" in send
     fn = _block(PAGE, "function engineReplyPatch(")
     assert "lastSentCfg = agentPayload(a)" not in fn, "a proposal must not move the hand-edit baseline"
@@ -128,21 +128,21 @@ def test_the_baseline_holds_copies_not_references():
     edits them in place. A baseline sharing the reference would change with
     the draft and hand every such edit to the next proposal."""
     assert "function deepCopy(v)" in PAGE
-    merge = _block(PAGE, "function mergePatch(a, patch, sent)")
+    merge = _block(PAGE, "function mergePatch(a, patch, sent)", 4000)
     assert "sent[k] = deepCopy(patch[k]);" in merge
-    send = _block(PAGE, "function sendEngineTurn(text)")
+    send = _block(PAGE, "function sendEngineTurn(text, file)")
     assert "turnSent = deepCopy(agentPayload(a));" in send
 
 
 def test_a_late_reply_for_a_builder_that_is_gone_touches_nothing():
     """Switching agents while the final reply is being parsed: the old
     reply must not land in the new transcript nor patch the old agent."""
-    fn = _block(PAGE, "function engineReplyText(a, raw)", 1800)
+    fn = _block(PAGE, "function engineReplyText(a, raw)", 2400)
     assert fn.count("if (current() !== a) return null;") == 2, "both the success and the failure path must check"
 
 
 def test_a_cancelled_send_for_a_builder_that_is_gone_touches_nothing():
-    send = _block(PAGE, "function sendEngineTurn(text)", 1600)
+    send = _block(PAGE, "function sendEngineTurn(text, file)", 1600)
     assert "err.kind === 'cancelled'" in send and "current() !== a" in send
 
 
@@ -150,7 +150,7 @@ def test_a_git_bound_prompt_is_never_patched_on_either_transport():
     """main's rule for the one-shot merge (a `prompt_binding` owns
     `instructions`) must hold in the shared mergePatch, which both
     transports use."""
-    merge = _block(PAGE, "function mergePatch(a, patch, sent)")
+    merge = _block(PAGE, "function mergePatch(a, patch, sent)", 4000)
     assert "if (k === 'instructions' && a.prompt_binding) return;" in merge
 
 
@@ -165,11 +165,15 @@ def test_the_opening_turn_is_told_what_the_conversation_is_for():
     first. So it is sent, and it is sent on the OPENING turn only: by the
     second the conversation is already about the panel.
     """
-    block = _block(PAGE, "function sendEngineTurn(text) {")
-    assert "var directive = startersApply() ? OPENING_DIRECTIVE : '';" in block, (
+    block = _block(PAGE, "function sendEngineTurn(text, file) {")
+    # A turn carrying a file brings its own directive (attachedBlock), so the
+    # opening one is withheld there rather than sent twice.
+    assert "var directive = (startersApply() && !file) ? OPENING_DIRECTIVE : '';" in block, (
         "the directive rides on the opening turn only"
     )
-    assert "builderEngine.send(text + note + directive)" in block, "it must reach the engine"
+    assert "builderEngine.send(shown + (file ? attachedBlock(file) : '') + note + directive)" in block, (
+        "it must reach the engine"
+    )
     # ...and it is read before the push that ends the opening turn, or every
     # turn would carry it.
     assert block.index("var directive") < block.index("conv.push({ role: 'user'")
@@ -178,10 +182,13 @@ def test_the_opening_turn_is_told_what_the_conversation_is_for():
 
 def test_the_directive_is_sent_and_never_shown():
     """The transcript keeps the owner's own words: `conv` holds the typed
-    text, the directive is appended to what goes over the socket."""
-    block = _block(PAGE, "function sendEngineTurn(text) {")
-    assert "conv.push({ role: 'user', text: text });" in block, "the pane shows the typed text alone"
-    assert "conv.push({ role: 'user', text: text + directive" not in block
+    text (plus an attachment marker when a file rode the turn — see
+    tests/test_agent_builder_attachments.py), the directive is appended to
+    what goes over the socket."""
+    block = _block(PAGE, "function sendEngineTurn(text, file) {")
+    assert "var shown = visibleText(text, file);" in block
+    assert "conv.push({ role: 'user', text: shown });" in block, "the pane shows the typed text alone"
+    assert "directive" not in block[block.index("var shown") : block.index("conv.push(")]
 
 
 def test_a_turn_that_reports_nothing_says_so():
@@ -193,7 +200,7 @@ def test_a_turn_that_reports_nothing_says_so():
     dead turn from a slow one. The service reports what it knows; when it
     knows nothing, the page says that much.
     """
-    block = _block(PAGE, "var builderEngine = BuilderPreview({", 3400)
+    block = _block(PAGE, "var builderEngine = BuilderPreview({", 4600)
     assert "turnAnswered = true; return engineReply(raw)" in block, "a reply marks the turn answered"
     assert "else if (!turnAnswered) {" in block, "an unreported turn must not end in silence"
     assert "ended without an answer" in block
@@ -207,7 +214,7 @@ def test_a_dead_turn_does_not_deny_a_proposal_it_already_applied():
     notice used to tell them "Nothing was changed", contradicting the
     configuration in front of them (Devin Review on this PR).
     """
-    block = _block(PAGE, "var builderEngine = BuilderPreview({", 3400)
+    block = _block(PAGE, "var builderEngine = BuilderPreview({", 4600)
     # Remembered where the patch LANDS, never on the tool-call frame: that
     # frame is the model's intent, and the sanitize round trip can still
     # refuse it, fail, or find every field owned by the owner (Devin Review,
@@ -215,7 +222,7 @@ def test_a_dead_turn_does_not_deny_a_proposal_it_already_applied():
     tool_call = _block(PAGE, "onToolCall: function (frame) {", 700)
     assert "turnProposed" not in tool_call, "intent is not application"
     assert "if (mergePatch(a, body.patch || {}, sent)) turnProposed = true;" in PAGE
-    merge = _block(PAGE, "function mergePatch(a, patch, sent) {", 1800)
+    merge = _block(PAGE, "function mergePatch(a, patch, sent) {", 4000)
     assert "if (!Object.keys(patch).length) return false;" in merge
     assert "var applied = Object.keys(touched).length > 0;" in merge, (
         "a patch whose every field the owner held changes nothing"
@@ -229,7 +236,7 @@ def test_a_dead_turn_does_not_deny_a_proposal_it_already_applied():
     assert "turnProposed" in notice[:400], "the wording has to branch on it"
     assert "What it proposed is in the configuration, unsaved" in notice
     assert "Nothing was changed" in notice
-    send = _block(PAGE, "function sendEngineTurn(text) {")
+    send = _block(PAGE, "function sendEngineTurn(text, file) {")
     assert "turnProposed = false;" in send, "and it is per turn, not per conversation"
 
 

@@ -36,10 +36,16 @@ action and tells you.
 If your connection drops while you send, the message is marked **Not sent**
 with a **Resend** button, so nothing you typed is lost. A message
 {{ brand }} refuses before it is sent — an attached artifact you cannot
-read, for example — comes straight back into the message box with its
-attachments; if you had already started typing the next one, it is marked
-**Not sent** with a **Restore** button instead, so you can put it back into
-the box when you are ready, or **Discard** it. When you send into a
+read, for example — is marked **Not sent** with a **Restore** button: press
+it to put the message, its attachments and its artifacts back into the box,
+edit it and send again, or **Discard** it. Nothing is moved into the box
+until you say so, so a message you are already typing is never mixed up
+with it; if the attachments would not fit beside the ones you have staged
+(five artifacts or eight files per message), remove some first and press
+Restore again. If {{ brand }} could not be reached before your message left
+at all, its artifacts come back to the box even when you had staged others
+meanwhile — nothing is dropped; the strip then says, for example, "6 of 5 —
+remove one to send", and Send waits until you are back under five. When you send into a
 conversation that is still reconnecting, your text stays in the message box,
 dimmed, until the connection is back; if it does not come back, or you open
 another conversation meanwhile, the text is still there to send again. What you
@@ -102,8 +108,9 @@ link. Each pick becomes a chip above the message box — remove one with its
 ×. When you send, {{ brand }} reads the attached documents before answering,
 and the conversation shows the chips with your question. A chip you cannot
 actually read (a link someone forwarded without sharing the artifact with
-you, for example) is refused: the message is not sent, and comes back into
-the message box with its chips so you can drop that one and send again.
+you, for example) is refused: the message is marked **Not sent** with a
+**Restore** button, so you can put it back into the box, drop that chip and
+send again.
 This works in any web chat, including a conversation opened from an
 artifact.
 
@@ -156,7 +163,12 @@ in two places:
   shows only the query chip). Click a chip to open the artifact. When
   {{ brand }} mentions an artifact by its id in the answer text, that id is
   shown as a link with the title too, as long as it is one of the answer's
-  own sources.
+  own sources. An artifact the answer names without having read it shows
+  as an **unverified** source (the same warning any unverified source
+  gets — see the page linked above); one you cannot open is not shown at
+  all, not even its id. If your instance has no reader host for
+  artifacts, {{ brand }} cites an artifact as plain text, `title (vN)`,
+  instead of a link.
 - **The "Artifacts in this conversation" strip.** At the head of the
   conversation, above the messages (below the *Discussing:* line when the
   chat was opened from an artifact), a strip lists every artifact this
@@ -169,7 +181,10 @@ in two places:
   Writes come first. Past two artifacts the strip folds into an **N
   artifacts** button; click it to see them all. The strip covers the most
   recent 500 messages of the conversation and updates as each answer
-  completes, and it looks the same after you reload.
+  completes, and it looks the same after you reload. It empties — and
+  disappears — once those recent messages no longer touch any artifact,
+  except in a conversation opened from an artifact, which always keeps
+  that artifact as **discussed**.
 
 Both only ever show an artifact you are allowed to open. In a shared
 (co-drive) conversation an artifact appears only if everyone in it can read

@@ -7,6 +7,7 @@ get_current_user dependency to inject a test user dict.
 
 from __future__ import annotations
 
+import json
 from datetime import UTC
 from unittest.mock import AsyncMock, MagicMock, patch
 
@@ -2601,3 +2602,56 @@ def test_the_strip_window_is_the_newest_slice_like_the_live_path():
     history = _artifact_history(repo, "c", full)
     assert repo.calls == 1
     assert [m.id for m in history] == [m.id for m in reversed(newest)], "oldest-first, newest window"
+
+
+def test_a_raising_artifact_derivation_still_returns_the_transcript(
+    api_client: TestClient, logged_in_user, monkeypatch
+):
+    """review on #3017: a parsing bug in the artifact-source derivation
+    (an `agnes artifact` with an empty argv did it) must cost a chip, never
+    the conversation — the history route answers every row, with its
+    verdict, and the strip is simply absent."""
+    import app.api.chat as chat_api
+
+    def boom(*_a, **_k):
+        raise IndexError("list index out of range")
+
+    monkeypatch.setattr(chat_api, "attach_artifact_sources", boom)
+    monkeypatch.setattr(chat_api, "conversation_artifacts", boom)
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    repo = api_client.app.state.chat_repo
+    repo.append_message(session_id=c["id"], role="user", content="Read it.")
+    repo.append_message(session_id=c["id"], role="assistant", content="Read.", parts=[_read_part("shr_1", 2)])
+
+    r = api_client.get(f"/api/chat/sessions/{c['id']}/messages")
+
+    assert r.status_code == 200
+    rows = r.json()
+    assert [row["role"] for row in rows] == ["user", "assistant"]
+    assert rows[1]["sources"] == {"declared": False, "claims": []}, "the verdict itself is still there"
+    assert "artifacts" not in rows[1] or rows[1]["artifacts"] == [], "no strip, not a 500"
+
+
+def test_a_declared_artifact_the_reader_cannot_open_never_reaches_the_transcript(
+    api_client: TestClient, logged_in_user, monkeypatch
+):
+    """Security (review on #3017): a model-written `artifact: X` with NO
+    artifact tool use in the turn used to pass through untouched. It is
+    resolved for the reader like everything else: unreadable → gone (not
+    even the id), readable → the titled chip. And the strip is stamped on
+    the last assistant row even when it is empty."""
+    monkeypatch.setattr("app.chat.artifact_sources.resolve_artifact", _fake_resolve)
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    repo = api_client.app.state.chat_repo
+    fence = "```sources\nartifact: art_secret\nartifact: shr_1\n```"
+    repo.append_message(session_id=c["id"], role="assistant", content="Per the docs.\n\n" + fence)
+
+    rows = api_client.get(f"/api/chat/sessions/{c['id']}/messages").json()
+
+    (row,) = rows
+    # The verdict (what the chips are drawn from) never names it; the raw
+    # `content` is the model's own text, which the client renders with the
+    # fence stripped — the claims are the only place an artifact is surfaced.
+    assert "art_secret" not in json.dumps(row["sources"]), "an artifact the reader cannot open is never named"
+    assert [(cl["ref"], cl.get("title")) for cl in row["sources"]["claims"]] == [("art1", "Infra cost")]
+    assert row["artifacts"] == [], "the strip is stamped even when nothing was touched"

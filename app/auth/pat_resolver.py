@@ -590,6 +590,7 @@ def resolve_token_to_user(
         if payload.get("typ") == "session" and session_revoked(user, payload.get("iat")):
             return None, "session_revoked"
 
+        _schedule_group_resync(user)
         _stash_payload(request, payload)
         return user, None
 
@@ -678,8 +679,28 @@ def resolve_token_to_user(
     # `or "all"` below is belt-and-braces for a NULL that slipped through.
     user["credential_surface"] = record.get("surface") or "all"
 
+    if payload.get("typ") != "agent_pat":
+        _schedule_group_resync(user)
     _stash_payload(request, payload)
     return user, None
+
+
+def _schedule_group_resync(user: dict) -> None:
+    """Keep a human caller's Google Workspace groups fresh.
+
+    Every human credential that resolves to a user row — web session cookie,
+    PAT, CLI, MCP bearer — passes through ``resolve_token_to_user``, so this is
+    the one seam. Schedules a background resync when the user's last attempt
+    is older than 15 minutes (``app/auth/group_resync.py``); does no I/O on the
+    request thread, and the request proceeds on the current snapshot. Agent
+    PATs and the restricted principals returned above never get here.
+    """
+    try:
+        from app.auth.group_resync import schedule_if_stale
+
+        schedule_if_stale(user)
+    except Exception:
+        logger.debug("google group resync scheduling failed", exc_info=True)
 
 
 def agent_id_from_request(request: Request | None) -> str | None:

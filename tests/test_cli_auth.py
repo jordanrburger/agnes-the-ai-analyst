@@ -352,8 +352,9 @@ class TestAuthImportToken:
         assert token_file.exists()
         data = json.loads(token_file.read_text())
         # v19: token.json no longer carries a role label (auth derives admin
-        # from group memberships server-side).
-        assert data == {"access_token": token, "email": "bob@example.com"}
+        # from group memberships server-side). It does record the server the
+        # token was issued for, so `get_token()` never sends it elsewhere.
+        assert data == {"access_token": token, "email": "bob@example.com", "server": "http://example.test"}
 
     def test_import_token_401_does_not_overwrite_existing(self, tmp_path, monkeypatch):
         """A 401 response aborts import and leaves the prior token file untouched."""
@@ -429,7 +430,7 @@ class TestAuthImportToken:
         assert ok_result.exit_code == 0, ok_result.output
         token_file = tmp_path / "config" / "token.json"
         data = json.loads(token_file.read_text())
-        assert data == {"access_token": token, "email": "carol@example.com"}
+        assert data == {"access_token": token, "email": "carol@example.com", "server": "http://example.test"}
 
     def _mock_verify_raises(self, exc):
         """Patch cli.commands.auth.httpx.Client so the verify GET raises `exc`."""
@@ -454,6 +455,7 @@ class TestAuthImportToken:
         assert json.loads(token_file.read_text()) == {
             "access_token": token,
             "email": "erin@example.com",
+            "server": "http://example.test",
         }
 
     def test_import_token_read_timeout_proceeds_with_warning(self, tmp_path, monkeypatch):
@@ -472,6 +474,7 @@ class TestAuthImportToken:
         assert json.loads(token_file.read_text()) == {
             "access_token": token,
             "email": "frank@example.com",
+            "server": "http://example.test",
         }
 
     def test_import_token_connect_error_still_aborts(self, tmp_path, monkeypatch):
