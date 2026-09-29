@@ -944,6 +944,9 @@ body.ag-building #pkg-builder-view { display: flex; flex-direction: column; min-
 .ag-turn-sub { margin: 2px 0 0; font-size: 12px; line-height: 1.45; color: var(--ds-text-muted); }
 /* The file that drove the row — the thing a reader scans for. */
 .ag-turn-src { font-weight: 600; }
+/* The fields a proposal would change, one per line: "Tone: formal → concise". */
+.ag-offer-changes { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 2px; }
+.ag-offer-changes .ag-turn-src { color: var(--ds-text-primary); }
 /* A measurement, in the one mono chip this pane uses for "how much". */
 .ag-turn-size { display: inline-block; font-family: var(--ds-font-mono); font-size: 11px;
   font-weight: 600; color: var(--ds-text-secondary); background: var(--ds-surface-sunken);

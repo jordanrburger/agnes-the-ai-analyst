@@ -1585,6 +1585,11 @@
   var CHAT_FILE_EXT_RE = /\.(md|markdown|mdx|txt|text|log|sql|csv|tsv|json|yaml|yml)$/i;
   var CHAT_FILE_ACCEPT = '.md,.markdown,.mdx,.txt,.text,.log,.sql,.csv,.tsv,.json,.yaml,.yml,text/plain,text/markdown,text/csv,application/json';
   var CHAT_FILE_KINDS = 'Markdown, plain text, logs, SQL, CSV, TSV, JSON or YAML';
+  /* Formats that are never text, whatever type the browser or the OS
+     claims for them. The extension decides: a `.pdf` labelled `text/plain`
+     would otherwise be read as a handful of garbage characters and drafted
+     from — worse than a clear no. */
+  var BINARY_EXT_RE = /\.(pdf|docx?|pptx?|xlsx?|key|pages|numbers|rtf|odt|zip|png|jpe?g|gif|webp|heic)$/i;
   var MAX_CHAT_FILE_BYTES = 512 * 1024;
   /* Mirrors MAX_ATTACHMENT_CHARS in app/api/builder_core.py, so the page can
      SAY it sent "the first 20,000 of 84,000 characters". */
@@ -2059,7 +2064,7 @@
       attach: kind === 'create' ? {
         label: 'Attach a file to the conversation',
         file: convFile ? { name: convFile.name, meta: attachMeta(convFile),
-          note: 'Read as notes to build from. Nothing is saved until you press Save.' } : null,
+          note: 'Read as notes to build from.' } : null,
       } : null,
     });
   }
@@ -2074,7 +2079,7 @@
 
   function createPaneHtml() {
     return BuilderShell.engineNotice(convEngine) + convHtml() +
-      composerHtml('create', convDraft, 'Tell me what this agent should do — or attach your notes…', convBusy);
+      composerHtml('create', convDraft, 'Tell me what this agent should do — or attach a file…', convBusy);
   }
 
   function previewPaneHtml(a) {
@@ -2357,8 +2362,8 @@
     if (convOffer && convOffer.names.some(function (k) { return !sameValue(a[k], convOffer.base[k]); })) {
       var names = convOffer.names;
       convOffer = null;
-      convTurnNote = 'Withdrew the proposal for ' + fieldWords(names) + ' — ' +
-        (names.length > 1 ? 'they have' : 'it has') + ' changed since.';
+      convTurnNote = 'Withdrew the proposal for ' + fieldWords(names) + ': ' +
+        (names.length > 1 ? 'those fields have' : 'that field has') + ' changed since it was made.';
       changed = true;
     }
     return changed;
@@ -2420,17 +2425,25 @@
      OFFERS, with Replace / Keep mine. Same classes, so the two builders look
      and read the same. */
   var OFFER_PEEK_LINES = 8;
-  function offerPreview(o) {
-    var text = o.fields.instructions;
-    if (typeof text !== 'string') {
-      var lines = [];
-      o.names.forEach(function (k) {
-        var v = o.fields[k];
-        if (typeof v === 'string') lines.push((FIELD_WORDS[k] || k).replace(/^the /, '') + ': ' + v);
-      });
-      text = lines.join('\n');
-    }
-    return text;
+  /* Every field the proposal would change is shown before the click —
+     "would rewrite the instructions and the tone" over a preview of the
+     instructions alone hid the tone going from formal to concise. Short
+     fields read as before → after; the instructions keep their text box. */
+  var FIELD_LABEL = {
+    name: 'Name', role: 'Role', greeting: 'Greeting', tone: 'Tone',
+    knowledge: 'Data & resources', plugins: 'Capabilities',
+  };
+  function shortValue(v) {
+    if (Array.isArray(v)) return v.length + (v.length === 1 ? ' item' : ' items');
+    var t = String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+    return t.length > 120 ? t.slice(0, 119) + '\u2026' : (t || '(empty)');
+  }
+  function offerChangesHtml(o) {
+    var rows = o.names.filter(function (k) { return k !== 'instructions'; }).map(function (k) {
+      return '<li><span class="ag-turn-src">' + esc(FIELD_LABEL[k] || k) + '</span>: ' +
+        esc(shortValue(o.base[k])) + ' \u2192 ' + esc(shortValue(o.fields[k])) + '</li>';
+    });
+    return rows.length ? '<ul class="ag-turn-sub ag-offer-changes">' + rows.join('') + '</ul>' : '';
   }
   function turnCardHtml() {
     if (convBusy) return '';
@@ -2464,7 +2477,7 @@
   function offerRowHtml() {
     var what = fieldWords(convOffer.names);
     var many = convOffer.names.length > 1;
-    var text = offerPreview(convOffer);
+    var text = typeof convOffer.fields.instructions === 'string' ? convOffer.fields.instructions : '';
     var lines = text ? text.split('\n') : [];
     var long = lines.length > OFFER_PEEK_LINES;
     var peek = text && (!long || offerPeekOpen)
@@ -2477,6 +2490,7 @@
           '</span> would rewrite ' + esc(what) + '.' +
           (lines.length > 1 ? ' <span class="ag-turn-size">' + lines.length + ' lines</span>' : '') + '</p>' +
         '<p class="ag-turn-sub">' + (many ? 'Yours are' : 'Yours is') + ' untouched until you choose.</p>' +
+        offerChangesHtml(convOffer) +
         peek +
         '<div class="ag-turn-acts">' +
           '<button type="button" class="ag-offer-act ag-offer-act--go" data-ag-offer="take">Replace ' + esc(what) + '</button>' +
@@ -2574,6 +2588,10 @@
         JSON.stringify(a[k] === undefined ? null : a[k]) !==
         JSON.stringify(sent[k] === undefined ? null : sent[k]);
       if (mine) { kept.push(k); return; }
+      /* A file turn that sets a field to exactly what it already holds
+         changed nothing, and must not be reported as "Wrote the name" with
+         an Undo that would do nothing. */
+      if (turnFile && sameValue(a[k], patch[k])) return;
       if (turnFile && OFFERABLE.indexOf(k) >= 0 && ownerHas(k, turnOrigin && turnOrigin[k]) &&
           !sameValue(a[k], patch[k])) {
         /* An EMPTY replacement is a deletion dressed as an offer — "outline.md
@@ -2615,6 +2633,12 @@
     turnFile = file ? file.name : null;
     turnOrigin = deepCopy(agentPayload(current()));
     convTurnNote = null;
+    /* The receipt belongs to the turn that wrote it. Left up, it sat above
+       the NEXT file's proposal as "Wrote … from churn-watcher.md" with an
+       Undo that would quietly revert the older file's work — two turns read
+       as one card. An open proposal stays: it is a decision still owed, and
+       settleTurnCard withdraws it if its fields move. */
+    convUndo = null; undoDiffOpen = false;
     if (engineTransport) return sendEngineTurn(text, file);
     return sendOneShotTurn(text, file);
   }
@@ -2672,9 +2696,15 @@
       toast('No AI is configured here, so nothing can read that file. Fill the configuration on the right by hand.', 'error', 8000);
       return;
     }
-    if (!CHAT_FILE_EXT_RE.test(file.name) && !/^text\//.test(file.type || '')) {
-      toast('The builder reads ' + CHAT_FILE_KINDS + ' files. ' + file.name +
-            ' is not one of those — copy the part that matters into a .md file, or paste it into the message.', 'error', 10000);
+    if (BINARY_EXT_RE.test(file.name) || (!CHAT_FILE_EXT_RE.test(file.name) && !/^text\//.test(file.type || ''))) {
+      /* The likeliest refusal — a brief kept as a PDF or a Word document —
+         gets named, with the export that works. */
+      toast(/\.(pdf|docx?|pages|rtf|odt)$/i.test(file.name)
+        ? file.name + ' can\u2019t be read here yet \u2014 the builder reads text files. Export it as ' +
+          'Markdown or plain text, or paste the part that matters into the message.'
+        : 'The builder reads ' + CHAT_FILE_KINDS + ' files. ' + file.name +
+          ' is not one of those \u2014 copy the part that matters into a .md file, or paste it into the message.',
+        'error', 10000);
       return;
     }
     if (file.size > MAX_CHAT_FILE_BYTES) {

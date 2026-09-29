@@ -232,7 +232,11 @@ def _run_fns(fns: tuple[str, ...], expr: str, **inputs):
     node = shutil.which("node")
     if not node:
         pytest.skip("node not available")
-    src = "".join(_page_fn(f) for f in fns)
+    src = (
+        "const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');\n"
+        + _page_const("FIELD_LABEL")
+        + "".join(_page_fn(f) for f in fns)
+    )
     decls = "".join(f"const {k} = {json.dumps(v)};\n" for k, v in inputs.items())
     out = subprocess.run(
         [node, "-e", src + decls + f"console.log(JSON.stringify({expr}));"],
@@ -287,3 +291,56 @@ class TestAFileTurnOffersRatherThanOverwrites:
     def test_the_reply_is_told_not_to_claim_it_replaced_anything(self):
         assert "OFFERED" in AGENT_ATTACHMENT_JOB
         assert "OFFERED to them, not applied" in _run_page("attachedBlock(f)", f=FILE_JS)
+
+
+class TestTheCardReportsOnlyWhatHappened:
+    """Found by using it, not by reading it (audit, 2026-09-29)."""
+
+    def test_a_field_set_to_its_own_value_is_not_reported_as_written(self):
+        # "Wrote the name and the role" with an Undo that did nothing.
+        block = _page_fn("mergePatch")
+        assert "if (turnFile && sameValue(a[k], patch[k])) return;" in block
+        assert block.index("sameValue(a[k], patch[k])) return;") < block.index("before[k] = deepCopy(a[k]);")
+
+    def test_a_new_message_clears_the_previous_turns_receipt(self):
+        # The old file's "Wrote … / Undo" sat above the next file's proposal.
+        block = _page_fn("sendBuilderTurn")
+        assert "convUndo = null;" in block
+
+    def test_the_proposal_shows_every_field_it_would_change(self):
+        # "would rewrite the instructions and the tone" previewed only the
+        # instructions; the tone change was invisible until after Replace.
+        html = _run_fns(
+            ("shortValue", "offerChangesHtml"),
+            "offerChangesHtml(o)",
+            o={
+                "names": ["instructions", "tone"],
+                "fields": {"instructions": "x", "tone": "concise"},
+                "base": {"instructions": "y", "tone": "formal"},
+            },
+        ).replace("→", "->")
+        assert "Tone</span>: formal -> concise" in html
+        assert "Instructions" not in html  # the instructions keep their own text box
+
+
+@pytest.mark.parametrize(
+    ("name", "refused"),
+    [
+        ("brief.pdf", True),
+        ("Brief.PDF", True),
+        ("spec.docx", True),
+        ("deck.pptx", True),
+        ("notes.md", False),
+        ("notes.rst", False),
+    ],
+)
+def test_a_binary_extension_is_refused_whatever_type_it_claims(name, refused):
+    """A `.pdf` the OS labels `text/plain` used to attach as a few garbage
+    characters and be drafted from. The extension decides."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    src = _page_const("BINARY_EXT_RE") + f"console.log(JSON.stringify(BINARY_EXT_RE.test({json.dumps(name)})));"
+    out = subprocess.run([node, "-e", src], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    assert json.loads(out.stdout) is refused
