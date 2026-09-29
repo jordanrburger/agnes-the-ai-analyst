@@ -58,9 +58,11 @@ function MCPSourcesRoute() {
     onMutate: (s: MCPSource) => beginWrite(toggleTarget(s.id)),
     onSettled: (_result, _error, s: MCPSource) => endWrite(toggleTarget(s.id)),
     mutationFn: (s: MCPSource) => client.update(s.id, { enabled: !s.enabled }),
+    // Returning the refetch keeps the mutation pending until the row shows the new status, so
+    // the button stays disabled and a second click cannot resubmit the status it already wrote.
     onSuccess: (_result, s: MCPSource) => {
       toast(s.enabled ? 'Source disabled' : 'Source enabled', 'success')
-      void invalidate()
+      return invalidate()
     },
     onError: (e: Error) => toast('Update failed: ' + e.message, 'error'),
   })
@@ -72,7 +74,7 @@ function MCPSourcesRoute() {
     onSuccess: (_result, id) => {
       toast('MCP source deleted', 'success')
       setDeleting((current) => (current?.id === id ? null : current))
-      void invalidate()
+      return invalidate()
     },
     onError: (e: Error) => toast('Delete failed: ' + e.message, 'error'),
   })

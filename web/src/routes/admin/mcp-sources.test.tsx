@@ -154,6 +154,30 @@ describe('MCPSourcesPage', () => {
     expect(put?.body).toEqual({ enabled: false })
   })
 
+  it('keeps the toggle disabled until the list shows the new status', async () => {
+    let finishRefetch: ((r: Response) => void) | undefined
+    let listCalls = 0
+    mount({
+      'GET /api/admin/mcp-sources': () => {
+        listCalls += 1
+        if (listCalls === 1) return json(SOURCES)
+        return new Promise<Response>((resolve) => {
+          finishRefetch = resolve
+        })
+      },
+      'PUT /api/admin/mcp-sources/s1': () => json({ ...STDIO_SOURCE, enabled: false }),
+    })
+    await screen.findByText('Local tools')
+    const toggle = within(rowOf('Local tools')).getByRole('button', { name: 'Disable' })
+    await userEvent.click(toggle)
+    await screen.findByText('Source disabled')
+    expect(toggle).toBeDisabled()
+
+    finishRefetch?.(json([{ ...STDIO_SOURCE, enabled: false }, HTTP_SOURCE]))
+    const reversed = await within(rowOf('Local tools')).findByRole('button', { name: 'Enable' })
+    await waitFor(() => expect(reversed).toBeEnabled())
+  })
+
   it('reports a failed toggle with the server detail', async () => {
     mount({
       'PUT /api/admin/mcp-sources/s1': () => json({ detail: 'boom' }, 400),
