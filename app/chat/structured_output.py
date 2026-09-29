@@ -51,7 +51,7 @@ import re
 import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
-from typing import Any, NamedTuple, Optional, Tuple
+from typing import Any, NamedTuple
 
 import jsonschema
 
@@ -73,7 +73,7 @@ _FENCE = "```"
 _FENCE_LINE_RE = re.compile(r"^[ \t]*```([^`\n]*)$", re.MULTILINE)
 
 
-def _fence_tag(fence: "re.Match[str]") -> str:
+def _fence_tag(fence: re.Match[str]) -> str:
     """The first word of a fence's info string, lowercased; empty when there is none."""
     words = fence.group(1).split()
     return words[0].lower() if words else ""
@@ -230,7 +230,7 @@ def _fence_blocks(text: str) -> list[_Block]:
     return blocks
 
 
-def _decode_at(text: str, position: int) -> Tuple[Any, int]:
+def _decode_at(text: str, position: int) -> tuple[Any, int]:
     """The JSON value that starts at ``position`` (whitespace skipped) and the index
     it ends at. Refuses what :func:`_loads` refuses."""
     decoder = json.JSONDecoder(parse_constant=_refuse, parse_float=_finite)
@@ -336,13 +336,13 @@ class _OpenStructures:
         return verdict
 
 
-def _enclosing_block(blocks: list[_Block], body_starts: list[int], position: int) -> Optional[_Block]:
+def _enclosing_block(blocks: list[_Block], body_starts: list[int], position: int) -> _Block | None:
     """The fenced block whose body holds ``position``, if any."""
     index = bisect.bisect_right(body_starts, position) - 1
     return blocks[index] if index >= 0 and position < blocks[index].body_end else None
 
 
-def _in_other_language(block: Optional[_Block]) -> bool:
+def _in_other_language(block: _Block | None) -> bool:
     """Whether ``block`` may not hold the outcome: it is in another language (a quoted shell
     snippet) and has not swallowed a json fence — one that has is a stray, never-closed fence
     that turned real blocks into its content, and what is inside it is judged like anything else."""
@@ -362,8 +362,14 @@ def _trailing_json(text: str, blocks: list[_Block]) -> Any:
     outermost, so a nested object that happens to open its own line is never mistaken
     for the answer. A scalar (a number, ``true``, a string) cannot open a line the scan
     would find in prose, but it can BE the last line, so that one line is tried too.
-    Prose AFTER the value is not tolerated here (a fenced value is, see
-    :func:`_fenced_json`); nor is a value that starts mid-line ("The result is {...}").
+    Prose AFTER the value is not tolerated here — for an OBJECT it makes the whole answer
+    invalid, not merely unmatched, UNLESS the value is a fenced block's entire content and the
+    prose sits OUTSIDE that fence (a fenced value with prose after it IS tolerated, see
+    :func:`_fenced_json`); a trailing array or scalar is left alone instead (a footnote,
+    "[1] see the linked review", or a numbered list item, "1. **ok**", can make one match a
+    PREFIX of the line without the model having attempted JSON at all — a coincidence an
+    OBJECT's ``{"key": ...}`` shape does not share). Nor is a value that starts mid-line
+    ("The result is {...}") tolerated.
     A value that ends the answer wins over a fenced block before it. Inside a fenced block
     the value has to be the block's ONLY content, as it is for :func:`_fenced_json`: anything
     before it (a first value, a comment, half a draft) makes the answer invalid. (For a block
@@ -386,11 +392,16 @@ def _trailing_json(text: str, blocks: list[_Block]) -> Any:
       from an outcome.
 
     An answer is invalid, and nothing else is tried, when it ENDS inside a value that was
-    never finished or with a value that is not JSON (wherever that value opened), or when
+    never finished or with a value that is not JSON (wherever that value opened), when
     the LAST JSON-looking value in it is malformed (it got past its opening character, or
-    hit a quote, and no complete value follows it): it was cut off or broken where the
-    outcome was, and an earlier block — a quoted example — is not the outcome. That is
-    :class:`_EndsUnfinished`. Otherwise ``ValueError`` when there is no value.
+    hit a quote, and no complete value follows it), or when the last OBJECT that DID decode
+    cleanly (:func:`dict`; an array or scalar is not, for the reason above) is followed by
+    real text that is not just its own block's closing fence — a bare one with prose after
+    it, or a fenced one with more than its fence inside the block: it was cut off, broken, or
+    trailing where the outcome was, and an earlier block — a quoted example — is not the
+    outcome. That is :class:`_EndsUnfinished`. A fenced value followed by text OUTSIDE its own
+    fence is the one exception (:func:`_fenced_json`'s question, not this function's).
+    Otherwise ``ValueError`` when there is no value.
     """
     starts = [m.end() - 1 for m in _JSON_LINE_START_RE.finditer(text)]
     starts.append(text.rstrip().rfind("\n") + 1)
@@ -398,7 +409,13 @@ def _trailing_json(text: str, blocks: list[_Block]) -> Any:
     structures = _OpenStructures(text)
     covered_until = 0
     last_success_end = 0
-    last_broken: Optional[Tuple[int, Optional[Exception]]] = None
+    last_broken: tuple[int, Exception | None] | None = None
+    # The end of the last value that decoded cleanly but was not accepted because real text —
+    # not just its own block's closing fence — follows it. Reset whenever a LATER candidate is a
+    # fenced value that instead fills the rest of its block (`_fenced_json`'s question, not this
+    # function's): only the state as of the last candidate the scan reaches governs, same as
+    # `last_broken` above.
+    trailing_prose_after: int | None = None
     attempts = 0
     for start in starts:
         if start < covered_until:
@@ -418,6 +435,10 @@ def _trailing_json(text: str, blocks: list[_Block]) -> Any:
             if _runs_out(text, exc):
                 raise _EndsUnfinished(f"the answer ends inside a JSON value that was never finished ({exc})") from None
             covered_until = max(covered_until, exc.pos)
+            # A failure right after the opener ("{bad", "{TODO}") is not told apart from prose
+            # that merely starts with a bracket — both fail on the very next character, and no
+            # syntax marks one an abandoned value and the other a coincidence. Only a failure
+            # that got further in, or hit a quote, counts as broken.
             if exc.pos > start + 1 or text[exc.pos : exc.pos + 1] in ("'", '"'):
                 last_broken = (start, exc)
             continue
@@ -434,6 +455,22 @@ def _trailing_json(text: str, blocks: list[_Block]) -> Any:
                 raise _EndsUnfinished(_NOT_ONE_VALUE)
             return value
         last_success_end = end
+        if block is not None and not text[end : block.body_end].strip():
+            # The value fills the rest of its block; what follows is OUTSIDE the fence, a
+            # `_fenced_json` question — a quoted example ahead of it does not make this invalid.
+            trailing_prose_after = None
+        elif isinstance(value, dict):
+            # A complete OBJECT is not ambiguous the way a scalar, or even an array, is:
+            # `{"key": ...}` — a quoted key and a colon — is not a shape ordinary prose produces
+            # by accident. A list is left alone here on purpose: "[1] see the linked review" and
+            # "[2738](url) - merge" are footnotes and markdown links, not attempts at JSON, and
+            # `[1]` / `[2738]` parse as complete one-element arrays. A bare scalar is left alone
+            # for the same reason `{bad` is left alone above — a numbered list item ("1. **ok**")
+            # or a decimal in a sentence can make a JSON number match a PREFIX of the line
+            # without the model having attempted JSON at all; only the last line is even looked
+            # at as a scalar (see the docstring), and it is exactly there that this shows up.
+            trailing_prose_after = end
+        # else: a list or scalar with trailing junk — leave any earlier verdict as it was.
     if last_broken is not None and last_broken[0] >= last_success_end:
         why = (
             f"malformed ({last_broken[1]})"
@@ -441,6 +478,8 @@ def _trailing_json(text: str, blocks: list[_Block]) -> Any:
             else "inside a structure that is not well formed"
         )
         raise _EndsUnfinished(f"the last JSON value in the answer is {why}")
+    if trailing_prose_after is not None:
+        raise _EndsUnfinished("the answer's last complete JSON value is followed by more than its own fence")
     raise ValueError("no JSON value ends the answer")
 
 
@@ -456,14 +495,17 @@ def _fenced_json(text: str, blocks: list[_Block]) -> Any:
     """The JSON value in a fenced block — for the answers :func:`_trailing_json` cannot
     take, chiefly a fenced value with prose after it.
 
-    The LAST block that may hold the outcome (:func:`_is_outcome_tag`) is the outcome — a
-    shell snippet the prose quoted is skipped, and so is a stray fence line (a bare fence
-    that opens a block that never closes and holds nothing) — and if its body is not exactly
-    one JSON value, an empty one included, the answer is invalid: no earlier block is used in
-    its place. (An answer whose only JSON is a quoted block, with nothing
-    after it, does have that block taken; nothing can tell it from an outcome.) Whatever
-    follows the closing fence is ignored. For how fences are read, and why a ``` inside a
-    string of the value cannot end it, see :func:`_fence_blocks`.
+    The LAST block that may hold the outcome — :func:`_is_outcome_tag`, or one that swallowed
+    a json fence (:attr:`_Block.nested_json`; its value is read from
+    :attr:`_Block.outcome_start`, past the fence the outer block quoted, never from the outer
+    block's own start) — is the outcome. A shell snippet the prose quoted, that did not
+    swallow one, is skipped, and so is a stray fence line (a bare fence that opens a block
+    that never closes and holds nothing); if the eligible block's body is not exactly one
+    JSON value, an empty one included, the answer is invalid: no earlier block is used in its
+    place. (An answer whose only JSON is a quoted block, with nothing after it, does have
+    that block taken; nothing can tell it from an outcome.) Whatever follows the closing
+    fence is ignored. For how fences are read, and why a ``` inside a string of the value
+    cannot end it, see :func:`_fence_blocks`.
 
     Raises :class:`_NoFencedJson` when there is no such block, ``ValueError`` (or
     ``RecursionError``) when there is one and it does not hold a JSON value.
@@ -471,12 +513,12 @@ def _fenced_json(text: str, blocks: list[_Block]) -> Any:
     outcomes = [
         block
         for block in blocks
-        if _is_outcome_tag(block.tag)
+        if (_is_outcome_tag(block.tag) or block.nested_json)
         and not (not block.tag and not block.closed and not text[block.body_start : block.body_end].strip())
     ]
     if not outcomes:
         raise _NoFencedJson("no fenced block")
-    return _block_value(text, outcomes[-1].body_start, outcomes[-1].body_end)
+    return _block_value(text, outcomes[-1].outcome_start, outcomes[-1].body_end)
 
 
 def _parse_answer(answer: str) -> Any:
@@ -635,7 +677,7 @@ def _evaluation_problem(parsed: Any, schema: Any) -> str | None:
     raise EvaluatorUnavailable("the evaluator gave a reply this server does not understand")
 
 
-def validate(answer: str, response_format: Optional[dict]) -> Tuple[bool, Any, Optional[str]]:
+def validate(answer: str, response_format: dict | None) -> tuple[bool, Any, str | None]:
     """Validate ``answer`` against ``response_format``.
 
     ``response_format`` other than ``{"type": "json_schema", "schema": {...}}``
@@ -799,7 +841,7 @@ def _selects_draft3(schema: dict[str, Any]) -> bool:
     )
 
 
-def _schema_problem(schema: Any) -> Optional[str]:
+def _schema_problem(schema: Any) -> str | None:
     """The first thing in the (sub)schema ``schema`` that a scheduled schema may
     not carry — a reference keyword, a regex, or a draft-3 dialect — or ``None``.
     Each only bites when an answer reaches it, after the turn was paid for, on
@@ -834,7 +876,7 @@ def _schema_problem(schema: Any) -> Optional[str]:
     return None
 
 
-def response_format_error(response_format: Optional[dict]) -> Optional[str]:
+def response_format_error(response_format: dict | None) -> str | None:
     """Why ``response_format`` cannot be honoured, or ``None`` when it can.
 
     :func:`validate` is deliberately lenient: anything but a ``json_schema``

@@ -873,6 +873,80 @@ def test_validate_takes_a_fenced_value_with_only_blank_space_before_it(answer):
     assert parsed == _PERSON
 
 
+def test_validate_takes_a_swallowed_outcome_over_an_earlier_example_even_with_trailing_prose():
+    """A stray, never-closed fence can swallow a real json block; when prose follows the
+    swallowed block's own close, `_trailing_json` cannot take it (prose follows outside the
+    outer block), but `_fenced_json` must: the outer block is still the LAST eligible one, and
+    its value is read from where the swallowed fence begins, not from the outer block's own
+    start (prose the stray fence quoted, not part of the value). Devin round 10."""
+    answer = (
+        'Previous:\n```json\n{"name": "Draft", "age": 1}\n```\n'
+        'Run:\n```bash\nReport.\n```json\n{"name": "Ada", "age": 30}\n```\nThanks'
+    )
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
+def test_validate_takes_a_swallowed_outcome_when_it_is_the_only_json_and_prose_follows():
+    """No earlier example at all -- just confirms the swallowed value alone is found."""
+    answer = 'Run:\n```bash\nReport.\n```json\n{"name": "Ada", "age": 30}\n```\nThanks'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
+def test_validate_refuses_a_final_bare_value_with_trailing_prose_even_after_an_example():
+    """A COMPLETE bare value followed by real prose is invalid -- prose after a bare value is
+    never tolerated -- and, like any other bad ending, it must not fall back to an earlier
+    quoted example. Devin round 11."""
+    answer = 'Previous:\n```json\n{"name": "Draft", "age": 1}\n```\nOutcome:\n{"name": "Ada", "age": 30}\nThanks'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
+
+
+def test_validate_refuses_a_final_bare_value_with_trailing_prose_with_no_example_either():
+    answer = 'Outcome:\n{"name": "Ada", "age": 30}\nThanks'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
+
+
+def test_validate_still_takes_the_last_fenced_block_over_an_earlier_one_with_prose_between_them():
+    """The trailing-prose invalidity is for a BARE value; a fenced one that fills its own
+    block still defers to `_fenced_json`, which is what actually picks the LAST eligible
+    block -- unaffected by an earlier bare value's own trailing junk."""
+    answer = (
+        'Notes: {"scratch": true} more notes\n\n'
+        'Old:\n```json\n{"name": "Draft", "age": 1}\n```\n'
+        'New:\n```json\n{"name": "Ada", "age": 30}\n```\nThanks'
+    )
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
+@pytest.mark.parametrize(
+    "tail",
+    [
+        "[1] see the linked review",
+        "[2738](https://example.invalid/9) - merge",
+        "1. **next step** - check the logs",
+        "42 items remain",
+    ],
+)
+def test_validate_is_not_thrown_by_a_trailing_array_or_scalar_that_looks_like_json(tail):
+    """A footnote, a numbered list item, or a bare number in prose can decode as a complete
+    JSON array or as a PREFIX-matching scalar -- none of that is an attempt at JSON, unlike a
+    bare OBJECT (`{"key": ...}` is not a shape prose produces by accident). The real outcome,
+    fenced before it, must still be found. Devin round 11 (this guards the fix's own edges)."""
+    answer = f'Done.\n```json\n{{"name": "Ada", "age": 30}}\n```\n{tail}'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
 # ---------------------------------------------------------------------------
 # API wiring: POST /api/v1/agents/{slug}/responses
 # ---------------------------------------------------------------------------
