@@ -16322,6 +16322,32 @@
         "title": "OpenInFullChatResponse",
         "type": "object"
       },
+      "OtlpHeadersBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "OtlpHeadersBody",
+        "type": "object"
+      },
+      "OtlpHeadersStatus": {
+        "properties": {
+          "has_value": {
+            "title": "Has Value",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "has_value"
+        ],
+        "title": "OtlpHeadersStatus",
+        "type": "object"
+      },
       "OverviewDelivery": {
         "properties": {
           "auto_people": {
@@ -41363,6 +41389,165 @@
         ]
       }
     },
+    "/api/admin/observability/otlp-headers": {
+      "delete": {
+        "operationId": "delete_otlp_headers_api_admin_observability_otlp_headers_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Otlp Headers",
+        "tags": [
+          "admin-observability"
+        ]
+      },
+      "get": {
+        "description": "Presence only \u2014 never a value.",
+        "operationId": "get_otlp_headers_api_admin_observability_otlp_headers_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OtlpHeadersStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Otlp Headers",
+        "tags": [
+          "admin-observability"
+        ]
+      },
+      "put": {
+        "description": "Store (or rotate) the vault row. Write-only: ``value`` is never echoed\nback or logged. A value with no ``key=value`` pair, a key that is not an\nHTTP token, or a value that is not printable ASCII without surrounding\nspace (a pasted ``%0D%0A`` decodes to a real CRLF) is refused before\nanything is stored.",
+        "operationId": "set_otlp_headers_api_admin_observability_otlp_headers_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OtlpHeadersBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Otlp Headers",
+        "tags": [
+          "admin-observability"
+        ]
+      }
+    },
     "/api/admin/observability/views": {
       "get": {
         "operationId": "list_views_api_admin_observability_views_get",
@@ -62164,7 +62349,7 @@
     },
     "/api/broker/otlp/v1/{signal}": {
       "post": {
-        "description": "Forward one OTLP/HTTP export batch from the engine's sandbox to the\ninstance's collector, credential injected server-side.\n\nAccepts ONLY the ``kai_otlp`` scope \u2014 the ticket ``/api/kai/tickets`` mints\nfor the relay's ``otlp`` scope, and only while this instance exports OTLP\nitself (``OTEL_EXPORTER_OTLP_ENDPOINT``); an ``llm``/``main`` ticket is\nrefused with the usual scope-mismatch audit. Without a configured\ncollector the route answers ``503 otlp_export_not_configured`` so a\nmisordered rollout (engine env set before the export) fails loudly per\nbatch instead of silently swallowing telemetry \u2014 the turn itself is\nunaffected, the SDK's exporter just logs the refusal.\n\nThe body is the SDK's protobuf batch. It is forwarded under the\ninstance's content-export policy (``observability.content_export`` \u2014\n:mod:`src.observability.content_policy`), the same record the broker's\nown completion spans obey, because the sandbox's spans carry the prompt\nand the answer in their attributes:\n\n- ``full`` \u2014 forwarded byte-for-byte with its compression header.\n- ``pseudonymized`` \u2014 traces and log bodies rewritten through the\n  instance anonymizer; the batch is re-serialized uncompressed.\n- ``off`` (the default) \u2014 the content attributes are stripped from\n  traces (the structural turn/step/tool spans still flow) and a logs\n  batch is accepted and dropped, so the exporter sees a 2xx rather than\n  retrying a decision the operator made.\n\nMetrics carry counts, never content, and are always forwarded as sent.\n\n**The relay fails closed on content:** under ``off`` / ``pseudonymized``\na batch it cannot decode is refused with ``400 otlp_batch_undecodable``,\nnever forwarded unstripped \u2014 a relay that cannot read a batch cannot\nclaim the batch is free of content.\n\nThe collector's 2xx body comes back as-is (the OTLP success response),\nits error text never does \u2014 the status (and ``Retry-After``, which the\nexporter's retry honours) is enough.",
+        "description": "Forward one OTLP/HTTP export batch from the engine's sandbox to the\ninstance's collector, credential injected server-side.\n\nAccepts ONLY the ``kai_otlp`` scope \u2014 the ticket ``/api/kai/tickets`` mints\nfor the relay's ``otlp`` scope, and only while this instance exports OTLP\nitself (``observability.otlp.endpoint``, or the deprecated\n``OTEL_EXPORTER_OTLP_ENDPOINT``); an ``llm``/``main`` ticket is\nrefused with the usual scope-mismatch audit. Without a configured\ncollector the route answers ``503 otlp_export_not_configured`` so a\nmisordered rollout (engine env set before the export) fails loudly per\nbatch instead of silently swallowing telemetry \u2014 the turn itself is\nunaffected, the SDK's exporter just logs the refusal.\n\nThe body is the SDK's protobuf batch. It is forwarded under the\ninstance's content-export policy (``observability.content_export`` \u2014\n:mod:`src.observability.content_policy`), the same record the broker's\nown completion spans obey, because the sandbox's spans carry the prompt\nand the answer in their attributes:\n\n- ``full`` \u2014 forwarded byte-for-byte with its compression header.\n- ``pseudonymized`` \u2014 traces and log bodies rewritten through the\n  instance anonymizer; the batch is re-serialized uncompressed.\n- ``off`` (the default) \u2014 the content attributes are stripped from\n  traces (the structural turn/step/tool spans still flow) and a logs\n  batch is accepted and dropped, so the exporter sees a 2xx rather than\n  retrying a decision the operator made.\n\nMetrics carry counts, never content, and are always forwarded as sent.\n\n**The relay fails closed on content:** under ``off`` / ``pseudonymized``\na batch it cannot decode is refused with ``400 otlp_batch_undecodable``,\nnever forwarded unstripped \u2014 a relay that cannot read a batch cannot\nclaim the batch is free of content.\n\nThe collector's 2xx body comes back as-is (the OTLP success response),\nits error text never does \u2014 the status (and ``Retry-After``, which the\nexporter's retry honours) is enough.",
         "operationId": "otlp_proxy_api_broker_otlp_v1__signal__post",
         "parameters": [
           {

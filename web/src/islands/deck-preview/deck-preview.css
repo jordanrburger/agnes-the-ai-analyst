@@ -2,9 +2,13 @@
  *
  * This island mounts into a still-Jinja page (chat.html extends base_ds.html),
  * which is what loads app/web/static/css/design-tokens.css globally — so the
- * `--ds-*` names below are that file's, not the Vite app's own compiled
- * `@keboola/design` tokens (those are scoped to `#agnes-spa` and don't reach
- * this mount, see src/build-plugins/scope-design-tokens.ts).
+ * `--ds-*` names below are that file's. The mount also carries
+ * `.tailwindcss-preflight` (ADR-FE-7 rule 3), so the compiled `@keboola/design`
+ * tokens and its preflight reset DO apply inside it
+ * (src/build-plugins/scope-design-tokens.ts scopes them to
+ * `#agnes-spa, .tailwindcss-preflight`). Their names are unprefixed (`--border`,
+ * `--radius`, colors as bare channels), so reading only `--ds-*` here keeps
+ * the two families apart; never read an unprefixed token in this file.
  *
  * design-tokens.css has no spacing, radius or type-size *scale* (only
  * `--ds-radius-btn` for labelled buttons and `--ds-radius-pill` for circular
