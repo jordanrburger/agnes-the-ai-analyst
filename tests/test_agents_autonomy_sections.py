@@ -84,7 +84,10 @@ class TestHostWiring:
 
     def test_sections_sit_between_schedules_and_boundaries(self, markup):
         body = re.search(r"function cfgBodyHtml\(a\) \{(.*?)\n  \}", markup, re.DOTALL).group(1)
-        assert body.index("section('schedules'") < body.index("autonomy +") < body.index("section('boundaries'")
+        # Boundaries renders through `boundariesSection(no)` so it can also be
+        # redrawn alone in place (the daily-limit readout, #3048).
+        assert body.index("section('schedules'") < body.index("autonomy +") < body.index("boundariesSection(")
+        assert "section('boundaries'" in markup.split("function boundariesSection(no) {", 1)[1][:200]
         assert "autonomy ? 6 + AgentAutonomy.KEYS.length : 6" in body
 
     def test_the_module_calls_the_real_backend_routes(self, module_src):

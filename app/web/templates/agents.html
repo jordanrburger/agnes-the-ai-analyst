@@ -1282,6 +1282,24 @@
      `ag-limits-data`. */
   function boundariesBody() { return AgentBoundaries.body(current(), LIMITS); }
 
+  function boundariesSection(no) {
+    return section('boundaries', no, 'Boundaries', AgentBoundaries.note(),
+      AgentBoundaries.sub(), AgentBoundaries.summary(current(), LIMITS), boundariesBody());
+  }
+
+  /* Redraw ONLY the Boundaries section, in place. It holds no inputs, so
+     this never takes focus or a caret from a field being edited elsewhere in
+     the panel — which a renderCfgPane() would (Devin review on #3048).
+     Section toggles are delegated, so the swapped element keeps working. */
+  function redrawBoundaries() {
+    var el = document.querySelector('.ag-sec[data-sec="boundaries"]');
+    if (!el || !current()) return;
+    var noEl = el.querySelector('.ag-sec-no');
+    var tmp = document.createElement('div');
+    tmp.innerHTML = boundariesSection(noEl ? noEl.textContent : '');
+    if (tmp.firstElementChild) el.replaceWith(tmp.firstElementChild);
+  }
+
   /* The gate refused a turn on the daily limit (builder_preview.js raises
      this from the `daily_budget` frame). LIMITS is a page-load snapshot that
      may still show headroom — take the gate's word and redraw, so the page
@@ -1290,8 +1308,25 @@
     if (!LIMITS || !(Number(LIMITS.daily_cap_usd) > 0)) return;
     LIMITS.limit_reached = true;
     LIMITS.as_of = new Date().toISOString();
-    renderCfgPane();
+    redrawBoundaries();
   });
+
+  /* The counter clears at midnight UTC, and AgentBoundaries drops a figure
+     from an earlier UTC day — but only when it renders. Redraw just after
+     each UTC midnight, and whenever the tab comes back into view (a
+     sleeping laptop may run the timer late), so an idle tab never keeps
+     yesterday's amount or "Daily limit reached". */
+  function scheduleMidnightRedraw() {
+    var now = Date.now(), d = new Date(now);
+    var next = Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate() + 1, 0, 0, 5);
+    setTimeout(function () { redrawBoundaries(); scheduleMidnightRedraw(); }, next - now);
+  }
+  if (LIMITS && Number(LIMITS.daily_cap_usd) > 0) {
+    scheduleMidnightRedraw();
+    document.addEventListener('visibilitychange', function () {
+      if (document.visibilityState === 'visible') redrawBoundaries();
+    });
+  }
 
   /* ── Schedules — unattended runs on a cadence. CRUD rides the agent-schedules
      API (session-cookie auth, same-origin); the sweep + job machinery live
@@ -2243,8 +2278,7 @@
          the sections are not rendered at all there — Boundaries then takes
          the next number rather than leaving a gap. */
       autonomy +
-      section('boundaries', autonomy ? 6 + AgentAutonomy.KEYS.length : 6, 'Boundaries', AgentBoundaries.note(),
-        AgentBoundaries.sub(), AgentBoundaries.summary(current(), LIMITS), boundariesBody());
+      boundariesSection(autonomy ? 6 + AgentAutonomy.KEYS.length : 6);
   }
 
   /* ── Header actions ──
