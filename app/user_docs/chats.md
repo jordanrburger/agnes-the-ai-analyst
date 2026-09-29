@@ -52,7 +52,12 @@ once it is, {{ brand }} confirms with a link to where the comment or version
 landed.
 
 If your connection drops while you send, the message is marked **Not sent**
-with a **Resend** button, so nothing you typed is lost.
+with a **Resend** button, so nothing you typed is lost. A message
+{{ brand }} refuses before it is sent — an attached artifact you cannot
+read, for example — comes straight back into the message box with its
+attachments; if you had already started typing the next one, it is marked
+**Not sent** with a **Restore** button instead, so you can put it back into
+the box when you are ready, or **Discard** it.
 
 ## The chats list
 
@@ -96,10 +101,23 @@ Click **+** next to the message box to add a file:
 | Image / Document | Screenshots, PDFs, Word, PowerPoint, text and Markdown files. | 20 MB |
 | Skill / Agent / Plugin | A packaged skill, agent or plugin (ZIP or `.skill`). It goes to your [Library](/library), private to you unless you choose to share it. | 50 MB |
 | Previous upload | Reuse a file you already uploaded in another conversation. | — |
+| Artifact | A published document you can read — a report, a dashboard, a write-up — for {{ brand }} to read with your next message. Only where your instance has Artifacts turned on; see [Artifacts](/documentation/artifacts). | 5 per message |
 
 You can also **paste** a file (a screenshot from your clipboard, for
 example) or **drag** one onto the conversation. It appears as a chip above
 the message box and is sent along with your next message.
+
+**Attaching an artifact.** Choose **Artifact** and pick from the list of
+artifacts you can open (the same ones as at [Artifacts](/artifacts)); the
+search box also finds by summary or keywords, and takes a pasted artifact
+link. Each pick becomes a chip above the message box — remove one with its
+×. When you send, {{ brand }} reads the attached documents before answering,
+and the conversation shows the chips with your question. A chip you cannot
+actually read (a link someone forwarded without sharing the artifact with
+you, for example) is refused: the message is not sent, and comes back into
+the message box with its chips so you can drop that one and send again.
+This works in any web chat, including a conversation opened from an
+artifact.
 
 Good to know:
 

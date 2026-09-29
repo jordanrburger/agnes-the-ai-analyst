@@ -1985,8 +1985,16 @@ class ChatManager:
         preview_skill: dict | None = None,
         profile_context: str | None = None,
         profile_context_json: dict | None = None,
+        keep_session_ids: set[str] | None = None,
     ) -> ChatSession:
-        """``profile_context`` is the RENDERED context text (spawn-time only,
+        """``keep_session_ids``: sessions the empty-session sweep below must
+        spare for THIS create even though they are neither live nor the
+        new row — open-in-full-chat names the companion it is copying,
+        whose runner it may just have released (an empty companion would
+        otherwise be archived under the reader by the very create that
+        copies it).
+
+        ``profile_context`` is the RENDERED context text (spawn-time only,
         shared through the KV); ``profile_context_json`` is the companion's
         durable binding, persisted on the row (0171) and authoritative over
         the former for that profile — see ``app/chat/artifact_companion.py``."""
@@ -2116,7 +2124,7 @@ class ChatManager:
                 self._repo.archive_empty_user_sessions(
                     user_email,
                     surface=Surface.WEB,
-                    exclude_ids={created.id, *open_ids},
+                    exclude_ids={created.id, *open_ids, *(keep_session_ids or ())},
                 )
             except Exception:
                 logger.exception(
@@ -7588,8 +7596,18 @@ class ChatManager:
         await self.harvest_session_now(chat_id)
         await self.kill(chat_id, reason=reason)
 
-    async def kill(self, chat_id: str, *, reason: str) -> None:
+    def is_live_here(self, chat_id: str) -> bool:
+        """Whether THIS process holds ``chat_id``'s runner — the one case a
+        release from here frees the session's concurrency slot."""
+        return chat_id in self._live
+
+    async def kill(self, chat_id: str, *, reason: str, revoke_preview_tokens: bool = True) -> None:
         """Tear ``chat_id`` down (or forward a control:kill to its owner).
+
+        ``revoke_preview_tokens=False`` is the narrow release a caller uses
+        when the reader is only LEAVING this session for another (open-in-
+        full-chat): the runner goes, but the reader's ``data-app-preview:*``
+        grants — minted across their chats — are left alone.
 
         Locking (wave-2F final review F2): the whole body runs under
         ``self._get_session_lock(chat_id)`` — the same per-chat_id lock
@@ -7615,7 +7633,7 @@ class ChatManager:
         holders) never call kill() while holding it.
         """
         async with self._get_session_lock(chat_id):
-            await self._kill_locked(chat_id, reason=reason)
+            await self._kill_locked(chat_id, reason=reason, revoke_preview_tokens=revoke_preview_tokens)
 
     def _persist_interrupted_message(self, live: LiveSession, *, reason: str, content: str) -> bool:
         """Persist one assistant row for a turn that did not end normally:
@@ -7746,7 +7764,7 @@ class ChatManager:
         # this session may still hold belong to a runner that is gone.
         self._publish_status(live, outcome="error", state="idle")
 
-    async def _kill_locked(self, chat_id: str, *, reason: str) -> None:
+    async def _kill_locked(self, chat_id: str, *, reason: str, revoke_preview_tokens: bool = True) -> None:
         # Spawn-time profile is no longer needed once the session is torn down;
         # drop it so the map doesn't grow unboundedly with studio usage.
         self._session_profiles.pop(chat_id, None)
@@ -7769,7 +7787,7 @@ class ChatManager:
         # real backstop (a failure here just means the window stays open a
         # little longer, never a hang or an error surfaced to the caller).
         try:
-            session_for_preview = self._repo.get_session(chat_id)
+            session_for_preview = self._repo.get_session(chat_id) if revoke_preview_tokens else None
             if session_for_preview is not None:
                 from app.api.data_apps import revoke_preview_tokens_for_user
                 from src.repositories import users_repo
