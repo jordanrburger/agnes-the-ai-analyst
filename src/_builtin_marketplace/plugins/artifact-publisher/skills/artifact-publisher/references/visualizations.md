@@ -59,6 +59,10 @@ which is why pages with per-reader live data get an extra security review
   to the renderer/context when the scene is something a reader might ask
   about. Inline SVG (d3, class-styled) captures as is; `<use>` sprites and
   web fonts are fine (fonts render in the system fallback in the capture).
+  An SVG that references anything outside the document — an `<image
+  href="https://…">` or `/_static/…`, a `url(…)` to another file, an
+  `@import` in a `<style>` — is NOT captured (the reader sees "image
+  unavailable"): keep every reference a `#fragment` or a `data:` URI.
 - **Verify after publishing.** Open the published link and confirm the
   visualization rendered with no CSP error in the browser console — a wrong
   `/_static/` name or a stray `https://` URL fails silently for the author

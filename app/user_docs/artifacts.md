@@ -169,8 +169,9 @@ document on one side, a conversation about it on the other. On that page:
   image. {{ brand }} sees a chart image as a picture; the numbers it
   answers from are the data of the version you are looking at, read on the
   server, never the picture. A chart that could not be captured (some 3D
-  scenes) or that is too large to send with one question is reported as
-  unavailable, and the rest of the selection still goes.
+  scenes, a drawing that loads something from outside the document) or
+  that is too large to send with one question is reported as unavailable,
+  and the rest of the selection still goes.
 - The page brings back your latest conversation for the version you are
   viewing. **New conversation** starts a fresh one; the old one is kept as
   it is, and is the one you find again until the new one has a message.

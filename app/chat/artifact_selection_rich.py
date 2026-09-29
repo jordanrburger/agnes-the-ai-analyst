@@ -90,13 +90,16 @@ __all__ = [
     "MAX_ROWS_CHARS",
     "MAX_SECTION",
     "GroundedRich",
+    "PendingRich",
     "QueryData",
     "RichSelection",
     "StagedImages",
     "compose_rich",
     "discard_staged_images",
+    "finish_rich",
     "ground_rich",
     "parse_rich_selection",
+    "prepare_rich",
     "render_rich",
     "stage_images",
 ]
@@ -117,9 +120,14 @@ MAX_CHART_VALUE = 64
 #: Frame-viewport pixels; informational only, but a number has to be sane.
 MAX_RECT = 65535
 #: What the rendered block carries of a resolved query: at most this many
-#: rows, and at most about this many characters of them.
+#: rows, at most about this many characters of them, and — so that ONE row
+#: cannot take the whole allowance (the first row used to bypass the total)
+#: — each cell cut at MAX_CELL_CHARS and a row still over MAX_ROW_CHARS
+#: dropped and counted.
 MAX_ROWS = 50
 MAX_ROWS_CHARS = 8000
+MAX_CELL_CHARS = 400
+MAX_ROW_CHARS = 2000
 #: The selection's images SHARE what one chat turn may carry to an engine
 #: sandbox (``app.chat.sandbox_uploads``): ``pending_turn_uploads`` ships
 #: what fits and silently defers the rest, and a block that names an image
@@ -134,7 +142,7 @@ _BLOCK_OVERHEAD_BYTES = 4096
 #: Below this much room, no image is even attempted.
 _MIN_IMAGE_BUDGET = 2048
 
-IMAGE_ERRORS = frozenset({"blank", "tainted", "too_large", "failed"})
+IMAGE_ERRORS = frozenset({"blank", "tainted", "too_large", "failed", "external_refs"})
 _CHART_KINDS = frozenset({"chartjs", "echarts", "svg", "canvas"})
 _CHART_FIELDS = frozenset({"kind", "dataset", "label", "value"})
 _PICK_FIELDS = frozenset({"kind", "text", "query", "keys", "chart", "image", "image_error", "section"})
@@ -195,6 +203,10 @@ class QueryData:
     description: str | None
     error: str | None
     matched_keys: list[str]
+    #: A cell was cut at MAX_CELL_CHARS (marked with an ellipsis).
+    cells_truncated: bool = False
+    #: Rows dropped for being over MAX_ROW_CHARS even after cell cuts.
+    rows_dropped: int = 0
 
 
 @dataclasses.dataclass(frozen=True)
@@ -211,6 +223,13 @@ class GroundedRich:
     #: Filenames :func:`stage_images` wrote under ``uploads/`` — what the
     #: route discards again when the submit never lands.
     staged_names: list[str] = dataclasses.field(default_factory=list)
+    #: The version whose queries the live data on the reader's page comes
+    #: from — the HEAD, always (the reader host mints the data token for
+    #: the head's query set and every data route serves the head's
+    #: snapshot, whichever version's page is open). Differs from
+    #: ``version`` on a companion bound to an older version, and the block
+    #: says so instead of calling the rows "version N's numbers".
+    live_data_version: int | None = None
 
     def audit_params(self, session_id: str) -> dict[str, Any]:
         """Counts and lengths only — nothing the reader or the author wrote."""
@@ -435,18 +454,42 @@ def _order_by_keys(rows: list[Any], keys: tuple[str, ...]) -> tuple[list[list[An
     return matched + rest, hit
 
 
-def _bound(rows: list[list[Any]]) -> tuple[list[list[Any]], bool]:
+def _cut_cell(cell: Any) -> tuple[Any, bool]:
+    if isinstance(cell, str) and len(cell) > MAX_CELL_CHARS:
+        return cell[:MAX_CELL_CHARS] + "…", True
+    if not isinstance(cell, (str, int, float, bool)) and cell is not None:
+        text = json.dumps(cell, ensure_ascii=False, default=str)
+        if len(text) > MAX_CELL_CHARS:
+            return text[:MAX_CELL_CHARS] + "…", True
+    return cell, False
+
+
+def _bound(rows: list[list[Any]]) -> tuple[list[list[Any]], bool, bool, int]:
+    """``(rows, truncated, cells_truncated, rows_dropped)``: at most
+    MAX_ROWS rows and about MAX_ROWS_CHARS of them, every cell cut at
+    MAX_CELL_CHARS, and a row still over MAX_ROW_CHARS dropped — so no
+    single row, first or otherwise, can take the whole allowance."""
     out: list[list[Any]] = []
     chars = 0
+    cells_cut = False
+    dropped = 0
     for row in rows:
         if len(out) >= MAX_ROWS:
-            return out, True
-        size = len(json.dumps(row, ensure_ascii=False, default=str))
-        if out and chars + size > MAX_ROWS_CHARS:
-            return out, True
-        out.append(row)
+            return out, True, cells_cut, dropped
+        cut_row: list[Any] = []
+        for cell in row:
+            value, cut = _cut_cell(cell)
+            cells_cut = cells_cut or cut
+            cut_row.append(value)
+        size = len(json.dumps(cut_row, ensure_ascii=False, default=str))
+        if size > MAX_ROW_CHARS:
+            dropped += 1
+            continue
+        if chars + size > MAX_ROWS_CHARS:
+            return out, True, cells_cut, dropped
+        out.append(cut_row)
         chars += size
-    return out, False
+    return out, dropped > 0, cells_cut, dropped
 
 
 def _resolve_queries(
@@ -494,7 +537,7 @@ def _resolve_queries(
             continue
         rows = result.get("rows") or []
         ordered, hit = _order_by_keys(list(rows), sel.keys)
-        bounded, cut = _bound(ordered)
+        bounded, cut, cells_cut, rows_dropped = _bound(ordered)
         resolved.append(
             QueryData(
                 name=name,
@@ -506,6 +549,8 @@ def _resolve_queries(
                 description=result.get("description"),
                 error=result.get("error"),
                 matched_keys=hit,
+                cells_truncated=cells_cut,
+                rows_dropped=rows_dropped,
             )
         )
     return resolved, dropped
@@ -563,6 +608,7 @@ def ground_rich(user: Any, binding: CompanionBinding, sel: RichSelection, *, que
     verified = sel.has_text and squash(sel.text) in text
     data, dropped = _resolve_queries(user, pub, binding, sel)
     images, drops = _prepare_images(sel, question)
+    head = pub.get("head_version")
     return GroundedRich(
         selection=sel,
         version=int(binding.version),
@@ -571,6 +617,7 @@ def ground_rich(user: Any, binding: CompanionBinding, sel: RichSelection, *, que
         dropped=dropped,
         images=images,
         image_drops=drops,
+        live_data_version=int(head) if data and head is not None else None,
     )
 
 
@@ -637,7 +684,33 @@ def stage_images(grounded: GroundedRich, *, user_email: str, chat_id: str) -> St
                 logger.debug("selection grounding: cleanup of %s failed", name, exc_info=True)
             continue
         written.append(name)
+    if written:
+        _expose_to_running_session(user_email, chat_id)
     return StagedImages(paths=[f"{UPLOADS_DIRNAME}/{name}" for name in written], failed=failed)
+
+
+def _expose_to_running_session(user_email: str, chat_id: str) -> None:
+    """Make what ``uploads/`` now holds visible to a docker session that is
+    ALREADY running for this chat. The docker provider bind-mounts the
+    session dir's ``uploads/`` — a directory of per-file hard links the
+    workdir manager refreshes only when it prepares the session dir — so a
+    file written mid-conversation is invisible to the container until the
+    same sync runs again. The engine provider needs nothing: its per-turn
+    ``file`` parts read the workspace ``uploads/`` by the chat's visible
+    names. Best effort: a chat with no session dir yet (its first turn
+    prepares one, which syncs) is left alone."""
+    from app.chat.workdir import UPLOADS_DIRNAME, WorkdirManager, session_dir_for, user_uploads_dir
+
+    try:
+        sdir = session_dir_for(user_email, chat_id)
+        if not sdir.is_dir() or sdir.is_symlink():
+            return
+        WorkdirManager._sync_visible_uploads(sdir, user_uploads_dir(user_email).parent, user_email, chat_id)
+        del UPLOADS_DIRNAME
+    except Exception:
+        logger.warning(
+            "selection grounding: could not sync uploads into the running session of %s", chat_id, exc_info=True
+        )
 
 
 def discard_staged_images(user_email: str, names: list[str]) -> None:
@@ -681,6 +754,10 @@ def _data_payload(d: QueryData) -> dict[str, Any]:
         out["truncated"] = True
     if d.matched_keys:
         out["matched_keys"] = d.matched_keys
+    if d.cells_truncated:
+        out["cells_truncated"] = True
+    if d.rows_dropped:
+        out["rows_dropped"] = d.rows_dropped
     if d.error:
         out["error"] = str(d.error)
     return out
@@ -709,6 +786,12 @@ def render_rich(grounded: GroundedRich, question: str, *, image_paths: list[str]
             "dynamic text). Treat it as the reader's report of the screen."
         )
     lines = [verdict]
+    if grounded.live_data_version is not None and grounded.live_data_version != grounded.version:
+        lines.append(
+            f"Live data on this page is served from the current version (v{grounded.live_data_version}) of the "
+            f"artifact — the rows below are what the reader's page displays, not version {grounded.version}'s own "
+            "numbers; answer about version-specific figures from the document text."
+        )
     for path in image_paths:
         lines.append(f"[Attached image: {path} — open it with the Read tool before answering.]")
     lines.append(
@@ -731,6 +814,8 @@ def render_rich(grounded: GroundedRich, question: str, *, image_paths: list[str]
     if sel.chart is not None:
         payload["chart"] = sel.chart
     payload["data"] = [_data_payload(d) for d in grounded.data]
+    if grounded.live_data_version is not None and grounded.live_data_version != grounded.version:
+        payload["live_data_version"] = grounded.live_data_version
     if grounded.dropped:
         payload["dropped_queries"] = grounded.dropped
     if image_paths:
@@ -742,16 +827,41 @@ def render_rich(grounded: GroundedRich, question: str, *, image_paths: list[str]
     return "\n".join(lines) + f"\n{body}\n\n{question}"
 
 
-def compose_rich(session: Any, user: Any, raw_selection: dict[str, Any], text: str) -> tuple[str, GroundedRich]:
-    """What the WS route persists for a ``pick``/``region`` frame on a
-    companion session (the caller has checked the session kind). Parse →
-    ground (binding validated first; nothing on disk yet) → stage images
-    → render. Synchronous: artifact, snapshot and file writes — call it off
-    the event loop."""
+@dataclasses.dataclass(frozen=True)
+class PendingRich:
+    """A grounded pick/region with its images still IN MEMORY: everything
+    that can refuse the submit has run; nothing is on disk yet."""
+
+    grounded: GroundedRich
+    question: str
+
+
+def prepare_rich(session: Any, user: Any, raw_selection: dict[str, Any], text: str) -> PendingRich:
+    """Parse and ground (binding validated first, rows resolved, images
+    validated into memory). Raises :class:`SelectionRefused` /
+    :class:`CompanionRefused`. Writes nothing."""
     sel = parse_rich_selection(raw_selection)
     binding = CompanionBinding.from_stored(getattr(session, "profile_context", None))
-    grounded = ground_rich(user, binding, sel, question=text)
+    return PendingRich(grounded=ground_rich(user, binding, sel, question=text), question=text)
+
+
+def finish_rich(pending: PendingRich, *, user_email: str, chat_id: str, stage: bool = True) -> tuple[str, GroundedRich]:
+    """Stage the images LAST — after every other thing that can refuse the
+    submit (the artifact-attachment composer, the duplicate check) — and
+    render. ``stage=False`` (a duplicate submit, which persists nothing)
+    writes no file and names none."""
+    grounded = pending.grounded
+    if stage:
+        staged = stage_images(grounded, user_email=user_email, chat_id=chat_id)
+        grounded = dataclasses.replace(grounded, staged_names=[p.split("/", 1)[1] for p in staged.paths])
+        return render_rich(grounded, pending.question, image_paths=staged.paths, image_failures=staged.failed), grounded
+    return render_rich(grounded, pending.question, image_paths=[]), grounded
+
+
+def compose_rich(session: Any, user: Any, raw_selection: dict[str, Any], text: str) -> tuple[str, GroundedRich]:
+    """:func:`prepare_rich` then :func:`finish_rich` in one call — for a
+    caller with nothing else that could refuse the submit in between (the
+    WS route has, and uses the two halves)."""
+    pending = prepare_rich(session, user, raw_selection, text)
     email = user.get("email") if isinstance(user, dict) else None
-    staged = stage_images(grounded, user_email=str(email or session.user_email), chat_id=str(session.id))
-    grounded = dataclasses.replace(grounded, staged_names=[p.split("/", 1)[1] for p in staged.paths])
-    return render_rich(grounded, text, image_paths=staged.paths, image_failures=staged.failed), grounded
+    return finish_rich(pending, user_email=str(email or session.user_email), chat_id=str(session.id))

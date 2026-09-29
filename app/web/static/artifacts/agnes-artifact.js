@@ -443,9 +443,12 @@
       if (!el || typeof el.setAttribute !== "function") { return el; }
       var query = name === undefined || name === null ? "" : String(name).trim().slice(0, 64);
       if (query) { el.setAttribute("data-agnes-query", query); } else { el.removeAttribute("data-agnes-query"); }
+      /* The key is the ROW the element shows: binding without one means
+         "no row" — a stale key from an earlier bind must not survive a
+         rebind to another query. */
       if (key !== undefined && key !== null && String(key).trim()) {
         el.setAttribute("data-agnes-key", String(key).trim().slice(0, 200));
-      } else if (key === null || key === "") {
+      } else {
         el.removeAttribute("data-agnes-key");
       }
       return el;

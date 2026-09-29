@@ -2141,8 +2141,15 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   `preserveDrawingBuffer` reads back fully transparent and is reported as
   `image_error: "blank"`; a tainted canvas (unreachable under this CSP,
   kept as a guard) as `"tainted"`; a PNG that will not shrink under the cap
-  as `"too_large"`; anything else as `"failed"` — the chip then says
-  "image unavailable" and the text and data still go.
+  as `"too_large"`; an SVG that still references anything outside the
+  document once its `<use>` targets are copied in — an `href` /
+  `xlink:href` that is not a `#fragment` or a `data:` URI (on `<image>`,
+  `<use>`, `<feImage>`, `<a>`, …), a `url(...)` in any attribute or
+  `style`, a `<style>` `@import` or `url(...)` — is not captured at all,
+  because rasterising it would make the browser fetch on the capture's
+  behalf, and is reported as `"external_refs"`; anything else as
+  `"failed"` — the chip then says "image unavailable" and the text and
+  data still go.
   *The page* gates a message by its OWN mode and kind (a pick while Select
   is Text stages nothing), re-checks the shape and every cap (dropped
   whole, never trimmed; images are only prefix- and length-checked here),
@@ -2181,7 +2188,18 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   data, a hold or an audience miss drops that query with its error code
   (`dropped_queries`), never the turn. `keys` only ORDER the rows (a row
   with a cell equal to a key leads), bounded to 50 rows / ~8 KB per query
-  with `refreshed_at`. Each image passes `src/artifacts/selection_images.py`
+  with `refreshed_at` — and per row too: a cell is cut at 400 characters
+  (`cells_truncated`) and a row still over 2 000 characters is dropped and
+  counted (`rows_dropped`), so one huge row cannot take the whole
+  allowance. **Which version's data:** what an older version's page
+  displays IS the head's live data — the reader host mints the data token
+  for the head's query set and every data route serves the head's snapshot
+  — so the rows are exactly what the reader sees, and when the companion
+  is bound to an older version the block says so (`live_data_version`, a
+  lead line "served from the current version (vN) … not version M's own
+  numbers") rather than calling them version M's; a query the head no
+  longer publishes is dropped as `no_snapshot`, the same 404 the page
+  itself gets. Each image passes `src/artifacts/selection_images.py`
   while still in memory — exact `data:image/png;base64,` prefix, ≤ 2.1 M
   characters, ≤ 1.5 MB decoded, PNG magic and IHDR ≤ 2048 × 2048 read
   from the header before any decoder runs, a full Pillow decode with every
@@ -2208,9 +2226,19 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   Read tool before answering.]` exactly as the chat composer names a pasted
   screenshot, so the docker provider's bind mount and the engine
   provider's per-turn `file` parts deliver it and the model reads it as an
-  image. The files exist before the row can: a submit that never lands
-  (`delivery_failed` / `runner_not_ready` with `persisted: false`, or an
-  exception out of delivery) discards them and their scoping rows again
+  image. A docker session that is ALREADY running mounts the session dir's
+  `uploads/` — per-file hard links the workdir manager refreshes only when
+  it prepares the session dir — so staging also re-runs that sync
+  (`WorkdirManager._sync_visible_uploads`) for an existing session dir,
+  which is what makes the named file openable mid-conversation. **Order:**
+  images are staged LAST, after everything that can still refuse the
+  submit — the selection is grounded in memory (`prepare_rich`), the
+  artifact attachments resolved, the `client_msg_id` looked up (a
+  duplicate resend stages nothing, it persists nothing) — and only then
+  written and the block rendered (`finish_rich`); the files still exist
+  before the row can, so a submit that never lands (`delivery_failed` /
+  `runner_not_ready` with `persisted: false`, or an exception out of
+  delivery) discards them and their scoping rows again
   (`_deliver_with_selection_cleanup`), so a retry stages afresh. (Known
   gap, shared with `POST /api/chat/uploads`: no per-user quota on
   `uploads/`.) The server fetches nothing: the only image bytes it ever

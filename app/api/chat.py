@@ -2752,8 +2752,8 @@ async def _compose_user_msg(
         if budget is not None:
             budget.note_accepted()
         return text
-    from app.chat.artifact_attachments import AttachmentRefused, compose_attached
-    from app.chat.artifact_selection import SelectionRefused, compose_user_text
+    from app.chat.artifact_attachments import AttachmentRefused
+    from app.chat.artifact_selection import SelectionRefused
     from src.repositories import RequiresPostgresBackend
 
     async def _refuse(kind: str, message: str | None) -> None:
@@ -2775,6 +2775,8 @@ async def _compose_user_msg(
         return None
 
     def _compose() -> tuple[str, Any, list[Any]]:
+        from app.chat.artifact_attachments import parse_refs, render_attached, resolve_attachments
+        from app.chat.artifact_selection import prepare_selection
         from src.repositories import users_repo
 
         session = repo.get_session(chat_id)
@@ -2783,8 +2785,18 @@ async def _compose_user_msg(
         # an attachment. A row for them must exist for the read to be
         # theirs; without one the composers refuse below.
         user = users_repo().get_by_email(user_email) if session is not None else None
-        composed, grounded = compose_user_text(session, user, raw_selection, text)
-        composed, attached = compose_attached(user, raw_artifacts, composed)
+        # ORDER (Devin on #3026): everything that can refuse the submit runs
+        # BEFORE a selection image touches the disk — the selection is
+        # grounded in memory, the attachments resolved, the duplicate
+        # `client_msg_id` looked up — and only then are the images staged
+        # (a duplicate stages nothing: it persists nothing), then rendered.
+        pending = prepare_selection(session, user, raw_selection, text)
+        attached = resolve_attachments(user, parse_refs(raw_artifacts)) if raw_artifacts is not None else []
+        lookup = getattr(repo, "get_message_by_client_msg_id", None)
+        duplicate = bool(client_msg_id) and lookup is not None and lookup(chat_id, client_msg_id) is not None
+        composed, grounded = pending.finish(user_email=user_email, chat_id=chat_id, stage=not duplicate)
+        if raw_artifacts is not None:
+            composed = render_attached(attached, composed)
         return composed, grounded, attached
 
     try:

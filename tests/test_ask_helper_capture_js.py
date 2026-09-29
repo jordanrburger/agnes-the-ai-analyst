@@ -30,11 +30,15 @@ _PURE = (
     "pickMessage",
     "regionMessage",
     "echartsHitFor",
+    "isExternalRef",
+    "urlArgs",
+    "svgExternalRef",
 )
 
 _CAPS = r"""
 var MAX_PICK_TEXT = 2000, MAX_REGION_TEXT = 4000, MAX_QUERY = 64, MAX_KEYS = 20, MAX_KEY = 200,
     MAX_QUERIES = 10, MAX_SECTION = 200, MAX_CHART_FIELD = 200, MAX_CHART_VALUE = 64, MAX_REGION_IMAGES = 3, HIT_PX = 12;
+var IMAGE_ERRORS = ["blank", "tainted", "too_large", "failed", "external_refs"];
 """
 
 
@@ -135,6 +139,7 @@ console.log(JSON.stringify(m));
         ("{ error: 'tainted' }", None, "tainted"),
         ("{ error: 'too_large' }", None, "too_large"),
         ("{ error: 'failed' }", None, "failed"),
+        ("{ error: 'external_refs' }", None, "external_refs"),
         ("{ error: 'SecurityError: whatever' }", None, "failed"),
         ("null", None, None),
         ("undefined", None, None),
@@ -252,3 +257,68 @@ console.log(JSON.stringify(echartsHitFor(chart, [10, 10])));
 """
     )
     assert out == {"kind": "echarts"}
+
+
+_SVG_SHIM = r"""
+/* A scripted SVG tree: elements with attributes, children, tagName, textContent. */
+function el(tag, attrs, children, text) {
+  const node = { tagName: tag, attributes: Object.keys(attrs || {}).map((k) => ({ name: k, value: attrs[k] })),
+    children: children || [], textContent: text || '' };
+  node.querySelectorAll = () => { const out = []; (function walk(n) { n.children.forEach((c) => { out.push(c); walk(c); }); })(node); return out; };
+  return node;
+}
+const DOC = 'https://hub.example.com/p/shr1/v/2/embed?c=abc';
+"""
+
+
+@pytest.mark.parametrize(
+    "tree, expected",
+    [
+        ("el('svg', {}, [el('rect', { fill: '#4f46e5' })])", None),
+        ("el('svg', {}, [el('use', { href: '#star' })])", None),
+        ("el('svg', {}, [el('use', { 'xlink:href': '#star' })])", None),
+        ("el('svg', {}, [el('image', { href: 'data:image/png;base64,AAAA' })])", None),
+        ("el('svg', {}, [el('rect', { fill: 'url(#grad)' })])", None),
+        ("el('svg', {}, [el('rect', { fill: 'url(\"' + DOC + '#grad\")' })])", None),  # a computed same-document url
+        ("el('svg', {}, [el('rect', { style: 'fill:url(#grad);stroke:none' })])", None),
+        ("el('svg', {}, [el('style', {}, [], 'rect { fill: url(#grad) }')])", None),
+        ("el('svg', {}, [el('image', { href: 'https://hub.example.com/_static/logo.png' })])", ["image", "href"]),
+        ("el('svg', {}, [el('image', { 'xlink:href': '/_static/logo.png' })])", ["image", "xlink:href"]),
+        ("el('svg', {}, [el('use', { href: 'sprites.svg#star' })])", ["use", "href"]),
+        (
+            "el('svg', {}, [el('filter', {}, [el('feImage', { href: 'https://evil.example/x.png' })])])",
+            ["feImage", "href"],
+        ),
+        ("el('svg', {}, [el('rect', { fill: 'url(https://hub.example.com/p/other#grad)' })])", ["rect", "fill"]),
+        ("el('svg', {}, [el('rect', { filter: \"url('/f.svg#blur')\" })])", ["rect", "filter"]),
+        ("el('svg', {}, [el('rect', { style: 'mask:url(//cdn.example/m.svg#m)' })])", ["rect", "style"]),
+        ("el('svg', {}, [el('style', {}, [], '@import url(\"https://fonts.example/f.css\");')])", ["style", "@import"]),
+        ("el('svg', {}, [el('style', {}, [], 'rect { fill: url(https://hub.example.com/x.png) }')])", ["style", "url"]),
+        ("el('svg', { 'xlink:href': 'https://x.example/' }, [])", ["svg", "xlink:href"]),
+        ("el('svg', {}, [el('a', { href: 'https://x.example/' }, [el('text')])])", ["a", "href"]),
+    ],
+)
+def test_an_svg_with_any_reference_outside_the_document_is_not_captured(tree, expected):
+    out = _node(_SVG_SHIM + f"console.log(JSON.stringify(svgExternalRef({tree}, DOC)));")
+    if expected is None:
+        assert out is None
+    else:
+        assert [out["element"], out["attribute"]] == expected
+
+
+def test_is_external_ref_treats_only_fragments_and_data_uris_as_internal():
+    out = _node(
+        r"""
+const DOC = 'https://hub.example.com/p/shr1/v/2/embed?c=abc#top';
+console.log(JSON.stringify([
+  isExternalRef('#a', DOC), isExternalRef('  "#a" ', DOC), isExternalRef('data:image/png;base64,AA', DOC), isExternalRef('DATA:text/plain,x', DOC),
+  isExternalRef('https://hub.example.com/p/shr1/v/2/embed?c=abc#a', DOC), isExternalRef('', DOC), isExternalRef(null, DOC),
+  isExternalRef('https://hub.example.com/p/shr1/v/2/embed?c=abc', DOC), isExternalRef('/x.svg#a', DOC), isExternalRef('x.svg', DOC),
+  isExternalRef('javascript:alert(1)', DOC), isExternalRef('blob:https://hub.example.com/uuid', DOC),
+  urlArgs("fill:url(#a);mask:url(" + "'b.svg#m'" + ") ; x:url( " + '"c"' + " )"),
+]));
+"""
+    )
+    assert out[:7] == [False, False, False, False, False, False, False]
+    assert out[7:12] == [True, True, True, True, True]
+    assert out[12] == ["#a", "b.svg#m", "c"]

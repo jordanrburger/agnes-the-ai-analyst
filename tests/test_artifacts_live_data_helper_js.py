@@ -178,10 +178,11 @@ const scenarios = {
     Agnes.bind(card, '  kpis ', 42);
     Agnes.bind(plain, 'x'.repeat(100), 'k'.repeat(300));
     Agnes.bind(rebound, 'kpis', 'mrr'); Agnes.bind(rebound, 'kpis', null); Agnes.bind(rebound, '', undefined);
+    const stale = new El(); Agnes.bind(stale, 'kpis', 'mrr'); Agnes.bind(stale, 'revenue_by_region');
     const nothing = Agnes.bind(null, 'kpis');
     return { chained: same === chart, chart: chart.attrs, card: card.attrs,
       plainQuery: plain.attrs['data-agnes-query'].length, plainKey: plain.attrs['data-agnes-key'].length,
-      rebound: rebound.attrs, nothing: nothing === null };
+      rebound: rebound.attrs, stale: stale.attrs, nothing: nothing === null };
   }
 };
 
@@ -478,12 +479,15 @@ def test_the_status_bar_says_live_data_disconnected_without_a_reader_menu():
 def test_bind_marks_an_element_with_its_query_and_row_key():
     """``Agnes.bind(el, name, key?)`` (Ask Agnes pick/region binding): sets
     ``data-agnes-query`` and, when given, ``data-agnes-key``, bounded like
-    the messages that carry them; ``null`` clears the key, a blank name
-    clears the binding; returns the element; a missing element is a no-op."""
+    the messages that carry them; no key clears any earlier key, a blank
+    name clears the binding; returns the element; a missing element is a
+    no-op."""
     result = _run("bind_marks_elements")
     assert result["chained"] is True
     assert result["chart"] == {"data-agnes-query": "revenue_by_region"}
     assert result["card"] == {"data-agnes-query": "kpis", "data-agnes-key": "42"}
     assert (result["plainQuery"], result["plainKey"]) == (64, 200)
     assert result["rebound"] == {}
+    # A rebind to another query without a key drops the earlier key (Devin on #3026).
+    assert result["stale"] == {"data-agnes-query": "revenue_by_region"}
     assert result["nothing"] is True

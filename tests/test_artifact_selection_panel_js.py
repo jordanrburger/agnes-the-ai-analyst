@@ -150,6 +150,20 @@ console.log(JSON.stringify({{ ok, bad, staged: panel.staged() }}));
     assert out["ok"] is True and out["bad"] is None and out["staged"] is None
 
 
+def test_external_refs_is_an_image_error_the_panel_accepts_and_describes():
+    out = _node(
+        r"""
+panel.setMode('pick');
+const p = panel.accept(pick({ image: null, image_error: 'external_refs' }));
+panel.setMode('region');
+const r = panel.accept(region({ images: [], image_errors: ['external_refs', 'blank'] }));
+console.log(JSON.stringify({ p: p && p.image_error, pText: panel.describe(p).text, r: r && r.image_errors, rText: panel.describe().text }));
+"""
+    )
+    assert out["p"] == "external_refs" and "image unavailable (external_refs)" in out["pText"]
+    assert out["r"] == ["external_refs", "blank"] and "2 images unavailable" in out["rText"]
+
+
 def test_the_caps_are_inclusive_and_blank_keys_are_dropped():
     out = _node(
         r"""

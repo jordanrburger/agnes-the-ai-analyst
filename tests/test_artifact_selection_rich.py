@@ -88,6 +88,9 @@ class _Uploads:
     def delete_by_filename(self, owner_email, filename):
         self.deleted.append((owner_email, filename))
 
+    def visible_filenames(self, owner_email, chat_id):
+        return {f for (e, c, f) in self.recorded if e == owner_email and c == chat_id}
+
 
 def _png(w=40, h=30, color=(10, 20, 30, 255)) -> str:
     im = Image.new("RGBA", (w, h), color)
@@ -118,6 +121,12 @@ def world(monkeypatch, tmp_path):
     monkeypatch.setattr("src.artifacts.live_data.live_data_service", lambda: state["live"])
     monkeypatch.setattr("src.artifacts.audience.require_audience", lambda artifact, **kw: None)
     monkeypatch.setattr("app.chat.workdir.user_uploads_dir", lambda email: state["uploads_dir"])
+    state["sessions_dir"] = tmp_path / "sessions"
+    monkeypatch.setattr("app.chat.workdir.session_dir_for", lambda email, chat_id: state["sessions_dir"] / chat_id)
+    monkeypatch.setattr(
+        "app.chat.sandbox_uploads.visible_upload_names",
+        lambda email, chat_id: frozenset(state["uploads"].visible_filenames(email, chat_id)),
+    )
     state["holds"] = []
 
     def _hold(artifact, number, repo=None, *, schedule=True):
@@ -774,3 +783,119 @@ def test_the_bound_version_text_is_what_verifies(world):
     from src.artifacts.selectors import text_of_html
 
     assert "Costs stayed flat." in text_of_html(HTML_V2)
+
+
+# ---------------------------------------------------------------------------
+# Review round 2: rows bounded per row, bound-version data labelled, staging
+# LAST, images visible to a running session on both providers
+# ---------------------------------------------------------------------------
+
+
+def test_a_huge_row_is_truncated_per_cell_and_a_row_over_the_cap_is_dropped_with_a_note(world):
+    """The first row used to bypass MAX_ROWS_CHARS: one 50 KB cell broke the
+    turn. Cells are cut at MAX_CELL_CHARS (marked), and a row still over
+    MAX_ROW_CHARS after that is dropped and counted."""
+    from app.chat.artifact_selection_rich import (
+        MAX_CELL_CHARS,
+        MAX_ROW_CHARS,
+        MAX_ROWS_CHARS,
+        ground_rich,
+        parse_rich_selection,
+        render_rich,
+    )
+
+    wide = [f"c{i}" for i in range(40)]
+    ROWS["huge"] = {
+        "columns": ["k", "blob"],
+        "rows": [["first", "x" * 50_000], ["ok", "short"], ["wide"] + ["y" * (MAX_CELL_CHARS - 1)] * 39],
+        "row_count": 3,
+        "truncated": False,
+        "refreshed_at": None,
+    }
+    try:
+        g = ground_rich(USER, BINDING, parse_rich_selection(_pick(query="huge", keys=[])))
+    finally:
+        del ROWS["huge"]
+    d = g.data[0]
+    assert d.rows[0][0] == "first" and len(d.rows[0][1]) <= MAX_CELL_CHARS + 2 and d.rows[0][1].endswith("…")
+    assert d.cells_truncated is True
+    assert ["ok", "short"] in d.rows
+    # The 39-cell row is over MAX_ROW_CHARS even with every cell under the cell cap: dropped, said so.
+    assert not any(r and r[0] == "wide" for r in d.rows)
+    assert d.rows_dropped == 1 and d.truncated is True
+    assert len(json.dumps(d.rows)) <= MAX_ROWS_CHARS + MAX_ROW_CHARS
+    _, payload, _ = _fenced_payload(render_rich(g, "q", image_paths=[]))
+    assert payload["data"][0]["cells_truncated"] is True and payload["data"][0]["rows_dropped"] == 1
+    assert len(wide) == 40
+
+
+def test_rows_on_an_older_bound_version_are_labelled_as_the_current_versions_live_data(world):
+    """What an older version's page displays IS the head's live data: the
+    reader host mints the data token for the head's query set and every
+    data route serves the head's snapshot. The block says so rather than
+    claiming "the numbers of version N"."""
+    from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection, render_rich
+
+    g = ground_rich(USER, BINDING, parse_rich_selection(_pick()))  # bound 2, head 3
+    assert g.live_data_version == 3 and g.version == 2
+    head, payload, _ = _fenced_payload(render_rich(g, "q", image_paths=[]))
+    assert payload["live_data_version"] == 3
+    assert "served from the current version (v3)" in head and "not version 2's own" in head
+    world["artifacts"] = _ArtifactsRepo(_pub(data_mode="shared", head_version=2))
+    g2 = ground_rich(USER, BINDING, parse_rich_selection(_pick()))
+    head2, payload2, _ = _fenced_payload(render_rich(g2, "q", image_paths=[]))
+    assert g2.live_data_version == 2 and "live_data_version" not in payload2 and "current version" not in head2
+
+
+def test_prepare_stages_nothing_and_finish_stages_last(world):
+    """Images are written LAST: ``prepare_rich`` grounds and validates in
+    memory (everything that can refuse the submit runs before any file
+    exists); ``finish_rich`` writes them — or, for a duplicate submit,
+    writes nothing at all."""
+    from app.chat.artifact_selection_rich import finish_rich, prepare_rich
+
+    pending = prepare_rich(_session(), USER, _region(images=[_png(), _png()]), "Why?")
+    assert len(pending.grounded.images) == 2
+    assert not world["uploads_dir"].exists() and world["uploads"].recorded == []
+    text, grounded = finish_rich(pending, user_email=USER["email"], chat_id="chat-1", stage=False)
+    assert world["uploads"].recorded == [] and grounded.staged_names == []
+    assert "Attached image" not in text
+    text, grounded = finish_rich(pending, user_email=USER["email"], chat_id="chat-1", stage=True)
+    assert len(world["uploads"].recorded) == 2 and len(grounded.staged_names) == 2
+    assert text.count("[Attached image: uploads/") == 2
+
+
+def test_staged_images_are_visible_to_a_running_session_on_both_providers(world):
+    """Docker: the session dir mounts ``uploads/`` as per-file hard links
+    refreshed only when the session dir is prepared — so a file staged
+    mid-conversation must be linked in explicitly, the same sync ordinary
+    uploads get. Engine: the per-turn ``file`` parts pick it up from the
+    workspace ``uploads/`` by the chat's visible names."""
+    from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection, stage_images
+    from app.chat.sandbox_uploads import pending_turn_uploads, visible_upload_names
+
+    # A docker session already running for this chat: its dir exists with an uploads mount point.
+    sdir = world["sessions_dir"] / "chat-1"
+    (sdir / "uploads").mkdir(parents=True)
+    g = ground_rich(USER, BINDING, parse_rich_selection(_pick(image=_png())))
+    staged = stage_images(g, user_email=USER["email"], chat_id="chat-1")
+    name = staged.paths[0].split("/", 1)[1]
+    linked = sdir / "uploads" / name
+    assert linked.is_file() and linked.stat().st_ino == (world["uploads_dir"] / name).stat().st_ino
+    # Another chat's session dir is untouched, and a chat without a session dir needs nothing.
+    assert not (world["sessions_dir"] / "chat-2").exists()
+    ship, too_big = pending_turn_uploads(
+        world["uploads_dir"], {}, visible_names=visible_upload_names(USER["email"], "chat-1")
+    )
+    assert [e.name for e in ship] == [name] and too_big == []
+    assert pending_turn_uploads(
+        world["uploads_dir"], {}, visible_names=visible_upload_names(USER["email"], "chat-2")
+    ) == ([], [])
+
+
+def test_a_selection_may_report_external_refs_as_an_image_error(world):
+    from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection, render_rich
+
+    g = ground_rich(USER, BINDING, parse_rich_selection(_pick(query=None, image_error="external_refs")))
+    _, payload, _ = _fenced_payload(render_rich(g, "q", image_paths=[]))
+    assert payload["image_errors"] == ["external_refs"]

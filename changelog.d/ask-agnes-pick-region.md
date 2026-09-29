@@ -12,10 +12,12 @@
   by author code on its own. The server grounds it, never trusting the frame: the text
   is verified against the bound version, every named query is resolved
   from the reader's own displayed snapshot (never a fresh run, never the
-  frame's numbers), each image is validated, decoded under a bomb guard
-  and re-encoded before it reaches the model through the ordinary chat
-  upload path, and the whole selection lands as one fenced untrusted JSON
-  block. Authors declare which query fed an element with
+  frame's numbers; rows bounded per row and per query), each image is
+  validated, decoded under a bomb guard and re-encoded before it reaches
+  the model through the ordinary chat upload path — staged only after
+  everything that can still refuse the submit — and the whole selection
+  lands as one fenced untrusted JSON block. An SVG that references
+  anything outside the document is never captured. Authors declare which query fed an element with
   `data-agnes-query` / `data-agnes-key` or `Agnes.bind(el, name, key?)`;
   the `artifact-publisher` skill tells authoring agents to bind charts and
   cards and to keep the WebGL drawing buffer. The parent-side mode control,

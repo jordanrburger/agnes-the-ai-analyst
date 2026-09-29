@@ -53,7 +53,11 @@
  * drawn on a canvas. All of it stays inside the reader host's own CSP
  * (`img-src data: blob:`); nothing is fetched. A WebGL canvas drawn without
  * `preserveDrawingBuffer` reads back fully transparent, which is reported
- * as `image_error: "blank"` rather than sent as an empty rectangle.
+ * as `image_error: "blank"` rather than sent as an empty rectangle; an SVG
+ * that references anything outside the document (an `href` that is not a
+ * fragment or a `data:` URI, a `url(...)` in an attribute or a `<style>`,
+ * an `@import`) is not captured at all — rasterising it would fetch on
+ * the capture's behalf — and is reported as `"external_refs"`.
  *
  * Data binding: an element carrying `data-agnes-query="<name>"` (optionally
  * `data-agnes-key="<row key>"`) declares which live query fed it; the
@@ -258,14 +262,78 @@
     return r.width > 0 && r.height > 0 && r.left < rect.x + rect.width && r.right > rect.x && r.top < rect.y + rect.height && r.bottom > rect.y;
   }
 
+  var IMAGE_ERRORS = ["blank", "tainted", "too_large", "failed", "external_refs"];
+
   /* An image result ({image} | {error}) -> the two fields a message
      carries. Only the closed error vocabulary goes out. */
   function imageFields(img) {
     if (img && img.image) { return { image: img.image, image_error: null }; }
     var reason = img && img.error ? img.error : null;
     if (!reason) { return { image: null, image_error: null }; }
-    if (reason !== "blank" && reason !== "tainted" && reason !== "too_large") { reason = "failed"; }
+    if (IMAGE_ERRORS.indexOf(reason) < 0) { reason = "failed"; }
     return { image: null, image_error: reason };
+  }
+
+  /* Whether a reference an SVG carries points OUTSIDE the document:
+     anything but a same-document fragment (`#id`, or the document's own
+     URL followed by `#id`, which is how some engines serialise a computed
+     `url(#id)`) or a `data:` URI. Rasterising a serialised SVG that still
+     carries such a reference would make the browser FETCH it — from the
+     reader host, or wherever it points — on behalf of the capture, which
+     nothing here may do. */
+  function isExternalRef(value, docUrl) {
+    var v = String(value === undefined || value === null ? "" : value).trim().replace(/^["']|["']$/g, "");
+    if (!v) { return false; }
+    if (v.charAt(0) === "#") { return false; }
+    if (/^data:/i.test(v)) { return false; }
+    if (docUrl) {
+      var base = String(docUrl).split("#")[0];
+      if (v.indexOf(base + "#") === 0) { return false; }
+    }
+    return true;
+  }
+
+  /* Every `url(...)` argument in a CSS-ish string. */
+  function urlArgs(text) {
+    var out = [];
+    var re = /url\(\s*(?:"([^"]*)"|'([^']*)'|([^)\s]*))\s*\)/gi;
+    var m;
+    while ((m = re.exec(String(text || "")))) { out.push(m[1] !== undefined ? m[1] : (m[2] !== undefined ? m[2] : m[3])); }
+    return out;
+  }
+
+  /* The first external reference found anywhere under `root` (root
+     included), or null: `href` / `xlink:href` on any element (image, use,
+     feImage, a, pattern, …), a `url(...)` in any attribute value (fill,
+     filter, mask, clip-path, marker-*, the `style` attribute), and a
+     `<style>` element's `@import` or `url(...)`. Pure over the tree, so
+     it runs under node against a scripted SVG. */
+  function svgExternalRef(root, docUrl) {
+    var nodes = [root];
+    var all = root.querySelectorAll ? root.querySelectorAll("*") : [];
+    for (var n = 0; n < all.length; n++) { nodes.push(all[n]); }
+    for (var i = 0; i < nodes.length; i++) {
+      var el = nodes[i];
+      var attrs = el.attributes || [];
+      for (var a = 0; a < attrs.length; a++) {
+        var name = String(attrs[a].name || "").toLowerCase();
+        var value = attrs[a].value;
+        if ((name === "href" || name === "xlink:href") && isExternalRef(value, docUrl)) { return { element: el.tagName, attribute: name, value: String(value) }; }
+        var args = urlArgs(value);
+        for (var u = 0; u < args.length; u++) {
+          if (isExternalRef(args[u], docUrl)) { return { element: el.tagName, attribute: name, value: String(args[u]) }; }
+        }
+      }
+      if (String(el.tagName || "").toLowerCase() === "style") {
+        var css = el.textContent || "";
+        if (/@import\b/i.test(css)) { return { element: "style", attribute: "@import", value: "" }; }
+        var cssArgs = urlArgs(css);
+        for (var c = 0; c < cssArgs.length; c++) {
+          if (isExternalRef(cssArgs[c], docUrl)) { return { element: "style", attribute: "url", value: String(cssArgs[c]) }; }
+        }
+      }
+    }
+    return null;
   }
 
   function chartField(hit) {
@@ -427,6 +495,11 @@
       var clone = svg.cloneNode(true);
       try { inlineSvgStyles(svg, clone); } catch (err) { /* best effort */ }
       try { inlineUseTargets(svg, clone); } catch (err) { /* best effort */ }
+      /* No capture of an SVG that still references anything outside the
+         document (after the `<use>` targets were copied in, so a sprite's
+         own references count too): the text and the bindings still go. */
+      var docUrl = typeof location !== "undefined" && location && location.href ? location.href : "";
+      if (svgExternalRef(clone, docUrl)) { resolve({ error: "external_refs" }); return; }
       clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
       clone.setAttribute("xmlns:xlink", "http://www.w3.org/1999/xlink");
       clone.setAttribute("width", String(w));

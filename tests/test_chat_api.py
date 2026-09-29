@@ -1047,6 +1047,103 @@ def test_compose_user_msg_grounds_a_companion_selection_and_audits_lengths_only(
     assert staged == []  # a text selection stages no file
 
 
+def test_compose_stages_selection_images_last_after_attachments_and_the_duplicate_check(monkeypatch, tmp_path):
+    """Review round 2 on #3026: three reds with one cause — images were
+    written before things that can still refuse the submit. Now: a
+    refused attachment after a pick with an image stages nothing; a
+    duplicate `client_msg_id` (a resend of a persisted submit) stages
+    nothing; a clean submit stages exactly once, after both."""
+    import asyncio
+
+    from app.api import chat as chat_mod
+    from tests.test_artifact_selection_grounding import _Service, _session
+    from tests.test_artifact_selection_rich import _png
+    from tests.test_artifacts_companion_context import USER, _agent, _AgentsRepo, _ArtifactsRepo, _pub
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _ArtifactsRepo(_pub()))
+    monkeypatch.setattr("src.repositories.agents_repo", lambda: _AgentsRepo([_agent()]))
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read")
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    monkeypatch.setattr("src.artifacts.service.service", lambda: _Service())
+    monkeypatch.setattr("app.chat.workdir.user_uploads_dir", lambda email: tmp_path / "uploads")
+    monkeypatch.setattr("app.chat.workdir.session_dir_for", lambda email, chat_id: tmp_path / "sessions" / chat_id)
+    monkeypatch.setattr(chat_mod, "log_safe", lambda **kw: None)
+
+    class _Users:
+        def get_by_email(self, email):
+            return dict(USER) if email == USER["email"] else None
+
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _Users())
+    recorded: list[str] = []
+
+    class _Uploads:
+        def record_upload(self, *, owner_email, chat_id, filename):
+            recorded.append(filename)
+            return {}
+
+        def delete_by_filename(self, owner_email, filename):
+            recorded.remove(filename)
+
+        def visible_filenames(self, owner_email, chat_id):
+            return set(recorded)
+
+    monkeypatch.setattr("src.repositories.chat_uploads_repo", lambda: _Uploads())
+
+    class _Repo:
+        duplicate = False
+
+        def get_session(self, chat_id):
+            return _session() if chat_id == "chat-1" else None
+
+        def get_message_by_client_msg_id(self, session_id, client_msg_id):
+            return {"id": "row-1"} if self.duplicate else None
+
+    from app.chat.artifact_attachments import AttachmentRefused
+
+    def _refusing(user, refs):
+        raise AttachmentRefused("artifact_not_found")
+
+    monkeypatch.setattr("app.chat.artifact_attachments.resolve_attachments", _refusing)
+    pick = {
+        "kind": "pick",
+        "text": "MRR",
+        "query": None,
+        "keys": [],
+        "chart": None,
+        "image": _png(),
+        "image_error": None,
+        "section": "",
+    }
+    repo = _Repo()
+    ws = _RecordingWs()
+    out = asyncio.run(
+        chat_mod._compose_user_msg(
+            ws, repo, "chat-1", USER["email"], "Why?", pick, client_msg_id="s1", raw_artifacts=[{"ref": "art1"}]
+        )
+    )
+    assert out is None and ws.sent[-1]["reason"] == "artifact_not_found"
+    assert recorded == [] and not (tmp_path / "uploads").exists(), "a refused attachment must leave no staged image"
+
+    repo.duplicate = True
+    staged: list[str] = []
+    out = asyncio.run(
+        chat_mod._compose_user_msg(
+            _RecordingWs(), repo, "chat-1", USER["email"], "Why?", pick, client_msg_id="s1", staged_images=staged
+        )
+    )
+    assert out is not None and recorded == [] and staged == [], "a duplicate submit stages nothing"
+
+    repo.duplicate = False
+    staged = []
+    out = asyncio.run(
+        chat_mod._compose_user_msg(
+            _RecordingWs(), repo, "chat-1", USER["email"], "Why?", pick, client_msg_id="s2", staged_images=staged
+        )
+    )
+    assert out is not None and len(recorded) == 1 and staged == recorded
+    assert f"[Attached image: uploads/{recorded[0]}" in out
+
+
 def test_compose_user_msg_answers_a_lost_reader_as_a_companion_refusal(monkeypatch):
     """Grounding reads as the reader; a reader who can no longer see the
     artifact gets the same `companion_access` frame + nack the per-turn

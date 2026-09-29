@@ -52,7 +52,7 @@
     chartField: 200, chartValue: 64, regionImages: 3, imageChars: 2100000, rect: 65535
   };
   var IMAGE_PREFIX = "data:image/png;base64,";
-  var IMAGE_ERRORS = ["blank", "tainted", "too_large", "failed"];
+  var IMAGE_ERRORS = ["blank", "tainted", "too_large", "failed", "external_refs"];
   var CHART_KINDS = ["chartjs", "echarts", "svg", "canvas"];
   var EXCERPT = 160;
 

@@ -279,6 +279,18 @@ def _safe_email_dir(email: str) -> str:
     return "".join(c if c.isalnum() or c in "._-@" else "_" for c in email.lower())
 
 
+def session_dir_for(user_email: str, chat_id: str) -> Path:
+    """Where :meth:`WorkdirManager.prepare_session_dir` puts ``chat_id``'s
+    session dir for ``user_email`` — resolved from the same root as
+    :func:`user_uploads_dir`, for a writer that needs to reach a RUNNING
+    session's ``uploads/`` mount point without a manager in hand (the
+    companion's selection images, staged mid-conversation). Does not
+    create it: a missing dir means no session has been prepared."""
+    from app.utils import get_data_dir
+
+    return get_data_dir() / "users" / _safe_email_dir(user_email) / "sessions" / chat_id
+
+
 def user_uploads_dir(user_email: str) -> Path:
     """Where ``POST /api/chat/uploads`` writes for ``user_email``.
 
