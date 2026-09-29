@@ -121,8 +121,10 @@ one `app` process, and `worker` + `lane=extraction` restarts only the
 once per tick (default 30 s). It takes its baseline *before* `build_jobs()`,
 so a save followed by a restart request can never be read by a scheduler that
 then ignores the request. If the API is unreachable at boot, the first
-successful poll sets the baseline (the process started after any older
-request, so nothing is lost that a restart would have fixed). When a newer
+successful poll sets the baseline — but first honours the newest scheduler
+request if no scheduler has acked it and it is no older than this process
+(120 s clock-skew tolerance), so a request made during the outage is not
+swallowed. When a newer
 request exists it acks through
 `POST /api/admin/processes/restarts/{id}/ack` and exits.
 
@@ -216,8 +218,12 @@ target (`affects_serving_process`) so the UI can warn before and explain after.
 `POST /api/admin/server-config` gains `restart_targets` (which processes a
 `restart`-effect section needs bounced — `scheduler` for
 `session_analysis`/`support`/`extraction`, `api` for `chat`/`auth`/`server`/
-`corporate_memory`, both for `data_source`; `telegram` has none this feature
-can restart). The page offers a button per target.
+`corporate_memory`, both for `data_source`, `scheduler` for `acl_sync`, whose
+`interval_hours` switch is restart-effect; `telegram` has none this feature
+can restart). The page offers a button per target. When the page's process
+serves every role, api/gateway collapse into one "Restart the app" button,
+but a `worker` target stays a worker restart so it also reaches a dedicated
+extraction worker beside the all-role app.
 
 ## Out of scope
 

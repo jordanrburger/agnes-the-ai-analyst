@@ -2102,8 +2102,10 @@ _EFFECT_RANK: dict[str, int] = {"live": 0, "restart": 1, "deploy": 2}
 #: now" instead of sending the admin to someone with VM access. A section
 #: whose stale reader is not a process that feature can restart (`telegram`:
 #: the bot container; `email`: nothing reads it, see above) maps to none and
-#: gets no button. Evidence per entry is the matching comment in
-#: `_SECTION_BASELINE_EFFECT` above.
+#: gets no button. Covers every section that can report `restart` — by its
+#: baseline or through a restart-effect switch (guarded by
+#: tests/test_process_restart.py). Evidence per entry is the matching comment
+#: in `_SECTION_BASELINE_EFFECT` above.
 _SECTION_RESTART_TARGETS: dict[str, tuple[str, ...]] = {
     "session_analysis": ("scheduler",),
     "support": ("scheduler",),
@@ -2115,6 +2117,9 @@ _SECTION_RESTART_TARGETS: dict[str, tuple[str, ...]] = {
     "auth": ("api",),
     "server": ("api", "gateway"),
     "data_source": ("scheduler", "worker"),
+    # A `live` section whose `interval_hours` switch is restart-effect: the
+    # scheduler's build_jobs() reads it once (_acl_sync_schedule).
+    "acl_sync": ("scheduler",),
     "corporate_memory": ("api", "worker"),
     "email": (),
     "telegram": (),

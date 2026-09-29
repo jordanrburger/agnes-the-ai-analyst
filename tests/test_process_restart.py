@@ -452,7 +452,13 @@ def test_list_signal_and_ack(api):
 def test_every_restart_section_names_its_processes():
     from app.api import admin
 
+    from app.switches import SWITCHES
+
     restart_sections = {s for s, effect in admin._SECTION_BASELINE_EFFECT.items() if effect == "restart"}
+    # A live section can still report `restart` through a switch under it.
+    restart_sections |= {
+        sw.config_keys[0] for sw in SWITCHES if sw.editable and sw.config_keys and sw.effect == "restart"
+    }
     missing = restart_sections - set(admin._SECTION_RESTART_TARGETS)
     assert not missing, f"classify which processes {sorted(missing)} need restarted in _SECTION_RESTART_TARGETS"
     for targets in admin._SECTION_RESTART_TARGETS.values():
@@ -466,6 +472,7 @@ def test_restart_targets_only_for_restart_effect():
     assert _restart_targets({"session_analysis": "live"}) == []
     assert _restart_targets({"chat": "restart", "data_source": "restart"}) == ["scheduler", "worker", "api", "gateway"]
     assert _restart_targets({"telegram": "restart"}) == []
+    assert _restart_targets({"acl_sync": "restart"}) == ["scheduler"]
 
 
 def test_backstop_exits_non_zero(monkeypatch):
@@ -476,3 +483,39 @@ def test_backstop_exits_non_zero(monkeypatch):
     monkeypatch.setattr(w.os, "_exit", lambda code: codes.append(code))
     w._hard_exit()
     assert codes == [pr.RESTART_EXIT_CODE] and pr.RESTART_EXIT_CODE != 0
+
+
+# ---------------------------------------------------------------------------
+# Scheduler: a request made while the app was unreachable at start
+# ---------------------------------------------------------------------------
+
+
+def test_scheduler_outage_honours_a_request_made_since_start(sched, monkeypatch):
+    from datetime import UTC, datetime, timedelta
+
+    started = datetime(2026, 9, 29, 10, 0, tzinfo=UTC)
+    monkeypatch.setattr(sched, "_process_started_at", started)
+    monkeypatch.setattr(sched, "supervisor_detected", lambda: True)
+    fresh = {"id": 12, "acks": [], "requested_at": (started + timedelta(minutes=3)).isoformat()}
+    monkeypatch.setattr(sched, "_poll_restart_signal", lambda after: (12, fresh))
+    assert sched._check_restart(None) == (12, True)
+    assert sched._test_acks == [(12, "restarting")]
+
+
+@pytest.mark.parametrize(
+    "pending",
+    [
+        # Already answered by some scheduler.
+        {"id": 12, "acks": [{"process_id": "s:1"}], "requested_at": "2026-09-29T10:03:00+00:00"},
+        # Older than this process (beyond the skew tolerance).
+        {"id": 12, "acks": [], "requested_at": "2026-09-29T09:30:00+00:00"},
+        None,
+    ],
+)
+def test_scheduler_outage_ignores_satisfied_requests(sched, monkeypatch, pending):
+    from datetime import UTC, datetime
+
+    monkeypatch.setattr(sched, "_process_started_at", datetime(2026, 9, 29, 10, 0, tzinfo=UTC))
+    monkeypatch.setattr(sched, "_poll_restart_signal", lambda after: (12, pending))
+    assert sched._check_restart(None) == (12, False)
+    assert sched._test_acks == []

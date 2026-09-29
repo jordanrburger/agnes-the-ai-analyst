@@ -1525,6 +1525,12 @@ _RESTART_SIGNAL_TIMEOUT_SEC = 10
 _RESTART_SIGNAL_BACKOFF_TICKS = 10
 
 _restart_requested = False
+#: Wall-clock start of this scheduler process — see _check_restart's
+#: no-baseline branch.
+_process_started_at: "datetime | None" = None
+#: Clock skew tolerated between this container and the database when judging
+#: whether a request is newer than this process.
+_RESTART_CLOCK_SKEW_SECONDS = 120
 
 
 class _RestartSignalUnsupported(Exception):
@@ -1576,7 +1582,8 @@ def _ack_restart(request_id: int, outcome: str) -> None:
 def _restart_baseline() -> "int | None":
     """The newest restart request id at start — every older one is already
     satisfied by this process having started. ``None`` when the app cannot
-    be asked yet; the first successful poll then sets it."""
+    be asked yet; the first successful poll then sets it, honouring a request
+    made in the meantime (see :func:`_check_restart`)."""
     try:
         latest, _pending = _poll_restart_signal(0)
         return latest
@@ -1591,11 +1598,18 @@ def _check_restart(baseline: "int | None") -> tuple["int | None", bool]:
     Raises :class:`_RestartSignalUnsupported` so the caller can back off.
     """
     if baseline is None:
-        latest, _pending = _poll_restart_signal(0)
-        return latest, False
-    _latest, pending = _poll_restart_signal(baseline)
-    if not pending:
-        return baseline, False
+        # The app was unreachable at start, so no baseline was read. A request
+        # made since then must not be swallowed by taking today's newest id:
+        # honour the newest scheduler request if no scheduler has answered it
+        # and it is no older than this process.
+        latest, pending = _poll_restart_signal(0)
+        if not pending or pending.get("acks") or not _requested_since_start(pending):
+            return latest, False
+        baseline = latest
+    else:
+        _latest, pending = _poll_restart_signal(baseline)
+        if not pending:
+            return baseline, False
     request_id = int(pending["id"])
     if not supervisor_detected():
         logger.warning(
@@ -1608,6 +1622,18 @@ def _check_restart(baseline: "int | None") -> tuple["int | None", bool]:
     logger.warning("scheduler: restart request %s (by %s) — restarting", request_id, pending.get("requested_by"))
     _ack_restart(request_id, OUTCOME_RESTARTING)
     return request_id, True
+
+
+def _requested_since_start(pending: dict) -> bool:
+    if _process_started_at is None:
+        return False
+    try:
+        requested = datetime.fromisoformat(str(pending.get("requested_at")))
+    except ValueError:
+        return False
+    if requested.tzinfo is None:
+        requested = requested.replace(tzinfo=timezone.utc)
+    return (requested - _process_started_at).total_seconds() >= -_RESTART_CLOCK_SKEW_SECONDS
 
 
 def _drain_for_restart(
@@ -1654,7 +1680,8 @@ def _exit_for_restart() -> None:
 
 
 def run():
-    global _running, _restart_requested
+    global _running, _restart_requested, _process_started_at
+    _process_started_at = datetime.now(timezone.utc)
     signal.signal(signal.SIGTERM, _signal_handler)
     signal.signal(signal.SIGINT, _signal_handler)
 

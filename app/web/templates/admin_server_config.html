@@ -2963,8 +2963,10 @@ async function procRestart(target, lane) {
 }
 
 // After a save whose effect is `restart`: one button per process to bounce.
-// On a single-process instance api/gateway/worker are the same process, so
-// they collapse into one "Restart the app" button.
+// When this page's process serves every role, api/gateway/worker collapse
+// into one button — but a `worker` target stays a worker restart: it also
+// reaches a dedicated worker (e.g. an extraction-worker container) running
+// beside the all-role app, which an `api` restart would miss.
 function showRestartOffer(targets) {
   const el = document.getElementById("cfg-restart-offer");
   el.replaceChildren();
@@ -2974,7 +2976,8 @@ function showRestartOffer(targets) {
   const buttons = [];
   if (procServing.all_in_one) {
     if (list.includes("scheduler")) buttons.push({ target: "scheduler", label: "Restart scheduler now" });
-    if (list.some(t => t !== "scheduler")) buttons.push({ target: "api", label: "Restart the app now" });
+    if (list.includes("worker")) buttons.push({ target: "worker", label: "Restart the app and workers now" });
+    else if (list.some(t => t !== "scheduler")) buttons.push({ target: "api", label: "Restart the app now" });
   } else {
     list.forEach(t => buttons.push({ target: t, label: `Restart ${PROC_LABEL[t]} now` }));
   }
