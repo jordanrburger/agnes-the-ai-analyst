@@ -36,6 +36,7 @@ from app.chat.manager import (
     ChatManager,
     ChatShuttingDown,
     ConcurrencyCapHit,
+    Delivery,
     SessionNotFound,
     UserMessageClaimBusy,
     UserMessagePersistedButUndelivered,
@@ -2700,6 +2701,25 @@ async def _send_companion_refusal(ws: WebSocket, chat_id: str, refused: Companio
     )
 
 
+async def _notify_question_answer_refusal(ws: WebSocket, chat_id: str, request_id: str, delivery: Delivery) -> None:
+    """Devin review follow-up on #2862 ("Question refusal permanently
+    disables answer controls"): the question card disables its Submit/
+    Dismiss the instant it sends the `question_answer` frame — before this,
+    a `Delivery(FAILED, "concurrency_cap")` (the answer never reached the
+    runner because the sender was at their cap) was silently dropped here,
+    so those controls stayed disabled until the gate's own timeout or a
+    reload. Named by `request_id` so only the ONE card that was refused
+    reopens — every other question card on screen, and every other refusal
+    reason (`unknown_request`: the runner already resolved it and a
+    `question_resolved` broadcast is what closes that card;
+    `companion_access_revoked`: access is gone, staying disabled is
+    correct), is untouched."""
+    if delivery.reason == "concurrency_cap":
+        await _send_answer_frame(
+            ws, chat_id, {"type": "question_answer_refused", "request_id": request_id, "reason": "concurrency_cap"}
+        )
+
+
 async def _close_companion_refused(ws: WebSocket, chat_id: str, refused: CompanionRefused) -> None:
     try:
         await _send_companion_refusal(ws, chat_id, refused)
@@ -3221,7 +3241,7 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                     dismissed = bool(frame.get("dismissed"))
                     if isinstance(rid, str) and rid and (dismissed or isinstance(answers, dict)):
                         try:
-                            await mgr.deliver_question_answer(
+                            delivery = await mgr.deliver_question_answer(
                                 chat_id_v,
                                 rid,
                                 answers=answers if isinstance(answers, dict) else None,
@@ -3230,6 +3250,8 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                             )
                         except SessionNotFound:
                             pass
+                        else:
+                            await _notify_question_answer_refusal(ws, chat_id_v, rid, delivery)
         except WebSocketDisconnect:
             return
 
@@ -3378,7 +3400,7 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                     dismissed = bool(frame.get("dismissed"))
                     if isinstance(rid, str) and rid and (dismissed or isinstance(answers, dict)):
                         try:
-                            await mgr.deliver_question_answer(
+                            delivery = await mgr.deliver_question_answer(
                                 session_id,
                                 rid,
                                 answers=answers if isinstance(answers, dict) else None,
@@ -3387,6 +3409,8 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                             )
                         except SessionNotFound:
                             pass
+                        else:
+                            await _notify_question_answer_refusal(ws, session_id, rid, delivery)
         except WebSocketDisconnect:
             return
 
