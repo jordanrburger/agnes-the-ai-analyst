@@ -658,9 +658,9 @@ def _image_link_markers(text: str, claimed_spans: list[tuple[int, int]]) -> list
     itself, but a candidate started there can still find a ``]`` further down and swallow a
     REAL image link after it into one wrong, oversized span — the old combined regex never
     had this problem, because once ``.finditer`` matched the heading it resumed scanning from
-    the heading's own end, so a ``![`` earlier than that was never tried fresh (Devin review
-    finding on this PR: ``# ![x\\n![y](data:x;base64...)`` lost its real, later image entirely
-    this way). A candidate whose start falls inside a claimed span is skipped by jumping the
+    the heading's own end, so a ``![`` earlier than that was never tried fresh (live finding:
+    ``# ![x\\n![y](data:x;base64...)`` lost its real, later image entirely this way). A
+    candidate whose start falls inside a claimed span is skipped by jumping the
     search straight to that span's end — not by re-deriving it position-by-position, which
     would cost an `O(n)` `str.find` scan per skip and reintroduce the same quadratic risk the
     bisection below exists to avoid.
@@ -693,7 +693,7 @@ def _image_link_markers(text: str, claimed_spans: list[tuple[int, int]]) -> list
     ``\\w+`` and ``[\\w./+-]*`` in those two patterns are ordinary greedy quantifiers that DO
     backtrack, at a cost bounded by the run they matched, every time a run this long doesn't
     end in ``.jpg)``/``;base64...)``: `n` of them sharing one non-matching tail of length `n`
-    is quadratic again (adversarial review finding, live: 16,000 — 0.54 s; 32,000 — 2.2 s).
+    is quadratic again (live finding: 16,000 — 0.54 s; 32,000 — 2.2 s).
     ``_tail_matches`` below is keyed by ``tail_start`` and memoized for exactly this reason —
     every distinct position pays for its own backtrack at most once, however many ``![`` reach
     it, and distinct positions' backtrack runs never overlap (each is bounded by the next ``]``
@@ -769,7 +769,7 @@ def _all_markers(text: str) -> list[_Marker]:
     match's own span (fixed by where ``^``/``<!--`` occur in the text, independent of scan
     history), an image candidate's span depends on where its search started — one starting
     inside claimed territory can swallow a real, later image into itself and then get dropped
-    whole (Devin review finding on this PR). A slide/heading match never has the reverse
+    whole (live finding). A slide/heading match never has the reverse
     problem: its span is the same match wherever the scan resumes, so being dropped when it
     starts inside an earlier IMAGE match's span costs nothing but itself.
     """
