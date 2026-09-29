@@ -27,6 +27,13 @@ from pathlib import Path
 # (the policy is a ratchet, not a sweep). Tuple of (cli_cmd, mcp_tool).
 _COHORT: dict[str, tuple[str, str]] = {
     "/documentation/api": ("docs api", "documentation_api"),
+    # The user guide shipped with the instance (app/user_docs/). The MCP half
+    # is the point: it is how the chat agent answers "how do I…?" from the
+    # same pages a person reads at /documentation.
+    "/documentation": ("docs list", "documentation_search"),
+    "/documentation/{slug}": ("docs show", "documentation_get"),
+    "/api/documentation": ("docs list", "documentation_search"),
+    "/api/documentation/{slug}": ("docs show", "documentation_get"),
     # The metric registry. Grandfathered until the MCP half existed: REST and
     # CLI have always been able to read a canonical metric definition, but no
     # agent surface could, so a chat sandbox without the `agnes` binary had to
@@ -35,6 +42,11 @@ _COHORT: dict[str, tuple[str, str]] = {
     # tools landed (see test_library_not_exempt_now_that_its_mcp_tools_exist).
     "/api/metrics": ("catalog", "metrics_list"),
     "/api/metrics/{metric_id}": ("catalog", "metric_get"),
+    # Ask Agnes in Artifacts, phase 1 (spec 2026-09-27): an agent's read
+    # surface over one artifact's document text and its live-data query
+    # results (Task 2 REST, Task 3 MCP, Task 4 CLI).
+    "/api/artifacts/{artifact_id}/content": ("artifact read", "artifact_read"),
+    "/api/artifacts/{artifact_id}/data/{name}": ("artifact query", "artifact_query"),
     # Node-graph node types with caller-scoped counts (TCRD-250): the head
     # of the Library's Knowledge tab, and an agent's way to learn which
     # types exist before spending a `graph_search` call. Joins its
@@ -1111,6 +1123,34 @@ _KEBOOLA_LOGIN_PROJECTS_REASON = (
 )
 
 _EXEMPT: dict[str, str] = {
+    # Cross-chat upload attach (TEAG-212): widens an EXISTING upload's
+    # visibility into another of the caller's own chats. This is a picker
+    # action bound to the composer's own upload widget — there is no
+    # scriptable analyst task independent of "I am looking at chat B and want
+    # a file from chat A", and no agent-invokable form is needed either: an
+    # agent already reaches every file in ITS OWN chat's sandbox once
+    # uploaded there, and letting it reach into another chat's uploads is
+    # exactly the cross-chat leak this feature exists to close, not open a
+    # second door for.
+    "/api/chat/uploads/{upload_id}/attach": (
+        "composer picker action, not an independent analyst/agent task — see the TEAG-212 comment above"
+    ),
+    # People search (spec 2026-09-25 artifact people sharing, Task 5): backs
+    # the "Add person" type-ahead on the artifact sharing panel — one
+    # keystroke-driven picker query, web UI only. CLI and MCP callers that
+    # want to grant a person already have the address in hand (`agnes
+    # artifact share add <email>` / the corresponding MCP tool take an email
+    # directly) and have no use for a name/email substring type-ahead; a
+    # scriptable "find a user by partial name" task does not exist on either
+    # surface today. Same reasoning as `/api/admin/groups/member-search`
+    # above, narrower in scope (people who could be granted an artifact,
+    # not every user in a group).
+    "/api/artifacts/people": (
+        "type-ahead behind the artifact sharing panel's 'Add person' picker, web UI "
+        "only — CLI/MCP grant flows take an email directly and have no scriptable use "
+        "for a name/email substring search. Same reasoning as "
+        "/api/admin/groups/member-search above."
+    ),
     # Session-facet analysis (design 2026-09-14). All seven routes exist to
     # render and drive ONE admin page (/admin/session-analysis) and nothing
     # else: two aggregate reads whose only consumer is that page's own fetch,
@@ -1487,6 +1527,49 @@ _EXEMPT: dict[str, str] = {
         "against). The on-demand suggestion itself is triple-surface: "
         "`agnes artifact summary --suggest` / MCP `artifact_suggest_summary`"
     ),
+    "/api/admin/artifacts/usage-telemetry/headers": (
+        "workspace usage-telemetry OTLP auth headers presence/set/clear "
+        "(design 2026-09-26 §2) — write-only vault write; CLI-reachable via "
+        "`agnes admin artifacts telemetry-headers set|clear|status`, "
+        "deliberately never MCP-exposed. GET (presence-only) is the "
+        "'operator security-posture diagnostics' standing exemption in "
+        "CONTRIBUTING.md (same reasoning as `/api/admin/support-secrets`: it "
+        "reports where the credential that authenticates outbound sends to "
+        "the collector comes from); PUT/DELETE are the 'admin "
+        "credential-provisioning writes' standing exemption (same reasoning "
+        "as `/api/admin/support-secrets/{name}`)"
+    ),
+    "/api/admin/artifacts/usage-telemetry/test": (
+        "one synthetic OTLP record sent to the admin-configured collector "
+        "now (design 2026-09-26 §2) — CLI-reachable via `agnes admin "
+        "artifacts telemetry-test`, deliberately never MCP-exposed per the "
+        "'admin credential-provisioning writes' standing exemption in "
+        "CONTRIBUTING.md (same reasoning as `/api/admin/sso/test-config`: it "
+        "validates the same endpoint+headers config the writes above "
+        "provision, against the live collector)"
+    ),
+    "/api/admin/artifacts/usage-telemetry/status": (
+        "workspace usage-telemetry delivery health (backlog, last "
+        "success/error, paused — design 2026-09-26 §2) — CLI-reachable via "
+        "`agnes admin artifacts telemetry-status`, deliberately never "
+        "MCP-exposed per the 'operator security-posture diagnostics' "
+        "standing exemption in CONTRIBUTING.md: it discloses whether "
+        "outbound delivery to an admin-chosen external collector is healthy"
+    ),
+    "/api/admin/artifacts/code-review/models": (
+        "the option list of the security check's model picker on "
+        "/admin/server-config — instance configuration UI support, like the "
+        "grandfathered GET/POST /api/admin/server-config it feeds; the value "
+        "itself is set through that endpoint (and so through `agnes admin "
+        "config apply`), which runs the same model probe as a guard"
+    ),
+    "/api/admin/artifacts/code-review/test": (
+        "the 'Test model' button next to that picker: one admin-only test "
+        "call to a model before choosing it. Instance configuration, not an "
+        "analyst task, and deliberately no MCP tool (an agent spending model "
+        "calls to poke the provider is no affordance); the save path already "
+        "runs the same probe for every CLI/API caller"
+    ),
     "/api/admin/server-config/overlay": (
         "raw editable-section-only instance.yaml overlay — the export "
         "projection behind `agnes admin config export`/`apply` (Track D3), "
@@ -1552,6 +1635,16 @@ _EXEMPT: dict[str, str] = {
     "/api/store/entities/builder/turn": _ENTITY_BUILDER_TURN_REASON,
     "/api/store/entities/builder/preview-agent": _ENTITY_PREVIEW_AGENT_REASON,
     "/api/admin/data-packages/builder/turn": _PACKAGE_BUILDER_TURN_REASON,
+    "/api/admin/data-packages/overview": (
+        "admin-only read model for the /admin/data-packages web page — "
+        "the same data the grandfathered GET /api/admin/data-packages "
+        "plus /api/admin/grants expose to CLI/MCP"
+    ),
+    "/api/admin/data-packages/{pkg_id}/overview": (
+        "admin-only read model for the /admin/data-packages/{id} web page — "
+        "the same data the grandfathered GET /api/admin/data-packages/{pkg_id} "
+        "plus /api/admin/grants expose to CLI/MCP"
+    ),
     "/api/admin/mcp-sources/builder/turn": _MCP_BUILDER_TURN_REASON,
     "/api/semantic-models/builder/turn": _SEMANTIC_MODEL_BUILDER_TURN_REASON,
     "/api/admin/mcp-sources/preview-introspect": _MCP_PREVIEW_INTROSPECT_REASON,
@@ -1806,6 +1899,41 @@ _EXEMPT: dict[str, str] = {
         "admin-only chat feedback queue read, same reasoning as llm-cost "
         "above. CLI surface `agnes admin telemetry feedback`. No MCP tool: an "
         "agent has no business reading every user's feedback."
+    ),
+    "/api/admin/telemetry/web-journeys": (
+        "admin-only web-chat journey timing telemetry read (#2951 phase 1), "
+        "same reasoning as llm-cost/feedback above. CLI surface `agnes admin "
+        "telemetry web-journeys`. No MCP tool: an agent has no business "
+        "reading every caller's page-load/first-token timings."
+    ),
+    "/api/admin/processes/restart": (
+        "admin-only request to restart Agnes's own processes (spec 2026-09-29). "
+        "CLI surface `agnes admin process restart`. No MCP tool: an operator "
+        "recovery action that can take the instance offline briefly — never an "
+        "agent's to take."
+    ),
+    "/api/admin/processes/restarts": (
+        "admin-only restart history read behind the same card, CLI surface "
+        "`agnes admin process restarts`. No MCP tool, same reasoning as the "
+        "restart request above."
+    ),
+    "/api/admin/processes/restart-signal": (
+        "the scheduler's once-per-tick poll for a restart request (it has no "
+        "database of its own) — process plumbing, not a user- or agent-invoked "
+        "action; no CLI or MCP surface to script."
+    ),
+    "/api/admin/processes/restarts/{request_id}/ack": (
+        "the scheduler's answer to a restart request — process plumbing, same "
+        "as restart-signal above; no CLI or MCP surface."
+    ),
+    "/api/telemetry/web-journeys": (
+        "the client-side journey-timing beacon itself (#2951 phase 1) — an "
+        "automatic instrumentation POST the browser fires on page load/new "
+        "chat/session open/first token, never a user- or agent-invoked "
+        "action. No CLI surface (nothing to script: a terminal has no DOM to "
+        "measure long tasks or layout shift on) and no MCP tool for the same "
+        "reason an agent has no browser to instrument. The admin-facing "
+        "aggregate read is the triple-surface-classified sibling right above."
     ),
     "/api/admin/prompts/{kind}": _PROMPTS_REASON,
     "/api/admin/prompts/{kind}/source": _PROMPTS_REASON,
@@ -2568,6 +2696,16 @@ _EXEMPT: dict[str, str] = {
         "modal to draw; there is no JSON or MCP analogue of a byte stream, and "
         "CLI sessions already have the files locally"
     ),
+    "/api/chat/sessions/{chat_id}/files/deck": (
+        "web chat affordance — renders a session-workspace .pptx to per-slide "
+        "PNGs (or reports the render's progress) for the deck preview pane; "
+        "CLI sessions already have the files locally, no MCP analogue"
+    ),
+    "/api/chat/sessions/{chat_id}/files/deck/slide": (
+        "web chat affordance — streams one rendered slide PNG for the deck "
+        "preview pane to draw; there is no JSON or MCP analogue of a byte "
+        "stream, and CLI sessions already have the files locally"
+    ),
     "/api/chat/sessions/{chat_id}/files/save-artefact": (
         "web chat affordance — saves one session-workspace file as the "
         "caller's private Library artifact (same bridge the chat composer "
@@ -2732,12 +2870,20 @@ _EXEMPT: dict[str, str] = {
     # Artifacts: every web-UI action is on CLI and MCP too (wave 3, item 3)
     # and sits in _COHORT above. What stays here is not an action a user
     # takes: the compare modal's frame credential and link resolution.
+    "/api/chat/sessions/{chat_id}/open-in-full-chat": (
+        "UI-only helper of the companion page (`/artifacts/{ref}/ask`): copies an "
+        "`artifact-companion` conversation into a new full-policy chat session and "
+        "answers the `/chat` URL the page navigates to. A companion exists only on the "
+        "interactive web surface (B4), so a CLI or MCP caller never holds one to copy; "
+        "the full chat itself is what `agnes chat` and the MCP session tools already reach"
+    ),
     "/api/artifacts/{artifact_id}/embed-codes": (
-        "UI-only helper for the compare modal's side-by-side frames: mints single-use "
-        "codes the reader host redeems instead of its session cookie, which a "
-        "cross-site frame never carries. Refused to agent principals by design; a CLI "
-        "or MCP caller reads a version through artifact show / the reader host with its "
-        "own credentials, so there is nothing to wrap"
+        "UI-only helper for the compare modal's side-by-side frames and the companion "
+        "page's ask frame (`purpose=ask`): mints single-use codes the reader host "
+        "redeems instead of its session cookie, which a cross-site frame never carries. "
+        "Refused to agent principals by design; a CLI or MCP caller reads a version "
+        "through artifact show / the reader host with its own credentials, so there is "
+        "nothing to wrap"
     ),
     "/api/artifacts/by-share/{share_id}": (
         "link resolution, not a feature of its own: every `agnes artifact ...` command and every "

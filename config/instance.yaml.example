@@ -1434,6 +1434,12 @@ chat:
   # the agent is never told to guess the answer it just said it needed — and
   # the user is shown "no answer provided; reply and it picks up from here".
   question_timeout_seconds: 1800
+  # Ask Agnes in artifacts, "Open in full chat": with no published session
+  # status for the companion conversation, an unanswered question younger
+  # than this counts as an answer still being written (the copy is refused
+  # with companion_busy); older, it is taken as abandoned. Editable in
+  # /admin/server-config, read per call.
+  # companion_copy_stale_after_seconds: 1800
   marketplace_sha_debounce_seconds: 300
   # How the chat broker authenticates to Anthropic:
   #   api_key           (default) — use the static ANTHROPIC_API_KEY.
@@ -2569,6 +2575,40 @@ studio:
 #     rerun_limit: 3                  # an Editor's re-runs of a failed check, per version per window
 #     rerun_window_seconds: 86400
 #     error_cooldown_seconds: 600     # no Editor re-run this soon after a failed check
+#   status_bars:
+#     # The reader-host status bars (design 2026-09-25 §2). Both keys are
+#     # also editable in /admin/server-config, read per request (no restart).
+#     expiry_warning_days: 14         # calendar days (UTC) before a final artifact's expiry
+#                                      # the muted "Expires on {date}" bar starts showing;
+#                                      # 0 disables the pre-expiry warning only (the Expired
+#                                      # bar still shows once the deadline is reached)
+#     draft: badge                    # badge (default, a small persistent toggle) | full
+#                                      # (the always-expanded bar)
+#   expiry_reminders:
+#     # Reminders to a final artifact's owner (and, when the owner asks, its
+#     # Editors, webhooks subscribed to `expiry` and one chosen agent) before
+#     # and at `expires_at` (docs/artifacts.md → "Expiry reminders"). Both
+#     # keys are also editable in /admin/server-config, read per run.
+#     default_days: 14                # lead time (1-365) for artifacts that keep the default
+#     enforce: false                  # true = every artifact uses default_days; owners
+#                                      # cannot change or turn off the lead time
+#   usage_telemetry:
+#     # Workspace usage telemetry: how artifacts are used, sent as OTLP/HTTP
+#     # JSON logs to one collector (docs/artifacts.md → "Workspace usage
+#     # telemetry"). Every key is also editable in /admin/server-config and
+#     # read per call (no restart). The collector's auth headers are a vault
+#     # secret (`agnes admin artifacts telemetry-headers set`), never a key here.
+#     enabled: false
+#     endpoint: https://collector.example.com/v1/logs   # https only
+#     scope: all                      # all | live (shared/viewer data) | static
+#     include_identity: false         # add user.id/email/full_name for signed-in people
+#     events: true                    # false = only the daily summary is sent
+#   chat:
+#     # "Ask Agnes" in artifacts: the instance switch for a companion chat a
+#     # reader opens from the reader menu (docs/artifacts.md → "Companion
+#     # chat"). Also editable in /admin/server-config, read per call (no
+#     # restart). Each artifact is then opted in by its Editors.
+#     enabled: false
 #   object_store:
 #     bucket: my-agnes-artifacts
 #     prefix: agnes/artifacts

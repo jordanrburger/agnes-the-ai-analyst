@@ -123,6 +123,17 @@ def stub_bq_extractor(monkeypatch):
     return {"rebuild": rebuild_mock, "orchestrator": orch_mock}
 
 
+@pytest.fixture(autouse=True)
+def _private_bq_rebuild_slot(monkeypatch):
+    """Give each test its own in-process rebuild slot. Several tests here force
+    the register timeout, which leaves a daemon rebuild running past the test;
+    on the shared slot that would make the NEXT test's synchronous register
+    look coalesced (202) instead of answering 200/500."""
+    import app.api.admin as admin_mod
+
+    monkeypatch.setattr(admin_mod, "_BQ_REBUILD", admin_mod._SingleFlightRebuild())
+
+
 # --- API: register-table for BigQuery ----------------------------------------
 
 
@@ -896,7 +907,7 @@ class TestCliRegisterTableDryRun:
         return r
 
     def test_dry_run_calls_precheck_endpoint(self, monkeypatch, tmp_path):
-        from typer.testing import CliRunner
+        from tests._cli import CliRunner
         from cli.main import app
 
         runner = CliRunner()
@@ -954,7 +965,7 @@ class TestCliRegisterTableDryRun:
         assert "created_at" in result.output
 
     def test_dry_run_failure_exits_nonzero(self, monkeypatch, tmp_path):
-        from typer.testing import CliRunner
+        from tests._cli import CliRunner
         from cli.main import app
 
         runner = CliRunner()
@@ -985,7 +996,7 @@ class TestCliRegisterTableDryRun:
 
     def test_register_without_dry_run_still_works(self, monkeypatch, tmp_path):
         """Backwards compat — the existing flag set unchanged."""
-        from typer.testing import CliRunner
+        from tests._cli import CliRunner
         from cli.main import app
 
         runner = CliRunner()
@@ -1017,7 +1028,7 @@ class TestCliRegisterTableDryRun:
 
     def test_register_handles_202_response(self, monkeypatch, tmp_path):
         """BQ register can return 202 when materialize exceeds the budget."""
-        from typer.testing import CliRunner
+        from tests._cli import CliRunner
         from cli.main import app
 
         runner = CliRunner()
@@ -1165,6 +1176,51 @@ class TestUpdateTableBigQueryValidation:
             headers=_auth(token),
         )
         assert resp.status_code == 400, resp.text
+
+    def test_put_description_only_on_bq_row_skips_rebuild(
+        self,
+        seeded_app,
+        bq_instance,
+        stub_bq_extractor,
+    ):
+        """A description edit changes nothing the BQ rebuild reads, and on a
+        large registry that rebuild takes minutes — a burst of such edits ran
+        one full rebuild each before an app OOM. The PUT must not schedule it."""
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        resp = c.post("/api/admin/register-table", json=_bq_payload(name="desc_only"), headers=_auth(token))
+        assert resp.status_code in (200, 202), resp.text
+        stub_bq_extractor["rebuild"].reset_mock()
+
+        for i in range(3):
+            resp = c.put(
+                "/api/admin/registry/desc_only",
+                json={"description": f"edit {i}", "sync_schedule": "every 1h"},
+                headers=_auth(token),
+            )
+            assert resp.status_code == 200, resp.text
+
+        assert not stub_bq_extractor["rebuild"].called
+
+    def test_put_source_change_on_bq_row_still_rebuilds(
+        self,
+        seeded_app,
+        bq_instance,
+        stub_bq_extractor,
+    ):
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        resp = c.post("/api/admin/register-table", json=_bq_payload(name="repoint"), headers=_auth(token))
+        assert resp.status_code in (200, 202), resp.text
+        stub_bq_extractor["rebuild"].reset_mock()
+
+        resp = c.put(
+            "/api/admin/registry/repoint",
+            json={"source_table": "orders_2026"},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+        assert stub_bq_extractor["rebuild"].call_count == 1
 
     def test_put_preserves_registered_at_across_edits(self, seeded_app, keboola_instance):
         """Issue #130 — PUT /api/admin/registry/{id} must NOT reset
@@ -1730,10 +1786,19 @@ class TestBigQueryRebuildErrorPropagation:
                 json=_bq_payload(name="bg_err"),
                 headers=_auth(token),
             )
-            # 202 (timeout) — BackgroundTask runs after the response.
+            # 202 (timeout) — the daemon thread keeps running after the
+            # response and, since nobody waits on it any more, logs its own
+            # errors. Give it time to finish.
             assert resp.status_code == 202, resp.text
-            # Drain BackgroundTasks. TestClient runs them synchronously
-            # after the response, so the log should already be present.
+            import app.api.admin as admin_mod
+
+            deadline = time.time() + 5.0
+            while time.time() < deadline and not admin_mod._BQ_REBUILD.is_idle():
+                time.sleep(0.01)
+            while time.time() < deadline and not any(
+                "bg-rebuild failure" in r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR
+            ):
+                time.sleep(0.01)
 
         msgs = [r.getMessage() for r in caplog.records if r.levelno >= logging.ERROR]
         # At least one ERROR-level entry must mention "bg-rebuild failure"
@@ -1910,7 +1975,7 @@ class TestCliDiscoverAndRegisterAcceptsAllSuccessCodes:
         return r
 
     def _run(self, monkeypatch, status_code, body=None, source_type="keboola"):
-        from typer.testing import CliRunner
+        from tests._cli import CliRunner
         from cli.main import app
 
         runner = CliRunner()

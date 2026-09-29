@@ -4,7 +4,7 @@ import logging
 import math
 import os
 import re
-from typing import Any
+from typing import Any, Final
 
 from src.scheduler import parse_duration_minutes
 
@@ -2368,6 +2368,7 @@ def get_theme_css_overrides() -> dict[str, str]:
     theme = get_theme()
     if not isinstance(theme, dict):
         return overrides
+    operator_fills: dict[str, str] = {}
     for key, value in theme.items():
         if not value or key == "font_url":
             continue
@@ -2387,7 +2388,66 @@ def get_theme_css_overrides() -> dict[str, str]:
             continue
         for css_var in css_vars:
             overrides[css_var] = cleaned
+        operator_fills[key] = cleaned
+    if "primary" in operator_fills:
+        # The label on the fill follows the operator's fill in every theme:
+        # otherwise a dark theme's own label (dark, for its lightened green)
+        # would land on a dark operator primary.
+        primary, hover = operator_fills["primary"], operator_fills.get("primary_dark")
+        ink = _primary_ink_for(primary)
+        overrides["--ds-primary-ink"] = ink
+        button_hover = _primary_button_hover_for(primary, ink, hover)
+        if button_hover is not None:
+            overrides["--ds-primary-hover"] = button_hover
     return overrides
+
+
+# The two labels a primary fill can take: the light themes' white, and the
+# dark themes' canvas colour (`--ds-primary-ink` in design-tokens.css's
+# `:root[data-theme="dark"]` block).
+_PRIMARY_INKS: Final = ("#ffffff", "#0c1224")
+
+
+def _primary_ink_for(fill: str) -> str:
+    """The label for an operator ``theme.primary``: white, the label every
+    operator primary had before the dark themes set their own, unless white
+    misses AA (4.5:1) on the fill and the dark label reads better. A fill that
+    is not a plain hex colour (``rgb(...)``, a named colour) cannot be
+    measured, so it keeps white."""
+    from app.branding import contrast_ratio, hex_to_rgb_triplet
+
+    white = _PRIMARY_INKS[0]
+    try:
+        rgb = hex_to_rgb_triplet(fill)
+    except ValueError:
+        return white
+    if contrast_ratio(hex_to_rgb_triplet(white), rgb) >= 4.5:
+        return white
+    return max(_PRIMARY_INKS, key=lambda ink: contrast_ratio(hex_to_rgb_triplet(ink), rgb))
+
+
+def _primary_button_hover_for(primary: str, ink: str, hover: str | None) -> str | None:
+    """The primary button's hover fill (``--ds-primary-hover``), or ``None``
+    to keep ``theme.primary_dark`` as the hover. The button keeps ``ink`` on
+    hover, so an operator hover is kept only when ``ink`` reads on it (or it
+    cannot be measured); without one, the theme's stock hover (its own green
+    or blue) would sit under an operator's label, so the hover is always
+    derived.
+
+    The derived fill is the primary nudged away from the label (toward black
+    under white, toward white under the dark label), which only raises the
+    label's contrast. It is a button-only variable: ``--ds-primary-dark`` also
+    colours links and text on light surfaces, so it stays as configured."""
+    from app.branding import contrast_ratio, hex_to_rgb_triplet
+
+    if hover is not None:
+        try:
+            if contrast_ratio(hex_to_rgb_triplet(ink), hex_to_rgb_triplet(hover)) >= 4.5:
+                return None
+        except ValueError:
+            return None  # an unmeasurable hover is left as written
+    away = "#000000" if ink == _PRIMARY_INKS[0] else "#ffffff"
+    return f"color-mix(in srgb, {primary} 90%, {away})"
 
 
 def get_auth_config() -> dict:
@@ -2767,6 +2827,26 @@ def get_llm_calls_retention_days() -> int:
         return max(0, int(val))
     except (TypeError, ValueError):
         return 0
+
+
+def get_web_journey_retention_days() -> int:
+    """How many days to keep ``web_journey_samples`` rows (client-measured
+    web-chat journey timings, #2951 phase 1) before the daily
+    ``retention-prune`` scheduler job deletes them.
+
+    Reads ``retention.web_journeys_days``. Default **90** — unlike the
+    opt-in-only knobs above, these rows carry no content and no user id (a
+    duration, a journey label, a long-task/layout-shift figure), so keeping
+    a bounded default window rather than forever is the safer default
+    without needing an admin to opt in first. Postgres-only table — on a
+    DuckDB-backed instance the pruner resolves no repo and reports nothing
+    pruned rather than raising.
+    """
+    val = get_value("retention", "web_journeys_days", default=90)
+    try:
+        return max(0, int(val))
+    except (TypeError, ValueError):
+        return 90
 
 
 def get_collections_search_max_chunks() -> int:
@@ -3175,6 +3255,33 @@ def artifacts_config() -> dict:
     raw = dict(_artifacts_section(default={}) or {})
     _summaries_raw = raw.get("summaries") if isinstance(raw.get("summaries"), dict) else {}
     _code_review_raw = raw.get("code_review") if isinstance(raw.get("code_review"), dict) else {}
+    _status_bars_raw = raw.get("status_bars") if isinstance(raw.get("status_bars"), dict) else {}
+    _expiry_warning_days_raw = _status_bars_raw.get("expiry_warning_days")
+    try:
+        _expiry_warning_days = int(_expiry_warning_days_raw)
+        if _expiry_warning_days < 0:
+            _expiry_warning_days = 14
+    except (TypeError, ValueError):
+        _expiry_warning_days = 14
+    _draft_mode = _status_bars_raw.get("draft")
+    if _draft_mode not in ("badge", "full"):
+        _draft_mode = "badge"
+    # Expiry-reminder settings (migration 0168, spec §1 Settings): the
+    # instance-wide default lead time and whether it is enforced on every
+    # artifact. Read by `ArtifactsService.effective_reminder_days` per call,
+    # not cached, so an admin save applies to the next request.
+    _expiry_reminders_raw = raw.get("expiry_reminders") if isinstance(raw.get("expiry_reminders"), dict) else {}
+    try:
+        _expiry_reminders_default_days = int(_expiry_reminders_raw.get("default_days"))
+        if not (1 <= _expiry_reminders_default_days <= 365):
+            _expiry_reminders_default_days = 14
+    except (TypeError, ValueError):
+        _expiry_reminders_default_days = 14
+    _telemetry_raw = raw.get("usage_telemetry") if isinstance(raw.get("usage_telemetry"), dict) else {}
+    _telemetry_endpoint = str(_telemetry_raw.get("endpoint") or "").strip()
+    _telemetry_scope = _telemetry_raw.get("scope")
+    if _telemetry_scope not in ("all", "live", "static"):
+        _telemetry_scope = "all"
     cfg = {
         "enabled": bool(raw.get("enabled", False)),
         "host": str(raw.get("host") or "").strip().lower().rstrip("."),
@@ -3211,6 +3318,31 @@ def artifacts_config() -> dict:
         "code_review_rerun_limit": _positive_int(_code_review_raw.get("rerun_limit"), 3),
         "code_review_rerun_window_seconds": _positive_int(_code_review_raw.get("rerun_window_seconds"), 86_400),
         "code_review_error_cooldown_seconds": _positive_int(_code_review_raw.get("error_cooldown_seconds"), 600),
+        # Reader-host status bars (design 2026-09-25 §2): how many calendar
+        # days (UTC) before `expires_at` the muted "Expires on {date}" bar
+        # starts showing (0 disables the warning, the Expired bar still
+        # shows), and whether a draft artifact's bar renders as a small
+        # persistent badge (default) or the always-expanded full bar.
+        "status_bars_expiry_warning_days": _expiry_warning_days,
+        "status_bars_draft_mode": _draft_mode,
+        # Expiry-reminder settings (migration 0168, spec §1 Settings):
+        # instance-wide default lead time (1-365 days) and whether it
+        # overrides every artifact's own `expiry_reminder_days`. Read per
+        # call by `ArtifactsService.effective_reminder_days`.
+        "expiry_reminders_default_days": _expiry_reminders_default_days,
+        "expiry_reminders_enforce": coerce_flag_value(_expiry_reminders_raw.get("enforce"), default=False),
+        # Workspace usage telemetry (OTLP/HTTP logs, design
+        # 2026-09-26 §2). The auth headers are a vault secret
+        # (``artifacts/usage_telemetry_headers``), never here. Read per
+        # send (``src/artifacts/usage_telemetry.py``), so a save applies to
+        # the next send without a restart.
+        "usage_telemetry": {
+            "enabled": coerce_flag_value(_telemetry_raw.get("enabled"), default=False),
+            "endpoint": _telemetry_endpoint,
+            "scope": _telemetry_scope,
+            "include_identity": coerce_flag_value(_telemetry_raw.get("include_identity"), default=False),
+            "events": coerce_flag_value(_telemetry_raw.get("events"), default=True),
+        },
     }
     env_code_review = _artifacts_env("CODE_REVIEW_ENABLED")
     if env_code_review is not None:
@@ -3232,6 +3364,21 @@ def artifacts_config() -> dict:
     if cfg["default_visibility"] not in ("instance", "public"):
         cfg["default_visibility"] = "instance"
     return cfg
+
+
+def artifact_chat_enabled() -> bool:
+    """Whether "Ask Agnes" in artifacts is on for this instance —
+    ``artifacts.chat.enabled`` (spec 2026-09-27 §5.2), default off.
+
+    Read on EVERY call, straight from :func:`get_value`: the key is editable
+    in ``/admin/server-config`` and gates every per-artifact chat setting
+    write (and, later, the companion session itself), so a save must reach
+    the next call without a restart. Deliberately not a key of
+    :func:`artifacts_config` — that dict is rebuilt per call too, but this is
+    the one function every gate reads, and a stray non-object ``chat`` value
+    in the yaml reads as off rather than raising into a request.
+    """
+    return coerce_flag_value(get_value("artifacts", "chat", "enabled", default=False), default=False)
 
 
 def artifacts_object_store_config() -> dict | None:
@@ -3599,9 +3746,7 @@ def get_session_analysis_clustering_config() -> dict | None:
             hi=hi,
         )
 
-    raw_drift = get_value(
-        "session_analysis", "clustering", "refit_drift_threshold", default=_DRIFT_THRESHOLD_DEFAULT
-    )
+    raw_drift = get_value("session_analysis", "clustering", "refit_drift_threshold", default=_DRIFT_THRESHOLD_DEFAULT)
     try:
         drift = float(raw_drift)
     except (TypeError, ValueError):

@@ -97,12 +97,37 @@ class ArtifactOut(ArtifactReaderUrls):
     has_password: bool | None = None
     status: str | None = None
     trashed_at: Stamp | None = None
+    expires_at: Stamp | None = None
+    presentation: str | None = None
+    # Expiry-reminder settings (migration 0168, spec §1 Settings).
+    # `expiry_reminder_days` NULL = the instance default, 0 = off, 1-365 an
+    # explicit lead time; `effective_expiry_reminder_days`/
+    # `expiry_reminder_enforced` are computed by `ArtifactsService._public`,
+    # never stored columns.
+    expiry_reminder_days: int | None = None
+    expiry_remind_editors: bool | None = None
+    expiry_reminder_agent_id: str | None = None
+    expiry_revision: int | None = None
+    effective_expiry_reminder_days: int | None = None
+    expiry_reminder_enforced: bool | None = None
+    # "Ask Agnes" (migration 0170, spec §5.2). `chat_enabled` is the
+    # artifact's own opt-in; `chat_available` is computed by
+    # `ArtifactsService._public` as the instance switch
+    # (`artifacts.chat.enabled`) AND that opt-in — the one flag a reader-side
+    # surface needs. `chat_agent_id` / `chat_agent_name` (the pinned agent,
+    # its name resolved server-side, null when unpinned or the agent is
+    # gone) are manager-only and omitted for a Reader.
+    chat_enabled: bool | None = None
+    chat_available: bool | None = None
+    chat_agent_id: str | None = None
+    chat_agent_name: str | None = None
     head_mode: str | None = None
     head_version: int | None = None
     next_version: int | None = None
     comments_open: bool | None = None
     comments_visible: bool | None = None
     reader_menu: bool | None = None
+    reader_menu_hidden: list[str] | None = None
     design_system_ref: str | None = None
     data_mode: str | None = None
     data_identity_user_id: str | None = None
@@ -140,6 +165,8 @@ class ArtifactListItem(ArtifactDetail):
     my_tags: list[str] | None = None
     i_watch: bool | None = None
     webhook_count: int | None = None
+    shared_directly: bool | None = None
+    new_for_me: bool | None = None
 
 
 class ArtifactListResponse(_Out):
@@ -162,6 +189,16 @@ class ArtifactTagsResponse(_Out):
 class ArtifactTagsUpdateResponse(_Out):
     artifact_id: str
     tags: list[str]
+
+
+class ArtifactPersonMatch(_Out):
+    user_id: str
+    email: str
+    name: str | None = None
+
+
+class ArtifactPeopleSearchResponse(_Out):
+    data: list[ArtifactPersonMatch]
 
 
 class ArtifactByShareResponse(_Out):
@@ -413,6 +450,47 @@ class ArtifactCodeReview(_Out):
 
 
 # ---------------------------------------------------------------------------
+# Ask Agnes in Artifacts, phase 1 — agent read surface
+# ---------------------------------------------------------------------------
+class ArtifactContentResponse(_Out):
+    artifact_id: str
+    title: str | None = Field(default=None, description="The artifact's title — author-written, untrusted text.")
+    share_id: str | None = None
+    url: str | None = Field(default=None, description="Reader link; null when no reader host is configured.")
+    version: int | None = None
+    representation: str
+    sha256: str
+    total_chars: int
+    offset: int
+    truncated: bool
+    next_offset: int | None = Field(
+        default=None,
+        description=(
+            "Where the next page starts, on the original text; null once the page reaches the end. "
+            "Page with this, never with offset + len(content)."
+        ),
+    )
+    content: str
+
+
+class ArtifactQueryResult(_Out):
+    artifact_id: str | None = None
+    title: str | None = Field(default=None, description="The artifact's title — author-written, untrusted text.")
+    share_id: str | None = None
+    url: str | None = Field(default=None, description="Reader link; null when no reader host is configured.")
+    name: str
+    mode: str
+    columns: list[Any]
+    rows: list[Any]
+    row_count: int
+    truncated: bool
+    refreshed_at: str | None = None
+    description: str | None = None
+    error: str | None = None
+    stale_seconds: int | None = None
+
+
+# ---------------------------------------------------------------------------
 # comments
 # ---------------------------------------------------------------------------
 class ArtifactCommentReply(_Out):
@@ -582,6 +660,28 @@ class SummariesSettingsResponse(_Out):
     llm_enabled: bool
     locked_by_env: str | None = None
     model: SummariesModelInfo
+
+
+class CodeReviewModelOption(_Out):
+    id: str
+    label: str
+
+
+class CodeReviewModelsResponse(_Out):
+    provider: str | None = Field(default=None, description="anthropic | openai_compat | vertex; null = none configured")
+    default_model: str | None = Field(default=None, description="the model in the AI settings (used when empty)")
+    current_model: str = Field(description="the saved artifacts.code_review.model; empty = the default")
+    models: list[CodeReviewModelOption]
+    source: str = Field(description="provider (listed live) | curated (derived from the code)")
+
+
+class CodeReviewModelTestResponse(_Out):
+    ok: bool
+    provider: str | None = None
+    model: str | None = None
+    latency_ms: int | None = None
+    reason: str | None = Field(default=None, description="short failure code; null when ok")
+    detail: str
 
 
 class ArtifactsGcResponse(_Out):

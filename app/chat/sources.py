@@ -25,6 +25,14 @@ Two things follow from that being parseable rather than prose:
   reported to the reader as unverified. This is the part that separates
   "the prompt asks for it" from "the answer is accountable for it".
 
+  "The turn" is generous on purpose: a follow-up that answers from context
+  it already holds, without re-running the tool that named a document two
+  messages ago, is not lying about its source — it just did not need to ask
+  again. Both call sites (below) therefore hand :func:`verify` this chat's
+  EARLIER assistant turns too, not only the one being judged (TEAG-216); this
+  module stays agnostic to where the record came from and checks whatever it
+  is given.
+
 An ``assumption:`` is the one claim nothing can check, so it carries its own
 accountability instead (TCRD-289 — a reader looking at six ``assumes …``
 chips could not tell where any of them came from, or why). Each line names
@@ -93,8 +101,22 @@ _NEXT_ACTIONS_OPEN_RE = re.compile(r"```next_actions[ \t]*\r?\n", re.IGNORECASE)
 #: this every line in such a block silently failed to match, so a real block
 #: with real claims parsed as `declared=True, claims=[]` — on the wire and in
 #: the UI, indistinguishable from an answer that named nothing at all (#2495).
-_CLAIM_RE = re.compile(
-    r"^\s*(?:[-*+•]\s+|\d+[.)]\s+)?(table|metric|glossary|document|assumption)\s*:\s*(.+?)\s*$", re.IGNORECASE
+#:
+#: This is the HEAD of a claim line only, up to and including the colon; the ref
+#: is the rest of the line, stripped in `parse_claims`. The pattern used to end
+#: in `(.+?)\s*$`, which is quadratic on a claim with a long run of spaces
+#: inside it (40,000 spaces took 3 s, and the cost quadruples per doubling):
+#: the lazy body and the whitespace after it can both take a space, so every
+#: position of the run is tried against every space left. The text is the
+#: model's and whoever writes the prompt steers it, `verdict()` walks it on
+#: every history read, and `re` holds the GIL for the whole match. What is left
+#: has no such overlap: each run of whitespace or digits is followed by a
+#: character that cannot be part of it, so nothing is ever given back twice. It
+#: stays a regex only because `IGNORECASE` reads `İ` and `ı` as `i` (and `ſ` as
+#: `s`) in the kind words, which `str.casefold` does not (security playbook,
+#: section 5).
+_CLAIM_HEAD_RE = re.compile(
+    r"^\s*(?:[-*+•]\s+|\d+[.)]\s+)?(table|metric|glossary|document|artifact|assumption)\s*:", re.IGNORECASE
 )
 
 #: Claim kinds that name something the agent should have touched, and can
@@ -131,6 +153,24 @@ _CLAIM_RE = re.compile(
 #: see ``_claimHref`` in ``chat.js``).
 VERIFIABLE_KINDS = frozenset({"table", "metric", "glossary", "document"})
 
+#: Claim kinds the SERVER derives from the turn's tool record rather than
+#: parses out of the model's block (#2983): an ``artifact`` claim is built by
+#: ``app/chat/artifact_sources.py`` from the turn's successful
+#: ``artifact_read`` / ``artifact_query`` calls, resolved for the caller, and
+#: carries a title, a reader link, the version read and — for live data — the
+#: query name and its "data as of" time. A model MAY also write
+#: ``artifact: <id or share id or title>``; that line is checked here like a
+#: ``document:`` (the title only ever appears in a tool's RESULT) and is then
+#: folded into the derived claim when one names the same artifact. Kept out
+#: of :data:`VERIFIABLE_KINDS` on purpose: that set is the vocabulary the
+#: citation panel answers for (``CITATION_KINDS``) and the next-actions
+#: memory keys on, and an artifact chip is a plain link to the document, not
+#: a panel. The client's label vocabulary is pinned to :data:`CLAIM_KINDS`.
+DERIVED_KINDS = frozenset({"artifact"})
+
+#: Every ``kind`` a serialized verdict can carry on the wire.
+CLAIM_KINDS = VERIFIABLE_KINDS | DERIVED_KINDS | frozenset({"assumption"})
+
 #: Floor on a needle this module DERIVES from a claim (a document's basename,
 #: its extensionless stem) rather than one the answer wrote. Peeling is meant
 #: as latitude for a citation spelled differently from the tool output — not
@@ -159,7 +199,14 @@ _MIN_DERIVED_NEEDLE = 4
 #: error. Spaces on both sides are required, so the hyphen inside `4-week` or
 #: `Week-2-Deliverable.pdf` is not a separator; a pipe is not one either,
 #: because `Q3 | Q4 review.pdf` is a filename this parser already accepts.
-_DESCRIPTION_SEP_RE = re.compile(r"\s+[—–-]{1,2}\s+")
+#:
+#: One character of context on each side, not a run of whitespace: the pattern
+#: used to be `\s+[—–-]{1,2}\s+`, and a `\s+` that is followed by something that
+#: is not there is quadratic on a long run of spaces inside the name (every
+#: position of the run tries every space left). `verdict()` applies this to
+#: model output on every history read (security playbook, section 5). Every
+#: piece here is bounded, so the work per position is too.
+_DESCRIPTION_SEP_RE = re.compile(r"(?<=\s)[—–-]{1,2}(?=\s)")
 
 #: Runs of anything that is not a letter or a digit, for :func:`_normalize`.
 _NON_ALNUM_RE = re.compile(r"[^a-z0-9]+")
@@ -273,7 +320,7 @@ def _split_assumption(ref: str) -> tuple[str, str | None, str | None]:
 
 @dataclass(frozen=True)
 class SourceClaim:
-    kind: str  # "table" | "metric" | "glossary" | "document" | "assumption"
+    kind: str  # one of CLAIM_KINDS
     ref: str
     #: None for kinds that carry nothing to check (see VERIFIABLE_KINDS).
     verified: bool | None = None
@@ -402,11 +449,11 @@ def parse_claims(block_body: str) -> list[SourceClaim]:
     seen: set[tuple[str, str]] = set()
     out: list[SourceClaim] = []
     for line in block_body.splitlines():
-        m = _CLAIM_RE.match(line)
+        m = _CLAIM_HEAD_RE.match(line)
         if not m:
             continue
         kind = m.group(1).lower()
-        ref = m.group(2).strip()
+        ref = line[m.end() :].strip()
         # Strip the backticks a model reaches for out of markdown habit; the
         # ref is compared against tool-call text, where it appears bare.
         ref = ref.strip("`").strip()
@@ -473,6 +520,14 @@ def _normalize(text: str) -> str:
     return _NON_ALNUM_RE.sub("_", text.lower())
 
 
+def _description_head(ref: str) -> str:
+    """``ref`` up to the first description separator, stripped: the document's name
+    without the model's own gloss on it (``Foo.pptx — 4-week assessment`` -> ``Foo.pptx``).
+    The whole ref, stripped, when there is no separator."""
+    sep = _DESCRIPTION_SEP_RE.search(ref)
+    return (ref[: sep.start()] if sep else ref).strip()
+
+
 def _document_needles(ref: str) -> list[str]:
     """Every spelling of ``ref`` we accept as naming the same document.
 
@@ -489,7 +544,7 @@ def _document_needles(ref: str) -> list[str]:
     answer actually wrote is returned whatever its length.
     """
     cands = {ref}
-    head = _DESCRIPTION_SEP_RE.split(ref, 1)[0].strip()
+    head = _description_head(ref)
     if head:
         cands.add(head)
     # `list()` is load-bearing, not a stray cast PERF101 can drop: the loop
@@ -508,8 +563,13 @@ def verify(
     claims: list[SourceClaim],
     tool_calls: Iterable[Any] | None,
     tool_results: Iterable[Any] | None = None,
+    *,
+    chat_id: Any = None,
 ) -> list[SourceClaim]:
     """Judge each checkable claim against the record of what the turn ran.
+
+    ``chat_id`` only names the session in the warning the fail-soft artifact
+    derivation logs (see below); the verdict itself is the same without it.
 
     Two records, not one, and which claim gets which is the substance here.
 
@@ -534,9 +594,10 @@ def verify(
     # assistant message of every history read, and a turn with no document
     # claim never needs it.
     document_haystack: tuple[str, str] | None = None
+    artifact_refs: set[str] | None = None
     out: list[SourceClaim] = []
     for c in claims:
-        if c.kind not in VERIFIABLE_KINDS:
+        if c.kind not in VERIFIABLE_KINDS and c.kind not in DERIVED_KINDS:
             out.append(c)
             continue
         ref = c.ref.lower()
@@ -555,7 +616,23 @@ def verify(
         # needle the answer never wrote and verify the citation against a
         # turn that looked up something else.
         hay = haystack
-        if c.kind == "document":
+        if c.kind == "artifact":
+            # Against the ARGUMENTS of artifact tool calls only — the ids
+            # and share ids the agent actually passed — never a result: a
+            # listing's result names every artifact the caller can see, so
+            # substring containment over results would verify any listed
+            # title (review on PR E). Exact match with the same floor a
+            # derived needle gets: `artifact: a` is not a citation.
+            if artifact_refs is None:
+                from app.chat.artifact_sources import artifact_refs_in_calls, derivation_guard
+
+                # Fail-soft: a parsing failure leaves every `artifact:` line
+                # unverified rather than failing the whole verdict.
+                artifact_refs = set()
+                with derivation_guard(chat_id, "artifact refs for the verdict"):
+                    artifact_refs = artifact_refs_in_calls(tool_calls)
+            verified = len(ref) >= _MIN_DERIVED_NEEDLE and ref in artifact_refs
+        elif c.kind == "document":
             needles = _document_needles(ref)
             if document_haystack is None:
                 widened = "\n".join(p for p in (haystack, _tool_call_haystack(tool_results)) if p)
@@ -574,14 +651,17 @@ def verdict(
     content: str,
     tool_calls: Iterable[Any] | None = None,
     tool_results: Iterable[Any] | None = None,
+    *,
+    chat_id: Any = None,
 ) -> SourcesVerdict:
     """The whole pass: parse the block, check what can be checked.
 
     An answer with no block yields `declared=False` and no claims — which the
     UI renders only when the turn looks like it reported something (see
     `chat.js`), because "no source declared" under "hello" would be noise.
+    ``chat_id`` names the session in :func:`verify`'s fail-soft warning.
     """
     body = extract_block(content)
     if body is None:
         return SourcesVerdict(declared=False)
-    return SourcesVerdict(declared=True, claims=verify(parse_claims(body), tool_calls, tool_results))
+    return SourcesVerdict(declared=True, claims=verify(parse_claims(body), tool_calls, tool_results, chat_id=chat_id))

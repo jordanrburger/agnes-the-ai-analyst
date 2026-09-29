@@ -7,14 +7,13 @@ cascade-on-delete invariants. No FastAPI / HTTP wiring — pure repo + DuckDB.
 import duckdb
 import pytest
 
-from src.db import _ensure_schema
 from src.repositories.data_packages import DataPackagesRepository
+from tests._system_db import migrated_system_db
 
 
 @pytest.fixture
 def repo():
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     # Seed two tables in the registry so add_table / list_tables have real
     # rows to point at.
     conn.execute("INSERT INTO table_registry(id, name) VALUES ('t1', 'orders')")

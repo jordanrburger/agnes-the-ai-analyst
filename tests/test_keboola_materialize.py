@@ -332,14 +332,16 @@ def test_materialize_query_admin_can_pin_file_type_csv(tmp_path, fake_storage_cl
 # ---- CSV dialect (RFC 4180 quote/escape pin) -------------------------------
 
 
-def test_materialize_query_csv_handles_embedded_quotes_and_commas(tmp_path):
+@pytest.mark.parametrize("header_newline", [b"\n", b"\r\n"])
+def test_materialize_query_csv_handles_embedded_quotes_and_commas(tmp_path, header_newline):
     """Regression: Keboola Storage API CSV exports are RFC-4180 (delimiter
     ',', quote '"', embedded quotes doubled). DuckDB's dialect sniffer can
     misdetect the escape char on cells holding their own quoting (real-world
     failure: `CSV Error on Line: 18985` on a column carrying embedded
     JSON/SQL text) — pinning `quote='"', escape='"'` removes the guesswork.
     Verify row count + value fidelity survive a cell with a doubled
-    embedded quote plus a quoted comma."""
+    embedded quote plus a quoted comma. Sliced exports can combine a
+    csv.writer CRLF header with LF-terminated data rows."""
 
     def fake_export(table_id, dest, *, export_filter=None, export_timeout=None):
         _seed_csv(
@@ -350,7 +352,9 @@ def test_materialize_query_csv_handles_embedded_quotes_and_commas(tmp_path):
                 '2,plain,"another,one"',
             ],
         )
-        return {"job_id": 1, "file_id": 2, "rows": 2, "bytes": Path(dest).stat().st_size, "file_type": "csv"}
+        dest = Path(dest)
+        dest.write_bytes(dest.read_bytes().replace(b"\n", header_newline, 1))
+        return {"job_id": 1, "file_id": 2, "rows": 2, "bytes": dest.stat().st_size, "file_type": "csv"}
 
     client = MagicMock()
     client.export_table.side_effect = fake_export

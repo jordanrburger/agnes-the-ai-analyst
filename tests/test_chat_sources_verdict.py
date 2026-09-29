@@ -12,6 +12,11 @@ path is one case; the ways it can be wrong are the rest.
 
 from __future__ import annotations
 
+import random
+import re
+import time
+from typing import ClassVar
+
 import pytest
 
 from app.chat.sources import (
@@ -185,8 +190,14 @@ class TestTheManagerFeedsTheVerdictRealToolCalls:
         # into the buffer accumulation below it (`"tool_call"`), and the
         # comments in between are load-bearing prose that grows. Sized with
         # room rather than to the byte, so a paragraph added next to the
-        # stamp fails the invariant it breaks and not this slice.
-        return src[i : i + 6000]
+        # stamp fails the invariant it breaks and not this slice. Bumped from
+        # 6000 for the prior-session tool history fold (TEAG-216), which
+        # reads `self._repo.list_messages` before the verdict is computed.
+        # Bumped again to 11000 for the artifact sources + conversation strip
+        # stamp (#2983) and its co-session identity note, which sit between
+        # the verdict and the fan-out. Bumped to 13000 for the fail-soft
+        # guard and the never-raw / always-stamped rules of #3017.
+        return src[i : i + 13000]
 
     def test_the_verdict_is_fed_from_the_turn_buffer(self):
         block = self._stamp_block()
@@ -243,6 +254,66 @@ class TestTheManagerFeedsTheVerdictRealToolCalls:
         src = self.SOURCE.read_text(encoding="utf-8")
         assert 'tool_calls=frame.get("tool_calls")' in src
         assert src.index('frame["tool_calls"] =') < src.index('tool_calls=frame.get("tool_calls")')
+
+    def test_an_earlier_turns_activity_is_folded_in_before_the_verdict_is_computed(self):
+        """TEAG-216: this turn's own buffer is not the whole record — a
+        follow-up answered from context, with no new tool call, must still
+        see what an EARLIER turn in this chat ran, read before
+        `append_message` persists this one further down, so none of it is
+        this turn — and it must be folded in before `sources_verdict` runs,
+        or the fold arrives too late to matter for this message.
+
+        `list_recent_messages`, NOT `list_messages`: Devin Review on this PR
+        caught that `list_messages`'s oldest-first slice returns the OLDEST
+        500 rows of a long chat, nowhere near this turn — the fold would
+        pull in ancient history and miss every turn that actually precedes
+        this one."""
+        block = self._stamp_block()
+        assert "self._repo.list_recent_messages(live.chat_id)" in block, (
+            "the live path must read this chat's RECENT prior messages before judging a citation, "
+            "not the oldest slice `list_messages` would give a long chat"
+        )
+        assert "extend_tool_history(" in block, "one fold function, shared with the reload path"
+        assert block.index("self._repo.list_recent_messages(live.chat_id)") < block.index('frame["sources"] ='), (
+            "prior activity must be gathered before the verdict is computed, not after"
+        )
+
+    def test_artifact_sources_and_roles_are_stamped_after_the_verdict_and_before_the_fan_out(self):
+        """#2983: the artifact chips and the conversation strip are derived
+        from the same `parts` the verdict is judged on, resolved for the
+        session owner, and stamped on the SAME frame before `_broadcast` —
+        so every sink, and a later reload, see one answer."""
+        src = self.SOURCE.read_text(encoding="utf-8")
+        i = src.index('frame["sources"] = sources_verdict(')
+        j = src.index("await self._broadcast(live, frame)", i)
+        block = src[i:j]
+        assert 'attach_artifact_sources(frame["sources"], turn_parts, identity, cache=cache)' in block
+        assert 'frame["artifacts"] = conversation_artifacts(' in block
+        assert "prior_parts" in block, "the strip is the whole conversation, not this turn alone"
+        assert "profile_subject_id" in block, "the session's own subject is listed as discussed"
+        # review on PR E and #3017: one frame reaches every sink, so
+        # the artifacts resolve for the SESSION'S identity — the co-drive
+        # intersection, a scoped agent's authority — never the owner alone;
+        # `content_principal` answers the owner only for a plain solo
+        # session, and an unresolvable identity delivers nothing.
+        assert "content_principal(session_row, owner) if owner else None" in block
+        assert "is_co_session" not in block, "every narrowed session kind, not only co-sessions"
+        assert "if identity is not None:" in block
+        # review on #3017: the derivation must never raise out of the stamp —
+        # a parsing bug costs the chips of one frame, never the answer.
+        assert "with derivation_guard(live.chat_id" in block
+        assert block.index("with derivation_guard(live.chat_id") < block.index("has_artifact_uses(turn_parts)")
+        # Security (review on #3017): the model's own `artifact:` claims are
+        # never broadcast raw — a turn with declared claims and NO tool use
+        # still goes through the reader-scoped resolution, an unresolvable
+        # identity drops them, and the guard drops them on a failure.
+        assert 'declares_artifacts(frame["sources"])' in block
+        assert 'drop_artifact_claims(frame["sources"])' in block
+        assert 'sources=frame["sources"]' in block, "the guard fails closed on the declared claims"
+        # The strip is always stamped, `[]` included, so a client clears it
+        # when the last use leaves the window (as a reload would show).
+        assert 'frame["artifacts"] = []' in block
+        assert block.index('frame["artifacts"] = []') < block.index("with derivation_guard(live.chat_id")
 
 
 class TestPushSinksDoNotShowTheRawFence:
@@ -302,9 +373,12 @@ class TestTheBlockLocatorIsLinear:
 
         # Compare the COMPILED patterns, not the source text — the module
         # comment quotes the old pattern to explain why it went.
-        assert not any("(.*?)" in getattr(v, "pattern", "") for v in vars(sources).values() if hasattr(v, "pattern")), (
-            "a non-greedy body pattern is back"
-        )
+        assert not any(
+            lazy in getattr(v, "pattern", "")
+            for v in vars(sources).values()
+            if hasattr(v, "pattern")
+            for lazy in ("(.*?)", "(.+?)")
+        ), "a non-greedy body pattern is back"
         src = inspect.getsource(sources)
         assert "_OPEN_RE" in src and "content.find(_CLOSE" in src
 
@@ -344,6 +418,265 @@ class TestTheBlockLocatorIsLinear:
         out = strip_block(two)
         assert "```sources" not in out
         assert "a" in out and "b" in out
+
+
+_N = 100_000
+_SPACES = " " * _N
+
+#: One hostile line per unbounded piece of the claim pattern: a run of whitespace or digits
+#: in each position a claim line has one. `(line, the ref it must yield, or None)`. The first
+#: is the one the old pattern went quadratic on; the rest are linear for it too, and are here
+#: so that whoever next touches the pattern cannot make ANY of the runs ambiguous unnoticed.
+_HOSTILE_CLAIM_LINES = {
+    "spaces inside the ref": ("table: a" + _SPACES + "b", "a" + _SPACES + "b"),
+    "tabs and spaces inside the ref": ("table: a" + " \t" * (_N // 2) + "b", "a" + " \t" * (_N // 2) + "b"),
+    "spaces before the kind": (_SPACES + "table: a", "a"),
+    "spaces and then no claim": (_SPACES + "x", None),
+    "spaces after a bullet": ("- " + _SPACES + "table: a", "a"),
+    "spaces after a bullet and then no claim": ("- " + _SPACES + "x", None),
+    "digits before a list marker": ("1" * _N + ". table: a", "a"),
+    "digits and no list marker": ("1" * _N, None),
+    "spaces before the colon": ("table" + _SPACES + ": a", "a"),
+    "spaces before a colon that is not there": ("table" + _SPACES + "x", None),
+    "spaces after the colon": ("table:" + _SPACES + "a", "a"),
+    "nothing but spaces after the colon": ("table:" + _SPACES, None),
+    "spaces at the end": ("table: a" + _SPACES, "a"),
+}
+
+#: The same for the ref of a `document:` claim, which `verdict()` then looks for a description
+#: separator in (`a.pdf — the roadmap`). The old separator pattern, `\s+[—–-]{1,2}\s+`, was
+#: quadratic on a run of whitespace that is NOT followed by one.
+_HOSTILE_DOCUMENT_REFS = {
+    "spaces inside the name": "a" + _SPACES + "b",
+    "spaces and then a dash run too long to separate": "a" + _SPACES + "---" + "b",
+    "spaces and then a dash with nothing after it": "a" + _SPACES + "-b",
+    "tabs and spaces": "a" + " \t" * (_N // 2) + "b",
+}
+
+
+class TestClaimParsingIsLinear:
+    """`parse_claims` runs, through `verdict()`, on every assistant message of every history
+    read, over model output: text whoever writes the prompt steers. `re` holds the GIL for a
+    whole match, so a worker thread does not save the event loop (security playbook,
+    section 5).
+
+    `_CLAIM_RE` ended in `(.+?)\\s*$`, so a long run of spaces INSIDE a claim made it
+    quadratic (40,000 spaces: 3 s, and it quadruples per doubling). Neither that tail nor
+    `_DESCRIPTION_SEP_RE`, which `verdict()` applies to a `document:` ref next, needs a
+    regex: the tail is a `str.strip`, and the separator is found without a whitespace run
+    in the pattern.
+    """
+
+    @pytest.mark.parametrize("case", sorted(_HOSTILE_CLAIM_LINES))
+    def test_a_long_run_in_any_position_of_a_claim_line_stays_linear(self, case):
+        line, expected_ref = _HOSTILE_CLAIM_LINES[case]
+
+        started = time.monotonic()
+        claims = parse_claims(line)
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 2.0, f"{case}: {elapsed:.1f} s"
+        assert [c.ref for c in claims] == ([] if expected_ref is None else [expected_ref])
+
+    @pytest.mark.parametrize("ref", sorted(_HOSTILE_DOCUMENT_REFS))
+    def test_verdict_stays_linear_on_a_document_ref_with_a_long_run_of_whitespace(self, ref):
+        answer = _answer("document: " + _HOSTILE_DOCUMENT_REFS[ref])
+
+        started = time.monotonic()
+        v = verdict(answer, TOOL_CALLS)
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 2.0, f"{ref}: {elapsed:.1f} s"
+        assert [c.kind for c in v.claims] == ["document"]
+
+
+_OLD_CLAIM_RE = re.compile(
+    r"^\s*(?:[-*+•]\s+|\d+[.)]\s+)?(table|metric|glossary|document|artifact|assumption)\s*:\s*(.+?)\s*$",
+    re.IGNORECASE,
+)
+_OLD_DESCRIPTION_SEP_RE = re.compile(r"\s+[—–-]{1,2}\s+")
+
+
+def _old_parse_claims(block_body):
+    """`parse_claims` as it was while `_CLAIM_RE` still ended in `(.+?)\\s*$`. Kept HERE, as
+    the oracle the replacement is compared with; only the regex is the old part, the rest of
+    the loop and `_split_assumption` are the module's own."""
+    from app.chat.sources import _split_assumption
+
+    seen: set[tuple[str, str]] = set()
+    out: list[SourceClaim] = []
+    for line in block_body.splitlines():
+        m = _OLD_CLAIM_RE.match(line)
+        if not m:
+            continue
+        kind = m.group(1).lower()
+        ref = m.group(2).strip()
+        ref = ref.strip("`").strip()
+        origin = why = None
+        if kind == "assumption":
+            ref, origin, why = _split_assumption(ref)
+        if not ref:
+            continue
+        key = (kind, ref)
+        if key in seen:
+            continue
+        seen.add(key)
+        out.append(SourceClaim(kind=kind, ref=ref, origin=origin, why=why))
+    return out
+
+
+def _old_description_head(ref):
+    return _OLD_DESCRIPTION_SEP_RE.split(ref, 1)[0].strip()
+
+
+_CLAIM_EDGE_CASES = [
+    "",
+    "table",
+    "table:",
+    "table: ",
+    "table:\t",
+    "table:\n",
+    "table: \n",
+    "table:\n\n",
+    "table: a",
+    "table: a ",
+    "table: a b",
+    "table: a   b",
+    "table: a\t \tb  ",
+    "TABLE: a",
+    "Table :a",
+    "table : a",
+    "table :\ta",
+    "  table: a",
+    "\ttable: a",
+    "- table: a",
+    "-table: a",
+    "*  metric: x",
+    "+ document: x.pdf",
+    "• glossary: t",
+    "1. table: a",
+    "12) metric: b",
+    "1.table: a",
+    "1 . table: a",
+    "a. table: a",
+    "-- table: a",
+    "- - table: a",
+    " -  table: a ",
+    "metrİc: a",  # `re.IGNORECASE` reads `İ` and `ı` as `i`, and `ſ` as `s`; `str.casefold` does not
+    "metrıc: a",
+    "gloſſary: a",
+    "assumpt\u0131on: a",
+    "assumption: a | origin: user | why: b",
+    "assumption: | origin: user",
+    "document: a — b",
+    "table: `a`",
+    "table: ``",
+    "table: ` `",
+    "table:a:b",
+    "table: a: b",
+    "tables: a",
+    "xtable: a",
+    "table : a",
+    "table:\xa0a",
+    "table:\x1ca",
+    "table: a\rmetric: b",
+    "table: a\r\nmetric: b",
+    "table: a\x0bmetric: b",
+    "table: a\x0cmetric: b",
+    "table: a\x1cmetric: b",
+    "table: a\x85metric: b",
+    "table: a metric: b",
+    "table: a metric: b",
+    "table: a\n\nmetric: b\n",
+    "\n\ntable: a",
+    " \n table: a",
+    "table: a\ntable: a\ntable:  a ",
+]
+
+_KINDS = ["table", "TABLE", "Table", "metric", "glossary", "document", "artifact", "assumption", "metrİc", "metrıc"]
+_KINDS += ["gloſſary", "tables", "xtable", "tab", ""]
+_MARKERS = ["", "", "- ", "* ", "+ ", "• ", "1. ", "12) ", "1.", "-", "a. ", " - ", "1 . "]
+_PADS = ["", "", " ", "\t", " ", "  \t", "\xa0"]
+_VALUES = ["a", "a b", "a  b", "`a`", "``", " ", "  ", "a | origin: user", "a | why: b | origin: data", "a — b"]
+_VALUES += ["a - b", "a -- b", "a --- b", "x/y.pdf", "|", "", "a b", "\xa0", "a\x1cb", "a\tb"]
+_SEPARATORS = ["\n", "\n", "\r\n", "\r", "\x0b", "\x0c", "\x1c", "\x1d", "\x1e", "\x85", " ", " ", "\n\n"]
+_SOUP = ["table", "TABLE", "metric", "İ", "ı", "ſ", ":", " ", "\t", "\n", "\r", "-", "*", "+", "•"]
+_SOUP += ["1", "12", ".", ")", "`", "|", " ", "\xa0", "\x1c", "\x85", " ", "a", "b", "origin:", "why:"]
+
+
+def _claim_line(rng):
+    def pad():
+        return rng.choice(_PADS)
+
+    return pad() + rng.choice(_MARKERS) + rng.choice(_KINDS) + pad() + ":" + pad() + rng.choice(_VALUES) + pad()
+
+
+def _claim_block(rng):
+    parts = [_claim_line(rng)]
+    for _ in range(rng.randint(0, 3)):
+        parts += [rng.choice(_SEPARATORS), _claim_line(rng)]
+    return "".join(parts)
+
+
+class TestClaimParsingReadsABlockExactlyAsTheRegexDid:
+    """Removing the `(.+?)\\s*$` tail from the pattern was a change of algorithm, not of
+    behaviour, so the OLD pattern is the oracle: the edge cases above, and 10,000 seeded
+    blocks over the characters that matter (list markers, the kind words and their
+    `IGNORECASE` look-alikes, every kind of whitespace `\\s` and `str.strip` agree on, and
+    every line separator `str.splitlines` knows)."""
+
+    def test_parse_claims_gives_the_claims_the_regex_did(self):
+        rng = random.Random(2894)
+        structured = [_claim_block(rng) for _ in range(6_000)]
+        soup = ["".join(rng.choice(_SOUP) for _ in range(rng.randint(0, 14))) for _ in range(4_000)]
+
+        with_claims = 0
+        for block in _CLAIM_EDGE_CASES + structured + soup:
+            expected = _old_parse_claims(block)
+            with_claims += bool(expected)
+            assert parse_claims(block) == expected, repr(block)
+        assert with_claims > 3_000, "the generator stopped producing claims; the comparison proves little"
+
+    def test_a_document_ref_is_cut_at_its_description_exactly_as_the_regex_did(self):
+        from app.chat import sources
+
+        edge = [
+            "",
+            " ",
+            "a",
+            "a - b",
+            "a  -  b",
+            "a -- b",
+            "a --- b",
+            "a - - b",
+            "a—b",
+            "a — b",
+            "a – b",
+            "a —- b",
+            "a -— b",
+            "- a",
+            " - a",
+            "-  a - b",
+            "a -",
+            "a - ",
+            "a\t-\tb",
+            "a - b",
+            "a\n-\nb",
+            "a - b - c",
+            "a -b",
+            "a- b",
+            "a---b",
+            " --- ",
+            "a  ---  b - c",
+            "Q3 | Q4 review.pdf",
+            "Foo.pptx — 4-week assessment, week 1",
+            "week-2 - notes",
+        ]
+        alphabet = [" ", " ", "\t", "\n", " ", "\xa0", "-", "-", "–", "—", "a", "b", "|", ".", "/"]
+        rng = random.Random(2895)
+        fuzz = ["".join(rng.choice(alphabet) for _ in range(rng.randint(0, 10))) for _ in range(20_000)]
+        for ref in edge + fuzz:
+            assert sources._description_head(ref) == _old_description_head(ref), repr(ref)
 
 
 class TestAnAssumptionSaysWhereItCameFromAndWhy:
@@ -513,11 +846,11 @@ class TestADocumentIsProvenanceNotAnAssumption:
     # produces — so the happy path below passed on a haystack the live path
     # could not build, and the feature shipped unable to verify a document
     # cited by name. See `TestADocumentIsNamedByTheToolOutputNotTheCall`.
-    FACT_CALLS = [
+    FACT_CALLS: ClassVar[list[dict]] = [
         {"tool": "Bash", "args": {"command": "agnes graph claims engagement:acme-rapid-roadmap"}},
         {"tool": "Bash", "args": {"command": "agnes graph search engagement acme"}},
     ]
-    FACT_RESULTS = ["1. Acme_Rapid_Roadmap_Week_2_Deliverable.pdf — engagement:acme-rapid-roadmap"]
+    FACT_RESULTS: ClassVar[list[str]] = ["1. Acme_Rapid_Roadmap_Week_2_Deliverable.pdf — engagement:acme-rapid-roadmap"]
 
     def test_a_document_is_parsed_as_its_own_kind(self):
         (c,) = parse_claims("document: Acme_Discovery_Synthesis.docx")
@@ -672,11 +1005,11 @@ class TestADocumentIsNamedByTheToolOutputNotTheCall:
     # into it. The class above kept an `output` key inside `args` — where a
     # projection never puts one — so its happy path passed on a haystack the
     # live path could not build.
-    CALLS = [
+    CALLS: ClassVar[list[dict]] = [
         {"tool": "Bash", "args": {"command": "agnes graph search engagement acme"}},
         {"tool": "Bash", "args": {"command": "agnes graph claims engagement:acme-rapid-roadmap"}},
     ]
-    RESULTS = [
+    RESULTS: ClassVar[list[str]] = [
         "1. Acme_Rapid_Roadmap_Week_2_Deliverable.pdf — engagement:acme-rapid-roadmap",
         "claim: 4-week roadmap delivered (source: Acme_Discovery_Synthesis.docx)",
     ]
@@ -840,7 +1173,7 @@ class TestAGlossaryTermIsEvidenceNotAnAssumption:
     `tests/test_chat_sources_ui.py`).
     """
 
-    GLOSSARY_CALLS = [
+    GLOSSARY_CALLS: ClassVar[list[dict]] = [
         {"tool": "Bash", "args": {"command": 'agnes glossary search "full-time equivalent"'}},
         {
             "tool": "Bash",
@@ -955,3 +1288,84 @@ class TestAGlossaryTermIsEvidenceNotAnAssumption:
             fence = section[section.index("```sources") :]
             fence = fence[: fence.index("```", 3)]
             assert "glossary:" in fence, f"{name}'s example does not show a glossary line"
+
+
+class TestAnArtifactIsAClaimKind:
+    """#2983: an answer built from an artifact cited it as an opaque id in
+    inline code and the row read "none declared". The derived claim
+    (``app/chat/artifact_sources.py``) is the fix; this is the vocabulary
+    side — a model that DOES write ``artifact: <ref>`` is parsed and checked
+    rather than ignored, and the kind stays out of ``VERIFIABLE_KINDS`` so
+    the citation panel and the next-actions memory keep their contract."""
+
+    READ_CALLS: ClassVar[list[dict]] = [
+        {"tool": "mcp__agnes__artifact_read", "args": {"artifact_id": "shr_1", "version": 2}},
+    ]
+    READ_RESULTS: ClassVar[list[str]] = [
+        '{"artifact_id": "art1", "version": 2, "title": "Infra cost, last 6 months", "content": "…"}'
+    ]
+
+    def test_an_artifact_line_parses(self):
+        (c,) = parse_claims("artifact: `shr_1`")
+        assert c == SourceClaim(kind="artifact", ref="shr_1")
+
+    def test_an_artifact_cited_by_the_ref_the_call_used_verifies(self):
+        v = verdict(_answer("artifact: shr_1"), self.READ_CALLS, self.READ_RESULTS)
+        assert [(c.kind, c.verified) for c in v.claims] == [("artifact", True)]
+
+    def test_an_artifact_cited_by_its_title_is_not_verified_by_a_result(self):
+        """Review on PR E: substring containment over every tool RESULT let
+        an `artifact_list` result verify any listed title (and `artifact:
+        a` verify against anything). A declared line is checked against
+        the ARGUMENTS of artifact tool calls only — the ids and share ids
+        the agent actually passed — with a floor on the ref's length."""
+        v = verdict(_answer("artifact: Infra cost, last 6 months"), self.READ_CALLS, self.READ_RESULTS)
+        assert v.claims[0].verified is False
+
+    def test_a_tiny_ref_never_verifies(self):
+        calls = [{"tool": "mcp__agnes__artifact_read", "args": {"artifact_id": "a"}}]
+        v = verdict(_answer("artifact: a"), calls, ['{"data": [{"title": "a"}]}'])
+        assert v.claims[0].verified is False
+
+    def test_a_listing_result_verifies_nothing(self):
+        calls = [{"tool": "mcp__agnes__artifact_list", "args": {"q": "shr_1"}}]
+        v = verdict(_answer("artifact: shr_1"), calls, ['{"data": [{"share_id": "shr_1"}]}'])
+        assert v.claims[0].verified is False
+
+    def test_a_cli_read_verifies_the_ref_it_was_given(self):
+        calls = [{"tool": "Bash", "args": {"command": "agnes artifact read shr_1 --version 2"}}]
+        v = verdict(_answer("artifact: shr_1"), calls, [])
+        assert v.claims[0].verified is True
+
+    def test_an_artifact_nothing_read_is_unverified(self):
+        v = verdict(_answer("artifact: shr_other"), self.READ_CALLS, self.READ_RESULTS)
+        assert v.claims[0].verified is False
+
+    def test_the_kind_is_derived_not_verifiable(self):
+        from app.chat.sources import CLAIM_KINDS, DERIVED_KINDS, VERIFIABLE_KINDS
+
+        assert "artifact" in DERIVED_KINDS and "artifact" not in VERIFIABLE_KINDS
+        assert CLAIM_KINDS == VERIFIABLE_KINDS | DERIVED_KINDS | {"assumption"}
+
+    def test_an_artifact_claim_keeps_the_three_key_wire_shape(self):
+        v = verdict(_answer("artifact: shr_1"), self.READ_CALLS, self.READ_RESULTS)
+        assert v.to_dict()["claims"] == [{"kind": "artifact", "ref": "shr_1", "verified": True}]
+
+
+def test_a_failing_artifact_ref_derivation_leaves_the_claim_unverified_and_names_the_session(monkeypatch, caplog):
+    """Review on #3030: the fail-soft warning in `verify` said `session
+    None`. Both callers (the live stamp and the history row) now pass the
+    chat id through `verdict(..., chat_id=…)`, so an operator can find the
+    conversation; the claim itself is left unverified, never raised on."""
+    import logging
+
+    def boom(_calls):
+        raise IndexError("list index out of range")
+
+    monkeypatch.setattr("app.chat.artifact_sources.artifact_refs_in_calls", boom)
+    calls = [{"tool": "mcp__agnes__artifact_read", "args": {"artifact_id": "shr_1"}}]
+    with caplog.at_level(logging.WARNING, logger="app.chat.artifact_sources"):
+        v = verdict(_answer("artifact: shr_1"), calls, [], chat_id="chat-42")
+    assert [(c.kind, c.verified) for c in v.claims] == [("artifact", False)]
+    (warning,) = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert "chat-42" in warning.getMessage() and "artifact refs for the verdict" in warning.getMessage()

@@ -22,7 +22,7 @@ customer's. Mount the file into the instance and point at it:
 |---|---|---|
 | 1 | `AGNES_BRAND_FILE` env var | `AGNES_BRAND_FILE=/etc/agnes/brand.json` |
 | 2 | `instance.brand_file` in `instance.yaml` | `brand_file: "brands/acme.json"` (relative to `CONFIG_DIR`, default `./config`) |
-| 3 | nothing | the bundled `app/brand_assets/agnes-paper.json` — renders **exactly** the default look; it emits no overrides at all |
+| 3 | nothing | the bundled `app/brand_assets/agnes-paper.json` — renders **exactly** the default (`paper`) look on both the server-rendered chrome and the SPA mount, through the same brand-file mechanism an operator brand uses |
 
 "Nothing" includes a setting present but **blank**: `AGNES_BRAND_FILE=` reads as
 unset and falls through to `instance.brand_file`, it does not disable it. An
@@ -100,17 +100,51 @@ Validate before deploying:
 | `muted`, `secondary`, `info` | `--ds-surface-dim`, `--ds-surface-sunken`, `--ds-info-ink` | `--muted`, `--secondary`, `--info` |
 | `primaryForeground` | `--ds-primary-ink` — the label on the primary fill, read by every `.btn-primary` rule | `--primary-foreground` |
 | `success`, `warning`, `destructive` | `--ds-accent-success-ink`, `--ds-accent-warn-ink`, `--ds-accent-danger-ink` (+ legacy) | same names |
+| `theme.colorsDark` | not applied | scoped `[data-theme="dark"]` override of the same names — a colour this key omits keeps its light value, since the CSS cascade (not a merged object) is what resolves the fallback |
+| `theme.typography` | `fontFamily` → `--ds-font` + `--font-primary`, `fontMono` → `--ds-font-mono` + `--font-mono`; `fontDisplay` has no chrome variable | `--font-sans`, `--font-display`, `--font-mono` |
+| `theme.radii` | `--radius-{sm,md,lg,xl,2xl,full}`, and `lg` also `--radius` (what `theme.radius` sets). `--ds-radius-btn` is off-scale by design and stays put — set it in `extensions.agnes.tokens` | `--radius-sm`, `--radius-md`, `--radius-lg` |
+| `theme.shadows` | not applied | `--shadow-sm`, `--shadow-md`, `--shadow-lg`, `--shadow-lift` |
 | `extensions.agnes.tokens` | applied verbatim, after the derived colours | not applied |
 | `shell` | default `nav_style` (`sidebar`→rail, `topnav`→topbar) | same |
 | `logo` | read from Phase 6 (AppShell) on | `data-brand` + logo slot |
 
-The full colour→variable table is `BRAND_TO_THEME_KEY` / `BRAND_TO_DS_EXTRA`
-in `app/branding.py`; the chrome side reuses `THEME_CSS_VAR_MAP` from
+The full brand→chrome tables are `BRAND_TO_THEME_KEY` / `BRAND_TO_DS_EXTRA`
+(colours) and `BRAND_TYPOGRAPHY_TO_CHROME` / `BRAND_RADII_TO_CHROME` in
+`app/branding.py`. Brand values reach `_theme.html` unescaped, so a quoted
+font family renders as written; that is safe only because every one matches
+the schema's `cssValue` (no `<`, `;`, `{`, `}` or `"`), which
+`brand_css_overrides()` re-checks at render time. For colours, the chrome side reuses `THEME_CSS_VAR_MAP` from
 `app/instance_config.py`, so a brand recolors exactly what an operator
 `theme:` block can.
 
+The SPA mount is unconditional — `app/web/spa.py::brand_tokens_css()` calls
+`app/branding.py::brand_spa_tokens_css()` on the resolved brand whether it is
+an operator file or the bundled default, deriving every `--*` name the way
+`@keboola/design`'s own (unexported) `tokensToCssVars` does
+(`app/branding.py::spa_theme_css_vars`, cross-checked against the real
+`ThemeProvider` in `web/src/theme/spa-brand-css-vars.contract.test.tsx` via a
+shared fixture so a future `@keboola/design` rename fails on the JS side
+instead of silently diverging). The block is scoped to `#agnes-spa`, the
+SPA's portal containers and every `.tailwindcss-preflight` element under
+either (`SPA_TOKEN_SELECTOR`): each `@keboola/design` component re-declares the
+stock tokens on its own root, so a brand set only on the mount would not reach
+it. The bundled default's SPA look therefore
+matches its Jinja chrome, both being `paper`. `blue`/`navy` remain
+Jinja-chrome-only themes for now — the SPA has no equivalent brand file for
+either, an open question for whoever adds SPA support for them: ship them as
+sibling brand files, or retire them once the SPA is the only surface.
+
 Precedence on the chrome, most specific last: brand → `theme:` keys. A
-hand-set `theme.primary` still wins over the brand. For the nav style:
+hand-set `theme.primary` still wins over the brand, and brings its own label
+colour (`--ds-primary-ink`) in every theme: white, or the dark themes' canvas
+colour when white misses AA on that fill (`_primary_ink_for` in
+`app/instance_config.py`). The primary button keeps that label on hover, so
+its hover fill (`--ds-primary-hover`, read only by the primary-button hover
+rules) is the primary mixed 90 % away from the label — toward black under
+white, toward white under the dark label — unless `theme.primary_dark` is set
+and the label reads on it (`_primary_button_hover_for`). `theme.primary_dark`
+itself is never replaced: `--ds-primary-dark` also colours links and text. For
+the nav style:
 `AGNES_NAV_STYLE` → `instance.nav_style` → brand `shell` → `rail`.
 
 One legacy nit: the pre-redesign `--primary-light` is a 10 % alpha tint in the
@@ -131,9 +165,23 @@ The bundled default is not checked at startup; its known gap is documented in
 
 ## Regenerating the bundled default
 
-`app/brand_assets/agnes-paper.json` is generated, never hand-edited. When a
-plain-hex `--ds-*` token in the `paper` block of
-`app/web/static/css/design-tokens.css` changes:
+`app/brand_assets/agnes-paper.json` is generated, never hand-edited. It draws
+from three sources in `scripts/brand_from_tokens.py`:
+
+- `theme.colors` and `extensions.agnes.tokens` from the `:root[data-theme=
+  "paper"]` block of `app/web/static/css/design-tokens.css` (`PAPER_TO_
+  REGISTRY`, hex-only, fails loudly on a non-hex source);
+- `theme.colorsDark` from the two `:root[data-theme="dark"]` blocks in the
+  same file, projected through the same `PAPER_TO_REGISTRY` — partially: a
+  registry colour whose dark source is not redeclared, or does not resolve to
+  a plain hex (directly or through one `var()` alias), is left out rather
+  than guessed at, and the SPA falls back to the light value for it;
+- `theme.typography` (plus the theme-independent `--ds-font-mono`) from the
+  same file, and `theme.radii` from `app/web/static/style-custom.css`'s
+  `--radius-{sm,md,lg}` — a different file because the radius scale predates
+  `design-tokens.css` and still lives with the Jinja chrome's own stylesheet.
+
+When any of those change:
 
 ```bash
 python scripts/brand_from_tokens.py

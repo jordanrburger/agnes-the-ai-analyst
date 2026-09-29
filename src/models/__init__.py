@@ -10,10 +10,10 @@ from ``src.db_pg`` and adds it to the ``__all__`` re-export below.
 from __future__ import annotations
 
 from src.models.access_policy_revisions import AccessPolicyRevision
+from src.models.agent_credentials import AgentCredential
+from src.models.agent_execution_profiles import AgentExecutionProfile
 from src.models.agent_tool_approvals import AgentToolApproval
 from src.models.agent_triggers import AgentTrigger, AgentTriggerDelivery
-from src.models.agent_execution_profiles import AgentExecutionProfile
-from src.models.agent_credentials import AgentCredential
 from src.models.agents import (
     Agent,
     AgentArtifact,
@@ -26,9 +26,29 @@ from src.models.agents import (
     IdempotencyKey,
     LlmUsage,
 )
+from src.models.artifacts import (
+    Artifact,
+    ArtifactBlobDeletion,
+    ArtifactCommentReply,
+    ArtifactCommentThread,
+    ArtifactCounter,
+    ArtifactDataSnapshot,
+    ArtifactExpiryNotice,
+    ArtifactGrant,
+    ArtifactRead,
+    ArtifactUsageEvent,
+    ArtifactUsageTelemetryState,
+    ArtifactUserGrant,
+    ArtifactUserTag,
+    ArtifactVersion,
+    ArtifactWatch,
+    ArtifactWatchChannel,
+    ArtifactWebhook,
+)
 from src.models.audit import AuditLog
 from src.models.chat import ChatMessage, ChatSession, UserWorkdir
 from src.models.chat_broker_tickets import ChatBrokerTicket
+from src.models.chat_uploads import ChatUpload
 from src.models.collections import CorpusChunk, CorpusFile, CorpusFileEvent, CorpusFileSource, FileCorpus
 from src.models.config import GlossaryTerm, InstanceTemplate, MetricDefinition, PersonalAccessToken
 from src.models.connections import ConnectionSecret, SourceConnection
@@ -47,6 +67,7 @@ from src.models.graph_collection_stats import (
 )
 from src.models.graph import Claim, Correction, Edge, Node, NodeAlias, NodeAliasSource, IngestRun
 from src.models.facts_llm_cache import FactsLlmCache
+from src.models.google_group_sync_state import GoogleGroupSyncState
 from src.models.issue_reports import IssueComment, IssueCommentAttachment, IssueReport
 from src.models.jobs import Job
 from src.models.knowledge import (
@@ -91,21 +112,7 @@ from src.models.misc import (
 from src.models.oauth import OAuthAccessToken, OAuthAuthCode, OAuthClient, OAuthRefreshToken
 from src.models.ontology_drafts import OntologyDraft
 from src.models.ops import SyncHistory, SyncState, TableRegistry
-from src.models.artifacts import (
-    ArtifactDataSnapshot,
-    ArtifactRead,
-    ArtifactUserTag,
-    ArtifactWatch,
-    ArtifactWatchChannel,
-    ArtifactWebhook,
-    Artifact,
-    ArtifactBlobDeletion,
-    ArtifactCommentReply,
-    ArtifactCommentThread,
-    ArtifactCounter,
-    ArtifactGrant,
-    ArtifactVersion,
-)
+from src.models.process_restart import ProcessRestartRequest
 from src.models.rbac import (
     ResourceGrant,
     User,
@@ -155,13 +162,14 @@ from src.models.telemetry import (
 )
 from src.models.user_journey import UserJourneyState
 from src.models.vault import SystemSecret
+from src.models.web_journeys import WebJourneySample
 
 __all__ = [
     "AccessPolicyRevision",
     "Agent",
     "AgentArtifact",
-    "AgentExecutionProfile",
     "AgentCredential",
+    "AgentExecutionProfile",
     "AgentMemory",
     "AgentRun",
     "AgentSchedule",
@@ -171,12 +179,30 @@ __all__ = [
     "AgentTrigger",
     "AgentTriggerDelivery",
     "AgentWebhook",
+    "Artifact",
+    "ArtifactBlobDeletion",
+    "ArtifactCommentReply",
+    "ArtifactCommentThread",
+    "ArtifactCounter",
+    "ArtifactDataSnapshot",
+    "ArtifactExpiryNotice",
+    "ArtifactGrant",
+    "ArtifactRead",
+    "ArtifactUsageEvent",
+    "ArtifactUsageTelemetryState",
+    "ArtifactUserGrant",
+    "ArtifactUserTag",
+    "ArtifactVersion",
+    "ArtifactWatch",
+    "ArtifactWatchChannel",
+    "ArtifactWebhook",
     "AuditLog",
     "BqMetadataCache",
     "ChatBrokerTicket",
     "ChatMessage",
     "ChatMessageFeedback",
     "ChatSession",
+    "ChatUpload",
     "Claim",
     "ColumnMetadata",
     "ConnectionSecret",
@@ -207,6 +233,7 @@ __all__ = [
     "FactsLlmCache",
     "FileCorpus",
     "GlossaryTerm",
+    "GoogleGroupSyncState",
     "IdempotencyKey",
     "IngestRun",
     "InstanceTemplate",
@@ -244,19 +271,7 @@ __all__ = [
     "OntologyDraft",
     "PendingCode",
     "PersonalAccessToken",
-    "ArtifactDataSnapshot",
-    "ArtifactRead",
-    "ArtifactUserTag",
-    "ArtifactWatch",
-    "ArtifactWatchChannel",
-    "ArtifactWebhook",
-    "Artifact",
-    "ArtifactBlobDeletion",
-    "ArtifactCommentReply",
-    "ArtifactCommentThread",
-    "ArtifactCounter",
-    "ArtifactGrant",
-    "ArtifactVersion",
+    "ProcessRestartRequest",
     "Recipe",
     "ResourceGrant",
     "ResourceSourceTag",
@@ -313,4 +328,5 @@ __all__ = [
     "UserWorkdir",
     "VerificationEvidence",
     "ViewOwnership",
+    "WebJourneySample",
 ]

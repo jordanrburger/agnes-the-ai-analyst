@@ -190,10 +190,19 @@ _ROW = "Take {{ instance_brand_short }} to your tools"
 class TestTakeAgnesToYourTools:
     """The rail's route out of the product.
 
-    Everything else in the rail is a destination INSIDE Agnes. This one is how
-    you take Agnes somewhere else — an editor, a terminal — so it sits in the
-    foot beside the profile rather than in the nav above, and it points at the
-    section that actually hands you the endpoint and the install command.
+    Everything else in this zone is a destination INSIDE Agnes and this one is
+    how you take Agnes somewhere else — an editor, a terminal — which is why it
+    sat in the foot beside the profile for a long time. The sidebar IA pass
+    moved it up into the bottom nav zone with Library and Agents, because being
+    "not a place inside the product" had cost it a home rather than earned it
+    one: the foot was the shelf for everything that fitted nowhere, and by then
+    it held a duplicate "Report a problem", an onboarding card and the account.
+    The `?` menu owns support and orientation now, so what is left in this zone
+    is the things you GO to — and this has a page, a URL and an active state,
+    which is more than the menu items it used to sit beside ever had.
+
+    It still points at the section that actually hands you the endpoint and the
+    install command, rather than the top of a long page.
     """
 
     @pytest.fixture(scope="class")
@@ -215,10 +224,16 @@ class TestTakeAgnesToYourTools:
     def test_it_sits_above_the_profile_row(self, rail):
         assert rail.index(_ROW) < rail.index('id="userMenu"')
 
-    def test_it_is_outside_the_collapsible_nav(self, rail):
-        """Same reason the profile is: it stays reachable in the ≤1024px bar
-        with the nav collapsed."""
-        assert rail.index('<div class="rail-foot">') < rail.index(_ROW)
+    def test_it_is_a_destination_beside_library_and_agents(self, rail):
+        """In the bottom NAV zone, after Agents and before the Admin divider —
+        a place an analyst goes, where Admin is where an operator goes, and the
+        divider is what separates those two kinds."""
+        zone_start = rail.index('class="rail-nav rail-nav-bottom"')
+        row = rail.index(_ROW)
+        assert zone_start < row < rail.index('class="rail-admin"')
+        assert rail.index('href="/agents"') < row
+        # …and no longer in the foot, where it used to live.
+        assert row < rail.index('<div class="rail-foot">')
 
     def test_it_is_not_styled_as_a_muted_state(self, rail):
         """`rail-i--muted` italicises the label and exists for "Admin paused"
@@ -275,7 +290,7 @@ class TestTheCollapsedRailKeepsItsSearch:
         pointer-driven collapse popped it open on the way down."""
         reveals = re.findall(r"rail-icon-mode(.*?) \.rail-search-input \{\s*display: block;", rail_css)
         assert reveals, "nothing hands the search box back when the column opens"
-        trigger = ":not(.rail-no-peek):where(:not(.rail-strip-only)):is(:hover, :focus-within)"
+        trigger = ":not(.rail-no-peek):where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within)"
         assert trigger in reveals, reveals
         # The other `display: block` on this input is the invisible click target
         # that makes the collapsed box reachable at all on a rail that cannot

@@ -1,0 +1,382 @@
+"""The user documentation shipped in the image (``app/user_docs/``).
+
+Two halves:
+
+* **Content guards** over the real pages — every page parses, links only to
+  pages that exist, and never gives directions by screen position. The docs
+  live with the code precisely so they change in the same pull request as
+  the thing they describe; these are what make "the same pull request"
+  enforceable rather than a convention.
+* **Behaviour** of the four surfaces (web, REST, CLI, MCP) and of the
+  per-instance rules (feature gates, placeholders), against synthetic pages
+  so they do not depend on what the content currently says.
+"""
+
+from __future__ import annotations
+
+import re
+from pathlib import Path
+
+import pytest
+
+from app import documentation
+from tests.test_web_guide_skill_sync import ALLOWED_EXTRA_PATHS, _admin_nav_paths
+from tests.test_web_nav_user_parity import _user_facing_page_routes
+
+_LINK_RE = re.compile(r"\]\((/[^)\s]*)\)")
+#: Directions by position are wrong on some instance: layouts differ (left
+#: rail, top bar, customer navigation). Name the page and link its path.
+_POSITIONAL_RE = re.compile(
+    r"\b(sidebar|side bar|left rail|the rail|top bar|top-bar|navigation bar|nav bar|"
+    r"top[- ]right|top[- ]left|bottom[- ]left|bottom[- ]right|left-hand|right-hand)\b",
+    re.IGNORECASE,
+)
+
+
+#: Live pages outside the signed-in sweep (`_user_facing_page_routes` only
+#: sees `get_current_user` routes). Each needs a reason.
+_PUBLIC_PAGES: dict[str, str] = {
+    "/privacy": "app/web/router.py::privacy_page — deliberately unauthenticated privacy statement",
+}
+
+
+def _auth(token: str) -> dict:
+    return {"Authorization": f"Bearer {token}"}
+
+
+# ── Content guards over the shipped pages ────────────────────────────────
+
+
+def test_every_shipped_page_parses():
+    pages = documentation.all_pages()
+    assert len(pages) >= 10, "the initial set is ~16 pages; did app/user_docs/ go missing from the build?"
+    slugs = [p.slug for p in pages]
+    assert len(slugs) == len(set(slugs))
+    assert "getting-started" in slugs, "the index and the chat agent both lead with getting-started"
+
+
+def test_the_docs_directory_ships_in_the_image():
+    """`.dockerignore` excludes `docs/` — which is exactly why these pages
+    live under `app/`. Guard against someone "tidying" them into `docs/`
+    or ignoring the directory."""
+    ignore = Path(".dockerignore").read_text(encoding="utf-8").splitlines()
+    assert documentation.DOCS_DIR == Path("app/user_docs").resolve()
+    assert not any(line.strip().rstrip("/") in ("app", "app/user_docs") for line in ignore)
+
+
+@pytest.mark.parametrize("page", documentation.all_pages(), ids=lambda p: p.slug)
+def test_in_app_links_point_at_live_pages(page):
+    live = _user_facing_page_routes() | _admin_nav_paths() | set(ALLOWED_EXTRA_PATHS) | set(_PUBLIC_PAGES)
+    slugs = {p.slug: p for p in documentation.all_pages()}
+    for target in _LINK_RE.findall(page.prose()):
+        path, _, anchor = target.partition("#")
+        path = path.split("?", 1)[0].rstrip("/") or "/"
+        if path.startswith("/documentation/"):
+            slug = path.removeprefix("/documentation/")
+            assert slug in slugs or slug == "api", f"{page.slug}: links to unknown docs page {target!r}"
+            if anchor and slug in slugs:
+                anchors = {documentation._anchor(h) for h in slugs[slug].headings()}
+                assert anchor in anchors, f"{page.slug}: {target!r} — no heading with that anchor"
+            continue
+        assert path == "/documentation" or path in live, (
+            f"{page.slug}: links to {target!r}, which is not a live page. Link the page "
+            "that replaced it (retired browse URLs redirect into /library), or drop the link."
+        )
+
+
+@pytest.mark.parametrize("page", documentation.all_pages(), ids=lambda p: p.slug)
+def test_no_directions_by_screen_position(page):
+    hits = sorted({m.group(0) for m in _POSITIONAL_RE.finditer(page.prose())})
+    assert not hits, (
+        f"{page.slug} gives directions by position ({hits}). Navigation differs per "
+        "instance — name the page and link its path instead: 'Open [Library](/library)'."
+    )
+
+
+@pytest.mark.parametrize("page", documentation.all_pages(), ids=lambda p: p.slug)
+def test_pages_start_below_the_title(page):
+    """The title is rendered from front matter; an H1 in the body would
+    print it twice (and outrank the page's own heading)."""
+    assert not re.search(r"^# ", page.prose(), re.MULTILINE), f"{page.slug}: use ## and ###, not #"
+
+
+# ── Loader rules, on synthetic pages ─────────────────────────────────────
+
+
+@pytest.fixture
+def docs_dir(tmp_path, monkeypatch):
+    monkeypatch.setattr(documentation, "DOCS_DIR", tmp_path)
+    documentation.all_pages.cache_clear()
+    yield tmp_path
+    documentation.all_pages.cache_clear()
+
+
+def _write(d: Path, slug: str, *, body: str = "Hello from {{ brand }}.\n\n## Part one\n\nText.\n", **meta) -> None:
+    fm = {"title": slug.title(), "summary": f"About {slug}.", "section": "Getting started", **meta}
+    lines = "\n".join(f"{k}: {v}" for k, v in fm.items())
+    (d / f"{slug}.md").write_text(f"---\n{lines}\n---\n{body}", encoding="utf-8")
+
+
+def test_pages_sort_by_section_then_order(docs_dir):
+    _write(docs_dir, "b", order=20)
+    _write(docs_dir, "a", order=30)
+    _write(docs_dir, "admin-one", section="For admins", order=10)
+    _write(docs_dir, "c", order=10)
+    assert [p.slug for p in documentation.all_pages()] == ["c", "b", "a", "admin-one"]
+
+
+@pytest.mark.parametrize(
+    ("meta", "body", "error"),
+    [
+        ({"section": "Nowhere"}, "x\n", "unknown section"),
+        ({"requires": "not_a_gate"}, "x\n", "unknown 'requires'"),
+        ({"audience": "managers"}, "x\n", "'audience'"),
+        ({}, "Welcome to {{ company }}\n", "unknown placeholder"),
+    ],
+)
+def test_malformed_pages_fail_loudly(docs_dir, meta, body, error):
+    _write(docs_dir, "bad", body=body, **meta)
+    with pytest.raises(documentation.DocumentationError, match=error):
+        documentation.all_pages()
+
+
+def test_reserved_slug_is_refused(docs_dir):
+    _write(docs_dir, "api")
+    with pytest.raises(documentation.DocumentationError, match="reserved"):
+        documentation.all_pages()
+
+
+def test_a_gated_page_follows_its_feature_live(docs_dir, monkeypatch):
+    _write(docs_dir, "always")
+    _write(docs_dir, "apps", requires="data_apps")
+    state = {"on": False}
+    monkeypatch.setitem(documentation.FEATURE_GATES, "data_apps", lambda: state["on"])
+    assert [p.slug for p in documentation.visible_pages()] == ["always"]
+    assert documentation.get_page("apps") is None
+    state["on"] = True  # an admin flips the switch — no restart, no cache
+    assert documentation.get_page("apps") is not None
+
+
+def test_an_unreadable_gate_hides_its_page(docs_dir, monkeypatch):
+    _write(docs_dir, "apps", requires="data_apps")
+
+    def boom() -> bool:
+        raise RuntimeError("config unreadable")
+
+    monkeypatch.setitem(documentation.FEATURE_GATES, "data_apps", boom)
+    assert documentation.visible_pages() == []
+
+
+def test_substitute_and_render(docs_dir):
+    _write(docs_dir, "p", body="Use {{brand}} at {{ server_url }}.\n\n## Set up {{ brand }}\n\n<script>x</script>\n")
+    page = documentation.get_page("p")
+    assert page is not None
+    md = documentation.substitute(page.body, brand="Acme AI", server_url="https://ai.example.com")
+    assert "Use Acme AI at https://ai.example.com." in md
+    html = documentation.render_html(md)
+    assert '<h2 id="set-up-acme-ai">' in html
+    assert "<script>" not in html  # raw HTML is text, never markup
+
+
+def test_links_to_a_hidden_page_become_text(docs_dir, monkeypatch):
+    _write(
+        docs_dir,
+        "p",
+        body="See [Apps](/documentation/apps#setup), [API](/documentation/api) and [P](/documentation/p).\n",
+    )
+    _write(docs_dir, "apps", requires="data_apps")
+    monkeypatch.setitem(documentation.FEATURE_GATES, "data_apps", lambda: False)
+    page = documentation.get_page("p")
+    assert page is not None
+    md = documentation.page_markdown(page, brand="B", server_url="")
+    assert md.startswith("See Apps, [API](/documentation/api) and [P](/documentation/p).")
+
+
+def test_search_finds_the_brand_the_instance_shows(docs_dir):
+    _write(docs_dir, "getting-started", title="Getting started with {{ brand }}", body="Welcome to {{ brand }}.\n")
+    _write(docs_dir, "other", body="Nothing special.\n")
+    results = documentation.search("acme", brand="Acme")
+    assert [p.slug for p, _s, _snip in results] == ["getting-started"]
+    assert results[0][2] == "Welcome to Acme."
+    assert documentation.search("brand", brand="Acme") == []
+    # Markdown cleanup runs before substitution: it must not eat the brand's own characters.
+    assert documentation.search("acme", brand="Acme_AI")[0][2] == "Welcome to Acme_AI."
+
+
+def test_api_page_urls_use_the_public_origin(seeded_app, two_pages, monkeypatch):
+    """The MCP tools self-call this API on an internal address; the links the
+    agent hands the user must be the browser-facing origin."""
+    monkeypatch.setenv("AGNES_BASE_URL", "https://analyst.example.com")
+    listing = seeded_app["client"].get("/api/documentation", headers=_auth(seeded_app["analyst_token"])).json()
+    assert listing["pages"][0]["url"] == "https://analyst.example.com/documentation/getting-started"
+
+
+def test_links_to_a_switched_off_product_page_become_text(docs_dir, monkeypatch):
+    _write(docs_dir, "p", body="Open [Agents](/agents) or the [Library](/library).\n")
+    state = {"on": False}
+    monkeypatch.setitem(documentation.FEATURE_GATES, "agent_profiles", lambda: state["on"])
+    page = documentation.get_page("p")
+    assert page is not None
+    assert documentation.page_markdown(page, brand="B", server_url="").startswith(
+        "Open Agents or the [Library](/library)."
+    )
+    state["on"] = True
+    assert "[Agents](/agents)" in documentation.page_markdown(page, brand="B", server_url="")
+
+
+def test_gated_paths_are_live_routes_with_known_gates():
+    live = _user_facing_page_routes()
+    for key, gate in documentation.GATED_PATHS.items():
+        assert gate in documentation.FEATURE_GATES, f"{key}: unknown gate {gate!r}"
+        assert key.split("#", 1)[0] in live, f"{key} is not a live signed-in page"
+
+
+def test_search_ranks_title_over_body(docs_dir):
+    _write(docs_dir, "tokens", title="Tokens", body="How tokens work.\n")
+    _write(docs_dir, "other", body="Mentions a token once.\n")
+    results = documentation.search("tokens", brand="Agnes")
+    assert results[0][0].slug == "tokens"
+    assert documentation.search("zzzz-no-match", brand="Agnes") == []
+
+
+# ── The four surfaces ────────────────────────────────────────────────────
+
+
+@pytest.fixture
+def two_pages(docs_dir, monkeypatch):
+    _write(
+        docs_dir,
+        "getting-started",
+        title="Getting started with {{ brand }}",
+        body="Open [Library](/library).\n\n## First steps\n\nAsk.\n",
+    )
+    _write(docs_dir, "apps", requires="data_apps", body="Apps.\n")
+    monkeypatch.setitem(documentation.FEATURE_GATES, "data_apps", lambda: False)
+
+
+def test_web_index_and_page(seeded_app, two_pages):
+    client, token = seeded_app["client"], seeded_app["analyst_token"]
+    index = client.get("/documentation", headers=_auth(token))
+    assert index.status_code == 200
+    assert 'href="/documentation/getting-started"' in index.text
+    assert "/documentation/apps" not in index.text  # feature off → not listed
+
+    page = client.get("/documentation/getting-started", headers=_auth(token))
+    assert page.status_code == 200
+    assert '<h2 id="first-steps">' in page.text
+    assert 'href="/library"' in page.text
+    assert "{{" not in page.text
+
+    assert client.get("/documentation/apps", headers=_auth(token)).status_code == 404
+    assert client.get("/documentation/nope", headers=_auth(token)).status_code == 404
+
+
+def test_web_search(seeded_app, two_pages):
+    resp = seeded_app["client"].get("/documentation?q=first+steps", headers=_auth(seeded_app["analyst_token"]))
+    assert resp.status_code == 200
+    assert "1 result" in resp.text and 'href="/documentation/getting-started"' in resp.text
+
+
+def test_documentation_api_stays_its_own_page(seeded_app, two_pages):
+    """`/documentation/{slug}` is registered after `/documentation/api`."""
+    resp = seeded_app["client"].get("/documentation/api", headers=_auth(seeded_app["analyst_token"]))
+    assert resp.status_code == 200
+    assert "docs-shell" not in resp.text
+
+
+def test_web_requires_auth(seeded_app, two_pages):
+    resp = seeded_app["client"].get("/documentation", follow_redirects=False)
+    assert resp.status_code in (302, 401, 403)
+
+
+def test_account_menu_links_the_documentation(seeded_app):
+    resp = seeded_app["client"].get("/how-it-works", headers=_auth(seeded_app["analyst_token"]))
+    assert 'href="/documentation">Documentation</a>' in resp.text
+
+
+def test_how_it_works_hands_off_to_the_documentation(seeded_app):
+    """The orientation page is where newcomers are sent; its closing row and
+    its table-of-contents foot both lead on to the user guide."""
+    page = seeded_app["client"].get("/how-it-works", headers=_auth(seeded_app["analyst_token"])).text
+    nxt = page.split('id="next"', 1)[1].split("</section>", 1)[0]
+    assert 'href="/documentation">Read the user guide</a>' in nxt
+    toc = page.split('class="hiw-toc-foot"', 1)[1].split("</div>", 1)[0]
+    assert 'href="/documentation"' in toc
+
+
+def test_rest_list_search_and_get(seeded_app, two_pages):
+    client, headers = seeded_app["client"], _auth(seeded_app["analyst_token"])
+    listing = client.get("/api/documentation", headers=headers).json()
+    assert [p["slug"] for p in listing["pages"]] == ["getting-started"]
+    assert listing["pages"][0]["url"].endswith("/documentation/getting-started")
+    assert "{{" not in listing["pages"][0]["title"]
+
+    found = client.get("/api/documentation", params={"q": "first steps"}, headers=headers).json()
+    assert found["query"] == "first steps" and found["pages"][0]["score"] > 0
+
+    page = client.get("/api/documentation/getting-started", headers=headers).json()
+    assert page["headings"] == ["First steps"]
+    assert "[Library](/library)" in page["markdown"]
+
+    missing = client.get("/api/documentation/apps", headers=headers)
+    assert missing.status_code == 404 and "GET /api/documentation" in missing.json()["detail"]
+
+
+def test_rest_requires_auth(seeded_app, two_pages):
+    assert seeded_app["client"].get("/api/documentation").status_code in (401, 403)
+
+
+class _Resp:
+    def __init__(self, status: int, payload: dict):
+        self.status_code, self._payload = status, payload
+
+    def json(self):
+        return self._payload
+
+
+def test_cli_list_and_show(monkeypatch):
+    from cli.commands import docs as docs_cmd
+    from tests._cli import CliRunner
+
+    calls = []
+
+    def fake_get(path, params=None):
+        calls.append((path, params))
+        if path == "/api/documentation":
+            return _Resp(200, {"query": None, "count": 1, "pages": [
+                {"slug": "getting-started", "title": "Getting started", "section": "Getting started"}
+            ]})  # fmt: skip
+        if path == "/api/documentation/getting-started":
+            return _Resp(
+                200,
+                {
+                    "title": "Getting started",
+                    "summary": "S.",
+                    "markdown": "Body.",
+                    "url": "http://x/documentation/getting-started",
+                },
+            )
+        return _Resp(404, {"detail": "nope"})
+
+    monkeypatch.setattr("cli.client.api_get", fake_get)
+    runner = CliRunner()
+    as_json = runner.invoke(docs_cmd.docs_app, ["list", "--json"])
+    assert as_json.exit_code == 0 and '"source": "server"' in as_json.output
+
+    out = runner.invoke(docs_cmd.docs_app, ["list"])
+    assert out.exit_code == 0 and "getting-started" in out.output and "source: server" in out.output
+
+    runner.invoke(docs_cmd.docs_app, ["list", "connect", "tools", "--limit", "5"])
+    assert calls[-1] == ("/api/documentation", {"limit": 5, "q": "connect tools"})
+
+    shown = runner.invoke(docs_cmd.docs_app, ["show", "getting-started", "--raw"])
+    assert shown.exit_code == 0 and "# Getting started" in shown.output and "Body." in shown.output
+
+    missing = runner.invoke(docs_cmd.docs_app, ["show", "nope"])
+    assert missing.exit_code == 1 and "agnes docs list" in missing.output
+
+
+def test_mcp_tools_are_registered():
+    from app.api.mcp.foundation_tools import FOUNDATION_TOOL_NAMES
+
+    assert {"documentation_search", "documentation_get"} <= set(FOUNDATION_TOOL_NAMES)

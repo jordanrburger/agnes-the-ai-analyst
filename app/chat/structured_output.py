@@ -13,10 +13,10 @@ only enforcement: it runs AFTER the turn completes, parses the collected
 ```json block (agents commonly wrap structured output that way even when told
 not to) and prose before the JSON: the answer of a tool-using turn is ALL the
 text the turn produced, so the sentence a model writes before its first tool
-call arrives glued to the JSON it ends with. A future version with real
-constrained decoding (grammar-based sampling at the provider/runtime level)
-would let :func:`validate` degrade to a pure sanity check instead of the sole
-gate.
+call arrives glued to the JSON it ends with — see :func:`_parse_answer` for
+where that value is found. A future version with real constrained decoding
+(grammar-based sampling at the provider/runtime level) would let
+:func:`validate` degrade to a pure sanity check instead of the sole gate.
 
 Callers (`app/api/agent_runtime.py`'s `/responses`, `app/worker/kinds.py`'s
 `_run_agent_response`) are responsible for: appending
@@ -29,36 +29,33 @@ holds the GIL for a whole match, so a worker thread does not help — follows it
 ``$ref`` chains, and fans out over ``anyOf``: a schema of a couple of kilobytes
 keeps a core busy for hours, and both callers of :func:`validate` sit on the event loop
 or on a job worker. :func:`validate` therefore hands the parsed answer and the
-schema to ``src/_schema_eval_worker.py`` in a child process that is killed after
-:data:`_EVALUATION_TIMEOUT_S` and caps its own memory, and a schema that does not
-finish, or outgrows the cap, is a verdict, not a stall. An evaluator that itself
-fails (cannot start, crashes, or has no room) is not a verdict about the schema at
-all: it raises :class:`EvaluatorUnavailable`, and the callers answer with a retryable
-service error that keeps the paid answer. It blocks while the child runs, so an
-``async`` caller awaits :func:`validate_async`, which keeps those waits on a pool of
-its own.
+schema to ``src/schema_evaluation.py`` (the one door every schema someone else wrote
+goes through: a child process killed after a few seconds, with a memory cap), and a
+schema that does not finish, or outgrows the cap, is a verdict, not a stall. An
+evaluator that itself fails (cannot start, crashes, or has no room) is not a verdict
+about the schema at all: it raises :class:`EvaluatorUnavailable`, and the callers answer
+with a retryable service error that keeps the paid answer. It blocks while the child
+runs, so an ``async`` caller awaits :func:`validate_async`, which keeps those waits on
+the pool of its own that ``src/schema_evaluation.py`` owns.
 """
 
 from __future__ import annotations
 
 import asyncio
 import bisect
-import contextvars
 import json
 import logging
 import math
 import re
-import threading
-import time
-from concurrent.futures import ThreadPoolExecutor
 from typing import Any, NamedTuple
 
 import jsonschema
 
 from app.chat.sources import strip_block, strip_next_actions_block
-from src._subprocess_runner import SubprocessJobError, run_subprocess_job
+from src.schema_evaluation import EvaluatorUnavailable, evaluate, submit  # noqa: F401 — re-exported, see below
 
 logger = logging.getLogger(__name__)
+
 
 #: The marker that opens and closes a fenced code block.
 _FENCE = "```"
@@ -132,7 +129,10 @@ def _loads(text: str) -> Any:
     that overflow to them (``1e999``). Python
     accepts them, but they are not JSON: a parsed value carrying one cannot be
     stored in a JSON column (Postgres rejects it), so an answer that contains one
-    is not valid JSON as far as anything downstream is concerned."""
+    is not valid JSON as far as anything downstream is concerned. Module-level, not a
+    closure inside this function: :func:`_decode_at` builds its OWN decoder with the
+    same two callbacks, to parse a value that does not start at the beginning of a
+    larger text — the reason for that decoder is this file's, not this function's."""
     return json.loads(text, parse_constant=_refuse, parse_float=_finite)
 
 
@@ -578,124 +578,28 @@ def _parse_answer(answer: str) -> Any:
         raise error from None
 
 
-#: How long ONE schema may take to be evaluated against ONE answer, in seconds. A
-#: real schema takes milliseconds (the child's own start is ~0.06 s); the rest is
-#: headroom for a loaded host and for a big answer under ``uniqueItems``, which is
-#: quadratic (3,000 objects took 4 s). A backstop against a schema written to run
-#: forever, not a tuning knob.
-_EVALUATION_TIMEOUT_S = 5
-
-_EVALUATOR_MODULE = "src._schema_eval_worker"
-
-#: How many schemas the API path evaluates at once, one child each: two, the CPUs
-#: the app container is given, and the memory a runaway may take is capped per child
-#: (``src/_schema_eval_worker.py``). See :func:`validate_async`.
-_EVALUATION_WORKERS = 2
-_evaluation_pool = ThreadPoolExecutor(max_workers=_EVALUATION_WORKERS, thread_name_prefix="schema-eval")
-
-#: How many times ONE evaluation is attempted when the evaluator itself fails (cannot start, or
-#: exits abnormally): a fork that fails once under memory pressure usually works a moment later.
-#: A timeout is not retried (the schema ran too long), and neither is a child killed by a signal
-#: (out of memory, out of CPU: that is the evaluation, and a retry would do it again).
-_EVALUATION_ATTEMPTS = 3
-_EVALUATION_RETRY_PAUSE_S = 0.25
-
-#: How many evaluations the API path holds at once, running plus waiting. A burst beyond it is
-#: turned away at once (:class:`EvaluatorUnavailable`) instead of queueing without bound: every
-#: waiter holds its answer and schema in memory, and the last would wait n/2 times the bound.
-_EVALUATION_ADMISSION_LIMIT = 16
-_evaluations_held = 0
-_evaluations_lock = threading.Lock()
-
-
-class EvaluatorUnavailable(RuntimeError):
-    """The evaluator itself could not do its job: it could not be started, it crashed or
-    answered nonsense, or there is no room for another evaluation right now. A SERVER fault.
-    It says nothing about the schema or the answer, so it is never a verdict: the turn is
-    already paid for, and telling the caller their schema is wrong about an answer that was
-    never checked, in a response that is replayed under an ``Idempotency-Key`` and a job
-    that is never retried, would be false and permanent. Callers turn this into a retryable
-    service error that keeps the answer and its usage (``503 evaluator_unavailable`` on
-    ``/responses``, a job that fails under the same code). ``str(exc)`` is the reason, in
-    fixed words (never an OS message, which can carry a server path).
-    """
-
-
 def _evaluation_problem(parsed: Any, schema: Any) -> str | None:
     """Why ``parsed`` fails ``schema`` (phrased for the caller), or ``None`` when it
     satisfies it.
 
-    The schema is evaluated by ``src/_schema_eval_worker.py`` in a child process
-    under :data:`_EVALUATION_TIMEOUT_S` (see the module docstring). What the child
-    says about the SCHEMA and the answer (it matches, it does not, it is not a valid
-    schema, it cannot be evaluated, it ran too long or used too much memory) comes
-    back as a verdict. What goes wrong with the child ITSELF (it cannot start, it
-    exits abnormally after :data:`_EVALUATION_ATTEMPTS` tries, it is killed, it
-    answers something nobody wrote) raises :class:`EvaluatorUnavailable`: the schema
-    was never evaluated, so there is no verdict to give. It is never a fallback to
-    evaluating in this process either: an unbounded evaluation is exactly what is
-    being avoided.
+    The schema is evaluated by ``src/schema_evaluation.py`` in a child process under a
+    wall-clock bound (see the module docstring). What the child says about the SCHEMA and
+    the answer (it matches, it does not, it is not a valid schema, it cannot be evaluated,
+    it ran too long or used too much memory) comes back as a verdict, phrased here. What
+    goes wrong with the child ITSELF (it cannot start, it exits abnormally after its tries,
+    it is killed, it answers something nobody wrote) raises :class:`EvaluatorUnavailable`
+    out of ``evaluate``: the schema was never evaluated, so there is no verdict to give. It
+    is never a fallback to evaluating in this process either: an unbounded evaluation is
+    exactly what is being avoided.
     """
-    reply: Any = None
-    fault = ""
-    for attempt in range(_EVALUATION_ATTEMPTS):
-        if attempt:
-            time.sleep(_EVALUATION_RETRY_PAUSE_S * attempt)
-        try:
-            reply = run_subprocess_job(
-                _EVALUATOR_MODULE,
-                {"instance": parsed, "schema": schema},
-                timeout_sec=_EVALUATION_TIMEOUT_S,
-            )
-            break
-        except SubprocessJobError as exc:
-            if exc.exit_code is None:  # the runner's only exit_code=None failure is the wall-clock timeout
-                logger.warning("response_format schema evaluation exceeded %ss and was killed", _EVALUATION_TIMEOUT_S)
-                return (
-                    "response_format schema could not be evaluated: "
-                    f"it did not finish within {_EVALUATION_TIMEOUT_S} seconds"
-                )
-            logger.warning(
-                "response_format schema evaluator failed (attempt %d of %d): %s (stderr tail: %r)",
-                attempt + 1,
-                _EVALUATION_ATTEMPTS,
-                exc,
-                exc.stderr[-300:],
-            )
-            if exc.exit_code < 0:  # killed by a signal: out of memory or CPU, the evaluation itself
-                raise EvaluatorUnavailable("the evaluator was killed") from exc
-            fault = "the evaluator failed to answer"
-        except OSError as exc:
-            # Could not start the child (out of processes or memory, a missing interpreter). The
-            # message can carry a server path, so callers get fixed words and the log the rest.
-            logger.warning(
-                "response_format schema evaluator could not be started (attempt %d of %d): %s",
-                attempt + 1,
-                _EVALUATION_ATTEMPTS,
-                exc,
-            )
-            fault = "the evaluator could not be started"
-        except (TypeError, ValueError, RecursionError) as exc:
-            # The pair cannot be sent to the child: json.dumps refuses a non-JSON value, or
-            # nesting past the recursion limit. That is the schema's doing, and a retry would fail
-            # the same way.
-            return f"response_format schema could not be evaluated: {str(exc)[:300]}"
-    else:
-        logger.error("response_format schema evaluator unavailable after %d attempts: %s", _EVALUATION_ATTEMPTS, fault)
-        raise EvaluatorUnavailable(fault)
-
-    verdict = reply.get("verdict") if isinstance(reply, dict) else None
-    message = str(reply.get("message", "")) if isinstance(reply, dict) else ""
-    if verdict == "ok":
+    verdict = evaluate(parsed, schema)
+    if verdict.kind == "ok":
         return None
-    if verdict == "mismatch":
-        return f"answer does not match schema: {message}"
-    if verdict == "schema":
-        return f"response_format schema is invalid: {message}"
-    if verdict == "unevaluable":  # in practice a `$ref` that resolves to nothing or leaves the schema
-        return f"response_format schema could not be evaluated: {message or 'unknown reason'}"
-    logger.error("response_format schema evaluator gave an unrecognised reply: %r", str(reply)[:200])
-    raise EvaluatorUnavailable("the evaluator gave a reply this server does not understand")
+    if verdict.kind == "mismatch":
+        return f"answer does not match schema: {verdict.message}"
+    if verdict.kind == "schema":
+        return f"response_format schema is invalid: {verdict.message}"
+    return f"response_format schema could not be evaluated: {verdict.message}"
 
 
 def validate(answer: str, response_format: dict | None) -> tuple[bool, Any, str | None]:
@@ -726,9 +630,9 @@ def validate(answer: str, response_format: dict | None) -> tuple[bool, Any, str 
 
     The schema is evaluated out of process, under a wall-clock bound and a memory cap
     (module docstring): a hostile schema costs one child at most
-    :data:`_EVALUATION_TIMEOUT_S` seconds (and the runner's kill grace, normally
-    nothing). The call blocks that long, which is why an ``async`` caller uses
-    :func:`validate_async`.
+    ``schema_evaluation.EVALUATION_TIMEOUT_S`` seconds (and the runner's kill grace,
+    normally nothing). The call blocks that long, which is why an ``async`` caller
+    uses :func:`validate_async`.
 
     Raises :class:`EvaluatorUnavailable` when the evaluator ITSELF failed. That is not
     a verdict, and returning one would tell the caller their schema is wrong about a
@@ -762,41 +666,24 @@ def validate(answer: str, response_format: dict | None) -> tuple[bool, Any, str 
 async def validate_async(answer: str, response_format: dict | None) -> tuple[bool, Any, str | None]:
     """:func:`validate` for a caller on the event loop.
 
-    It runs on a small pool of its own (:data:`_EVALUATION_WORKERS`), never on the loop
-    and never on the loop's default executor: that one is shared with ``/api/health`` and
-    the LLM broker, and a caller who parks every thread of it behind hostile schemas
-    would take those down with it. The pool is also what caps how many children the API
-    path runs at once (the worker path calls :func:`validate` directly, under its lane's
-    own concurrency). A request that asks for no schema is passed straight through (the
-    same condition as :func:`validate`) so it never queues behind one that does; two that
-    do queue behind each other once two are running. What is held, running plus waiting,
-    is capped at :data:`_EVALUATION_ADMISSION_LIMIT`: a burst beyond it raises
-    :class:`EvaluatorUnavailable` at once, so a flood of slow schemas delays structured
-    output by a bounded amount, holds a bounded amount of memory, and nothing else.
-    The caller's context variables travel with the call, as with ``asyncio.to_thread``.
+    It runs on the small pool of its own that ``src/schema_evaluation.py`` owns, never on
+    the loop and never on the loop's default executor: that one is shared with
+    ``/api/health`` and the LLM broker, and a caller who parks every thread of it behind
+    hostile schemas would take those down with it. A request that asks for no schema is
+    passed straight through (the same condition as :func:`validate`) so it never queues
+    behind one that does; two that do queue behind each other once two are running. What
+    THIS holds, running plus waiting, is capped by ``src/schema_evaluation.py``'s own
+    :data:`~src.schema_evaluation._EVALUATION_ADMISSION_LIMIT` — shared with the MCP
+    tool-result check, not counted separately, so a flood of slow checks from either side
+    turns the other away too rather than growing the pool's queue without bound. A burst
+    beyond it raises :class:`EvaluatorUnavailable` out of :func:`~src.schema_evaluation.submit`
+    at once (the worker path calls :func:`validate` directly, under its lane's own
+    concurrency, and is not counted here). The caller's context variables travel with the
+    call, as with ``asyncio.to_thread``.
     """
     if not response_format or response_format.get("type") != "json_schema":
         return True, None, None
-    global _evaluations_held
-    with _evaluations_lock:
-        if _evaluations_held >= _EVALUATION_ADMISSION_LIMIT:
-            raise EvaluatorUnavailable("too many evaluations are waiting")
-        _evaluations_held += 1
-    try:
-        future = _evaluation_pool.submit(contextvars.copy_context().run, validate, answer, response_format)
-    except RuntimeError as exc:  # the pool refuses work once the interpreter is shutting down
-        _release_evaluation_slot(None)
-        raise EvaluatorUnavailable("the evaluator is shutting down") from exc
-    # The slot is freed when the evaluation ENDS, not when the awaiting request gives up: a
-    # cancelled request leaves its child running, and that child still occupies the pool.
-    future.add_done_callback(_release_evaluation_slot)
-    return await asyncio.wrap_future(future)
-
-
-def _release_evaluation_slot(_future: Any) -> None:
-    global _evaluations_held
-    with _evaluations_lock:
-        _evaluations_held -= 1
+    return await asyncio.wrap_future(submit(validate, answer, response_format))
 
 
 #: Keywords that make a schema depend on a lookup which can fail — jsonschema
@@ -805,7 +692,7 @@ _REFERENCE_KEYWORDS = ("$ref", "$dynamicRef", "$recursiveRef")
 
 #: Keywords that apply a caller-supplied regex to the model's answer. A regex
 #: cannot be proven linear-time, and ``^(a+)+$`` against a near-match only ends
-#: when :func:`validate` cuts it off at :data:`_EVALUATION_TIMEOUT_S` — a paid turn
+#: when :func:`validate` cuts it off at the evaluation bound — a paid turn
 #: spent on a timed-out verdict at every tick (security playbook section 5).
 _REGEX_KEYWORDS = ("pattern", "patternProperties")
 

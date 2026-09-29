@@ -1,0 +1,188 @@
+---
+title: Agents
+summary: Build a named, focused agent over your own access — its role, the data and tools it may use, its schedule — and run it from chat, the CLI or the API.
+section: Building with Agnes
+order: 10
+requires: agent_profiles
+---
+
+## What an agent is
+
+An agent is a narrower version of the chat you already use: one role, only
+the data you give it, only the tools you enable. "Revenue analyst", "Weekly
+support digest" or "Onboarding helper" are typical agents.
+
+Two rules hold for every agent:
+
+- **It can never see more than you.** An agent works on *your* access,
+  narrowed to what you attach to it. If you lose access to a table, your
+  agent loses it too, straight away.
+- **Outside its scope it says it cannot help**, rather than guessing from
+  data it was not given.
+
+Every person also has a **default** agent. It is the ordinary chat, so every
+conversation you have is attributed to it, and it cannot be deleted.
+
+## Building an agent
+
+Open [Agents](/agents) and choose to create a new agent. You can start blank
+or **start from a template** — a template gives the agent its role and
+instructions, and you still choose what it can reach. Templates you have
+added from the [Library](/library) show up in that list.
+
+The builder pairs a conversation with the configuration. Describe what you
+need ("an agent that answers revenue questions from our sales data") and it
+fills in the configuration for you, grounded in things you can actually
+access. The configuration panel is always editable by hand.
+
+Already written it down? Attach your notes instead of retyping them: use the
+paperclip in the conversation, drop the file on it, or paste it in. The builder
+reads Markdown, plain text, CSV, JSON, YAML, SQL and log files up to 512 KB
+(the first 20,000 characters of a longer file) and drafts the configuration
+from them. Pasting a long text works the same way: anything longer than a
+message can be (4,000 characters) is attached as notes instead.
+
+The builder reads the file with that one message; when the builder
+runs as a chat, the message stays in this conversation's history, which only
+you can see. The agent gets only what you save, and nothing is saved until you
+press **Save**. A file fills in what is still empty. Where the configuration
+already has something, such as instructions, the builder shows what the file
+would change and asks: **Replace** or **Keep current**. Anything it wrote can
+be undone from the same card, and a file never switches a surface off.
+
+The configuration panel's sections:
+
+| Section | What you set |
+|---|---|
+| **Identity** | Role (one line), Instructions, Tone, Greeting and Name |
+| **Data & resources** | The data, memory and files it may reach |
+| **Capabilities** | The plugins and skills it may use |
+| **Surfaces** | Where it runs — web chat today; other surfaces can be marked as planned |
+| **Schedules** | Unattended runs on a cadence (see below) |
+| **Triggers, Unattended approvals, Credentials, Execution, Runs** | Owner-only settings for agents that run on their own, and the history of every run |
+| **Boundaries** | Set by your admin and shown read-only: the model, the monthly token cap, and that sensitive actions need confirmation |
+
+Try it in **Preview** before you finish. Preview is a real conversation with
+the agent, using the configuration as it stands.
+
+When you are happy, **Mark ready**. An agent needs a name and a role before
+it can be marked ready. Marking it ready does two things: it puts the agent
+in the agent picker for new chats, and it **fixes the agent's address** (the
+short name scripts and the CLI use to reach it). While the agent is a draft
+the address follows the name; after that it never changes. Until then you
+can **Save as draft** and come back later.
+
+## Writing good instructions
+
+The **Instructions** field replaces the default analyst prompt. {{ brand }}
+still adds its own data-access rules on top, so write the persona and the
+task — not how to query data.
+
+- **Lead with the job.** "You answer questions about subscription revenue
+  for the sales team" beats "You are a helpful assistant."
+- **Say what to avoid.** "Never estimate a number you did not query. If a
+  question is about marketing spend, say it is out of scope."
+- **Point at the canonical sources.** "Always use the organization's metric
+  definitions for MRR and churn; cite the table you queried."
+- **Describe the output.** "Answer in three bullets, then a table. Dates as
+  YYYY-MM-DD."
+- **Keep it short and specific.** A few precise paragraphs work better than
+  pages of general advice.
+- **Attach only what the job needs.** A tight scope makes answers faster and
+  more reliable, and keeps the agent from wandering into unrelated data.
+
+Then test it in Preview with the questions real users will ask, including
+one it should refuse.
+
+## Using an agent
+
+- **In chat:** choose the agent in the agent picker when you start a new
+  chat, or use **Chat** on its card at [Agents](/agents).
+- **On a schedule:** in **Schedules**, add a run with a name, a cadence and
+  a prompt. Cadences are `every 30m` / `every 2h`, `daily 07:00` (several
+  times comma-separated) or `cron 0 7 * * 1-5` — all times are UTC. You can
+  pick a skill to draft the prompt for you. A new schedule does not fire
+  immediately; its first run is the next tick. Each run executes on your
+  identity with the agent's usual scope. An agent can have up to 20
+  schedules.
+
+If the agents page tells you that you cannot chat yet, web chat has not been
+turned on for any of your groups — ask an admin.
+
+## Sharing an agent
+
+An agent shared with one of your groups appears in your own list at
+[Agents](/agents), marked with its owner. You can chat with it, but only the
+owner can change or delete it.
+
+To share one of your agents with a group, ask an admin — agent sharing is
+managed by admins, and on some instances a share request waits for an
+admin's approval.
+
+**Before you share, check what you attached.** A shared agent works within
+*your* access, narrowed to what you attached — not the other person's. Treat
+everything under **Data & resources** as something the people you share it
+with may get answers from.
+
+## Agent memory
+
+An agent can keep a private notebook of things it has learned, separate from
+your organization's shared knowledge. Only you (its owner) and the agent see
+it. How it writes is set per agent:
+
+| Mode | What happens |
+|---|---|
+| `off` | The agent cannot write memories. |
+| `propose` (default) | New memories wait for your approval; only approved ones are used in future runs. |
+| `auto` | New memories take effect immediately. |
+
+Keep `propose` unless you have a good reason. An agent that reads untrusted
+content could otherwise be tricked into remembering something harmful and
+carrying it into every future run.
+
+There is no page for memories yet: you review them, and see the current mode
+(`agnes agent show <slug>`), with the CLI commands below. The mode itself is
+changed through the agent API (`memory_write_mode`).
+
+## For technical users: CLI and API
+
+These commands use the {{ brand }} CLI (see
+[The {{ brand }} CLI and Claude Code](/documentation/cli-and-claude-code)).
+
+```bash
+agnes agent list                          # your agents and ones shared with you
+agnes agent show <slug>                   # full configuration
+agnes chat <slug>                         # interactive terminal chat with the agent
+agnes chat <slug> --once "Summarise last week's churn"   # one prompt, then exit
+agnes agent ask <slug> "Top 5 accounts by MRR?"          # one-shot answer
+agnes agent memory list <slug>            # review the agent's notebook
+agnes agent memory approve <slug> <memory-id>
+agnes agent memory archive <slug> <memory-id>
+agnes agent schedule list <slug>
+agnes agent runs <slug>                   # recent runs and their status
+```
+
+`list`, `show`, `ask` and `chat` work with your normal CLI login.
+Reading memories needs a full-access token, and anything that *changes* an
+agent — creating, scoping, approving or archiving memories, issuing tokens —
+needs an interactive sign-in: the server refuses those for a personal access
+token. If one of these answers with a 403, that is why; make the change at
+[Agents](/agents) where you can, or ask your admin.
+
+**Calling an agent as an API.** An automation (a cron job, a workflow tool,
+another system) can call an agent with
+`POST {{ server_url }}/api/v1/agents/<slug>/responses` and a Bearer token.
+`agnes agent token <slug> --name <label>` issues an agent token that can act
+only as that agent. Tokens can be issued only for an agent whose scope is
+fully selected — never for the default agent or one that mirrors your whole
+stack — and the token is shown once. The full reference is at
+[API documentation](/documentation/api).
+
+## Tips
+
+- One agent, one job. Two narrow agents beat one that does everything.
+- Name it last, once you know what it is for — the address is fixed when
+  you mark it ready.
+- Re-test in Preview after you change instructions or scope.
+- Check a scheduled agent's runs now and then, so a failing schedule does
+  not go unnoticed.

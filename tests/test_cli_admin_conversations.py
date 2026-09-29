@@ -14,9 +14,9 @@ import json
 import re
 
 import httpx
-from typer.testing import CliRunner
 
 import cli.commands.admin_conversations as mod
+from tests._cli import CliRunner
 
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")
 

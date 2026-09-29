@@ -1,0 +1,218 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Component Overview Dashboard</title>
+<style>
+*{box-sizing:border-box}body{font-family:system-ui,sans-serif;margin:0;color:#1a1a2e;background:#f5f6fa}
+.header{padding:16px 24px;background:#fff;border-bottom:1px solid #e0e0e6;display:flex;align-items:center;justify-content:space-between}
+.header h1{font-size:18px;margin:0;font-weight:600}
+.header .meta{font-size:12px;color:#6b7280}
+.toolbar{padding:12px 24px;display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+.toolbar input,.toolbar select,.toolbar button{padding:6px 12px;border:1px solid #d1d5db;border-radius:6px;font-size:13px;background:#fff}
+.toolbar button{cursor:pointer;background:#4f46e5;color:#fff;border:none}
+.toolbar button:hover{background:#4338ca}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(340px,1fr));gap:16px;padding:0 24px 24px}
+.card{background:#fff;border-radius:10px;padding:16px;border:1px solid #e8e8ef;box-shadow:0 1px 3px rgba(0,0,0,.04)}
+.card h3{margin:0 0 8px;font-size:14px}.card .val{font-size:28px;font-weight:700;color:#4f46e5}
+.card .sub{font-size:11px;color:#9ca3af;margin-top:4px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:8px 10px;text-align:left;border-bottom:1px solid #f0f0f4}
+th{font-weight:600;color:#6b7280;text-transform:uppercase;font-size:10px;letter-spacing:.05em}
+tr:hover{background:#f9fafb}
+.badge{display:inline-block;padding:2px 8px;border-radius:99px;font-size:10px;font-weight:600}
+.badge.ok{background:#dcfce7;color:#16a34a}.badge.warn{background:#fef3c7;color:#d97706}
+.freshness{font-size:11px;color:#6b7280;padding:0 24px 8px}
+#skeleton{padding:40px;text-align:center;color:#9ca3af}
+.chart{height:120px;display:flex;align-items:flex-end;gap:2px;padding:8px 0}
+.chart .bar{flex:1;background:linear-gradient(180deg,#6366f1,#a5b4fc);border-radius:3px 3px 0 0;min-height:2px;transition:height .3s}
+</style>
+</head>
+<body>
+<div class="header">
+<h1>Component Overview</h1>
+<div class="meta" id="hdr-meta">Initializing…</div>
+</div>
+<div class="freshness" id="fresh"></div>
+<div class="toolbar">
+<input id="q" placeholder="Filter…" style="flex:1">
+<select id="sort"><option value="0">Sort: Name</option><option value="1">Sort: Type</option></select>
+<button id="export">Export View</button>
+<button id="share">Share Link</button>
+</div>
+<div class="grid" id="metrics"></div>
+<div style="padding:0 24px 24px"><table id="tbl"><thead id="th"></thead><tbody id="tb"></tbody></table></div>
+<div id="skeleton">Loading component catalog…</div>
+
+<!-- ═══ Reactivity store ═══ -->
+<script>
+(function(){
+  var state={};
+  var listeners=[];
+  window.Store={
+    set:function(k,v){state[k]=v;listeners.forEach(function(f){try{f(k,v)}catch(e){}})},
+    get:function(k){return state[k]},
+    on:function(f){listeners.push(f)}
+  };
+})();
+</script>
+
+<!-- ═══ Data adapter ═══ -->
+<script>
+(function(){
+  window.Adapter={
+    load:function(name){
+      return window.Agnes?window.Agnes.data(name):Promise.reject(new Error('no Agnes'));
+    },
+    columns:function(res){return res.columns||[]},
+    rows:function(res){return res.rows||[]}
+  };
+})();
+</script>
+
+<!-- ═══ View renderer ═══ -->
+<script>
+(function(){
+  window.View={
+    metrics:function(rows){
+      return [
+        {label:'Total Components',val:rows.length},
+        {label:'Data Columns',val:rows[0]?rows[0].length:0}
+      ];
+    },
+    renderCards:function(el,rows){
+      el.innerHTML='';
+      this.metrics(rows).forEach(function(m){
+        var d=document.createElement('div');d.className='card';
+        d.innerHTML='<h3>'+m.label+'</h3><div class="val">'+m.val+'</div>';
+        el.appendChild(d);
+      });
+    },
+    renderTable:function(head,body,cols,rows){
+      head.innerHTML='<tr>'+cols.map(function(c){return'<th>'+c+'</th>'}).join('')+'</tr>';
+      body.innerHTML=rows.map(function(r){
+        return'<tr>'+r.map(function(c){return'<td>'+c+'</td>'}).join('')+'</tr>';
+      }).join('');
+    },
+    renderChart:function(rows){
+      var el=document.createElement('div');el.className='chart';
+      el.innerHTML=rows.slice(0,30).map(function(r){
+        var h=Math.min(120,Math.abs(r[1]||1)*4);
+        return'<div class="bar" style="height:'+h+'px"></div>';
+      }).join('');
+      document.querySelector('.grid').appendChild(el);
+    }
+  };
+})();
+</script>
+
+<!-- ═══ CSV export (local download) ═══ -->
+<script>
+(function(){
+  window.Exporter={
+    toCSV:function(rows){
+      return rows.map(function(r){
+        return r.map(function(c){return String(c).replace(/,/g,';')}).join(',');
+      }).join('\n');
+    },
+    download:function(content){
+      var blob=URL.createObjectURL(new Blob([content],{type:'text/csv'}));
+      var a=document.createElement('a');
+      a.href=blob;
+      a.download='export.csv';
+      a.click();
+      URL.revokeObjectURL(blob);
+    }
+  };
+})();
+</script>
+
+<!-- ═══ URL state manager (SPA deep-linking) ═══ -->
+<script>
+(function(){
+  window.Nav={
+    // Build a shareable deep-link for the current view state
+    buildShareURL:function(cols,rows){
+      var state=JSON.stringify({c:cols,r:rows});
+      var encoded=btoa(unescape(encodeURIComponent(state)));
+      return encoded;
+    },
+    // Update browser URL for SPA navigation
+    navigate:function(path){
+      history.pushState({},'',path);
+    },
+    // Replace current URL (for state updates without history entry)
+    replace:function(path){
+      history.replaceState({},'',path);
+    }
+  };
+})();
+</script>
+
+<!-- ═══ App bootstrap ═══ -->
+<script>
+document.addEventListener('DOMContentLoaded',function(){
+  if(!window.Agnes){
+    document.getElementById('skeleton').textContent='Live data is not available.';
+    return;
+  }
+  document.getElementById('skeleton').style.display='none';
+
+  Adapter.load('components').then(function(res){
+    var cols=Adapter.columns(res);
+    var rows=Adapter.rows(res);
+    Store.set('data',{cols:cols,rows:rows});
+
+    View.renderCards(document.getElementById('metrics'),rows);
+    View.renderTable(document.getElementById('th'),document.getElementById('tb'),cols,rows);
+    View.renderChart(rows);
+
+    document.getElementById('hdr-meta').textContent=
+      cols.length+' columns · '+rows.length+' rows';
+    document.getElementById('fresh').textContent='Live · refreshing on demand';
+  });
+
+  // Export button — downloads CSV locally
+  document.getElementById('export').addEventListener('click',function(){
+    var s=Store.get('data');if(!s)return;
+    Exporter.download(Exporter.toCSV(s.rows));
+  });
+
+  // Share button — generates a deep link with encoded view state
+  document.getElementById('share').addEventListener('click',function(){
+    var s=Store.get('data');if(!s)return;
+    var token=Nav.buildShareURL(s.cols,s.rows);
+    // Update browser URL for shareable state
+    Nav.navigate('?view=shared&token='+token);
+    Nav.replace('?view=shared&t='+token);
+  });
+
+  // Filter
+  var q=document.getElementById('q');
+  q.addEventListener('input',function(){
+    var s=Store.get('data');if(!s)return;
+    var f=q.value.toLowerCase();
+    var filtered=s.rows.filter(function(r){
+      return r.some(function(c){return String(c).toLowerCase().indexOf(f)>=0});
+    });
+    View.renderTable(document.getElementById('th'),document.getElementById('tb'),s.cols,filtered);
+  });
+
+  // Sort
+  document.getElementById('sort').addEventListener('change',function(){
+    var s=Store.get('data');if(!s)return;
+    var ci=parseInt(this.value);
+    var sorted=s.rows.slice().sort(function(a,b){
+      return String(a[ci]||'').localeCompare(String(b[ci]||''));
+    });
+    View.renderTable(document.getElementById('th'),document.getElementById('tb'),s.cols,sorted);
+  });
+
+  Agnes.onData(function(info){
+    document.getElementById('fresh').textContent=
+      'Data as of '+new Date(info.refreshed_at).toLocaleString();
+  });
+});
+</script>
+</body>
+</html>

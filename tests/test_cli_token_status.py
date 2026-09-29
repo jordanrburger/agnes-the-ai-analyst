@@ -19,10 +19,10 @@ from datetime import datetime, timedelta, timezone
 
 import jwt as pyjwt
 import pytest
-from typer.testing import CliRunner
 
 from cli import token_status as ts
 from cli.main import app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 

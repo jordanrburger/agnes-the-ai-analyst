@@ -7,9 +7,9 @@ from unittest.mock import patch
 import httpx
 import jwt as pyjwt
 import pytest
-from typer.testing import CliRunner
 
 from cli.main import app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 

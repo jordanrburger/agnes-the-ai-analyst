@@ -1,6 +1,59 @@
 {
   "components": {
     "schemas": {
+      "AckBody": {
+        "properties": {
+          "lanes": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Lanes",
+            "type": "array"
+          },
+          "outcome": {
+            "enum": [
+              "restarting",
+              "skipped_unsupervised"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "process_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Process Id",
+            "type": "string"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Roles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "process_id",
+          "outcome"
+        ],
+        "title": "AckBody",
+        "type": "object"
+      },
+      "AckResult": {
+        "properties": {
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "AckResult",
+        "type": "object"
+      },
       "AclSiteGroupMapBody": {
         "description": "``PATCH \u2026/acl-site-group-map`` \u2014 the whole SharePoint SITE GROUP \u2192\nAgnes group(s) mapping for this connection (see\n:func:`set_acl_site_group_map`). Replaces\n``config.acl_site_group_map`` wholesale (not a merge) \u2014 the admin\ncontrol this backs (module docstring's \"Site group mapping\") always\nsubmits the complete map, same \"PUT the whole resource\" contract as\n``ConfirmScopeBody.group_ids``' per-collection sibling. Keys are the\nSharePoint site group's exact ``displayName`` (as classification sees\nit \u2014 ``connectors.sharepoint.acl_sync.classify_permissions``'\n``site_group_map`` parameter); values are one or more existing Agnes\n``user_groups.id``.",
         "properties": {
@@ -1330,6 +1383,107 @@
         "title": "ArtifactCommentsResponse",
         "type": "object"
       },
+      "ArtifactContentResponse": {
+        "properties": {
+          "artifact_id": {
+            "title": "Artifact Id",
+            "type": "string"
+          },
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the next page starts, on the original text; null once the page reaches the end. Page with this, never with offset + len(content).",
+            "title": "Next Offset"
+          },
+          "offset": {
+            "title": "Offset",
+            "type": "integer"
+          },
+          "representation": {
+            "title": "Representation",
+            "type": "string"
+          },
+          "sha256": {
+            "title": "Sha256",
+            "type": "string"
+          },
+          "share_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Id"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The artifact's title \u2014 author-written, untrusted text.",
+            "title": "Title"
+          },
+          "total_chars": {
+            "title": "Total Chars",
+            "type": "integer"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Reader link; null when no reader host is configured.",
+            "title": "Url"
+          },
+          "version": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Version"
+          }
+        },
+        "required": [
+          "artifact_id",
+          "representation",
+          "sha256",
+          "total_chars",
+          "offset",
+          "truncated",
+          "content"
+        ],
+        "title": "ArtifactContentResponse",
+        "type": "object"
+      },
       "ArtifactCreate": {
         "properties": {
           "comments_open": {
@@ -1464,6 +1618,20 @@
               }
             ],
             "title": "Reader Menu"
+          },
+          "reader_menu_hidden": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Menu Hidden"
           },
           "summary": {
             "anyOf": [
@@ -1826,6 +1994,50 @@
       "ArtifactDetail": {
         "description": "``GET /api/artifacts/{id}`` \u2014 the artifact plus its head version's summary.",
         "properties": {
+          "chat_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Agent Id"
+          },
+          "chat_agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Agent Name"
+          },
+          "chat_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Available"
+          },
+          "chat_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Enabled"
+          },
           "comments_open": {
             "anyOf": [
               {
@@ -1929,6 +2141,87 @@
               }
             ],
             "title": "Design System Ref"
+          },
+          "effective_expiry_reminder_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Expiry Reminder Days"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "expiry_remind_editors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Remind Editors"
+          },
+          "expiry_reminder_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Agent Id"
+          },
+          "expiry_reminder_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Days"
+          },
+          "expiry_reminder_enforced": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Enforced"
+          },
+          "expiry_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Revision"
           },
           "has_password": {
             "anyOf": [
@@ -2069,6 +2362,17 @@
             ],
             "title": "Password Epoch"
           },
+          "presentation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Presentation"
+          },
           "public_snapshot_allowed": {
             "anyOf": [
               {
@@ -2101,6 +2405,20 @@
               }
             ],
             "title": "Reader Menu"
+          },
+          "reader_menu_hidden": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Menu Hidden"
           },
           "readership_enabled": {
             "anyOf": [
@@ -2352,6 +2670,50 @@
       "ArtifactListItem": {
         "description": "One row of ``GET /api/artifacts`` \u2014 the artifact plus the caller's\nper-row projections (``null``/empty where the caller may not see them).",
         "properties": {
+          "chat_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Agent Id"
+          },
+          "chat_agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Agent Name"
+          },
+          "chat_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Available"
+          },
+          "chat_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Enabled"
+          },
           "comments_open": {
             "anyOf": [
               {
@@ -2455,6 +2817,87 @@
               }
             ],
             "title": "Design System Ref"
+          },
+          "effective_expiry_reminder_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Expiry Reminder Days"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "expiry_remind_editors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Remind Editors"
+          },
+          "expiry_reminder_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Agent Id"
+          },
+          "expiry_reminder_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Days"
+          },
+          "expiry_reminder_enforced": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Enforced"
+          },
+          "expiry_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Revision"
           },
           "has_password": {
             "anyOf": [
@@ -2576,6 +3019,17 @@
             ],
             "title": "My Tags"
           },
+          "new_for_me": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "New For Me"
+          },
           "next_version": {
             "anyOf": [
               {
@@ -2675,6 +3129,17 @@
             ],
             "title": "Password Epoch"
           },
+          "presentation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Presentation"
+          },
           "public_snapshot_allowed": {
             "anyOf": [
               {
@@ -2707,6 +3172,20 @@
               }
             ],
             "title": "Reader Menu"
+          },
+          "reader_menu_hidden": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Menu Hidden"
           },
           "readership_enabled": {
             "anyOf": [
@@ -2773,6 +3252,17 @@
               }
             ],
             "title": "Share Id"
+          },
+          "shared_directly": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Shared Directly"
           },
           "source_type": {
             "anyOf": [
@@ -2942,6 +3432,50 @@
       "ArtifactOut": {
         "description": "One artifact as the service hands it out (``_decorated``): the stored\nrow without its password hash, plus ``password_active`` /\n``has_password`` and the reader URLs.",
         "properties": {
+          "chat_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Agent Id"
+          },
+          "chat_agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Agent Name"
+          },
+          "chat_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Available"
+          },
+          "chat_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Enabled"
+          },
           "comments_open": {
             "anyOf": [
               {
@@ -3046,6 +3580,87 @@
             ],
             "title": "Design System Ref"
           },
+          "effective_expiry_reminder_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Effective Expiry Reminder Days"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "expiry_remind_editors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Remind Editors"
+          },
+          "expiry_reminder_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Agent Id"
+          },
+          "expiry_reminder_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Days"
+          },
+          "expiry_reminder_enforced": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Enforced"
+          },
+          "expiry_revision": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Revision"
+          },
           "has_password": {
             "anyOf": [
               {
@@ -3149,6 +3764,17 @@
             ],
             "title": "Password Epoch"
           },
+          "presentation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Presentation"
+          },
           "public_snapshot_allowed": {
             "anyOf": [
               {
@@ -3181,6 +3807,20 @@
               }
             ],
             "title": "Reader Menu"
+          },
+          "reader_menu_hidden": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Menu Hidden"
           },
           "readership_enabled": {
             "anyOf": [
@@ -3380,6 +4020,51 @@
         "title": "ArtifactOwnerUsage",
         "type": "object"
       },
+      "ArtifactPeopleSearchResponse": {
+        "properties": {
+          "data": {
+            "items": {
+              "$ref": "#/components/schemas/ArtifactPersonMatch"
+            },
+            "title": "Data",
+            "type": "array"
+          }
+        },
+        "required": [
+          "data"
+        ],
+        "title": "ArtifactPeopleSearchResponse",
+        "type": "object"
+      },
+      "ArtifactPersonMatch": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "email"
+        ],
+        "title": "ArtifactPersonMatch",
+        "type": "object"
+      },
       "ArtifactQueriesChange": {
         "properties": {
           "added": {
@@ -3439,6 +4124,136 @@
           "queries"
         ],
         "title": "ArtifactQueriesDiff",
+        "type": "object"
+      },
+      "ArtifactQueryResult": {
+        "properties": {
+          "artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Id"
+          },
+          "columns": {
+            "items": {},
+            "title": "Columns",
+            "type": "array"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "mode": {
+            "title": "Mode",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "refreshed_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Refreshed At"
+          },
+          "row_count": {
+            "title": "Row Count",
+            "type": "integer"
+          },
+          "rows": {
+            "items": {},
+            "title": "Rows",
+            "type": "array"
+          },
+          "share_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Id"
+          },
+          "stale_seconds": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Stale Seconds"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The artifact's title \u2014 author-written, untrusted text.",
+            "title": "Title"
+          },
+          "truncated": {
+            "title": "Truncated",
+            "type": "boolean"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Reader link; null when no reader host is configured.",
+            "title": "Url"
+          }
+        },
+        "required": [
+          "name",
+          "mode",
+          "columns",
+          "rows",
+          "row_count",
+          "truncated"
+        ],
+        "title": "ArtifactQueryResult",
         "type": "object"
       },
       "ArtifactRead": {
@@ -5107,6 +5922,56 @@
         "title": "ArtifactsGcResponse",
         "type": "object"
       },
+      "AttachUploadRequest": {
+        "properties": {
+          "chat_id": {
+            "title": "Chat Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "chat_id"
+        ],
+        "title": "AttachUploadRequest",
+        "type": "object"
+      },
+      "AttachUploadResponse": {
+        "properties": {
+          "delivery_warning": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Delivery Warning"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "visible_chat_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Visible Chat Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "filename",
+          "visible_chat_ids"
+        ],
+        "title": "AttachUploadResponse",
+        "type": "object"
+      },
       "AudienceClassIn": {
         "description": "One per-scope audience-class row (2026-08-30 plan, Task 8; spec\n\u00a74.1-4.3) \u2014 ``name`` is the tag Slice 4b's ``claims.audience`` column\nwill carry (same identifier pattern that column's ingest validation\nuses), ``group_ids`` is the set of Agnes groups whose membership defines\n\"holds this class\". Order carries no ordinal field of its own \u2014 position\nin ``ConfirmScopeBody.audience_classes``'s list IS the privilege rank.",
         "properties": {
@@ -5304,6 +6169,10 @@
       },
       "Body_chat_upload_api_chat_uploads_post": {
         "properties": {
+          "chat_id": {
+            "title": "Chat Id",
+            "type": "string"
+          },
           "file": {
             "contentMediaType": "application/octet-stream",
             "title": "File",
@@ -5331,7 +6200,8 @@
         },
         "required": [
           "file",
-          "kind"
+          "kind",
+          "chat_id"
         ],
         "title": "Body_chat_upload_api_chat_uploads_post",
         "type": "object"
@@ -6099,6 +6969,14 @@
             "title": "Apply",
             "type": "boolean"
           },
+          "attachments": {
+            "items": {
+              "$ref": "#/components/schemas/BuilderAttachment"
+            },
+            "maxItems": 1,
+            "title": "Attachments",
+            "type": "array"
+          },
           "config": {
             "anyOf": [
               {
@@ -6512,6 +7390,55 @@
         "title": "ChatSecretsBody",
         "type": "object"
       },
+      "ChatUploadListItem": {
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "filename": {
+            "title": "Filename",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "owner_chat_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Chat Id"
+          },
+          "visible_chat_ids": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Visible Chat Ids",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "filename",
+          "owner_chat_id",
+          "visible_chat_ids"
+        ],
+        "title": "ChatUploadListItem",
+        "type": "object"
+      },
       "ChatUploadResponse": {
         "properties": {
           "artefact_slug": {
@@ -6669,6 +7596,151 @@
           "reason"
         ],
         "title": "CodeReviewDecisionBody",
+        "type": "object"
+      },
+      "CodeReviewModelOption": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "label"
+        ],
+        "title": "CodeReviewModelOption",
+        "type": "object"
+      },
+      "CodeReviewModelTestBody": {
+        "properties": {
+          "model": {
+            "default": "",
+            "maxLength": 200,
+            "title": "Model",
+            "type": "string"
+          }
+        },
+        "title": "CodeReviewModelTestBody",
+        "type": "object"
+      },
+      "CodeReviewModelTestResponse": {
+        "properties": {
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "latency_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Latency Ms"
+          },
+          "model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Model"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Provider"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "short failure code; null when ok",
+            "title": "Reason"
+          }
+        },
+        "required": [
+          "ok",
+          "detail"
+        ],
+        "title": "CodeReviewModelTestResponse",
+        "type": "object"
+      },
+      "CodeReviewModelsResponse": {
+        "properties": {
+          "current_model": {
+            "description": "the saved artifacts.code_review.model; empty = the default",
+            "title": "Current Model",
+            "type": "string"
+          },
+          "default_model": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "the model in the AI settings (used when empty)",
+            "title": "Default Model"
+          },
+          "models": {
+            "items": {
+              "$ref": "#/components/schemas/CodeReviewModelOption"
+            },
+            "title": "Models",
+            "type": "array"
+          },
+          "provider": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "anthropic | openai_compat | vertex; null = none configured",
+            "title": "Provider"
+          },
+          "source": {
+            "description": "provider (listed live) | curated (derived from the code)",
+            "title": "Source",
+            "type": "string"
+          }
+        },
+        "required": [
+          "current_model",
+          "models",
+          "source"
+        ],
+        "title": "CodeReviewModelsResponse",
         "type": "object"
       },
       "CodeReviewRerun": {
@@ -9205,6 +10277,38 @@
         "title": "CuratedPlugin",
         "type": "object"
       },
+      "DataPackagesOverview": {
+        "properties": {
+          "domains": {
+            "items": {
+              "$ref": "#/components/schemas/InventoryDomain"
+            },
+            "title": "Domains",
+            "type": "array"
+          },
+          "packages": {
+            "items": {
+              "$ref": "#/components/schemas/InventoryPackage"
+            },
+            "title": "Packages",
+            "type": "array"
+          },
+          "unpackaged_tables": {
+            "items": {
+              "$ref": "#/components/schemas/InventoryTable"
+            },
+            "title": "Unpackaged Tables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "packages",
+          "domains",
+          "unpackaged_tables"
+        ],
+        "title": "DataPackagesOverview",
+        "type": "object"
+      },
       "DataSettingsUpdate": {
         "properties": {
           "data_identity_user_id": {
@@ -9359,6 +10463,115 @@
           "value"
         ],
         "title": "DatasourceSecretBody",
+        "type": "object"
+      },
+      "DeckPreviewResponse": {
+        "description": "A rendered deck, or where its render stands.\n\n``rendering`` carries ``key`` and ``retry_after_ms``: poll again with\n``key`` and the server answers from its cache without re-reading the\nfile. ``failed`` carries a human ``reason``; the client offers the text\npreview (``\u2026/files/preview``) instead.",
+        "properties": {
+          "key": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Key"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "reason": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reason"
+          },
+          "retry_after_ms": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Retry After Ms"
+          },
+          "slide_total": {
+            "default": 0,
+            "title": "Slide Total",
+            "type": "integer"
+          },
+          "slides": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/DeckSlide"
+            },
+            "title": "Slides",
+            "type": "array"
+          },
+          "status": {
+            "enum": [
+              "rendering",
+              "ready",
+              "failed",
+              "too_large"
+            ],
+            "title": "Status",
+            "type": "string"
+          },
+          "truncated": {
+            "default": false,
+            "title": "Truncated",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "status",
+          "path",
+          "name"
+        ],
+        "title": "DeckPreviewResponse",
+        "type": "object"
+      },
+      "DeckSlide": {
+        "properties": {
+          "height": {
+            "title": "Height",
+            "type": "integer"
+          },
+          "image_url": {
+            "title": "Image Url",
+            "type": "string"
+          },
+          "index": {
+            "title": "Index",
+            "type": "integer"
+          },
+          "width": {
+            "title": "Width",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "index",
+          "width",
+          "height",
+          "image_url"
+        ],
+        "title": "DeckSlide",
         "type": "object"
       },
       "DelegateRequest": {
@@ -10046,6 +11259,172 @@
         "title": "DocEntry",
         "type": "object"
       },
+      "DocumentationEntry": {
+        "properties": {
+          "audience": {
+            "title": "Audience",
+            "type": "string"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "section": {
+            "title": "Section",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "snippet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snippet"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "title",
+          "summary",
+          "section",
+          "audience",
+          "url"
+        ],
+        "title": "DocumentationEntry",
+        "type": "object"
+      },
+      "DocumentationList": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/DocumentationEntry"
+            },
+            "title": "Pages",
+            "type": "array"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query"
+          }
+        },
+        "required": [
+          "query",
+          "pages",
+          "count"
+        ],
+        "title": "DocumentationList",
+        "type": "object"
+      },
+      "DocumentationPage": {
+        "properties": {
+          "audience": {
+            "title": "Audience",
+            "type": "string"
+          },
+          "headings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Headings",
+            "type": "array"
+          },
+          "markdown": {
+            "title": "Markdown",
+            "type": "string"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "section": {
+            "title": "Section",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "snippet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snippet"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "title",
+          "summary",
+          "section",
+          "audience",
+          "url",
+          "markdown",
+          "headings"
+        ],
+        "title": "DocumentationPage",
+        "type": "object"
+      },
       "DryRunResponse": {
         "description": "Pre-submit dry-run verdict \u2014 guardrail findings without any DB write.\n\nLets a submitter run the full pipeline (inline checks + LLM review)\nagainst a candidate bundle and see what would block it, BEFORE the\nreal ``POST /entities``. ``would_publish`` is the AND of the inline\nverdict and the LLM ``is_safe`` decision.",
         "properties": {
@@ -10290,6 +11669,15 @@
       },
       "EmbedCodesBody": {
         "properties": {
+          "purpose": {
+            "default": "embed",
+            "enum": [
+              "embed",
+              "ask"
+            ],
+            "title": "Purpose",
+            "type": "string"
+          },
           "versions": {
             "items": {
               "type": "integer"
@@ -12357,6 +13745,162 @@
           "installed"
         ],
         "title": "InstallResponse",
+        "type": "object"
+      },
+      "InventoryDomain": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "drilldown_url": {
+            "title": "Drilldown Url",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "items_count": {
+            "title": "Items Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "required_count": {
+            "title": "Required Count",
+            "type": "integer"
+          },
+          "sharing": {
+            "items": {
+              "$ref": "#/components/schemas/InventoryShare"
+            },
+            "title": "Sharing",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "items_count",
+          "required_count",
+          "drilldown_url",
+          "sharing"
+        ],
+        "title": "InventoryDomain",
+        "type": "object"
+      },
+      "InventoryPackage": {
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "drilldown_url": {
+            "title": "Drilldown Url",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sharing": {
+            "items": {
+              "$ref": "#/components/schemas/InventoryShare"
+            },
+            "title": "Sharing",
+            "type": "array"
+          },
+          "source_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Types",
+            "type": "array"
+          },
+          "table_count": {
+            "title": "Table Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "table_count",
+          "source_types",
+          "drilldown_url",
+          "sharing"
+        ],
+        "title": "InventoryPackage",
+        "type": "object"
+      },
+      "InventoryShare": {
+        "properties": {
+          "grant_id": {
+            "title": "Grant Id",
+            "type": "string"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "group_name": {
+            "title": "Group Name",
+            "type": "string"
+          },
+          "requirement": {
+            "enum": [
+              "required",
+              "available"
+            ],
+            "title": "Requirement",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grant_id",
+          "group_id",
+          "group_name",
+          "requirement"
+        ],
+        "title": "InventoryShare",
+        "type": "object"
+      },
+      "InventoryTable": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "InventoryTable",
         "type": "object"
       },
       "InviteBody": {
@@ -14574,6 +16118,360 @@
         "title": "OntologyImportRequest",
         "type": "object"
       },
+      "OpenInFullChatResponse": {
+        "description": "``POST /api/chat/sessions/{chat_id}/open-in-full-chat``: the NEW\nsession's id and the web page that opens it.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "messages_copied": {
+            "title": "Messages Copied",
+            "type": "integer"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "messages_copied"
+        ],
+        "title": "OpenInFullChatResponse",
+        "type": "object"
+      },
+      "OverviewDelivery": {
+        "properties": {
+          "auto_people": {
+            "title": "Auto People",
+            "type": "integer"
+          },
+          "cutoff_days": {
+            "title": "Cutoff Days",
+            "type": "integer"
+          },
+          "nothing_to_deliver": {
+            "title": "Nothing To Deliver",
+            "type": "boolean"
+          },
+          "optional_only": {
+            "title": "Optional Only",
+            "type": "integer"
+          },
+          "pulled": {
+            "title": "Pulled",
+            "type": "integer"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "integer"
+          },
+          "withheld": {
+            "anyOf": [
+              {
+                "enum": [
+                  "hidden",
+                  "undeliverable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Withheld"
+          },
+          "withheld_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Withheld Status"
+          }
+        },
+        "required": [
+          "auto_people",
+          "pulled",
+          "stale",
+          "optional_only",
+          "cutoff_days",
+          "nothing_to_deliver"
+        ],
+        "title": "OverviewDelivery",
+        "type": "object"
+      },
+      "OverviewGroup": {
+        "description": "``?from=access&group=<id>`` \u2014 mirrors :func:`resolve_access_group_ctx`'s\nreturn dict.",
+        "properties": {
+          "back_href": {
+            "title": "Back Href",
+            "type": "string"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_id",
+          "name",
+          "back_href"
+        ],
+        "title": "OverviewGroup",
+        "type": "object"
+      },
+      "OverviewPackage": {
+        "description": "The package's own standing facts \u2014 the subset ``admin_package_detail.\nhtml`` reads off ``pkg.*`` (verified by grepping the template).",
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status"
+        ],
+        "title": "OverviewPackage",
+        "type": "object"
+      },
+      "OverviewPreview": {
+        "description": "``?from=simulate&user=<id>`` \u2014 mirrors :func:`resolve_simulate_preview_ctx`'s\nreturn dict.",
+        "properties": {
+          "back_href": {
+            "title": "Back Href",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "name",
+          "groups",
+          "back_href"
+        ],
+        "title": "OverviewPreview",
+        "type": "object"
+      },
+      "OverviewShare": {
+        "properties": {
+          "grant_id": {
+            "title": "Grant Id",
+            "type": "string"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "group_name": {
+            "title": "Group Name",
+            "type": "string"
+          },
+          "is_everyone": {
+            "title": "Is Everyone",
+            "type": "boolean"
+          },
+          "member_count": {
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "requirement": {
+            "enum": [
+              "available",
+              "required"
+            ],
+            "title": "Requirement",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grant_id",
+          "group_id",
+          "group_name",
+          "requirement",
+          "member_count",
+          "is_everyone"
+        ],
+        "title": "OverviewShare",
+        "type": "object"
+      },
+      "OverviewTable": {
+        "properties": {
+          "age_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Minutes"
+          },
+          "bucket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bucket"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_sync": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sync"
+          },
+          "missing": {
+            "title": "Missing",
+            "type": "boolean"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/OverviewTableMode"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Type"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "mode",
+          "missing"
+        ],
+        "title": "OverviewTable",
+        "type": "object"
+      },
+      "OverviewTableMode": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "word": {
+            "title": "Word",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "word"
+        ],
+        "title": "OverviewTableMode",
+        "type": "object"
+      },
       "OwnerOption": {
         "properties": {
           "display_name": {
@@ -14635,6 +16533,88 @@
           }
         },
         "title": "PackageDraft",
+        "type": "object"
+      },
+      "PackageOverview": {
+        "properties": {
+          "delivery": {
+            "$ref": "#/components/schemas/OverviewDelivery"
+          },
+          "group": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OverviewGroup"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "newest_sync": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newest Sync"
+          },
+          "newest_sync_age_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newest Sync Age Minutes"
+          },
+          "package": {
+            "$ref": "#/components/schemas/OverviewPackage"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OverviewPreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sharing": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewShare"
+            },
+            "title": "Sharing",
+            "type": "array"
+          },
+          "source_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Types",
+            "type": "array"
+          },
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewTable"
+            },
+            "title": "Tables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "package",
+          "tables",
+          "source_types",
+          "sharing",
+          "delivery"
+        ],
+        "title": "PackageOverview",
         "type": "object"
       },
       "PackageTurnRequest": {
@@ -16730,7 +18710,7 @@
       "ReplyCreate": {
         "properties": {
           "body": {
-            "maxLength": 8000,
+            "maxLength": 10000,
             "title": "Body",
             "type": "string"
           }
@@ -16879,6 +18859,225 @@
           }
         },
         "title": "ResolveRequest",
+        "type": "object"
+      },
+      "RestartAck": {
+        "properties": {
+          "acknowledged_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acknowledged At"
+          },
+          "lanes": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Lanes",
+            "type": "array"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
+          "process_id": {
+            "title": "Process Id",
+            "type": "string"
+          },
+          "roles": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Roles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "process_id",
+          "outcome"
+        ],
+        "title": "RestartAck",
+        "type": "object"
+      },
+      "RestartBody": {
+        "properties": {
+          "lane": {
+            "anyOf": [
+              {
+                "enum": [
+                  "heavy",
+                  "light",
+                  "extraction"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with target=worker: restart only workers running it.",
+            "title": "Lane"
+          },
+          "target": {
+            "enum": [
+              "scheduler",
+              "worker",
+              "api",
+              "gateway"
+            ],
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "title": "RestartBody",
+        "type": "object"
+      },
+      "RestartCreated": {
+        "properties": {
+          "affects_serving_process": {
+            "description": "True when the process that answered this call is itself a target and will restart.",
+            "title": "Affects Serving Process",
+            "type": "boolean"
+          },
+          "request": {
+            "$ref": "#/components/schemas/RestartRequestOut"
+          }
+        },
+        "required": [
+          "request",
+          "affects_serving_process"
+        ],
+        "title": "RestartCreated",
+        "type": "object"
+      },
+      "RestartList": {
+        "properties": {
+          "cooldown_seconds": {
+            "title": "Cooldown Seconds",
+            "type": "integer"
+          },
+          "requests": {
+            "items": {
+              "$ref": "#/components/schemas/RestartRequestOut"
+            },
+            "title": "Requests",
+            "type": "array"
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
+          "this_process": {
+            "$ref": "#/components/schemas/ServingProcess"
+          },
+          "worker_lanes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Worker Lanes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "requests",
+          "this_process",
+          "targets",
+          "worker_lanes",
+          "cooldown_seconds"
+        ],
+        "title": "RestartList",
+        "type": "object"
+      },
+      "RestartRequestOut": {
+        "properties": {
+          "acks": {
+            "items": {
+              "$ref": "#/components/schemas/RestartAck"
+            },
+            "title": "Acks",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "lane": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lane"
+          },
+          "requested_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested At"
+          },
+          "requested_by": {
+            "title": "Requested By",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "target",
+          "lane",
+          "requested_by",
+          "requested_at",
+          "acks"
+        ],
+        "title": "RestartRequestOut",
+        "type": "object"
+      },
+      "RestartSignal": {
+        "properties": {
+          "latest_id": {
+            "title": "Latest Id",
+            "type": "integer"
+          },
+          "pending": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RestartRequestOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "latest_id",
+          "pending"
+        ],
+        "title": "RestartSignal",
         "type": "object"
       },
       "RotateSecretRequest": {
@@ -17820,6 +20019,45 @@
         "title": "ServiceAccountResponse",
         "type": "object"
       },
+      "ServingProcess": {
+        "properties": {
+          "all_in_one": {
+            "title": "All In One",
+            "type": "boolean"
+          },
+          "lanes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Lanes",
+            "type": "array"
+          },
+          "process_id": {
+            "title": "Process Id",
+            "type": "string"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Roles",
+            "type": "array"
+          },
+          "supervised": {
+            "title": "Supervised",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "process_id",
+          "roles",
+          "lanes",
+          "all_in_one",
+          "supervised"
+        ],
+        "title": "ServingProcess",
+        "type": "object"
+      },
       "SessionFileEntry": {
         "properties": {
           "modified_at": {
@@ -18083,12 +20321,19 @@
             "type": "boolean"
           },
           "group_ids": {
-            "description": "Desired end state: the audiences this item should be shared with. Group ids, plus the literal \"everyone\" for the whole workspace. Empty = private.",
-            "items": {
-              "type": "string"
-            },
-            "title": "Group Ids",
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Desired end state: the audiences this item should be shared with. Group ids, plus the literal \"everyone\" for the whole workspace. Empty = private. Omitted: for an artifact, group sharing is left untouched (so a people-only request cannot revoke groups); for every other type, the same as empty.",
+            "title": "Group Ids"
           },
           "levels": {
             "anyOf": [
@@ -18104,6 +20349,36 @@
             ],
             "description": "Artifacts only: group_id -> \"read\"|\"contribute\"|\"manage\", or the role names \"reader\"|\"commenter\"|\"editor\" (case-insensitive; \"read\" shares the group without a finer grant). Ignored for every other resource type.",
             "title": "Levels"
+          },
+          "remove_group_ids": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Artifacts only: groups to stop sharing with, on both grant layers (plain read and Commenter/Editor). Unlike an omission from group_ids, this also removes a group outside the caller's own groups that an Admin or a previous owner added \u2014 an owner may always take access away. A group may not be both here and in group_ids/levels (422 conflicting_group). Ignored for every other resource type.",
+            "title": "Remove Group Ids"
+          },
+          "users": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ShareUser"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Artifacts only: desired end state of the direct (per-person) grants, each an email plus a level. Omitted = leave people untouched; [] = remove every direct grant. Ignored for every other resource type.",
+            "title": "Users"
           }
         },
         "title": "SetSharesRequest",
@@ -18111,6 +20386,28 @@
       },
       "SettingsUpdate": {
         "properties": {
+          "chat_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Agent Id"
+          },
+          "chat_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Enabled"
+          },
           "comments_open": {
             "anyOf": [
               {
@@ -18133,6 +20430,50 @@
             ],
             "title": "Comments Visible"
           },
+          "expires_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "expiry_remind_editors": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Remind Editors"
+          },
+          "expiry_reminder_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Agent Id"
+          },
+          "expiry_reminder_days": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expiry Reminder Days"
+          },
           "instance_audience": {
             "anyOf": [
               {
@@ -18148,6 +20489,17 @@
             ],
             "title": "Instance Audience"
           },
+          "presentation": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Presentation"
+          },
           "reader_menu": {
             "anyOf": [
               {
@@ -18158,6 +20510,20 @@
               }
             ],
             "title": "Reader Menu"
+          },
+          "reader_menu_hidden": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Menu Hidden"
           },
           "readership_enabled": {
             "anyOf": [
@@ -18297,6 +20663,20 @@
             "title": "Resource Type",
             "type": "string"
           },
+          "users": {
+            "anyOf": [
+              {
+                "items": {
+                  "$ref": "#/components/schemas/ShareUserOut"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Users"
+          },
           "visibility": {
             "description": "private | shared | workspace",
             "title": "Visibility",
@@ -18332,6 +20712,65 @@
           "is_everyone"
         ],
         "title": "ShareTargetResponse",
+        "type": "object"
+      },
+      "ShareUser": {
+        "properties": {
+          "email": {
+            "title": "Email",
+            "type": "string"
+          },
+          "level": {
+            "description": "\"read\"|\"contribute\"|\"manage\", or \"reader\"|\"commenter\"|\"editor\"",
+            "title": "Level",
+            "type": "string"
+          }
+        },
+        "required": [
+          "email",
+          "level"
+        ],
+        "title": "ShareUser",
+        "type": "object"
+      },
+      "ShareUserOut": {
+        "properties": {
+          "email": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Email"
+          },
+          "level": {
+            "title": "Level",
+            "type": "string"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "level"
+        ],
+        "title": "ShareUserOut",
         "type": "object"
       },
       "SheetPreview": {
@@ -19817,6 +22256,157 @@
           }
         },
         "title": "TagsUpdate",
+        "type": "object"
+      },
+      "TelemetryHeadersBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "TelemetryHeadersBody",
+        "type": "object"
+      },
+      "TelemetryHeadersStatus": {
+        "properties": {
+          "has_value": {
+            "title": "Has Value",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "has_value"
+        ],
+        "title": "TelemetryHeadersStatus",
+        "type": "object"
+      },
+      "TelemetryStatus": {
+        "properties": {
+          "backlog": {
+            "title": "Backlog",
+            "type": "integer"
+          },
+          "enabled": {
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "endpoint_host": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Endpoint Host"
+          },
+          "headers_set": {
+            "title": "Headers Set",
+            "type": "boolean"
+          },
+          "last_error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error"
+          },
+          "last_success_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Success At"
+          },
+          "oldest_pending_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Oldest Pending At"
+          },
+          "paused": {
+            "title": "Paused",
+            "type": "boolean"
+          },
+          "rejected_records": {
+            "default": 0,
+            "title": "Rejected Records",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "enabled",
+          "endpoint_host",
+          "headers_set",
+          "backlog",
+          "oldest_pending_at",
+          "last_success_at",
+          "last_error",
+          "paused"
+        ],
+        "title": "TelemetryStatus",
+        "type": "object"
+      },
+      "TelemetryTestResult": {
+        "properties": {
+          "duration_ms": {
+            "title": "Duration Ms",
+            "type": "integer"
+          },
+          "error": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Error"
+          },
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          },
+          "status_code": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status Code"
+          }
+        },
+        "required": [
+          "status_code",
+          "ok",
+          "error",
+          "duration_ms"
+        ],
+        "title": "TelemetryTestResult",
         "type": "object"
       },
       "TemplatePreviewRequest": {
@@ -22426,7 +25016,14 @@
                 "type": "null"
               }
             ],
+            "description": "Live-data bundle for this version. Omitted or null keeps the base version's bundle (carried forward unchanged); [] removes it; a list replaces it.",
             "title": "Queries"
+          },
+          "require_head": {
+            "default": false,
+            "description": "Refuse with 409 base_not_head (naming head_version) when base_version is no longer the latest version \u2014 for edits that must not overwrite a publish that landed meanwhile. Off by default: a non-head base is otherwise accepted.",
+            "title": "Require Head",
+            "type": "boolean"
           },
           "summary": {
             "anyOf": [
@@ -23110,14 +25707,88 @@
         "title": "WatchSurfaces",
         "type": "object"
       },
+      "WebJourneySampleIn": {
+        "additionalProperties": false,
+        "properties": {
+          "duration_ms": {
+            "maximum": 600000.0,
+            "minimum": 0.0,
+            "title": "Duration Ms",
+            "type": "number"
+          },
+          "journey": {
+            "enum": [
+              "chat_load",
+              "chat_new",
+              "chat_open",
+              "chat_first_token"
+            ],
+            "title": "Journey",
+            "type": "string"
+          },
+          "layout_shift": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Layout Shift",
+            "type": "number"
+          },
+          "long_task_ms": {
+            "maximum": 600000.0,
+            "minimum": 0.0,
+            "title": "Long Task Ms",
+            "type": "number"
+          },
+          "long_tasks": {
+            "maximum": 10000.0,
+            "minimum": 0.0,
+            "title": "Long Tasks",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "journey",
+          "duration_ms",
+          "long_tasks",
+          "long_task_ms",
+          "layout_shift"
+        ],
+        "title": "WebJourneySampleIn",
+        "type": "object"
+      },
+      "WebJourneySamplesIn": {
+        "additionalProperties": false,
+        "properties": {
+          "samples": {
+            "items": {
+              "$ref": "#/components/schemas/WebJourneySampleIn"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Samples",
+            "type": "array"
+          }
+        },
+        "required": [
+          "samples"
+        ],
+        "title": "WebJourneySamplesIn",
+        "type": "object"
+      },
       "WebhookCreate": {
         "properties": {
           "events": {
-            "items": {
-              "type": "string"
-            },
-            "title": "Events",
-            "type": "array"
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Events"
           },
           "url": {
             "title": "Url",
@@ -23125,8 +25796,7 @@
           }
         },
         "required": [
-          "url",
-          "events"
+          "url"
         ],
         "title": "WebhookCreate",
         "type": "object"
@@ -24916,7 +27586,7 @@
     },
     "/admin/data-packages/{package_id}": {
       "get": {
-        "description": "ONE package, end to end \u2014 what is in it, who can use it, who has it.\n\nThe package is the unit an analyst actually receives, and until this page\nexisted it was the one object in the Data section with no home: its\ncomposition was edited inside the package-grouped layout on /admin/tables,\nits sharing on /admin/data-packages, and the card's own drilldown left the\nadmin area entirely for the analyst-facing /catalog/p/<slug>. Three places,\nnone of them about the package.\n\nEverything here rides EXISTING repositories and endpoints \u2014 the page adds\nno repo method, so there is no DuckDB\u2194Postgres parity sibling to write\n(CLAUDE.md). Composition writes through ``/api/admin/data-packages/{id}\n/tables``; sharing writes the same ``/api/admin/grants`` rows a group's\nAccess tab does, so the two ends of one relationship can never disagree.\n\nThe delivery read-out is the part the product could not draw anywhere:\na grant is a PERMISSION, and the data only lands once `agnes pull` runs.\n``users.last_pull_at`` (stamped by app/api/sync.py on every human pull) is\nwhat turns \"shared with 14 people\" into \"11 of them actually have it\".",
+        "description": "ONE package, end to end \u2014 what is in it, who can use it, who has it.\n\nThe package is the unit an analyst actually receives, and until this page\nexisted it was the one object in the Data section with no home: its\ncomposition was edited inside the package-grouped layout on /admin/tables,\nits sharing on /admin/data-packages, and the card's own drilldown left the\nadmin area entirely for the analyst-facing /catalog/p/<slug>. Three places,\nnone of them about the package.\n\nEverything here rides EXISTING repositories and endpoints \u2014 the page adds\nno repo method, so there is no DuckDB\u2194Postgres parity sibling to write\n(CLAUDE.md). Composition writes through ``/api/admin/data-packages/{id}\n/tables``; sharing writes the same ``/api/admin/grants`` rows a group's\nAccess tab does, so the two ends of one relationship can never disagree.\n\nThe delivery read-out is the part the product could not draw anywhere:\na grant is a PERMISSION, and the data only lands once `agnes pull` runs.\n``users.last_pull_at`` (stamped by app/api/sync.py on every human pull) is\nwhat turns \"shared with 14 people\" into \"11 of them actually have it\".\n\nThe computation itself lives in\n`app.services.package_overview.build_package_overview` \u2014 the same\nfunction `GET /api/admin/data-packages/{pkg_id}/overview` calls \u2014 so the\ntwo surfaces can never drift. This handler only resolves the query\nstring, 404s on a missing package, and maps the typed result back onto\nthe template's existing context keys (`pkg`, `preview_ctx`, `group_ctx`,\n\u2026) so the Jinja template itself needed no change.",
         "operationId": "admin_package_detail_admin_data_packages__package_id__get",
         "parameters": [
           {
@@ -29134,6 +31804,128 @@
         ]
       }
     },
+    "/api/admin/artifacts/code-review/models": {
+      "get": {
+        "description": "``{provider, default_model, current_model, models: [{id, label}],\nsource}`` \u2014 live from the provider where it can list its models,\notherwise (Vertex, or a failed listing) ``source: \"curated\"``.",
+        "operationId": "code_review_models_api_admin_artifacts_code_review_models_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeReviewModelsResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Code Review Models",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/admin/artifacts/code-review/test": {
+      "post": {
+        "description": "One tiny real call with ``model`` (empty = the AI settings' model)\nthrough the review's own client path. Always ``200``; ``ok`` and a\nplain-language ``detail`` say how it went.",
+        "operationId": "test_code_review_model_api_admin_artifacts_code_review_test_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CodeReviewModelTestBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CodeReviewModelTestResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Test Code Review Model",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/admin/artifacts/gc": {
       "post": {
         "description": "Enqueue the three artifacts GC job kinds.\n\nSelf-gates on ``artifacts.enabled``: when the feature switch is off\nthis is a no-op 200 rather than queuing jobs nothing will ever look at\n(or, on an instance with no artifacts bucket configured at all, jobs\nthat would just fail every retry \u2014 see ``src.artifacts.store\n.artifacts_object_store``'s ``ArtifactsStoreUnavailable``). The\ndaily scheduler tuple hits this same route, so the self-gate also keeps\na disabled instance's scheduler quiet without a separate check there.\n\nReturns ``{\"status\": \"queued\", \"jobs\": {<kind>: <job_id>, ...}}`` on a\nfresh enqueue (idempotency-keyed per kind+day, so a burst of manual\ntriggers on the same day coalesces rather than piling up duplicate\nsweeps), or ``{\"status\": \"skipped\", \"reason\": \"artifacts_disabled\"}``\nwhen the switch is off.",
@@ -29367,6 +32159,277 @@
         ]
       }
     },
+    "/api/admin/artifacts/usage-telemetry/headers": {
+      "delete": {
+        "operationId": "delete_telemetry_headers_api_admin_artifacts_usage_telemetry_headers_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Telemetry Headers",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "get": {
+        "description": "Presence only \u2014 never a value.",
+        "operationId": "get_telemetry_headers_api_admin_artifacts_usage_telemetry_headers_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetryHeadersStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Telemetry Headers",
+        "tags": [
+          "artifacts"
+        ]
+      },
+      "put": {
+        "description": "Store (or rotate) the vault row. Write-only \u2014 ``value`` is never\nechoed back or logged.\n\nParsed and validated BEFORE storing (``src.artifacts.usage_telemetry.\nvalidate_headers``): a non-token key, or a key/value containing a\ncontrol character (CR, LF, NUL, ...) \u2014 e.g. a pasted ``%0D%0A`` that\n``parse_otlp_headers`` decodes back to a real CRLF \u2014 is refused with a\ngeneric 422 rather than ever being stored. See\n``src/artifacts/usage_telemetry.py``'s module docstring for why: an\nunsafe value stored here would otherwise resurface, quoted verbatim by\nthe underlying HTTP client's own error, in ``/test``'s response,\n``/status``'s ``last_error`` and the admin page.",
+        "operationId": "set_telemetry_headers_api_admin_artifacts_usage_telemetry_headers_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TelemetryHeadersBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Telemetry Headers",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/admin/artifacts/usage-telemetry/status": {
+      "get": {
+        "description": "Delivery health: whether the feature is on, the endpoint's host\n(never the full URL \u2014 a query string on a collector URL could carry a\ntoken), whether auth headers are set, and the outbox/state numbers.",
+        "operationId": "telemetry_status_api_admin_artifacts_usage_telemetry_status_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetryStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Telemetry Status",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/admin/artifacts/usage-telemetry/test": {
+      "post": {
+        "description": "Send ONE synthetic OTLP record now and report how the receiver took\nit \u2014 ``200`` whether or not the receiver accepted it, mirroring\n``ArtifactsService.send_test_webhook``'s contract (the result IS the\nanswer, never an API error). A passing test clears any recorded\ndelivery error and un-pauses the flush worker (Task 5).",
+        "operationId": "send_telemetry_test_api_admin_artifacts_usage_telemetry_test_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TelemetryTestResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Send Telemetry Test",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/admin/artifacts/{artifact_id}/code-review": {
       "post": {
         "description": "An admin's decision on ONE version's viewer data (the head by\ndefault): ``approve`` releases it despite the security review (\"approve\nanyway\" \u2014 also the only way to release a version when no model is\nconfigured or the check is off), ``revoke`` holds it again. Bound to the\nversion's content; a reason is required and stored on the version. The\nversion's publisher must still be an approved live-data author for data\nto flow \u2014 that rule is not overridden here.",
@@ -29444,6 +32507,7 @@
     },
     "/api/admin/artifacts/{artifact_id}/transfer-ownership": {
       "post": {
+        "description": "Hand an artifact to another user (spec \u00a71 API, Ownership transfer).\n\nSerialised with sharing on the artifact's reach lock, and the row is\nre-read under it \u2014 so a share that was authorised against the old owner\nand a transfer can never interleave. Grants survive; the new owner's own\ndirect grant is dropped (ownership supersedes it), the live-data audience\nis re-validated for the new owner, and ``share_generation`` moves in the\nsame transaction so no data token minted under the old owner outlives it.",
         "operationId": "transfer_ownership_api_admin_artifacts__artifact_id__transfer_ownership_post",
         "parameters": [
           {
@@ -30704,6 +33768,62 @@
         ]
       }
     },
+    "/api/admin/data-packages/overview": {
+      "get": {
+        "description": "Typed read model for the admin index \u2014 every Data Package and Memory\nDomain with its sharing, plus the distributable tables no package carries.\nThe exact computation /admin/data-packages renders, as JSON.\n\nDeclared ahead of ``GET /{pkg_id}`` so the literal segment is never read\nas a package id.",
+        "operationId": "get_data_packages_overview_api_admin_data_packages_overview_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataPackagesOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Data Packages Overview",
+        "tags": [
+          "data-packages"
+        ]
+      }
+    },
     "/api/admin/data-packages/{pkg_id}": {
       "delete": {
         "description": "v54: soft delete \u2014 sets ``deleted_at`` instead of hard-removing the\nrow, so the junction (``data_package_tables``) + any resource_grants\nsurvive intact for the undo flow (POST /restore). Hard delete is\navailable via ``repo.hard_delete`` but not currently exposed.",
@@ -30889,6 +34009,119 @@
           }
         },
         "summary": "Update Data Package",
+        "tags": [
+          "data-packages"
+        ]
+      }
+    },
+    "/api/admin/data-packages/{pkg_id}/overview": {
+      "get": {
+        "description": "Typed read model for ONE package \u2014 the exact computation\n/admin/data-packages/{pkg_id} renders, as JSON.\n\nDeclared ahead of ``GET /{pkg_id}`` so the more specific path always\nwins; FastAPI's own routing already only matches a single unslashed\nsegment against ``{pkg_id}``, but a suffix route stays above its\nsingle-segment sibling as the readable, order-independent choice.",
+        "operationId": "get_data_package_overview_api_admin_data_packages__pkg_id__overview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pkg_id",
+            "required": true,
+            "schema": {
+              "title": "Pkg Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User"
+            }
+          },
+          {
+            "in": "query",
+            "name": "group",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackageOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Data Package Overview",
         "tags": [
           "data-packages"
         ]
@@ -38595,6 +41828,297 @@
         ]
       }
     },
+    "/api/admin/processes/restart": {
+      "post": {
+        "description": "Ask every process serving ``target`` to restart itself.\n\nAnswers at once; each targeted process restarts within about ten\nseconds (the scheduler within one tick) through its normal graceful\nshutdown. ``429 restart_cooldown`` when the same target was requested in\nthe last two minutes.",
+        "operationId": "request_restart_api_admin_processes_restart_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestartBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestartCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Request Restart",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/processes/restart-signal": {
+      "get": {
+        "description": "The scheduler's poll: the newest request for ``target`` after\n``after`` (its baseline), plus the newest id overall for a first\nbaseline.",
+        "operationId": "restart_signal_api_admin_processes_restart_signal_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "enum": [
+                "scheduler",
+                "worker",
+                "api",
+                "gateway"
+              ],
+              "title": "Target",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "After",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestartSignal"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restart Signal",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/processes/restarts": {
+      "get": {
+        "description": "Recent restart requests with each process's answer, newest first.",
+        "operationId": "list_restarts_api_admin_processes_restarts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestartList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Restarts",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/processes/restarts/{request_id}/ack": {
+      "post": {
+        "description": "Record a process's answer to a request (used by the scheduler, which\nhas no database connection of its own).",
+        "operationId": "ack_restart_api_admin_processes_restarts__request_id__ack_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AckBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AckResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ack Restart",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/prompts/iwt-files": {
       "get": {
         "description": "Repo-root-relative bindable file list from the synced IWT clone, for the\nbind-git picker (#622 Slice 3). Returns ``files == []`` (200, not 404) when\nIWT is unconfigured \u2014 the UI disables git mode in that case. Every path\nreturned is a valid ``bind-git`` input (load-bearing invariant). One\nendpoint for both cards: the file set is the same repo; the front-end\npre-selects ``suggested[kind]`` per card.\n\nAdmin-web-only (no analyst CLI/MCP analogue) \u2192 EXEMPT in the triple-surface\ngate, alongside the other ``/api/admin/prompts/*`` routes.",
@@ -41029,7 +44553,7 @@
     },
     "/api/admin/run-retention-prune": {
       "post": {
-        "description": "Trigger the opt-in retention sweep for ``sync_history``,\n``llm_usage``, ``agent_scope_snapshots``, and ``llm_calls``.\n\nWraps :func:`src.audit_retention.run_retention_sweep`. The scheduler\nservice hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as\n``run-audit-prune``); admins can also run it on demand.\n\nEvery trail's window comes from ``retention.<trail>_days`` in\n``instance.yaml`` and defaults to 0 (keep forever) \u2014 nothing is pruned\nuntil an admin explicitly sets a window. ``audit_log`` has its own\nstandalone job (``run-audit-prune`` above, unchanged); ``usage_events``\nkeeps its own standalone job (``POST /api/admin/usage/prune``) \u2014 see\n``src/audit_retention.py``'s module docstring for why those two aren't\nfolded into this sweep. ``llm_calls`` is Postgres-only (the LLM\nobservability ledger, design 2026-09-08); its pruner reports nothing\npruned on a DuckDB-backed instance rather than raising.",
+        "description": "Trigger the opt-in retention sweep for ``sync_history``,\n``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``, and\n``web_journeys``.\n\nWraps :func:`src.audit_retention.run_retention_sweep`. The scheduler\nservice hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as\n``run-audit-prune``); admins can also run it on demand.\n\nEvery trail's window comes from ``retention.<trail>_days`` in\n``instance.yaml``. It defaults to 0 (keep forever) \u2014 nothing is pruned\nuntil an admin explicitly sets a window \u2014 except ``web_journeys``, which\ndefaults to 90 days: its rows hold only timings, never content or a\nuser id, so a bounded default is the safer one. ``audit_log`` has its own\nstandalone job (``run-audit-prune`` above, unchanged); ``usage_events``\nkeeps its own standalone job (``POST /api/admin/usage/prune``) \u2014 see\n``src/audit_retention.py``'s module docstring for why those two aren't\nfolded into this sweep. ``llm_calls`` is Postgres-only (the LLM\nobservability ledger, design 2026-09-08); its pruner reports nothing\npruned on a DuckDB-backed instance rather than raising.",
         "operationId": "run_retention_prune_api_admin_run_retention_prune_post",
         "parameters": [
           {
@@ -49140,7 +52664,7 @@
     },
     "/api/admin/sharepoint/extraction/runs/{run_id}/cancel": {
       "post": {
-        "description": "Force-close a run the cooperative Stop cannot reach \u2014 a crawl whose\nloop is genuinely stuck (no I/O yielding, never reaching a checkpoint)\nnever observes ``config.extraction.stop_requested_at`` either, so the\nrun stays ``running`` with an ever-extending lease until an operator\nintervenes by hand (the 2026-09-02 incident this endpoint answers: two\nmanual SQL updates and a re-trigger to end one dead crawl).\n\nCancel = stop + force-close, reusing rather than duplicating the\ncooperative path:\n\n1. :func:`connectors.sharepoint.crawler.request_stop` \u2014 the SAME signal\n   the Stop button sets. If the crawl loop is merely slow (not truly\n   stuck), it notices at its next checkpoint and exits cleanly on its\n   own, exactly like a normal stop.\n2. The owning job (when known) is force-finalized to ``failed`` via\n   ``JobsRepository.cancel``/``JobsPgRepository.cancel`` \u2014 an\n   admin-initiated override that needs no lease token (the admin never\n   claimed the job). Clearing the lease is what stops the worker's\n   heartbeat loop on its own: the next ``heartbeat()`` call re-checks\n   ``status = 'running'``, finds it false, returns ``False``, and\n   ``app/worker/runtime.py``'s ``_heartbeat_loop`` stops extending \u2014\n   no separate mechanism needed on the worker side. A zombie handler\n   thread may keep running a while longer (Python cannot force-kill a\n   thread), but its eventual ``complete()``/``fail()`` call carries the\n   now-stale lease token and is a guaranteed no-op against the state\n   this call just wrote \u2014 the same reclaim-race guard every stale\n   worker call already respects.\nA zombie handler that keeps running past this call is bounded by the\nconnection's run generation, not by this call: the NEXT trigger claims\na new one and the zombie raises ``CrawlSuperseded`` at its next\ncheckpoint (``connectors.sharepoint.crawler.claim_run_generation`` \u2014\nissue #2333). Until such a trigger arrives it is the cooperative flag\nset in step 1 that stops it, exactly as for an ordinary stop.\n\n3. The ``extraction_runs`` row is closed HERE, immediately, as\n   ``interrupted`` with ``interrupted_reason: \"cancelled\"`` \u2014 never\n   waiting on the crawl to notice, because a genuinely stuck loop might\n   not. Whatever the last checkpoint recorded stays exactly what it\n   recorded; only the outcome and the finish timestamp change. Resumable\n   by the same rule every ``interrupted`` run is (:func:`_is_resumable`):\n   the per-item state on disk is durable as of the last checkpoint\n   regardless of how the run ended.\n\n``404 run_not_found`` for an unknown run id. ``409 run_not_active`` when\nthe run's STORED status is not ``running`` \u2014 a finished run (including\none already cancelled) is not cancellable again; the caller sees the\ncurrent state in the error body rather than a silent no-op. Returns\n``{connection_id, ...}`` where the rest is the run's new projection\n(:func:`_run_out`), the same shape every other run read in this module\nreturns, so the caller can repaint immediately without a second fetch.\n\nHandler writes its own audit row (more than the fallback middleware\ncould say: the connection id, the job id, and whether a job was\nactually force-finalized vs. there being none to touch) \u2014 see\n``sharepoint_extraction_run.cancel`` in ``src/audit_events.py``.",
+        "description": "Force-close a run the cooperative Stop cannot reach \u2014 a crawl whose\nloop is genuinely stuck (no I/O yielding, never reaching a checkpoint)\nnever observes ``config.extraction.stop_requested_at`` either, so the\nrun stays ``running`` with an ever-extending lease until an operator\nintervenes by hand (the 2026-09-02 incident this endpoint answers: two\nmanual SQL updates and a re-trigger to end one dead crawl).\n\nCancel = stop + force-close, reusing rather than duplicating the\ncooperative path:\n\n1. :func:`connectors.sharepoint.crawler.request_stop` \u2014 the SAME signal\n   the Stop button sets. If the crawl loop is merely slow (not truly\n   stuck), it notices at its next checkpoint and exits cleanly on its\n   own, exactly like a normal stop.\n2. The owning job (when known) is force-finalized to ``failed`` via\n   ``JobsRepository.cancel``/``JobsPgRepository.cancel`` \u2014 an\n   admin-initiated override that needs no lease token (the admin never\n   claimed the job). Clearing the lease is what stops the worker's\n   heartbeat loop on its own: the next ``heartbeat()`` call re-checks\n   ``status = 'running'``, finds it false, returns ``False``, and\n   ``app/worker/runtime.py``'s ``_heartbeat_loop`` stops extending \u2014\n   no separate mechanism needed on the worker side. A zombie handler\n   thread may keep running a while longer (Python cannot force-kill a\n   thread), but its eventual ``complete()``/``fail()`` call carries the\n   now-stale lease token and is a guaranteed no-op against the state\n   this call just wrote \u2014 the same reclaim-race guard every stale\n   worker call already respects.\nA zombie handler that keeps running past this call is bounded by the\nconnection's run generation, not by this call: the NEXT trigger claims\na new one and the zombie raises ``CrawlSuperseded`` at its next\ncheckpoint (``connectors.sharepoint.crawler.claim_run_generation`` \u2014\nissue #2333). Until such a trigger arrives it is the cooperative flag\nset in step 1 that stops it, exactly as for an ordinary stop.\n\n3. The ``extraction_runs`` row is closed HERE, immediately, as\n   ``interrupted`` with ``interrupted_reason: \"cancelled\"`` \u2014 never\n   waiting on the crawl to notice, because a genuinely stuck loop might\n   not. Whatever the last checkpoint recorded stays exactly what it\n   recorded; only the outcome and the finish timestamp change. Resumable\n   by the same rule every ``interrupted`` run is (:func:`_is_resumable`):\n   the per-item state on disk is durable as of the last checkpoint\n   regardless of how the run ended.\n\n4. Before step 3 closes the row \u2014 for a top-level run (sharded or still\n   planning) \u2014 every queued/running\n   ``corpus-extraction-shard`` job naming it is force-finalized too and its\n   still-running child rows closed\n   (:func:`connectors.sharepoint.crawler.cancel_shard_children`, #2954) \u2014 a\n   shard stuck in one file otherwise keeps every later trigger refused.\n\n``404 run_not_found`` for an unknown run id. ``503\nshard_cancel_incomplete`` when a shard job could not be cancelled: the\nparent is left ``running`` so a repeat can finish the job. A run whose\nSTORED status is no longer ``running`` but that still owns live shard\njobs (a repeat after that 503, once the planner closed the parent on the\nstop flag) has them swept and answers ``200`` (or ``503`` again).\n``409 run_not_active`` only when the run is closed AND nothing is left\nto sweep \u2014 a finished run (including one already cancelled) is not\ncancellable again; the caller sees the current state in the error body\nrather than a silent no-op. Returns\n``{connection_id, ...}`` where the rest is the run's new projection\n(:func:`_run_out`), the same shape every other run read in this module\nreturns, so the caller can repaint immediately without a second fetch.\n\nHandler writes its own audit row (more than the fallback middleware\ncould say: the connection id, the job id, and whether a job was\nactually force-finalized vs. there being none to touch) \u2014 see\n``sharepoint_extraction_run.cancel`` in ``src/audit_events.py``.",
         "operationId": "cancel_extraction_run_api_admin_sharepoint_extraction_runs__run_id__cancel_post",
         "parameters": [
           {
@@ -52933,6 +56457,72 @@
         ]
       }
     },
+    "/api/admin/telemetry/web-journeys": {
+      "get": {
+        "description": "Aggregated p50/p75/p95 (plus mean long-task count, p95 long-task time,\nand p75 layout shift) per client-measured web-chat journey \u2014 the server\nside of #2951 phase 1. No per-caller row is ever readable here, only the\nper-journey aggregate the repository computes. Postgres-backed instances\nonly (typed 501 otherwise, since the repo dependency above is resolved\nbefore ``window`` is even validated).",
+        "operationId": "web_journeys_api_admin_telemetry_web_journeys_get",
+        "parameters": [
+          {
+            "description": "1d|7d|30d",
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": "7d",
+              "description": "1d|7d|30d",
+              "title": "Window",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Web Journeys",
+        "tags": [
+          "admin-telemetry"
+        ]
+      }
+    },
     "/api/admin/upgrade-freeze": {
       "delete": {
         "description": "Lift the freeze immediately (idempotent). 204 per the API design\nrules \u2014 the post-delete state is a GET away and always \"no freeze\".",
@@ -54542,7 +58132,7 @@
     },
     "/api/artifacts": {
       "get": {
-        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, ``403``\notherwise). ``q`` searches title, owner name/email, the caller's own\ntags and the head version's summary and keywords; ``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``.",
+        "description": "One page of the caller's artifacts list.\n\n``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a\nCommenter/Editor role or instance-wide visibility, not owned), ``all``\n(both \u2014 the default), ``instance`` (every artifact; admins only, ``403``\notherwise). ``q`` searches title, owner name/email, the caller's own\ntags and the head version's summary and keywords; ``tag`` filters to one\nof the caller's tags, ``keyword`` to one keyword of the head version.\n``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only\nORs an owner name/email substring in with other fields) \u2014 an unknown id,\nor one whose artifacts are not visible to the caller, returns the same\nempty page as any other filter that matches nothing, never a 404.\nEach row adds ``owner_name``, ``owner_email``, ``via_group_ids``,\n``open_comments``, ``opens_total``/``opens_unique``\n(``null`` unless readership is on and the caller may see it),\n``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``.",
         "operationId": "list_artifacts_api_artifacts_get",
         "parameters": [
           {
@@ -54631,6 +58221,23 @@
                 }
               ],
               "title": "Keyword"
+            }
+          },
+          {
+            "in": "query",
+            "name": "owner",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "maxLength": 200,
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Owner"
             }
           },
           {
@@ -54872,6 +58479,83 @@
           }
         },
         "summary": "Resolve Share Id",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
+    "/api/artifacts/people": {
+      "get": {
+        "description": "Type-ahead search backing the \"Add person\" sharing picker (spec \u00a71).\n\nAny signed-in human. Gated on ``artifacts.enabled`` like\n``mint_embed_codes`` above (``404 artifacts_disabled`` when the feature\nis off) rather than through ``_service`` \u2014 this route needs no artifact\nservice, only ``users_repo()``, which fails clean with the typed ``501``\non a DuckDB-backed instance on its own. ``q`` must be 2-64 characters\nafter trimming, else ``422 invalid_query``. ``limit`` defaults to and is\ncapped at 10. CLI and MCP callers add a person by email directly and\nnever need this endpoint \u2014 see the ``_EXEMPT`` entry in\n``tests/test_documentation_api_triple_surface.py``.",
+        "operationId": "search_people_api_artifacts_people_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": true,
+            "schema": {
+              "title": "Q",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 10,
+              "maximum": 10,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactPeopleSearchResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Search People",
         "tags": [
           "artifacts"
         ]
@@ -55685,6 +59369,116 @@
         ]
       }
     },
+    "/api/artifacts/{artifact_id}/content": {
+      "get": {
+        "description": "One version's text, paged \u2014 the read surface an agent (MCP tool /\nCLI, later tasks) answers a question about the document from.\n\n``representation=\"agent\"`` (default) is the author's own Markdown when\nthere is one, else a Markdown/plain-text conversion \u2014 never raw markup\nto execute. ``\"source\"`` is the retained source verbatim and needs at\nleast Editor (``manage``) access, same as the export/source routes.\nCharges the per-artifact-per-client hourly export counter under the\ncaller's id \u2014 one unit per version and representation per hour,\nwhatever the ``offset`` \u2014 and only once the version is known to exist.\n\n``{artifact_id}`` is the internal id or the share id. Besides a grant, a\nsigned-in person may read a ``public`` link they hold no grant for,\nexactly as the reader host does \u2014 but only when addressing it by its\nCURRENT share id, so \"Rotate link\" cuts them off here too\n(``agent_read_level``).",
+        "operationId": "get_content_api_artifacts__artifact_id__content_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Version"
+            }
+          },
+          {
+            "in": "query",
+            "name": "representation",
+            "required": false,
+            "schema": {
+              "default": "agent",
+              "enum": [
+                "agent",
+                "source"
+              ],
+              "title": "Representation",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 40000,
+              "maximum": 200000,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactContentResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Content",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/{artifact_id}/data": {
       "get": {
         "description": "Manifest + current snapshots for scripts (CLI/MCP), main-origin \u2014\nthe reader-host counterpart lives under ``/_pub/p/{share_id}/data``.\n``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs\nto one reader's own refresh, which this route \u2014 caller-agnostic by\n``require_artifact_level`` \u2014 has no single viewer identity for.\n\nA ``shared`` artifact answers only while its backing account's audience\ncovers the artifact's current audience \u2014 the same rule the reader host's\ndata token enforces (``409 audience_exceeded`` otherwise).",
@@ -55915,6 +59709,71 @@
         ]
       }
     },
+    "/api/artifacts/{artifact_id}/data/{name}": {
+      "get": {
+        "description": "One published query's current result, as the CALLER would see it.\n\nDeclared after ``/data``/``/data/refresh`` so a literal path segment is\nnever mistaken for a query ``name``. Mirrors the reader host's\n``/data/{name}`` gate: a ``shared`` artifact answers only while its\nbacking account's audience still covers the current sharing (``409\naudience_exceeded``); a ``viewer``-mode query answers as the caller's own\nheld/cached result, and a held security check refuses with ``409``\n(``src/artifacts/code_review.py::hold_error``) before anything runs. A\n``viewer``-mode caller's FIRST read (no cached result for them yet)\ncomputes that caller's own rows on the spot rather than answering ``404``\n\u2014 it runs the artifact's queries as the caller, subject to the same\nrefresh cooldown and daily refresh cap a manual refresh is (``409`` once\nthe daily cap is exhausted). ``artifact.data_mode == \"none\"`` is ``409\ndata_disabled``; an unknown query ``name`` is ``404 no_such_query``; a\nknown query with genuinely no result (after the compute-on-read above has\nhad its chance) is ``404 no_snapshot``. The result's ``error`` field\ncarries a failed or entitlement-denied query's message \u2014 such a query\nstill answers ``200`` with its rows emptied out, which without ``error``\nwould read indistinguishably from \"the query ran and found nothing\".",
+        "operationId": "get_data_query_api_artifacts__artifact_id__data__name__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "name",
+            "required": true,
+            "schema": {
+              "title": "Name",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ArtifactQueryResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Data Query",
+        "tags": [
+          "artifacts"
+        ]
+      }
+    },
     "/api/artifacts/{artifact_id}/diff/{spec}": {
       "get": {
         "operationId": "diff_versions_api_artifacts__artifact_id__diff__spec__get",
@@ -55996,9 +59855,18 @@
     },
     "/api/artifacts/{artifact_id}/embed-codes": {
       "post": {
-        "description": "One-time codes that let the compare modal frame ``/v/{n}/embed``.\n\nThe modal lives on this origin and frames the READER host. A browser does\nnot send the reader host's ``pub_session`` cookie into a frame whose\ntop-level page is another site, so without this an instance-only artifact\ncould only ever show the embed gate there. Each code is:\n\n* single-use (the reader host redeems it with a get-and-delete),\n* alive for ``EMBED_CODE_TTL_SECONDS`` (120 s),\n* bound to this artifact, ONE version, the caller and the reader host,\n  and read-only (the embed has no menu, no data token, no write route);\n* stored hashed (``embed_code_key``) and never logged.\n\nThe reader host re-checks the caller's CURRENT access and that the\nartifact is not trashed when the code is spent, so a code outlives\nneither a revoked grant nor the bin. Each code is also bound to the\ncredential that minted it, its issue time and the view-as mode\n(``origin_binding``): a logout, a deactivation or a view-as change before\nit is spent leaves it opening nothing. Only a live version is codeable;\nanything else answers ``404 version_not_found``, like an unknown number.\nA UI helper only: an agent or a script reads a version through\n``/versions/{n}`` or the reader host with its own credentials.",
+        "description": "One-time codes that let this origin frame ``/v/{n}/embed``.\n\nThe compare modal and the companion page live on this origin and frame\nthe READER host. A browser does not send the reader host's\n``pub_session`` cookie into a frame whose top-level page is another\nsite, so without this an instance-only artifact could only ever show the\nembed gate there. Each code is:\n\n* single-use (the reader host redeems it with a get-and-delete),\n* alive for ``EMBED_CODE_TTL_SECONDS`` (120 s),\n* bound to this artifact, ONE version, the caller, the reader host and\n  its ``purpose``, and read-only (no menu, no write route; a data token\n  only in ask mode, and a read-only one);\n* stored hashed (``embed_code_key``) and never logged.\n\n``purpose`` is ``embed`` (the compare modal's read-only preview, the\ndefault) or ``ask``: the companion page's frame, which the reader host\nrenders with the reading page's live-data tail and the selection helper\n\u2014 see ``version_embed``. An ``ask`` code names exactly one version and\npasses ``_ask_embed_allowed`` (``409 artifact_chat_disabled`` otherwise).\n\nThe reader host re-checks the caller's CURRENT access and that the\nartifact is not trashed when the code is spent, so a code outlives\nneither a revoked grant nor the bin. Each code is also bound to the\ncredential that minted it, its issue time and the view-as mode\n(``origin_binding``): a logout, a deactivation or a view-as change before\nit is spent leaves it opening nothing. Only a live version is codeable;\nanything else answers ``404 version_not_found``, like an unknown number.\nA UI helper only: an agent or a script reads a version through\n``/versions/{n}`` or the reader host with its own credentials.\n\n``artifact_id`` is the internal id for ``embed``; for ``ask`` it may also\nbe the current share id (``_embed_read_ctx``).",
         "operationId": "mint_embed_codes_api_artifacts__artifact_id__embed_codes_post",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -58668,6 +62536,25 @@
             }
           },
           {
+            "description": "With profile=artifact-companion: the bound artifact version the conversation is about",
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With profile=artifact-companion: the bound artifact version the conversation is about",
+              "title": "Version"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -59113,6 +63000,198 @@
           }
         },
         "summary": "List Session Files",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/chat/sessions/{chat_id}/files/deck": {
+      "get": {
+        "description": "Render a deck's slides to images, or report the render's progress.\n\nThe first call reads the file, hashes it, and starts a background render;\npolls that pass the returned ``key`` skip the read while it is rendering.",
+        "operationId": "deck_preview_manifest_api_chat_sessions__chat_id__files_deck_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Session-relative file path, as returned by the listing.",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "description": "Session-relative file path, as returned by the listing.",
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "description": "The key a previous call returned; lets a poll skip re-reading the file while it renders.",
+            "in": "query",
+            "name": "key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "pattern": "^[0-9a-f]{64}$",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "The key a previous call returned; lets a poll skip re-reading the file while it renders.",
+              "title": "Key"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeckPreviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Deck Preview Manifest",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/chat/sessions/{chat_id}/files/deck/slide": {
+      "get": {
+        "description": "One rendered slide. Only for a key the caller resolved through a deck they own.",
+        "operationId": "deck_preview_slide_api_chat_sessions__chat_id__files_deck_slide_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "Session-relative file path of the deck.",
+            "in": "query",
+            "name": "path",
+            "required": true,
+            "schema": {
+              "description": "Session-relative file path of the deck.",
+              "title": "Path",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "key",
+            "required": true,
+            "schema": {
+              "pattern": "^[0-9a-f]{64}$",
+              "title": "Key",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "n",
+            "required": true,
+            "schema": {
+              "maximum": 60,
+              "minimum": 1,
+              "title": "N",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "image/png": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "One rendered slide."
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Deck Preview Slide",
         "tags": [
           "chat"
         ]
@@ -59751,6 +63830,71 @@
         ]
       }
     },
+    "/api/chat/sessions/{chat_id}/open-in-full-chat": {
+      "post": {
+        "description": "Copy an ``artifact-companion`` conversation into a NEW full-policy\n``artifact-discuss`` session on the same artifact (Ask Agnes phase 2,\nspec \u00a711 P3): the whole transcript, verbatim, so the reader carries on\nin ``/chat`` with every tool their own chat has. The companion session\nitself is never upgraded in place \u2014 it stays what it is, bound to its\nversion, and the page can keep using it.\n\nOwner-only, and only while the companion's binding still validates\n(``validate_binding`` \u2014 the same 404/409 every companion turn answers),\nso a reader who lost the artifact, or whose artifact's chat was turned\noff, cannot use the copy as a way around the gate. The new session is\ncreated exactly as ``POST /api/chat/sessions`` creates a\n``{profile: \"artifact-discuss\", profile_context: {artifact_id}}``\nsession \u2014 the discuss context rendered as the caller (its own 404),\nthe reader's DEFAULT agent, the web surface \u2014 and then filled from the\ncompanion's rows: role, content, parts/tool calls, model and sender;\ntoken counts are NOT copied (they were spent on the companion and would\ncount against the new session's budget twice). Its sandbox sees the\nhistory through the ordinary restore context when it first spawns.\n\nPostgres-only (a companion is): the frozen DuckDB app-state backend\nanswers the typed 501.",
+        "operationId": "open_in_full_chat_api_chat_sessions__chat_id__open_in_full_chat_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenInFullChatResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Open In Full Chat",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
     "/api/chat/sessions/{chat_id}/permanent": {
       "delete": {
         "description": "Permanently delete a conversation and its messages.\n\nThe counterpart to the reversible archive above: with Archive a named state\nthe Chats page can list and undo, Delete has to mean the row is gone. The\nplain ``DELETE /sessions/{chat_id}`` keeps its long-standing soft-archive\nbehavior \u2014 every existing caller (the chat page and rail row menus) is\nunchanged.\n\nSame ownership gate (404, never 403) and the same sandbox kill first: the\nrow is about to go, so a runner still holding it would be orphaned.\n\n``require_archived=true`` is a server-side PRECONDITION for a caller whose\nown product rule is \"permanent delete only from the archived view\" \u2014 today\n`agnes chat sessions delete --permanent` (spec \u00a75.3). The route re-reads\nthe row and refuses with a typed ``409 not_archived`` when it is live, so\nthe rule survives the window between the caller's own check and this\nrequest (Devin Review on #2529: a concurrent unarchive used to make a\nclient-side check meaningless). It is opt-in rather than unconditional\nbecause the web `/chats` page deliberately offers permanent delete on LIVE\nrows too (`app/web/static/js/chats_page.js::destroy`, behind its own\ndanger confirmation) \u2014 enforcing archived-only for every caller would\nremove a shipped, intentional flow rather than close a hole.",
@@ -60254,8 +64398,66 @@
       }
     },
     "/api/chat/uploads": {
+      "get": {
+        "description": "Every upload the caller owns, across every one of their own chats.\n\nThe candidate list for the \"attach an existing upload\" picker. Scoped to\n``user[\"email\"]`` alone \u2014 never another user's files, whatever chat_id is\nlater passed to attach.",
+        "operationId": "list_chat_uploads_api_chat_uploads_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "items": {
+                    "$ref": "#/components/schemas/ChatUploadListItem"
+                  },
+                  "title": "Response List Chat Uploads Api Chat Uploads Get",
+                  "type": "array"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Chat Uploads",
+        "tags": [
+          "chat"
+        ]
+      },
       "post": {
-        "description": "Upload a file into your chat workspace.\n\nThe file lands under ``uploads/`` in your per-user workspace so it is\navailable in your next chat sandbox session (synced on spawn).\n\nArgs (multipart/form-data):\n    file: The file to upload.\n    kind: One of ``data``, ``image``, ``document``.\n    register_as_table: When ``true`` (data files only), register the file\n        as a workspace-local queryable table so ``agnes query`` can reach\n        it in-session.  Does NOT mutate the server admin table_registry.\n    table_name: Optional name for the registered table.  Defaults to the\n        filename stem (sanitized).\n\nReturns:\n    workspace_path: Workspace-relative path of the uploaded file.\n    filename: Sanitized filename on disk.\n    size_bytes: Number of bytes written.\n    kind: Echoed kind.\n    table_name: Name of the registered table (null when not registered).\n    hint: Next-step hint pointing to ``agnes query`` or the chat sandbox.\n    delivery_warning: Set when the file is too large to reach an\n        already-running engine-backed sandbox mid-conversation; null\n        otherwise (TEAG-95).",
+        "description": "Upload a file into your chat workspace.\n\nThe file lands under ``uploads/`` in your per-user workspace so it is\navailable in your next chat sandbox session (synced on spawn) \u2014 but ONLY\nin ``chat_id``'s sandbox (TEAG-212). The directory itself is still one\nflat per-user tree; ``chat_id`` records which conversation owns this\nupload, and delivery to any OTHER chat is filtered out unless the user\nexplicitly attaches it there (``POST /api/chat/uploads/{id}/attach``).\n\nArgs (multipart/form-data):\n    file: The file to upload.\n    kind: One of ``data``, ``image``, ``document``.\n    chat_id: The chat this upload is attached to. Required \u2014 an upload\n        with no owning chat is not deliverable anywhere.\n    register_as_table: When ``true`` (data files only), register the file\n        as a workspace-local queryable table so ``agnes query`` can reach\n        it in-session.  Does NOT mutate the server admin table_registry.\n    table_name: Optional name for the registered table.  Defaults to the\n        filename stem (sanitized).\n\nReturns:\n    workspace_path: Workspace-relative path of the uploaded file.\n    filename: Sanitized filename on disk.\n    size_bytes: Number of bytes written.\n    kind: Echoed kind.\n    table_name: Name of the registered table (null when not registered).\n    hint: Next-step hint pointing to ``agnes query`` or the chat sandbox.\n    delivery_warning: Set when the file is too large to reach an\n        already-running engine-backed sandbox mid-conversation; null\n        otherwise (TEAG-95).",
         "operationId": "chat_upload_api_chat_uploads_post",
         "parameters": [
           {
@@ -60314,6 +64516,81 @@
           }
         },
         "summary": "Chat Upload",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/chat/uploads/{upload_id}/attach": {
+      "post": {
+        "description": "Make an existing upload of the caller's ALSO visible in ``body.chat_id``.\n\nNo file is copied \u2014 this only widens the ``visible_chat_ids`` set on the\nexisting row. RBAC is two independent checks, both must pass:\n  - the upload must be owned by the caller (enforced by the repository);\n  - ``chat_id`` must be one of the caller's OWN chats (enforced here).\nEither mismatch is a 404, not a 403 \u2014 see ``_require_own_chat_or_404``.",
+        "operationId": "attach_chat_upload_api_chat_uploads__upload_id__attach_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "upload_id",
+            "required": true,
+            "schema": {
+              "title": "Upload Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AttachUploadRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttachUploadResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Attach Chat Upload",
         "tags": [
           "chat"
         ]
@@ -64181,6 +68458,157 @@
         "summary": "Delete Bundle Version",
         "tags": [
           "design-systems"
+        ]
+      }
+    },
+    "/api/documentation": {
+      "get": {
+        "description": "The documentation pages on this instance, in index order \u2014 or, with\n``q``, ranked by how well they match.",
+        "operationId": "list_documentation_api_documentation_get",
+        "parameters": [
+          {
+            "description": "Search terms; omit to list every page",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search terms; omit to list every page",
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentationList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Documentation",
+        "tags": [
+          "documentation"
+        ]
+      }
+    },
+    "/api/documentation/{slug}": {
+      "get": {
+        "description": "One page as Markdown.",
+        "operationId": "get_documentation_page_api_documentation__slug__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentationPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Documentation Page",
+        "tags": [
+          "documentation"
         ]
       }
     },
@@ -79152,6 +83580,65 @@
         ]
       }
     },
+    "/api/telemetry/web-journeys": {
+      "post": {
+        "description": "Store a batch of client-measured journey samples.\n\nA restricted principal (co-session / agent-session) is refused like every\nother chat-adjacent write \u2014 there is no per-caller meaning to a journey\ntiming anyway, but the guard is cheap and consistent. The kill switch\n(``features.web_journey_metrics``) makes this a no-op 204 rather than a\n404/403: the ``/chat`` page only stamps the client instrumentation on\nwhen the switch is on, but a tab that loaded before an admin flipped it\noff may still have one in-flight request, and that request must not\nerror just because the flag changed mid-session.",
+        "operationId": "ingest_web_journeys_api_telemetry_web_journeys_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebJourneySamplesIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ingest Web Journeys",
+        "tags": [
+          "telemetry"
+        ]
+      }
+    },
     "/api/upload/artifacts": {
       "post": {
         "description": "Upload an artifact (HTML report, PNG chart, etc.).",
@@ -85019,6 +89506,83 @@
         ]
       }
     },
+    "/artifacts/{artifact_id}/ask": {
+      "get": {
+        "description": "`/artifacts/{ref}/ask` \u2014 the \"Ask Agnes\" companion page (design\nspec 2026-09-27 \u00a75.7): the artifact framed on the left, a companion chat\ngrounded in it docked on the right.\n\n``ref`` is the artifact's internal id or its share id, resolved and\ngated exactly as \"Discuss in Agnes\" is (``resolve_agent_artifact`` +\n``agent_read_level``): a grant, or \u2014 by the CURRENT share id only \u2014 a\npublic link a signed-in person may open on the reader host, so a rotated\nlink cuts the companion off with the link. Unreadable is the ordinary\n404 page, never a 403 (the existence non-leak every artifact surface\nkeeps). Readable but not askable \u2014 the instance switch off, the artifact\nnot opted in, or a caller who may not start a chat (a restricted\nprincipal, a user without the chat grant) \u2014 renders a plain refusal\nwith the way back, never the chat.",
+        "operationId": "artifact_ask_page_artifacts__artifact_id__ask_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A published version to ask about (default: the head)",
+            "in": "query",
+            "name": "v",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A published version to ask about (default: the head)",
+              "title": "V"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Artifact Ask Page",
+        "tags": [
+          "web"
+        ]
+      }
+    },
     "/auth/admin/tokens": {
       "get": {
         "operationId": "admin_list_tokens_auth_admin_tokens_get",
@@ -87432,6 +91996,72 @@
         ]
       }
     },
+    "/documentation": {
+      "get": {
+        "description": "The user guide shipped with this instance (``app/user_docs/``).\n\nAny authenticated user. Lists the pages whose feature is on here,\ngrouped by section; ``?q=`` searches them with the same ranking as\n``GET /api/documentation`` and ``agnes docs list TERM``. See\n``app/documentation.py`` for the page format and the per-instance rules.\nRegistered after ``/documentation/api`` so that page keeps its path.",
+        "operationId": "documentation_index_documentation_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Documentation Index",
+        "tags": [
+          "web"
+        ]
+      }
+    },
     "/documentation/api": {
       "get": {
         "description": "Render docs/api-reference.md as a logged-in HTML page.\n\nSame pattern and rationale as /marketplace/format-guide above: the\nMarkdown source lives in docs/ so it's readable on the GitHub mirror;\nthe web rendering is the in-product entry point (Admin menu \u2192\nDocumentation). Auth is ``get_current_user`` only \u2014 the audience is\n\"anyone scripting against the API\", which is broader than admins.\nFreshness is enforced by tests/test_api_docs_coverage.py, which fails\nCI when a public /api/* route is missing from the document.",
@@ -87477,6 +92107,65 @@
           }
         },
         "summary": "Documentation Api",
+        "tags": [
+          "web"
+        ]
+      }
+    },
+    "/documentation/{slug}": {
+      "get": {
+        "description": "One page of the user guide, rendered. 404 for an unknown slug or a\npage whose feature is switched off on this instance.",
+        "operationId": "documentation_page_documentation__slug__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Documentation Page",
         "tags": [
           "web"
         ]

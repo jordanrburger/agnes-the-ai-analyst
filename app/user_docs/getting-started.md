@@ -1,0 +1,165 @@
+---
+title: Getting started with {{ brand }}
+summary: What {{ brand }} is, what to do in your first ten minutes, and where everything lives.
+section: Getting started
+order: 10
+---
+
+## What {{ brand }} is
+
+{{ brand }} is an AI analyst that works over your organization's own data,
+documents and knowledge. You ask a question in plain language; {{ brand }}
+looks up the tables, metric definitions and documents you have access to,
+runs the queries, and answers with the figures, tables or charts you asked
+for. It also tells you where each answer came from.
+
+A few things make it different from a general-purpose chatbot:
+
+- **Governed data.** {{ brand }} reads the data your organization has
+  connected and shared with you, not the open internet. What you can see is
+  decided per person by your admins, so two colleagues may get different
+  answers to the same question if they have access to different data.
+- **Shared definitions.** Your organization can record the official
+  definition of a metric ("active customer", "monthly revenue") once, and
+  {{ brand }} uses that definition instead of inventing its own.
+- **Knowledge, not just tables.** Documents, shared files and your
+  organization's collected knowledge are available too, alongside skills
+  and tools your team has added.
+- **Everywhere you work.** Besides the web chat, you can use the same
+  knowledge from AI tools such as Claude Code, Cursor or VS Code.
+
+## Your first ten minutes
+
+### 1. Sign in
+
+Open your organization's {{ brand }} address and sign in with the method
+your organization set up — for example your work Google or Microsoft
+account, or a link sent to your email. If you are not sure which to use, ask
+whoever invited you.
+
+Depending on how your instance is configured, your first sign-in lands you
+either in the chat or on the [How {{ brand }} works](/how-it-works) page. You
+can always go straight to [a new chat](/chat).
+
+### 2. Follow the Getting started checklist
+
+Most instances show a **Getting started** row in the navigation, with the
+number of steps you have left. Open it to see them. Each
+step links to the place where you do it, and it ticks itself off when you
+actually do the thing — you do not need to tick boxes by hand:
+
+| Step | What it means |
+|---|---|
+| Ask your first question | Start a conversation in [chat](/chat). |
+| Add knowledge to your agents | Add something from the [Library](/library) so {{ brand }} can use it. |
+| Take {{ brand }} to your tools | Connect an AI tool you already use — see [How {{ brand }} works](/how-it-works#connect). |
+
+The row disappears once everything is done. To see it again, choose **Start
+over onboarding** from the **Help** menu. **Skip onboarding** inside the
+checklist hides it for this browser without marking anything done; the same
+Help entry brings it back. Your admin can turn the checklist off for the whole
+instance, in which case you will not see it at all.
+
+If you are an admin and your instance is not fully set up yet, the row reads
+**Finish setup** instead, with the number of setup steps left. Open it to see
+the steps — connect a source, choose tables, invite people and so on — each
+leading to the admin page where you do it; the panel's **Open setup on
+Admin** link takes you to the full setup checklist. Getting started takes its place
+once setup is complete.
+
+### 3. Ask a first question
+
+Open [a new chat](/chat). Under the message box you will usually see a few
+suggested starter questions based on what you have access to — click one to
+try it, or type your own. Good first questions are ones you already know the
+answer to, so you can check {{ brand }} against it:
+
+- "What data do I have access to?"
+- "How many new customers did we sign last month?"
+- "What is our official definition of churn?"
+
+Press **Enter** to send and **Shift+Enter** for a new line. When the answer
+arrives, look under it for the **Sources** row: it lists the tables, metric
+definitions and documents the answer used. See
+[Asking good questions](/documentation/asking-good-questions) for how to get
+the most out of this.
+
+## The main places
+
+Navigation looks a little different from one instance to another, but the
+destinations are the same. Every page below can also be opened directly by
+its address.
+
+| Place | What it is for |
+|---|---|
+| [New chat](/chat) | Start a conversation with {{ brand }}. |
+| [Chats](/chats) | Every conversation you have had: search, pin, rename, archive or delete them. |
+| [Library](/library) | Everything you can use or already use — data packages, documents and files, knowledge, skills and plugins, and what others have shared with you — and the place to add more. Some instances split this into separate Marketplace, Data packages and Memory pages; the Library still links to them. |
+| [Definitions](/semantic-layer) | Your organization's official metric definitions and glossary of business terms. |
+| [Agents](/agents) | Build named, focused assistants over the data and knowledge you have. Only shown when your instance has agents turned on. |
+| [How {{ brand }} works](/how-it-works) | A tour of the product, plus step-by-step setup for connecting your own AI tools and the command-line tool. |
+| [What's new](/whats-new) | What changed in the version your instance runs. |
+
+### The Help menu
+
+The **Help** row in the navigation opens a menu with everything for getting
+unstuck. Press `?` anywhere to open it (except while you
+are typing):
+
+- **Report a problem** and **My reports**, if your instance has issue
+  reporting turned on — see
+  [Troubleshooting and getting help](/documentation/troubleshooting).
+- [How {{ brand }} works](/how-it-works) and [Documentation](/documentation)
+  — the product tour and this user guide.
+- **What's new**, and **News** if your instance has news turned on.
+- **Start over onboarding** — or, for an admin whose instance is not set up
+  yet, **Show setup steps**.
+
+### The account menu
+
+Your account menu (your name or picture) holds your personal pages:
+
+- [Profile](/me/profile) — your details, the groups you belong to, and your
+  access tokens for connecting other tools.
+- [My connections](/me/connections) — your own connections to data sources
+  and tools.
+- [Activity center](/me/activity) — your recent sessions, usage and data
+  access.
+- [Change password](/auth/password/change) — only if your instance uses
+  password sign-in.
+- **My watches**, if your instance has artifacts turned on.
+- **Logout**.
+
+## Tips for your first week
+
+- **Start with a question you can check.** Trust grows fastest when you have
+  seen {{ brand }} get something right that you already knew.
+- **Look at the sources.** Every answer with a number should say which table
+  or definition it came from. If it does not, ask.
+- **Can't find something?** Access is per person. If a table or document you
+  expect is missing, it may not have been shared with you yet — check the
+  [Library](/library) first, then ask your admin.
+- **Come back to old work.** Every conversation is saved in [Chats](/chats).
+  Pin the ones you return to.
+- **Save what matters.** Files {{ brand }} produces for you can be
+  downloaded or saved to your Library so they outlive the conversation.
+
+## Where to go next
+
+- [Asking good questions](/documentation/asking-good-questions) — how to
+  phrase questions and check the answers.
+- [Chats, files and sharing](/documentation/chats) — managing conversations,
+  attaching files, and getting results out.
+- [Finding and adding data](/documentation/finding-data) — using the Library.
+- [Metrics, definitions and the glossary](/documentation/metrics-and-definitions)
+  — how official definitions keep answers consistent.
+- [Knowledge and memory](/documentation/corporate-memory) — the knowledge
+  {{ brand }} draws on beyond tables.
+- [Connecting your AI tools](/documentation/connect-your-tools) and
+  [The {{ brand }} CLI and Claude Code](/documentation/cli-and-claude-code) —
+  using {{ brand }} outside the browser.
+- [Agents](/documentation/agents) and
+  [Skills and plugins](/documentation/skills-and-plugins) — building on top
+  of {{ brand }}.
+- [Privacy and your data](/documentation/privacy-and-your-data) and
+  [Troubleshooting and getting help](/documentation/troubleshooting).

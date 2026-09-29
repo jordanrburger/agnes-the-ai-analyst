@@ -1,0 +1,67 @@
+# Errors and limits
+
+## Where the error is
+
+- **Management API** (`/api/artifacts…`, `/api/design-systems…`): the
+  error object is usually under `detail`:
+  `{"detail": {"error": "<code>", "message": "...", "hint": "..."}}`. Some
+  codes add fields (an `audience_exceeded` names the uncovered groups,
+  `invalid_queries` lists per-query findings). Request-validation failures
+  (a wrong field type) are FastAPI's own `422` with a `detail` list instead.
+- **MCP tools** raise an error whose message ends with that `detail` as
+  JSON — read the `error` code and `hint` from it.
+- **Reader host** (`/p/…`): JSON errors are top-level
+  (`{"error", "message", "hint"}`). A sign-in or password challenge is
+  negotiated: a browser gets a page, a Markdown/JSON client gets
+  instructions or `401 password_required`.
+
+A missing artifact, or one you may not see, is `404 artifact_not_found` on
+the management API and `404 not_found` elsewhere — the same answer either
+way, so existence never leaks. Handle both codes.
+
+## Codes
+
+| Code | HTTP | Meaning | What to do |
+|---|---|---|---|
+| `artifact_not_found` / `not_found` | 404 | No such artifact, version or thread, or you cannot see it | Public link: read via the reader host. Otherwise ask for access. |
+| `insufficient_level` | 403 | You can see it but not do this (publish without Editor, comment while limited to Commenters, moderate someone else's comment) | Comment instead of publishing; ask for the role you need. |
+| `finalized` | 409 | Status is `final` | Tell the user; an Editor may set `status="draft"` on request. |
+| `invalid_state` | 409 | Wrong state for this call (for example trashed) | Restore it first, or stop. |
+| `retention_full` | 409 | Version cap reached | Delete an old version (ask first), then publish. |
+| `quota_exceeded` | 429 | A per-day or per-hour counter is spent | Retry after the UTC day/hour rolls over. |
+| `too_large` | 413 | Built HTML over the size cap, or a diff side over its cap | Reference `/_static/` libraries instead of inlining; shrink images. |
+| `invalid_content` | 400 | Neither or both of `html`/`markdown`, empty content, or a summary or keyword over its limit | Fix the payload. |
+| `build_failed` | 422 | The document could not be built | Check the HTML/Markdown is well-formed. |
+| `design_system_invalid` | 422 | `design_system` is not `<ref>@<n>`, or names a missing system/version | Resolve it with `design_system_get`. |
+| `anchor_not_found` | 422 | A passage comment's quote is not in that version's rendered text | Copy the quote from the rendered page, and pass the right `version`. |
+| `invalid_queries` | 422 | The live-data bundle does not validate (per-query findings) | Fix each named query; see `artifact-live-data`. |
+| `password_requires_public_link` | 409 | A password on a non-public artifact | Make it public first (ask), or skip the password. |
+| `password_required` / `password_wrong` | 401 / 403 | Reader host: locked public link | Send `X-Artifact-Password` with the password the user gave you. |
+| `external_access_denied` | 403 | The instance does not allow public links | Keep it `instance`; share with people instead. |
+| `audience_exceeded` | 409 | `shared` live data: the backing service account may not serve everyone the artifact is shared with | Narrow the sharing, pick another account, or ask an admin to widen its audience. |
+| `viewer_data_author_not_approved` | 403 | Switching to `viewer` live data without being an approved live-data author | Ask an admin to add the user to "Artifact live-data authors". |
+| `refresh_too_soon` | 429 | Inside the refresh cadence; `next_allowed_at` says when | Wait; show the existing snapshot. |
+| `base_not_head` | 409 | `artifact_update(..., require_head=True)`: `base_version` is no longer the latest version; `head_version` names the current head | Re-read that head, re-apply your change on it, publish against it. Never re-send the same call. |
+| `storage_failed` | 503 | The object store refused the upload; nothing was published | Retry once. |
+| `queries_unavailable` | 503 | `artifact_update` without `queries` inherits the base version's bundle, and the object store could not return it; nothing was published | Retry once, or send the version's `queries` bundle. |
+| `requires_postgres_backend` | 501 | Artifacts is not available on this instance | Tell the user; do not retry. |
+
+## Limits (instance defaults; admins can change them)
+
+| What | Default |
+|---|---|
+| Built HTML per version | 30 MB |
+| Versions kept per artifact | 50 (a publish at the cap is refused) |
+| Versions published per Editor per artifact per UTC day | 200 |
+| Comments and replies per person per artifact per UTC hour | 100 |
+| Document comment / passage comment or reply / comment title | 200 KB / 10,000 characters / 200 characters |
+| Diff input per side | 2 MB |
+| Markdown exports per artifact per client per hour | 20 |
+| Title / version note / summary | 500 / 500 / 2000 characters |
+| Keywords per version | 20, each up to 40 characters |
+| Private tags per artifact | 20, each 1-40 characters |
+| Change webhooks per artifact | 5 |
+| Watch channels per user | 20 |
+
+Live-data limits are in the `artifact-live-data` skill; design-system
+limits in `design-systems.md`.

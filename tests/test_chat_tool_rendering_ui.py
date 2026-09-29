@@ -588,19 +588,32 @@ def test_streaming_renders_markdown_not_textcontent():
     assert "_scheduleStreamRender()" in body
     # The PER-PAINT path only: _flushStreamingTail/_resetStreamingState run
     # once at close-out and legitimately finish the bubble — the throttled
-    # painter is what must stay light.
-    stream = js[js.index("function _renderStreamingMarkdown") : js.index("function _flushStreamingTail")]
+    # painter is what must stay light. Since #2951 the painter is the block
+    # sealer (_paintStreamingBody and its helpers, declared just above
+    # _scheduleStreamRender) plus _renderStreamingMarkdown itself.
+    stream = js[js.index("// ---------- Block sealing") : js.index("function _flushStreamingTail")]
+    assert "function _paintStreamingBody" in stream
     assert "renderAnswerMarkdown(" in stream, "streaming and finalize must share the pipeline"
+    assert "marked.parse" not in stream, "every markdown→HTML step goes through renderMarkdownSafe"
     assert "renderMermaidBlocks" not in stream, "no mermaid on partial content"
     assert "enhanceCodeBlocks" not in stream, "heavy enhancement waits for finalize"
     # The LIGHT table pass is the exception (TCRD-288): marked's bare <table>
     # has no border, no padding and a centered bold header, so without it a
-    # streamed table looked like a different widget until finalize.
-    assert "enhanceTables(currentAssistantBody)" in stream, "a streamed table is styled while it grows"
+    # streamed table looked like a different widget until finalize. Both the
+    # sealing path (each rendered chunk) and the kill-switch path (the whole
+    # body) must run it.
+    assert "enhanceTables(box)" in stream, "a streamed block is styled as it is sealed"
+    assert "enhanceTables(body)" in stream, "the kill-switch path styles the table while it grows"
+    # The sealed prefix survives a paint only because the full repaints
+    # invalidate the cache; a full repaint that forgot would leave stale
+    # sealed-node counts describing a bubble that was rebuilt under them.
     flush = js[js.index("function _flushStreamingTail") : js.index("function _resetStreamingState")]
     assert "enhanceTables(currentAssistantBody)" in flush, (
         "the full-text flush replaces the DOM — a cancelled/error frame must not un-style the table"
     )
+    assert "_sealBody = null" in flush, "the flush repaint must drop the seal cache"
+    fin = js[js.index("function finalizeAssistantMessage") : js.index("// ---------- Inline tool-call blocks")]
+    assert "_sealBody = null" in fin, "finalize repaints the whole bubble and must drop the seal cache"
 
 
 def test_finalize_clears_the_stream_timer():
@@ -752,6 +765,61 @@ def test_transcript_export_keeps_the_raw_tool_id():
     assert "${call.label} (${call.tool})" in export
     card = js[js.index("function _buildToolCard") : js.index("function renderToolCallStart")]
     assert "name.title = tool" in card, "the rendered card's tooltip carries the raw id (both paths)"
+
+
+def test_last_sealable_boundary_keeps_a_list_item_paragraph_in_its_list():
+    """A loose list item's next paragraph is indented to the item's content
+    column — two spaces under `- `, three under `1. ` — not to four. Sealing
+    at the blank line before it parses the paragraph on its own and paints it
+    OUTSIDE its list for the rest of the stream (review on #2951). While a
+    list is open the splitter treats one-to-three spaces as a continuation:
+    the cost of the other misread is only a later seal. Under plain prose it
+    does not — an answer written as indented paragraphs would otherwise never
+    seal at all (review on #2999). The inputs end right after the continuation
+    line, as the stream does mid-answer — once a column-0 line follows, every
+    rule agrees on the final cut and the misread is invisible."""
+    js = _read(CHAT_JS)
+    fn = js[js.index("const _FENCE_LINE_RE") : js.index("function _appendRenderedBlocks")]
+    cases = {
+        "two_space_bullet": "- First paragraph\n\n  Second paragraph\n",
+        "three_space_ordered": "1. First\n\n   Second paragraph\n\n2. Next item\n",
+        "nested_marker": "- item\n\n  - nested\n",
+        "indented_code": "Prose.\n\n    code line\n",
+        "column_zero_after_list": "- a\n\n  b\n\nOutside\n",
+        "plain_paragraphs": "One.\n\nTwo.\n\nThree\n",
+        "blank_inside_fence": "```sql\nSELECT 1\n\nFROM t\n```\n\nAfter\n",
+        "indented_prose": "  One.\n\n  Two.\n\n  Three\n",
+        "list_then_prose_then_indented": "- a\n\n  b\n\nOutside\n\n  Indented\n",
+        "marker_after_prose": "Prose.\n\n- first item\n\n  its paragraph\n",
+        "space_tab_in_list": "- a\n\n  \tcode\n",
+        "space_tab_under_prose": "Prose.\n\n  \tcode\n",
+    }
+    script = (
+        fn
+        + f"\nprocess.stdout.write(JSON.stringify(Object.fromEntries(Object.entries({json.dumps(cases)}).map(([k, v]) => [k, _lastSealableBoundary(v, 0)]))));\n"
+    )
+    res = json.loads(_node_run(script))
+    c = cases
+    assert res["two_space_bullet"] == 0, "a two-space continuation paragraph must stay in its `- ` item"
+    assert res["three_space_ordered"] == 0, "a three-space paragraph stays in its `1. ` item; `2.` continues the list"
+    assert res["nested_marker"] == 0
+    assert res["indented_code"] == 0
+    assert res["column_zero_after_list"] == c["column_zero_after_list"].index("Outside"), (
+        "a column-0 line after a blank is the next block: the list seals before it"
+    )
+    assert res["plain_paragraphs"] == c["plain_paragraphs"].index("Three"), "consecutive paragraphs seal one by one"
+    assert res["blank_inside_fence"] == c["blank_inside_fence"].index("After"), "a blank line inside a fence is not a boundary"
+    assert res["indented_prose"] == c["indented_prose"].index("  Three"), (
+        "one-to-three-space paragraphs under plain prose are fresh blocks: they seal one by one"
+    )
+    assert res["list_then_prose_then_indented"] == c["list_then_prose_then_indented"].index("  Indented"), (
+        "once a column-0 line closes the list, an indented line is prose again"
+    )
+    assert res["marker_after_prose"] == c["marker_after_prose"].index("- first"), (
+        "a marker under prose opens a fresh list; the paragraph under it stays in the item"
+    )
+    assert res["space_tab_in_list"] == 0, "spaces then a tab reach column four the way marked expands them"
+    assert res["space_tab_under_prose"] == 0, "under prose too: column four is indented code, which continues"
 
 
 def test_streaming_safe_text_executable():
@@ -1290,7 +1358,10 @@ def test_history_renders_parts_in_order_with_nothing_hoisted():
     assert "if (!formatToolCall(tc)) continue;" in fn
     # The primary article is whichever text bubble comes first, and a
     # tool-only row still gets one — appended LAST so cards keep their spots.
-    assert "if (primary === null) pushTextBubble(m.content)" in fn
+    # An interrupted (TEAG-215) row pushes it empty: the notice below already
+    # renders m.content via chatErrorCopy, and pushing it here too would
+    # double the same sentence onto the row.
+    assert 'if (primary === null) pushTextBubble(_isInterruptedRow(m) ? "" : m.content)' in fn
 
 
 def test_a_tool_first_turn_reloads_card_before_prose():

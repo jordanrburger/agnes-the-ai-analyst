@@ -14,7 +14,6 @@ from fastapi.testclient import TestClient
 
 from app.auth.dependencies import get_current_user
 
-
 TEST_USER = {"id": "user1", "email": "alice@test.com", "is_admin": False}
 
 
@@ -145,6 +144,7 @@ def test_can_chat_computed_without_conn_threaded():
     from types import SimpleNamespace as _NS
 
     from starlette.requests import Request
+
     from app.web.router import _build_context
 
     # Minimal ASGI scope + an app whose state carries an enabled chat_config.
@@ -177,6 +177,7 @@ def test_chrome_ctx_includes_can_chat():
     from types import SimpleNamespace as _NS
 
     from starlette.requests import Request
+
     from app.web.router import _chrome_ctx
 
     app = _NS(state=_NS(chat_config=_NS(enabled=True)))
@@ -205,6 +206,7 @@ def test_can_chat_hidden_for_admin_without_explicit_grant(monkeypatch):
     from types import SimpleNamespace as _NS
 
     from starlette.requests import Request
+
     import app.auth.access as _access
     from app.web.router import _build_context
 
@@ -309,6 +311,7 @@ def test_chrome_ctx_matches_build_context_can_chat_and_config():
     from types import SimpleNamespace as _NS
 
     from starlette.requests import Request
+
     from app.web.router import _build_context, _chrome_ctx
 
     app = _NS(state=_NS(chat_config=_NS(enabled=True)))
@@ -354,6 +357,7 @@ def test_build_context_is_a_superset_of_chrome_ctx():
     from types import SimpleNamespace as _NS
 
     from starlette.requests import Request
+
     from app.web.router import _build_context, _chrome_ctx
 
     app = _NS(state=_NS(chat_config=_NS(enabled=True)))
@@ -392,3 +396,59 @@ def test_build_context_is_a_superset_of_chrome_ctx():
     assert full["url_for"]("static", filename="app.js") == chrome["url_for"]("static", filename="app.js")
     assert full["config"].INSTANCE_NAME == chrome["config"].INSTANCE_NAME
     assert full["config"].LOGO_SVG == chrome["config"].LOGO_SVG
+
+
+class TestWebJourneyMetricsFlag:
+    """``_web_journey_metrics_enabled()`` (#2951 phase 1) — the pure switch x
+    backend predicate behind the ``data-web-journey-metrics`` body stamp,
+    unit-tested directly rather than through a full ``/chat`` render:
+    faking ``use_pg()`` True at HTTP level also redirects every OTHER repo
+    ``_build_context``/``chat_page`` touches (RBAC, marketplace filtering,
+    the welcome banner, …) onto a real Postgres engine that does not exist
+    in this test environment, since ``_active_backend()`` — the thing every
+    repo factory consults — calls the exact same global ``use_pg()``."""
+
+    def test_true_when_switch_on_and_backend_is_postgres(self, monkeypatch):
+        from app.web.router import _web_journey_metrics_enabled
+
+        monkeypatch.setattr("app.switches.switch_value", lambda name: True)
+        monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+        assert _web_journey_metrics_enabled() is True
+
+    def test_false_when_switch_off_even_with_postgres_backend(self, monkeypatch):
+        from app.web.router import _web_journey_metrics_enabled
+
+        monkeypatch.setattr("app.switches.switch_value", lambda name: False)
+        monkeypatch.setattr("src.repositories.use_pg", lambda: True)
+        assert _web_journey_metrics_enabled() is False
+
+    def test_false_when_backend_is_duckdb_even_with_switch_on(self, monkeypatch):
+        """The switch alone is not enough — a DuckDB-backed instance must
+        never enable this, since the ingest route can only 501 there."""
+        from app.web.router import _web_journey_metrics_enabled
+
+        monkeypatch.setattr("app.switches.switch_value", lambda name: True)
+        monkeypatch.setattr("src.repositories.use_pg", lambda: False)
+        assert _web_journey_metrics_enabled() is False
+
+
+class TestWebJourneyMetricsBodyStamp:
+    """``data-web-journey-metrics`` on ``<body>`` renders straight from
+    ``_web_journey_metrics_enabled()`` — proven at HTTP level for the one
+    combination reachable on a real, DuckDB-backed test instance (switch off
+    and switch on both resolve "0" here, since the backend is never
+    Postgres in this suite); the switch x Postgres-backend truth table
+    itself is ``TestWebJourneyMetricsFlag`` above."""
+
+    def test_stamped_0_when_switch_off(self, api_client: TestClient, monkeypatch):
+        monkeypatch.setattr("app.switches.switch_value", lambda name: False)
+        body = api_client.get("/chat").text
+        assert 'data-web-journey-metrics="0"' in body
+
+    def test_stamped_0_when_backend_is_duckdb_even_with_switch_on(self, api_client: TestClient, monkeypatch):
+        """The switch alone is not enough — a DuckDB-backed instance must
+        never stamp "1", since the ingest route can only 501 there."""
+        monkeypatch.setattr("app.switches.switch_value", lambda name: True)
+        monkeypatch.setattr("src.repositories.use_pg", lambda: False)
+        body = api_client.get("/chat").text
+        assert 'data-web-journey-metrics="0"' in body

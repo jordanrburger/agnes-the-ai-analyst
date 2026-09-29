@@ -1,9 +1,16 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
 import { act, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
-import { KnowledgeDigestsPage } from './KnowledgeDigestsPage'
+import type { Bootstrap } from '../../bootstrap'
+import { createAppRouter } from '../../router'
+
+// The pilot renders at its real route so the recomposed page — hooks plus one
+// <IndexPage> — is exercised exactly as production mounts it (see
+// src/server-gate.test.tsx for the same pattern against the SPA shell).
+const PILOT = '/admin/knowledge-digests'
 
 type Handler = (req: Request) => Response | Promise<Response>
 const handlers = new Map<string, Handler>()
@@ -96,9 +103,17 @@ function mount(overrides: Record<string, Handler> = {}) {
   })
   // Node's Request rejects relative URLs, hence the absolute base in tests only.
   const api = createApiClient('csrf-test', 'http://localhost')
+  const bootstrap: Bootstrap = {
+    user: { id: '1', email: 'admin@example.com', name: 'Ada', is_admin: true },
+    csrf_token: 'csrf-test',
+    instance: { name: 'Agnes' },
+    route: PILOT,
+    routes: [{ path: PILOT, spa: true }],
+  }
+  const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [PILOT] }))
   return render(
     <QueryClientProvider client={queryClient}>
-      <KnowledgeDigestsPage api={api} />
+      <RouterProvider router={router} />
     </QueryClientProvider>,
   )
 }
@@ -165,7 +180,10 @@ describe('KnowledgeDigestsPage', () => {
     mount()
     await screen.findByText('Architecture')
     await userEvent.type(screen.getByLabelText('Filter by slug or title'), 'zzz')
-    expect(screen.getByText('No matches for "zzz"')).toHaveClass('kd-loading')
+    expect(screen.getByText('No matches for "zzz"').closest('[data-state-kind]')).toHaveAttribute(
+      'data-state-kind',
+      'nothing_found',
+    )
     expect(screen.queryByText('No maintained digests yet')).toBeNull()
   })
 
@@ -220,8 +238,9 @@ describe('KnowledgeDigestsPage', () => {
     expect(
       screen.getByText('Remove "Operations"? Any resource grants for it will also be removed.'),
     ).toBeInTheDocument()
-    // Several buttons read "Delete" (one per row + the confirm button): target by id like the legacy JS does.
-    await userEvent.click(document.getElementById('confirm-ok-btn') as HTMLElement)
+    // Several buttons read "Delete" (one per row + the confirm button): scope to the dialog.
+    const dialog = screen.getByRole('dialog', { name: 'Delete digest?' })
+    await userEvent.click(within(dialog).getByRole('button', { name: 'Delete' }))
     await screen.findByText('Digest deleted')
     expect(
       calls.some((c) => c.method === 'DELETE' && c.path === '/api/admin/knowledge-digests/d2'),
@@ -283,7 +302,8 @@ describe('KnowledgeDigestsPage', () => {
     })
     await screen.findByText('Operations')
     await userEvent.click(within(rowOf('Operations')).getByRole('button', { name: 'Delete' }))
-    const confirm = document.getElementById('confirm-ok-btn') as HTMLElement
+    const dialog = screen.getByRole('dialog', { name: 'Delete digest?' })
+    const confirm = within(dialog).getByRole('button', { name: 'Delete' })
     await userEvent.click(confirm)
     await waitFor(() => expect(confirm).toBeDisabled())
     await userEvent.click(confirm)
@@ -302,10 +322,12 @@ describe('KnowledgeDigestsPage', () => {
         }),
     })
     await screen.findByText('Operations')
-    const confirm = document.getElementById('confirm-modal') as HTMLElement
+    const confirm = screen.getByRole('dialog', { name: 'Delete digest?' })
     await userEvent.click(within(rowOf('Operations')).getByRole('button', { name: 'Delete' }))
-    await userEvent.click(document.getElementById('confirm-ok-btn') as HTMLElement)
-    await waitFor(() => expect(document.getElementById('confirm-ok-btn')).toBeDisabled())
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Delete' }))
+    await waitFor(() =>
+      expect(within(confirm).getByRole('button', { name: 'Delete' })).toBeDisabled(),
+    )
     await userEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }))
     await userEvent.click(within(rowOf('Security')).getByRole('button', { name: 'Delete' }))
     expect(screen.getByText(/Remove "Security"/)).toBeInTheDocument()
@@ -326,15 +348,17 @@ describe('KnowledgeDigestsPage', () => {
         }),
     })
     await screen.findByText('Operations')
-    const confirm = document.getElementById('confirm-modal') as HTMLElement
+    const confirm = screen.getByRole('dialog', { name: 'Delete digest?' })
     await userEvent.click(within(rowOf('Operations')).getByRole('button', { name: 'Delete' }))
-    await userEvent.click(document.getElementById('confirm-ok-btn') as HTMLElement)
-    await waitFor(() => expect(document.getElementById('confirm-ok-btn')).toBeDisabled())
+    await userEvent.click(within(confirm).getByRole('button', { name: 'Delete' }))
+    await waitFor(() =>
+      expect(within(confirm).getByRole('button', { name: 'Delete' })).toBeDisabled(),
+    )
     await userEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }))
     await userEvent.click(within(rowOf('Security')).getByRole('button', { name: 'Delete' }))
 
     // The request still running is Operations'; it says nothing about Security.
-    expect(document.getElementById('confirm-ok-btn')).toBeEnabled()
+    expect(within(confirm).getByRole('button', { name: 'Delete' })).toBeEnabled()
     finishFirst?.(new Response(null, { status: 204 }))
     await screen.findByText('Digest deleted')
   })
@@ -409,7 +433,7 @@ describe('KnowledgeDigestsPage', () => {
     mount()
     await screen.findByText('Architecture')
     const edit = document.getElementById('edit-modal') as HTMLElement
-    const confirm = document.getElementById('confirm-modal') as HTMLElement
+    const confirm = screen.getByRole('dialog', { name: 'Delete digest?' })
 
     await userEvent.click(screen.getByRole('button', { name: '+ New digest' }))
     expect(edit).toHaveClass('is-open')

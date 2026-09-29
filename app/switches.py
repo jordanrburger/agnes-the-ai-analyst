@@ -228,6 +228,67 @@ SWITCHES: tuple[Switch, ...] = (
         ),
     ),
     Switch(
+        name="chat_stream_block_sealing",
+        config_keys=("features", "chat_stream_block_sealing"),
+        # No environment override: a NEW knob is changed by an admin on the
+        # running instance (CLAUDE.md → "New configuration values"), so the
+        # overlay and instance.yaml are its only sources. The resolver and
+        # the /admin flag list both skip an empty name.
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "How the web chat paints a streaming answer. ON (the default): a "
+            "markdown block that has closed — block structure ends at a blank "
+            "line outside a code fence — is rendered once and kept, and each "
+            "tick re-renders only the open tail, so a long answer costs linear "
+            "parse work and the finished part of the bubble is never rebuilt. "
+            "OFF: the pre-existing painter, which hands the whole accumulated "
+            "answer to the markdown renderer on every tick and replaces every "
+            "node of the bubble — quadratic in the answer's length, kept as a "
+            "kill switch in case a streamed answer renders wrongly under "
+            "sealing. Both paths go through the same sanitizing renderer and "
+            "the finished bubble is always repainted whole at the end of the "
+            "turn, so the switch changes WHEN a block is painted, never what. "
+            "The /chat route stamps the value on the page, so a flip reaches "
+            "every chat opened after the save without a restart; a tab that is "
+            "already open keeps the painter it loaded with until it reloads. "
+            "The gate is web/gates/chat-stream.spec.ts."
+        ),
+    ),
+    Switch(
+        name="web_journey_metrics",
+        config_keys=("features", "web_journey_metrics"),
+        # No environment override — same rule as its neighbour above: a new
+        # knob is changed by an admin on the running instance, so the overlay
+        # and instance.yaml are its only sources.
+        env_var="",
+        kind="bool",
+        default=True,
+        effect="live",
+        category="product",
+        editable=True,
+        description=(
+            "Whether the web chat measures four client-side journeys — "
+            "chat_load, chat_new, chat_open, chat_first_token — and posts "
+            "their timings (duration, long-task count/time, layout shift; no "
+            "content, no user id) to POST /api/telemetry/web-journeys. ON by "
+            "default. The /chat route stamps the effective value on the page "
+            "as data-web-journey-metrics, gated by BOTH this switch and the "
+            "app-state backend being Postgres (the ingest route and its "
+            "storage are PG-only, A3), so the JS sends nothing on a DuckDB "
+            "instance even with the switch on. Off hides the client-side "
+            "measurement only; an admin already reads the aggregated p50/p75/"
+            "p95 at GET /api/admin/telemetry/web-journeys "
+            "(`agnes admin telemetry web-journeys`). A flip reaches every "
+            "chat opened after the save without a restart; a tab already open "
+            "keeps the value it loaded with until it reloads."
+        ),
+    ),
+    Switch(
         name="guardrails",
         config_keys=("guardrails", "enabled"),
         env_var="AGNES_GUARDRAILS_ENABLED",

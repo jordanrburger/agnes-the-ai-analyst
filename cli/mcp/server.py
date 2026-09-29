@@ -615,6 +615,7 @@ def query_local(sql: str, limit: int = 1000) -> dict:
 @tool(read_only=False)
 def chat_upload_file(
     file_path: str,
+    chat_id: str,
     kind: str = "data",
     register_as_table: bool = False,
     table_name: str = "",
@@ -631,7 +632,10 @@ def chat_upload_file(
 
     The file at ``file_path`` (local filesystem path) is read and posted to
     the Agnes server, landing in your per-user workspace ``uploads/`` folder
-    so Claude can access it in the next chat sandbox session.
+    so Claude can access it in the ``chat_id`` conversation's next sandbox
+    session — and only there (TEAG-212): reuse it elsewhere with the
+    composer's "Previous upload" picker or ``POST /api/chat/uploads/
+    {upload_id}/attach``.
 
     For data files (CSV, parquet, XLSX) set ``register_as_table=True`` to
     register the file as a workspace-local queryable table so
@@ -639,6 +643,8 @@ def chat_upload_file(
 
     Args:
         file_path: Local path to the file to upload.
+        chat_id: The conversation this upload is scoped to (from the /chats
+            page URL, or the id this agent is currently running under).
         kind: One of ``data``, ``image``, ``document``. Default ``data``.
         register_as_table: When True (data files only), register the uploaded
             file as a workspace-local queryable table.
@@ -657,7 +663,7 @@ def chat_upload_file(
         raise ValueError(f"File not found: '{file_path}'. Check the path and try again.")
 
     content_type = mimetypes.guess_type(file_path)[0] or "application/octet-stream"
-    data: dict[str, str] = {"kind": kind}
+    data: dict[str, str] = {"kind": kind, "chat_id": chat_id}
     if register_as_table:
         data["register_as_table"] = "true"
     if table_name:
@@ -801,7 +807,9 @@ def report_issue(
     Same tool as the server's `report_issue`; the report goes to the same queue.
     """
     payload = {
-        k: v for k, v in {"title": title, "body": body, "page_url": page_url, "context": context}.items() if v is not None
+        k: v
+        for k, v in {"title": title, "body": body, "page_url": page_url, "context": context}.items()
+        if v is not None
     }
     try:
         return api_post_json("/api/issues", payload, headers=_ISSUE_HEADERS)

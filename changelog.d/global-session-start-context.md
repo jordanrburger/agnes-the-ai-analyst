@@ -1,0 +1,3 @@
+### Added
+
+- `agnes global enable` now also installs the SessionStart context hook in `~/.claude/settings.json`, next to the detached `agnes update`. Sessions opened in any repository, not only the analyst workspace, are now told when the last background update failed, and how to fix it (for an expired token: `agnes auth login`). The user-level copy stays silent in a directory whose own `.claude/settings.json` already runs the workspace copy, so a session in the workspace gets the message once. `agnes global disable` and `--no-hook` remove it with the update hook, and `agnes global status` reports it as its own `context` row. A layer an older CLI installed picks it up on the next `agnes update`.

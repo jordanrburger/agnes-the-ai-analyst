@@ -211,10 +211,18 @@
     --username-preview-color: #64748b;
 }
 
-* {
-    box-sizing: border-box;
-    margin: 0;
-    padding: 0;
+/* The reset sits in a cascade layer so it ranks below `@keboola/design`'s own
+   layers (base, utilities) on SPA pages. Unlayered, it beat every DS utility
+   regardless of specificity and stripped the padding off SearchInput and
+   friends. This file loads first, so `agnes-reset` is the lowest layer
+   declared; it still overrides UA defaults and, having zero specificity,
+   already lost to every other legacy rule, so Jinja pages render as before. */
+@layer agnes-reset {
+    * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+    }
 }
 
 body {
@@ -674,7 +682,7 @@ a.logo:hover h1 { color: var(--primary); }
 }
 
 .btn-primary:hover {
-    background-color: var(--ds-primary-dark);
+    background-color: var(--ds-primary-hover, var(--ds-primary-dark));
     box-shadow: 0 2px 8px color-mix(in srgb, var(--ds-primary) 30%, transparent);
 }
 
@@ -4647,16 +4655,33 @@ a.news-cta:hover { background: #0056A3; }
 .btn-primary:hover,
 .btn-primary-v2:hover,
 .modal-btn.primary:hover {
-    background-color: var(--ds-primary-dark);
-    border-color: var(--ds-primary-dark);
+    background-color: var(--ds-primary-hover, var(--ds-primary-dark));
+    border-color: var(--ds-primary-hover, var(--ds-primary-dark));
     box-shadow: 0 2px 8px color-mix(in srgb, var(--ds-primary) 30%, transparent);
 }
 
 .btn-secondary {
     background-color: var(--surface);
     color: var(--text-primary);
-    border: 1px solid var(--border);
+    /* border split into longhands, not `border: 1px solid var(--border)` —
+       proven no-op for Jinja pages (same var(--border), same value, same
+       shorthand-vs-longhand rendering), but load this page's `.btn-secondary`
+       inside the React SPA mount (#agnes-spa) and `@keboola/design`'s own
+       compiled stylesheet re-scopes ITS OWN `--border` token to that same id
+       (an ID beats this file's `:root`), as a bare RGB triplet consumed
+       elsewhere as `rgb(var(--border) / <alpha>)` rather than this file's hex
+       colour. A shorthand referencing the shadowed name substitutes an
+       invalid <color> and drops the WHOLE shorthand — width and style too,
+       not just color (#3039). Longhands confine the fallout to
+       border-color alone, and the `#agnes-spa` rule below gives that one
+       longhand a token the design system does not shadow — an invalid
+       border-color would otherwise fall back to currentColor (a dark
+       outline). `--ds-border` is what `--border` resolves to on Jinja pages. */
+    border-width: 1px;
+    border-style: solid;
+    border-color: var(--border);
 }
+#agnes-spa .btn-secondary { border-color: var(--ds-border); }
 .btn-secondary:hover,
 .btn-secondary-v2:hover,
 .modal-btn:not(.primary):not(.danger):hover {

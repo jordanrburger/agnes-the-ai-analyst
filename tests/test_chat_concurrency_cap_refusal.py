@@ -36,14 +36,13 @@ from datetime import UTC, datetime
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
-import duckdb
 import pytest
 from fastapi import Depends, FastAPI
 from fastapi.testclient import TestClient
 
 from app.chat.persistence import ChatRepository
 from app.chat.types import SessionState, Surface
-from src.db import _ensure_schema
+from tests._system_db import migrated_system_db
 
 CHAT_JS = Path("app/web/static/js/chat.js")
 CHAT_ERRORS_JS = Path("app/web/static/js/chat_errors.js")
@@ -62,8 +61,7 @@ def manager(tmp_path):
     from app.chat.manager import ChatManager
     from app.chat.workdir import WorkdirManager
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     provider = MagicMock()
     provider.spawn = AsyncMock()
@@ -131,8 +129,7 @@ def test_the_producer_side_refusal_carries_the_numbers_without_ids(tmp_path) -> 
     from app.chat.config import ChatConfig
     from app.chat.manager import ConcurrencyCapHit, resolve_or_create_slack_session
 
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
 
     import app.chat.manager as manager_mod

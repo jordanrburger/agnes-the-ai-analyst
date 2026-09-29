@@ -64,7 +64,7 @@ class TestTheConversationWritesTheConfiguration:
         # `sendBuilderTurn` is the transport switch now; the one-shot body it
         # falls back to is `sendOneShotTurn`, and the engine transport is
         # pinned not to write by tests/test_agent_builder_engine_transport.py.
-        block = re.search(r"function sendOneShotTurn\(text\) \{(.*?)\n  \}\n", markup, re.DOTALL)
+        block = re.search(r"function sendOneShotTurn\(text, file\) \{(.*?)\n  \}\n", markup, re.DOTALL)
         assert block, "sendOneShotTurn not found"
         body = block.group(1)
         assert "apply: false" in body, "the turn is writing to the server again"

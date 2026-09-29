@@ -354,6 +354,10 @@ class TestToolRegistration:
             # the curated REST guide without leaving the chat. See
             # tests/test_documentation_api_triple_surface.py for the policy.
             "documentation_api",
+            # The user guide (app/user_docs/) — the chat agent's way to answer
+            # "how do I…?" from the pages /documentation renders.
+            "documentation_search",
+            "documentation_get",
             # On-demand full tool docs (progressive descriptions) — wire
             # descriptions carry only the first docstring paragraph.
             "tool_docs",
@@ -730,6 +734,8 @@ class TestToolRegistration:
             "artifact_data",
             "artifact_refresh",
             "artifact_data_settings",
+            "artifact_read",
+            "artifact_query",
             "artifact_reads",
             "artifact_webhook_add",
             "artifact_webhook_test",

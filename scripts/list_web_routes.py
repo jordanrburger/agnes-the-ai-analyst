@@ -1,4 +1,4 @@
-"""List the web UI's parameter-free GET HTML routes and keep the gate manifest in step.
+"""List the web UI's GET HTML routes and keep the gate manifest in step.
 
 Project: Agnes — platform for analyzing structured data with extraction,
   facts, and semantic search; operates offline, in-app.
@@ -70,6 +70,31 @@ def html_page_paths(app: Any) -> list[str]:
         if not isinstance(route, APIRoute) or "GET" not in route.methods:
             continue
         if "{" in route.path or route.path.startswith(EXCLUDED_PREFIXES):
+            continue
+        if not getattr(route.endpoint, "__module__", "").startswith(WEB_MODULE_PREFIX):
+            continue
+        response_class = getattr(route.response_class, "value", route.response_class)
+        if isinstance(response_class, type) and issubclass(response_class, HTMLResponse):
+            paths.add(route.path)
+    return sorted(paths)
+
+
+def html_param_page_paths(app: Any) -> list[str]:
+    """Sorted paths of ``app.web.*`` GET routes rendering HTML that carry a path parameter.
+
+    The same filter as ``html_page_paths`` with the ``"{"`` test inverted: these are the
+    parameterized SPA routes (``app/web/spa.py``) a gate can only render once a seed creates the
+    entity the id names. Kept only when the manifest already opts one in with a ``seed`` — see
+    ``merged_manifest``.
+    """
+    from fastapi.responses import HTMLResponse
+    from fastapi.routing import APIRoute
+
+    paths: set[str] = set()
+    for route in app.routes:
+        if not isinstance(route, APIRoute) or "GET" not in route.methods:
+            continue
+        if "{" not in route.path or route.path.startswith(EXCLUDED_PREFIXES):
             continue
         if not getattr(route.endpoint, "__module__", "").startswith(WEB_MODULE_PREFIX):
             continue
@@ -195,7 +220,10 @@ def _default_entry(path: str) -> dict[str, Any]:
 
 
 def merged_manifest(
-    current: dict[str, Any] | None, paths: list[str], redirect_only: list[str] | None = None
+    current: dict[str, Any] | None,
+    paths: list[str],
+    redirect_only: list[str] | None = None,
+    param_routes: list[str] | None = None,
 ) -> dict[str, Any]:
     """Keep every surviving page's tuning, add new pages with defaults, drop dead ones.
 
@@ -203,6 +231,12 @@ def merged_manifest(
     classification of today's handler, so a stale one is worse than none. It is written where it
     holds and dropped where it no longer does, which is what lets ``redirect_drift`` treat a
     disagreement as a finding.
+
+    A parameterized route is never added automatically — only a human can write the seed a
+    template needs. After the literal pages, this appends each EXISTING entry whose path is a
+    live ``param_routes`` template and that already carries a ``seed``: a template with no
+    ``seed`` is dropped (nothing can render it), and a template naming a route that no longer
+    exists is dropped too, the same as any other dead page.
     """
     current = current or {}
     aliases = set(redirect_only or [])
@@ -215,6 +249,11 @@ def merged_manifest(
         if path in aliases:
             entry["redirectOnly"] = True
         pages.append(entry)
+    live_param_routes = set(param_routes or [])
+    for path in sorted(live_param_routes):
+        entry = existing.get(path)
+        if entry and entry.get("seed"):
+            pages.append(dict(entry))
     return {
         "viewport": current.get("viewport", DEFAULT_VIEWPORT),
         "globalMasks": current.get("globalMasks", DEFAULT_GLOBAL_MASKS),
@@ -222,10 +261,22 @@ def merged_manifest(
     }
 
 
-def drift(current: dict[str, Any], paths: list[str]) -> tuple[list[str], list[str]]:
-    """(paths missing from the manifest, manifest entries with no route)."""
+def drift(
+    current: dict[str, Any], paths: list[str], param_routes: list[str] | None = None
+) -> tuple[list[str], list[str]]:
+    """(paths missing from the manifest, manifest entries with no route).
+
+    A live, seeded parameterized entry counts toward ``want`` (so it is never reported stale) but
+    never toward ``added`` — it is sourced from what the manifest already has, so it can only ever
+    already be in ``have`` too. An unseeded or dead parameterized entry is not added to ``want``
+    and so surfaces as stale, the same as any other dead page.
+    """
     have = {entry["path"] for entry in current.get("pages", [])}
-    want = set(paths)
+    param_set = set(param_routes or [])
+    surviving_param = {
+        entry["path"] for entry in current.get("pages", []) if entry["path"] in param_set and entry.get("seed")
+    }
+    want = set(paths) | surviving_param
     return sorted(want - have), sorted(have - want)
 
 
@@ -267,13 +318,15 @@ def main(argv: list[str] | None = None) -> int:
 
     app = create_app()
     paths = html_page_paths(app)
+    param_routes = html_param_page_paths(app)
     aliases = redirect_only_paths(app)
     current = json.loads(PAGES_JSON.read_text(encoding="utf-8")) if PAGES_JSON.exists() else None
 
     if args.write:
         PAGES_JSON.parent.mkdir(parents=True, exist_ok=True)
         PAGES_JSON.write_text(
-            json.dumps(merged_manifest(current, paths, aliases), indent=2) + "\n", encoding="utf-8"
+            json.dumps(merged_manifest(current, paths, aliases, param_routes), indent=2) + "\n",
+            encoding="utf-8",
         )
         print(f"wrote {len(paths)} pages to {_shown(PAGES_JSON)}")
         # An undeclared HTML route is the one page --write cannot fix: it never reaches the
@@ -284,7 +337,7 @@ def main(argv: list[str] | None = None) -> int:
     if current is None:
         print(f"{_shown(PAGES_JSON)} is missing; run with --write", file=sys.stderr)
         return 1
-    added, removed = drift(current, paths)
+    added, removed = drift(current, paths, param_routes)
     if added or removed:
         print(f"manifest drift — missing: {added}; stale: {removed}; run with --write", file=sys.stderr)
         return 1

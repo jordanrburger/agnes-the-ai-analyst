@@ -1,6 +1,6 @@
 import json
 import os
-from typer.testing import CliRunner
+from tests._cli import CliRunner
 import pytest
 
 

@@ -78,6 +78,15 @@ _SKIP_SUBSTR = (
 # /api/graph/corrections/{subject_kind}/{subject_id}` are path-param routes,
 # out of scope for the same construction reason as `claims` above.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "POST /api/admin/processes/restart": (
+        "a restart request writes `process_restart_requests`, a PG-only table "
+        "(0174_process_restart_requests, spec 2026-09-29, A3 ratchet); the gate resolves before "
+        "body validation"
+    ),
+    "POST /api/telemetry/web-journeys": (
+        "storing a journey sample writes `web_journey_samples`, a PG-only table "
+        "(0172_web_journey_samples, #2951, A3 ratchet); the gate resolves before body validation"
+    ),
     "POST /api/admin/session-analysis/backfill/estimate": (
         "the estimate reports analyzed_count via session_facets_repo().count_rows(), a "
         "PG-only repo (0122_session_facets, A3 ratchet) -- DuckDB has no implementation to "
@@ -195,6 +204,13 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     # the service and answers 503 because this sweep configures no bucket.
     "POST /api/me/artifact-watch-channels": (
         "artifacts_repo() is PG-only (A3 ratchet); see src/repositories/artifacts_pg.py"
+    ),
+    # Send test records its outcome (and its hourly rate-limit counter) in
+    # PG-only tables (0169_usage_telemetry_state); DuckDB answers the typed
+    # 501 before anything is sent. `PUT/DELETE .../headers` write the
+    # `system_secrets` vault row (a frozen pre-A3 pair) -- no entry.
+    "POST /api/admin/artifacts/usage-telemetry/test": (
+        "artifacts_repo() is PG-only (0169_usage_telemetry_state, A3 ratchet); see src/repositories/artifacts_pg.py"
     ),
 }
 
