@@ -237,6 +237,10 @@ class FakeArtifactsRepo:
         row["next_version"] += 1
         return n
 
+    def newest_version_number(self, conn, artifact_id: str, *, states=("live",)) -> int | None:
+        numbers = [n for (pid, n), v in self._versions.items() if pid == artifact_id and v.get("state") in states]
+        return max(numbers) if numbers else None
+
     def reserve_version(
         self,
         conn,
@@ -745,6 +749,30 @@ def test_submit_version_is_live_and_promote_is_gone(client: TestClient, auth_hea
         f"/api/artifacts/{created_pub['id']}/versions/{v['number']}/promote", json={}, headers=auth_headers
     )
     assert promote.status_code in (404, 405), "proposed versions and their promotion are gone"
+
+
+def test_require_head_answers_409_base_not_head_with_the_current_head(client: TestClient, auth_headers, created_pub):
+    first = client.post(
+        f"/api/artifacts/{created_pub['id']}/versions",
+        json={"markdown": "# v2", "base_version": 1, "require_head": True},
+        headers=auth_headers,
+    )
+    assert first.status_code == 201, first.text
+    stale = client.post(
+        f"/api/artifacts/{created_pub['id']}/versions",
+        json={"markdown": "# from v1 again", "base_version": 1, "require_head": True},
+        headers=auth_headers,
+    )
+    assert stale.status_code == 409, stale.text
+    body = stale.json()["detail"]
+    assert body["error"] == "base_not_head" and body["head_version"] == 2
+    # Without the opt-in a non-head base is still accepted (unchanged semantics).
+    ok = client.post(
+        f"/api/artifacts/{created_pub['id']}/versions",
+        json={"markdown": "# from v1", "base_version": 1},
+        headers=auth_headers,
+    )
+    assert ok.status_code == 201, ok.text
 
 
 def test_comment_thread_roundtrip(client: TestClient, auth_headers, created_pub):

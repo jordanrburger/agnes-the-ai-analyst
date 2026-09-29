@@ -1620,6 +1620,211 @@ def test_a_version_without_queries_carries_no_queries_object(svc, store, catalog
     assert not [k for k in store.objects if k.endswith("queries.json")]
 
 
+def _submit(svc, pub, **over):
+    kwargs = {
+        "actor": U1,
+        "artifact_id": pub["id"],
+        "content": {"html": "<p>b</p>"},
+        "note": None,
+        "base_version": 1,
+        "title": None,
+        "design_system_ref": None,
+    }
+    kwargs.update(over)
+    return svc.submit_version(**kwargs)
+
+
+def test_a_version_published_without_queries_keeps_the_base_versions_bundle(svc, store, catalog):
+    """Omitting ``queries`` means "unchanged", not "none": the base version's
+    ``queries.json`` is carried forward unchanged (re-serialized canonically,
+    so a canonical original comes out identical). An Editor fixing a
+    typo — or an agent folding in a comment, which cannot even see the
+    bundle while ``data_mode`` is ``none`` — never erases the live data."""
+    pub = _create(svc, queries=_QUERIES)
+    v1 = svc.repo.get_version(pub["id"], 1)
+    v2 = _submit(svc, pub)
+    assert v2["queries_key"] and v2["queries_key"] != v1["queries_key"]
+    assert store.objects[v2["queries_key"]] == store.objects[v1["queries_key"]]
+    assert v2["queries_hash"] == v1["queries_hash"]
+    assert json.loads(store.objects[v2["queries_key"]])["queries"][0]["name"] == "revenue"
+
+
+def test_the_carry_forward_does_not_depend_on_the_data_mode(svc, store, catalog):
+    pub = _create(svc, queries=_QUERIES)
+    svc.repo.set_data_settings(pub["id"], data_mode="none")
+    v2 = _submit(svc, pub)
+    assert json.loads(store.objects[v2["queries_key"]])["queries"][0]["name"] == "revenue"
+
+
+def test_an_explicit_empty_bundle_still_removes_the_queries(svc, store, catalog):
+    """`[]` is the removal: no `queries.json` object for the new version."""
+    pub = _create(svc, queries=_QUERIES)
+    v2 = _submit(svc, pub, queries=[])
+    assert v2["queries_key"] is None
+    assert len([k for k in store.objects if k.endswith("queries.json")]) == 1  # v1's only
+
+
+def test_a_sent_bundle_replaces_the_base_versions(svc, store, catalog):
+    pub = _create(svc, queries=_QUERIES)
+    v2 = _submit(svc, pub, queries=[{"name": "other", "sql": "SELECT 2 AS n FROM orders"}])
+    assert [q["name"] for q in json.loads(store.objects[v2["queries_key"]])["queries"]] == ["other"]
+
+
+def test_a_base_version_without_queries_carries_none_forward(svc, store, catalog):
+    pub = _create(svc)
+    v2 = _submit(svc, pub)
+    assert v2["queries_key"] is None and v2["queries_hash"] is None
+    assert not [k for k in store.objects if k.endswith("queries.json")]
+
+
+def test_a_base_bundle_the_store_cannot_return_refuses_the_publish(svc, store, catalog):
+    """A key with no bytes behind it is a failed read, not "no bundle":
+    publishing would erase the queries for good, so the submit is refused
+    with a retryable 503 and nothing is written."""
+    pub = _create(svc, queries=_QUERIES)
+    v1 = svc.repo.get_version(pub["id"], 1)
+    del store.objects[v1["queries_key"]]
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub)
+    assert exc.value.code == "queries_unavailable" and exc.value.status == 503
+    assert svc.repo.get_version(pub["id"], 2) is None
+
+
+def test_a_store_that_raises_on_the_base_bundle_refuses_the_publish(svc, store, catalog, monkeypatch):
+    """A store outage is not an absence either: typed 503, nothing written."""
+    pub = _create(svc, queries=_QUERIES)
+
+    def _boom(key):
+        raise RuntimeError("object store down")
+
+    monkeypatch.setattr(store, "get_bytes", _boom)
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub)
+    assert exc.value.code == "queries_unavailable" and exc.value.status == 503
+    monkeypatch.undo()
+    assert svc.repo.get_version(pub["id"], 2) is None
+
+
+def test_an_unparseable_base_bundle_is_invalid_queries_not_silently_dropped(svc, store, catalog):
+    pub = _create(svc, queries=_QUERIES)
+    v1 = svc.repo.get_version(pub["id"], 1)
+    store.objects[v1["queries_key"]] = b"{not json"
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub)
+    assert exc.value.code == "invalid_queries" and exc.value.status == 422
+    assert svc.repo.get_version(pub["id"], 2) is None
+    # A bundle sent with the version replaces the broken one and publishes.
+    v2 = _submit(svc, pub, queries=[{"name": "other", "sql": "SELECT 2 AS n FROM orders"}])
+    assert v2["number"] == 2
+
+
+@pytest.mark.parametrize("stored", [b"null", b"[]", b"{}", b'{"schema": 1, "queries": []}'])
+def test_a_base_bundle_that_parses_to_nothing_is_invalid_queries_not_no_bundle(svc, store, catalog, stored):
+    """A base row WITH a `queries_key` inherits a NON-EMPTY manifest. Bytes
+    that decode to `null`, an empty list or an empty document are not "no
+    bundle" — a version was recorded as carrying queries — so the publish is
+    refused (422) rather than quietly published without them."""
+    pub = _create(svc, queries=_QUERIES)
+    v1 = svc.repo.get_version(pub["id"], 1)
+    store.objects[v1["queries_key"]] = stored
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub)
+    assert exc.value.code == "invalid_queries" and exc.value.status == 422
+    assert svc.repo.get_version(pub["id"], 2) is None
+
+
+def test_every_coded_error_is_in_the_code_status_catalog():
+    """`CODE_STATUS` is what the CLI and MCP map a code back to a status
+    with; a `_Coded` subclass missing from it answers with the wrong
+    status over those boundaries."""
+    from src.artifacts import errors
+
+    def subclasses(cls):
+        for sub in cls.__subclasses__():
+            yield sub
+            yield from subclasses(sub)
+
+    coded = {cls for cls in subclasses(errors._Coded) if cls.__module__ == errors.__name__}
+    assert coded, "no _Coded subclasses found"
+    for cls in coded:
+        assert errors.CODE_STATUS.get(cls.CODE) == cls.STATUS, f"{cls.__name__} ({cls.CODE}) is not in CODE_STATUS"
+    assert errors.CODE_STATUS["queries_unavailable"] == 503
+
+
+def test_the_base_row_is_read_once_so_a_deletion_in_between_cannot_drop_the_bundle(svc, store, catalog, monkeypatch):
+    """The row that passed `base_version` validation is the row whose bundle
+    is inherited. Read twice, a non-head base deleted between the reads
+    came back as "missing" and was taken for "no bundle" — the queries were
+    lost. Here v1 is deleted the moment it is first read: the submit still
+    carries v1's queries, and never reads the row again."""
+    pub = _create(svc, queries=_QUERIES)
+    _submit(svc, pub, queries=[{"name": "other", "sql": "SELECT 2 AS n FROM orders"}])  # v2 is the head
+    real = svc.repo.get_version
+    reads: list[int] = []
+
+    def read_then_delete(artifact_id, number):
+        row = real(artifact_id, number)
+        if number == 1:
+            reads.append(number)
+            svc._delete_version_rows(artifact_id, 1, recompute_head=False)
+        return row
+
+    monkeypatch.setattr(svc.repo, "get_version", read_then_delete)
+    v3 = _submit(svc, pub, base_version=1)
+    monkeypatch.undo()
+    assert reads == [1]
+    assert json.loads(store.objects[v3["queries_key"]])["queries"][0]["name"] == "revenue"
+
+
+def test_require_head_refuses_a_base_that_is_no_longer_the_latest(svc, store, catalog):
+    """Opt-in for a flow that must not publish over someone else's edit (an
+    agent folding in a comment while another Editor publishes): with
+    `require_head`, a base that is no longer the latest version is a typed
+    409 naming the current head, and nothing is written."""
+    pub = _create(svc)
+    _submit(svc, pub)  # v2 by another Editor, after the agent read v1
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub, base_version=1, require_head=True)
+    assert exc.value.code == "base_not_head" and exc.value.status == 409
+    assert exc.value.as_dict()["head_version"] == 2
+    assert svc.repo.get_version(pub["id"], 3) is None
+
+
+def test_require_head_publishes_when_the_base_is_the_latest(svc, store, catalog):
+    pub = _create(svc)
+    _submit(svc, pub)
+    v3 = _submit(svc, pub, base_version=2, require_head=True)
+    assert v3["number"] == 3 and v3["state"] == "live"
+
+
+def test_require_head_means_the_latest_version_not_the_pinned_one(svc, store, catalog):
+    """A pinned head is what the link SHOWS; what an edit must not overwrite
+    is the latest published version."""
+    pub = _create(svc)
+    _submit(svc, pub)
+    svc.set_head(actor=U1, artifact_id=pub["id"], mode="pinned", number=1)
+    v3 = _submit(svc, pub, base_version=2, require_head=True)
+    assert v3["number"] == 3
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub, base_version=1, require_head=True)
+    assert exc.value.code == "base_not_head" and exc.value.as_dict()["head_version"] == 3
+
+
+def test_without_require_head_a_non_head_base_still_publishes(svc, store, catalog):
+    pub = _create(svc)
+    _submit(svc, pub)
+    assert _submit(svc, pub, base_version=1)["number"] == 3
+
+
+def test_the_carry_forward_follows_the_base_version_not_the_latest(svc, store, catalog):
+    """``base_version`` is what the edit was built against; its bundle is the
+    one that is "unchanged"."""
+    pub = _create(svc, queries=_QUERIES)
+    _submit(svc, pub, queries=[{"name": "other", "sql": "SELECT 2 AS n FROM orders"}])
+    v3 = _submit(svc, pub, base_version=1)
+    assert json.loads(store.objects[v3["queries_key"]])["queries"][0]["name"] == "revenue"
+
+
 def test_invalid_queries_leave_no_artifact_behind(svc, catalog):
     with pytest.raises(ArtifactError) as exc:
         _create(svc, queries=[{"name": "Bad Name", "sql": "SELECT 1"}])

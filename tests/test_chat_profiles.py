@@ -117,5 +117,10 @@ def test_the_artifact_personas_cite_by_title_and_link_never_by_bare_id():
         assert p is not None
         for text in (p.claude_md, p.skill_body):
             assert "[title](url)" in text, f"{slug}: no link-by-title rule"
+            # review on #3017: `url` is null without a configured reader host;
+            # the fallback is the title and version as text — still never
+            # the bare id.
+            assert "`url` is null" in text, f"{slug}: no rule for a result without a link"
+            assert "`title (vN)`" in text, f"{slug}: the no-link fallback must be title + version"
             assert "never" in text and "bare id" in text, f"{slug}: does not forbid the bare id"
             assert "`title`" in text and "`url`" in text, f"{slug}: does not name the result fields"

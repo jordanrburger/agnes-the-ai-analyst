@@ -782,9 +782,17 @@
    `may_comment`. #}
 {{ detail.section_open('Comments', icon='chat', id='pd-comments-section', collapse='artifact-comments',
      status=(threads_open ~ ' open') if threads_open else 'none open') }}
+  {# `data-fold-url` — the door "Incorporate into a new version" opens on an
+     open comment: `/chat?artifact=<share id>` (the "Discuss in Agnes"
+     conversation), to which the panel appends `&comment=<thread id>`. The
+     router stamps it only for an Editor who may start a chat, on an
+     artifact that can still take a version; absent, the panel renders no
+     such button. The sentence itself is built on the chat page from the
+     comment it fetches — no text of the comment ever rides in the URL. #}
   <div id="pd-comments" data-can-manage="{{ 'true' if can_manage else 'false' }}"
        data-live-versions="{{ versions | map(attribute='number') | join(',') }}"
-       data-review-url="{{ pub.review_url or '' }}">
+       data-review-url="{{ pub.review_url or '' }}"{% if fold_url %}
+       data-fold-url="{{ fold_url }}"{% endif %}>
     {# Three audiences, three intros. An Editor sees every thread. Anyone
        else sees every thread only while "Comments are visible to everyone"
        is on (`comments_scope == 'all'`); otherwise only their own — and
@@ -792,7 +800,8 @@
        write at all is `may_comment` (JS re-applies both from the API). #}
     {% if can_manage %}
     <p class="pd-note">Readers comment on passages on the review page, or send a document comment
-      (often from their assistant). Fold them into a new version, then mark each addressed in that version.{% if not pub.comments_visible %}
+      (often from their assistant). Fold them into a new version, then mark each addressed in that version.{% if fold_url %}
+      <em>Incorporate into a new version</em> opens a chat about this artifact with that request ready to send — the version and the status change are yours to approve there.{% endif %}{% if not pub.comments_visible %}
       Comments are private to their authors: only Editors see every comment.{% endif %}</p>
     {% else %}
     <p class="pd-comments__scope" data-pd-comment-scope-own{% if comments_scope != 'own' %} hidden{% endif %}>Only Editors see every comment here; you see your own.</p>

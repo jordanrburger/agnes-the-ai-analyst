@@ -164,6 +164,11 @@
       <span class="cloud-chat-subject-label">Discussing:</span>
       <a id="chat-subject-link" class="cloud-chat-subject-link" target="_blank" rel="noopener"></a>
       <span id="chat-subject-version" class="cloud-chat-subject-version"></span>
+      {# "· incorporating comment “<label>”" while the composer holds a
+         fold request (#2983) — the reader's orientation only; the label is
+         commenter text, set with textContent by chat.js and never part of
+         the request itself. Empty otherwise. #}
+      <span id="chat-subject-comment" class="cloud-chat-subject-comment"></span>
     </p>
     {# "Artifacts in this conversation" (#2983): every artifact the
        conversation touched, once, with what happened to it — the server's

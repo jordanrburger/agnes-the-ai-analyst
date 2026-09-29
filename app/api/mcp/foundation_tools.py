@@ -6961,6 +6961,7 @@ def register_foundation_tools(
         queries: list[dict] | None = None,
         summary: str | None = None,
         keywords: list[str] | None = None,
+        require_head: bool = False,
     ) -> dict:
         """Publish a new live version of an artifact you edit — Editors only (owner, Editor role, Admin).
 
@@ -6996,8 +6997,13 @@ def register_foundation_tools(
                               send its current ``design_system`` again (from
                               ``artifact_get`` / its meta).
             queries:         Optional live-data bundle replacing this
-                              version's ``queries.json`` — omit to carry no
-                              queries in this version (see ``artifact_create``).
+                              version's ``queries.json`` (see
+                              ``artifact_create``). Omitted (or null), the
+                              base version's bundle is carried forward
+                              unchanged — also while ``data_mode`` is
+                              ``none`` and ``artifact_data`` shows no
+                              queries; ``[]`` removes the queries; a list
+                              replaces them.
             summary:         One or two plain sentences saying what this
                               version is and who it is for (max 2000
                               characters). ALWAYS send it: it is what the
@@ -7006,6 +7012,16 @@ def register_foundation_tools(
                               inherits no summary from the previous one.
             keywords:        A few lower-case search terms (at most 20, each
                               at most 40 characters).
+            require_head:    Refuse with ``409 base_not_head`` (its
+                              ``head_version`` names the current head) when
+                              ``base_version`` is no longer the latest
+                              version. Set it whenever your edit was built
+                              on a version you read earlier — someone may
+                              have published while you worked or waited
+                              for approval. On that 409, re-read the head,
+                              re-apply your change on it and publish
+                              against that version; never re-send the same
+                              call.
 
         Returns ``{"number", "state": "live", "url", "raw_url", "meta_url",
         "versions_url", "review_url", ...}``. Mirrors
@@ -7022,6 +7038,8 @@ def register_foundation_tools(
             payload["design_system"] = design_system
         if queries is not None:
             payload["queries"] = queries
+        if require_head:
+            payload["require_head"] = True
         _artifact_summary_payload(payload, summary, keywords)
         async with httpx.AsyncClient() as c:
             r = await c.post(
