@@ -85,6 +85,12 @@ comments.**
   a full suggested rewrite. This is also what a reader's own AI assistant
   posts.
 
+When you ask {{ brand }} in a [chat](/documentation/chats) to comment,
+reply or publish a version for you, it first shows an approval card that
+names the document and shows the text it is about to post; nothing lands
+until you allow it. Afterwards it answers with a link to the comment or
+version, so you can open it in the review page straight away.
+
 As the author, read the open comments, publish a new version that takes
 them into account, and mark each comment **addressed** in that version (or
 dismiss it with a note). An Editor can **pin** a specific version as the one
