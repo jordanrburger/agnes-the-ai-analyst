@@ -628,11 +628,6 @@
       },
       {
         "id": "color-contrast",
-        "target": ".btn-primary",
-        "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
-      },
-      {
-        "id": "color-contrast",
         "target": ".devsw-now",
         "reason": "the paper theme's muted text token (the #64748b–#888888 slate greys) measures 4.0–4.4:1 on the theme's near-white grounds — footers, captions, breadcrumbs, sub-titles. One token decision for the whole design system, not a per-page fix."
       },
