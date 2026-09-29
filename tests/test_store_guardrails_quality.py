@@ -1,0 +1,188 @@
+r"""``quality_check``'s Jinja-style ``{{var}}`` / ``{{var|value}}`` placeholder
+counter runs in linear time.
+
+The check used to be ``len(_PLACEHOLDER_RE.findall(text))`` with
+``_PLACEHOLDER_RE = re.compile(r"\{\{\s*[A-Za-z_][A-Za-z0-9_\-]*(?:\s*\|[^}]*)?\s*\}\}")``,
+run against the full text of every ``*.md`` file in an uploaded bundle, and
+also every ``*.json`` / ``*.yaml`` / ``*.yml`` / ``*.sh`` / ``*.py`` / ``*.txt``
+file. Nothing in this module caps an individual file's size (unlike
+``static_scan.py``'s 256 KiB-per-file cap) -- a file up to the ZIP's own
+``MAX_ZIP_UNCOMPRESSED`` (200 MB, ``app/api/store.py``) reaches it whole.
+
+The plain identifier path (no ``|``) has no internal overlap:
+``[A-Za-z0-9_\-]*`` is immediately followed by ``\s*`` (either the pipe
+group's lead-in or the pattern's own trailing ``\s*`` before ``\}\}``), and
+those two character classes are disjoint (identifier chars vs whitespace),
+so giving back characters from the identifier run never lets the following
+``\s*`` reclaim them -- confirmed linear below.
+
+The optional pipe branch is where the overlap actually lives:
+``(?:\s*\|[^}]*)?`` ends in ``[^}]*``, immediately followed by the pattern's
+own trailing ``\s*`` before ``\}\}``. ``\s*``'s class (whitespace) is a
+STRICT SUBSET of ``[^}]*``'s class (anything but ``}``) -- the classic
+``(a*)(a*)b`` shape PR #3041 found in ``content_check.py``'s
+``_PLACEHOLDER_TOKEN_RE``, reachable here only once a literal ``|`` is seen
+and only when the run of characters that follows it and never closes is
+itself whitespace (a run of non-whitespace, non-``}`` characters does NOT
+trigger it, since the trailing ``\s*`` cannot reclaim those characters
+either). Measured on current `main`: quadrupling per doubling, from ~0.02s
+at 5,000 repetitions to ~0.96s at 40,000.
+"""
+
+from __future__ import annotations
+
+import random
+import re
+import time
+
+import pytest
+
+# ── linear time ──────────────────────────────────────────────────────────────
+
+_N = 100_000
+
+#: One hostile input per unbounded piece of the old pattern, each paired with
+#: the expected count. All the "never closed" cases are 0 matches -- verified
+#: directly against the OLD regex (not re-run here; see module docstring and
+#: PR description for the timings) before being hardcoded, per this repo's
+#: convention of never running the old pattern on a hostile input in a test.
+_HOSTILE_PLACEHOLDER_COUNT_INPUTS = {
+    "no pipe, long identifier run, never closed": ("{{" + "a" * _N, 0),
+    "leading whitespace before identifier, never closed": ("{{" + " " * _N + "a", 0),
+    "many anchors, brace-dense, never closed": ("{{" * _N, 0),
+    "pipe branch, long NON-whitespace value, never closed": ("{{a|" + "x" * _N, 0),
+    "pipe branch, long WHITESPACE value, never closed": ("{{a|" + " " * _N, 0),
+    "pipe branch, long whitespace value, then a real close": ("{{a|" + " " * _N + "}}", 1),
+}
+
+
+class TestPlaceholderCountIsLinear:
+    """This check runs on the full text of every ``*.md`` / ``*.json`` /
+    ``*.yaml`` / ``*.yml`` / ``*.sh`` / ``*.py`` / ``*.txt`` file in an
+    uploaded bundle, with no per-file size cap of its own. ``re`` holds the
+    GIL for the whole match, so a worker thread does not help."""
+
+    @pytest.mark.parametrize("case", sorted(_HOSTILE_PLACEHOLDER_COUNT_INPUTS))
+    def test_a_long_run_in_any_position_stays_linear(self, case):
+        from src.store_guardrails.quality_check import _count_placeholder_tokens
+
+        text, expected = _HOSTILE_PLACEHOLDER_COUNT_INPUTS[case]
+
+        started = time.monotonic()
+        result = _count_placeholder_tokens(text)
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 2.0, f"{case}: {elapsed:.1f}s"
+        assert result == expected, case
+
+    def test_many_separate_valid_tokens_count_correctly_and_stay_fast(self):
+        # The old check used len(.findall(...)) -- a COUNT, not a boolean.
+        # Linear time alone isn't enough; the replacement must still count
+        # every non-overlapping match correctly under load.
+        from src.store_guardrails.quality_check import _count_placeholder_tokens
+
+        text = "{{a}} " * 20_000
+
+        started = time.monotonic()
+        result = _count_placeholder_tokens(text)
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 2.0, f"{elapsed:.1f}s"
+        assert result == 20_000
+
+
+# ── the replacement reads a document exactly as the regex did ───────────────
+
+_OLD_PLACEHOLDER_RE = re.compile(r"\{\{\s*[A-Za-z_][A-Za-z0-9_\-]*(?:\s*\|[^}]*)?\s*\}\}")
+
+
+def _old_count_placeholder_tokens(text: str) -> int:
+    """Kept HERE, as the oracle the replacement is compared with -- never
+    imported from the module under test."""
+    return len(_OLD_PLACEHOLDER_RE.findall(text))
+
+
+#: A stray, un-paired ``}`` blocks the match outright -- ``[^}]*`` cannot
+#: step over it, so there is no backtrack that lets a LATER ``}}`` count
+#: instead. The pipe-value alphabet includes ``|`` itself (a value may
+#: legally contain further ``|`` characters -- only ``}`` is excluded).
+_PLACEHOLDER_COUNT_EDGE_CASES = [
+    "",
+    "{",
+    "{{",
+    "{{}}",
+    "{{ }}",
+    "{{x}}",
+    "{{x }}",
+    "{{ x}}",
+    "{{_x}}",
+    "{{9x}}",
+    "{{-x}}",
+    "{{x|y}}",
+    "{{x |y}}",
+    "{{x| y}}",
+    "{{x | y}}",
+    "{{x|}}",
+    "{{x| }}",
+    "{{x||y}}",
+    "{{x|y|z}}",
+    "{{x|y}z}}",
+    "{{x}y|z}}",
+    "{{x} }}",
+    "{{x}}}",
+    "{{{x}}",
+    "{{{{x}}",
+    "{{x}}{{y}}",
+    "{{x-y_z}}",
+    "{{x\ty}}",
+    "{{x\ny}}",
+    "text {{x}} more",
+    "{{x}}{{",
+    "{{{{}}",
+    "{{}{{x}}",
+    "{{x}{{y}}",
+    "a{b{{c}}d}",
+    "{{a" + " " * 10 + "}}",
+    "{{" + " " * 10 + "a}}",
+    "{{" + " " * 10 + "9}}",
+    "{{a|" + " " * 10 + "}}",
+    "{{a|" + " " * 10 + "b}}",
+    "{{a |" + " " * 10 + "}}",
+    "{{a}} {{b}}",
+    "{{a}}{{b}}",
+    "{{a}} {{b|c}} {{d}}",
+    "{{a|b|c|d|e}}",
+]
+
+
+class TestPlaceholderCountReadsExactlyAsTheRegexDid:
+    """Replacing the regex was a change of algorithm, not of behaviour, so
+    the OLD pattern is the oracle: the edge cases above plus seeded random
+    strings over the characters that matter -- ``{``, ``}``, a letter,
+    ``_``, a digit, a hyphen, ``|``, whitespace, and a non-ASCII letter
+    (``re.IGNORECASE`` is not set here, so no look-alike folding applies --
+    only plain ASCII ``[A-Za-z_]`` counts as a qualifying first character).
+    """
+
+    def test_count_placeholder_tokens_agrees_with_the_regex(self):
+        from src.store_guardrails.quality_check import _count_placeholder_tokens
+
+        rng = random.Random(20260929)
+        alphabet = ["{", "}", "a", "_", "9", "-", "|", " ", "\t", "\n", "É"]
+        fuzz = ["".join(rng.choice(alphabet) for _ in range(rng.randint(0, 30))) for _ in range(20_000)]
+        brace_heavy = [
+            "".join(rng.choice(["{", "}", "a", "|", " "]) for _ in range(rng.randint(0, 40))) for _ in range(20_000)
+        ]
+        # A pure random alphabet rarely stumbles into this pattern's fuller
+        # shape ({{ + letter + optional |value + }}), so bias a third batch
+        # toward well-formed-looking tokens (mixed with noise) to keep the
+        # non-vacuousness check below meaningful.
+        token_pieces = ["{{a}}", "{{a|b}}", "{{ a }}", "{{a| }}", "{{a-b_c}}", "{{9}}", "x", " ", "{", "}", "|"]
+        token_biased = ["".join(rng.choice(token_pieces) for _ in range(rng.randint(0, 8))) for _ in range(10_000)]
+
+        matched = 0
+        for case in _PLACEHOLDER_COUNT_EDGE_CASES + fuzz + brace_heavy + token_biased:
+            expected = _old_count_placeholder_tokens(case)
+            matched += expected
+            assert _count_placeholder_tokens(case) == expected, repr(case)
+        assert matched > 500, "the generator stopped producing matches; the comparison proves little"
