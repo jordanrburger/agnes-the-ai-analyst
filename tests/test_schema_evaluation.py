@@ -261,8 +261,9 @@ def test_the_worker_is_asked_for_cpu_seconds_and_the_runner_is_given_a_wider_wal
     assert seen["timeout_sec"] == schema_evaluation.EVALUATION_WALL_CLOCK_S
     assert 1 <= schema_evaluation.EVALUATION_CPU_S <= 10
     # A starved child is slow, not busy: the backstop has to leave room for a host several times too
-    # busy to give it a core (measured: 5x slower beside one busy process per CPU).
-    assert schema_evaluation.EVALUATION_WALL_CLOCK_S >= 5 * schema_evaluation.EVALUATION_CPU_S
+    # busy to give it a core (measured: 6x slower beside one busy process per CPU — 4.1s against an
+    # idle 0.7s, the same two numbers `src/schema_evaluation.py` cites for `EVALUATION_CPU_S`).
+    assert schema_evaluation.EVALUATION_WALL_CLOCK_S >= 6 * schema_evaluation.EVALUATION_CPU_S
     # The worker holds itself to what it is asked for, up to a ceiling: what is asked must fit under it.
     assert schema_evaluation.EVALUATION_CPU_S <= _schema_eval_worker._CPU_LIMIT_SECONDS
 

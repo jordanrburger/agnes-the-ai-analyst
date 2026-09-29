@@ -49,21 +49,23 @@ logger = logging.getLogger(__name__)
 
 #: How much CPU ONE evaluation may use, in seconds: the bound that decides. What a hostile schema
 #: burns is CPU, and what a legitimate value needs is CPU (the child's start, 0.06 s on an idle
-#: laptop and 0.25 s in a small Linux container, and 0.2 to 0.3 s per megabyte of JSON), and neither
-#: changes when the host is busy, which a wall-clock bound does not survive: measured on Linux with 2
-#: CPUs, 2.6 MB took 0.7 s idle and 4.1 s beside one busy process per CPU, and 5.2 MB was refused. So
-#: this is the size of value that can be checked, whatever the load: roughly 19 MB of JSON on the
-#: machine that was measured (an arm64 Linux VM: 16 MB used 3.5 CPU seconds, 23 MB used 6.4), less on
-#: a slower CPU. A big value under ``uniqueItems`` is quadratic (3,000 objects took 4 s). What a
-#: hostile upstream may burn per call is this many seconds of one core. A backstop against a schema
-#: written to run forever, not a tuning knob, and not a promise about how big a legitimate value may be.
+#: laptop and 0.25 s in a small Linux container, and 0.2 to 0.4 s per megabyte of JSON, depending on
+#: shape), and neither changes when the host is busy, which a wall-clock bound does not survive:
+#: measured on Linux with 2 CPUs, 2.6 MB took 0.7 s idle and 4.1 s beside one busy process per CPU,
+#: and 5.2 MB was refused. So this is the size of value that can be checked, whatever the load:
+#: roughly 19 MB of JSON on the machine that was measured (an arm64 Linux VM: 16 MB used 3.5 CPU
+#: seconds, 23 MB used 6.4), less on a slower CPU. A big value under ``uniqueItems`` is quadratic
+#: (3,000 objects took 4 s). What a hostile upstream may burn per call is this many seconds of one
+#: core. A backstop against a schema written to run forever, not a tuning knob, and not a promise
+#: about how big a legitimate value may be.
 EVALUATION_CPU_S = 5
 
 #: How long ONE evaluation may take on the wall clock, in seconds: only a backstop for a child that
 #: is starved rather than busy (it uses no CPU while it waits for one), so it leaves room for a host
-#: several times too busy to give it a core (measured: 3x to 5x with one busy process per CPU). A
-#: child that burns its CPU seconds never gets this far, but on a busy host it holds its pool slot
-#: for a multiple of them (a hostile pattern held it 18 to 20 s with every CPU busy, 6 s idle).
+#: several times too busy to give it a core (measured: up to 6x with one busy process per CPU — 4.1 s
+#: against an idle 0.7 s, above). A child that burns its CPU seconds never gets this far, but on a
+#: busy host it holds its pool slot for a multiple of them (a hostile pattern held it 18 to 20 s with
+#: every CPU busy, 6 s idle).
 EVALUATION_WALL_CLOCK_S = 30
 
 _EVALUATOR_MODULE = "src._schema_eval_worker"

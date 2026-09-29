@@ -16,10 +16,10 @@ and pytest installed.
 from __future__ import annotations
 
 import json
+import resource
 import signal
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -96,13 +96,21 @@ def test_main_leaves_no_core_dump_behind_the_signal_that_now_ends_a_runaway():
 def test_a_child_held_to_its_cpu_seconds_is_stopped_by_the_kernel_and_the_parent_can_tell():
     """`^(a+)+$` against a near-match burns CPU for hours inside one `re` call. It is stopped by
     SIGXCPU (the soft limit), not by the hard limit's SIGKILL, which a parent could not tell from an
-    out-of-memory kill."""
+    out-of-memory kill.
+
+    What is bounded is CPU time, not wall time, so this asserts on the CHILD's own CPU usage (the
+    `RUSAGE_CHILDREN` delta this one subprocess accounts for) rather than on how long it took to get
+    scheduled: a busy host can take many wall seconds to hand a 1-CPU-second child its second, and a
+    wall-clock assertion here would be exactly the load-dependent flakiness this bound removes from
+    the evaluator itself (measured: a loaded run of this same case took over 11 s of wall time at 3x
+    CPU oversubscription, next to ~1 s idle). `subprocess.run`'s own `timeout=30` is still the backstop
+    against a child that never terminates at all."""
     payload = {
         "instance": "a" * 32 + "!",
         "schema": {"type": "string", "pattern": "^(a+)+$"},
         "cpu_seconds": 1,
     }
-    started = time.monotonic()
+    cpu_before = resource.getrusage(resource.RUSAGE_CHILDREN)
     proc = subprocess.run(
         [sys.executable, "-m", "src._schema_eval_worker"],
         input=json.dumps(payload),
@@ -112,5 +120,9 @@ def test_a_child_held_to_its_cpu_seconds_is_stopped_by_the_kernel_and_the_parent
         cwd=REPO_ROOT,
         check=False,
     )
+    cpu_after = resource.getrusage(resource.RUSAGE_CHILDREN)
     assert proc.returncode == -signal.SIGXCPU
-    assert time.monotonic() - started < 15
+    cpu_used = (cpu_after.ru_utime - cpu_before.ru_utime) + (cpu_after.ru_stime - cpu_before.ru_stime)
+    # 1 requested, held to at most the hard limit two seconds behind (`_cap_cpu`): never the unrelated
+    # 15 s ceiling a reverted fix would burn through, whatever the host's load.
+    assert cpu_used < 3, f"held to 1 CPU second plus the hard limit's 2-second grace, used {cpu_used:.2f}"
