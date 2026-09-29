@@ -10308,6 +10308,16 @@ function _deckPaneOpen() {
   return !!document.querySelector('[data-agnes-island="deck-preview"]:not([hidden])');
 }
 
+/** The island only says whether it shows a deck (agnes:deck-preview-shown);
+ *  the grid track is the page's to open and close. */
+function _syncDeckPaneTrack(showing) {
+  const shell = document.querySelector(".cloud-chat-shell");
+  if (!shell) return;
+  if (showing) shell.classList.add("has-preview-pane");
+  // The app pane shares the track; keep it while that pane is up.
+  else if (!previewPaneEl) shell.classList.remove("has-preview-pane");
+}
+
 function _teardownPreviewPane({ keepGrid = false } = {}) {
   if (previewIframeEl) {
     // Drop the iframe's document so the app's JS stops running once the
@@ -14788,6 +14798,7 @@ if (_recoveredDraftAttachments.length) {
   }
   document.addEventListener("agnes:deck-preview-shown", (e) => {
     _previewing = e.detail || null;
+    _syncDeckPaneTrack(!!_previewing);
     markPreviewingChip();
   });
 
