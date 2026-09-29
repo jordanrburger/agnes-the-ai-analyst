@@ -580,33 +580,6 @@ def docling_markdown(path: Path) -> str | None:
 #: :data:`ENGINE_OCR` (never markitdown at all).
 _IMAGE_DISCLOSURE_ENGINES = frozenset({ENGINE_MARKITDOWN, ENGINE_LIBREOFFICE_MARKITDOWN, ENGINE_LIBREOFFICE_RESCUE})
 
-#: markitdown's two image-loss shapes, matched alongside the slide/heading
-#: markers that locate them — one linear pass, one compiled pattern. Every
-#: alternative starts on a distinct literal (``<!--``, a line-leading ``#``,
-#: or ``![``) and every repeated group is bounded by a delimiter the group
-#: itself excludes (``[^\]]*`` cannot consume the ``]`` that ends it; ``.+``
-#: is anchored to end-of-line by ``re.MULTILINE``'s ``$``) — no ambiguous
-#: overlap between branches and no nested quantifiers, so this stays
-#: linear-time over arbitrarily large converted text regardless of input
-#: shape (see ``.claude/skills/agnes-conventions/references/security.md``
-#: §5). The pptx branch (``jpgname``) matches only ``.jpg`` — not a
-#: speculative "any image extension" — because that suffix is hard-coded in
-#: markitdown's own ``_pptx_converter.py`` (``filename = re.sub(r"\W", "",
-#: shape.name) + ".jpg"``, verified against the installed version); matching
-#: what the pinned dependency actually emits, not what it theoretically
-#: could.
-#:
-#: ``b64`` and ``jpgname`` are separate named groups, not one alternative,
-#: because they carry a DIFFERENT trust level: the base64 shape only ever
-#: comes from mammoth's own truncation of a real embedded picture (never a
-#: real base64 payload — see the module docstring), so a match is always a
-#: genuine loss, while the bare ``name.jpg`` shape is ALSO exactly what
-#: markitdown emits for an ordinary, un-lost relative image reference inside
-#: an HTML document it converts (``<img src="logo.jpg">`` ->
-#: ``![Logo](logo.jpg)`` — ``ENGINE_MARKITDOWN`` covers HTML too). Nothing in
-#: the regex itself can tell those two apart; :func:`_disclose_image_
-#: placeholders` gates ``jpgname`` at runtime on the document actually being
-#: a PowerPoint conversion (live finding 2026-09-09 — see that function).
 _SLIDE_HEADING_RE = re.compile(
     r"<!--\s*Slide number:\s*(?P<slide>\d+)\s*-->"
     r"|^#{1,6}[ \t]+(?P<heading>[^\n]+)$",
