@@ -43,10 +43,17 @@ access. The configuration panel is always editable by hand. Its sections:
 | **Surfaces** | Where it runs — web chat today; other surfaces can be marked as planned |
 | **Schedules** | Unattended runs on a cadence (see below) |
 | **Triggers, Unattended approvals, Credentials, Execution, Runs** | Owner-only settings for agents that run on their own, and the history of every run |
-| **Boundaries** | Set by your admin and shown read-only: the model, the monthly token cap, and that sensitive actions need confirmation |
+| **Boundaries** | Shown read-only: the agent's model and monthly token cap (its own settings, not your admin's), your daily AI spend limit and how much of it you have used today, and that sensitive actions need confirmation |
 
 Try it in **Preview** before you finish. Preview is a real conversation with
 the agent, using the configuration as it stands.
+
+Preview and the builder's own conversation count against **your daily AI
+spend limit** — one limit per person, set by your admin for the whole
+workspace, covering every chat you have here. When it is used up, both stop
+answering until it resets at midnight UTC; **Boundaries** shows how much of it
+you have used today. It is not the agent's monthly token cap, which is set on
+the agent itself.
 
 When you are happy, **Mark ready**. An agent needs a name and a role before
 it can be marked ready. Marking it ready does two things: it puts the agent

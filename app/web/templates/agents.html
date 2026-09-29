@@ -221,6 +221,10 @@
    management routes work either way, only the public fire URL is gated — so
    the page is the one place an owner learns their fire URL will 404. #}
 <script type="application/json" id="ag-autonomy-config">{{ {'inbound_triggers_enabled': (inbound_triggers_enabled if inbound_triggers_enabled is defined else none)} | tojson }}</script>
+{# The viewer's daily spend cap and their spend against it — the limit that
+   actually stops a builder turn, which no API reports (Boundaries section,
+   js/components/agent_boundaries.js). #}
+<script type="application/json" id="ag-limits-data">{{ (daily_spend_limit if daily_spend_limit is defined else none) | tojson }}</script>
 
 <div id="ag-list-view"></div>
 <div id="ag-builder-view" hidden></div>
@@ -232,6 +236,7 @@
 <script src="{{ static_url('js/filter_toolbar.js') }}"></script>
 <script src="{{ static_url('js/components/builder_shell.js') }}"></script>
 <script src="{{ static_url('js/components/builder_preview.js') }}"></script>
+<script src="{{ static_url('js/components/agent_boundaries.js') }}"></script>
 {# The owner-only autonomy sections (§H of the autonomous-coding-agents
    design) — sync for the same reason as builder_shell.js. #}
 <script src="{{ static_url('js/agents_autonomy.js') }}"></script>
@@ -250,6 +255,7 @@
      the API returns, which is why it needed no reshaping when the registry
      replaced the old localStorage store. */
   var KNOWLEDGE = JSON.parse(document.getElementById('ag-knowledge-data').textContent || '[]');
+  var LIMITS = JSON.parse(document.getElementById('ag-limits-data').textContent || 'null');
   var SURFACE_DEFS = [
     { id: 'web',      name: 'Web chat',       hint: 'The chat on this site', base: true },
     { id: 'slack',    name: 'Slack',          hint: 'As a Slack app in your workspace' },
@@ -1248,29 +1254,12 @@
       }).join('');
   }
 
-  function boundariesBody() {
-    var a = current() || {};
-    /* "Scoped to each user's permissions" was false, and false in the
-       direction that matters: scope resolves against the GRANTER's access,
-       defaulting to the owner, and the broker deliberately runs a turn under
-       the owner-derived principal "regardless of who mentioned the bot". An
-       owner who read the old line and then bound this agent to a Slack
-       channel had been told the opposite of what happens. Model and budget
-       read from the row instead of being asserted — both are settable
-       through the API and were displayed as unset whatever they held. */
-    return '<div class="ag-bnd">' +
-        '<div class="ag-bnd-row"><span class="ag-bnd-k">Model</span><span class="ag-bnd-v">' +
-          esc(a.model || 'Workspace default') + '</span></div>' +
-        '<div class="ag-bnd-row"><span class="ag-bnd-k">Monthly tokens</span><span class="ag-bnd-v">' +
-          (a.token_budget_monthly ? esc(String(a.token_budget_monthly)) : 'No cap') + '</span></div>' +
-        '<div class="ag-bnd-row"><span class="ag-bnd-k">Data access</span>' +
-          '<span class="ag-bnd-v">Your access, narrowed to what you attach above</span></div>' +
-        '<div class="ag-bnd-row"><span class="ag-bnd-k">Sensitive actions</span><span class="ag-bnd-v">Require confirmation</span></div>' +
-      '</div>' +
-      '<div class="ag-note">This agent runs on <strong>your</strong> permissions, never anyone else’s — including ' +
-      'when a teammate talks to it. It reaches only what you attached under Data &amp; resources, and it loses that ' +
-      'the moment you do.</div>';
-  }
+  /* Boundaries — model, monthly token cap, the viewer's daily AI spend
+     limit and the permission model. Copy lives in
+     js/components/agent_boundaries.js (run under node by
+     tests/test_agent_boundaries_copy.py); LIMITS is the server-rendered
+     `ag-limits-data`. */
+  function boundariesBody() { return AgentBoundaries.body(current(), LIMITS); }
 
   /* ── Schedules — unattended runs on a cadence. CRUD rides the agent-schedules
      API (session-cookie auth, same-origin); the sweep + job machinery live
@@ -2057,9 +2046,8 @@
          the sections are not rendered at all there — Boundaries then takes
          the next number rather than leaving a gap. */
       autonomy +
-      section('boundaries', autonomy ? 6 + AgentAutonomy.KEYS.length : 6, 'Boundaries', 'set by admin',
-        'Guardrails managed by your workspace admin — you build within them.',
-        'Admin-managed', boundariesBody());
+      section('boundaries', autonomy ? 6 + AgentAutonomy.KEYS.length : 6, 'Boundaries', AgentBoundaries.note(),
+        AgentBoundaries.sub(), AgentBoundaries.summary(current(), LIMITS), boundariesBody());
   }
 
   /* ── Header actions ──

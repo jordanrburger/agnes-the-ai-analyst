@@ -3509,8 +3509,42 @@ async def agents_page(
         chat_enabled=chat_enabled,
         can_chat_here=can_chat_here,
         inbound_triggers_enabled=get_agent_inbound_triggers_enabled(),
+        daily_spend_limit=_daily_spend_limit(request, user.get("email") or ""),
     )
     return templates.TemplateResponse(request, "agents.html", ctx)
+
+
+def _daily_spend_limit(request: Request, email: str) -> dict[str, Any] | None:
+    """The per-person daily spend cap and the viewer's spend against it, for
+    the builder's Boundaries section.
+
+    That cap (`chat.daily_anthropic_spend_usd`) is what stops a person
+    building an agent — the builder's preview and conversation are chat turns
+    keyed on them — yet no page named it, so a refusal read as coming from a
+    limit the page said was "No cap". The value is the RUNNING config the
+    send gate enforces (read once at boot, like the gate's), not the overlay
+    an admin may have saved since. `None` when this process has no readable
+    chat config; a cap of `0` is off and is not metered, exactly as the gate
+    skips it; a failed read keeps the cap and drops the figure, because a
+    courtesy readout must not take the page down.
+    """
+    raw_cap = getattr(getattr(request.app.state, "chat_config", None), "daily_anthropic_spend_usd", None)
+    try:
+        cap = float(raw_cap)
+    except (TypeError, ValueError):
+        return None
+    if cap <= 0:
+        return {"daily_cap_usd": 0.0, "spent_today_usd": None}
+    spent: float | None = None
+    repo = getattr(request.app.state, "chat_repo", None)
+    if repo is not None and email:
+        from app.chat import manager as chat_manager
+
+        try:
+            spent = round(chat_manager.daily_spend_usd(repo, email), 2)
+        except Exception:
+            logger.warning("agents page: daily spend read failed for %s", email, exc_info=True)
+    return {"daily_cap_usd": cap, "spent_today_usd": spent}
 
 
 @router.get("/skills", response_class=HTMLResponse)
