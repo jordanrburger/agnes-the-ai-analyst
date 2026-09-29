@@ -181,3 +181,33 @@ def test_a_chat_config_without_the_cap_leaves_the_readout_out(seeded_app):
 
     assert resp.status_code == 200, resp.text
     assert _limits(resp.text) is None
+
+
+def test_a_read_that_straddles_midnight_is_dated_to_the_earlier_day(seeded_app, monkeypatch):
+    """The counter is keyed on the UTC date at read time; stamping the figure
+    AFTER the read would date yesterday's balance to today, and the page would
+    show it — possibly "used up" — all day (Devin review on #3048)."""
+    from datetime import UTC, datetime
+
+    from app.chat import manager
+    from app.web import router
+
+    class _Clock(datetime):
+        current = datetime(2026, 9, 29, 23, 59, 59, tzinfo=UTC)
+
+        @classmethod
+        def now(cls, tz=None):
+            return cls.current
+
+    def _read_across_midnight(*_a, **_k):
+        _Clock.current = datetime(2026, 9, 30, 0, 0, 1, tzinfo=UTC)
+        return 7.5
+
+    monkeypatch.setattr(router, "datetime", _Clock)
+    monkeypatch.setattr(manager, "daily_spend_usd", _read_across_midnight)
+    client = seeded_app["client"]
+    _chat_state(client, 7.5)
+
+    limits = _limits(client.get("/agents", headers=_auth(seeded_app["analyst_token"])).text)
+
+    assert limits["as_of"].startswith("2026-09-29T23:59:59")

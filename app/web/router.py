@@ -3538,6 +3538,11 @@ def _daily_spend_limit(request: Request, email: str) -> dict[str, Any] | None:
     if cap <= 0:
         return {"daily_cap_usd": 0.0, "spent_today_usd": None, "limit_reached": False, "as_of": None}
     spent: float | None = None
+    # Taken BEFORE the read: the counter is keyed on the UTC date at read
+    # time, so a read that straddles midnight must be dated to the earlier
+    # day — the page then drops it as stale — never to the new day, which
+    # would pass yesterday's balance off as today's for the rest of the day.
+    as_of = datetime.now(UTC)
     repo = getattr(request.app.state, "chat_repo", None)
     if repo is not None and email:
         from app.chat import manager as chat_manager
@@ -3557,7 +3562,7 @@ def _daily_spend_limit(request: Request, email: str) -> dict[str, Any] | None:
         "limit_reached": spent >= cap,
         # The day the figure belongs to — the counter clears at midnight UTC,
         # so a tab left open past it must stop showing yesterday's spend.
-        "as_of": datetime.now(UTC).isoformat(timespec="seconds"),
+        "as_of": as_of.isoformat(timespec="seconds"),
     }
 
 
