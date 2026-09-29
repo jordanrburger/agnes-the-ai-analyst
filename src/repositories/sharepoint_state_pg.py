@@ -119,6 +119,19 @@ class SharepointStatePgRepository:
             return None
         return _decode(row["entry"]) or None
 
+    def has_row(self, connection_id: str, kind: str) -> bool:
+        """Whether ``(connection_id, kind)`` has a stored row at all — a
+        primary-key probe, so a caller can tell "no ledger yet" (a legacy
+        file may still hold it) from "the ledger has no entry for this key"."""
+        with self._engine.connect() as conn:
+            return (
+                conn.execute(
+                    sa.text("SELECT 1 FROM sharepoint_connection_state WHERE connection_id = :cid AND kind = :kind"),
+                    {"cid": connection_id, "kind": kind},
+                ).first()
+                is not None
+            )
+
     def backlog_counts(self, connection_id: str, kind: str) -> Dict[str, int]:
         """``{"failed_items_count", "empty_items_count"}`` — the SIZE of the
         ``failed_items``/``empty_items`` backlogs (``connectors.sharepoint.

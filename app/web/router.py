@@ -4922,7 +4922,14 @@ def _resolve_library_file(
     share", which the graph card needs to know (TEAG-237). Shared by the page
     and its lazy fragments so they can never disagree about who may look."""
     from app.auth.access import can_access_collection
+    from app.auth.session_principal import PRINCIPAL_TYPES
     from app.resource_types import ResourceType
+
+    # A restricted principal (a live agent or co-session token) is not a user
+    # dict: the page is a person's Library view, so it answers the same 404 as
+    # no access instead of crashing on `user["id"]` below.
+    if isinstance(user, PRINCIPAL_TYPES):
+        raise HTTPException(status_code=404, detail="file_not_found")
 
     col = file_corpora_repo().get_by_slug(slug)
     if not col:

@@ -205,3 +205,29 @@ def test_without_javascript_the_card_is_a_page_of_its_own(tmp_path, monkeypatch,
     assert "<html" in resp.text.lower()
     assert f'href="/library/{COL}/f/cf_1"' in resp.text
     assert "Project Atlas" in resp.text
+
+
+def test_a_restricted_principal_gets_a_404_not_a_crash(tmp_path, monkeypatch, pg_engine):
+    """A live agent-session token resolves to an AgentPrincipal, not a user
+    dict. The file page and its graph card are a person's Library view, so it
+    must answer the same 404 as no access, never a 500 from `user["id"]`."""
+    from app.auth.session_principal import AgentPrincipal
+    from app.web.router import _resolve_library_file
+    from fastapi import HTTPException
+
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "true")
+    build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    _seed(pg_engine)
+    principal = AgentPrincipal(
+        session_id="s1",
+        agent_id="a1",
+        owner_user_id="analyst1",
+        owner_email="analyst@test.com",
+        intersection={"collection": frozenset({COL})},
+    )
+    try:
+        _resolve_library_file(COL, "cf_1", principal, None)
+    except HTTPException as exc:
+        assert exc.status_code == 404
+    else:
+        raise AssertionError("expected a 404")
