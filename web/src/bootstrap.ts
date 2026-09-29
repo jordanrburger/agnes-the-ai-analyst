@@ -1,5 +1,6 @@
 import { z } from 'zod'
 import type { SectionTab } from './patterns/SectionTabs'
+import { matchesTemplate } from './routePattern'
 
 const SectionTabSchema = z.object({
   label: z.string(),
@@ -36,9 +37,17 @@ export type Bootstrap = z.infer<typeof BootstrapSchema>
 /** The section tab strip for *path*, or `[]` when the route entry did not opt
     in (or is absent) — the same "nothing to render" answer `SectionTabs`
     gives an empty list. Read fresh per path so a client-side navigation
-    between SPA routes still gets the right strip. */
+    between SPA routes still gets the right strip. *path* may be a concrete
+    pathname: an exact entry wins, then a parameterized template that matches
+    it, skipping the literal siblings the server answers first — the same
+    precedence as `servedAsSpa`. */
 export function sectionTabsFor(bootstrap: Bootstrap, path: string): SectionTab[] {
-  return bootstrap.routes.find((r) => r.path === path)?.section_tabs ?? []
+  const entry =
+    bootstrap.routes.find((r) => r.path === path) ??
+    bootstrap.routes.find(
+      (r) => matchesTemplate(r.path, path) && !(r.literal_siblings ?? []).includes(path),
+    )
+  return entry?.section_tabs ?? []
 }
 
 export class BootstrapMissingError extends Error {

@@ -38,6 +38,49 @@ describe('sectionTabsFor', () => {
     expect(sectionTabsFor(bootstrap, '/admin/data-packages')).toEqual([])
   })
 
+  it('matches a concrete pathname to an opted-in parameterized entry', () => {
+    const tab = { label: 'Overview', href: '/admin/data-packages/pkg_1', active: true }
+    const bootstrap = parseBootstrap(
+      JSON.stringify({
+        ...BASE,
+        routes: [
+          {
+            path: '/admin/data-packages/{package_id}',
+            spa: true,
+            literal_siblings: ['/admin/data-packages/new'],
+            section_tabs: [tab],
+          },
+        ],
+      }),
+    )
+    expect(sectionTabsFor(bootstrap, '/admin/data-packages/pkg_1')).toEqual([tab])
+    // A literal sibling is a different page the server answers first.
+    expect(sectionTabsFor(bootstrap, '/admin/data-packages/new')).toEqual([])
+  })
+
+  it('prefers the exact literal entry over a matching template', () => {
+    const bootstrap = parseBootstrap(
+      JSON.stringify({
+        ...BASE,
+        routes: [
+          {
+            path: '/admin/data-packages/{package_id}',
+            spa: true,
+            section_tabs: [{ label: 'Detail', href: '/x', active: true }],
+          },
+          {
+            path: '/admin/data-packages/new',
+            spa: true,
+            section_tabs: [{ label: 'New', href: '/y', active: true }],
+          },
+        ],
+      }),
+    )
+    expect(sectionTabsFor(bootstrap, '/admin/data-packages/new').map((t) => t.label)).toEqual([
+      'New',
+    ])
+  })
+
   it('returns [] when no entry matches the path', () => {
     const bootstrap = parseBootstrap(JSON.stringify({ ...BASE, routes: [] }))
     expect(sectionTabsFor(bootstrap, '/admin/data-packages')).toEqual([])
