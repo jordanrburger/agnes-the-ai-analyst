@@ -2822,7 +2822,9 @@ async def _compose_user_msg(
     frame carrying a ``selection`` on an ``artifact-companion`` session, the
     server-grounded block ahead of it (``app.chat.artifact_selection``:
     caps re-applied, the quote verified against the BOUND version as the
-    reader, rendered inside the untrusted-content fence), or, for a frame
+    reader, rendered inside the untrusted-content fence; a ``pick`` or
+    ``region`` kind — ``app.chat.artifact_selection_rich`` — also resolves
+    its bound queries as the reader), or, for a frame
     carrying ``artifacts`` (the composer's "+ → Artifact" chips, on ANY
     web session), the attached-artifacts block ahead of that
     (``app.chat.artifact_attachments``: every ref resolved as the sender
@@ -2922,18 +2924,13 @@ async def _compose_user_msg(
     if budget is not None:
         budget.note_accepted()
     if grounded is not None:
-        sel = grounded.selection
+        # Verdict, lengths and counts only — a text selection's quote, a
+        # pick's keys and rows are content and never enter ``params`` (each
+        # kind's ``audit_params`` keeps to that).
         log_safe(
             action="chat.companion_selection",
             resource=f"session:{chat_id}",
-            params={
-                "session_id": chat_id,
-                "version": grounded.version,
-                "verified": grounded.verified,
-                "occurrences": grounded.occurrences,
-                "exact_chars": len(sel.exact),
-                "context_chars": len(sel.prefix) + len(sel.suffix),
-            },
+            params=grounded.audit_params(chat_id),
         )
     if attached:
         log_safe(
