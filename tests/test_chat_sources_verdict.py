@@ -491,7 +491,8 @@ class TestClaimParsingIsLinear:
 
 
 _OLD_CLAIM_RE = re.compile(
-    r"^\s*(?:[-*+•]\s+|\d+[.)]\s+)?(table|metric|glossary|document|assumption)\s*:\s*(.+?)\s*$", re.IGNORECASE
+    r"^\s*(?:[-*+•]\s+|\d+[.)]\s+)?(table|metric|glossary|document|artifact|assumption)\s*:\s*(.+?)\s*$",
+    re.IGNORECASE,
 )
 _OLD_DESCRIPTION_SEP_RE = re.compile(r"\s+[—–-]{1,2}\s+")
 
@@ -592,7 +593,7 @@ _CLAIM_EDGE_CASES = [
     "table: a\ntable: a\ntable:  a ",
 ]
 
-_KINDS = ["table", "TABLE", "Table", "metric", "glossary", "document", "assumption", "metrİc", "metrıc"]
+_KINDS = ["table", "TABLE", "Table", "metric", "glossary", "document", "artifact", "assumption", "metrİc", "metrıc"]
 _KINDS += ["gloſſary", "tables", "xtable", "tab", ""]
 _MARKERS = ["", "", "- ", "* ", "+ ", "• ", "1. ", "12) ", "1.", "-", "a. ", " - ", "1 . "]
 _PADS = ["", "", " ", "\t", " ", "  \t", "\xa0"]
