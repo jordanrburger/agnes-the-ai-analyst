@@ -1235,8 +1235,10 @@ const ARTIFACT_STARTER_PROMPT = "Summarize this artifact and its key numbers.";
 
 /** The Editor's suggested questions (issue #2983) as chips under the
  *  "Discussing" line, from the session's `subject.suggested_questions`,
- *  for a conversation that has not started (an untitled session — a titled
- *  one necessarily has turns, see openSession). Rendered by the shared
+ *  for a conversation that has not started. "Started" is `_sessionHasTurns`
+ *  — what the history fetch proved — never the title: a session can be
+ *  renamed while it is still empty (rename_session), and a renamed empty
+ *  discussion keeps its chips. Rendered by the shared
  *  js/suggested_questions.js component (textContent only — author text).
  *  A click PREFILLS the composer (`fillComposer`: the reader sees and edits
  *  the question before it costs a turn, and presses Send) — never sends.
@@ -1252,7 +1254,7 @@ function _syncArtifactStarterChips(meta) {
   if (!box || !chips) return 0;
   const subject = meta && meta.subject;
   const questions = subject && subject.kind === "artifact" ? subject.suggested_questions : null;
-  if (!Array.isArray(questions) || !questions.length || (meta && meta.title) || _sessionHasTurns) {
+  if (!Array.isArray(questions) || !questions.length || _sessionHasTurns) {
     chips.clear(box);
     return 0;
   }
@@ -4887,6 +4889,10 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
     // would be the same clobber `_openGeneration` guards everywhere else.
     if (gen !== _openGeneration) return { ok: true, error: null, count: 0, superseded: true };
     if (switching) _clearHistoryLoading();
+    // Proven empty: an artifact discussion offers the Editor's suggested
+    // questions (issue #2983) — by this proof, never by the title, since a
+    // rename does not need a turn.
+    _syncArtifactStarterChips(_sessionsCache.find(s => s.id === chatId) || null);
     const agent = _agentById(_currentAgentId);
     if (agent && agent.greeting) {
       hideCapabilities();
@@ -5212,9 +5218,12 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // loadAndRenderHistory raises the flag again if this one has messages.
   if (_switchingSession) _sessionHasTurns = false;
   // The Editor's suggested questions (issue #2983), for a conversation with
-  // no turns yet — judged after the flag above is settled for a switch;
-  // `_markConversationStarted` clears them the moment a turn exists.
-  _syncArtifactStarterChips(meta);
+  // no turns yet. A re-open of the same conversation already knows whether
+  // it has any (the flag above is untouched) and draws or clears them now; a
+  // switch cannot know until the history fetch below answers, so it clears
+  // them and leaves the answer to `loadAndRenderHistory` — its empty branch
+  // draws them, `_markConversationStarted` clears them.
+  _syncArtifactStarterChips(_switchingSession ? null : meta);
   // ...and nothing is known about the new conversation's emptiness until its
   // history request answers. Cleared on EVERY open, switch or not: a
   // `full_refresh` re-opens the same conversation and its fetch can fail too.

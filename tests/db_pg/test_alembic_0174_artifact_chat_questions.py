@@ -46,7 +46,7 @@ def test_revision_id_fits_alembic_version(pg_engine):
     assert len(_THIS) <= 32
 
 
-def test_upgrade_downgrade_0172(pg_engine):
+def test_upgrade_downgrade_0174(pg_engine):
     from alembic import command
 
     cfg = _cfg(str(pg_engine.url))

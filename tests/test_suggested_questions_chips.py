@@ -223,8 +223,11 @@ def test_chat_renders_the_subjects_questions_for_an_unstarted_session():
     body = _fn("_syncArtifactStarterChips")
     assert "subject.suggested_questions" in body
     assert 'subject.kind === "artifact"' in body
-    # A titled session has turns; a known-started one too: no chips.
-    assert "(meta && meta.title) || _sessionHasTurns" in body
+    # Decided by actual turns, never by the title: a session can be renamed
+    # while still empty (rename_session), and a renamed empty discussion
+    # must keep its chips.
+    assert "_sessionHasTurns" in body
+    assert "meta.title" not in body and ".title" not in body
     assert "chips.render(box, questions," in body
     assert "innerHTML" not in body
 
@@ -288,16 +291,11 @@ def test_a_chat_chip_prefills_the_composer_and_never_sends():
     "meta",
     [
         None,
-        {
-            "id": "c1",
-            "title": "Started thread",
-            "subject": {"kind": "artifact", "title": "Q3", "suggested_questions": ["Why?"]},
-        },
         {"id": "c1", "title": None, "subject": {"kind": "artifact", "title": "Q3", "suggested_questions": []}},
         {"id": "c1", "title": None, "subject": None},
     ],
 )
-def test_chat_shows_no_chips_for_a_started_titled_or_question_less_session(meta):
+def test_chat_shows_no_chips_for_a_question_less_session(meta):
     got = _run_chat(
         f"""
         _syncArtifactStarterChips({json.dumps(_META)});  // showing first
@@ -306,6 +304,20 @@ def test_chat_shows_no_chips_for_a_started_titled_or_question_less_session(meta)
         """
     )
     assert got == {"n": 0, "shown": False, "count": 0}
+
+
+def test_a_renamed_but_empty_discussion_keeps_its_chips():
+    """Review round: a session can be renamed while it has no messages
+    (rename_session), so a title is not proof of a turn. The chips follow
+    the history, not the title."""
+    renamed = {**_META, "title": "Renamed while empty"}
+    got = _run_chat(
+        f"""
+        const n = _syncArtifactStarterChips({json.dumps(renamed)});
+        process.stdout.write(JSON.stringify({{ n, shown: _artifactStarterChipsShown(), count: els["chat-artifact-questions"].children.length }}));
+        """
+    )
+    assert got == {"n": 2, "shown": True, "count": 2}
 
 
 def test_chat_clears_the_chips_once_the_session_has_turns():
@@ -346,9 +358,16 @@ def test_every_session_reset_path_resets_the_subject():
 
 
 def test_chat_draws_chips_on_open_and_clears_them_once_started():
+    """A switch into another conversation cannot know yet whether it has
+    turns, so `openSession` draws the chips only for a re-open whose state
+    it already holds; a switch leaves them to the history fetch — its empty
+    branch draws them, `_markConversationStarted` clears them."""
     src = _chat()
     open_body = _slice(src, "async function openSession(", "\n}\n")
-    assert "_syncArtifactStarterChips(meta);" in open_body
+    assert "_syncArtifactStarterChips(_switchingSession ? null : meta);" in open_body
+    history = _slice(src, "async function loadAndRenderHistory(", "\n}\n")
+    empty_branch = _slice(history, "if (history.length === 0) {", "} else {")
+    assert "_syncArtifactStarterChips(_sessionsCache.find(s => s.id === chatId) || null);" in empty_branch
     assert "_syncArtifactStarterChips(null);" in _fn("_markConversationStarted")
 
 
