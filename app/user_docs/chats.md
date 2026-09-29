@@ -42,7 +42,10 @@ edit it and send again, or **Discard** it. Nothing is moved into the box
 until you say so, so a message you are already typing is never mixed up
 with it; if the attachments would not fit beside the ones you have staged
 (five artifacts or eight files per message), remove some first and press
-Restore again. When you send into a
+Restore again. If {{ brand }} could not be reached before your message left
+at all, its artifacts come back to the box even when you had staged others
+meanwhile — nothing is dropped; the strip then says, for example, "6 of 5 —
+remove one to send", and Send waits until you are back under five. When you send into a
 conversation that is still reconnecting, your text stays in the message box,
 dimmed, until the connection is back; if it does not come back, or you open
 another conversation meanwhile, the text is still there to send again. What you

@@ -223,3 +223,36 @@ console.log(JSON.stringify({ before, cannot, refused, untouched, dupFits, ok, af
     assert got["dupFits"] is True, "an item already staged (by id) costs no slot"
     assert got["ok"] is True and got["after"] == ["old1", "old2", "old3", "old4", "old5"]
     assert got["none"] is True, "nothing to restore is not a failure"
+
+
+def test_restore_over_the_cap_keeps_every_chip_and_blocks_only_the_send():
+    """Devin (#3028 narrowed, red): a submit whose connection failed while
+    the reader had staged new chips lost its original chips when the union
+    did not fit under the cap. A pre-send-failure restore NEVER drops
+    anything: `restore(items, { overCap: true })` takes every returning
+    chip even over the cap; the strip then says "6 of 5 — remove one to
+    send" (`overCap()` / `overCapLabel()`), staging more is still refused,
+    and the send is blocked client-side until the reader is back under the
+    cap. The plain `restore` keeps its all-or-nothing rule."""
+    got = _run(
+        """
+const five = [1, 2, 3, 4, 5].map((i) => ({ ref: 'old' + i, id: 'old' + i, title: 'O' + i, version: i }));
+P.stage({ ref: 'new1', id: 'new1', title: 'N', version: 1 });
+const plain = P.restore(five);
+const over = P.restore(five, { overCap: true });
+const state = { over, plain, count: P.count(), overCap: P.overCap(), label: P.overCapLabel(), full: P.isFull(), more: P.stage({ ref: 'x', id: 'x', title: '', version: null }),
+  order: P.list().map((i) => i.ref) };
+P.unstage('new1');
+const under = { count: P.count(), overCap: P.overCap(), label: P.overCapLabel() };
+P.stage({ ref: 'a', id: 'a', title: '', version: null }); P.stage({ ref: 'b', id: 'b', title: '', version: null });
+const two = P.restore([{ ref: 'a', id: 'a', title: '', version: null }, { ref: 'c', id: 'c', title: '', version: null }, { ref: 'd', id: 'd', title: '', version: null }], { overCap: true });
+console.log(JSON.stringify({ state, under, twoOver: { two, count: P.count(), label: P.overCapLabel() } }));
+"""
+    )
+    assert got["state"]["plain"] is False, "the plain restore stays all-or-nothing"
+    assert got["state"]["over"] is True
+    assert got["state"] == {**got["state"], "count": 6, "overCap": True, "label": "6 of 5 — remove one to send", "full": True, "more": "full",
+                            "order": ["old1", "old2", "old3", "old4", "old5", "new1"]}
+    assert got["under"] == {"count": 5, "overCap": False, "label": ""}
+    # Staging over a full list is refused, so the restore of three adds three.
+    assert got["twoOver"] == {"two": True, "count": 8, "label": "8 of 5 — remove three to send"}

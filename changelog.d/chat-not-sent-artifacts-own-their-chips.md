@@ -13,8 +13,11 @@
   go.** When the connection failed before the message left, its artifact
   chips now come back to the picker exactly when its attached files come
   back to the strip — and never for a **Resend** of a *Not sent* message,
-  whose chips stay on that message instead of riding along with your next,
-  unrelated one.
+  whose chips (and files) stay on that message instead of riding along
+  with your next, unrelated one. Nothing is dropped when they come back:
+  had you staged other artifacts meanwhile, the strip goes over the cap
+  and says "6 of 5 — remove one to send", and Send waits until you are
+  back under it.
 - **The artifact companion keeps the explanation for a refused
   attachment.** The refusal's own sentence ("remove it and send again") was
   replaced a moment later by the generic "could not answer:

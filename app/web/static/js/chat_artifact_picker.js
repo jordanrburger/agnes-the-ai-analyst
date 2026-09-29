@@ -137,17 +137,22 @@
   }
 
   /* "added" | "duplicate" | "full" | "invalid". The same artifact reached
-     by its id and by its share id is one chip. */
-  function stage(item) {
+     by its id and by its share id is one chip. `ignoreCap` is for a
+     restore that must not drop anything (see `restore`). */
+  function _add(item, ignoreCap) {
     if (!item || typeof item.ref !== "string" || !REF_RE.test(item.ref)) return "invalid";
     var key = _key(item);
     for (var i = 0; i < staged.length; i++) {
       if (_key(staged[i]) === key || staged[i].ref === item.ref) return "duplicate";
     }
-    if (staged.length >= MAX) return "full";
+    if (!ignoreCap && staged.length >= MAX) return "full";
     staged.push({ ref: item.ref, id: item.id || null, title: item.title || "", version: item.version });
     _notify();
     return "added";
+  }
+
+  function stage(item) {
+    return _add(item, false);
   }
 
   function unstage(ref) {
@@ -159,6 +164,19 @@
   function list() { return staged.slice(); }
   function count() { return staged.length; }
   function isFull() { return staged.length >= MAX; }
+
+  /* Over the cap: only a restore that must not drop anything gets the list
+     there (`restore(items, { overCap: true })`). The send is refused
+     client-side until the reader is back under it (chat.js
+     `_refuseOverCapArtifacts`), and the strip says so with this sentence. */
+  function overCap() { return staged.length > MAX; }
+  function overCapLabel() {
+    if (!overCap()) return "";
+    var extra = staged.length - MAX;
+    var words = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine"];
+    var n = extra <= words.length ? words[extra - 1] : String(extra);
+    return staged.length + " of " + MAX + " — remove " + n + " to send";
+  }
 
   /* The chips leave with the message — taken synchronously so the strip
      clears with the composer, in the same tick. */
@@ -190,18 +208,22 @@
     return staged.length + extra <= MAX;
   }
 
-  /* A not-sent message's chips back into the list, ahead of whatever is
-     staged — whole or not at all: true when every item is now staged, false
-     (and nothing changed) when they would not fit under the cap. Restoring
+  /* A message's chips back into the list, ahead of whatever is staged —
+     whole or not at all: true when every item is now staged, false (and
+     nothing changed) when they would not fit under the cap. Restoring
      under the cap by re-staging used to evict the reader's newer picks
-     silently (Devin on #3021, round 3); the caller keeps the message and
-     says so instead. */
-  function restore(items) {
+     silently (Devin on #3021, round 3); a refused message's Restore keeps
+     the message and says so instead. `{ overCap: true }` is for the chips
+     of a submit whose connection failed before it left: there is no row to
+     keep them on, so they are NEVER dropped — the list goes over the cap,
+     the strip says "6 of 5 — remove one to send", and the send waits. */
+  function restore(items, opts) {
     if (!Array.isArray(items) || !items.length) return true;
-    if (!canStage(items)) return false;
+    var overCapMode = !!(opts && opts.overCap);
+    if (!overCapMode && !canStage(items)) return false;
     var merged = items.concat(staged);
     staged = [];
-    for (var i = 0; i < merged.length; i++) stage(merged[i]);
+    for (var i = 0; i < merged.length; i++) _add(merged[i], overCapMode);
     _notify();
     return true;
   }
@@ -259,6 +281,13 @@
           strip.appendChild(chip);
         })(items[i]);
       }
+      if (overCap()) {
+        var over = doc.createElement("span");
+        over.className = "cloud-chat-artifact-overcap";
+        over.setAttribute("role", "status");
+        over.textContent = overCapLabel();
+        strip.appendChild(over);
+      }
     }
     onChange(render);
     render(staged);
@@ -277,6 +306,8 @@
     list: list,
     count: count,
     isFull: isFull,
+    overCap: overCap,
+    overCapLabel: overCapLabel,
     take: take,
     canStage: canStage,
     restore: restore,

@@ -97,7 +97,7 @@ const restored = [];
 {
   const real = window.ChatArtifactPicker;
   const _restore = real.restore;
-  real.restore = (items) => { const ok = _restore(items); if (ok && items.length) restored.push(items.map((i) => i.ref)); return ok; };
+  real.restore = (items, opts) => { const ok = _restore(items, opts); if (ok && items.length) restored.push(items.map((i) => i.ref)); return ok; };
 }
 """
 
@@ -446,8 +446,65 @@ def test_a_never_started_submit_puts_its_chips_back_only_where_main_puts_its_fil
     closure = body[body.index("const _restoreArtifacts = () => {") :]
     closure = closure[: closure.index("\n  };\n")]
     assert "if (keepComposer || !picker || !pendingArtifacts.length) return;" in closure
-    assert "if (!picker.restore(pendingArtifacts)) {" in closure
+    # Never dropped: over the cap if need be — the strip then says so and
+    # the send is blocked until the reader is back under it.
+    assert "picker.restore(pendingArtifacts, { overCap: true });" in closure
+    assert "could not be put back" not in closure
+    guard = "if (!keepComposer && _refuseOverCapArtifacts(picker)) return;"
+    assert guard in body and body.index(guard) < body.index("ChatAttachments.take()")
     # Wherever main puts the files back, the chips go back through the closure.
     for line in re.findall(r"^\s*ChatAttachments\.restore\(pendingAttachments\);\n(.*)$", body, re.M):
         assert "_restoreArtifacts();" in line, "a path restores the files but not the chips"
     assert body.count("ChatAttachments.restore(pendingAttachments);") == body.count("_restoreArtifacts();") >= 1
+
+
+def test_a_send_over_the_artifact_cap_is_refused_client_side_and_says_what_to_remove():
+    """The other half of the over-cap restore: `_refuseOverCapArtifacts`
+    blocks the send while the picker holds more than the cap, telling the
+    reader with the strip's own sentence; under the cap it lets the send
+    through. (The server's cap stays the backstop.)"""
+    out = _run(
+        """
+const P = window.ChatArtifactPicker;
+const six = [1, 2, 3, 4, 5, 6].map((i) => ({ ref: 'a' + i, id: 'a' + i, title: '', version: null }));
+P.restore(six, { overCap: true });
+const blocked = _refuseOverCapArtifacts(P);
+const afterBlock = { toasts: toasts.slice(), count: P.count() };
+P.unstage('a6');
+const allowed = _refuseOverCapArtifacts(P);
+console.log(JSON.stringify({ blocked, afterBlock, allowed, none: _refuseOverCapArtifacts(null), toasts }));
+"""
+    )
+    assert out["blocked"] is True and out["afterBlock"] == {"toasts": [["6 of 5 — remove one to send", "warn"]], "count": 6}
+    assert out["allowed"] is False and out["none"] is False and len(out["toasts"]) == 1
+
+
+def test_a_resend_hands_the_rows_files_in_beside_its_chips_and_composes_their_lines_once():
+    """Devin (#3028 narrowed): a resend took no files (`keepComposer`), so
+    the replacement tracker entry lost the row's files and a later refusal
+    could restore only raw path lines. `_resendUnsentSubmit` hands the row's
+    files in through `_resendAttachments` exactly as it hands its chips
+    through `_resendArtifacts`; `composeText` never doubles a line the
+    composed text already carries."""
+    out = _run(
+        f"""
+(async () => {{
+const calls = [];
+globalThis.submitUserMessage = async (text, opts) => {{ calls.push([text, opts.submitId, opts.keepComposer, (_resendArtifacts.get(opts.submitId) || []).map((a) => a.ref), (_resendAttachments.get(opts.submitId) || []).map((a) => a.uploadName)]); }};
+const composed = 'q\\n\\n[Attached image: /uploads/a.png — open it with the Read tool before answering.]';
+_pendingUndeliveredSubmits.set('s1', {{ chatId: 'c1', text: composed, el: null, afterMessageId: null, unsent: true }});
+_attachSubmitArtifacts('s1', {json.dumps(ARTS)});
+_attachSubmitAttachments('s1', {json.dumps(UPLOAD)});
+await _resendUnsentSubmit('s1');
+console.log(JSON.stringify({{ calls, compose: [composeText(composed, {json.dumps(UPLOAD)}), composeText('q', {json.dumps(UPLOAD)})] }}));
+}})();
+"""
+    )
+    composed = "q\n\n[Attached image: /uploads/a.png — open it with the Read tool before answering.]"
+    assert out["calls"] == [[composed, "s1", True, ["art1"], ["a.png"]]]
+    assert out["compose"] == [composed, composed], "a line already in the text is not added twice"
+    js = _read()
+    body = js[js.index("async function submitUserMessage(") :]
+    body = body[: body.index("\n}\n")]
+    assert "const pendingAttachments = _resendAttachments.get(submitId) || (!keepComposer && ChatAttachments.count() ? ChatAttachments.take() : []);" in body
+    assert "_resendAttachments.delete(submitId);" in body
