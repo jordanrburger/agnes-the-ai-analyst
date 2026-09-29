@@ -198,7 +198,9 @@ def bound_version_text(pub: dict, binding: Any) -> str:
     """The BOUND version's built HTML as squashed text — what every
     selection kind verifies against. Never the head, never the frame's
     claim; a version the object store no longer has is the typed
-    ``companion_version_unavailable`` refusal. ``binding`` is anything with
+    ``companion_version_unavailable`` refusal for a companion's bound
+    version (the conversation closes), and ``selection_version_unavailable``
+    for a docked target (only the selection is refused). ``binding`` is anything with
     a ``version`` (a :class:`CompanionBinding` or a
     :class:`SelectionTarget`)."""
     from src.artifacts.errors import ArtifactError
@@ -208,6 +210,12 @@ def bound_version_text(pub: dict, binding: Any) -> str:
     try:
         html = service().read_html_text(str(pub["id"]), int(binding.version))
     except (ArtifactError, LookupError) as exc:
+        if isinstance(binding, SelectionTarget) and binding.named:
+            # A DOCKED target of a bound Discuss conversation: only this
+            # selection is refused. `CompanionRefused` closes the whole
+            # conversation, which is for a failure of the session's OWN
+            # binding — never for one artifact beside it losing a file.
+            raise SelectionRefused("selection_version_unavailable") from exc
         raise CompanionRefused("companion_version_unavailable", 409) from exc
     return squash(text_of_html(html))
 

@@ -906,3 +906,75 @@ def test_a_pick_on_a_docked_target_reads_queries_for_that_target(sel_world, monk
     assert seen == {"pub": "art2", "ref": "shr_other", "version": 2}
     assert grounded.verified and "version 2 of the artifact shr_other" in text
     assert grounded.audit_params("chat_1")["artifact_ref"] == "shr_other"
+
+
+@pytest.mark.parametrize(
+    ("profile", "offered"),
+    [(COMPANION, False), (DISCUSS, False), (None, True), ("agent-builder", True)],
+)
+def test_the_approval_frame_says_whether_allow_for_session_is_offered(manager, profile, offered):
+    """The card cannot rely on a listing row (a companion deep-linked into
+    /chat has none): the pump stamps ``allow_session: false`` on the
+    ``approval_request`` frame of every artifact conversation, before the
+    fan-out, so the live card and the pending registry a reconnect replays
+    carry the same envelope."""
+    from tests.chat_fakes import FakeWS
+    from tests.test_chat_manager import _attach_fake_live_with_fake_handle, _pump_one_approval_request
+
+    async def _run():
+        ws = FakeWS()
+        live = _attach_fake_live_with_fake_handle(manager, "chat_card", USER["email"], ws)
+        live.profile = profile
+        await _pump_one_approval_request(manager, live)
+        (pending,) = live.pending_approvals.values()
+        sent = [f for f in ws.sent if isinstance(f, dict) and f.get("type") == "approval_request"]
+        assert sent, "the card reached the sink"
+        for frame in (pending, sent[0]):
+            if offered:
+                assert "allow_session" not in frame
+            else:
+                assert frame["allow_session"] is False
+
+    asyncio.run(_run())
+
+
+class _MissingHtmlService:
+    def __init__(self, missing: set[str]):
+        self.missing = missing
+
+    def read_html_text(self, artifact_id: str, number: int | None = None) -> str:
+        from src.artifacts.errors import NotFound
+
+        if artifact_id in self.missing:
+            raise NotFound("version content gone")
+        return _Service().read_html_text(artifact_id, number)
+
+
+@pytest.mark.parametrize("kind", ["text", "pick"])
+def test_a_docked_target_whose_html_is_gone_refuses_only_the_selection(sel_world, monkeypatch, kind):
+    """The target's file missing is the SELECTION's problem: a typed
+    selection refusal (the conversation stays open), never the
+    conversation-closing ``CompanionRefused``."""
+    from app.chat.artifact_selection import SelectionRefused
+
+    monkeypatch.setattr("src.artifacts.service.service", lambda: _MissingHtmlService({"art2"}))
+    raw = {"exact": "fell"} if kind == "text" else {"kind": "pick", "text": "fell", "query": None}
+    raw["target"] = {"artifact": "art2", "version": 1}
+    with pytest.raises(SelectionRefused) as exc:
+        _compose(_session(), raw)
+    assert exc.value.reason == "selection_version_unavailable"
+    # ...and the conversation itself is still valid: a plain turn composes.
+    assert _compose(_session(), None)[0] == "what does this mean?"
+
+
+def test_a_companions_own_bound_version_gone_still_closes_the_conversation(sel_world, monkeypatch):
+    from app.chat.artifact_companion import CompanionRefused
+
+    monkeypatch.setattr("src.artifacts.service.service", lambda: _MissingHtmlService({"art1"}))
+    companion = _session(
+        profile=COMPANION,
+        profile_context={"artifact_id": "shr_cur", "version": 2, "agent_id": PIN_ID, "pin_fingerprint": PIN_FP},
+    )
+    with pytest.raises(CompanionRefused) as exc:
+        _compose(companion, {"exact": "grew"})
+    assert exc.value.reason == "companion_version_unavailable"

@@ -733,11 +733,18 @@ def _artifact_chat_projection(s: Any) -> dict | None:
     return {"bound": is_artifact_bound(s)}
 
 
-def _companion_refusal(s: Any, user: dict) -> str | None:
+def _companion_refusal(s: Any, user: dict, *, engine: bool = False) -> str | None:
     """The reason the per-turn gate would refuse a turn on row ``s`` as
     ``user`` right now, or ``None`` when it would pass (or ``s`` is not
     artifact-bound — a companion or a bound Discuss conversation).
-    Synchronous: artifact + agent reads."""
+
+    ``engine`` is whether the chat provider is one that cannot refresh a
+    running persona (the embedded kai-agent engine,
+    ``provides_own_credentials``): there the gate also refuses a pinned
+    conversation whose pin's instructions changed since it was created
+    (``companion_persona_changed`` — ``ChatManager._companion_persona_
+    stale_on_engine``), so the finder must not hand such a row back as
+    adoptable. Synchronous: artifact + agent reads."""
     from app.chat.artifact_chat import ArtifactChatBinding, is_artifact_bound, validate_artifact_chat
     from app.chat.artifact_companion import CompanionBinding, validate_binding
 
@@ -745,15 +752,28 @@ def _companion_refusal(s: Any, user: dict) -> str | None:
         return None
     try:
         if getattr(s, "profile", None) == ARTIFACT_COMPANION_SLUG:
-            validate_binding(user, CompanionBinding.from_stored(getattr(s, "profile_context", None)))
+            resolution: Any = validate_binding(user, CompanionBinding.from_stored(getattr(s, "profile_context", None)))
         else:
-            validate_artifact_chat(user, ArtifactChatBinding.from_stored(getattr(s, "profile_context", None)))
+            resolution = validate_artifact_chat(
+                user, ArtifactChatBinding.from_stored(getattr(s, "profile_context", None))
+            )
     except CompanionRefused as refused:
         return refused.reason
     except Exception:
         logger.warning("companion: could not validate row %s for the listing", getattr(s, "id", "?"), exc_info=True)
         return "companion_validation_failed"
+    if engine and resolution.pin_fingerprint != (resolution.binding.pin_fingerprint or ""):
+        return "companion_persona_changed"
     return None
+
+
+def _provider_cannot_refresh_persona(request: Request) -> bool:
+    """Whether this instance's chat provider keeps its own process and so
+    cannot be handed a fresh persona (the kai-agent engine) — the provider
+    ``ChatManager._companion_persona_stale_on_engine`` asks the same of."""
+    mgr = getattr(request.app.state, "chat_manager", None)
+    provider = getattr(mgr, "_provider", None)
+    return getattr(provider, "provides_own_credentials", False) is True
 
 
 def _artifact_subject_aliases(ref: str, user: dict) -> list[str]:
@@ -929,6 +949,8 @@ async def list_sessions(
         if found is None:
             return []
 
+        engine = _provider_cannot_refresh_persona(request)
+
         def _project() -> dict:
             subject_map = _resolve_session_subjects([found], user)
             row = _session_row(found, {}, _subject_resolver(subject_map))
@@ -937,7 +959,7 @@ async def list_sessions(
             # this subject — but a page that adopts it is trapped: every
             # send is refused. Say so, with the gate's own reason, so the
             # page starts afresh instead. Same validator as every turn.
-            refused = _companion_refusal(found, user)
+            refused = _companion_refusal(found, user, engine=engine)
             if refused is not None and isinstance(row.get("profile_context"), dict):
                 row["profile_context"]["refused"] = refused
             if refused is not None and isinstance(row.get("artifact_chat"), dict):
