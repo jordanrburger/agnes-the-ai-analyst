@@ -159,6 +159,15 @@ _CUT_OFF_TOKEN_RE = re.compile(r"n(?:ul?)?|t(?:r(?:ue?)?)?|f(?:a(?:l(?:se?)?)?)?
 #: The same for a ``\u`` escape, which the scanner reports at the ``u`` with a message of its own.
 _CUT_OFF_ESCAPE_RE = re.compile(r"u[0-9a-fA-F]{0,3}")
 
+#: What can dangle after a NUMBER's own match when the answer stops mid-token. Unlike every other
+#: JSON token, a number is regex-matched with optional trailing groups (the fraction, the
+#: exponent), so ``raw_decode`` does not fail on ``1e`` or ``1.`` -- it returns the valid prefix
+#: (``1``) and stops, leaving the dangling ``.``/``e``/``e+`` unconsumed and no
+#: ``JSONDecodeError`` for :func:`_runs_out` to ever see. A match against the WHOLE remainder
+#: (``fullmatch``, not ``match``) is what tells "cut off right here" from "a number followed by
+#: unrelated text later" (``1e5x``), which stays the ordinary scalar-with-trailing-junk case.
+_DANGLING_NUMBER_SUFFIX_RE = re.compile(r"[.eE][+-]?\Z")
+
 #: What :func:`_inside_open_structure` counts: a bracket, or a whole JSON string (which is
 #: on one line, so a stray quote in prose cannot swallow the rest of the text) so that a
 #: bracket inside one is not a bracket.
@@ -456,6 +465,8 @@ def _trailing_json(text: str, blocks: list[_Block]) -> Any:
             last_broken = (start, exc)
             continue
         covered_until = max(covered_until, end)
+        if type(value) in (int, float) and _DANGLING_NUMBER_SUFFIX_RE.fullmatch(text, end):
+            raise _EndsUnfinished(f"the answer ends inside a number that was never finished ({text[start:]!r})")
         tail = text[end:].strip()
         # A trailing fence marker only closes something when the candidate actually sits inside
         # a block `_fence_blocks` found -- a fence has to open its OWN line, so three backticks

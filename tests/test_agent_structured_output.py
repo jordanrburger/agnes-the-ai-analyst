@@ -989,6 +989,50 @@ def test_validate_still_takes_a_value_that_truly_ends_the_answer_with_nothing_af
     assert parsed == _PERSON
 
 
+@pytest.mark.parametrize("tail", ["1e", "1.", "1e+", "1e-", "1E", "-1.", "0.", "2.5e", "2.5E-"])
+def test_validate_refuses_a_truncated_trailing_number_even_after_a_quoted_example(tail):
+    """A NUMBER is regex-matched with optional trailing groups, so `raw_decode` does not fail
+    on `1e` or `1.` -- it returns the valid prefix (`1`) and stops, leaving the dangling
+    `.`/`e`/`e+` unconsumed with no exception for the ordinary cut-off check to see. Read as
+    "a scalar with trailing junk" (the {TODO} tolerance) it silently falls back to an earlier
+    example instead of failing; a dangling `.`/`e` right where the answer stops is that
+    value's own cut-off, not a coincidence. Devin round 13."""
+    answer = f'Previous:\n```json\n42\n```\nOutcome:\n{tail}'
+    ok, parsed, err = validate(answer, {"type": "json_schema", "schema": {}})
+    assert ok is False and parsed is None
+    assert "never finished" in err
+
+
+def test_validate_refuses_a_truncated_trailing_number_with_no_example_either():
+    ok, parsed, err = validate("Outcome:\n1e", {"type": "json_schema", "schema": {}})
+    assert ok is False and parsed is None
+    assert "never finished" in err
+
+
+def test_validate_still_takes_a_complete_trailing_number():
+    """Not a regression check on the tests above: a NUMBER that truly is the whole answer,
+    nothing dangling after it, still validates -- including one that looks similar mid-token
+    (`1e5`, not `1e`)."""
+    ok, parsed, err = validate("Outcome:\n42", {"type": "json_schema", "schema": {}})
+    assert ok is True, err
+    assert parsed == 42
+    ok, parsed, err = validate("Outcome:\n1e5", {"type": "json_schema", "schema": {}})
+    assert ok is True, err
+    assert parsed == 1e5
+
+
+def test_validate_does_not_flag_a_number_followed_by_unrelated_trailing_text():
+    """`1e5x` is not cut off -- the number is complete (`1e5`), and what follows is unrelated
+    text, the same ambiguity as any other scalar-plus-trailing-junk (this stays the existing,
+    deliberate tolerance, not the new cut-off check)."""
+    ok, parsed, err = validate(
+        'Previous:\n```json\n{"name": "Ada", "age": 30}\n```\nOutcome:\n1e5x',
+        _RESPONSE_FORMAT,
+    )
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
 # ---------------------------------------------------------------------------
 # API wiring: POST /api/v1/agents/{slug}/responses
 # ---------------------------------------------------------------------------
