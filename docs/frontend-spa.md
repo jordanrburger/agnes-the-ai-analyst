@@ -229,8 +229,9 @@ re-read on the next page that adds no new pattern, and that PR above 2 rounds
 or 5.5 findings would be a fail.
 
 Gate #3 is still incomplete for two reasons. `@keboola/validate-ui` scores
-runtime health 0 on both twins because of a false positive, which is being
-fixed separately. The archetypes do not yet render `@keboola/design` React
+runtime health 0 on both twins because its overlay check matches the raw HTML,
+`<script>` bodies included, rather than the rendered text — a bug in the tool
+(`keboola/ui`), not in Agnes; with the check fixed locally both twins score 100. The archetypes do not yet render `@keboola/design` React
 components, which is being done separately.
 
 ## Gotchas
