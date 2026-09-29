@@ -46,13 +46,65 @@ import json
 import logging
 import re
 import shlex
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import Any
 
 from app.chat.tool_approvals import AGNES_MCP_SERVER, KAI_HOST_MCP_SERVER
 
 logger = logging.getLogger(__name__)
+
+
+@contextmanager
+def derivation_guard(chat_id: Any, what: str, *, sources: dict[str, Any] | None = None) -> Iterator[None]:
+    """Fail-soft envelope for every call site of this module's derivation.
+
+    A parsing bug here must cost a chip, never a conversation (review on
+    #3017: an ``agnes artifact`` with an empty argv could have raised out of
+    the history load and stopped a live answer before delivery). Any
+    ``Exception`` raised inside is one warning naming the session and the
+    step, with the traceback for the operator, and the caller keeps whatever
+    default it set before entering. ``BaseException`` (a cancellation, a
+    shutdown) is not touched.
+
+    ``sources`` is the verdict being filtered: on a failure its
+    model-declared ``artifact`` claims are DROPPED (:func:`drop_artifact_claims`),
+    because a declared claim is only ever delivered after the reader-scoped
+    resolution — a failure must not let the model's own ids through raw.
+    """
+    try:
+        yield
+    except Exception:
+        logger.warning(
+            "artifact sources: %s failed for session %s — no artifact sources this time", what, chat_id, exc_info=True
+        )
+        if sources is not None:
+            drop_artifact_claims(sources)
+
+
+def drop_artifact_claims(sources: dict[str, Any]) -> dict[str, Any]:
+    """Remove every ``artifact`` claim from a serialized verdict, in place.
+
+    The fail-closed shape of a verdict: a model-written ``artifact:`` line
+    is never broadcast as the model wrote it — it reaches a reader only
+    through :func:`attach_artifact_sources`, resolved for that reader — so
+    when that step cannot run (no resolvable identity, a failure) the
+    claims go, not out.
+    """
+    claims = sources.get("claims")
+    if isinstance(claims, list):
+        sources["claims"] = [c for c in claims if not (isinstance(c, dict) and c.get("kind") == "artifact")]
+    return sources
+
+
+def declares_artifacts(sources: dict[str, Any] | None) -> bool:
+    """Whether a serialized verdict carries a model-declared ``artifact`` claim."""
+    if not sources:
+        return False
+    claims = sources.get("claims")
+    return isinstance(claims, list) and any(isinstance(c, dict) and c.get("kind") == "artifact" for c in claims)
+
 
 #: The conversation-level roles, in the order a row lists them. Writes come
 #: first because they are what a reader most needs to know happened; the
@@ -65,7 +117,7 @@ _ROLE_ORDER = (ROLE_DISCUSSED, ROLE_NEW_VERSION, ROLE_COMMENTED, ROLE_READ)
 _WRITE_ROLES = frozenset({ROLE_NEW_VERSION, ROLE_COMMENTED})
 #: A USE role, never a strip role: a live-data query read the query's rows,
 #: not the document text, so it yields a query chip and no document chip
-#: (Devin on #3017 — a query-only turn claimed a content read it never
+#: (review on #3017 — a query-only turn claimed a content read it never
 #: made). In the strip it is ``read``, like a content read.
 ROLE_QUERIED = "queried"
 
@@ -75,7 +127,7 @@ ROLE_QUERIED = "queried"
 #: ``ARTIFACTS_WINDOW`` rows including the turn just answered; the live
 #: path folds the newest ``ARTIFACTS_WINDOW - 1`` prior rows plus the frame
 #: (:func:`strip_prior_parts`), so the two agree on which rows are in
-#: (Devin on #3017: 500 prior + the new turn was 501, and a row touched only
+#: (review on #3017: 500 prior + the new turn was 501, and a row touched only
 #: by the oldest prior message vanished on reload).
 ARTIFACTS_WINDOW = 500
 
@@ -84,7 +136,7 @@ ARTIFACTS_WINDOW = 500
 #: live-data query's rows (``artifact_query``, ``ROLE_QUERIED``) — because
 #: that is what an answer is built from; a metadata read (``artifact_get``,
 #: ``artifact_data``) names an artifact without reading it and is neither a
-#: source nor a role (Devin on #3017). The two comment tools and the
+#: source nor a role (review on #3017). The two comment tools and the
 #: publish tool are the writes a chat can make. Everything else on the
 #: artifact surface (share, settings, list, tags, watches…) is nothing a
 #: reader of the transcript is told about here.
@@ -311,7 +363,7 @@ def _cli_positionals(argv: list[str]) -> list[str]:
     after it, any other ``-``-prefixed token is a flag. Never by text —
     removing an option's value by equality took the artifact id out of
     ``read 2 --version 2`` and the query out of ``query shr_1 q --limit q``
-    (Devin on #3017)."""
+    (review on #3017)."""
     out: list[str] = []
     skip = False
     for tok in argv:
@@ -327,6 +379,47 @@ def _cli_positionals(argv: list[str]) -> list[str]:
     return out
 
 
+def _cli_streams(result: Any) -> tuple[str, str] | None:
+    """``(stdout, stderr)`` when a runner reported the two streams apart —
+    a dict (or a JSON string of one) with a ``stdout``/``stderr`` key —
+    else ``None``: the native runner's Bash tool hands the model ONE text
+    carrying both streams (``_emit_tool_result`` joins the SDK's content
+    blocks), which is what the regexes below are run over."""
+    body: Any = result
+    if isinstance(result, str):
+        text = result.strip()
+        if not text.startswith("{"):
+            return None
+        try:
+            body = json.loads(text)
+        except ValueError:
+            return None
+    if not isinstance(body, dict) or not ("stdout" in body or "stderr" in body):
+        return None
+    out, err = body.get("stdout"), body.get("stderr")
+    return (out if isinstance(out, str) else ""), (err if isinstance(err, str) else "")
+
+
+def _cli_text(result: Any) -> str:
+    """Everything the CLI printed, both streams, as one text: the CLI writes
+    a query's untrusted notice, ``Artifact:`` header and ``as of`` line to
+    STDERR (stdout stays the parseable TSV, ``cli/commands/artifact.py``),
+    so a line is looked for wherever the runner put it (review on #3017)."""
+    streams = _cli_streams(result)
+    if streams is not None:
+        return "\n".join(s for s in streams if s)
+    return result if isinstance(result, str) else ""
+
+
+def _cli_stdout_json(result: Any) -> dict[str, Any]:
+    """The ``--json`` body: stdout when the streams are apart (stderr's
+    notice must not break the parse), else the whole text."""
+    streams = _cli_streams(result)
+    if streams is not None:
+        return _result_json(streams[0])
+    return _result_json(result)
+
+
 def _cli_read_version(argv: list[str], result: Any) -> int | None:
     """The version a CLI read answered with: ``--version`` when the command
     named one; else the CLI's own ``Artifact: <title> (vN)`` header line
@@ -336,34 +429,35 @@ def _cli_read_version(argv: list[str], result: Any) -> int | None:
     if version is not None:
         return version
     if "--json" in argv:
-        return _int_or_none(_result_json(result).get("version"))
-    if isinstance(result, str):
-        m = _CLI_READ_HEADER_RE.search(result)
-        if m:
-            return int(m.group(1))
-    return None
+        return _int_or_none(_cli_stdout_json(result).get("version"))
+    m = _CLI_READ_HEADER_RE.search(_cli_text(result))
+    return int(m.group(1)) if m else None
 
 
 def _cli_query_refreshed_at(argv: list[str], result: Any) -> tuple[bool, str | None]:
     """``(errored, refreshed_at)`` for a CLI query: the ``--json`` body, or
-    the CLI's own ``as of …`` line on the default output."""
+    the CLI's own ``as of …`` line — on stderr, see :func:`_cli_text`."""
     if "--json" in argv:
-        body = _result_json(result)
+        body = _cli_stdout_json(result)
         return bool(body.get("error")), _str_or_none(body.get("refreshed_at"))
-    if isinstance(result, str):
-        m = _CLI_QUERY_AS_OF_RE.search(result)
-        return False, (m.group(1) if m else None)
-    return False, None
+    m = _CLI_QUERY_AS_OF_RE.search(_cli_text(result))
+    return False, (m.group(1) if m else None)
 
 
 def _uses_from_cli(command: str, result: Any) -> list[ArtifactUse]:
     out: list[ArtifactUse] = []
     invocation = _cli_invocation(command)
     for argv in [invocation] if invocation else []:
+        if not argv:
+            # A bare `agnes artifact` (usage text): nothing to classify.
+            continue
         sub = argv[0]
         role = _CLI_ROLES.get(sub)
         positionals = _cli_positionals(argv[1:])
         if role is None or not positionals:
+            continue
+        if sub == "query" and len(positionals) < 2:
+            # `query <ref>` without a NAME is the CLI's usage error, not a read.
             continue
         if sub == "comment" and "--delete" in argv:
             # `comment --thread X --delete` removes a thread: not a comment.
@@ -466,7 +560,7 @@ def strip_prior_parts(newest_first: Iterable[Any]) -> list[Any]:
     first: those among the newest ``ARTIFACTS_WINDOW - 1`` of
     ``newest_first`` (a ``list_recent_messages`` result, newest first) —
     one fewer than the window, because the frame being stamped is the
-    window's last row, exactly as a reload will count it (Devin on #3017:
+    window's last row, exactly as a reload will count it (review on #3017:
     500 prior + the frame was 501, and an artifact touched only by the
     oldest prior row was on the live strip and gone after a reload)."""
     window = list(newest_first)[: ARTIFACTS_WINDOW - 1]
@@ -488,7 +582,7 @@ def _ref_token(ref: str) -> str | None:
     CURRENT share id — an ``/artifacts/<id>`` link is the internal id, a
     bare token is itself. The tools trade a link for its token before
     calling the route, but the persisted ARGS keep the URL the model
-    passed, so resolving the raw ref found nothing (Devin on #3017).
+    passed, so resolving the raw ref found nothing (review on #3017).
     ``None`` for anything that is not a ref at all."""
     from src.artifacts.refs import ArtifactRefError, parse_artifact_ref
 
@@ -599,7 +693,7 @@ def attach_artifact_sources(
     read is kept with whatever verdict `verify()` gave it — but only if it
     RESOLVES for the viewer, in which case it gains the title and link;
     a declared id the viewer cannot open is dropped rather than shown as
-    the model's opaque id (Devin on #3017).
+    the model's opaque id (review on #3017).
 
     Writes (a comment, a new version) are not sources; they are reported by
     :func:`conversation_artifacts`. Mutates and returns ``sources`` in
@@ -616,7 +710,7 @@ def attach_artifact_sources(
     # Artifacts whose document TEXT was read (``ROLE_READ``) -> the version;
     # only these get the document chip. A query-only artifact is in
     # ``by_artifact`` (its query chips, and the declared-claim fold below)
-    # but not here (Devin on #3017).
+    # but not here (review on #3017).
     versions: dict[str, int | None] = {}
     queries: dict[str, dict[str, str | None]] = {}
     for use in reads:
@@ -785,6 +879,9 @@ __all__ = [
     "artifact_uses",
     "attach_artifact_sources",
     "conversation_artifacts",
+    "declares_artifacts",
+    "derivation_guard",
+    "drop_artifact_claims",
     "has_artifact_uses",
     "resolve_artifact",
     "strip_prior_parts",

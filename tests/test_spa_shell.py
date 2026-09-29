@@ -233,6 +233,68 @@ def test_asset_tags_from_manifest() -> None:
     )
 
 
+def test_asset_tags_collects_css_from_transitively_imported_chunks() -> None:
+    """A stylesheet shared by more than one entry point (main.tsx and the
+    deck-preview island both `import './styles.css'`) is hoisted onto its OWN
+    shared chunk by Vite rather than listed under either entry's own `css` —
+    reachable only by walking that chunk's `imports`. Before this, `main.tsx`
+    had no `css` of its own and no SPA page linked the design system's
+    compiled Tailwind bundle at all."""
+    manifest = {
+        "src/main.tsx": {
+            "file": "assets/main-abc.js",
+            "imports": ["_styles-shared.js"],
+        },
+        "_styles-shared.js": {
+            "file": "assets/styles-shared.js",
+            "css": ["assets/styles-shared.css"],
+        },
+    }
+    html = str(spa.asset_tags(manifest))
+    assert html == (
+        '<link rel="stylesheet" href="/static/spa/assets/styles-shared.css">'
+        '<script type="module" src="/static/spa/assets/main-abc.js"></script>'
+    )
+
+
+def test_asset_tags_dedupes_css_shared_by_more_than_one_import() -> None:
+    manifest = {
+        "src/main.tsx": {
+            "file": "assets/main-abc.js",
+            "imports": ["_a.js", "_b.js"],
+        },
+        "_a.js": {"file": "assets/a.js", "css": ["assets/shared.css"]},
+        "_b.js": {"file": "assets/b.js", "css": ["assets/shared.css", "assets/b-only.css"]},
+    }
+    html = str(spa.asset_tags(manifest))
+    assert html == (
+        '<link rel="stylesheet" href="/static/spa/assets/shared.css">'
+        '<link rel="stylesheet" href="/static/spa/assets/b-only.css">'
+        '<script type="module" src="/static/spa/assets/main-abc.js"></script>'
+    )
+
+
+def test_asset_tags_survives_an_import_chain_deeper_than_the_recursion_limit() -> None:
+    """A corrupted manifest with a long acyclic `imports` chain must not raise
+    RecursionError — every SPA page renders its tags from this walk."""
+    depth = 5000
+    manifest: dict[str, dict[str, object]] = {
+        "src/main.tsx": {"file": "assets/main-abc.js", "imports": ["_0.js"]},
+    }
+    for i in range(depth):
+        chunk: dict[str, object] = {"file": f"assets/{i}.js"}
+        if i + 1 < depth:
+            chunk["imports"] = [f"_{i + 1}.js"]
+        else:
+            chunk["css"] = ["assets/deepest.css"]
+        manifest[f"_{i}.js"] = chunk
+    html = str(spa.asset_tags(manifest))
+    assert html == (
+        '<link rel="stylesheet" href="/static/spa/assets/deepest.css">'
+        '<script type="module" src="/static/spa/assets/main-abc.js"></script>'
+    )
+
+
 @pytest.mark.parametrize(
     "entry",
     [
@@ -242,6 +304,9 @@ def test_asset_tags_from_manifest() -> None:
         pytest.param("assets/main-abc.js", id="entry-not-an-object"),
         pytest.param({"file": "assets/main-abc.js", "css": "assets/main-def.css"}, id="css-not-a-list"),
         pytest.param({"file": "assets/main-abc.js", "css": [None]}, id="css-entry-not-a-string"),
+        pytest.param({"file": "assets/main-abc.js", "css": [], "imports": "not-a-list"}, id="imports-not-a-list"),
+        pytest.param({"file": "assets/main-abc.js", "css": [], "imports": [None]}, id="import-entry-not-a-string"),
+        pytest.param({"file": "assets/main-abc.js", "css": [], "imports": ["missing"]}, id="import-not-in-manifest"),
     ],
 )
 def test_asset_tags_malformed_entry_is_visible_alert(entry: object, caplog: pytest.LogCaptureFixture) -> None:

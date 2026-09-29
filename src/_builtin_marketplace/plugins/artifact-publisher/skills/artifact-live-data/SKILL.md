@@ -112,8 +112,10 @@ access off, so a remote query in `artifact_create` is refused:
 3. Publish a new version WITH the queries:
    `artifact_update(id, base_version=<head_version>, ..., queries=[...])`.
 
-**Every later version** must send the queries again. A version published
-without `queries` (or with `[]`) has no live data. Keep your query file; an
+**Every later version keeps the queries** unless told otherwise: published
+without `queries` (or with `null`), it carries the base version's bundle
+forward unchanged. Send `queries` only to change it — a list replaces the
+bundle, `queries=[]` removes the live data. Keep your query file anyway; an
 Editor can also read each query's `name`, `sql`, `description` and
 `max_rows` back from `artifact_data(id)`.
 

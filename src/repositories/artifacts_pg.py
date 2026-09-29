@@ -943,6 +943,21 @@ class ArtifactsPgRepository:
         ).scalar_one()
         return int(n)
 
+    def newest_version_number(
+        self, conn: Connection, artifact_id: str, *, states: tuple[str, ...] = ("live",)
+    ) -> int | None:
+        """The highest version number in ``states``, inside the caller's
+        transaction — ``("live", "reserved")`` counts a publish still in
+        flight, which is what an expected-head check has to see."""
+        n = conn.execute(
+            sa.text(
+                "SELECT max(number) FROM artifact_versions "
+                "WHERE artifact_id = :id AND state = ANY(CAST(:states AS text[]))"
+            ),
+            {"id": artifact_id, "states": list(states)},
+        ).scalar()
+        return int(n) if n is not None else None
+
     def reserve_version(
         self,
         conn: Connection,

@@ -157,6 +157,18 @@ class TestArtifactUpdatePropose:
         posted = mock_post.call_args[1]["json"]
         assert posted == {"markdown": "# v2", "base_version": 1, "note": "fix typo"}
 
+    def test_update_forwards_require_head_only_when_set(self):
+        mod = _import_mod()
+        data = {"number": 2, "state": "live"}
+
+        with patch("app.api.mcp_http._current_token") as tv, patch("httpx.AsyncClient") as MC:
+            tv.get.return_value = "tok"
+            mock_post = AsyncMock(return_value=_mock_resp(data, status=201))
+            MC.return_value.__aenter__.return_value.post = mock_post
+            _run(mod.artifact_update("pub1", 1, markdown="# v2", require_head=True))
+
+        assert mock_post.call_args[1]["json"] == {"markdown": "# v2", "base_version": 1, "require_head": True}
+
 
 # ── artifact_get / artifact_list / artifact_versions ──────────────
 
