@@ -2486,6 +2486,10 @@
     var d = convUndo.names.indexOf('instructions') >= 0 && a
       ? lineDiff(convUndo.fields.instructions, a.instructions) : null;
     var shape = diffShape(d);
+    /* The line count measures the instructions only. Beside "Wrote the name,
+       the role and the instructions" a bare "+1 line" read as a count for
+       all three, so it says which field it is about. */
+    if (shape && convUndo.names.length > 1) shape = 'instructions ' + shape;
     return '<div class="ag-turn-row">' +
       '<span class="ag-turn-mark ag-turn-mark--done" aria-hidden="true">\u2713</span>' +
       '<div class="ag-turn-main">' +

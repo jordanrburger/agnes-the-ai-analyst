@@ -553,7 +553,7 @@ def _stub_turn(
         if not _filled(config, "role", chars=10):
             stub_patch["role"] = head[:200]
         return {
-            "reply": f"Drafted a configuration from {a.name or 'the file'}.",
+            "reply": f"Read {a.name or 'the file'} — the card below shows what it changes.",
             "patch": stub_patch,
             "suggestions": [],
         }
