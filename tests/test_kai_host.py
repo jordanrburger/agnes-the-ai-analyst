@@ -1719,7 +1719,8 @@ def test_the_engine_gets_this_instances_instructions_not_the_shipped_default(see
     archive = seeded_app["client"].get("/api/kai/workspace", headers=headers).content
 
     shipped = (BUNDLED_TEMPLATE_DIR / "CLAUDE.md").read_text(encoding="utf-8")
-    assert _claude_md_from(archive) == rendered
+    # Rendered prompt first; the ```sources contract rides after it (it lacks one).
+    assert _claude_md_from(archive).startswith(rendered)
     assert rendered != shipped, "the fixture must differ from the default, or this proves nothing"
 
     # Substitution must not cost the byte-stability the engine's re-fetch
@@ -1824,7 +1825,9 @@ def test_a_git_template_keeps_its_own_instructions_verbatim(seeded_app, kai_env,
     credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
     archive = seeded_app["client"].get("/api/kai/workspace", headers={"Authorization": f"Bearer {credential}"}).content
 
-    assert _claude_md_from(archive) == "# the git template's own\n"
+    got = _claude_md_from(archive)
+    assert got.startswith("# the git template's own\n")
+    assert "# rendered prompt" not in got
 
 
 def test_the_payload_does_not_change_when_the_date_rolls_over(seeded_app, kai_env, monkeypatch):
@@ -2146,7 +2149,7 @@ def test_an_editor_prompt_beats_a_git_template_here_as_it_does_natively(seeded_a
     # editor-mode prompt set -> the admin's edit wins, override mode included.
     monkeypatch.setattr(iw, "resolve_prompt", lambda kind, conn=None: ("# admin body", "editor"))
     got = _claude_md_from(seeded_app["client"].get("/api/kai/workspace", headers=headers).content)
-    assert got == "# the admin's edit\n", (
+    assert got.startswith("# the admin's edit\n"), (
         "an editor-mode Workspace Prompt must reach the engine in override mode too — "
         "build_zip overlays it for the native sandbox"
     )
@@ -2154,7 +2157,43 @@ def test_an_editor_prompt_beats_a_git_template_here_as_it_does_natively(seeded_a
     # git-bound prompt -> the clone's file ships verbatim, as build_zip leaves it.
     monkeypatch.setattr(iw, "resolve_prompt", lambda kind, conn=None: (None, "git"))
     got = _claude_md_from(seeded_app["client"].get("/api/kai/workspace", headers=headers).content)
-    assert got == "# the git template's own\n"
+    assert got.startswith("# the git template's own\n")
+    assert "# the admin's edit" not in got
+
+
+def test_a_template_claude_md_without_sources_gains_the_contract(seeded_app, kai_env, monkeypatch, tmp_path):
+    """The chat renders a ```sources block under every answer — platform
+    chrome — but the instruction to write one lived only in text the platform
+    authors. An operator's git template shipped verbatim never learned it, so
+    every answer with a table in it read "Sources — none declared" while its
+    prose named the source one line above. Whatever the CLAUDE.md, the
+    contract is appended when missing — and only then."""
+    import src.initial_workspace as iw
+    from app.chat.agent_profile import PROVENANCE_RAILS
+
+    clone = tmp_path / "iwt"
+    (clone / "workspace").mkdir(parents=True)
+    claude_md = clone / "workspace" / "CLAUDE.md"
+    monkeypatch.setattr(iw, "get_initial_workspace_dir", lambda: clone)
+    monkeypatch.setattr(iw, "is_configured", lambda: True)
+    monkeypatch.setattr(iw, "resolve_prompt", lambda kind, conn=None: (None, "git"))
+
+    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
+    headers = {"Authorization": f"Bearer {credential}"}
+
+    claude_md.write_text("# the git template's own\n", encoding="utf-8")
+    got = _claude_md_from(seeded_app["client"].get("/api/kai/workspace", headers=headers).content)
+    assert got.startswith("# the git template's own\n")
+    assert got.endswith(PROVENANCE_RAILS)
+
+    own = "# the git template's own\n\n    ```sources\n    table: t\n    ```\n"
+    claude_md.write_text(own, encoding="utf-8")
+    got = _claude_md_from(seeded_app["client"].get("/api/kai/workspace", headers=headers).content)
+    assert got == own, "a template that already asks for the block ships verbatim"
+
+    claude_md.write_text("", encoding="utf-8")
+    got = _claude_md_from(seeded_app["client"].get("/api/kai/workspace", headers=headers).content)
+    assert got.endswith(PROVENANCE_RAILS), "a zero-byte template gets the contract, as natively"
 
 
 def test_a_deleted_conversation_cannot_spend_budget_with_an_issued_llm_ticket(seeded_app, kai_env):
