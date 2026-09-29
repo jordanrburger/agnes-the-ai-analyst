@@ -190,6 +190,21 @@ class StorageFailed(_Coded):
     STATUS = 503
 
 
+class QueriesUnavailable(_Coded):
+    """The base version's ``queries.json`` exists on record but could not be
+    read from the object store, so the bundle a submit without ``queries``
+    would carry forward is unknown; nothing was published.
+
+    ``503``, not "no bundle": treating a failed read as an absence would
+    publish a version WITHOUT the queries — a loss the store recovering
+    later cannot undo. The same request is safe to retry, or the caller
+    sends a bundle with the version.
+    """
+
+    CODE = "queries_unavailable"
+    STATUS = 503
+
+
 class InsufficientLevel(_Coded):
     """The caller can see the artifact but not do this to it.
 

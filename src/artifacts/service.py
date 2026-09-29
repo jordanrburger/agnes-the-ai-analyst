@@ -71,6 +71,7 @@ from src.artifacts.errors import (
     InvalidState,
     NotFound,
     PasswordRequiresPublicLink,
+    QueriesUnavailable,
     QuotaExceeded,
     RetentionFull,
     StorageFailed,
@@ -1339,14 +1340,35 @@ class ArtifactsService:
         when they were published, and the reader re-checks them against the
         CURRENT catalog on every use (``live_data.manifest``) — a bundle that
         turned invalid meanwhile is reported there, and does not block an
-        unrelated edit. An unreadable ``queries.json`` is ``invalid_queries``
-        (422): send a bundle to replace it.
+        unrelated edit.
+
+        ``None`` ONLY for a base version whose ``queries_key`` is absent. A
+        key the object store cannot return (or raises on) is
+        ``queries_unavailable`` (503, retryable) and an unparseable document
+        is ``invalid_queries`` (422): both refuse the publish, because a
+        version written without the bundle would have lost it for good —
+        send a bundle with the version to replace it.
         """
         from src.artifacts.queries import parse_manifest
 
         base = self.repo.get_version(artifact_id, base_version)
-        raw = self._stored_queries(base) if base else None
-        return parse_manifest(raw) if raw is not None else None
+        if not base or not base.get("queries_key"):
+            return None
+        try:
+            raw = self._stored_queries(base)
+        except ArtifactError:
+            raise
+        except Exception as exc:  # the store itself failed — not an absence
+            raise QueriesUnavailable(
+                f"v{base['number']}'s queries.json could not be read from the object store",
+                hint="retry, or send this version's queries bundle",
+            ) from exc
+        if raw is None:
+            raise QueriesUnavailable(
+                f"v{base['number']}'s queries.json is missing from the object store",
+                hint="retry, or send this version's queries bundle",
+            )
+        return parse_manifest(raw)
 
     def _validate_queries(self, queries: Any, *, remote_allowed: bool) -> Manifest | None:
         """Validate a bundle's ``queries.json``, or ``None`` when it has none.

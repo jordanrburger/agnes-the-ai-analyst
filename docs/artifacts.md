@@ -1293,8 +1293,9 @@ conversation. The URL carries only the thread id: the chat page fetches the
 comment as the signed-in user (`GET /api/artifacts/by-share/{share_id}` →
 `GET …/comments/{thread_id}`) and builds the sentence from a fixed template
 (`js/chat_fold_comment.js`), so a crafted link can plant no text, and a
-comment the user cannot read yields no request (the ordinary starter question
-stays); a request that arrives after the person has opened another
+comment the user cannot read — or one no longer `open` (withdrawn,
+dismissed or addressed since the link was opened) — yields no request (the
+ordinary starter question stays); a request that arrives after the person has opened another
 conversation, or started typing, is dropped. The person edits or sends it;
 the agent then reads the comment (`artifact_comment_get`), edits the current
 source (`artifact_read(representation="source")`, `base_version` = head),

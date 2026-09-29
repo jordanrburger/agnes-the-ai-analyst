@@ -7,8 +7,9 @@
 // The URL carries the comment's ID and nothing else. The sentence is built
 // HERE, from a fixed template and the comment this page fetches as the
 // signed-in user — so no author text and no free text from a crafted link
-// ever becomes the message, and a comment the user may not read yields no
-// prefill at all (the caller falls back to the ordinary starter). Whatever
+// ever becomes the message, and a comment the user may not read — or one
+// that is no longer open — yields no prefill at all (the caller falls back
+// to the ordinary starter). Whatever
 // the comment says lands in the composer as a value, never as markup.
 //
 // DOM-free on purpose: tests/test_artifacts_fold_comment.py imports this
@@ -89,7 +90,10 @@ export async function loadFoldCommentPrefill(ref, commentId, fetchImpl) {
       fetcher,
       "/api/artifacts/" + encodeURIComponent(artifactId) + "/comments/" + encodeURIComponent(commentId),
     );
-    if (!comment || typeof comment.id !== "string") return null;
+    // Only an OPEN comment is folded in. Withdrawn (`dismissed`, by its
+    // author), dismissed by an Editor or already addressed since the link
+    // was opened: nothing left to incorporate, the usual starter instead.
+    if (!comment || typeof comment.id !== "string" || comment.status !== "open") return null;
     return { text: foldCommentPrompt(comment), label: commentLabel(comment) };
   } catch (_) {
     return null;

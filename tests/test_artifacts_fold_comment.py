@@ -317,6 +317,26 @@ def test_an_unknown_or_unreadable_comment_yields_no_prefill_and_no_error(answers
     assert out["result"] is None
 
 
+@pytest.mark.parametrize(
+    "comment",
+    [
+        {"id": "pct_1", "kind": "document", "title": "Round 1", "status": "dismissed"},
+        {"id": "pct_1", "kind": "document", "title": "Round 1", "status": "addressed"},
+        {"id": "pct_1", "kind": "document", "title": "Round 1"},
+    ],
+)
+def test_a_comment_that_is_no_longer_open_yields_no_prefill(comment):
+    """Withdrawn (`dismissed`, stamped by the author), dismissed by an Editor
+    or already addressed between the click and the fetch: there is nothing
+    left to fold in, and the chat opens with its usual starter. A body with
+    no status at all is not trusted as open either."""
+    out = _fold_module(
+        "const result = await m.loadFoldCommentPrefill('shr_9', 'pct_1', fetchImpl);",
+        [{"ok": True, "body": {"id": "art_1", "share_id": "shr_9"}}, {"ok": True, "body": comment}],
+    )
+    assert out["result"] is None
+
+
 def test_a_malformed_comment_id_never_reaches_the_network():
     out = _fold_module(
         "const result = await m.loadFoldCommentPrefill('shr_9', '../x?y', fetchImpl);",

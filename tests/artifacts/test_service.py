@@ -1676,6 +1676,47 @@ def test_a_base_version_without_queries_carries_none_forward(svc, store, catalog
     assert not [k for k in store.objects if k.endswith("queries.json")]
 
 
+def test_a_base_bundle_the_store_cannot_return_refuses_the_publish(svc, store, catalog):
+    """A key with no bytes behind it is a failed read, not "no bundle":
+    publishing would erase the queries for good, so the submit is refused
+    with a retryable 503 and nothing is written."""
+    pub = _create(svc, queries=_QUERIES)
+    v1 = svc.repo.get_version(pub["id"], 1)
+    del store.objects[v1["queries_key"]]
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub)
+    assert exc.value.code == "queries_unavailable" and exc.value.status == 503
+    assert svc.repo.get_version(pub["id"], 2) is None
+
+
+def test_a_store_that_raises_on_the_base_bundle_refuses_the_publish(svc, store, catalog, monkeypatch):
+    """A store outage is not an absence either: typed 503, nothing written."""
+    pub = _create(svc, queries=_QUERIES)
+
+    def _boom(key):
+        raise RuntimeError("object store down")
+
+    monkeypatch.setattr(store, "get_bytes", _boom)
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub)
+    assert exc.value.code == "queries_unavailable" and exc.value.status == 503
+    monkeypatch.undo()
+    assert svc.repo.get_version(pub["id"], 2) is None
+
+
+def test_an_unparseable_base_bundle_is_invalid_queries_not_silently_dropped(svc, store, catalog):
+    pub = _create(svc, queries=_QUERIES)
+    v1 = svc.repo.get_version(pub["id"], 1)
+    store.objects[v1["queries_key"]] = b"{not json"
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub)
+    assert exc.value.code == "invalid_queries" and exc.value.status == 422
+    assert svc.repo.get_version(pub["id"], 2) is None
+    # A bundle sent with the version replaces the broken one and publishes.
+    v2 = _submit(svc, pub, queries=[{"name": "other", "sql": "SELECT 2 AS n FROM orders"}])
+    assert v2["number"] == 2
+
+
 def test_the_carry_forward_follows_the_base_version_not_the_latest(svc, store, catalog):
     """``base_version`` is what the edit was built against; its bundle is the
     one that is "unchanged"."""
