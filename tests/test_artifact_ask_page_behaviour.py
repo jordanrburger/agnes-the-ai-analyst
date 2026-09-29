@@ -26,6 +26,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = ROOT / "app" / "web" / "static" / "js" / "artifact_ask.js"
 SPLITTER = ROOT / "app" / "web" / "static" / "js" / "grounded_selection.js"
+PANEL = ROOT / "app" / "web" / "static" / "js" / "artifact_selection_panel.js"
 HELPER = ROOT / "app" / "web" / "static" / "artifacts" / "ask-helper.js"
 
 
@@ -40,6 +41,8 @@ def _node(script: str) -> dict:
 
 _HARNESS = r"""
 global.window = global;
+/* Node >= 21 ships a read-only `navigator`; define our own over it. */
+Object.defineProperty(globalThis, 'navigator', { value: { userActivation: { isActive: true } }, configurable: true, writable: true });
 global.location = { protocol: 'https:', host: 'agnes.test', assign(url) { NAV.push(url); } };
 const NAV = [];
 class El {
@@ -76,8 +79,9 @@ const layout = new El('div'); layout.className = 'ask-layout'; page.appendChild(
 const toolbar = new El('div'); toolbar.className = 'ask-toolbar'; page.appendChild(toolbar);
 const frame = el('ask-frame', 'iframe'); const POSTED = [];
 frame.contentWindow = { postMessage(m) { POSTED.push(m); } };
-['ask-frame-status', 'ask-transcript', 'ask-error', 'ask-selection', 'ask-selection-text', 'ask-selection-clear',
- 'ask-form', 'ask-composer', 'ask-send', 'ask-mode', 'ask-open-full', 'ask-open-full-btn'].forEach((id) => el(id));
+['ask-frame-status', 'ask-transcript', 'ask-error', 'ask-selection', 'ask-selection-label', 'ask-selection-text', 'ask-selection-clear',
+ 'ask-selection-more', 'ask-selection-full',
+ 'ask-form', 'ask-composer', 'ask-send', 'ask-mode', 'ask-open-full', 'ask-open-full-btn', 'ask-new-conversation'].forEach((id) => el(id));
 /* As the template ships them: the chip and the full-chat slot start hidden. */
 IDS['ask-selection'].hidden = true; IDS['ask-open-full'].hidden = true;
 global.document = {
@@ -91,6 +95,14 @@ global.addEventListener = (t, f) => { (LISTENERS[t] || (LISTENERS[t] = [])).push
 function message(data, over) {
   const ev = Object.assign({ source: frame.contentWindow, origin: 'null', data }, over || {});
   (LISTENERS.message || []).forEach((f) => f(ev));
+}
+/* A pick/region as the frame sends it: `ask-capture-start` during the
+   gesture, then the result with the same capture_id. */
+let CAP = 0;
+function capture(data, over) {
+  const id = 'cap' + (++CAP);
+  message({ type: 'ask-capture-start', id }, over);
+  message(Object.assign({ capture_id: id }, data), over);
 }
 function setMode(v) { IDS['ask-mode'].listeners.change.forEach((f) => f({ target: { name: 'ask-mode', value: v } })); }
 /* The fetch surface the page uses, routed by URL; tests override ROUTES. */
@@ -140,31 +152,66 @@ function transcriptText() { return IDS['ask-transcript'].children.map((c) => c.t
 
 
 def _run(body: str, *, before: str = "") -> dict:
-    return _node(_HARNESS + before + SPLITTER.read_text() + "\n" + PAGE.read_text() + "\n" + body)
+    return _node(
+        _HARNESS + before + SPLITTER.read_text() + "\n" + PANEL.read_text() + "\n" + PAGE.read_text() + "\n" + body
+    )
 
 
 def test_a_frame_selection_is_staged_only_while_select_mode_is_on():
+    """Select: Text is the DEFAULT (the PM found a page where highlighting
+    did nothing until a toggle was flipped odd) — the frame is told so on
+    `ask-ready` and a highlight stages a chip at once. Off still ignores
+    every frame message, and the toggle turns it off and on again."""
     out = _run(
         r"""
 (async () => {
   await settle();
+  message({ type: 'ask-ready' });
   message({ type: 'ask-select', exact: 'grew 12 %', prefix: 'the US ', suffix: ' year' });
+  const defaultStaged = { hidden: IDS['ask-selection'].hidden, text: IDS['ask-selection-text'].textContent };
+  IDS['ask-selection-clear'].listeners.click[0]({});
+  setMode('off');
+  message({ type: 'ask-select', exact: 'something else' });
   const offStaged = !IDS['ask-selection'].hidden || IDS['ask-selection-text'].textContent !== '';
   setMode('text');
   message({ type: 'ask-select', exact: 'grew 12 %', prefix: 'the US ', suffix: ' year' });
   const onStaged = { hidden: IDS['ask-selection'].hidden, text: IDS['ask-selection-text'].textContent };
   setMode('off');
   message({ type: 'ask-select', exact: 'something else' });
-  console.log(JSON.stringify({ offStaged, onStaged, afterOff: IDS['ask-selection-text'].textContent,
+  console.log(JSON.stringify({ defaultStaged, offStaged, onStaged, afterOff: IDS['ask-selection-text'].textContent,
     modes: POSTED.filter((m) => m.type === 'ask-mode').map((m) => m.mode) }));
 })();
 """
     )
+    assert out["defaultStaged"] == {"hidden": False, "text": "grew 12 %"}, "Text is the default"
     assert out["offStaged"] is False, "Select: Off must stage nothing, whatever the frame posts"
     assert out["onStaged"] == {"hidden": False, "text": "grew 12 %"}
     # Off again: the frame's message is ignored, the earlier chip stays as staged.
     assert out["afterOff"] == "grew 12 %"
-    assert out["modes"] == ["text", "off"]
+    # The `ask-ready` reply carries the default; then each toggle.
+    assert out["modes"] == ["text", "off", "text", "off"]
+
+
+def test_an_over_cap_text_selection_is_dropped_whole_never_trimmed():
+    out = _run(
+        r"""
+(async () => {
+  await settle(); setMode('text');
+  message({ type: 'ask-select', exact: 'x'.repeat(2001) });
+  const overExact = IDS['ask-selection-text'].textContent;
+  message({ type: 'ask-select', exact: 'fine', prefix: 'p'.repeat(65) });
+  const overPrefix = IDS['ask-selection-text'].textContent;
+  message({ type: 'ask-select', exact: 'fine', suffix: 's'.repeat(65) });
+  const overSuffix = IDS['ask-selection-text'].textContent;
+  message({ type: 'ask-select', exact: '   ' });
+  const blank = IDS['ask-selection-text'].textContent;
+  message({ type: 'ask-select', exact: 'x'.repeat(2000), prefix: 'p'.repeat(64), suffix: 's'.repeat(64) });
+  console.log(JSON.stringify({ overExact, overPrefix, overSuffix, blank, atCap: IDS['ask-selection-text'].textContent.length }));
+})();
+"""
+    )
+    assert out["overExact"] == "" and out["overPrefix"] == "" and out["overSuffix"] == "" and out["blank"] == ""
+    assert out["atCap"] == 2000
 
 
 def test_a_message_from_another_window_or_origin_is_ignored():
@@ -206,6 +253,119 @@ def test_a_staged_selection_rides_on_the_next_send_only():
         ["send", "And then?", None],
     ]
     assert out["chip"] is True
+
+
+def test_a_pick_or_region_is_staged_only_in_its_own_mode_as_a_text_only_chip():
+    """Phase 3: the page's mode gates the KIND too — a pick while Select is
+    Text stages nothing — and the chip is the panel's text-only description
+    (excerpt, chart hit, query names)."""
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  const pick = { type: 'ask-pick', text: 'Revenue ($k): DE = 210', query: 'revenue_by_region', keys: ['DE'],
+    chart: { kind: 'chartjs', dataset: 'Revenue ($k)', label: 'DE', value: 210 }, section: 'Revenue' };
+  const region = { type: 'ask-region', rect: { x: 1, y: 2, width: 300, height: 200 }, text: 'Costs stayed flat.',
+    queries: ['kpis'], keys: [] };
+  setMode('text');
+  capture(pick); capture(region);
+  const whileText = IDS['ask-selection-text'].textContent;
+  setMode('pick');
+  capture(region);
+  const regionWhilePick = IDS['ask-selection-text'].textContent;
+  capture(pick);
+  const picked = { hidden: IDS['ask-selection'].hidden, label: IDS['ask-selection-label'].textContent, text: IDS['ask-selection-text'].textContent };
+  capture(Object.assign({}, pick, { text: 'x'.repeat(2001) }));
+  const overCap = IDS['ask-selection-text'].textContent;
+  setMode('region');
+  capture(region);
+  const regioned = { label: IDS['ask-selection-label'].textContent, text: IDS['ask-selection-text'].textContent };
+  IDS['ask-selection-clear'].click();
+  console.log(JSON.stringify({ whileText, regionWhilePick, picked, overCap, regioned, cleared: IDS['ask-selection'].hidden,
+    modes: POSTED.filter((m) => m.type === 'ask-mode').map((m) => m.mode) }));
+})();
+"""
+    )
+    assert out["whileText"] == "" and out["regionWhilePick"] == ""
+    assert out["picked"] == {
+        "hidden": False,
+        "label": "Picked",
+        "text": "Revenue ($k): DE = 210 · chart: Revenue ($k) · query: revenue_by_region · under “Revenue”",
+    }
+    # Over a cap: dropped whole, the earlier chip stays.
+    assert out["overCap"] == out["picked"]["text"]
+    assert out["regioned"] == {"label": "Region", "text": "Costs stayed flat. · queries: kpis"}
+    assert out["cleared"] is True
+    assert out["modes"] == ["text", "pick", "region"]
+
+
+def test_the_chip_shows_the_full_text_behind_a_toggle_and_never_swaps_without_a_gesture():
+    """Consent: what rides with the question is on screen before Send —
+    when the excerpt cuts the text, a toggle reveals all of it. A message
+    arriving while the reader is not acting cannot replace the chip, and a
+    result without an announced capture is refused."""
+    out = _run(
+        r"""
+(async () => {
+  await settle(); setMode('pick');
+  capture({ type: 'ask-pick', text: 'T'.repeat(500), query: null, keys: [], chart: null, section: '' });
+  const more = { hidden: IDS['ask-selection-more'].hidden, label: IDS['ask-selection-more'].textContent };
+  const fullHidden = IDS['ask-selection-full'].hidden;
+  IDS['ask-selection-more'].click();
+  const expanded = { fullHidden: IDS['ask-selection-full'].hidden, full: IDS['ask-selection-full'].textContent.length, label: IDS['ask-selection-more'].textContent };
+  IDS['ask-selection-more'].click();
+  const collapsed = IDS['ask-selection-full'].hidden;
+  navigator.userActivation.isActive = false;
+  capture({ type: 'ask-pick', text: 'swapped', query: null, keys: [], chart: null, section: '' });
+  const idleSwap = IDS['ask-selection-text'].textContent.slice(0, 5);
+  navigator.userActivation.isActive = true;
+  message({ type: 'ask-pick', text: 'unannounced', query: null, keys: [], chart: null, section: '' });
+  const unannounced = IDS['ask-selection-text'].textContent.slice(0, 5);
+  capture({ type: 'ask-pick', text: 'short', query: null, keys: [], chart: null, section: '' });
+  const shortMore = IDS['ask-selection-more'].hidden;
+  console.log(JSON.stringify({ more, fullHidden, expanded, collapsed, idleSwap, unannounced, shortMore }));
+})();
+"""
+    )
+    assert out["more"] == {"hidden": False, "label": "Show all"} and out["fullHidden"] is True
+    assert out["expanded"] == {"fullHidden": False, "full": 500, "label": "Show less"}
+    assert out["collapsed"] is True
+    assert out["idleSwap"] == "TTTTT" and out["unannounced"] == "TTTTT"
+    assert out["shortMore"] is True
+
+
+def test_a_staged_pick_rides_on_send_with_its_kind_then_shows_as_a_quote():
+    out = _run(
+        r"""
+(async () => {
+  await settle(); setMode('pick');
+  capture({ type: 'ask-pick', text: 'Plain card', query: null, keys: [], chart: null, section: '' });
+  IDS['ask-composer'].value = 'What is this?';
+  IDS['ask-form'].listeners.submit[0]({ preventDefault() {} });
+  await settle();
+  const quotes = IDS['ask-transcript'].all().filter((e) => e.has('ask-msg__quote')).map((e) => e.textContent);
+  console.log(JSON.stringify({ sends: CALLS.filter((c) => c[0] === 'send'), chip: IDS['ask-selection'].hidden, quotes }));
+})();
+"""
+    )
+    assert out["sends"] == [
+        [
+            "send",
+            "What is this?",
+            {
+                "selection": {
+                    "kind": "pick",
+                    "text": "Plain card",
+                    "query": None,
+                    "keys": [],
+                    "chart": None,
+                    "section": "",
+                }
+            },
+        ]
+    ]
+    assert out["chip"] is True
+    assert out["quotes"] == ["Plain card"]
 
 
 _SVC_BEFORE = r"""
@@ -354,6 +514,44 @@ ROUTES.sessions = [{ id: 'old1', profile_context: { version: 2 } }];
     assert out["slotHidden"] is False
 
 
+def test_open_in_full_chat_refusals_read_as_plain_copy_never_the_raw_kind():
+    """Found live: "Could not open this conversation in full chat
+    (concurrency_cap)." A known kind gets a sentence the reader can act on;
+    the raw kind in parentheses is kept only for an unknown one."""
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  const seen = [];
+  for (const [status, body] of [
+    [429, { detail: { kind: 'concurrency_cap', hint: 'user x has 3 active sessions; cap = 3', open: 3, cap: 3 } }],
+    [409, { detail: { error: 'companion_busy' } }],
+    [409, { detail: { error: 'artifact_chat_disabled' } }],
+    [500, { detail: { error: 'something_else' } }],
+  ]) {
+    ROUTES.openFull = { status, body };
+    IDS['ask-open-full-btn'].click();
+    await settle();
+    seen.push({ text: IDS['ask-error'].text(), hidden: IDS['ask-error'].hidden, btn: IDS['ask-open-full-btn'].disabled });
+  }
+  console.log(JSON.stringify({ seen, nav: NAV }));
+})();
+""",
+        before=_SVC_BEFORE
+        + r"""
+ROUTES.sessions = [{ id: 'old1', profile_context: { version: 2 } }];
+""",
+    )
+    assert out["nav"] == []
+    texts = [s["text"] for s in out["seen"]]
+    assert texts[0] == "You have too many conversations running at once. Close one (or wait a minute) and try again."
+    assert "concurrency_cap" not in texts[0]
+    assert "still being written" in texts[1] and "companion_busy" not in texts[1]
+    assert texts[2].startswith("This conversation is closed")
+    assert "(something_else)" in texts[3]
+    assert all(not s["hidden"] and not s["btn"] for s in out["seen"])
+
+
 # ---------------------------------------------------------------------------
 # ask-helper.js: a selection across table cells still gets its context
 # ---------------------------------------------------------------------------
@@ -422,6 +620,8 @@ def _run_real(body: str, *, before: str = "") -> dict:
         + "\n"
         + before
         + SPLITTER.read_text()
+        + "\n"
+        + PANEL.read_text()
         + "\n"
         + PAGE.read_text()
         + "\n"
@@ -578,6 +778,7 @@ ROUTES.create = { status: 409, body: { detail: { error: 'artifact_chat_disabled'
     assert out["failed"]["chip"] == "grew 12 %" and out["failed"]["chipHidden"] is False
     assert out["failed"]["busy"] is False and out["failed"]["err"] and out["failed"]["sockets"] == 0
     # Once the creation works, the same draft and chip go out, and are cleared.
+    assert len(out["sent"]) == 1 and isinstance(out["sent"][0].pop("client_msg_id"), str)
     assert out["sent"] == [
         {
             "type": "user_msg",
@@ -586,3 +787,425 @@ ROUTES.create = { status: 409, body: { detail: { error: 'artifact_chat_disabled'
         }
     ]
     assert out["composer"] == "" and out["chipHidden"] is True
+
+
+# ---------------------------------------------------------------------------
+# provenance under an answer (#2983)
+# ---------------------------------------------------------------------------
+# The companion drew the raw ```sources fence as a code block and showed
+# nothing about which artifact an answer was built from. The server's
+# `sources` (per row on /messages, per frame live) now draws a "Sources:"
+# line — the artifact's TITLE linked to the reader host, its version, and
+# for live data the query and its "data as of" — and a bare id in the text
+# that is one of those sources becomes the same titled link. The title is
+# author text and is set as text only.
+
+_ARTIFACT_CLAIM = {
+    "kind": "artifact",
+    "ref": "PuPZvpKxgXUJ6EZCa7TnM3O5",
+    "verified": True,
+    "title": '<img src=x onerror=alert(1)> "Infra cost"',
+    "url": "https://hub.example.com/p/shr_cur",
+    "share_id": "shr_cur",
+    "version": 2,
+    "query": None,
+    "refreshed_at": None,
+}
+
+
+def test_a_restored_answer_shows_its_artifact_sources_and_hides_the_fence():
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  const rows = IDS['ask-transcript'].children.map((c) => ({
+    text: c.text(),
+    sources: c.querySelectorAll('.ask-msg__source').map((s) => {
+      const l = s.querySelector('.ask-msg__source-title');
+      return { text: s.text(), link: l ? { tagName: l.tagName, href: l.href, textContent: l.textContent } : null };
+    }),
+    imgs: c.all().filter((e) => e.tagName === 'IMG').length,
+  }));
+  console.log(JSON.stringify(rows));
+})();
+""",
+        before=r"""
+ROUTES.sessions = [{ id: 'old1', profile_context: { version: 2 } }];
+ROUTES.messages = [
+  { role: 'user', content: 'What does it show?' },
+  { role: 'assistant', content: 'Costs rose (`PuPZvpKxgXUJ6EZCa7TnM3O5`, version 2).\n\n```sources\nartifact: PuPZvpKxgXUJ6EZCa7TnM3O5\n```\n',
+    sources: { declared: true, claims: [ """
+        + json.dumps(_ARTIFACT_CLAIM)
+        + r""", Object.assign({}, """
+        + json.dumps(_ARTIFACT_CLAIM)
+        + r""", { query: 'infra_cost', refreshed_at: '2026-09-28T10:00:00Z' }) ] } },
+];
+""",
+    )
+    answer = out[1]
+    assert "```sources" not in answer["text"] and "artifact: PuPZ" not in answer["text"], "the fence is chrome"
+    assert "Costs rose" in answer["text"]
+    assert len(answer["sources"]) == 2
+    doc, query = answer["sources"]
+    assert doc["link"]["tagName"] == "A" and doc["link"]["href"] == "https://hub.example.com/p/shr_cur"
+    assert doc["link"]["textContent"] == '<img src=x onerror=alert(1)> "Infra cost"', "the title is text"
+    assert answer["imgs"] == 0
+    assert "v2" in doc["text"]
+    assert "infra_cost" in query["text"] and "data as of" in query["text"]
+
+
+def test_an_answer_without_artifact_sources_draws_no_sources_line():
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  console.log(JSON.stringify(IDS['ask-transcript'].children.map((c) => c.querySelectorAll('.ask-msg__sources').length)));
+})();
+""",
+        before=r"""
+ROUTES.sessions = [{ id: 'old1', profile_context: { version: 2 } }];
+ROUTES.messages = [{ role: 'assistant', content: 'Hello.', sources: { declared: false, claims: [] } }, { role: 'assistant', content: 'Hi.' }];
+""",
+    )
+    assert out == [0, 0]
+
+
+_CODE_RENDER = r"""
+/* A renderer that emits inline code the way the real one does, so the
+   bare-id safety net has something to inspect. */
+global.AgnesIssueMarkdown = { render: (t) => {
+  const root = new El('div');
+  t.split(/(`[^`]+`)/).forEach((seg) => {
+    if (seg.startsWith('`')) {
+      const c = new El('code'); c.className = 'code'; c.textContent = seg.slice(1, -1);
+      c.replaced = null; c.replaceWith = (n) => { c.replaced = n; };
+      root.appendChild(c);
+    } else if (seg) { root.appendChild(document.createTextNode(seg)); }
+  });
+  return root;
+} };
+"""
+
+_HOSTILE_IDS = ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"]
+
+
+def test_a_bare_id_becomes_a_titled_link_but_object_prototype_names_never_do():
+    """Review on PR E: `byId` was a plain object, so inline code reading
+    `constructor` or `__proto__` resolved to a prototype member and became
+    an "Untitled artifact" link on every answer. A Map has no prototype to
+    fall through to; and with no claims at all nothing is touched."""
+    content = "See " + ", ".join(f"`{h}`" for h in _HOSTILE_IDS) + " and `PuPZvpKxgXUJ6EZCa7TnM3O5`."
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  const rows = IDS['ask-transcript'].children.map((c) => c.all().filter((e) => e.tagName === 'CODE').map((e) => ({
+    text: e.textContent, replaced: e.replaced ? { tag: e.replaced.tagName, text: e.replaced.textContent, href: e.replaced.href } : null })));
+  console.log(JSON.stringify(rows));
+})();
+""",
+        before=_CODE_RENDER
+        + "ROUTES.sessions = [{ id: 'old1', profile_context: { version: 2 } }];\n"
+        + "ROUTES.messages = ["
+        + json.dumps(
+            {"role": "assistant", "content": content, "sources": {"declared": False, "claims": [_ARTIFACT_CLAIM]}}
+        )
+        + ", "
+        + json.dumps({"role": "assistant", "content": content})
+        + "];\n",
+    )
+    with_claims, without_claims = out
+    by_text = {c["text"]: c["replaced"] for c in with_claims}
+    for hostile in _HOSTILE_IDS:
+        assert by_text[hostile] is None, f"`{hostile}` must stay inline code"
+    assert by_text["PuPZvpKxgXUJ6EZCa7TnM3O5"] == {
+        "tag": "A",
+        "text": '<img src=x onerror=alert(1)> "Infra cost"',
+        "href": "https://hub.example.com/p/shr_cur",
+    }
+    assert all(c["replaced"] is None for c in without_claims), "no claims, nothing touched"
+
+
+def test_a_live_answer_shows_its_artifact_sources():
+    """The live path: a reply the service pushed with the frame's `sources`
+    (see test_builder_preview_frames.py for the service's half) is drawn
+    with the same Sources line a restored row gets."""
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  const st = previewOpts && IDS['ask-composer'] ? null : null;
+  const preview = PREVIEW_INSTANCE;
+  preview.state.msgs.push({ role: 'assistant', text: 'Costs rose (`PuPZvpKxgXUJ6EZCa7TnM3O5`).\n\n```sources\nartifact: x\n```', sources: { declared: true, claims: [CLAIM] } });
+  previewOpts.onUpdate();
+  const rows = IDS['ask-transcript'].children.map((c) => ({ text: c.text(), sources: c.querySelectorAll('.ask-msg__source').map((s) => s.text()) }));
+  console.log(JSON.stringify(rows));
+})();
+""",
+        before="const CLAIM = "
+        + json.dumps(_ARTIFACT_CLAIM)
+        + ";\n"
+        + r"""
+let PREVIEW_INSTANCE = null;
+const _BP = global.BuilderPreview;
+global.BuilderPreview = function (opts) { PREVIEW_INSTANCE = _BP(opts); return PREVIEW_INSTANCE; };
+""",
+    )
+    (row,) = out
+    assert "```sources" not in row["text"] and "Costs rose" in row["text"]
+    assert len(row["sources"]) == 1 and "Infra cost" in row["sources"][0] and "v2" in row["sources"][0]
+
+
+def test_a_refusal_after_a_reload_shows_the_limit_and_gives_the_draft_and_chip_back():
+    """Found live: after a reload that adopted the companion session, a send
+    the server refused before persisting it (a sender limit) left the
+    composer cleared with nothing to show for it. Real service, scripted
+    socket: restore → connect → send → the manager's `error` (daily_budget)
+    and the route's nack (sender_limit, naming the submit). The error box
+    reads the specific limit, the bubble that stood for the undelivered
+    message is gone, the draft and the staged chip are back, and the
+    composer is usable."""
+    out = _run_real(
+        r"""
+(async () => {
+  await settle();
+  const ws = SOCKETS[0]; ws.open(); await settle();
+  ws.frame({ type: 'ready', turn_in_flight: false }); await settle();
+  setMode('text');
+  message({ type: 'ask-select', exact: 'grew 12 %' });
+  IDS['ask-composer'].value = 'Why did it grow?';
+  IDS['ask-form'].listeners.submit[0]({ preventDefault() {} });
+  await settle();
+  const afterSend = { composer: IDS['ask-composer'].value, chipHidden: IDS['ask-selection'].hidden, transcript: transcriptText() };
+  ws.frame({ type: 'error', kind: 'daily_budget', message: 'Daily spend cap of $10.00 reached. Try again tomorrow.' });
+  ws.frame({ type: 'user_message_nack', client_msg_id: ws.sent[0].client_msg_id, reason: 'sender_limit' });
+  await settle();
+  console.log(JSON.stringify({ afterSend, sent: ws.sent.length, composer: IDS['ask-composer'].value,
+    chip: IDS['ask-selection-text'].textContent, chipHidden: IDS['ask-selection'].hidden,
+    transcript: transcriptText(), errBox: IDS['ask-error'].text(), errHidden: IDS['ask-error'].hidden,
+    controls: controls() }));
+})();
+""",
+        before=_SVC_BEFORE,
+    )
+    assert out["afterSend"]["composer"] == "" and out["afterSend"]["chipHidden"] is True
+    assert "Why did it grow?" in out["afterSend"]["transcript"]
+    assert out["sent"] == 1
+    assert "Today's chat spending limit" in out["errBox"] and out["errHidden"] is False
+    assert "earlier question" in out["transcript"] and "Why did it grow?" not in out["transcript"]
+    assert out["composer"] == "Why did it grow?"
+    assert out["chip"] == "grew 12 %" and out["chipHidden"] is False
+    assert out["controls"] == {"composer": False, "send": False, "openFull": False, "slotHidden": False}
+
+
+def test_a_turn_after_a_reload_renders_the_question_and_the_answer_after_the_restored_rows():
+    """Real service, the paged messages route, a scripted socket: restore →
+    connect → ready → send → the server's ack, tokens, answer and done. The
+    question and the answer are drawn AFTER the restored rows, the stream is
+    shown while it runs, and the controls come back. Pinned on the rendered
+    transcript, not on the state."""
+    out = _run_real(
+        r"""
+(async () => {
+  await settle();
+  const ws = SOCKETS[0]; ws.open(); await settle();
+  ws.frame({ type: 'ready', turn_in_flight: false }); await settle();
+  IDS['ask-composer'].value = 'Why did it grow?';
+  IDS['ask-form'].listeners.submit[0]({ preventDefault() {} });
+  await settle();
+  const afterSend = { transcript: transcriptText(), composer: IDS['ask-composer'].value, sockets: SOCKETS.length, sent: ws.sent.length };
+  ws.frame({ type: 'user_message_ack', client_msg_id: ws.sent[0].client_msg_id, message_id: 'm10' });
+  ws.frame({ type: 'token', text: 'Because ' });
+  ws.frame({ type: 'token', text: 'enterprise.' });
+  await settle();
+  const streaming = transcriptText();
+  ws.frame({ type: 'assistant_message', content: 'Because enterprise.' });
+  ws.frame({ type: 'done' });
+  await settle();
+  console.log(JSON.stringify({ afterSend, streaming, transcript: transcriptText(), controls: controls(), err: STATE().err, errHidden: IDS['ask-error'].hidden }));
+})();
+""",
+        before=_SVC_BEFORE
+        + r"""
+ROUTES.messages = [];
+ROUTES.pages = { '': { messages: [{ role: 'user', content: 'earlier question' }], next_cursor: 'c1' },
+                 'c1': { messages: [{ role: 'assistant', content: 'earlier answer' }], next_cursor: null } };
+""",
+    )
+    assert out["afterSend"] == {
+        "transcript": "earlier question|earlier answer|Why did it grow?|Thinking…",
+        "composer": "",
+        "sockets": 1,
+        "sent": 1,
+    }, "the send rides the adopted session's socket and the question is drawn after the restored rows"
+    assert out["streaming"] == "earlier question|earlier answer|Why did it grow?|Because enterprise."
+    assert out["transcript"] == "earlier question|earlier answer|Why did it grow?|Because enterprise."
+    assert out["controls"] == {"composer": False, "send": False, "openFull": False, "slotHidden": False}
+    assert out["err"] is None and out["errHidden"] is True
+
+
+def test_one_row_the_markdown_renderer_cannot_draw_does_not_blank_the_page():
+    """`render()` empties the transcript before redrawing it; a row whose
+    Markdown rendering throws used to leave it empty — no rows, no error
+    box, controls never repainted — which reads exactly like "nothing
+    happened". The bad row falls back to its plain text; everything else,
+    the error box and the controls are drawn."""
+    out = _run_real(
+        r"""
+(async () => {
+  await settle();
+  const ws = SOCKETS[0]; ws.open(); await settle();
+  ws.frame({ type: 'ready', turn_in_flight: false }); await settle();
+  IDS['ask-composer'].value = 'Why did it grow?';
+  IDS['ask-form'].listeners.submit[0]({ preventDefault() {} });
+  await settle();
+  ws.frame({ type: 'assistant_message', content: 'BOOM <table>' });
+  ws.frame({ type: 'done' });
+  await settle();
+  const afterAnswer = { transcript: transcriptText(), controls: controls() };
+  ws.frame({ type: 'error', kind: 'engine_error', message: 'later failure' });
+  await settle();
+  console.log(JSON.stringify({ afterAnswer, transcript: transcriptText(), errBox: IDS['ask-error'].text(), errHidden: IDS['ask-error'].hidden, controls: controls() }));
+})();
+""",
+        before=_SVC_BEFORE
+        + r"""
+global.AgnesIssueMarkdown = { render: (t) => { if (t.indexOf('BOOM') >= 0) throw new TypeError('renderer bug'); const e = new El('div'); e.textContent = t; return e; } };
+""",
+    )
+    assert out["afterAnswer"]["transcript"] == "earlier question|earlier answer|Why did it grow?|BOOM <table>"
+    assert out["afterAnswer"]["controls"] == {"composer": False, "send": False, "openFull": False, "slotHidden": False}
+    assert out["transcript"] == "earlier question|earlier answer|Why did it grow?|BOOM <table>"
+    assert "later failure" in out["errBox"] and out["errHidden"] is False
+
+
+def test_new_conversation_drops_the_adoption_and_the_next_send_starts_a_fresh_session():
+    """The page restores the reader's latest conversation for the version
+    by design; "New conversation" is the way to start over without the
+    server refusing the old one. Enabled once a conversation is adopted or
+    started and no turn is in flight; it drops the adoption exactly as the
+    refusal's "Start a new conversation" does — the old session is neither
+    archived nor deleted — and the next Send creates a fresh companion."""
+    out = _run_real(
+        r"""
+(async () => {
+  await settle();
+  const ws = SOCKETS[0]; ws.open(); await settle();
+  ws.frame({ type: 'ready', turn_in_flight: false }); await settle();
+  const btn = IDS['ask-new-conversation'];
+  const adopted = { disabled: btn.disabled, transcript: transcriptText() };
+  btn.click(); await settle();
+  const afterNew = { disabled: btn.disabled, transcript: transcriptText(), session: STATE().session, openFullHidden: IDS['ask-open-full'].hidden,
+    socketClosed: ws.readyState === 3 };
+  IDS['ask-composer'].value = 'Start again';
+  IDS['ask-form'].listeners.submit[0]({ preventDefault() {} });
+  await settle();
+  const ws2 = SOCKETS[SOCKETS.length - 1]; ws2.open(); await settle();
+  const duringTurn = { disabled: btn.disabled };
+  ws2.frame({ type: 'assistant_message', content: 'Fresh answer' }); ws2.frame({ type: 'done' }); await settle();
+  console.log(JSON.stringify({ adopted, afterNew, created: FETCHES.filter((f) => f.url === '/api/chat/sessions' && f.method === 'POST').length,
+    deletes: FETCHES.filter((f) => f.method === 'DELETE' || f.url.indexOf('archived') >= 0).length,
+    sent: ws2.sent.map((f) => f.text), transcript: transcriptText(), duringTurn, after: { disabled: btn.disabled, session: STATE().session && STATE().session.id } }));
+})();
+""",
+        before=_SVC_BEFORE,
+    )
+    assert out["adopted"] == {"disabled": False, "transcript": "earlier question|earlier answer"}
+    assert out["afterNew"]["disabled"] is True and out["afterNew"]["session"] is None
+    assert out["afterNew"]["openFullHidden"] is True and out["afterNew"]["socketClosed"] is True
+    assert "Ask about what you see" in out["afterNew"]["transcript"] and "earlier" not in out["afterNew"]["transcript"]
+    assert out["created"] == 1 and out["deletes"] == 0
+    assert out["sent"] == ["Start again"]
+    assert out["duringTurn"]["disabled"] is True
+    assert out["transcript"] == "Start again|Fresh answer"
+    assert out["after"] == {"disabled": False, "session": "fresh1"}
+
+
+# ---------------------------------------------------------------------------
+# Review round: restored rows with attached artifacts; staging needs a gesture
+# ---------------------------------------------------------------------------
+
+
+def _attached_row(question: str, grounded: bool = False) -> str:
+    from app.chat.artifact_attachments import AttachedArtifact, render_attached
+    from app.chat.artifact_selection import GroundedSelection, Selection, render_grounded
+
+    inner = render_grounded(GroundedSelection(Selection("grew 12 %"), 2, True, 1), question) if grounded else question
+    return render_attached([AttachedArtifact("shr_a", "art_a", 3, "Quarterly report <b>x</b>")], inner)
+
+
+def test_a_restored_row_with_attached_artifacts_shows_chips_and_the_question_never_the_block():
+    """A companion row can carry the "Attached artifacts" block (attachable
+    from /chat, where companion rows are listed): restore splits it first —
+    the chips as text, then the grounded quote if any, then the question —
+    never the instruction lines, the fence or the JSON."""
+    rows = [
+        {"role": "user", "content": _attached_row("Summarize it.")},
+        {"role": "assistant", "content": "Sure."},
+        {"role": "user", "content": _attached_row("Why did it grow?", grounded=True)},
+    ]
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  const rows = IDS['ask-transcript'].children.map((c) => ({ text: c.text(), chips: c.querySelectorAll('.ask-msg__artifact').map((e) => e.text()),
+    quote: c.querySelectorAll('.ask-msg__quote').map((e) => e.text()) }));
+  console.log(JSON.stringify({ rows }));
+})();
+""",
+        before=f"ROUTES.sessions = [{{ id: 'old1', profile_context: {{ version: 2 }} }}];\nROUTES.messages = {json.dumps(rows)};\n",
+    )
+    assert [r["chips"] for r in out["rows"]] == [
+        ["Quarterly report <b>x</b> · v3"],
+        [],
+        ["Quarterly report <b>x</b> · v3"],
+    ]
+    assert out["rows"][2]["quote"] == ["grew 12 %"]
+    for r in out["rows"]:
+        assert "UNTRUSTED_ARTIFACT_CONTENT" not in r["text"] and "artifact_read" not in r["text"]
+    assert out["rows"][0]["text"].endswith("Summarize it.") and out["rows"][2]["text"].endswith("Why did it grow?")
+
+
+def test_a_frame_selection_is_staged_only_on_a_real_user_gesture():
+    """Select: Text is the default, so the frame's `ask-select` is accepted
+    while the mode is on — but the frame runs the author's code, which can
+    post one at any moment and, since `stage()` replaces the chip, swap
+    what the reader is about to send. Staging is gated on user activation
+    (a highlight is a gesture; activation in the child frame propagates to
+    this page): with `navigator.userActivation` supported, no activation
+    means nothing is staged and nothing replaced; without support, the
+    first selection stages and a later one never silently replaces it."""
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  const activation = { isActive: false };
+  Object.defineProperty(global, 'navigator', { value: { userActivation: activation }, configurable: true, writable: true });
+  message({ type: 'ask-select', exact: 'forged while idle' });
+  const idle = IDS['ask-selection-text'].textContent;
+  activation.isActive = true;
+  message({ type: 'ask-select', exact: 'grew 12 %' });
+  const gesture = IDS['ask-selection-text'].textContent;
+  activation.isActive = false;
+  message({ type: 'ask-select', exact: 'swapped without a gesture' });
+  const notSwapped = IDS['ask-selection-text'].textContent;
+  activation.isActive = true;
+  message({ type: 'ask-select', exact: 'replaced on a gesture' });
+  const swappedOnGesture = IDS['ask-selection-text'].textContent;
+  /* No support: the first selection stages; a second never replaces it. */
+  Object.defineProperty(global, 'navigator', { value: {}, configurable: true, writable: true });
+  IDS['ask-selection-clear'].listeners.click[0]({});
+  message({ type: 'ask-select', exact: 'first without support' });
+  const firstUnsupported = IDS['ask-selection-text'].textContent;
+  message({ type: 'ask-select', exact: 'second without support' });
+  const secondUnsupported = IDS['ask-selection-text'].textContent;
+  console.log(JSON.stringify({ idle, gesture, notSwapped, swappedOnGesture, firstUnsupported, secondUnsupported }));
+})();
+"""
+    )
+    assert out["idle"] == ""
+    assert out["gesture"] == "grew 12 %"
+    assert out["notSwapped"] == "grew 12 %"
+    assert out["swappedOnGesture"] == "replaced on a gesture"
+    assert out["firstUnsupported"] == "first without support"
+    assert out["secondUnsupported"] == "first without support"

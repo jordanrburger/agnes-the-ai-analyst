@@ -430,6 +430,23 @@ def _serialize(
             info = owner_names.get(owner_id)
             if info:
                 out["owner_name"] = info.get("name") or info.get("email")
+            # TEAG-220: `(owner_user_id, slug)` is the only unique key on
+            # `agents.slug` (`AgentsRepository.get_by_slug`), so the real
+            # slug is meaningless outside its owner's namespace — a grantee
+            # who calls a runtime route (`/api/v1/agents/{slug}/...`) with it
+            # 404s. `get_runnable_by_slug` already falls back to treating a
+            # non-owner's `slug` argument as the target's id; report that id
+            # here under the same `slug` field so a caller who round-trips
+            # this listing into `agent_ask`/`/responses` actually resolves.
+            # EXCEPT the admin-manageable system-agent carve-out
+            # (`may_manage_agent`, e.g. `memory-curator`): that profile is
+            # config-only (no chat runtime ever spawns from it), and the
+            # admin UI/API address it by its well-known slug, not an id — the
+            # substitution would break that management path for no runtime
+            # benefit, since this row is never resolved through
+            # `get_runnable_by_slug` in the first place.
+            if not may_manage_agent(row, uid=uid, is_admin=is_user_admin(uid)):
+                out["slug"] = out["id"]
     if uid is not None and auth is not None:
         # Additive projection (spec §5.7) — one function computes what the
         # web page's own `agentCard`/`agentCounts`/`ownedByHtml` JS derives
@@ -451,6 +468,15 @@ def _validate_new_slug(slug: str) -> None:
         )
     if slug in _RESERVED_SLUGS:
         raise _err(400, "slug_reserved", f"slug '{slug}' is reserved for the seeded default agent")
+    from app.api.agents_builder_shared import _looks_like_agent_id
+
+    if _looks_like_agent_id(slug):
+        # TEAG-220 (Devin review on PR #2865): agent ids are always
+        # `str(uuid.uuid4())`, and `get_runnable_by_slug` checks the caller's
+        # own slug namespace before falling back to an id lookup — an owned
+        # slug shaped like some OTHER agent's id would silently run this
+        # agent instead of the one a caller meant to address by that id.
+        raise _err(400, "invalid_slug", "slug cannot look like a UUID — that shape is reserved for agent ids")
 
 
 def _validate_mode_values(updates: dict[str, Any]) -> None:

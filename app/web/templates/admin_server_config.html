@@ -193,6 +193,23 @@
   .cfg-banner.success { background: var(--ds-accent-success-bg); border-color: var(--ds-accent-success-line); color: var(--ds-accent-success-ink); }
   .cfg-banner.error { background: var(--ds-accent-danger-bg); border-color: var(--ds-accent-danger-line); color: var(--ds-accent-danger-ink); }
 
+  /* Admin-triggered process restarts (spec 2026-09-29): the "Restart … now"
+     offer after a save whose effect is `restart`, and the Processes card. */
+  .cfg-notices { position: sticky; top: calc(var(--app-header-height) + var(--space-2)); z-index: 90; }
+  .cfg-notices .cfg-banner { position: static; }
+  .cfg-restart-offer {
+    display: none; margin-top: var(--space-2); padding: 10px 16px; border-radius: 8px;
+    background: var(--ds-accent-warn-bg); border: 1px solid var(--ds-accent-warn-line); color: var(--ds-accent-warn-ink);
+    font-size: 13px; align-items: center; gap: var(--space-2); flex-wrap: wrap;
+  }
+  .cfg-restart-offer.is-visible { display: flex; }
+  .proc-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); align-items: center; margin-top: var(--space-2); }
+  .proc-meta { font-size: 13px; color: var(--ds-text-secondary); }
+  .proc-history { margin-top: var(--space-3); font-size: 13px; }
+  .proc-history table { width: 100%; border-collapse: collapse; }
+  .proc-history th, .proc-history td { text-align: left; padding: 6px 8px; border-bottom: 1px solid var(--ds-border); vertical-align: top; }
+  .proc-history .proc-ack { display: block; color: var(--ds-text-secondary); }
+
   .cfg-section {
     background: var(--surface, #fff);
     border: 1px solid var(--border, #e5e7eb);
@@ -368,7 +385,12 @@
   {% set page_hero_subtitle = "Edits land in <code style=&quot;color:#fff;background:rgba(255,255,255,0.15);padding:1px 6px;border-radius:4px&quot;>instance.yaml</code>. Most changes apply immediately — some need a restart before they take effect, and the save confirmation tells you which. Secret values are masked here — re-enter them to change." %}
   {% include "_page_hero.html" %}
 
-  <div id="cfg-banner" class="cfg-banner" role="status" aria-live="polite"></div>
+  <!-- One sticky stack so the save banner and the restart offer below it
+       never overlap each other while the page scrolls. -->
+  <div class="cfg-notices">
+    <div id="cfg-banner" class="cfg-banner" role="status" aria-live="polite"></div>
+    <div id="cfg-restart-offer" class="cfg-restart-offer" role="status" aria-live="polite"></div>
+  </div>
 
   <div class="cfg-body">
     <div class="cfg-sidenav-col">
@@ -713,6 +735,45 @@
        section is not in that set must be set via its env var or
        instance.yaml. This panel is display-only, fed by the `feature_flags`
        block in GET /api/admin/server-config. -->
+  <!-- Restart Agnes's own processes (spec 2026-09-29). Requests go to
+       POST /api/admin/processes/restart; each addressed process restarts
+       itself and its container's restart policy starts it again. History
+       from GET /api/admin/processes/restarts. -->
+  <section class="cfg-section" id="processes-section">
+    <header>
+      <div>
+        <h3>Restart processes</h3>
+        <div class="section-help">
+          Restart one kind of Agnes process without host access — the scheduler
+          (so it re-reads every schedule), the worker (to free a lane a hung job
+          still holds; cancel that job's run first, or it is picked up again once
+          its lease expires), the API or the gateway. Each process shuts down the
+          way a deploy stops it — in-flight requests finish, running jobs get up
+          to 45 seconds to complete — and comes back within about a minute. On a
+          single-process instance the worker, API and gateway are all the one app
+          process, so restarting any of them briefly takes this page offline.
+        </div>
+      </div>
+    </header>
+    <div class="section-body">
+      <div id="proc-status" class="cfg-loading">Loading…</div>
+      <div class="proc-actions" id="proc-actions" hidden>
+        <button type="button" class="btn btn-secondary" data-proc-restart="scheduler">Restart scheduler</button>
+        <button type="button" class="btn btn-secondary" data-proc-restart="worker">Restart worker</button>
+        <label class="proc-meta" for="proc-lane">lane</label>
+        <select id="proc-lane" aria-label="Worker lane">
+          <option value="">all lanes</option>
+          <option value="heavy">heavy</option>
+          <option value="light">light</option>
+          <option value="extraction">extraction</option>
+        </select>
+        <button type="button" class="btn btn-secondary" data-proc-restart="api">Restart API</button>
+        <button type="button" class="btn btn-secondary" data-proc-restart="gateway">Restart gateway</button>
+      </div>
+      <div id="proc-history" class="proc-history"></div>
+    </div>
+  </section>
+
   <section class="cfg-section" id="feature-flags-section">
     <header>
       <div>
@@ -765,6 +826,19 @@
       {{ ds.button('Cancel', variant='secondary',
                    attrs='data-close-modal="danger-modal"') }}
       {{ ds.button('Yes, save', variant='danger', id='danger-confirm-btn') }}
+    </div>
+  </div>
+</div>
+
+<!-- Process restart confirmation -->
+<div class="modal-backdrop" id="restart-modal" role="dialog" aria-modal="true" aria-labelledby="restart-title">
+  <div class="modal-card" style="max-width: 520px;">
+    <h3 id="restart-title">Restart</h3>
+    <p class="sub" id="restart-sub"></p>
+    <div class="modal-actions">
+      {{ ds.button('Cancel', variant='secondary',
+                   attrs='data-close-modal="restart-modal"') }}
+      {{ ds.button('Restart', variant='danger', id='restart-confirm-btn') }}
     </div>
   </div>
 </div>
@@ -872,6 +946,10 @@ const SECTION_META = {
   chat: {
     title: "Chat access",
     help: "Expose the cloud chat surface, whether an agent's tool calls need explicit approval, and the three per-sender limits: the daily USD spend cap (per person, resets at midnight UTC — the one an eval run or a heavy day hits first), the cumulative per-conversation token budget, and the message rate. The limits are read once at startup, so saving them takes effect after the app process restarts. Separate from the Cloud chat card below, which holds the provider keys chat needs to actually start.",
+  },
+  retention: {
+    title: "Retention",
+    help: "web_journeys_days: how many days to keep web_journey_samples rows (client-measured web-chat journey timings, #2951) before the daily retention-prune sweep deletes them. Default 90; 0 keeps them forever. Read fresh by the sweep, so a save applies at the next run without a restart. The other opt-in retention windows (sync_history_days, llm_usage_days, ...) predate this section and stay instance.yaml/env-only.",
   },
 };
 // Danger-zone sections (extra confirmation dialog before saving) — driven
@@ -1468,7 +1546,7 @@ function renderSection(section, payload, knownForSection) {
 
 const SECTION_GROUPS = [
   { label: "General",      sections: ["instance", "data_source", "email", "theme", "features"] },
-  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "session_analysis", "sharepoint", "acl_sync", "extraction", "mcp", "studio"] },
+  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "session_analysis", "sharepoint", "acl_sync", "extraction", "mcp", "studio", "retention"] },
   // `sections: ["chat"]` alongside `bespoke` — the two aren't mutually
   // exclusive (buildSidenav()/renderAll() read them independently). "Chat
   // access" is a real registry section (SECTION_META above) that belongs in
@@ -1481,6 +1559,7 @@ const SECTION_GROUPS = [
     { id: "artifacts-usage-telemetry-section", title: "Usage telemetry — auth headers & status" },
     { id: "sso-section",           title: "External SSO sign-in" },
     { id: "artifact-summaries-section", title: "Artifact summaries" },
+    { id: "processes-section",     title: "Restart processes" },
     { id: "feature-flags-section", title: "Feature flags" },
   ]},
   { label: "Danger zone",  sections: ["auth", "server"], isDanger: true },
@@ -2370,6 +2449,7 @@ async function postPatch(section, patch, confirmDanger) {
       return;
     }
     showBanner(saveResultMessage(section, data), "success");
+    showRestartOffer(data.restart_targets);
     // Re-fetch so the form reflects the new (still-redacted) state.
     await loadConfig();
   } catch (e) {
@@ -2812,6 +2892,191 @@ async function supportSecretsSave(btn) {
 
 document.getElementById("support-secrets-save-btn").addEventListener("click", (e) => supportSecretsSave(e.currentTarget));
 supportSecretsLoad();
+
+// ── Restart processes (spec 2026-09-29) ───────────────────────────────
+const PROC_API = "/api/admin/processes";
+const PROC_LABEL = { scheduler: "scheduler", worker: "worker", api: "API", gateway: "gateway" };
+let procServing = null;  // GET .../restarts `this_process`, null until loaded / on 501
+
+function procTargetsServing(target, lane) {
+  if (!procServing || target === "scheduler") return false;
+  if (!(procServing.roles || []).includes(target)) return false;
+  return !lane || (target === "worker" && (procServing.lanes || []).includes(lane));
+}
+
+function procConfirmText(target, lane) {
+  const who = target === "scheduler"
+    ? "The scheduler"
+    : `Every ${PROC_LABEL[target]} process${lane ? ` running the ${lane} lane` : ""}`;
+  let text = `${who} shuts down gracefully and its container starts it again, usually within a minute.`;
+  if (target === "scheduler") {
+    text += " The scheduler waits a minute after it starts before running jobs, then picks up every schedule as saved.";
+  }
+  if (target === "worker") {
+    text += " Running jobs get up to 45 seconds to finish; a job still running then is picked up again once its lease expires — cancel a hung job's run first.";
+  }
+  if (procTargetsServing(target, lane)) {
+    text += " This instance runs that in the same process as this page, so the page will be unavailable until it is back.";
+  }
+  return text;
+}
+
+function procConfirm(target, lane) {
+  document.getElementById("restart-title").textContent = `Restart ${PROC_LABEL[target]}?`;
+  document.getElementById("restart-sub").textContent = procConfirmText(target, lane);
+  return new Promise((resolve) => {
+    const modalEl = document.getElementById("restart-modal");
+    const btn = document.getElementById("restart-confirm-btn");
+    const cancelBtns = document.querySelectorAll('#restart-modal [data-close-modal]');
+    const onOk = () => { closeModal("restart-modal"); cleanup(); resolve(true); };
+    const onCancel = () => { cleanup(); resolve(false); };
+    const onBackdrop = (e) => { if (e.target === modalEl) { cleanup(); resolve(false); } };
+    function cleanup() {
+      btn.removeEventListener("click", onOk);
+      modalEl.removeEventListener("click", onBackdrop);
+      cancelBtns.forEach(b => b.removeEventListener("click", onCancel));
+    }
+    btn.addEventListener("click", onOk, { once: true });
+    modalEl.addEventListener("click", onBackdrop);
+    cancelBtns.forEach(b => b.addEventListener("click", onCancel, { once: true }));
+    openModal("restart-modal");
+  });
+}
+
+async function procRestart(target, lane) {
+  if (!(await procConfirm(target, lane))) return false;
+  try {
+    const r = await fetch(PROC_API + "/restart", {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ target, lane: lane || null }),
+    });
+    const body = await r.json().catch(() => ({}));
+    if (r.status === 429) {
+      const d = body.detail || {};
+      showBanner(`${d.message || "A restart was requested recently."} Try again in ${d.retry_after_seconds || "a few"}s.`, "error");
+      return false;
+    }
+    if (r.status === 501) {
+      showBanner("Restarting processes needs the Postgres app-state backend — restart the container from the host instead.", "error");
+      return false;
+    }
+    if (!r.ok) throw new Error(window.apiDetailText(body.detail) || "HTTP " + r.status);
+    showBanner(
+      body.affects_serving_process
+        ? `Restart of ${PROC_LABEL[target]} requested. This page's process restarts too — reload in about a minute.`
+        : `Restart of ${PROC_LABEL[target]} requested — it restarts within a minute.`,
+      "success"
+    );
+    setTimeout(procLoad, 15000);
+    procLoad();
+    return true;
+  } catch (e) {
+    showBanner(`Restart request failed: ${e.message}`, "error");
+    return false;
+  }
+}
+
+// After a save whose effect is `restart`: one button per process to bounce.
+// When this page's process serves every role, api/gateway/worker collapse
+// into one button — but a `worker` target stays a worker restart: it also
+// reaches a dedicated worker (e.g. an extraction-worker container) running
+// beside the all-role app, which an `api` restart would miss.
+function showRestartOffer(targets) {
+  const el = document.getElementById("cfg-restart-offer");
+  el.replaceChildren();
+  el.classList.remove("is-visible");
+  const list = Array.isArray(targets) ? targets.filter(t => PROC_LABEL[t]) : [];
+  if (!list.length || !procServing) return;
+  const buttons = [];
+  if (procServing.all_in_one) {
+    if (list.includes("scheduler")) buttons.push({ target: "scheduler", label: "Restart scheduler now" });
+    if (list.includes("worker")) buttons.push({ target: "worker", label: "Restart the app and workers now" });
+    else if (list.some(t => t !== "scheduler")) buttons.push({ target: "api", label: "Restart the app now" });
+  } else {
+    list.forEach(t => buttons.push({ target: t, label: `Restart ${PROC_LABEL[t]} now` }));
+  }
+  const msg = document.createElement("span");
+  msg.textContent = "This change applies once these processes restart:";
+  el.appendChild(msg);
+  buttons.forEach(({ target, label }) => {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "btn btn-secondary";
+    b.textContent = label;
+    b.addEventListener("click", async () => {
+      b.disabled = true;
+      const ok = await procRestart(target, null);
+      if (ok) b.remove(); else b.disabled = false;
+      if (!el.querySelector("button[data-offer]")) el.classList.remove("is-visible");
+    });
+    b.dataset.offer = target;
+    el.appendChild(b);
+  });
+  el.classList.add("is-visible");
+}
+
+function procRenderHistory(requests) {
+  const el = document.getElementById("proc-history");
+  if (!requests.length) { el.textContent = "No restart requests yet."; return; }
+  const table = document.createElement("table");
+  const head = table.createTHead().insertRow();
+  ["Target", "Requested", "Answered by"].forEach(h => {
+    const th = document.createElement("th"); th.textContent = h; head.appendChild(th);
+  });
+  const tbody = table.createTBody();
+  requests.slice(0, 5).forEach(req => {
+    const row = tbody.insertRow();
+    row.insertCell().textContent = PROC_LABEL[req.target] + (req.lane ? ` (${req.lane})` : "");
+    row.insertCell().textContent = `${(req.requested_at || "").replace("T", " ").slice(0, 19)} by ${req.requested_by}`;
+    const cell = row.insertCell();
+    if (!(req.acks || []).length) cell.textContent = "no process has answered yet";
+    (req.acks || []).forEach(ack => {
+      const span = document.createElement("span");
+      span.className = "proc-ack";
+      span.textContent = `${ack.outcome === "restarting" ? "restarted" : "not restarted (no supervisor)"}: ${ack.process_id}`;
+      cell.appendChild(span);
+    });
+  });
+  el.replaceChildren(table);
+}
+
+async function procLoad() {
+  const status = document.getElementById("proc-status");
+  const actions = document.getElementById("proc-actions");
+  try {
+    const r = await fetch(PROC_API + "/restarts?limit=5", { credentials: "include" });
+    if (r.status === 501) {
+      status.className = "proc-meta";
+      status.textContent = "Needs the Postgres app-state backend. On this instance restart processes from the host (docker compose restart <service>).";
+      actions.hidden = true;
+      return;
+    }
+    if (!r.ok) throw new Error("HTTP " + r.status);
+    const body = await r.json();
+    procServing = body.this_process || null;
+    const p = procServing || {};
+    status.className = "proc-meta";
+    status.textContent = `This page is served by ${p.process_id} (roles: ${(p.roles || []).join(", ")}${p.all_in_one ? " — single-process instance" : ""}).`
+      + (p.supervised ? "" : " It is not the main process of a container, so it will decline a restart.");
+    actions.hidden = false;
+    procRenderHistory(body.requests || []);
+  } catch (e) {
+    status.className = "proc-meta";
+    status.textContent = "Failed to load process restarts: " + e.message;
+  }
+}
+
+document.querySelectorAll("[data-proc-restart]").forEach(btn => {
+  btn.addEventListener("click", async () => {
+    const target = btn.dataset.procRestart;
+    const lane = target === "worker" ? (document.getElementById("proc-lane").value || null) : null;
+    btn.disabled = true;
+    try { await procRestart(target, lane); } finally { btn.disabled = false; }
+  });
+});
+procLoad();
 
 // ════════════════════════════════════════════════════════════════════════
 // Workspace usage-telemetry vault headers, "Send test" and delivery status

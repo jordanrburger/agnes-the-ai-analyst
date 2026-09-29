@@ -714,6 +714,16 @@ class TestRailChatHistory:
 
         monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
         web_client.app.state.chat_config = SimpleNamespace(enabled=True)
+        # The bottom slot holds ONE occupant. An admin whose instance still has
+        # setup pending gets the SETUP prompt, not the analyst checklist (see
+        # `_setup_pending` in _app_rail.html) — and a bare test instance has
+        # every step pending, which is how this used to render the analyst card
+        # by accident. These tests are about that card's own anatomy, so they
+        # render a settled instance where it is the occupant. The rule that
+        # picks between the two has its own tests.
+        import app.web.router as _router
+
+        monkeypatch.setitem(_router.templates.env.globals, "admin_setup_rail", lambda: None)
 
     def test_rail_renders_history_section(self, web_client, admin_cookie, monkeypatch):
         self._enable_chat(web_client, monkeypatch)
@@ -785,21 +795,25 @@ class TestRailChatHistory:
         # and rail_history.js bind to, so they outlive the relabelling.
         assert 'id="rail-getstarted-toggle"' in text
         assert 'id="rail-getstarted-panel"' in text
-        # Row anatomy: the ring (icon) + title + progress sentence.
-        assert 'id="rail-getstarted-ring-fill"' in text
-        assert 'id="rail-getstarted-title"' in text
-        # "Continue setup", not "Set up Agnes": opening /library IS the
-        # "Explore your Library" step, landed before the page renders, and the
-        # title and count are the caller's REAL state now rather than a static
-        # placeholder for chat_onboarding.js to overwrite.
-        assert ">Continue setup<" in text
+        # Row anatomy: the same as the admin's "Finish setup" row — the
+        # checklist glyph, a `.rail-i-label`, a `.rail-i-count` of steps left.
+        assert "rail-getstarted-ring" not in text
+        assert 'class="rail-i-label rail-getstarted-title" id="rail-getstarted-title"' in text
+        # "Set up Agnes", not "Continue setup": this caller has done nothing
+        # yet. It used to read "Continue" here because opening /library landed
+        # the "Explore your Library" step before the page rendered — that flag
+        # is still written but is no longer one of the three COUNTED steps, so
+        # /library no longer moves the needle. The property this line guards is
+        # unchanged: the title is the caller's REAL state, server-rendered,
+        # never a placeholder for chat_onboarding.js to overwrite.
+        assert ">Getting started<" in text
         assert 'id="rail-getstarted-count"' in text
         # The progress line used to render empty, on the reasoning that a
         # static "0 of 5" would flash the wrong number at anyone mid-way; the
         # real number is what removes the flash instead, since an empty line
         # that fills in a beat later grew the row and moved every row above it
         # (tests/test_rail_onboarding_first_paint.py).
-        assert '<span class="rail-getstarted-sub" id="rail-getstarted-count">1 of 6 steps complete</span>' in text
+        assert '<span class="rail-i-count rail-getstarted-count" id="rail-getstarted-count" aria-hidden="true">3</span>' in text
         # Retired anatomy: the horizontal bar and the chevron are gone — the
         # ring carries progress now, and this row navigates via the same
         # click as always rather than "expanding".
@@ -841,36 +855,38 @@ class TestRailChatHistory:
         css = web_client.get("/static/css/rail.css").text
         # No card chrome left on the button — it relies on `.rail-i` (added
         # directly in the markup) for its background/padding/hover treatment.
-        btn = css.split('html[data-ui-layout="rail"] .rail-getstarted-btn {', 1)[1].split("}", 1)[0]
-        assert "background" not in btn
-        assert "--ds-accent-info-bg" not in btn
-        fill = css.split('html[data-ui-layout="rail"] .rail-getstarted-ring-fill {', 1)[1].split("}", 1)[0]
-        assert "stroke: var(--ds-primary)" in fill
-        track = css.split('html[data-ui-layout="rail"] .rail-getstarted-ring-track {', 1)[1].split("}", 1)[0]
-        assert "stroke: var(--ds-border)" in track
+        assert 'html[data-ui-layout="rail"] .rail-getstarted-btn {' not in css, "the row has chrome of its own again"
+        assert "rail-getstarted-ring" not in css
+        # The count pill shares the setup row's (slightly stronger) ink.
+        assert '.rail-setup .rail-i-count,\nhtml[data-ui-layout="rail"] .rail-getstarted-btn .rail-i-count {' in css
         # ...and it retires itself at 5/5 — nothing left to continue.
         assert ".rail-getstarted.is-complete {" in css
         assert "display: none" in css.split(".rail-getstarted.is-complete {", 1)[1].split("}", 1)[0]
 
-    def test_onboarding_row_title_and_progress_are_js_driven(self, web_client, admin_cookie, monkeypatch):
-        """ "Set up {brand}" until the first step lands, "Continue setup" after —
-        and the ring's arc follows the same count.
+    def test_onboarding_row_progress_is_js_driven_and_its_title_is_fixed(self, web_client, admin_cookie, monkeypatch):
+        """The COUNT is written by the script; the TITLE no longer moves.
 
-        The product half of that title reads the brand seam (`brandShort()`,
-        fed by `data-brand-short` on `#railGetStarted`) rather than a literal:
-        the card is branded server-side and this function rewrites it, so a
-        literal here would replace an operator's brand with "Agnes" one frame
-        into the page. `tests/test_brand_prose_sweep.py` owns that invariant;
-        this line only pins that the flip itself is still JS-driven."""
+        It used to flip "Set up {brand}" → "Continue setup" on the first step,
+        reading the brand seam (`brandShort()`, fed by `data-brand-short`) so an
+        operator's brand survived the rewrite. Both halves of that are retired
+        because the title is now the constant "Getting started" — which is what
+        keeps it distinguishable from the chat hero's INSTANCE card, "Set up
+        {brand}", when an admin sees both at once.
+
+        A fixed title also removes the brand-seam hazard this test was half
+        about: there is no brand in the string to replace with a literal.
+        """
         monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
         js = web_client.get("/static/js/chat_onboarding.js").text
         body = js.split("function updateGetStartedIndicator(", 1)[1].split("\n}", 1)[0]
-        assert 'done > 0 ? "Continue setup" : `Set up ${brandShort()}`' in body
+        # Comments explain the retired flip by name, so only code is under test —
+        # the same stripping tests/test_brand_prose_sweep.py does.
+        code = "\n".join(ln for ln in body.splitlines() if not ln.strip().startswith("//"))
+        assert 'const titleText = "Getting started";' in code
         assert "${done} of ${total} steps complete" in body
-        assert "(done / total) * 100" in body
-        assert "strokeDasharray" in body
-        assert 'classList.toggle("is-complete"' in body
-
+        # The retired flip, in either direction.
+        assert '"Continue setup"' not in code
+        assert "`Set up ${brandShort()}`" not in code
     def test_new_token_button_cancels_the_summary_toggle(self, web_client, admin_cookie, monkeypatch):
         """`+ New token` lives inside a <summary>, so it must cancel the disclosure.
 
@@ -892,27 +908,34 @@ class TestRailChatHistory:
         assert "preventDefault()" in handler, "New token must cancel the <summary> default action, not only bubbling"
         assert "stopPropagation()" in handler
 
-    def test_profile_menu_can_restart_onboarding(self, web_client, admin_cookie, monkeypatch):
+    def test_help_menu_can_restart_onboarding(self, web_client, admin_cookie, monkeypatch):
         """The way back once the Finish setup row has retired itself at 5/5: the
-        row's own "Start over" goes with it, so the profile menu — the one thing
-        pinned to the rail in every state — carries the entry."""
+        row's own "Start over" goes with it, so a menu pinned to the rail in
+        every state carries the entry.
+
+        That menu is the `?`, not the account menu it used to live in. Restarting
+        onboarding is product help — "walk me through this again" — not a fact
+        about who you are signed in as, and filing it beside Profile and Change
+        password is how the account menu came to hold four unrelated jobs."""
         self._enable_chat(web_client, monkeypatch)
         rail = (
             web_client.get("/library", cookies=admin_cookie).text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
         )
         assert 'id="rail-restart-onboarding"' in rail
         assert "Start over onboarding" in rail
-        # Inside the profile menu panel, after Profile. The landmark used to be
-        # "Learn how it works" (href="/home"), which no longer lives in this
-        # menu — it became a rail row of its own pointing at /how-it-works, so
-        # Profile is now the first item the entry must follow.
-        panel_pos = rail.find('id="userMenuPanel"')
-        profile_pos = rail.find('href="/me/profile"')
+        # Inside the `?` menu panel, in its product-help group — i.e. after the
+        # divider that separates "something is wrong" from "I do not understand
+        # this yet", and after "How Agnes works" which opens that group.
+        panel_pos = rail.find('id="railHelpPanel"')
+        howto_pos = rail.find('href="/how-it-works"')
         entry_pos = rail.find('id="rail-restart-onboarding"')
-        assert -1 < panel_pos < profile_pos < entry_pos
+        assert -1 < panel_pos < howto_pos < entry_pos
+        # …and NOT in the account menu, which is account and identity only now.
+        user_panel = rail.split('id="userMenuPanel"', 1)[1]
+        assert "rail-restart-onboarding" not in user_panel
         # A <button>, not a link — it has no page to navigate to; the handler
         # lives in chat_onboarding.js.
-        assert '<button type="button" class="app-user-menu-item app-user-menu-btn"' in rail
+        assert '<button type="button" class="rail-help-item" role="menuitem"' in rail
 
     def test_restart_onboarding_entry_is_chat_gated(self, web_client, admin_cookie, monkeypatch):
         """No chat grant → no onboarding row and nothing to restart."""
@@ -999,7 +1022,13 @@ class TestRailChatHistory:
         # The conversation row's own metrics — same height ladder, left edge and
         # radius, so the list has no seam before its last entry.
         assert "min-height: var(--rail-row-h)" in row
-        assert "padding: 4px 9px" in row
+        # The grid-derived padding, not the old `4px 9px` literal: this row sits
+        # on the column's ONE left edge like every other label, and pays for it
+        # with `--rail-label-indent` because it has no glyph to hold the space.
+        # The grid-derived padding. This row starts on the column's CONTENT
+        # edge — where the glyphs are — because it has no glyph of its own and
+        # paying ~28px to fake one costs every title the words that identify it.
+        assert "padding: 4px var(--rail-row-pad-x) 4px calc(var(--rail-content-x) - 1px)" in row
         assert "border-radius: 8px" in row
         # Quieter than a conversation, which is the only thing marking it as the
         # end of the list rather than another entry in it.
@@ -1080,6 +1109,16 @@ class TestRailTwoZones:
 
         monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
         web_client.app.state.chat_config = SimpleNamespace(enabled=True)
+        # The bottom slot holds ONE occupant. An admin whose instance still has
+        # setup pending gets the SETUP prompt, not the analyst checklist (see
+        # `_setup_pending` in _app_rail.html) — and a bare test instance has
+        # every step pending, which is how this used to render the analyst card
+        # by accident. These tests are about that card's own anatomy, so they
+        # render a settled instance where it is the occupant. The rule that
+        # picks between the two has its own tests.
+        import app.web.router as _router
+
+        monkeypatch.setitem(_router.templates.env.globals, "admin_setup_rail", lambda: None)
 
     def _rail(self, web_client, admin_cookie):
         text = web_client.get("/library", cookies=admin_cookie).text
@@ -1095,18 +1134,32 @@ class TestRailTwoZones:
             'class="rail-history"',  # the conversations region…
             'id="rail-pinned"',  # …Pinned first,
             'id="chat-list"',  # …then Chats
-            'class="rail-nav rail-nav-bottom"',  # zone 2
+            'class="rail-nav rail-nav-bottom"',  # zone 2 — the DESTINATIONS
             'href="/library"',
             'href="/agents"',
+            # "Take Agnes to your tools" is a destination, and it sits with the
+            # other two rather than in the foot. It was a foot row until the
+            # sidebar IA pass, back when the foot was the shelf for everything
+            # that fitted nowhere (a second "Report a problem", the onboarding
+            # card, the account). The `?` menu owns support and orientation now;
+            # what is left in this zone is the things you GO to, and this has a
+            # page, a URL and an active state.
+            'href="/how-it-works#connect"',
             'class="rail-admin"',  # ...Admin behind a divider
             'class="rail-foot"',  # zone 3 — always reachable, never collapsed
-            'href="/how-it-works#connect"',  # …take Agnes elsewhere,
-            # Either row — the analyst journey or the admin setup chain, which
-            # share this slot and this class. Anchored without the closing
+            'id="railHelpMenu"',  # …Help, a visible row with its own menu,
+            # …then the onboarding slot, directly above the account. It led the
+            # foot until it was pointed out that it sat against Admin — instance
+            # administration — and read as a notification wedged between two
+            # unrelated groups. It is the caller's own progress, so it belongs
+            # beside the other thing down here that is about them.
+            #
+            # Either row matches — the analyst journey or the admin setup chain,
+            # which share this slot and this class. Anchored without the closing
             # quote so the chain's `class="rail-getstarted rail-setupchain"`
             # matches too; the assertion is about WHERE the row sits.
-            'class="rail-getstarted',  # …then the onboarding row,
-            'id="userMenu"',  # …then profile, at the very bottom
+            'class="rail-getstarted',
+            'id="userMenu"',  # …then the account, at the very bottom
         ]
         positions = [rail.find(anchor) for anchor in sequence]
         assert -1 not in positions, [a for a, p in zip(sequence, positions) if p == -1]
@@ -1123,8 +1176,13 @@ class TestRailTwoZones:
             return body
 
         assert "border-top" in block_for('html[data-ui-layout="rail"] .rail-admin {')
-        # The profile keeps its own divider (it is the very bottom row).
-        assert "border-top" in block_for('html[data-ui-layout="rail"] .rail-user-menu {')
+        # The bottom zone keeps its own divider — drawn on `.rail-help`, the
+        # FIRST of the two rows down there, never between them. Help and the
+        # account are one zone ("you, and getting unstuck"), so one rule line
+        # marks the pair off from the navigation. It sat on `.rail-user-menu`
+        # while that row was the only thing in the zone.
+        assert "border-top" in block_for('html[data-ui-layout="rail"] .rail-help {')
+        assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-user-menu {')
         # The conversations region draws none — the Pinned/Chats section labels
         # are separated by whitespace, not rules (see
         # test_chat_section_headers_are_labels_not_rows).
@@ -1239,17 +1297,27 @@ class TestRailTwoZones:
         assert ".rail-nav-top {\n        margin-bottom: 0;" in narrow
 
     def test_rows_share_one_height(self, web_client, admin_cookie, monkeypatch):
-        """Consistent row heights across the ladder: nav rows, conversation
-        rows and the profile row all size off `--rail-row-h`."""
+        """Every row in the column sizes off `--rail-row-h`.
+
+        The account block is the one exception and it is still DERIVED
+        (`calc(var(--rail-row-h) + …)`), not a free number: it carries two lines
+        and a 32px avatar, so it cannot be a 38px row — but a hardcoded height
+        there is how a column's rhythm stops being one system and becomes a pile
+        of values that happen to look close. The guard is the derivation, not the
+        single value."""
         css = web_client.get("/static/css/rail.css").text
         assert "--rail-row-h:" in css
         for selector in (
             'html[data-ui-layout="rail"] .rail-i {',
             'html[data-ui-layout="rail"] .rail-history .cloud-chat-list li[data-id] {',
-            'html[data-ui-layout="rail"] .rail-user {',
         ):
             body = css.split(selector, 1)[1].split("}", 1)[0]
             assert "min-height: var(--rail-row-h)" in body, selector
+
+        user = css.split('html[data-ui-layout="rail"] .rail-user {', 1)[1].split("}", 1)[0]
+        assert "min-height: calc(var(--rail-row-h)" in user, (
+            "the account block must derive its height from the row ladder, not pick one"
+        )
 
     def test_recents_are_capped_by_a_destination_not_by_an_expander(self, web_client, admin_cookie, monkeypatch):
         """The region still fills the free space between the two zones and scrolls
@@ -1291,6 +1359,472 @@ class TestRailTwoZones:
         # first version of it unreachable on a first run.
         assert 'html[data-ui-layout="rail"] .rail-history-all {' in css
         assert "rail-history-all" not in js, "the link must not be conditional on a render"
+
+
+class TestRailHelpMenuAndAccountMenu:
+    """The sidebar's bottom zone: one `?` for support and orientation, one
+    account menu for who you are signed in as, and nothing crossing over.
+
+    What this replaced is the reason the guards are this specific. Support and
+    product help were in three places at once — "Report a problem" as a rail
+    foot row AND an account-menu item onto the same dialog, "My reports" as an
+    account-menu item with no rail entry, "How Agnes works" / "Start over
+    onboarding" / "Show setup checklist" filed beside Profile and Change
+    password. Nothing had an obvious home, so the account menu became the shelf
+    for whatever fitted nowhere, eleven items deep across four unrelated jobs.
+    """
+
+    def _enable_chat(self, web_client, monkeypatch):
+        import app.auth.access as access
+
+        monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
+        web_client.app.state.chat_config = SimpleNamespace(enabled=True)
+        # The bottom slot holds ONE occupant. An admin whose instance still has
+        # setup pending gets the SETUP prompt, not the analyst checklist (see
+        # `_setup_pending` in _app_rail.html) — and a bare test instance has
+        # every step pending, which is how this used to render the analyst card
+        # by accident. These tests are about that card's own anatomy, so they
+        # render a settled instance where it is the occupant. The rule that
+        # picks between the two has its own tests.
+        import app.web.router as _router
+
+        monkeypatch.setitem(_router.templates.env.globals, "admin_setup_rail", lambda: None)
+
+    def _rail(self, web_client, admin_cookie, path="/library"):
+        text = web_client.get(path, cookies=admin_cookie).text
+        return text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
+
+    def _help_panel(self, rail):
+        """The `?` panel and NOTHING after it.
+
+        Bounded on the right for a reason: `rail.split('id="railHelpPanel"')[1]`
+        reads as "inside the panel" and means "anywhere at or after it", which
+        includes the entire account menu. Every assertion about an item living
+        in the `?` would have passed just as well with that item back in the
+        account menu — i.e. the exact regression these guards exist to catch."""
+        assert 'id="railHelpPanel"' in rail
+        return rail.split('id="railHelpPanel"', 1)[1].split('id="userMenu"', 1)[0]
+
+    def _account_panel(self, rail):
+        assert 'id="userMenuPanel"' in rail
+        return rail.split('id="userMenuPanel"', 1)[1]
+
+    def test_help_button_sits_in_the_corner_above_the_account(self, web_client, admin_cookie, monkeypatch):
+        """Bottom-left corner, its own row, directly above the account — the
+        slot that is identical at 240px and at 56px. A control whose whole value
+        is being findable without looking cannot move between states."""
+        self._enable_chat(web_client, monkeypatch)
+        rail = self._rail(web_client, admin_cookie)
+        foot = rail.split('class="rail-foot"', 1)[1]
+        help_pos = foot.find('id="railHelpMenu"')
+        user_pos = foot.find('id="userMenu"')
+        assert help_pos != -1, "the `?` belongs in the rail foot, the zone that survives collapse"
+        assert help_pos < user_pos, "the `?` sits above the account row"
+        # Outside `.rail-collapsible`, like the account row: a help button you
+        # cannot reach while the ≤1024px bar's nav is closed is not a help
+        # button.
+        assert "railHelpMenu" not in rail.split('class="rail-foot"', 1)[0]
+
+    def test_help_is_a_visible_row_above_the_account(self, web_client, admin_cookie, monkeypatch):
+        """Help is a ROW — one click, always visible, on the column's own grid.
+
+        Two earlier shapes are pinned against here because they look like
+        opposite mistakes and were the same one. A 28px circle docked to the
+        bottom-left corner: a labelless icon button this column has no other
+        example of, so no arrangement of it read as deliberate. An item inside
+        the account menu: tidy, and it costs a click while filing support behind
+        an object that is about who you ARE — when the whole point of this zone
+        is that support is the easiest thing in the product to find.
+
+        So: an ordinary `.rail-i`, in the foot, directly above the account."""
+        self._enable_chat(web_client, monkeypatch)
+        rail = self._rail(web_client, admin_cookie)
+
+        foot = rail.split('class="rail-foot"', 1)[1]
+        help_pos = foot.find('id="railHelpMenu"')
+        user_pos = foot.find('id="userMenu"')
+        assert help_pos != -1, "Help belongs in the foot, the zone that survives collapse"
+        assert help_pos < user_pos, "Help sits above the account block"
+
+        # A row with a label, not a naked glyph.
+        trigger = rail.split('id="railHelpTrigger"', 1)[0]
+        assert 'class="rail-i"' in trigger[trigger.rfind("<button"):], "Help must be an ordinary rail row"
+        assert ">Help<" in rail
+
+        # …and NOT tucked inside the account menu.
+        assert "railHelpMenu" not in rail.split('id="userMenuPanel"', 1)[1]
+
+        css = web_client.get("/static/css/rail.css").text
+        assert "rail-help-btn" not in css, "the retired corner button's styling must not survive"
+
+    def test_the_account_zone_has_one_divider_above_the_pair(self, web_client):
+        """Help and the account are one zone ("you, and getting unstuck"), so the
+        rule line goes above the FIRST of the two rows, never between them."""
+        css = web_client.get("/static/css/rail.css").text
+
+        def block_for(selector):
+            return css.split(selector, 1)[1].split("}", 1)[0]
+
+        assert "border-top" in block_for('html[data-ui-layout="rail"] .rail-help {')
+        assert "border-top" not in block_for('html[data-ui-layout="rail"] .rail-user-menu {')
+
+    def test_help_says_it_has_nested_items_and_opens_only_on_click(self, web_client, admin_cookie, monkeypatch):
+        """A row that silently holds six items is not obviously a menu: the `›`
+        chevron is what says so.
+
+        It does NOT open on hover. It did for one build, and in real use the
+        hover moved keyboard focus into the menu whenever the pointer crossed
+        the row, closed when the pointer crossed the Admin row on its way to
+        the items, and made Help behave unlike the two disclosures beside it.
+        No rail menu opens on hover — the account menu never did (it holds
+        Logout), and Help now matches it."""
+        self._enable_chat(web_client, monkeypatch)
+        rail = self._rail(web_client, admin_cookie)
+        assert 'class="rail-help-chev"' in rail, "the submenu affordance is missing"
+
+        js = Path("app/web/static/js/rail_menu.js").read_text()
+        assert "hoverOpen" not in js, "hover opening is back on a rail menu"
+        assert "mouseenter" not in js, "a rail menu listens to the pointer entering it"
+
+    def test_nothing_behind_an_open_menu_may_open_itself(self, web_client):
+        """A real overlap, not a precaution.
+
+        The Help panel is painted over the onboarding card one row above it, and
+        that card reveals on CSS `:hover` — which does not care what is on top.
+        Moving the pointer INTO the open menu put it over the card underneath,
+        which opened its own popover at the same layer and painted it across the
+        menu the caller was reading. Two cards over each other, from the other
+        direction.
+
+        js/rail_menu.js flags the rail while any surface is open; the flag turns
+        that one reveal off for the duration."""
+        css = web_client.get("/static/css/rail.css").text
+        # The stronger form of the same guarantee: the onboarding steps have NO
+        # hover reveal left to leak. They expand in flow now, and a disclosure
+        # that pushes the layout must be asked for — opening it on hover would
+        # re-lay the sidebar out every time a pointer crossed the row on its way
+        # to the account block.
+        assert ".rail-getstarted:hover .rail-getstarted-panel" not in css, (
+            "an in-flow disclosure must not open on hover"
+        )
+        assert ".rail-getstarted:focus-within .rail-getstarted-panel" not in css
+        assert 'html[data-ui-layout="rail"] .rail-getstarted.is-open .rail-getstarted-panel' in css
+
+        # The flag stays, and so does its rule: it is what proves the overlap
+        # cannot come back if anything in this column ever floats again.
+        js = Path("app/web/static/js/rail_menu.js").read_text()
+        assert 'classList.toggle("rail-menu-open"' in js
+        # Shared by every surface, so it may only come off when the LAST one
+        # closes — otherwise closing one menu lifts a suppression another needs.
+        assert "anyOpen(surface)" in js
+
+    def test_the_rail_has_one_stacking_scale(self, web_client):
+        """It was five ad-hoc numbers whose gaps were not decisions but the
+        order the features happened to be written in. Two layers is all this
+        chrome has: a chip that annotates the column, and everything the caller
+        opened — which are mutually exclusive by construction, so they share a
+        value rather than racing for the top."""
+        css = web_client.get("/static/css/rail.css").text
+        assert "--rail-z-chip:" in css and "--rail-z-popover:" in css
+        # Only what still FLOATS carries a stacking order. The onboarding steps
+        # expand in flow now, so their panel has none at all — which is the
+        # point: a layer you do not have cannot be in the wrong order.
+        for panel in (
+            'html[data-ui-layout="rail"] .rail-search-panel {',
+            'html[data-ui-layout="rail"] .rail-help-panel {',
+        ):
+            body = css.split(panel, 1)[1].split("}", 1)[0]
+            assert "z-index: var(--rail-z-popover)" in body, panel
+        # The onboarding steps open BESIDE the column now, exactly as Help
+        # does, so they are a popover again and carry the popover layer. The
+        # rule this replaced required the opposite, from the build where the
+        # panel expanded in flow. That was the wrong lesson from a real bug:
+        # the original popover opened upward IN PLACE, over the column, which
+        # covered the conversation list and put a card under the pointer on the
+        # way to Help. Going in-flow fixed both and charged the column for it —
+        # opening the checklist cut the conversation list from six rows to
+        # four. Sideways fixes both and charges nothing, because the panel is
+        # not in the column. What the scale still forbids is a THIRD value.
+        body = css.split('html[data-ui-layout="rail"] .rail-getstarted-panel {', 1)[1].split("}", 1)[0]
+        assert "z-index: var(--rail-z-popover)" in body
+        assert "left: calc(100% + 6px)" in body, "it must open beside the rail, not over it"
+
+    def test_report_a_problem_has_exactly_one_home(self, web_client, admin_cookie, monkeypatch):
+        """It was a rail foot row and an account-menu item at once, both wired
+        to #issue-dialog by issue_report.js. One control, one place."""
+        self._enable_chat(web_client, monkeypatch)
+        monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
+        rail = self._rail(web_client, admin_cookie)
+        assert rail.count(">Report a problem<") == 1
+        assert "rail-report-issue-menu" not in rail
+        panel = self._help_panel(rail)
+        assert 'id="rail-report-issue"' in panel
+        # …and its companion, which used to be the account menu's alone.
+        assert 'href="/me/issues"' in panel
+
+    def test_the_help_menu_is_two_groups_behind_one_divider(self, web_client, admin_cookie, monkeypatch):
+        """Something is WRONG, then I do not UNDERSTAND this yet. Two groups is
+        the whole information architecture of this menu, so the rule line
+        between them is load-bearing rather than decorative."""
+        self._enable_chat(web_client, monkeypatch)
+        monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
+        panel = self._help_panel(self._rail(web_client, admin_cookie))
+        order = [
+            'id="rail-report-issue"',
+            'href="/me/issues"',
+            'class="rail-help-sep"',
+            'href="/how-it-works"',
+            'id="rail-restart-onboarding"',
+        ]
+        positions = [panel.find(a) for a in order]
+        assert -1 not in positions, [a for a, p in zip(order, positions) if p == -1]
+        assert positions == sorted(positions), "the `?` menu's two groups are out of order"
+
+    def test_the_help_menu_is_never_a_door_onto_an_empty_room(self, web_client, admin_cookie, monkeypatch):
+        """Every item in here is conditional EXCEPT one. Issue reporting needs a
+        Postgres app-state backend; both onboarding entries need a checklist to
+        act on; News is off by default. "How Agnes works" is ungated, which is
+        what keeps the button honest on the instance where everything else is
+        absent."""
+        monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: False)
+        rail = self._rail(web_client, admin_cookie)          # no chat grant either
+        assert 'id="railHelpTrigger"' in rail
+        assert "rail-report-issue" not in rail
+        assert "rail-restart-onboarding" not in rail
+        panel = self._help_panel(rail)
+        assert 'href="/how-it-works"' in panel
+
+    def test_the_account_menu_is_account_and_identity_only(self, web_client, admin_cookie, monkeypatch):
+        """Profile, Change password, My connections, My activity, Logout, Theme.
+        Everything about the PRODUCT rather than about the caller moved to the
+        `?` — which is the only reason this menu has a predictable shape."""
+        self._enable_chat(web_client, monkeypatch)
+        monkeypatch.setattr("app.web.router._issue_reporting_available", lambda: True)
+        rail = self._rail(web_client, admin_cookie)
+        panel = self._account_panel(rail)
+        for kept in ("/me/profile", "/auth/password/change", "/me/connections", "/me/activity"):
+            assert f'href="{kept}"' in panel, kept
+        assert "Logout" in panel
+        assert 'id="themeToggle"' in panel, "the theme switcher stays in the account menu"
+        for moved in (
+            "Report a problem",
+            "/me/issues",
+            "/how-it-works",
+            "rail-restart-onboarding",
+            "rail-restart-setupchain",
+            "/news",
+        ):
+            assert moved not in panel, f"{moved} belongs in the `?` menu, not the account menu"
+
+    def test_news_moved_to_the_product_help_group(self, web_client, admin_cookie, monkeypatch):
+        """A changelog is a fact about the PRODUCT, not about the caller. Still
+        behind `can_news`, which is off by default — with the surface hidden the
+        route redirects home, and this row is the one entry point that would
+        otherwise still advertise it."""
+        self._enable_chat(web_client, monkeypatch)
+        # `raising=True` (the default) on purpose: if this symbol is ever
+        # renamed the patch must EXPLODE, not silently no-op. It used to be
+        # `raising=False` in front of a `pytest.skip("no news surface")`, which
+        # between them turned every failure mode — the row dropped, the flag
+        # renamed, the surface retired — into a green skip. A guard that can
+        # excuse itself is not a guard.
+        monkeypatch.setattr("app.web.router.get_news_enabled", lambda: True)
+        rail = self._rail(web_client, admin_cookie)
+        assert 'href="/news"' in rail, "the News row must render when the surface is enabled"
+        panel = self._help_panel(rail)
+        assert 'href="/news"' in panel
+        assert panel.find('class="rail-help-sep"') < panel.find('href="/news"')
+        # Labelled "News" — `tests/test_web_news_page.py` asserts /home carries
+        # no "What's new" anywhere, and the rail renders on /home.
+        assert '>News<' in panel
+        assert 'href="/news"' not in self._account_panel(rail)
+
+    def test_both_menus_are_wired_to_the_keyboard_module(self, web_client, admin_cookie, monkeypatch):
+        """`role="menu"` with `role="menuitem"` children is a promise of
+        arrow-key navigation, and app.js's `wireDropdown` never kept it — it
+        gave the account menu open/close and Escape and nothing else. Both menus
+        run on js/rail_menu.js now.
+
+        `data-rail-menu-wired` is authored in the MARKUP, not stamped by the
+        script: app.js's tag precedes rail_menu.js's, so both being deferred
+        means app.js's init runs FIRST and a flag set from the module would
+        arrive after the binding it exists to prevent — two handlers on one
+        trigger, toggling the panel open and shut in a single click. That is a
+        bug this change actually shipped and then fixed, so the guard is on the
+        attribute's PLACE, not merely its presence."""
+        self._enable_chat(web_client, monkeypatch)
+        page = web_client.get("/library", cookies=admin_cookie).text
+        assert "js/rail_menu.js" in page
+        rail = page.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
+        assert 'id="userMenu" data-rail-menu-wired' in rail
+        app_js = (Path("app/web/static/app.js")).read_text()
+        assert "data-rail-menu-wired" in app_js, "wireDropdown must stand down on a claimed menu"
+
+    def test_the_collapsed_rail_flies_the_help_menu_out_beside_the_strip(self, web_client):
+        """A 232px menu anchored to a 40px row renders as a ribbon of clipped
+        labels over the icon column. It opens beside the strip instead — on
+        EVERY collapsed page, not only the strip-only ones, because this menu
+        opens on a CLICK and a click does not peek the column open."""
+        css = web_client.get("/static/css/rail.css").text
+        collapsed = css.split(
+            'html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-help-panel {', 1
+        )[1].split("}", 1)[0]
+        assert "left: calc(100% + 14px)" in collapsed
+        assert "bottom: 0" in collapsed
+
+    def test_the_collapsed_rail_can_still_reach_the_conversations(self, web_client, admin_cookie, monkeypatch):
+        """The hole this redesign had to close.
+
+        The conversation region is text end to end, so the 56px strip cannot
+        draw it; the Chats bubble was therefore a LINK to /chats, and on an
+        admin page — where the hover peek is deliberately off, so the column
+        never widens — that navigation was the only thing the collapsed rail
+        could offer. "Show me my recent chats" meant leaving the page you were
+        on. It now opens the region as a flyout beside the strip: New chat, the
+        rows, and "View all chats" at its foot.
+
+        Still an <a href="/chats">, deliberately: without JS, on a middle-click
+        or on a Cmd/Ctrl-click it is the plain navigation it always was."""
+        self._enable_chat(web_client, monkeypatch)
+        rail = self._rail(web_client, admin_cookie)
+        assert 'id="nav-chats" href="/chats" data-chats-flyout-trigger' in rail
+        assert 'id="rail-history-panel"' in rail
+        assert 'class="rail-history-new"' in rail
+        assert 'class="rail-history-all" href="/chats"' in rail
+
+        css = web_client.get("/static/css/rail.css").text
+        flyout = 'html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history.is-open .rail-history-panel {'
+        assert flyout in css
+        body = css.split(flyout, 1)[1].split("}", 1)[0]
+        assert "position: fixed;" in body
+        # The section itself must stay in flow — it is what reserves the
+        # region's height in the collapsed column, and taking it out would slide
+        # Library, Agents, Admin, the `?` and the account up as the flyout
+        # opened. Only its CONTENTS leave.
+        assert "position: fixed" not in css.split(
+            'html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history {', 1
+        )[1].split("}", 1)[0]
+        # `opacity` on the parent cannot be undone by a child, so the section
+        # has to go to 1 itself or the flyout paints nothing at all — which is
+        # exactly what it did the first time.
+        reveal = css.split('html[data-ui-layout="rail"] .rail.rail-icon-mode .rail-history.is-open {', 1)[1]
+        assert "opacity: 1;" in reveal.split("}", 1)[0]
+
+    def test_the_flyout_suppresses_the_hover_peek_with_a_gate_of_its_own(self, web_client):
+        """An open flyout and the hover peek cannot both happen.
+
+        The flyout is a DOM descendant of the <nav>, so `.rail:hover` matches
+        while the pointer is inside the panel — ungated, the column peeks open
+        to 240px underneath the thing it is displaying.
+
+        The gate has to be its own class. Reusing `.rail-no-peek` was tried and
+        is wrong: rail_toggle.js owns that one and REMOVES it on the next
+        pointermove outside the rail, and the flyout opens beside the rail, so
+        moving the pointer onto the panel is exactly such a move — the other
+        owner strips the suppression on the way to the thing it protects. Two
+        writers, one class, opposite lifetimes.
+
+        `:where()` keeps the added specificity at zero, which every peek rule
+        depends on: the `:focus-within`-only rule that follows the hover rules
+        is silently outranked the moment one of them gains a class."""
+        css = web_client.get("/static/css/rail.css").text
+        peek_rules = [
+            ln for ln in css.split("\n")
+            if "html[data-ui-layout=" in ln and ":not(.rail-no-peek)" in ln
+        ]
+        assert peek_rules, "no peek rules found — this guard has lost its subject"
+        ungated = [ln for ln in peek_rules if ":where(:not(.rail-flyout-open))" not in ln]
+        assert not ungated, f"peek rules missing the flyout gate: {ungated[:3]}"
+        # …and the module sets that class, not the toggle's.
+        js = Path("app/web/static/js/rail_menu.js").read_text()
+        assert 'classList.toggle("rail-flyout-open", open)' in js
+        assert 'classList.toggle("rail-no-peek"' not in js
+
+    def test_help_names_itself_in_the_collapsed_strip(self, web_client):
+        """At 56px Help is one glyph, and it names itself the way every other
+        glyph in the strip does — the shared `.rail-i` label chip, off the row's
+        own `.rail-i-label`. It needed a hand-written chip of its own only while
+        it was a circle rather than a row; being an ordinary row is what makes
+        that unnecessary."""
+        css = web_client.get("/static/css/rail.css").text
+        assert ".rail-strip-only .rail-i:hover .rail-i-label" in css
+        assert ".rail-strip-only .rail-i:focus-visible .rail-i-label" in css
+        # No bespoke chip for this one control any more.
+        assert ".rail-help-btn:hover .rail-i-label" not in css
+
+    def test_the_tools_row_uses_the_rails_active_class(self, web_client, admin_cookie, monkeypatch):
+        """`.rail-i.on` is the rail's active treatment; `.rail-i.is-active` is
+        styled nowhere. This row carried `is-active` for its whole life and never
+        once highlighted — invisible while it sat alone in the foot, and obvious
+        the moment it joined three destinations that do."""
+        self._enable_chat(web_client, monkeypatch)
+        rail = self._rail(web_client, admin_cookie, path="/how-it-works")
+        row = rail.split('href="/how-it-works#connect"', 1)[0]
+        anchor_start = row.rfind("<a class=")
+        assert ' on"' in row[anchor_start:] or " on " in row[anchor_start:], row[anchor_start:]
+        css = web_client.get("/static/css/rail.css").text
+        assert 'html[data-ui-layout="rail"] .rail-i.on {' in css
+        assert 'html[data-ui-layout="rail"] .rail-i.is-active {' not in css
+
+    def test_arrow_keys_walk_menu_items_and_tab_walks_everything(self):
+        """The account panel holds a control that is IN it without being an item
+        OF it: the theme switcher, a radiogroup with its own arrow semantics.
+        Sweeping every focusable into the arrow cycle walked those three radios
+        as if they were menu items and preventDefault'd their native selection
+        away. Restricting the TAB cycle the same way would have put the one
+        non-menu-item control out of keyboard reach entirely — so the two lists
+        are deliberately different."""
+        js = Path("app/web/static/js/rail_menu.js").read_text()
+        items = js.split("function itemsIn(panel) {", 1)[1].split("}", 1)[0]
+        assert "'[role=\"menuitem\"]'" in items or '"[role=\"menuitem\"]"' in items
+        assert "input" not in items, "arrow navigation must not sweep in form controls"
+        assert "function focusablesIn(panel) {" in js
+        tab = js.split('if (e.key === "Tab") {', 1)[1].split("}", 1)[0]
+        assert "focusablesIn(panel)" in tab, "the Tab trap must cycle every focusable, not only menu items"
+
+    def test_a_modified_click_on_the_chats_row_is_left_alone(self):
+        """Cmd/Ctrl/Shift-click on a link is the caller asking for a new tab.
+        The flyout used to swallow it — `preventDefault()` ran for every
+        left-click while the rail was collapsed — and a comment claimed the
+        guard lived somewhere it did not."""
+        js = Path("app/web/static/js/rail_menu.js").read_text()
+        handler = js.split('trigger.addEventListener("click", function (e) {', 1)[1]
+        # Split on the CALL, not the word: the comment above the guard names
+        # `shouldIntercept` too, and splitting on the bare identifier cut the
+        # block in half before the checks it was meant to find.
+        guard = handler.split("opts.shouldIntercept()", 1)[0]
+        for mod in ("metaKey", "ctrlKey", "shiftKey", "altKey"):
+            assert mod in guard, f"{mod} must be checked BEFORE the click is intercepted"
+
+    def test_the_shortcut_does_not_fire_from_under_a_modal(self):
+        """`?` opening the help menu behind a focus-trapping dialog gives the
+        caller a menu they can neither reach nor dismiss — including, pointedly,
+        the dialog this menu's own "Report a problem" just opened."""
+        js = Path("app/web/static/js/rail_menu.js").read_text()
+        shortcut = js.split('if (e.key !== "?"', 1)[1].split("});", 1)[0]
+        # Code only: the guard's own comment quotes the selector it replaced.
+        shortcut = "\n".join(ln for ln in shortcut.splitlines() if not ln.strip().startswith("//"))
+        assert "isTyping(document.activeElement)" in shortcut
+        # "Open" is a STATE. #issue-dialog is a `<div role="dialog">` that sits
+        # in the DOM closed, without `hidden`, shown off `.is-open` — so a guard
+        # on `[role="dialog"]:not([hidden])` blocked the shortcut on every page
+        # with issue reporting (Devin Review on #2523). The guard has to read
+        # whether a dialog is actually rendered, native `<dialog open>` included.
+        assert '[role="dialog"], dialog' in shortcut
+        assert "dlg.open" in shortcut and "offsetWidth > 0" in shortcut
+        assert ':not([hidden])' not in shortcut, "an attribute-only guard is the bug"
+
+    def test_new_chat_behaves_the_same_from_the_strip_and_the_flyout(self):
+        """Two elements, one action. `#new-chat` resets the conversation in
+        place on /chat (chat.js owns it); the flyout's row is a plain link
+        because two elements cannot share that id. Left alone, the flyout copy
+        reloaded the page you were already on and took the composer's contents
+        with it, one row away from a `+` that did not."""
+        js = Path("app/web/static/js/rail_menu.js").read_text()
+        assert "[data-chats-flyout-new]" in js
+        block = js.split("[data-chats-flyout-new]", 1)[1].split("}\n", 1)[0]
+        assert 'window.location.pathname === "/chat"' in block
+        assert "inPlaceNew.click()" in block
 
 
 class TestRailBrandMark:
@@ -1371,13 +1905,13 @@ class TestRailBrandMark:
         # show the lockup AND the mark at once.
         peek_sel = (
             'html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek)'
-            ":where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-logo-mark {"
+            ":where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-logo-mark {"
         )
         peek = css.split(peek_sel, 1)[1].split("}", 1)[0]
         assert "visibility: hidden" in peek
         assert (
             'html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek)'
-            ":where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-logo-full," in css
+            ":where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-logo-full," in css
         )
 
     def test_a_mark_given_as_an_img_is_sized_like_an_svg_one(self, web_client):
@@ -1442,6 +1976,16 @@ class TestRailChatsDestination:
 
         monkeypatch.setattr(access, "has_explicit_grant", lambda *a, **k: True)
         web_client.app.state.chat_config = SimpleNamespace(enabled=True)
+        # The bottom slot holds ONE occupant. An admin whose instance still has
+        # setup pending gets the SETUP prompt, not the analyst checklist (see
+        # `_setup_pending` in _app_rail.html) — and a bare test instance has
+        # every step pending, which is how this used to render the analyst card
+        # by accident. These tests are about that card's own anatomy, so they
+        # render a settled instance where it is the occupant. The rule that
+        # picks between the two has its own tests.
+        import app.web.router as _router
+
+        monkeypatch.setitem(_router.templates.env.globals, "admin_setup_rail", lambda: None)
 
     def _rail(self, web_client, admin_cookie, path: str = "/library") -> str:
         text = web_client.get(path, cookies=admin_cookie).text
@@ -1512,7 +2056,7 @@ class TestRailChatsDestination:
         # A peeked rail is showing the lists, so the stand-in folds again.
         peek = css.split(
             'html[data-ui-layout="rail"] .rail.rail-icon-mode:not(.rail-no-peek)'
-            ":where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-i--collapsed-only {",
+            ":where(:not(.rail-flyout-open)):where(:not(.rail-strip-only)):is(:hover, :focus-within) .rail-i--collapsed-only {",
             1,
         )[1].split("}", 1)[0]
         assert "height: 0" in peek
@@ -1578,62 +2122,6 @@ class TestRailChatsDestination:
         # Still there on an app page — this is a scoping change, not a removal.
         assert 'id="railGetStarted"' in self._rail(web_client, admin_cookie)
 
-    def test_the_admin_chain_takes_the_slot_while_it_is_unfinished(self, web_client, admin_cookie, monkeypatch):
-        """An admin mid-chain had no view of their own progress anywhere but
-        /chat, and on app pages the rail showed them the ANALYST checklist —
-        six steps, none of them their job.
-
-        The row switches on whose steps can currently succeed: until a source
-        is connected and shared, "ask your first question" has nothing to
-        answer from. It is server-rendered with its own ids, so
-        chat_onboarding.js — whose every lookup is guarded — finds nothing and
-        cannot write analyst numbers over admin ones.
-        """
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        self._enable_chat(web_client, monkeypatch)
-        import app.web.router as _router
-
-        chain = {
-            "done": 1,
-            "total": 6,
-            "complete": False,
-            "steps": [
-                {"label": "Connect a source", "done": True, "failed": False, "href": "/admin/data-sources"},
-                {"label": "Choose tables", "done": False, "failed": False, "href": "/admin/tables"},
-                {"label": "Invite people", "done": False, "failed": True, "href": "/admin/users"},
-            ],
-        }
-        _router.templates.env.globals["admin_setup_rail"] = lambda: chain
-        try:
-            for path in ("/library", "/admin/users"):
-                rail = self._rail(web_client, admin_cookie, path)
-                assert 'id="railSetupChain"' in rail, f"the chain is missing on {path}"
-                assert "1 of 6 steps complete" in rail
-                assert "Connect a source" in rail and "Choose tables" in rail
-                # The analyst row stands down — one journey VISIBLE in the
-                # slot, which is the whole reason this row exists. It is
-                # present in the document and marked as the standby occupant
-                # (rail.css hides it until the admin asks for it), because a
-                # row that is absent is a row the profile menu's "Start over
-                # onboarding" cannot reveal — it reset journey state into an
-                # empty rail, which is how that control came to do nothing.
-                if path == "/library":
-                    assert 'id="railGetStarted"' in rail
-                    assert "data-chain-alternate" in rail, (
-                        "the analyst row is not marked standby — it would render "
-                        "alongside the chain as a second progress ring"
-                    )
-                else:
-                    # Admin pages never carry the analyst row at all, chain or
-                    # no chain — a half-finished analyst checklist is not
-                    # relevant while you are registering a table.
-                    assert 'id="railGetStarted"' not in rail
-                # A step whose own check raised says so instead of reading as
-                # an ordinary open step on a healthy chain.
-                assert "could not check" in rail
-        finally:
-            _router.templates.env.globals["admin_setup_rail"] = _router._admin_setup_rail
-
     def test_the_chain_is_wired_end_to_end_without_a_stub(self, web_client, admin_cookie, monkeypatch):
         """The two tests around this one inject the chain through the Jinja
         global, which proves the ROW renders and proves nothing about how the
@@ -1656,130 +2144,10 @@ class TestRailChatsDestination:
             assert st["label"], "a step with no label renders as an empty row"
             assert st["href"], "every step is a door — one with no href is a dead line of text"
 
-    def test_the_chain_can_be_hidden_and_brought_back(self, web_client, admin_cookie, monkeypatch):
-        """The chain gets the analyst card's PAIR of controls: a quiet way out
-        in its own panel, and a way back in the profile menu once it is gone.
-
-        Everything asserted here is markup + wiring, because that is where the
-        pair can silently come apart. The dismissal itself is a per-browser
-        localStorage flag — the chain's six steps are readings of instance
-        state, so "skip" cannot mean "write them done" the way the analyst
-        journey's can, and there is no per-user preference table to hold it.
-
-        The no-flash half is the point of the inline script: `defer` would hide
-        the card only after first paint, so a dismissed card would flash back
-        on every single page load.
-        """
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        self._enable_chat(web_client, monkeypatch)
-        import app.web.router as _router
-
-        _router.templates.env.globals["admin_setup_rail"] = lambda: {
-            "done": 1,
-            "total": 6,
-            "complete": False,
-            "steps": [{"label": "Connect a source", "done": False, "failed": False, "href": "/admin"}],
-        }
-        try:
-            for path in ("/library", "/admin/users"):
-                page = web_client.get(path, cookies=admin_cookie).text
-                rail = self._rail(web_client, admin_cookie, path)
-                # The panel's own control, and the JS seam it hangs on.
-                assert "data-setupchain-skip>" in rail, f"no way to skip the chain on {path}"
-                assert "Skip setup" in rail
-                # The way back. Rendered under the same gate as the card, so
-                # the two never ship apart; rail.css keeps it out of sight
-                # until the dismissal is actually stored.
-                assert 'id="rail-restart-setupchain"' in rail, f"no way back on {path}"
-                assert "Show setup checklist" in rail
-                # …and on an app page it sits with the analyst equivalent, not
-                # somewhere else in the menu: the two are one kind of action,
-                # and together they are the switch between the slot's two
-                # cards. On an admin page the analyst entry is gone (the row it
-                # re-arms is not rendered there), so there is no pair to order.
-                if path == "/library":
-                    assert rail.index("rail-restart-onboarding") < rail.index("rail-restart-setupchain")
-                else:
-                    assert "rail-restart-onboarding" not in rail
-                # The module that wires both. Asserted on the whole PAGE, not
-                # the rail slice: the rail's scripts sit after `</nav>`, which
-                # is exactly where `_rail()` cuts.
-                assert "rail_setupchain.js" in page, f"neither control is wired on {path}"
-
-                # The pre-paint guard, and the pair of ids it governs.
-                assert "agnes.setupchain.skipped" in rail
-                # Pre-paint suppression must be INLINE — a `src=` script is
-                # `defer`red and so runs only AFTER first paint, which is the
-                # flash this guard exists to prevent.
-                #
-                # Asserted on the LAST script element before the card, and on
-                # its BODY, because the two obvious weaker forms both pass the
-                # bug: the rail opens with an inline `<script>` of its own
-                # ~600 lines above, so `"<script>" in head` is true whatever
-                # this guard is, and the key string survives being moved onto
-                # an attribute of an external tag (`data-key="…"`), so the
-                # assertion above does not pin it either. Confirmed by
-                # mutation: rewriting the guard as
-                # `<script src=… data-key="agnes.setupchain.skipped" defer>`
-                # left both of those green.
-                head = rail.split('id="railSetupChain"', 1)[0]
-                guard = head[head.rindex("<script") :]
-                assert "src=" not in guard, (
-                    f"the pre-paint guard is an external script, so it cannot beat first paint: {guard[:120]}"
-                )
-                assert 'localStorage.getItem("agnes.setupchain.skipped")' in guard, (
-                    "the script before the card does not read the dismissal — the "
-                    f"card will flash back on every load: {guard[:120]}"
-                )
-        finally:
-            _router.templates.env.globals["admin_setup_rail"] = _router._admin_setup_rail
-
-    def test_the_two_cards_are_a_switch_not_a_stack(self, web_client, admin_cookie, monkeypatch):
-        """One card VISIBLE in the slot, and the stored flag picks which.
-
-        Two six-step journeys with different numerators side by side is the bug
-        the one-slot design exists to prevent, and it still cannot happen — but
-        the mechanism moved. It used to be "render only one", which made the
-        profile menu's "Start over onboarding" a dead control for an admin
-        mid-chain: it reset the journey server-side and there was no card in the
-        document for the result to appear in. Now both render and CSS picks,
-        which is what gives that entry something to reveal.
-
-        The complementary pair is the whole invariant, so both halves are
-        asserted here: miss the second rule and the two cards render stacked.
-        """
-        monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
-        self._enable_chat(web_client, monkeypatch)
-        import app.web.router as _router
-
-        _router.templates.env.globals["admin_setup_rail"] = lambda: {
-            "done": 1,
-            "total": 6,
-            "complete": False,
-            "steps": [{"label": "Connect a source", "done": False, "failed": False, "href": "/admin"}],
-        }
-        try:
-            rail = self._rail(web_client, admin_cookie)
-            # Both in the document…
-            assert 'id="railSetupChain"' in rail
-            assert 'id="railGetStarted"' in rail
-            # …and the analyst one marked as the standby.
-            standby = rail.split('id="railGetStarted"', 1)[1].split(">", 1)[0]
-            assert "data-chain-alternate" in standby
-        finally:
-            _router.templates.env.globals["admin_setup_rail"] = _router._admin_setup_rail
-
-        css = (Path(__file__).resolve().parents[1] / "app/web/static/css/rail.css").read_text()
-        rail_scope = 'html[data-ui-layout="rail"]'
-        # No flag → the standby is hidden, so the chain is alone on screen.
-        assert f'{rail_scope}:not([data-setupchain-skipped="1"]) .rail-getstarted[data-chain-alternate] {{' in css, (
-            "nothing hides the standby card — both journeys would render stacked"
-        )
-        # Flag → the chain is hidden, so the standby is alone on screen.
-        assert f'{rail_scope}[data-setupchain-skipped="1"] .rail-setupchain {{' in css
-
-    def test_the_restart_entry_is_absent_where_it_could_not_work(self, web_client, admin_cookie, monkeypatch):
-        """ "Start over onboarding" is gated on the card it re-arms.
+    def test_the_restart_entry_is_absent_where_it_could_not_work(
+        self, web_client, admin_cookie, monkeypatch
+    ):
+        """"Start over onboarding" is gated on the card it re-arms.
 
         On an admin page the analyst row is deliberately absent and
         chat_onboarding.js — which owns the click — is not loaded, so the entry
@@ -1835,33 +2203,27 @@ class TestRailChatsDestination:
                 "popover's business, and a second copy of it will drift"
             )
 
-    def test_both_panels_advertise_the_collapse(self):
-        """A chevron, top right, on BOTH launcher panels.
+    def test_the_analyst_panel_advertises_the_collapse(self):
+        """A chevron, last in the actions row, on the onboarding launcher's panel.
 
         The panel closed four ways before this — a second click on the
         launcher, click-away, Escape, mouse-leave — and advertised none of
         them, so the card read as something that opens and then stays. The
-        chevron is the only visible affordance for putting it away, which is
-        why both panels must carry it and not just the one that happened to
-        get looked at.
+        chevron is the only visible affordance for putting it away.
 
-        The analyst panel's goes LAST in the actions row, past the ↻ replay
-        button: the chevron acts on the panel, ↻ acts on the panel's contents,
-        so the outermost control sits furthest right. Asserted by index rather
-        than by eye, because the two are adjacent in one template string and a
-        later edit reorders them without looking wrong.
+        It goes LAST in the actions row, past the ↻ replay button: the chevron
+        acts on the panel, ↻ acts on the panel's contents, so the outermost
+        control sits furthest right. Asserted by index rather than by eye,
+        because the two are adjacent in one template string and a later edit
+        reorders them without looking wrong.
+
+        Only the analyst panel is checked. The admin setup chain has no panel
+        in the rail any more — it is the "Finish setup" row leading to /admin —
+        so there is no second launcher to hold to the same rule.
         """
         js = Path(__file__).resolve().parents[1] / "app/web/static/js"
-        rail_tpl = (Path(__file__).resolve().parents[1] / "app/web/templates/_app_rail.html").read_text()
         onboarding = (js / "chat_onboarding.js").read_text()
 
-        # The admin chain's, in its own head row above the steps.
-        head = rail_tpl.split('id="rail-setupchain-panel"', 1)[1].split("<ul", 1)[0]
-        assert "data-rail-popover-collapse" in head, (
-            "the chain panel has no collapse chevron — it opens and cannot be told to close"
-        )
-
-        # The analyst panel's, after the replay button.
         actions = onboarding.split("cloud-chat-journey-actions", 1)[1].split("</div>", 1)[0]
         assert "data-rail-popover-collapse" in actions
         assert actions.index("data-journey-replay") < actions.index("data-rail-popover-collapse"), (
@@ -1893,37 +2255,6 @@ class TestRailChatsDestination:
         rendered = onboarding.split("data-rail-popover-collapse", 1)[1].split("</div>", 1)[0]
         assert "addEventListener" not in rendered
 
-    def test_skip_and_collapse_are_different_words_for_different_things(self):
-        """The chain's footer button says "Skip setup", matching the analyst
-        card's "Skip onboarding", because it is the same outcome and the same
-        gesture: the card goes for good, recoverable only from the profile menu.
-
-        It read "Hide this checklist" first, on the argument that nothing is
-        truly skipped — the work the chain names still has to happen. But that
-        reasoning describes the instance and the button acts on the card, and
-        to a reader "hide" promises exactly the collapse the chevron now
-        provides. Two controls that do different things cannot both be called
-        hiding.
-        """
-        rail_tpl = (Path(__file__).resolve().parents[1] / "app/web/templates/_app_rail.html").read_text()
-        # `data-setupchain-skip>` with the closing bracket: the bare attribute
-        # name is a PREFIX of the pre-paint flag `data-setupchain-skipped`, so
-        # splitting on it lands in the inline script instead of on the button.
-        skip = rail_tpl.split("data-setupchain-skip>", 1)[1].split("</button>", 1)[0]
-        assert "Skip setup" in skip
-        assert "Hide" not in skip, "the skip button reads as the collapse affordance"
-
-    def test_the_hidden_state_is_styled_not_guessed(self):
-        """Both halves of the flag live in rail.css: the card goes when it is
-        set, and the menu entry arrives. Miss the second rule and the way back
-        is permanently invisible — the card would be unrecoverable."""
-        css = (Path(__file__).resolve().parents[1] / "app/web/static/css/rail.css").read_text()
-        skipped = 'html[data-ui-layout="rail"][data-setupchain-skipped="1"]'
-        assert f"{skipped} .rail-setupchain {{" in css
-        assert f"{skipped} .rail-restart-setupchain {{" in css
-        # Hidden by DEFAULT, or it offers to restore a card already on screen.
-        assert 'html[data-ui-layout="rail"] .rail-restart-setupchain {\n    display: none;' in css
-
     def test_a_finished_chain_hands_the_slot_back(self, web_client, admin_cookie, monkeypatch):
         """Once the instance is set up the admin is also a user, and the
         analyst steps become things that can actually succeed. The row is not
@@ -1944,6 +2275,158 @@ class TestRailChatsDestination:
             assert 'id="railGetStarted"' in rail
         finally:
             _router.templates.env.globals["admin_setup_rail"] = _router._admin_setup_rail
+
+
+    def test_the_admin_chain_is_a_launcher_that_opens_its_steps(self, web_client, admin_cookie, monkeypatch):
+        """The instance setup chain is a card in the slot, like Getting started:
+        a row that names the task and carries how much is left, and a panel
+        beside the column with every step, each linking to the admin page that
+        does it, plus one door to the whole chain on /admin.
+
+        It was a plain link to /admin for one build. /admin does render the
+        chain better than a popover can, but a link moved you off the page you
+        were on just to LOOK at the list; with one card in the slot for
+        everyone, an admin's card can open the way a member's does.
+
+        What did NOT come back with it: the dismissal. No "Skip setup", no
+        per-browser flag, no pre-paint script, no "Show setup checklist" entry
+        to undo it. The card leaves on its own when the chain completes."""
+        self._enable_chat(web_client, monkeypatch)
+        import app.web.router as _router
+
+        monkeypatch.setitem(
+            _router.templates.env.globals,
+            "admin_setup_rail",
+            lambda: {
+                "done": 2,
+                "total": 6,
+                "remaining": 4,
+                "complete": False,
+                "steps": [
+                    {"label": "Connect a source", "done": True, "failed": False, "href": "/admin/data-sources"},
+                    {"label": "Choose the tables", "done": False, "failed": False, "href": "/admin/tables"},
+                    {"label": "Invite people", "done": False, "failed": True, "href": "/admin/users"},
+                ],
+            },
+        )
+        page = web_client.get("/library", cookies=admin_cookie).text
+        rail = page.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
+
+        # The launcher: a button (not a link), naming the task, carrying the count.
+        toggle = rail.split('id="rail-setupchain-toggle"', 1)
+        assert len(toggle) == 2, "no launcher"
+        assert 'class="rail-i rail-setup"' in toggle[0][-200:]
+        assert ">Finish setup<" in rail
+        assert ">4</span>" in rail
+        assert 'aria-label="Finish setup — 4 steps left"' in rail
+        assert 'aria-controls="rail-setupchain-panel"' in rail
+        assert 'id="railSetupChain"' in rail
+
+        # The panel: every step, its state, its own destination; then the door.
+        panel = rail.split('id="rail-setupchain-panel"', 1)[1]
+        assert "2 done · 4 left" in panel
+        assert 'href="/admin/data-sources"' in panel and "Connect a source" in panel
+        assert 'href="/admin/tables"' in panel
+        assert "could not check" in panel, "a step whose check raised must say so"
+        assert 'href="/admin">Open setup on Admin' in panel
+        assert "data-rail-popover-collapse" in panel
+        assert "rail_setupchain.js" in page, "the popover is not wired"
+
+        # The count never rides on the Admin row.
+        admin_row = rail.split('<div class="rail-admin">', 1)[1].split("</div>", 1)[0]
+        assert "rail-i-count" not in admin_row, "the count must not ride on Admin"
+        # No dismissal, no way back from one.
+        for gone in ("data-setupchain-skip", "rail-restart-setupchain", "agnes.setupchain.skipped", "Skip setup"):
+            assert gone not in rail, gone
+
+    def test_the_slot_holds_one_occupant_and_setup_comes_first(self, web_client, admin_cookie, monkeypatch):
+        """Admin onboarding and member onboarding are different jobs, and the
+        slot shows whichever one is this reader's.
+
+        An admin used to get the analyst checklist AND a setup prompt, which
+        frames admin onboarding as the member experience plus an extra row. It
+        is not: an admin makes the instance work for other people, a member
+        learns to get answers out of it. They are also a SEQUENCE — the analyst
+        journey opens with "ask your first question", which on an instance with
+        nothing connected is advice that cannot succeed.
+
+        So while setup is pending the slot is the setup prompt, and when the
+        chain completes it becomes Getting started. Both halves are asserted
+        here: this is the test that would have caught the earlier regression
+        where the surviving card was hidden and NOTHING took the slot.
+        """
+        self._enable_chat(web_client, monkeypatch)
+        import app.web.router as _router
+
+        def _rail_now():
+            return web_client.get("/library", cookies=admin_cookie).text.split('<nav class="rail"', 1)[1].split(
+                "</nav>", 1
+            )[0]
+
+        # Setup pending → the setup prompt holds the slot, alone.
+        monkeypatch.setitem(
+            _router.templates.env.globals,
+            "admin_setup_rail",
+            lambda: {"done": 2, "total": 6, "remaining": 4, "complete": False, "steps": []},
+        )
+        rail = _rail_now()
+        assert 'class="rail-i rail-setup"' in rail
+        assert 'id="railGetStarted"' not in rail, "both occupants are on screen at once"
+        # The Help menu's onboarding entry keeps its slot but follows what
+        # onboarding IS for this reader: with setup holding the slot it is
+        # "Show setup steps", opening the Finish setup panel, never a "Start
+        # over" that would reset a record with nothing on screen to show for
+        # it. rail_setupchain.js wires it; the analyst module is not loaded.
+        assert 'id="rail-show-setup"' in rail
+        show_tag = rail.split('id="rail-show-setup"', 1)[1].split(">", 1)[0]
+        assert 'aria-controls="rail-setupchain-panel"' in show_tag, "the entry does not name the panel it opens"
+        assert ">Show setup steps<" in rail
+        assert 'id="rail-restart-onboarding"' not in rail
+        page = web_client.get("/library", cookies=admin_cookie).text
+        assert "rail_setupchain.js" in page, "the entry renders but nothing wires it"
+        assert "js/chat_onboarding.js" not in page, "the analyst module has nothing to mount into here"
+        # …and on an admin page too, where the setup card also renders.
+        # `<nav class="rail` without the closing quote: admin pages add the
+        # icon-strip classes to the same tag.
+        admin_rail = web_client.get("/admin/users", cookies=admin_cookie).text.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
+        assert 'id="rail-show-setup"' in admin_rail
+
+        # Setup done → the analyst checklist takes the slot. It is not lost,
+        # which is the difference between sequencing the two and hiding one.
+        monkeypatch.setitem(
+            _router.templates.env.globals,
+            "admin_setup_rail",
+            lambda: {"done": 6, "total": 6, "remaining": 0, "complete": True, "steps": []},
+        )
+        rail = _rail_now()
+        assert 'id="railGetStarted"' in rail
+        assert "rail-setup" not in rail
+        assert 'id="rail-restart-onboarding"' in rail
+        assert 'id="rail-show-setup"' not in rail
+
+        # …and never again by the two-card switch, which had no second card to
+        # switch to and simply hid the one that was left.
+        assert "data-chain-alternate" not in rail
+        css = web_client.get("/static/css/rail.css").text
+        assert ".rail-getstarted[data-chain-alternate]" not in css
+
+    def test_a_finished_chain_shows_no_count_at_all(self, web_client, admin_cookie, monkeypatch):
+        """Zero is not "0 left" — it is nothing. A signal that persists after the
+        work is done is the furniture this change exists to remove, and
+        `remaining` is falsy at zero so the template needs no second condition."""
+        self._enable_chat(web_client, monkeypatch)
+        import app.web.router as _router
+
+        monkeypatch.setitem(
+            _router.templates.env.globals,
+            "admin_setup_rail",
+            lambda: {"done": 6, "total": 6, "remaining": 0, "complete": True, "steps": []},
+        )
+        rail = web_client.get("/library", cookies=admin_cookie).text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
+        assert 'href="/admin"' in rail
+        assert 'class="rail-i rail-setup"' not in rail and ">Finish setup<" not in rail
+        # (The Getting started row that takes the slot carries its OWN count —
+        # steps left on the analyst checklist — which is a different number.)
 
 
 class TestRailAdminIsOnePlainLink:
@@ -2909,35 +3392,39 @@ class TestRedesignedPageContracts:
         assert "chat_row_menu.js" in resp.text
         assert 'id="chat-copy-transcript"' in resp.text
 
-    def test_the_analyst_journey_yields_to_an_unfinished_admin_chain(self, web_client, admin_cookie, monkeypatch):
-        """Two six-step "setup" journeys must never render together.
+    def test_the_two_setup_surfaces_never_share_the_rail_and_never_share_a_name(
+        self, web_client, admin_cookie, monkeypatch
+    ):
+        """One job per reader, and the words still have to tell them apart.
 
-        The rail's ``railGetStarted`` card is the ANALYST journey (ask a
-        question, explore your Library, put knowledge in your stack…). The
-        hero card on the same page is the ADMIN chain (connect a source,
-        choose tables, bundle, invite, share, verify). They share no steps,
-        and rendering both put two "of 6" counters with different numerators
-        on one screen — the one the front door drove being the one that never
-        mentions the admin's actual job.
+        The rail used to carry both at once — an admin got the analyst
+        checklist plus a setup prompt — and before that it hid the analyst one
+        behind a `data-chain-alternate` switch, which cost an analyst-admin
+        their onboarding outright. Neither is right. The two are a sequence:
+        the rail carries whichever job is this reader's now, and the analyst
+        checklist arrives when setup is done rather than never.
 
-        So for an admin whose chain is unfinished the analyst journey yields.
-        This asserts the narrowing in BOTH directions: it is not "the journey
-        is gone", it is "the journey is not shown to the wrong person at the
-        wrong time". A non-admin, and an admin who has finished, still get it.
+        The naming rule survives all of it, because /chat's hero can still show
+        the INSTANCE chain while the rail shows a personal one. "Set up Agnes"
+        is what an admin does to the instance; "Getting started" is what anyone
+        does with the product. Neither may borrow the other's words.
         """
+        import app.web.router as _router
+
+        # A settled instance: the analyst checklist is this admin's job now.
+        monkeypatch.setitem(_router.templates.env.globals, "admin_setup_rail", lambda: None)
         resp = self._chat(web_client, admin_cookie)
         assert resp.status_code == 200
-        # This fixture's instance has no source and no tables, so the admin
-        # chain is unfinished and the analyst journey must stand down — as the
-        # slot's STANDBY occupant, not by being absent. Absent is what made
-        # "Start over onboarding" a control that reset state and showed
-        # nothing; `data-chain-alternate` keeps it hidden until the admin asks
-        # for it, so only one of the two counters is ever on screen.
-        assert 'id="railGetStarted"' in resp.text
-        standby = resp.text.split('id="railGetStarted"', 1)[1].split(">", 1)[0]
-        assert "data-chain-alternate" in standby
-        assert "window._agAdminSetupPending = true" in resp.text
+        rail = resp.text.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
 
+        assert 'id="railGetStarted"' in rail
+        assert "data-chain-alternate" not in rail
+        assert ">Getting started<" in rail
+        # …and it does not borrow the instance chain's name.
+        assert "Continue setup" not in rail
+        assert "Set up Agnes" not in rail
+        # The rail never carries both jobs at once.
+        assert "rail-setup" not in rail
     def test_the_analyst_journey_is_untouched_for_a_non_admin(self):
         """The narrowing keys off `admin_setup`, which the chat route computes
         only for an admin — so a member's render is bit-for-bit unchanged.

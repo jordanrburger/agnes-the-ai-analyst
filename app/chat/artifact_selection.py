@@ -55,12 +55,14 @@ __all__ = [
     "GroundedSelection",
     "Selection",
     "SelectionRefused",
+    "bound_version_text",
     "compose_user_text",
     "ground_selection",
     "parse_selection",
     "question_of",
     "render_grounded",
     "split_grounded",
+    "squash",
 ]
 
 #: The caps the page and the helper apply too (``artifact_ask.js``,
@@ -103,6 +105,20 @@ class GroundedSelection:
     #: prefix/suffix narrowing: ``0`` when unverified, ``1`` when unique.
     occurrences: int
 
+    def audit_params(self, session_id: str) -> dict[str, Any]:
+        """What the WS route's audit row records — the verdict and lengths,
+        never the quote. The pick/region kinds answer the same call with
+        their own counts (``artifact_selection_rich.GroundedRich``)."""
+        sel = self.selection
+        return {
+            "session_id": session_id,
+            "version": self.version,
+            "verified": self.verified,
+            "occurrences": self.occurrences,
+            "exact_chars": len(sel.exact),
+            "context_chars": len(sel.prefix) + len(sel.suffix),
+        }
+
 
 def parse_selection(raw: Any) -> Selection:
     """The frame's ``selection`` under the caps, or :class:`SelectionRefused`
@@ -124,11 +140,31 @@ def parse_selection(raw: Any) -> Selection:
     return Selection(exact=exact, prefix=context["prefix"], suffix=context["suffix"])
 
 
-def _squash(value: str) -> str:
+def squash(value: str) -> str:
     """Whitespace removed entirely (not just collapsed) — see the module
     docstring for why the anchor check's own ``_normalize`` is not enough
-    across table cells."""
+    across table cells. Shared with the pick/region grounding
+    (``artifact_selection_rich``) so every kind verifies the same way."""
     return "".join((value or "").split())
+
+
+_squash = squash
+
+
+def bound_version_text(pub: dict, binding: CompanionBinding) -> str:
+    """The BOUND version's built HTML as squashed text — what every
+    selection kind verifies against. Never the head, never the frame's
+    claim; a version the object store no longer has is the typed
+    ``companion_version_unavailable`` refusal."""
+    from src.artifacts.errors import ArtifactError
+    from src.artifacts.selectors import text_of_html
+    from src.artifacts.service import service
+
+    try:
+        html = service().read_html_text(str(pub["id"]), int(binding.version))
+    except (ArtifactError, LookupError) as exc:
+        raise CompanionRefused("companion_version_unavailable", 409) from exc
+    return squash(text_of_html(html))
 
 
 def ground_selection(user: Any, binding: CompanionBinding, selection: Selection) -> GroundedSelection:
@@ -144,18 +180,10 @@ def ground_selection(user: Any, binding: CompanionBinding, selection: Selection)
     unavailable`` — never an artifacts ``NotFound`` escaping the WS route.
     Never raises for a quote that is simply not there.
     """
-    from src.artifacts.errors import ArtifactError
-    from src.artifacts.selectors import text_of_html
-    from src.artifacts.service import service
-
     pub = validate_binding(user, binding).artifact
     # The BOUND version's built HTML, the same text `create_comment` anchors
     # a passage comment against — never the head, never the frame's claim.
-    try:
-        html = service().read_html_text(str(pub["id"]), int(binding.version))
-    except (ArtifactError, LookupError) as exc:
-        raise CompanionRefused("companion_version_unavailable", 409) from exc
-    text = _squash(text_of_html(html))
+    text = bound_version_text(pub, binding)
     needle = _squash(selection.exact)
     count = text.count(needle) if needle else 0
     if count > 1 and (selection.prefix or selection.suffix):
@@ -234,24 +262,44 @@ def split_grounded(text: str) -> tuple[str, str] | None:
 
 def question_of(text: str) -> str:
     """The reader's own words in a persisted user text — the question
-    behind a grounded block, or the text itself. What the session title
-    is derived from: a title cut from the block read "Selection from the
+    behind a grounded block, or behind an attached-artifacts block
+    (``app.chat.artifact_attachments``, which can wrap a grounded block
+    on a companion turn), or the text itself. What the session title is
+    derived from: a title cut from the block read "Selection from the
     document — verified: …" on every companion."""
+    from app.chat.artifact_attachments import split_attached
+
+    attached = split_attached(text)
+    if attached is not None:
+        text = attached[1]
     parsed = split_grounded(text)
     return parsed[1] if parsed is not None else text
 
 
-def compose_user_text(session: Any, user: Any, raw_selection: Any, text: str) -> tuple[str, GroundedSelection | None]:
+def compose_user_text(session: Any, user: Any, raw_selection: Any, text: str) -> tuple[str, Any]:
     """What the WS route persists for one ``user_msg`` frame: ``text`` as
     is when the frame carried no ``selection``; otherwise the grounded block
-    ahead of it. Raises :class:`SelectionRefused` (not a companion, bad
-    shape) or :class:`CompanionRefused` (the stored binding is malformed, or
-    the reader may no longer read the artifact). Synchronous: artifact and
-    object-store reads — call it off the event loop."""
+    ahead of it, paired with the grounded object (a
+    :class:`GroundedSelection` or a ``GroundedRich``; both answer
+    ``audit_params(session_id)`` with counts and lengths only). Raises
+    :class:`SelectionRefused` (not a companion, bad shape) or
+    :class:`CompanionRefused` (the stored binding is malformed, or the
+    reader may no longer read the artifact). Synchronous: artifact and
+    object-store reads, and for a pick/region the image files — call it
+    off the event loop."""
     if raw_selection is None:
         return text, None
     if not is_companion_session(session):
         raise SelectionRefused("selection_unsupported")
+    # ``kind`` picks the parser: ``pick``/``region`` (phase 3) have their
+    # own module; ``text`` is this one, and its absence means ``text`` too
+    # (the phase-2 page sends the bare ``{exact, prefix, suffix}``).
+    if isinstance(raw_selection, dict) and raw_selection.get("kind") in ("pick", "region"):
+        from app.chat.artifact_selection_rich import compose_rich
+
+        return compose_rich(session, user, raw_selection, text)
+    if isinstance(raw_selection, dict) and raw_selection.get("kind") == "text":
+        raw_selection = {k: v for k, v in raw_selection.items() if k != "kind"}
     selection = parse_selection(raw_selection)
     binding = CompanionBinding.from_stored(getattr(session, "profile_context", None))
     grounded = ground_selection(user, binding, selection)

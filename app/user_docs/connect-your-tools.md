@@ -1,0 +1,149 @@
+---
+title: Connecting your AI tools
+summary: Use {{ brand }} from Claude Desktop, Claude.ai, Claude Code, Cursor, VS Code, ChatGPT and other MCP clients with one connector URL.
+section: Using Agnes in your tools
+order: 10
+requires: mcp_connector_ui
+---
+
+You don't have to come to the {{ brand }} web app to use it. If you already work
+in an AI assistant such as Claude Desktop, Claude.ai, Claude Code, Cursor,
+VS Code (Copilot) or ChatGPT, you can connect that assistant to {{ brand }}. It
+then gets the same data, definitions and skills you have here, with the same
+permissions.
+
+The connection uses MCP (Model Context Protocol), the standard way AI tools
+plug in outside services. You add one connector URL to your tool, sign in
+once in your browser, and you're done.
+
+## Where the setup guides live
+
+Open [How it works](/how-it-works#connect) and go to **Set up your tools**.
+The **Connect your AI tool** tab has everything you need:
+
+1. **Copy your connector URL.** It looks like
+   `{{ server_url }}/api/mcp/http`.
+2. **Configure your AI tool.** Pick your tool's tab for step-by-step
+   instructions. Guides are available for Claude Code, Cursor,
+   VS Code (Copilot), Claude Desktop, Claude.ai and ChatGPT.
+
+Every guide ends the same way. Ask your assistant:
+
+> What tables are available in {{ brand }}?
+
+If you get a list back, the connection works.
+
+### What the setup looks like, per tool
+
+| Tool | How you add {{ brand }} | How you sign in |
+|---|---|---|
+| Claude Desktop | Settings → Connectors → **Add custom connector**, paste the URL | A browser window opens; sign in and click **Allow** |
+| Claude.ai | Settings → Connectors → **Add custom connector**, paste the URL | Browser sign-in, then turn the connector on in a chat |
+| Claude Code | Run one `claude mcp add` command (copy it from the guide) | Restart Claude Code, run `/mcp`, choose **agnes** → **Authenticate** |
+| Cursor | Add the URL to `.cursor/mcp.json` or `~/.cursor/mcp.json` | Settings → MCP, then the sign-in action next to the server |
+| VS Code (Copilot) | **MCP: Add Server** from the Command Palette, or `.vscode/mcp.json` | Browser sign-in; then enable the tools in Copilot Agent mode |
+| ChatGPT | Add a remote MCP server in the connector settings | Browser sign-in and consent |
+
+These steps happen inside the other tool, so its menus may move between
+versions. The guide on [How it works](/how-it-works#connect) always has the
+current wording.
+
+**Claude.ai and Claude Desktop on Team or Enterprise plans:** only a workspace
+admin can add a custom connector, so the button is greyed out for everyone
+else. That is expected. Check your Connectors list first, because an admin may
+already have added {{ brand }} for the whole workspace. If it isn't there, the
+Claude.ai and Claude Desktop guides have a **Copy request for your admin**
+button with a ready-made message you can send.
+
+## Tools that can't do the browser sign-in
+
+Some clients or locked-down setups can't finish a browser sign-in. For those,
+open [Connect your editor](/mcp-connect). It gives you a personal token and
+ready-to-paste config for Claude Code, Cursor and VS Code (Copilot):
+
+- The token is shown **once**, inside the config snippets. Copy the snippet
+  for your editor before you leave the page.
+- It lasts one year.
+- Clicking generate again replaces the old token, so any editor still using
+  the old one stops working until you paste the new config.
+
+You can also reach this page from the **Client can't complete the browser
+sign-in?** link under the tool guides on [How it works](/how-it-works#connect).
+
+## What your assistant can do once connected
+
+The connector gives your assistant the tools {{ brand }} uses itself. What you
+can actually reach depends on your permissions and on what your instance has
+turned on. The main groups:
+
+- **Data:** list the tables you can access, see their columns and sample
+  rows, and run SQL queries.
+- **Definitions:** look up your organization's metrics and glossary terms, so
+  answers use the official definition rather than a guess (see
+  [Metrics, definitions and the glossary](/documentation/metrics-and-definitions)).
+- **Knowledge:** search corporate memory and the files in your Library.
+- **Skills:** the skills and plugins available to you, including the full
+  instructions for each one.
+- **Your stack:** browse and add items to your stack, the same as in the
+  [Library](/library).
+- **Help:** search and read this documentation, so you can ask your assistant
+  "how do I…" questions about {{ brand }} itself.
+- **Optional features:** artifacts, data apps, agents and issue reports, on
+  instances that have them turned on.
+
+Your admin may also have connected outside services to {{ brand }}. Their
+tools show up as extra tools, but only if you've been granted access.
+
+To see exactly what your account can reach, open
+[How it works](/how-it-works#reference) and expand **Advanced & reference**.
+It lists the {{ brand }} tools, any extra tools from outside services, and the
+marketplace skills you have.
+
+**Claude Desktop Cowork users:** the same **Advanced & reference** section
+has **Plugin packages**. These are downloadable zip files of the plugins you
+have access to, which you can upload as personal plugins in Cowork. For live
+data, use the connector.
+
+## Keeping your access safe
+
+- **Treat the connector URL as private.** The setup page asks you not to share
+  it.
+- **Never share a token.** A token lets anyone act as you, with all your
+  access. Don't paste it into a chat, a ticket or a shared document. If
+  someone needs access, an admin can give them their own account.
+- **Manage your tokens on your profile.** Open [Profile](/me/profile#tokens)
+  (it's also in the account menu) and look under **Personal Authentication
+  Tokens**. You can see every token you've created, when each was last used
+  and when it expires. You can also revoke any token you no longer need.
+- **Revoke right away if a token might have leaked.** Then generate a new
+  one and update your tools.
+- **Removing a connector** from your AI tool disconnects that tool. To stop a
+  token-based connection completely, also revoke its token.
+
+## Troubleshooting
+
+- **The first question fails right after you sign in.** Wait a few seconds
+  and ask again. The connection sometimes needs a moment to settle.
+- **Claude Code doesn't show the server.** Fully quit and restart Claude
+  Code. Servers you add only appear in new sessions.
+- **"MCP endpoint not found."** Your instance may be running an older release.
+  Remove the connector and add it again using the SSE address:
+  `claude mcp add --transport sse agnes {{ server_url }}/api/mcp/sse`.
+- **VS Code sign-in gets stuck.** Run **MCP: Clear Saved Authorizations**
+  from the Command Palette, remove the server, add it again and restart
+  VS Code.
+- **Tables or skills are missing.** The connector only shows what your
+  account can access. See
+  [Troubleshooting and getting help](/documentation/troubleshooting).
+
+## Tips
+
+- Start with a question about your data rather than a general one. That
+  confirms the assistant is really using {{ brand }}.
+- Mention {{ brand }} by name in your prompt, for example "Use {{ brand }} to
+  show me last month's revenue by region." This helps the assistant pick the
+  right tools when several are connected.
+- For heavy analysis on your own computer, where you're working with a lot of
+  rows at once, the [{{ brand }} CLI](/documentation/cli-and-claude-code) is
+  the better fit. The connector is best for asking questions from the tool
+  you already use.

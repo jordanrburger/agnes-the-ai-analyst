@@ -84,8 +84,9 @@ from app.services.activity_summary import (
     resolve_activity_view,
     resolve_period_days,
 )
+from app.services.data_packages_overview import domain_description, package_description
 from app.services.package_overview import (
-    _mode_words,
+    _mode_words,  # noqa: F401 — re-exported; tests import it from this module
     build_package_overview,
     resolve_access_group_ctx,
     resolve_simulate_preview_ctx,
@@ -2214,10 +2215,7 @@ def _data_package_entry_dict(
     Add/Remove toggle meaningful: it now drives the LOCAL DOWNLOAD state
     (subscribe = keep a local copy), not stack membership.
     """
-    description = entry.description or (
-        f"{table_count} table{'s' if table_count != 1 else ''}. "
-        f"Keep a local copy so `agnes pull` syncs the data to your workspace."
-    )
+    description = package_description(entry.description, table_count)
     out = {
         "id": entry.id,
         "name": entry.name,
@@ -5861,7 +5859,7 @@ def _memory_domain_entry_dict(
     meta = f"{items_count} item{'s' if items_count != 1 else ''}"
     if required_count:
         meta += f" · {required_count} required"
-    description = entry.description or (f"Curated knowledge for the {entry.name} domain.")
+    description = domain_description(entry.description, entry.name)
     return {
         "id": entry.id,
         "name": entry.name,
@@ -8207,6 +8205,78 @@ async def documentation_api(
     )
 
 
+@router.get("/documentation", response_class=HTMLResponse)
+async def documentation_index(
+    request: Request,
+    q: str | None = None,
+    user: dict = Depends(get_current_user),
+):
+    """The user guide shipped with this instance (``app/user_docs/``).
+
+    Any authenticated user. Lists the pages whose feature is on here,
+    grouped by section; ``?q=`` searches them with the same ranking as
+    ``GET /api/documentation`` and ``agnes docs list TERM``. See
+    ``app/documentation.py`` for the page format and the per-instance rules.
+    Registered after ``/documentation/api`` so that page keeps its path.
+    """
+    from app import documentation
+
+    brand = get_instance_brand_short()
+    server_url = str(request.base_url).rstrip("/")
+
+    def _card(page, snippet: str = "") -> dict:
+        return {
+            "slug": page.slug,
+            "title": documentation.substitute(page.title, brand=brand, server_url=server_url),
+            "summary": documentation.substitute(page.summary, brand=brand, server_url=server_url),
+            "snippet": documentation.substitute(snippet, brand=brand, server_url=server_url),
+        }
+
+    query = (q or "").strip()[:200]
+    results = [_card(p, snip) for p, _score, snip in documentation.search(query, brand=brand, limit=50)] if query else []
+    sections = [
+        (name, [_card(p) for p in pages]) for name, pages in documentation.sections(documentation.visible_pages())
+    ]
+    ctx = _build_context(request, user=user, query=query, results=results, sections=sections)
+    return templates.TemplateResponse(request, "documentation.html", ctx)
+
+
+@router.get("/documentation/{slug}", response_class=HTMLResponse)
+async def documentation_page(
+    slug: str,
+    request: Request,
+    user: dict = Depends(get_current_user),
+):
+    """One page of the user guide, rendered. 404 for an unknown slug or a
+    page whose feature is switched off on this instance."""
+    from app import documentation
+
+    page = documentation.get_page(slug)
+    if page is None:
+        raise HTTPException(status_code=404, detail="Documentation page not found")
+    brand = get_instance_brand_short()
+    server_url = str(request.base_url).rstrip("/")
+
+    def _sub(text: str) -> str:
+        return documentation.substitute(text, brand=brand, server_url=server_url)
+
+    sections = [
+        (name, [{"slug": p.slug, "title": _sub(p.title)} for p in pages])
+        for name, pages in documentation.sections(documentation.visible_pages())
+    ]
+    ctx = _build_context(
+        request,
+        user=user,
+        doc_slug=page.slug,
+        doc_title=_sub(page.title),
+        doc_summary=_sub(page.summary),
+        doc_section=page.section,
+        rendered_html=documentation.render_html(documentation.page_markdown(page, brand=brand, server_url=server_url)),
+        sections=sections,
+    )
+    return templates.TemplateResponse(request, "documentation_page.html", ctx)
+
+
 @router.get("/admin", response_class=HTMLResponse)
 async def admin_hub(
     request: Request,
@@ -8376,6 +8446,11 @@ async def admin_package_builder_edit(
     return templates.TemplateResponse(request, "admin_package_builder.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/data-packages",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/data-packages", response_class=HTMLResponse)
 async def admin_data_packages(
     request: Request,
@@ -8394,132 +8469,35 @@ async def admin_data_packages(
     whether an empty package needs table assignment) independent of their
     own group grants.
     """
-    from app.resource_types import ResourceType
-    from app.services.stack_resolver import StackResolver
+    # One computation for this page and GET /api/admin/data-packages/overview
+    # (the React twin); only the card shaping below is Jinja's own.
+    from app.services.data_packages_overview import collect_inventory
 
-    resolver = StackResolver(conn)
-    pkg_repo = data_packages_repo()
-    domains_repo = memory_domains_repo()
-
-    # `list_tables` returns only (id, name) — the source type lives on the
-    # registry row, so join it here rather than widening a repository method
-    # (and its _pg sibling) for one caller, exactly as the detail handler
-    # below does. Without the join the source-type tags this page renders were
-    # silently always empty: every `t.get("source_type")` read a key the
-    # junction query never selects.
-    registry_types: dict[str, str] = {}
-    try:
-        registry_types = {t["id"]: (t.get("source_type") or "") for t in table_registry_repo().list_all()}
-    except Exception as e:
-        logger.warning("admin data-packages: could not read the table registry: %s", e)
-
-    pkg_meta: dict[str, dict] = {}
-    try:
-        for pkg in pkg_repo.list():
-            tables = pkg_repo.list_tables(pkg["id"])
-            source_types = sorted({registry_types.get(t["id"], "") for t in tables} - {""})
-            pkg_meta[pkg["id"]] = {
-                "table_count": len(tables),
-                "source_types": source_types,
-            }
-    except Exception as e:
-        logger.warning("admin data-packages: could not enumerate data_packages: %s", e)
+    inv = collect_inventory(conn, user)
 
     def _adapt_pkg(e):
-        meta = pkg_meta.get(e.id, {})
+        meta = inv.pkg_meta.get(e.id, {})
         return _data_package_entry_dict(
             e,
-            # The package's OWN admin page, not the analyst-facing
-            # /catalog/p/<slug>. This card is the admin's index of packages;
-            # its drilldown used to leave the admin area entirely, so "what is
-            # in Revenue, and who gets it" was answered by a read-only page
-            # written for a different reader. `View as analyst` on the detail
-            # page keeps the catalog view one click away, which is the right
-            # depth for "how does this look to them".
-            drilldown_url=f"/admin/data-packages/{e.id}",
+            drilldown_url=inv.package_drilldown(e.id),
             table_count=meta.get("table_count", 0),
             source_types=meta.get("source_types", []),
             is_admin_view=True,
         )
 
-    pkg_entries = resolver.browse_admin(user["id"], ResourceType.DATA_PACKAGE)
-    pkg_entries = sorted(pkg_entries, key=lambda e: e.name or "")
-    package_cards = [_adapt_pkg(e) for e in pkg_entries]
-
-    dom_meta: dict[str, dict] = {}
-    try:
-        for d in domains_repo.list(limit=10000):
-            summaries = domains_repo.list_items_of_domain(d["id"], limit=10000)
-            dom_meta[d["id"]] = {
-                "items_count": len(summaries),
-                "required_count": sum(1 for s in summaries if s.get("is_required")),
-                "slug": d["slug"],
-            }
-    except Exception as e:
-        logger.warning("admin data-packages: could not enumerate memory_domains: %s", e)
-
     def _adapt_domain(e):
-        meta = dom_meta.get(e.id, {})
-        slug = meta.get("slug")
+        meta = inv.dom_meta.get(e.id, {})
         return _memory_domain_entry_dict(
             e,
-            drilldown_url=f"/memory/d/{slug}" if slug else f"/corporate-memory#{e.id}",
+            drilldown_url=inv.domain_drilldown(e.id),
             items_count=meta.get("items_count", 0),
             required_count=meta.get("required_count", 0),
         )
 
-    domain_entries = resolver.browse_admin(user["id"], ResourceType.MEMORY_DOMAIN)
-    domain_entries = sorted(domain_entries, key=lambda e: e.name or "")
-    domain_cards = [_adapt_domain(e) for e in domain_entries]
-
-    # ── Sharing state, per package — who can use it, at which tier. ──
-    # The grant matrix on a group's detail page stays the canonical editor;
-    # this page adds the OTHER direction ("who can use Revenue?"), which
-    # previously had no answer anywhere in the product. Same rows, same API
-    # (/api/admin/grants) — rendered from the package's side.
-    #
-    # Read-only here. The card states WHO can use each package and stops —
-    # editing sharing from an index card meant a grant could be written from
-    # a surface that shows none of its consequences (how many people that
-    # actually reaches, whether any of them have pulled). The package's own
-    # page owns the edit, next to the delivery read-out that answers for it.
-    pkg_sharing: dict[str, list[dict]] = {}
-    dom_sharing: dict[str, list[dict]] = {}
-    try:
-        for rt, sink in (("data_package", pkg_sharing), ("memory_domain", dom_sharing)):
-            for g in resource_grants_repo().list_all(resource_type=rt):
-                sink.setdefault(g["resource_id"], []).append(
-                    {
-                        "grant_id": g["id"],
-                        "group_id": g["group_id"],
-                        "group_name": g.get("group_name") or g["group_id"],
-                        # 'available' | 'required' in the API; the page words them
-                        # Optional / Automatic — what each one DOES.
-                        "requirement": g.get("requirement") or "available",
-                    }
-                )
-    except Exception as e:
-        logger.warning("admin data-packages: could not enumerate sharing state: %s", e)
-
-    # ── The unpackaged tray — distributable tables no analyst can pull. ──
-    # Same fold as the /admin gap card: blank query_mode reads as local,
-    # `remote` rows are excluded (they answer server-side without a package).
-    # `internal` rows are packageable now (they carry the seeded `agnes-usage`
-    # package) but their query_mode is `internal`, so this distribution-shaped
-    # tray still passes over them — there is no parquet to pull.
-    unpackaged_tables: list[dict] = []
-    try:
-        packaged_ids: set[str] = set()
-        for ids in pkg_repo.list_member_ids_bulk().values():
-            packaged_ids.update(ids)
-        for t in table_registry_repo().list_all():
-            if (t.get("query_mode") or "") not in ("", "local", "materialized"):
-                continue
-            if t["id"] not in packaged_ids:
-                unpackaged_tables.append({"id": t["id"], "name": t.get("name") or t["id"]})
-        unpackaged_tables.sort(key=lambda t: t["name"])
-    except Exception as e:
-        logger.warning("admin data-packages: could not enumerate unpackaged tables: %s", e)
+    package_cards = [_adapt_pkg(e) for e in inv.pkg_entries]
+    domain_cards = [_adapt_domain(e) for e in inv.domain_entries]
+    pkg_sharing, dom_sharing = inv.pkg_sharing, inv.dom_sharing
+    unpackaged_tables = inv.unpackaged_tables
 
     ctx = _build_context(
         request,
@@ -13007,7 +12985,34 @@ async def chat_page(
     from app.switches import switch_value
 
     ctx["chat_stream_block_sealing"] = bool(switch_value("chat_stream_block_sealing"))
+    # The web-journey-metrics client instrumentation (#2951 phase 1): gated by
+    # BOTH the kill switch and the app-state backend being Postgres, since
+    # the ingest route and its storage are PG-only (A3) — on a DuckDB
+    # instance the switch alone must not make chat.js send a request that
+    # can only 501. Resolved per request, same reasoning as the sealing flag
+    # above. Extracted into its own function (rather than inlined here) so a
+    # test can exercise the switch x backend combinations directly, without
+    # faking ``use_pg()`` for the WHOLE render — every other repo read in
+    # this function and in ``_build_context`` above also resolves its
+    # backend through the same global selector, so flipping it here would
+    # otherwise send them all after a real Postgres engine that does not
+    # exist in a test environment.
+    ctx["web_journey_metrics"] = _web_journey_metrics_enabled()
     return templates.TemplateResponse(request, "chat.html", ctx)
+
+
+def _web_journey_metrics_enabled() -> bool:
+    """Whether chat.js should post web-journey timing samples this request.
+
+    Both the kill switch and the Postgres app-state backend (the ingest
+    route and ``web_journey_samples`` are PG-only, A3) must hold — resolved
+    fresh per call, never cached, so an admin's switch flip or a backend
+    migration reaches the next page load.
+    """
+    from app.switches import switch_value
+    from src.repositories import use_pg
+
+    return bool(switch_value("web_journey_metrics")) and use_pg()
 
 
 def _chat_instance_org() -> str:
@@ -15359,6 +15364,79 @@ def _summary_ai_available() -> bool:
     return bool(model_info()["configured"])
 
 
+#: One place for the "Menu shortcuts" fieldset's labels and grouping (For
+#: readers panel). `READER_MENU_ITEMS` (`src/artifacts/reader_menu.py`) is
+#: the vocabulary the API/CLI/reader menu share; this maps each of its keys
+#: onto how the settings UI groups and names it. `test_reader_menu_item_meta_
+#: covers_every_item` in `tests/test_artifacts_reader_menu_settings_ui.py`
+#: fails the moment a key here and in `READER_MENU_ITEMS` disagree.
+_READER_MENU_GROUP_LABELS: dict[str, str] = {
+    "primary": "Primary",
+    "read": "Read",
+    "ai": "AI",
+    "footer": "Footer",
+}
+
+#: (group, plain label) per item key. The label for `chat` is brand-aware
+#: (`_reader_menu_item_label` substitutes the instance's short brand name)
+#: since the reader-menu row itself reads "Ask Agnes" / "Agnes chat" only on
+#: an unbranded instance.
+_READER_MENU_ITEM_META: dict[str, tuple[str, str]] = {
+    "copy_link": ("primary", "Copy link"),
+    "comment": ("primary", "Comment"),
+    "present": ("read", "Present as slides"),
+    "versions": ("read", "Version history"),
+    "markdown": ("read", "Download Markdown"),
+    "chat": ("ai", "Ask {brand} / {brand} chat"),
+    "copy_for_ai": ("ai", "Copy for an AI assistant"),
+    "about": ("footer", "About artifacts"),
+}
+
+
+def _reader_menu_item_label(key: str, brand: str) -> str:
+    _, label = _READER_MENU_ITEM_META[key]
+    return label.format(brand=brand)
+
+
+def _reader_menu_item_hint(key: str, *, pub: dict, brand: str) -> str | None:
+    """Availability hints link a shortcut to its own feature switch instead
+    of duplicating it — unchecking a shortcut here never flips the switch."""
+    if key == "present":
+        if (pub.get("presentation") or "available") == "off":
+            return "Unavailable: presentation is off"
+        return None
+    if key == "comment":
+        return "Shown to readers who may comment"
+    if key == "chat":
+        return f"Ask {brand} when it is on for this document, otherwise Open in {brand} chat"
+    return None
+
+
+def _reader_menu_items_context(pub: dict, brand: str) -> list[dict]:
+    """One row per `READER_MENU_ITEMS` key for the Menu shortcuts fieldset:
+    checked = not in the artifact's `reader_menu_hidden` deny-list. Missing
+    or ``None`` (a backend that has not landed the column yet, or an
+    artifact predating it) means nothing is hidden."""
+    from src.artifacts.reader_menu import READER_MENU_ITEMS
+
+    hidden = set(pub.get("reader_menu_hidden") or [])
+    items = []
+    for key in READER_MENU_ITEMS:
+        group, _ = _READER_MENU_ITEM_META[key]
+        items.append(
+            {
+                "key": key,
+                "id": f"pd-menu-item-{key}",
+                "group": group,
+                "group_label": _READER_MENU_GROUP_LABELS[group],
+                "label": _reader_menu_item_label(key, brand),
+                "hint": _reader_menu_item_hint(key, pub=pub, brand=brand),
+                "checked": key not in hidden,
+            }
+        )
+    return items
+
+
 @router.get("/artifacts/{artifact_id}", response_class=HTMLResponse)
 async def artifact_detail_page(artifact_id: str, request: Request, user: dict = Depends(get_current_user)):
     """`/artifacts/{id}` — link block, versions, people & access,
@@ -15482,6 +15560,22 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
     if chat_switch and pub.get("chat_enabled") and user_may_start_chat(request.app, user):
         # The same URL the reader menu's "Ask Agnes" opens, by share id.
         ask_url = artifact_pages.ask_page_path(str(pub["share_id"]))
+    # "Incorporate into a new version" on an open comment (#2983): the door
+    # into the full "Discuss in Agnes" conversation, `/chat?artifact=<share
+    # id>` — the comments panel appends `&comment=<thread id>` per row and
+    # the chat page builds the request from that id alone. Offered only to
+    # an Editor (publishing a version is theirs), only when they could start
+    # that chat (the reader menu's own guard), and only while the artifact
+    # can still take a version — a final or trashed one cannot. Stamped as
+    # ONE attribute; the per-row button is the panel's, never the template's.
+    fold_url = None
+    if (
+        at_least(level, "manage")
+        and pub.get("status") not in ("final", "trashed")
+        and pub.get("share_id")
+        and user_may_start_chat(request.app, user)
+    ):
+        fold_url = f"/chat?artifact={quote(str(pub['share_id']), safe='')}"
 
     owner_label = (owner or {}).get("name") or (owner or {}).get("email") or pub["owner_user_id"]
     shared_with = _artifact_shared_with(svc.repo, pub["id"])
@@ -15575,6 +15669,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             "artifact_chat_switch": chat_switch,
             "chat_agent_options": chat_agent_options,
             "ask_url": ask_url,
+            "fold_url": fold_url,
             "author_slides": author_slides,
             "level": level,
             "versions": versions,
@@ -15626,6 +15721,14 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             # The cadence select's fixed choices; a stored value outside them
             # is still offered (and selected) rather than silently replaced.
             "cadence_choices": _ARTIFACT_CADENCE_CHOICES,
+            # For readers → Menu shortcuts: one row per `READER_MENU_ITEMS`
+            # key, checked/hint/label/grouping precomputed here (single
+            # source, see `_reader_menu_items_context`) rather than in the
+            # template. `decorated` (not `pub`) so a Reader never receives a
+            # manager-only field through this list either — none of the
+            # current keys are manager-only, but the source is the same
+            # redacted dict the rest of the page reads.
+            "reader_menu_items": _reader_menu_items_context(decorated, get_instance_brand_short() or "Agnes"),
         },
     )
 
@@ -15644,7 +15747,8 @@ _ASK_PAGE_CSP_BASE = "frame-ancestors 'none'; object-src 'none'; base-uri 'self'
 
 
 def _ask_page_csp(reader_origin: str) -> str:
-    return f"{_ASK_PAGE_CSP_BASE}; frame-src {reader_origin or "'none'"}"
+    frame_src = reader_origin or "'none'"
+    return f"{_ASK_PAGE_CSP_BASE}; frame-src {frame_src}"
 
 
 @router.get("/artifacts/{artifact_id}/ask", response_class=HTMLResponse)

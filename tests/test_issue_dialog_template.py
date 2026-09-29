@@ -40,9 +40,26 @@ class TestRailReportButton:
         html = resp.text
 
         assert 'id="rail-report-issue"' in html
-        assert 'aria-label="Report a problem"' in html
         assert "Report a problem" in html
-        assert 'id="rail-report-issue-menu"' in html
+        # ONE door, and it is in the `?` menu.
+        #
+        # There were two: a rail-foot <button aria-label="Report a problem"> and
+        # an `id="rail-report-issue-menu"` item in the ACCOUNT menu, the same
+        # control rendered twice onto the same dialog. The sidebar IA pass gave
+        # support a single home — the `?` in the bottom-left corner — and the
+        # duplicate went with it. If a second ever comes back, this is where it
+        # should fail.
+        assert 'id="rail-report-issue-menu"' not in html
+        # Counted inside the RAIL, which is where the duplication was: the
+        # dialog's own <h3> says "Report a problem" too, and that is the dialog
+        # naming itself, not a second way in.
+        rail = html.split('<nav class="rail', 1)[1].split("</nav>", 1)[0]
+        assert rail.count(">Report a problem<") == 1
+        panel = html.split('id="railHelpPanel"', 1)[1].split("</div>", 1)[0]
+        assert 'id="rail-report-issue"' in panel
+        # The accessible name is the button's own text now, not a duplicated
+        # `aria-label` — the foot row needed one because its label was hidden in
+        # the collapsed strip; a menu item's label is always on screen.
         assert 'id="issue-dialog"' in html
         assert "Include a screenshot of this page" in html
         # ...and no kind picker. Reporters chose it unreliably; the

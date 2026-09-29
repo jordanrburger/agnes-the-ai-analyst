@@ -10451,3 +10451,75 @@ def test_the_crawl_never_imports_the_admin_api():
         if re.match(r"\s*(from|import)\s+app\.api\.admin_sharepoint\b", line)
     ]
     assert offending == [], offending
+
+
+class TestShardEnqueueFencesOnACancelledParent:
+    """#2954 review: an admin cancel can land while `_enqueue_shard_plan` is
+    still enqueueing. The loop must stop creating shard jobs once the parent
+    has left `running`, sweep what it created after the cancel's own
+    cascade, and report the run as stopped."""
+
+    class _Recorder:
+        run_id = "er_parent1"
+
+        def mark_planned(self, shards_total):
+            self.shards_total = shards_total
+
+    def test_the_loop_stops_and_sweeps_once_the_parent_is_cancelled(self, crawl_env, monkeypatch):
+        _install_fake_state_store(monkeypatch, FakeStateStore())
+        jobs = FakeJobsRepo()
+        monkeypatch.setattr("src.repositories.jobs_repo", lambda: jobs)
+        checks = iter([False, True])  # open for shard 1, cancelled before shard 2
+        monkeypatch.setattr(crawler, "_parent_run_closed", lambda _pid: next(checks, True))
+        swept: List[str] = []
+        monkeypatch.setattr(
+            crawler, "cancel_shard_children", lambda cid, pid: swept.append(pid) or {"jobs_cancelled": 1}
+        )
+        shards = [{"scope_id": "s", "label": f"p{i}", "targets": [{"state_key": f"d:{i}"}]} for i in range(3)]
+
+        with pytest.raises(crawler.CrawlStopped):
+            crawler._enqueue_shard_plan(
+                "conn1",
+                shards,
+                {"connection_id": "conn1"},
+                recorder=self._Recorder(),
+                run_generation=None,
+                scope_set_hash="h",
+                signal="known",
+                min_modified=None,
+            )
+
+        assert len(jobs.enqueued) == 1
+        assert swept == ["er_parent1"]
+
+
+class TestCancelShardChildrenIsPerJob:
+    def test_one_failed_cancel_does_not_skip_its_siblings(self, monkeypatch):
+        class _Jobs:
+            def __init__(self):
+                self.cancelled = []
+
+            def list_by_idempotency_prefix(self, prefix, statuses=None):
+                return [
+                    {"id": f"j{i}", "kind": "corpus-extraction-shard", "payload_json": {"parent_run_id": "er_p"}}
+                    for i in range(3)
+                ]
+
+            def cancel(self, job_id, error=None):
+                if job_id == "j1":
+                    raise RuntimeError("transient db error")
+                self.cancelled.append(job_id)
+                return True
+
+        class _Runs:
+            def children_for(self, ids):
+                return {ids[0]: []}
+
+        jobs = _Jobs()
+        monkeypatch.setattr("src.repositories.jobs_repo", lambda: jobs)
+        monkeypatch.setattr("src.repositories.extraction_runs_repo", lambda: _Runs())
+
+        counts = crawler.cancel_shard_children("conn1", "er_p")
+
+        assert jobs.cancelled == ["j0", "j2"]
+        assert counts["jobs_cancelled"] == 2 and counts["jobs_failed"] == 1

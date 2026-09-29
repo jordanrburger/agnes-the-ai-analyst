@@ -10,6 +10,7 @@ id_on_postgres``: real router, PG-backed repository, no-op provider.
 
 from __future__ import annotations
 
+from datetime import UTC
 from unittest.mock import AsyncMock, MagicMock
 
 import pytest
@@ -334,6 +335,11 @@ def test_the_finder_takes_a_version_so_an_older_versions_session_is_found_again(
     # ordinary rule for every profile and not what this test is about.
     api["repo"].append_message(session_id=v2, role="user", content="about v2", sender_email=READER["email"])
     v3 = _post(api, {"artifact_id": "shr_cur", "version": 3}).json()["id"]
+    # Without a version: the newest conversation WITH a message (v2 — the
+    # empty v3 does not hide it, see `test_the_finder_prefers_…`); once v3
+    # has one it is the newest.
+    assert [r["id"] for r in _find(api, "shr_cur").json()] == [v2]
+    api["repo"].append_message(session_id=v3, role="user", content="about v3", sender_email=READER["email"])
     assert [r["id"] for r in _find(api, "shr_cur").json()] == [v3]
     assert [r["id"] for r in _find(api, "shr_cur", 3).json()] == [v3]
     assert [r["id"] for r in _find(api, "shr_cur", 2).json()] == [v2]
@@ -407,7 +413,7 @@ def test_open_in_full_chat_falls_back_to_the_persisted_tail_when_no_status_was_p
     persisted transcript decides. A user turn with no answer after it is a
     turn in flight — unless it is older than `chat.companion_copy_stale_
     after_seconds`, after which it is taken as abandoned and copied."""
-    from datetime import datetime, timedelta, timezone
+    from datetime import datetime, timedelta
 
     import app.api.chat as chat_mod
 
@@ -435,7 +441,7 @@ def test_open_in_full_chat_falls_back_to_the_persisted_tail_when_no_status_was_p
     with api["repo"]._messages_pg._engine.begin() as conn:
         conn.execute(
             sa.text("UPDATE chat_messages SET created_at = :at WHERE id = :id"),
-            {"at": datetime.now(timezone.utc) - timedelta(seconds=601), "id": stale.id},
+            {"at": datetime.now(UTC) - timedelta(seconds=601), "id": stale.id},
         )
     assert _open_full(api, companion_id).status_code == 201
     assert _open_full(api, companion_id).json()["messages_copied"] == 3
@@ -499,3 +505,145 @@ def test_a_copy_that_fails_midway_leaves_no_partial_conversation(api, monkeypatc
     after = {s.id for s in api["repo"].list_sessions(READER["email"])}
     assert after == before  # no half-copied discuss session left behind
     assert _open_full(api, companion_id).status_code == 201  # a retry starts clean
+
+
+# ---------------------------------------------------------------------------
+# The reader is leaving the companion: its runner is released to make room
+# ---------------------------------------------------------------------------
+
+
+def _cap_stub(monkeypatch, mgr, *, counted: tuple[str, ...], fits_after_release: bool):
+    """`create_session` refuses at the cap while nothing has been released,
+    naming `counted` as the sessions holding the slots; after a release it
+    goes through (or keeps refusing, when OTHER sessions hold the cap)."""
+    from app.chat.manager import ConcurrencyCapHit
+
+    real_create = mgr.create_session
+    kills: list[tuple] = []
+
+    async def _kill(chat_id, *, reason, revoke_preview_tokens=True):
+        kills.append((chat_id, reason, revoke_preview_tokens))
+
+    # The companion's runner lives on THIS gateway (the only case a release
+    # from here can free a slot).
+    monkeypatch.setattr(mgr, "is_live_here", lambda chat_id: chat_id in counted or not counted)
+
+    async def _create(*args, **kwargs):
+        if not kills or not fits_after_release:
+            raise ConcurrencyCapHit("user has 1 active sessions; cap = 1", active=1, cap=1, session_ids=counted)
+        return await real_create(*args, **kwargs)
+
+    monkeypatch.setattr(mgr, "kill", _kill)
+    monkeypatch.setattr(mgr, "create_session", _create)
+    return kills
+
+
+def test_open_in_full_chat_releases_the_companions_runner_when_it_holds_the_last_slot(api, monkeypatch):
+    """Found live: a reader with several conversations open hit the per-user
+    cap on the discuss session the copy creates — refused with
+    `concurrency_cap` although the one conversation they were leaving was
+    holding a slot. The companion's runner is released first (the row stays,
+    never archived, so the page can resume it) and the create is retried.
+    The companion carries a transcript, as one the page offers the button
+    on does."""
+    companion_id = _post(api, {"artifact_id": "shr_cur", "version": "latest"}).json()["id"]
+    rows = _seed_transcript(api, companion_id)
+    mgr = api["client"].app.state.chat_manager
+    kills = _cap_stub(monkeypatch, mgr, counted=(companion_id,), fits_after_release=True)
+    resp = _open_full(api, companion_id)
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["messages_copied"] == len(rows)
+    # Released narrowly: the row is never archived and the reader's data-app
+    # preview tokens are not revoked for leaving a companion.
+    assert kills == [(companion_id, "open_in_full_chat", False)]
+    row = api["repo"].get_session(companion_id)
+    assert row is not None and row.archived is False
+    assert resp.json()["id"] != companion_id
+    assert [a for a in api["state"]["audits"] if a["action"] == "chat.session.open_in_full_chat"]
+
+
+def test_open_in_full_chat_leaves_the_companion_alone_when_other_sessions_hold_the_cap(api, monkeypatch):
+    """The cap named OTHER conversations: releasing the companion would free
+    nothing, so it is left exactly as it was and the structured 429 is the
+    answer."""
+    companion_id = _post(api, {"artifact_id": "shr_cur", "version": "latest"}).json()["id"]
+    _seed_transcript(api, companion_id)
+    mgr = api["client"].app.state.chat_manager
+    kills = _cap_stub(monkeypatch, mgr, counted=("chat_other_1",), fits_after_release=True)
+    before = {s.id for s in api["repo"].list_sessions(READER["email"], include_profiled=True)}
+    resp = _open_full(api, companion_id)
+    assert resp.status_code == 429, resp.text
+    detail = resp.json()["detail"]
+    assert detail["kind"] == "concurrency_cap" and detail["open"] == 1 and detail["cap"] == 1
+    assert kills == []
+    assert {s.id for s in api["repo"].list_sessions(READER["email"], include_profiled=True)} == before
+
+
+def test_open_in_full_chat_retries_once_and_answers_429_when_the_release_did_not_make_room(api, monkeypatch):
+    """The companion held a slot (or the cap could not say — an empty
+    `session_ids` from the producer-side path), it was released, and the
+    retry still hit the cap: one release, one retry, the structured 429."""
+    companion_id = _post(api, {"artifact_id": "shr_cur", "version": "latest"}).json()["id"]
+    _seed_transcript(api, companion_id)
+    mgr = api["client"].app.state.chat_manager
+    kills = _cap_stub(monkeypatch, mgr, counted=(), fits_after_release=False)
+    resp = _open_full(api, companion_id)
+    assert resp.status_code == 429, resp.text
+    assert resp.json()["detail"]["kind"] == "concurrency_cap"
+    assert kills == [(companion_id, "open_in_full_chat", False)]
+    assert api["repo"].get_session(companion_id).archived is False
+
+
+def test_open_in_full_chat_does_not_release_a_companion_this_gateway_does_not_hold(api, monkeypatch):
+    """Review: the general kill path archives the row on the cross-gateway
+    branch and revokes preview tokens; the release here is only ever the
+    local runner. A companion counted by the cap but not live on this
+    gateway answers the 429 untouched."""
+    companion_id = _post(api, {"artifact_id": "shr_cur", "version": "latest"}).json()["id"]
+    _seed_transcript(api, companion_id)
+    mgr = api["client"].app.state.chat_manager
+    kills = _cap_stub(monkeypatch, mgr, counted=(companion_id,), fits_after_release=True)
+    monkeypatch.setattr(mgr, "is_live_here", lambda chat_id: False)
+    resp = _open_full(api, companion_id)
+    assert resp.status_code == 429, resp.text
+    assert kills == [] and api["repo"].get_session(companion_id).archived is False
+
+
+def test_the_finder_prefers_the_newest_conversation_that_has_a_message(api):
+    """ "New conversation" on the companion page drops the adoption and the
+    next Send creates a fresh session; a fresh session the server refused
+    before its first message (or one still being created) is EMPTY and
+    newer. On reload the page must get the conversation the reader was
+    actually having back, not an empty newer row — so the finder orders
+    rows with a message first, then newest; an only-empty row is still
+    found (there is nothing else to continue)."""
+    first = _post(api, {"artifact_id": "shr_cur", "version": 3}).json()["id"]
+    assert [r["id"] for r in _find(api, "shr_cur", 3).json()] == [first], "an only-empty row is still found"
+    api["repo"].append_message(session_id=first, role="user", content="q1", sender_email=READER["email"])
+    api["repo"].append_message(session_id=first, role="assistant", content="a1")
+    fresh = _post(api, {"artifact_id": "shr_cur", "version": 3}).json()["id"]
+    assert fresh != first
+    # Newer but empty: the conversation with messages wins.
+    assert [r["id"] for r in _find(api, "shr_cur", 3).json()] == [first]
+    assert api["repo"].find_profile_session(READER["email"], "artifact-companion", "shr_cur", version=3).id == first
+    # Once the fresh one has a message it is the newest conversation.
+    api["repo"].append_message(session_id=fresh, role="user", content="q2", sender_email=READER["email"])
+    assert [r["id"] for r in _find(api, "shr_cur", 3).json()] == [fresh]
+    # Neither row was archived or deleted by any of this.
+    assert api["repo"].get_session(first).archived is False and api["repo"].get_session(fresh).archived is False
+
+
+def test_open_in_full_chat_does_not_let_the_empty_session_sweep_archive_a_released_empty_companion(api, monkeypatch):
+    """Devin: releasing an EMPTY companion and retrying the create let
+    `create_session`'s empty-session sweep archive the very session being
+    copied. The source is excluded from that sweep for this create
+    (`keep_session_ids`), so it stays resumable — with nothing copied."""
+    companion_id = _post(api, {"artifact_id": "shr_cur", "version": "latest"}).json()["id"]
+    mgr = api["client"].app.state.chat_manager
+    kills = _cap_stub(monkeypatch, mgr, counted=(companion_id,), fits_after_release=True)
+    resp = _open_full(api, companion_id)
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["messages_copied"] == 0
+    assert kills == [(companion_id, "open_in_full_chat", False)]
+    row = api["repo"].get_session(companion_id)
+    assert row is not None and row.archived is False

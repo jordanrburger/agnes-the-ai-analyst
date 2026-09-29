@@ -197,6 +197,35 @@ def test_reader_menu_tag_carries_the_presentation_mode():
     assert 'data-presentation="off"' in tag
 
 
+def test_reader_menu_tag_carries_version_when_given():
+    """Spec §8.5 v2: the status block always names a version -- omitted from
+    the tag entirely (not just the attribute empty) when unknown."""
+    tag = pages.reader_menu_script_tag(SHARE, version=3)
+    assert 'data-version="3"' in tag
+    assert "data-version" not in pages.reader_menu_script_tag(SHARE)
+    assert "data-version" not in pages.reader_menu_script_tag(SHARE, version=None)
+
+
+def test_reader_menu_tag_carries_the_hide_list_space_joined():
+    """The tag renders whatever order the caller passes -- ordering the
+    stored deny-list is ``normalize_reader_menu_hidden``'s job, not this
+    plain rendering function's."""
+    tag = pages.reader_menu_script_tag(SHARE, hidden=["comment", "chat"])
+    assert 'data-hide="comment chat"' in tag
+
+
+def test_reader_menu_tag_omits_data_hide_when_empty():
+    assert "data-hide" not in pages.reader_menu_script_tag(SHARE)
+    assert "data-hide" not in pages.reader_menu_script_tag(SHARE, hidden=[])
+
+
+def test_reader_menu_tag_carries_manage_url_only_when_given():
+    tag = pages.reader_menu_script_tag(SHARE, manage_url="https://agnes.example.com/artifacts/pub_1")
+    assert 'data-manage="https://agnes.example.com/artifacts/pub_1"' in tag
+    assert "data-manage" not in pages.reader_menu_script_tag(SHARE, manage_url=None)
+    assert "data-manage" not in pages.reader_menu_script_tag(SHARE)
+
+
 def test_reader_menu_tag_discloses_readership_when_enabled():
     tag = pages.reader_menu_script_tag(SHARE, readership_enabled=True)
     assert 'data-readership="1"' in tag
@@ -262,9 +291,14 @@ def test_menu_has_present_item():
     assert "data-agnes-chrome" in js
 
 
-def test_menu_js_offers_discuss_in_agnes_only_when_the_attribute_is_present():
+def test_menu_js_offers_open_in_agnes_chat_only_when_the_discuss_attribute_is_present():
+    """Redesign (spec §8.5 v2): the menu shows ONE chat row, never the old
+    two near-identical entries. When only ``data-discuss`` is offered (no
+    ``data-ask``), its label is "Open in Agnes chat" -- the old "Discuss in
+    Agnes" wording is gone."""
     js = _code(STATIC / "reader-menu.js")
-    assert "Discuss in Agnes" in js
+    assert '"Open in " + brand + " chat"' in js
+    assert "Discuss in Agnes" not in js
     assert "data-discuss" in js
     # Defence in depth: only an http(s) URL from the attribute is ever used.
     assert 'discussUrl.indexOf("https:") !== 0 && discussUrl.indexOf("http:") !== 0' in js
@@ -276,11 +310,11 @@ def test_menu_js_discuss_link_has_no_target_blank():
     ``allow-popups-to-escape-sandbox``) inherits the sandbox in the new tab —
     origin null — so the Agnes chat it points at loads nothing. Same-tab
     navigation (no ``target`` at all) gives the new document its own headers
-    and no inherited sandbox, so "Discuss in Agnes" must navigate the top
+    and no inherited sandbox, so "Open in Agnes chat" must navigate the top
     document instead of opening a new tab."""
     js = _code(STATIC / "reader-menu.js")
-    discuss_section = js[js.index('"Discuss in Agnes"') :]
-    end = discuss_section.index("item(")
+    discuss_section = js[js.index('"Open in " + brand + " chat"') :]
+    end = discuss_section.index("groupRow(aiGroup, discussLink")
     discuss_section = discuss_section[:end]
     assert "_blank" not in discuss_section
     assert ".target" not in discuss_section
@@ -288,13 +322,15 @@ def test_menu_js_discuss_link_has_no_target_blank():
 
 def test_menu_js_offers_ask_agnes_only_when_the_attribute_is_present():
     js = _code(STATIC / "reader-menu.js")
-    assert "Ask Agnes" in js
+    assert '"Ask " + brand' in js
     assert "data-ask" in js
     # Same defence in depth as the discuss link: only an http(s) URL is used.
     assert 'askUrl.indexOf("https:") !== 0 && askUrl.indexOf("http:") !== 0' in js
-    # Offered before "Discuss in Agnes": the grounded companion is the
-    # closer answer to "what does this say"; Discuss is the wider tool.
-    assert js.index('"Ask Agnes"') < js.index('"Discuss in Agnes"')
+    # Ask wins over Discuss (one chat row, never two): the branch that builds
+    # "Ask Agnes" is the `if`, "Open in Agnes chat" is its `else if`.
+    assert js.index('"Ask " + brand') < js.index('"Open in " + brand + " chat"')
+    assert "if (askUrl) {" in js
+    assert "} else if (discussUrl) {" in js
 
 
 def test_menu_js_ask_link_has_no_target_blank():
@@ -302,10 +338,129 @@ def test_menu_js_ask_link_has_no_target_blank():
     tab opened from the sandboxed document inherits origin null, so "Ask
     Agnes" navigates the top document (spec §5.7, PM decision)."""
     js = _code(STATIC / "reader-menu.js")
-    ask_section = js[js.index('"Ask Agnes"') :]
-    ask_section = ask_section[: ask_section.index("item(")]
+    ask_section = js[js.index('"Ask " + brand') :]
+    ask_section = ask_section[: ask_section.index("groupRow(aiGroup, askLink")]
     assert "_blank" not in ask_section
     assert ".target" not in ask_section
+
+
+# -- the redesign (information hierarchy + first-time reader, spec §8.5 v2) -
+
+
+def test_menu_trigger_is_a_hamburger_not_a_question_mark():
+    """The trigger used to be a "?" glyph, which implies help. It is now a
+    hamburger (three plain bars, drawn with ``createElement`` -- no SVG
+    parsed from a string) with an unambiguous label."""
+    js = _code(STATIC / "reader-menu.js")
+    assert 'btn.setAttribute("aria-label", "Open document menu")' in js
+    assert 'btn.title = "Document menu"' in js
+    assert 'el("button", "pubmenu-btn", null)' in js
+    assert js.count('el("span", "pubmenu-bar", null)') == 3
+
+
+def test_menu_panel_header_is_document_menu_not_a_faq_question():
+    js = _code(STATIC / "reader-menu.js")
+    assert 'panel.setAttribute("aria-label", "Document menu")' in js
+    assert 'el("h2", null, "Document menu")' in js
+    assert "What can I do with this document?" not in js
+
+
+def test_menu_panel_has_a_close_button():
+    js = _code(STATIC / "reader-menu.js")
+    assert 'el("button", "pubmenu-close", "×")' in js
+    assert 'closeBtn.setAttribute("aria-label", "Close document menu")' in js
+    assert 'closeBtn.addEventListener("click"' in js
+
+
+def test_menu_has_a_status_block_that_is_never_hideable():
+    """The status block (version/draft-final, expiry, readership, view-as,
+    live-data freshness) has no `isHidden` guard anywhere in it -- an author
+    may hide shortcuts, never these disclosures."""
+    js = _code(STATIC / "reader-menu.js")
+    start = js.index('var status = el("div", "pubmenu-status")')
+    end = js.index("var actions = el(")
+    status_section = js[start:end]
+    assert "isHidden(" not in status_section
+    assert "Reads are recorded" in status_section
+    assert "Viewing as another person" in status_section
+    assert '"Version " + version' in status_section
+
+
+def test_menu_groups_are_read_and_ai():
+    js = _code(STATIC / "reader-menu.js")
+    assert 'group("Read")' in js
+    assert 'group("AI")' in js
+    assert "Version history" in js
+    assert "Versions and history" not in js
+    assert "Download Markdown" in js
+    assert "Read as Markdown" not in js
+    assert "Copy for an AI assistant" in js
+    assert "Share with an AI assistant" not in js
+
+
+def test_menu_removed_items_are_gone():
+    """Retired outright by the redesign: "Suggest changes" (developer
+    jargon, `agnes artifact comment --file`), the owner-facing "Hidden by
+    the owner?" footer, and the sign-out row (`/_signout` itself remains
+    reachable, just not linked from inside a document a reader might not
+    trust)."""
+    js = _code(STATIC / "reader-menu.js")
+    assert "Suggest changes" not in js
+    assert "agnes artifact comment" not in js
+    assert "Hidden by the owner" not in js
+    assert "Sign out of the reader host" not in js
+    assert "_signout" not in js
+    assert "Mark slides explicitly" not in js
+    assert "`slide` class" not in js
+
+
+def test_menu_hide_list_is_parsed_from_the_data_hide_attribute():
+    js = _code(STATIC / "reader-menu.js")
+    assert 'script.getAttribute("data-hide")' in js
+    assert "function isHidden(key)" in js
+    assert "hidden.indexOf(key) !== -1" in js
+
+
+def test_menu_primary_actions_row_uses_copy_link_and_comment_hide_keys():
+    js = _code(STATIC / "reader-menu.js")
+    assert 'isHidden("copy_link")' in js
+    assert 'isHidden("comment")' in js
+    assert 'el("button", "pubmenu-action", "Copy link")' in js
+    assert 'el("a", "pubmenu-action", "Comment")' in js
+
+
+def test_menu_read_group_rows_use_their_hide_keys():
+    js = _code(STATIC / "reader-menu.js")
+    assert 'isHidden("present")' in js
+    assert 'isHidden("versions")' in js
+    assert 'isHidden("markdown")' in js
+
+
+def test_menu_ai_group_rows_use_their_hide_keys():
+    js = _code(STATIC / "reader-menu.js")
+    assert 'isHidden("chat")' in js
+    assert 'isHidden("copy_for_ai")' in js
+
+
+def test_menu_manage_row_is_never_in_the_hide_vocabulary():
+    """ "Manage document" is gated purely on ``data-manage`` being present --
+    an author cannot hide their own manage entry point from themselves."""
+    js = _code(STATIC / "reader-menu.js")
+    manage_section = js[js.index("var footItems = []") : js.index("if (footItems.length)")]
+    assert 'isHidden("manage")' not in manage_section
+    assert "manageUrl" in manage_section
+    assert "Manage document" in manage_section
+
+
+def test_menu_manage_url_has_an_http_s_only_guard():
+    js = _code(STATIC / "reader-menu.js")
+    assert 'manageUrl.indexOf("https:") !== 0 && manageUrl.indexOf("http:") !== 0' in js
+
+
+def test_menu_has_a_tab_focus_loop():
+    js = _code(STATIC / "reader-menu.js")
+    assert 'panel.addEventListener("keydown"' in js
+    assert 'ev.key !== "Tab"' in js
 
 
 def test_ask_page_path_is_one_shape_for_every_surface():
@@ -482,7 +637,7 @@ def test_menu_present_item_absent_when_presentation_is_off():
     js = _code(STATIC / "reader-menu.js")
     assert "data-presentation" in js
     assert "presentationOff" in js
-    guarded = js.split("if (!presentationOff) {", 1)[1]
+    guarded = js.split('if (!presentationOff && !isHidden("present")) {', 1)[1]
     assert 'var presentBtn = el("button"' in guarded.split("\n  }", 1)[0]
 
 
@@ -725,12 +880,15 @@ def test_status_bar_has_a_polite_live_region_for_later_changes():
     assert "function announce(" in js
 
 
-def test_reader_menu_about_row_shows_valid_until_for_a_final_artifact_with_expiry():
+def test_reader_menu_status_block_shows_available_until_for_a_final_artifact_with_expiry():
     """The ONE place an artifact's expiry date is shown outside the status
-    bar's own warning/expired window (design 2026-09-25 §2)."""
+    bar's own warning/expired window (design 2026-09-25 §2). Redesign (spec
+    §8.5 v2): this now lives in the status block, worded "Available until
+    {date}" -- the old About-row "Valid until" wording is gone."""
     js = _code(STATIC / "reader-menu.js")
     assert 'pubStatus === "final" && expiresAt' in js
-    assert '" Valid until "' in js
+    assert '"Available until "' in js
+    assert "Valid until" not in js
     assert 'timeZone: "UTC"' in js
     assert "deadline.getTime() - 1" in js
 
@@ -1328,7 +1486,7 @@ def test_menu_tail_offers_discuss_only_to_a_reader_who_can_chat(monkeypatch, cha
 def test_menu_tail_offers_ask_agnes_under_the_discuss_guard_plus_the_chat_gates(
     monkeypatch, switch, chat_enabled, chat_grant, offered
 ):
-    """"Ask Agnes" (spec §5.7) is offered under the SAME guard as "Discuss in
+    """ "Ask Agnes" (spec §5.7) is offered under the SAME guard as "Discuss in
     Agnes" — a signed-in, non-view-as reader the agent could read for who may
     start a chat — AND the two chat gates: the instance switch
     ``artifacts.chat.enabled`` (read per call) and the artifact's own
@@ -1372,6 +1530,88 @@ def test_menu_tail_offers_ask_agnes_to_no_anonymous_or_view_as_reader(monkeypatc
     for ctx in (anonymous, view_as):
         tag = artifacts_reader._menu_tail(ctx, _chat_request()).decode()
         assert "data-ask" not in tag and "data-discuss" not in tag
+
+
+# -- _menu_tail: version / hidden / manage_url (spec §8.5 v2) ---------------
+
+
+def test_menu_tail_passes_the_shown_version_falling_back_to_head(monkeypatch):
+    from app.api import artifacts_reader
+    from app.artifacts import access
+
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: "read")
+    ctx = _granted_reader_ctx()
+    ctx.artifact["head_version"] = 4
+    # No `number` given (the head route): falls back to head_version.
+    tag = artifacts_reader._menu_tail(ctx, _chat_request()).decode()
+    assert 'data-version="4"' in tag
+    # A numbered route passes its own `number` through, not the head.
+    tag2 = artifacts_reader._menu_tail(ctx, _chat_request(), 2).decode()
+    assert 'data-version="2"' in tag2
+
+
+def test_menu_tail_reads_the_stored_hide_list_tolerantly(monkeypatch):
+    """An unknown key in the stored deny-list (a row retired since it was
+    saved, or a stray value) is dropped, not a reason to fail the response."""
+    from app.api import artifacts_reader
+    from app.artifacts import access
+
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: "read")
+    ctx = _granted_reader_ctx()
+    ctx.artifact["reader_menu_hidden"] = ["comment", "not-a-real-item", "chat"]
+    tag = artifacts_reader._menu_tail(ctx, _chat_request()).decode()
+    assert "data-hide" in tag
+    assert "not-a-real-item" not in tag
+    assert "comment" in tag
+    assert "chat" in tag
+
+
+def test_menu_tail_omits_data_hide_when_the_column_is_absent_or_empty(monkeypatch):
+    from app.api import artifacts_reader
+    from app.artifacts import access
+
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: "read")
+    ctx = _granted_reader_ctx()
+    # `reader_menu_hidden` simply absent from the row (pre-migration state).
+    tag = artifacts_reader._menu_tail(ctx, _chat_request()).decode()
+    assert "data-hide" not in tag
+    ctx.artifact["reader_menu_hidden"] = []
+    tag2 = artifacts_reader._menu_tail(ctx, _chat_request()).decode()
+    assert "data-hide" not in tag2
+
+
+def test_menu_tail_offers_manage_url_only_to_a_manager_not_view_as(monkeypatch):
+    from app.api import artifacts_reader
+    from app.artifacts import access
+    from app.artifacts.reader_auth import ReaderContext
+
+    origin = "https://agnes.example.com"
+    monkeypatch.setattr(artifacts_reader, "main_origin", lambda: origin)
+    # Discuss/Ask's own gate (`_agent_may_read`) also reads `effective_level`;
+    # pin it so this test exercises only the manage-url wiring.
+    monkeypatch.setattr(access, "effective_level", lambda user, pub: "manage")
+
+    pub = {
+        "id": "pub_1",
+        "share_id": SHARE,
+        "owner_user_id": "owner",
+        "visibility": "instance",
+        "status": "live",
+        "reader_menu": True,
+    }
+    manager = ReaderContext(
+        artifact=pub, actor={"id": "owner", "level": "manage"}, level="manage", user={"id": "owner"}
+    )
+    tag = artifacts_reader._menu_tail(manager, _chat_request()).decode()
+    assert f'data-manage="{origin}/artifacts/pub_1"' in tag
+
+    reader_only = ReaderContext(artifact=pub, actor={"id": "r", "level": "read"}, level="read", user={"id": "r"})
+    assert "data-manage" not in artifacts_reader._menu_tail(reader_only, _chat_request()).decode()
+
+    view_as_manager = ReaderContext(
+        artifact=pub, actor=manager.actor, level="manage", user=manager.user, read_only=True
+    )
+    assert "data-manage" not in artifacts_reader._menu_tail(view_as_manager, _chat_request()).decode()
 
 
 def test_menu_tail_offers_discuss_after_a_stale_google_group_resyncs(monkeypatch):
@@ -1461,26 +1701,53 @@ def test_ask_helper_never_reads_a_credential_or_parses_markup():
         assert forbidden not in js, f"ask-helper.js must not touch {forbidden}"
 
 
-def test_ask_helper_sends_nothing_until_the_parent_turns_text_mode_on():
-    """Mode is ``"off"`` until the parent says otherwise, and only ``"text"``
-    is a mode this helper knows: a selection made in any other mode posts
-    nothing at all."""
-    js = _code(STATIC / "ask-helper.js")
-    assert 'var mode = "off";' in js
-    assert 'if (mode !== "text") { return; }' in js
-    assert 'data.type === "ask-mode"' in js
-    # The parent's mode message is shape-checked to the two known values.
-    assert 'next === "off" || next === "text"' in js
+# Mode gating (Off posts nothing; a click posts only in Pick, a drag only in
+# Region; an unknown mode is Off; the overlay exists only in Region) and the
+# blank/tainted image errors are behaviour tests under node —
+# tests/test_ask_helper_behaviour_js.py.
 
 
 def test_ask_helper_bounds_every_field_it_posts():
     js = _code(STATIC / "ask-helper.js")
     assert "var MAX_EXACT = 2000;" in js
     assert "var CTX = 64;" in js
+    assert "var MAX_PICK_TEXT = 2000;" in js
+    assert "var MAX_REGION_TEXT = 4000;" in js
+    assert "var MAX_QUERY = 64;" in js
+    assert "var MAX_KEYS = 20;" in js
+    assert "var MAX_KEY = 200;" in js
+    assert "var MAX_QUERIES = 10;" in js
+    assert "var MAX_SECTION = 200;" in js
     assert 'post({ type: "ask-select", exact: exact, prefix: prefix, suffix: suffix });' in js
-    # Nothing else goes out: ready + one selection kind.
-    assert js.count("post({") == 2
+    assert "post(pickMessage({" in js
+    assert "post(regionMessage({" in js
     assert 'post({ type: "ask-ready" });' in js
+    assert 'post({ type: "ask-capture-start", id: id });' in js
+    # Nothing else goes out: ready, the capture announcement, and the three
+    # selection kinds — every one of the latter through a capping builder.
+    assert js.count("post(") == 5 + 1  # the five sends + the function itself
+    assert "ask-error" not in js and "spike" not in js
+
+
+def test_ask_helper_makes_no_image_of_any_kind():
+    """Chart picks carry the chart's series, label and value and the bound
+    data — never a picture: no canvas read-back, no serialiser, no `data:`
+    image. The overlay is a fixed div in this frame; Escape abandons a
+    drag."""
+    js = _code(STATIC / "ask-helper.js")
+    for forbidden in (
+        "toDataURL",
+        "getImageData",
+        "XMLSerializer",
+        "data:image/",
+        "cloneNode(true)",
+        "new Image(",
+        "image_error",
+        "images",
+    ):
+        assert forbidden not in js, forbidden
+    assert "position:fixed;inset:0;z-index:2147483647;cursor:crosshair" in js
+    assert 'if (e.key === "Escape" && dragFrom) { cancelDrag(); }' in js
 
 
 def test_ask_helper_shares_the_flatten_logic_with_review_helper():
@@ -1499,3 +1766,40 @@ def test_ask_helper_script_tag_escapes_the_origin():
         '<script src="/_static/ask-helper.js" data-origin="https://agnes.example.com&quot;&gt;&lt;script&gt;"></script>'
     )
     assert pages.ask_helper_script_tag("") == '<script src="/_static/ask-helper.js" data-origin=""></script>'
+
+
+def test_reader_menu_tag_carries_the_instance_brand():
+    """Devin review on #3022: the chat row and the AI hand-off text used to
+    say "Agnes" on a branded instance. The tag now carries the short brand
+    (escaped, omitted when empty) and the script reads it for both."""
+    tag = pages.reader_menu_script_tag("sharE1", brand='Acme "Data"')
+    assert 'data-brand="Acme &quot;Data&quot;"' in tag
+    assert "data-brand" not in pages.reader_menu_script_tag("sharE1")
+    js = _code(STATIC / "reader-menu.js")
+    assert 'script.getAttribute("data-brand")' in js
+    assert '" artifact. Read "' in js and 'brand + " artifact' in js
+    assert '"Ask " + brand' in js
+    assert '"Open in " + brand + " chat"' in js
+
+
+def test_menu_focus_loop_skips_controls_that_are_not_rendered():
+    """Devin review on #3022: a control kept in the DOM with ``hidden``
+    (Refresh data, the copy fallbacks) must not be a Tab-loop stop, and
+    Shift-Tab from the panel itself (where focus starts) must wrap."""
+    js = _code(STATIC / "reader-menu.js")
+    focusable = js[js.index("function focusable()") :]
+    focusable = focusable[: focusable.index("function setOpen")]
+    assert "getClientRects().length > 0" in focusable
+    assert "document.activeElement === panel" in js
+
+
+def test_menu_live_data_line_keeps_the_exact_refresh_time():
+    """Devin review on #3022: ``stale_seconds`` is as of the last manifest,
+    so the status line also shows the exact ``refreshed_at``."""
+    js = _code(STATIC / "reader-menu.js")
+    assert "info.oldest_refreshed_at || info.refreshed_at" in js
+    # ...the refresh time of the stalest query, so it never contradicts the
+    # age beside it when several queries refreshed at different times.
+    helper = _code(STATIC / "agnes-artifact.js")
+    assert "oldest_refreshed_at: stalest" in helper
+    assert "stalest = q.refreshed_at || null;" in helper

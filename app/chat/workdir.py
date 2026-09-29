@@ -274,6 +274,26 @@ def _prune_disabled_feature_skills(ws: Path) -> None:
             logger.warning("workdir: could not prune skill %s", skill_name, exc_info=True)
 
 
+def _ensure_workspace_provenance_rails(ws: Path) -> None:
+    """Append the ```sources contract to an operator-supplied workspace
+    ``CLAUDE.md`` that lacks it — best-effort, like every other step that
+    touches the template's files. A template with no ``CLAUDE.md`` at all is
+    left alone: that is the operator's choice, not a missing section."""
+    from app.chat.agent_profile import ensure_provenance_rails
+
+    claude_md = ws / "CLAUDE.md"
+    try:
+        if claude_md.is_symlink() or not claude_md.is_file():
+            return
+        text = claude_md.read_text(encoding="utf-8")
+        patched = ensure_provenance_rails(text)
+        if patched != text:
+            claude_md.write_text(patched, encoding="utf-8")
+            logger.info("workdir: appended provenance rails to the template CLAUDE.md")
+    except (OSError, UnicodeDecodeError):
+        logger.warning("workdir: could not append provenance rails to %s", claude_md, exc_info=True)
+
+
 def _safe_email_dir(email: str) -> str:
     """Email → directory-safe slug. Lowercase, replace non-[a-z0-9_-.@] with '_'."""
     return "".join(c if c.isalnum() or c in "._-@" else "_" for c in email.lower())
@@ -526,6 +546,11 @@ class WorkdirManager:
                 template_sha=status.template_sha,
             )
             template_sha = status.template_sha
+            # The operator's CLAUDE.md is authoritative for everything except
+            # the one contract the chat renderer depends on: without the
+            # ```sources section every answer with a figure reads "Sources —
+            # none declared". Appended only when missing.
+            _ensure_workspace_provenance_rails(ws)
         else:
             initialize_default_workspace(
                 ws,
@@ -543,7 +568,11 @@ class WorkdirManager:
                 try:
                     rendered = self._render_workspace_prompt(user_email)
                     if rendered and rendered.strip():
-                        (ws / "CLAUDE.md").write_text(rendered, encoding="utf-8")
+                        # An admin's editor-mode prompt replaces the shipped
+                        # template, and with it the ```sources section.
+                        from app.chat.agent_profile import ensure_provenance_rails
+
+                        (ws / "CLAUDE.md").write_text(ensure_provenance_rails(rendered), encoding="utf-8")
                         logger.info("workdir CLAUDE.md rendered from workspace-prompt: user=%s", user_email)
                 except Exception:
                     logger.exception(

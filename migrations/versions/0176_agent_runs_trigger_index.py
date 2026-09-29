@@ -21,16 +21,16 @@ which gets its own index rather than riding this one.
 
 PG-only, like the table (A3 PG-first ratchet): no `src/db.py` ladder step.
 
-Revision ID: 0172_agent_runs_trigger_index
-Revises: 0171_chat_profile_context
+Revision ID: 0176_agent_runs_trigger_index
+Revises: 0175_google_group_sync_state
 """
 
 from __future__ import annotations
 
 from alembic import op
 
-revision: str = "0172_agent_runs_trigger_index"
-down_revision: str | None = "0171_chat_profile_context"
+revision: str = "0176_agent_runs_trigger_index"
+down_revision: str | None = "0175_google_group_sync_state"
 branch_labels = None
 depends_on = None
 

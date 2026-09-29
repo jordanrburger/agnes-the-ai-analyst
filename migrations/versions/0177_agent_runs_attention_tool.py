@@ -11,8 +11,8 @@ as data: the first refused tool, nullable, written once at close.
 
 PG-only, like the table (A3 PG-first ratchet): no `src/db.py` ladder step.
 
-Revision ID: 0173_agent_runs_attention_tool
-Revises: 0172_agent_runs_trigger_index
+Revision ID: 0177_agent_runs_attention_tool
+Revises: 0176_agent_runs_trigger_index
 """
 
 from __future__ import annotations
@@ -20,8 +20,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0173_agent_runs_attention_tool"
-down_revision: str | None = "0172_agent_runs_trigger_index"
+revision: str = "0177_agent_runs_attention_tool"
+down_revision: str | None = "0176_agent_runs_trigger_index"
 branch_labels = None
 depends_on = None
 
