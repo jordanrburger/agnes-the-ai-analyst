@@ -30,7 +30,13 @@
   could not be created survives a refresh too, on the landing, until Resend
   creates the chat. **Restore** returns uploaded files to the attachment
   strip as chips (their lines taken out of the text), all or nothing like
-  the artifact chips.
+  the artifact chips. A conversation that holds a *Not sent* message is
+  never archived as empty by **New chat** or an agent switch, and reopens
+  as a thread; a file still uploading when the send failed is kept on the
+  message and saved again once it finishes (reload before that, and Resend
+  reports it as not uploaded); a Resend that fails while you are in
+  another conversation keeps the message in its own; a resent first
+  message shows its artifact chips again.
 - **The artifact companion keeps the explanation for a refused
   attachment.** The refusal's own sentence ("remove it and send again") was
   replaced a moment later by the generic "could not answer:

@@ -61,6 +61,10 @@ const drawn = [];
 function autosizeComposer() {}
 function _setComposerText(ta, value) { ta.value = value; }
 let currentChatId = 'c1';
+// I4: the empty-state/thread chrome a restore may switch; a thread with turns by default.
+let _sessionHasTurns = true;
+function hideCapabilities() {}
+function _markConversationStarted() {}
 const toasts = [];
 function showToast(text, kind, opts) { toasts.push([text, kind]); }
 const ChatAttachments = {
@@ -75,8 +79,8 @@ const currentUserEmail = 'me@example.com';
 const lastSeenSeqByChat = new Map();
 const console = { error: () => {}, warn: () => {}, log: (s) => process.stdout.write(String(s) + "\n") };
 const SAY = { undeliveredSubmit: 'UNDELIVERED' };
-function renderMessage(m) { drawn.push(m); const b = new El('article'); b.className = 'msg msg-user'; messages.appendChild(b); }
-const api = async () => [];
+function renderMessage(m) { const b = new El('article'); b.className = 'msg msg-user'; messages.appendChild(b); drawn.push({ ...m, el: b }); }
+let api = async () => [];
 function _stashDraftForSignIn() {}
 function handleExpiredSession() { return false; }
 const _bubble = () => new El('article');
@@ -574,7 +578,7 @@ def test_the_failure_is_announced_where_the_row_is_a_note_beside_it_or_a_toast_n
 const N = { sentence: "Agnes couldn't be reached just now. It is kept above as Not sent — Resend sends it again.", tone: 'error' };
 _announceNeverStarted({ outcome: 'shown', chatId: 'c1' }, N);
 _announceNeverStarted({ outcome: 'kept', chatId: 'c1' }, N);
-_announceNeverStarted({ outcome: 'stored', chatId: 'c1' }, N);
+_announceNeverStarted({ outcome: 'stored', chatId: 'c2' }, N);
 _announceNeverStarted({ outcome: 'stored', chatId: 'zzz' }, { sentence: 'x', tone: 'warn' });
 _announceNeverStarted({ outcome: 'stored', chatId: null }, N);
 console.log(JSON.stringify({ notes: notes.map((n) => [n.text, n.tone]), toasts }));
@@ -585,7 +589,7 @@ console.log(JSON.stringify({ notes: notes.map((n) => [n.text, n.tone]), toasts }
         ["Agnes couldn't be reached just now. It is kept above as Not sent — Resend sends it again.", "error"],
     ]
     assert out["toasts"] == [
-        ['Your message in "Quarterly numbers" was not sent — it is kept there as Not sent.', "error"],
+        ['Your message in "Other" was not sent — it is kept there as Not sent.', "error"],
         ["Your message in another conversation was not sent — it is kept there as Not sent.", "warn"],
         ["Your message on the new chat was not sent — it is kept there as Not sent.", "error"],
     ]

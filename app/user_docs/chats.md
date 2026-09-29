@@ -50,7 +50,11 @@ so, so a message you are already typing is never mixed up with it; if the
 attachments would not fit beside the ones you have staged (five artifacts
 or eight files per message), remove some first and press Restore again. The
 first message of a new chat is kept the same way when the chat could not be
-created — also across a page refresh — until Resend creates it. When you send into a
+created — also across a page refresh — until Resend creates it. A
+conversation that holds a *Not sent* message is never tidied away as empty
+by **New chat**. A file that was still uploading when the send failed stays
+on the message by name; if you reload before it finished, Resend tells you
+it did not upload, so attach it again. When you send into a
 conversation that is still reconnecting, your text stays in the message box,
 dimmed, with its attachments beside it, until the connection is back; if it
 does not come back, or you open another conversation meanwhile, everything

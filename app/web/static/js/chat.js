@@ -4800,6 +4800,7 @@ function _openConversationTitles(ids) {
  * by mistake costs the conversation. */
 async function _releaseEmptyCurrentSession() {
   if (!currentChatId || _sessionHasTurns || !_sessionEmptyConfirmed) return;
+  if (_sessionOwnsPendingRow(currentChatId)) return;
   const leaving = currentChatId;
   try {
     await api(`/api/chat/sessions/${leaving}/archived`, {
@@ -7220,6 +7221,27 @@ let _localSubmitPending = false;
  *  duplicate the id was meant to prevent. */
 const _pendingUndeliveredSubmits = new Map();
 
+/* The invariants of a "Not sent" row (#3028, round 7 — written down once
+ * after seven rounds of edge fixes; `tests/test_chat_submit_lifecycle_js.py`
+ * asserts them over the whole scenario matrix):
+ *
+ *   I1  A row belongs to exactly ONE owner key — a session id, or the landing
+ *       key while no chat exists — fixed when it is filed
+ *       (`_fileNeverStartedSubmit`, `_neverLeft`, the post-send entry).
+ *   I2  It is drawn only while its owner is on screen (`currentChatId`, null
+ *       for the landing); otherwise it waits in the owner's store for the
+ *       owner's next open.
+ *   I3  It is persisted on every change of its content — text, chips, files,
+ *       the refused flag — including an upload that finishes after the row
+ *       was filed (`_attachSubmitAttachments` re-persists on settle).
+ *   I4  A session that owns a row is never treated as empty: not archived by
+ *       "+ New chat" or an agent swap (`_sessionOwnsPendingRow`), and shown
+ *       in the thread chrome, not the empty-state dashboard, when reopened.
+ *   I5  A redrawn bubble always carries the row's chips and names its files.
+ *   I6  Resend never changes the owner — except a landing row, which moves
+ *       to the session that resend created.
+ */
+
 /** The tracker's entries for one conversation, kept in `sessionStorage` so a
  *  page refresh does not lose them (review on #2701, round 10): the
  *  next open of that conversation rehydrates them
@@ -7262,8 +7284,8 @@ function _persistPendingSubmits(chatId) {
  *  this page's memory only. */
 function _persistableAttachments(items) {
   return (Array.isArray(items) ? items : [])
-    .filter((a) => a && a.status === "ready" && a.path)
-    .map((a) => ({ uploadName: a.uploadName, path: a.path, kind: a.kind }));
+    .filter((a) => a && a.uploadName && (a.status === "ready" ? !!a.path : a.status === "uploading" || a.status === "failed"))
+    .map((a) => (a.status === "ready" ? { uploadName: a.uploadName, path: a.path, kind: a.kind } : { uploadName: a.uploadName, kind: a.kind, status: a.status }));
 }
 
 function _rehydratePendingSubmits(chatId) {
@@ -7285,7 +7307,13 @@ function _rehydratePendingSubmits(chatId) {
       unsent: !!r.unsent,
       ...(r.refused ? { refused: true } : {}),
       ...(Array.isArray(r.artifacts) && r.artifacts.length ? { artifacts: r.artifacts } : {}),
-      ...(Array.isArray(r.attachments) && r.attachments.length ? { attachments: r.attachments.map((a) => ({ ...a, status: "ready" })) } : {}),
+      // A file that was still uploading when the page went away is named on
+      // the row but cannot be sent (its bytes were this page's): kept as
+      // failed, so the row keeps its content and a Resend says the file did
+      // not upload rather than losing the message.
+      ...(Array.isArray(r.attachments) && r.attachments.length
+        ? { attachments: r.attachments.map((a) => (a.status === "uploading" || a.status === "failed" ? { ...a, path: null, status: "failed" } : { ...a, status: "ready" })) }
+        : {}),
     });
   }
 }
@@ -7336,6 +7364,14 @@ function _stashDraftForSignIn(chatId, { lost = [], typed = "", attachments = [],
 function _pendingSubmitsFor(chatId) {
   return [..._pendingUndeliveredSubmits.entries()].filter(([, p]) => p.chatId === chatId);
 }
+
+/** I4: whether `chatId` owns a not-sent row — the only copy of a message
+ *  the server never got. Such a session is not empty, whatever its history
+ *  says. */
+function _sessionOwnsPendingRow(chatId) {
+  return !!chatId && _pendingSubmitsFor(chatId).length > 0;
+}
+
 
 /** Show one tracked submit as NOT SENT: its bubble (the optimistic echo, or
  *  a fresh one when a reload wiped the transcript) gets a "Not sent" row
@@ -7532,7 +7568,17 @@ async function _resendUnsentSubmit(id) {
   if (Array.isArray(p.artifacts) && p.artifacts.length) _resendArtifacts.set(id, p.artifacts);
   if (Array.isArray(p.attachments) && p.attachments.length) _resendAttachments.set(id, p.attachments);
   await submitUserMessage(p.text, { echo: false, submitId: id, el: p.el, keepComposer: true });
-  if (_pendingUndeliveredSubmits.get(id) === p) _markUnsent(id, p);
+  if (_pendingUndeliveredSubmits.get(id) !== p) return;
+  // I2: back to "not sent" — drawn only while the owner is on screen. The
+  // reader may have opened another conversation during the wait (which
+  // wiped the bubble): then the row waits, marked, in the owner's store.
+  if ((p.chatId || null) === (currentChatId || null)) {
+    _markUnsent(id, p);
+  } else {
+    p.unsent = true;
+    p.el = null;
+    _persistPendingSubmits(p.chatId);
+  }
 }
 
 function _discardUnsentSubmit(id) {
@@ -7556,6 +7602,12 @@ function _restoreUndeliveredSubmits(chatId, { note = true, only = null } = {}) {
   const entries = _pendingSubmitsFor(chatId).filter(([id]) => !wanted || wanted.has(id));
   if (!entries.length) return;
   const fresh = entries.filter(([, p]) => !p.unsent).length;
+  // I4: an otherwise empty conversation that owns a row is shown as a
+  // thread, not as the empty-state dashboard the empty history put up.
+  if (!_sessionHasTurns) {
+    hideCapabilities();
+    _markConversationStarted();
+  }
   for (const [id, p] of entries) _markUnsent(id, p);
   if (note && fresh) renderSystemNote(SAY.undeliveredSubmit, "warn");
 }
@@ -7600,9 +7652,9 @@ function _fileNeverStartedSubmit(snapshot, { resend = false, createdChatId = nul
     el: null,
     afterMessageId: snapshot.afterMessageId || null,
     ...(arts.length ? { artifacts: arts } : {}),
-    ...(files.length ? { attachments: files } : {}),
   });
   _persistPendingSubmits(owner);
+  _attachSubmitAttachments(snapshot.submitId, files);
   if (owner !== currentChatId) return { outcome: "stored", chatId: owner };
   _restoreUndeliveredSubmits(owner, { only: snapshot.submitId, note: false });
   return { outcome: "shown", chatId: owner };
@@ -7615,7 +7667,9 @@ function _fileNeverStartedSubmit(snapshot, { resend = false, createdChatId = nul
  *  a row that was not there). Titles are user-authored — the toast is text. */
 function _announceNeverStarted(filed, { sentence, tone }) {
   const kind = tone === "error" ? "error" : "warn";
-  if (filed.outcome !== "stored") {
+  // Beside the row iff its owner is on screen (I2) — also for a resend
+  // whose wait the reader spent in another conversation.
+  if ((filed.chatId || null) === (currentChatId || null)) {
     renderSystemNote(sentence, kind);
     return;
   }
@@ -10616,6 +10670,7 @@ function prewarmSession(chatId) {
  *  reading the flag here always answered "unproven". */
 async function _releaseSwappedEmptySession(confirmedEmpty) {
   if (!currentChatId || !confirmedEmpty) return;
+  if (_sessionOwnsPendingRow(currentChatId)) return;
   const leaving = currentChatId;
   try {
     await api(`/api/chat/sessions/${leaving}/archived`, {
@@ -11080,7 +11135,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   const echoedBubble = drawEcho ? [...$("chat-messages").querySelectorAll(".msg.msg-user")].pop() || null : givenEl;
   // The chips the composer showed ride on the echo too (the persisted row
   // carries them server-composed; the echo is drawn before that exists).
-  if (echo && echoedBubble) _decorateArtifactChips(echoedBubble, pendingArtifacts);
+  if (drawEcho && echoedBubble) _decorateArtifactChips(echoedBubble, pendingArtifacts);
   // A submit that never leaves this tab AFTER its bubble is on screen and
   // the composer emptied — the readiness wait timing out, the socket gone
   // before the send, the send itself throwing — is tracked under its own id
@@ -11252,6 +11307,15 @@ function _attachSubmitAttachments(submitId, attachments) {
   if (!p || !files.length) return;
   p.attachments = files;
   _persistPendingSubmits(p.chatId);
+  // I3: a file still uploading is persisted as such; once it settles the row
+  // is persisted again, so a refresh after that keeps it ready.
+  for (const f of files) {
+    if (f.status === "uploading" && f.promise && typeof f.promise.finally === "function") {
+      f.promise.finally(() => {
+        if (_pendingUndeliveredSubmits.get(submitId) === p) _persistPendingSubmits(p.chatId);
+      });
+    }
+  }
 }
 
 /** A resubmit that carries artifacts (the onboarding gap resolver's card,

@@ -92,7 +92,7 @@ def _node(script: str) -> dict:
         # Round 13: the fatal exit ends the onboarding turn too.
         "const onboardingNoteTurnEnded = () => {};\n"
         "const opened = [];\n"
-        "let currentChatId = 'c1';\n"
+        "let currentChatId = 'c1';\nlet _sessionHasTurns = true;\nfunction hideCapabilities() {}\nfunction _markConversationStarted() {}\n"
         "let ws = null;\n"
         "const lastSeenSeqByChat = new Map();\n"
         "const console = { error: () => {} };\n"
@@ -487,6 +487,9 @@ def _run_ready_case(
     let _localSubmitPending = {json.dumps(local_submit_pending)};
     let _historyRecheckInFlight = null;
     let currentChatId = {json.dumps(current_chat_id)};
+    let _sessionHasTurns = true;
+    function hideCapabilities() {{}}
+    function _markConversationStarted() {{}}
     let _serverReadySettled = false;
     let resolveServerReady = null;
     const frame = {json.dumps(frame)};
@@ -829,7 +832,7 @@ def _run_undelivered(
         fetch_stub = f"async function api(url) {{ fetched.push(url); return {json.dumps(fetch_rows or [])}; }}\n"
     harness = (
         '"use strict";\n'
-        "let currentChatId = 'c1';\n"
+        "let currentChatId = 'c1';\nlet _sessionHasTurns = true;\nfunction hideCapabilities() {}\nfunction _markConversationStarted() {}\n"
         "const currentUserEmail = 'alice@x';\n" + _DOM_STUB + "const storage = new Map();\n"
         "const sessionStorage = { getItem: (k) => (storage.has(k) ? storage.get(k) : null),"
         " setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k) };\n"
@@ -1119,7 +1122,7 @@ def test_a_submit_sent_during_the_lookup_is_left_to_its_own_ack():
         pytest.skip("node not available")
     harness = (
         '"use strict";\n'
-        "let currentChatId = 'c1';\n"
+        "let currentChatId = 'c1';\nlet _sessionHasTurns = true;\nfunction hideCapabilities() {}\nfunction _markConversationStarted() {}\n"
         "const currentUserEmail = 'alice@x';\n" + _DOM_STUB + "const fetched = [];\n"
         "async function api(url) {\n"
         "  fetched.push(url);\n"
@@ -1160,7 +1163,7 @@ def test_a_lookup_that_returns_after_a_chat_switch_settles_nothing_on_screen():
     ):
         harness = (
             '"use strict";\n'
-            "let currentChatId = 'c1';\n"
+            "let currentChatId = 'c1';\nlet _sessionHasTurns = true;\nfunction hideCapabilities() {}\nfunction _markConversationStarted() {}\n"
             "const currentUserEmail = 'alice@x';\n" + _DOM_STUB + "const fetched = [];\n"
             "async function api(url) {\n"
             "  fetched.push(url);\n"
@@ -1500,7 +1503,7 @@ def test_reconnect_budget_exhausted_marks_the_submit_not_sent_and_notes():
         "const turnFlags = [];\n"
         "const setTurnInFlight = (on) => turnFlags.push(!!on);\n"
         "const opened = [];\n"
-        "let currentChatId = 'c1';\n"
+        "let currentChatId = 'c1';\nlet _sessionHasTurns = true;\nfunction hideCapabilities() {}\nfunction _markConversationStarted() {}\n"
         "let ws = null;\n"
         "const lastSeenSeqByChat = new Map();\n"
         "const console = { error: () => {} };\n"
@@ -1556,7 +1559,7 @@ def test_a_fatal_reconnect_answer_gives_the_pending_submits_up_too():
             "const setTurnInFlight = (on) => turnFlags.push(!!on);\n"
             "let turnEnded = 0;\n"
             "const onboardingNoteTurnEnded = () => { turnEnded += 1; };\n"
-            "let currentChatId = 'c1';\n"
+            "let currentChatId = 'c1';\nlet _sessionHasTurns = true;\nfunction hideCapabilities() {}\nfunction _markConversationStarted() {}\n"
             "let ws = null;\n"
             "const lastSeenSeqByChat = new Map();\n"
             "const console = { error: () => {} };\n"
@@ -1631,7 +1634,7 @@ def _run_error_case(frame_literal: str, *, copy_stub: str | None = None) -> dict
         pytest.skip("node not available")
     harness = (
         '"use strict";\n'
-        "let currentChatId = 'c1';\n"
+        "let currentChatId = 'c1';\nlet _sessionHasTurns = true;\nfunction hideCapabilities() {}\nfunction _markConversationStarted() {}\n"
         # The stopped-turn cases cancel the socket's first-token journey (#2951).
         "let ws = null;\n"
         + _DOM_STUB
@@ -1729,7 +1732,7 @@ def test_handle_frame_settles_a_submit_only_on_its_own_answer():
     ):
         harness = (
             '"use strict";\n'
-            "let currentChatId = 'c1';\n"
+            "let currentChatId = 'c1';\nlet _sessionHasTurns = true;\nfunction hideCapabilities() {}\nfunction _markConversationStarted() {}\n"
             + _DOM_STUB
             + _undelivered_submit_block()
             + "const bubble = _bubble('hello');\n"

@@ -65,6 +65,9 @@ def _run(state: dict) -> dict:
             # The only network call the sliced functions make is the archive
             # PUT that releases the session a swap abandons.
             "async function api(path, opts) { calls.released.push(path); }",
+            # I4 (#3028): the release helpers spare a session that owns a not-sent
+            # row; none of this file's scenarios has one.
+            "function _sessionOwnsPendingRow() { return false; }",
             f"const _agentsCache = {json.dumps(AGENTS)};",
             *[f"let {k} = {json.dumps(v)};" for k, v in state.items()],
             # A socket exists exactly when a session does — `openSession` is the
