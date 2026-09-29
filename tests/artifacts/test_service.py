@@ -2109,7 +2109,7 @@ def test_a_share_and_a_data_settings_change_cannot_both_pass_against_the_old_sta
     assert audience_covers(stored, [r["group_id"] for r in grants.rows])
 
 
-# -- Suggested questions (migration 0175, issue #2983) ---------------------
+# -- Suggested questions (migration 0176, issue #2983) ---------------------
 
 
 def test_chat_questions_normalise_trim_blank_and_duplicates():

@@ -159,7 +159,7 @@ class Artifact(Base):
     # default) is today's full menu. Hiding a shortcut is discoverability,
     # never access control.
     reader_menu_hidden: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
-    # -- migration 0175 -- an Editor's suggested questions for the companion
+    # -- migration 0176 -- an Editor's suggested questions for the companion
     # chat (issue #2983): a JSON list of short strings, NULL when none.
     # Validated by ``ArtifactsService.update_settings``, offered as one-click
     # chips on the Ask page and in a Discuss conversation.
