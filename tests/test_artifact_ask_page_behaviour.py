@@ -77,7 +77,7 @@ const toolbar = new El('div'); toolbar.className = 'ask-toolbar'; page.appendChi
 const frame = el('ask-frame', 'iframe'); const POSTED = [];
 frame.contentWindow = { postMessage(m) { POSTED.push(m); } };
 ['ask-frame-status', 'ask-transcript', 'ask-error', 'ask-selection', 'ask-selection-text', 'ask-selection-clear',
- 'ask-form', 'ask-composer', 'ask-send', 'ask-mode', 'ask-open-full', 'ask-open-full-btn'].forEach((id) => el(id));
+ 'ask-form', 'ask-composer', 'ask-send', 'ask-mode', 'ask-open-full', 'ask-open-full-btn', 'ask-new-conversation'].forEach((id) => el(id));
 /* As the template ships them: the chip and the full-chat slot start hidden. */
 IDS['ask-selection'].hidden = true; IDS['ask-open-full'].hidden = true;
 global.document = {
@@ -144,27 +144,38 @@ def _run(body: str, *, before: str = "") -> dict:
 
 
 def test_a_frame_selection_is_staged_only_while_select_mode_is_on():
+    """Select: Text is the DEFAULT (the PM found a page where highlighting
+    did nothing until a toggle was flipped odd) — the frame is told so on
+    `ask-ready` and a highlight stages a chip at once. Off still ignores
+    every frame message, and the toggle turns it off and on again."""
     out = _run(
         r"""
 (async () => {
   await settle();
+  message({ type: 'ask-ready' });
   message({ type: 'ask-select', exact: 'grew 12 %', prefix: 'the US ', suffix: ' year' });
+  const defaultStaged = { hidden: IDS['ask-selection'].hidden, text: IDS['ask-selection-text'].textContent };
+  IDS['ask-selection-clear'].listeners.click[0]({});
+  setMode('off');
+  message({ type: 'ask-select', exact: 'something else' });
   const offStaged = !IDS['ask-selection'].hidden || IDS['ask-selection-text'].textContent !== '';
   setMode('text');
   message({ type: 'ask-select', exact: 'grew 12 %', prefix: 'the US ', suffix: ' year' });
   const onStaged = { hidden: IDS['ask-selection'].hidden, text: IDS['ask-selection-text'].textContent };
   setMode('off');
   message({ type: 'ask-select', exact: 'something else' });
-  console.log(JSON.stringify({ offStaged, onStaged, afterOff: IDS['ask-selection-text'].textContent,
+  console.log(JSON.stringify({ defaultStaged, offStaged, onStaged, afterOff: IDS['ask-selection-text'].textContent,
     modes: POSTED.filter((m) => m.type === 'ask-mode').map((m) => m.mode) }));
 })();
 """
     )
+    assert out["defaultStaged"] == {"hidden": False, "text": "grew 12 %"}, "Text is the default"
     assert out["offStaged"] is False, "Select: Off must stage nothing, whatever the frame posts"
     assert out["onStaged"] == {"hidden": False, "text": "grew 12 %"}
     # Off again: the frame's message is ignored, the earlier chip stays as staged.
     assert out["afterOff"] == "grew 12 %"
-    assert out["modes"] == ["text", "off"]
+    # The `ask-ready` reply carries the default; then each toggle.
+    assert out["modes"] == ["text", "off", "text", "off"]
 
 
 def test_a_message_from_another_window_or_origin_is_ignored():
@@ -352,6 +363,44 @@ ROUTES.sessions = [{ id: 'old1', profile_context: { version: 2 } }];
     assert out["posted"] == [{"url": "/api/chat/sessions/old1/open-in-full-chat", "method": "POST"}]
     assert out["nav"] == ["/chat?session=new1"]
     assert out["slotHidden"] is False
+
+
+def test_open_in_full_chat_refusals_read_as_plain_copy_never_the_raw_kind():
+    """Found live: "Could not open this conversation in full chat
+    (concurrency_cap)." A known kind gets a sentence the reader can act on;
+    the raw kind in parentheses is kept only for an unknown one."""
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  const seen = [];
+  for (const [status, body] of [
+    [429, { detail: { kind: 'concurrency_cap', hint: 'user x has 3 active sessions; cap = 3', open: 3, cap: 3 } }],
+    [409, { detail: { error: 'companion_busy' } }],
+    [409, { detail: { error: 'artifact_chat_disabled' } }],
+    [500, { detail: { error: 'something_else' } }],
+  ]) {
+    ROUTES.openFull = { status, body };
+    IDS['ask-open-full-btn'].click();
+    await settle();
+    seen.push({ text: IDS['ask-error'].text(), hidden: IDS['ask-error'].hidden, btn: IDS['ask-open-full-btn'].disabled });
+  }
+  console.log(JSON.stringify({ seen, nav: NAV }));
+})();
+""",
+        before=_SVC_BEFORE
+        + r"""
+ROUTES.sessions = [{ id: 'old1', profile_context: { version: 2 } }];
+""",
+    )
+    assert out["nav"] == []
+    texts = [s["text"] for s in out["seen"]]
+    assert texts[0] == "You have too many conversations running at once. Close one (or wait a minute) and try again."
+    assert "concurrency_cap" not in texts[0]
+    assert "still being written" in texts[1] and "companion_busy" not in texts[1]
+    assert texts[2].startswith("This conversation is closed")
+    assert "(something_else)" in texts[3]
+    assert all(not s["hidden"] and not s["btn"] for s in out["seen"])
 
 
 # ---------------------------------------------------------------------------
@@ -578,6 +627,7 @@ ROUTES.create = { status: 409, body: { detail: { error: 'artifact_chat_disabled'
     assert out["failed"]["chip"] == "grew 12 %" and out["failed"]["chipHidden"] is False
     assert out["failed"]["busy"] is False and out["failed"]["err"] and out["failed"]["sockets"] == 0
     # Once the creation works, the same draft and chip go out, and are cleared.
+    assert len(out["sent"]) == 1 and isinstance(out["sent"][0].pop("client_msg_id"), str)
     assert out["sent"] == [
         {
             "type": "user_msg",
@@ -586,3 +636,258 @@ ROUTES.create = { status: 409, body: { detail: { error: 'artifact_chat_disabled'
         }
     ]
     assert out["composer"] == "" and out["chipHidden"] is True
+
+
+def test_a_refusal_after_a_reload_shows_the_limit_and_gives_the_draft_and_chip_back():
+    """Found live: after a reload that adopted the companion session, a send
+    the server refused before persisting it (a sender limit) left the
+    composer cleared with nothing to show for it. Real service, scripted
+    socket: restore → connect → send → the manager's `error` (daily_budget)
+    and the route's nack (sender_limit, naming the submit). The error box
+    reads the specific limit, the bubble that stood for the undelivered
+    message is gone, the draft and the staged chip are back, and the
+    composer is usable."""
+    out = _run_real(
+        r"""
+(async () => {
+  await settle();
+  const ws = SOCKETS[0]; ws.open(); await settle();
+  ws.frame({ type: 'ready', turn_in_flight: false }); await settle();
+  setMode('text');
+  message({ type: 'ask-select', exact: 'grew 12 %' });
+  IDS['ask-composer'].value = 'Why did it grow?';
+  IDS['ask-form'].listeners.submit[0]({ preventDefault() {} });
+  await settle();
+  const afterSend = { composer: IDS['ask-composer'].value, chipHidden: IDS['ask-selection'].hidden, transcript: transcriptText() };
+  ws.frame({ type: 'error', kind: 'daily_budget', message: 'Daily spend cap of $10.00 reached. Try again tomorrow.' });
+  ws.frame({ type: 'user_message_nack', client_msg_id: ws.sent[0].client_msg_id, reason: 'sender_limit' });
+  await settle();
+  console.log(JSON.stringify({ afterSend, sent: ws.sent.length, composer: IDS['ask-composer'].value,
+    chip: IDS['ask-selection-text'].textContent, chipHidden: IDS['ask-selection'].hidden,
+    transcript: transcriptText(), errBox: IDS['ask-error'].text(), errHidden: IDS['ask-error'].hidden,
+    controls: controls() }));
+})();
+""",
+        before=_SVC_BEFORE,
+    )
+    assert out["afterSend"]["composer"] == "" and out["afterSend"]["chipHidden"] is True
+    assert "Why did it grow?" in out["afterSend"]["transcript"]
+    assert out["sent"] == 1
+    assert "Today's chat spending limit" in out["errBox"] and out["errHidden"] is False
+    assert "earlier question" in out["transcript"] and "Why did it grow?" not in out["transcript"]
+    assert out["composer"] == "Why did it grow?"
+    assert out["chip"] == "grew 12 %" and out["chipHidden"] is False
+    assert out["controls"] == {"composer": False, "send": False, "openFull": False, "slotHidden": False}
+
+
+def test_a_turn_after_a_reload_renders_the_question_and_the_answer_after_the_restored_rows():
+    """Real service, the paged messages route, a scripted socket: restore →
+    connect → ready → send → the server's ack, tokens, answer and done. The
+    question and the answer are drawn AFTER the restored rows, the stream is
+    shown while it runs, and the controls come back. Pinned on the rendered
+    transcript, not on the state."""
+    out = _run_real(
+        r"""
+(async () => {
+  await settle();
+  const ws = SOCKETS[0]; ws.open(); await settle();
+  ws.frame({ type: 'ready', turn_in_flight: false }); await settle();
+  IDS['ask-composer'].value = 'Why did it grow?';
+  IDS['ask-form'].listeners.submit[0]({ preventDefault() {} });
+  await settle();
+  const afterSend = { transcript: transcriptText(), composer: IDS['ask-composer'].value, sockets: SOCKETS.length, sent: ws.sent.length };
+  ws.frame({ type: 'user_message_ack', client_msg_id: ws.sent[0].client_msg_id, message_id: 'm10' });
+  ws.frame({ type: 'token', text: 'Because ' });
+  ws.frame({ type: 'token', text: 'enterprise.' });
+  await settle();
+  const streaming = transcriptText();
+  ws.frame({ type: 'assistant_message', content: 'Because enterprise.' });
+  ws.frame({ type: 'done' });
+  await settle();
+  console.log(JSON.stringify({ afterSend, streaming, transcript: transcriptText(), controls: controls(), err: STATE().err, errHidden: IDS['ask-error'].hidden }));
+})();
+""",
+        before=_SVC_BEFORE
+        + r"""
+ROUTES.messages = [];
+ROUTES.pages = { '': { messages: [{ role: 'user', content: 'earlier question' }], next_cursor: 'c1' },
+                 'c1': { messages: [{ role: 'assistant', content: 'earlier answer' }], next_cursor: null } };
+""",
+    )
+    assert out["afterSend"] == {
+        "transcript": "earlier question|earlier answer|Why did it grow?|Thinking…",
+        "composer": "",
+        "sockets": 1,
+        "sent": 1,
+    }, "the send rides the adopted session's socket and the question is drawn after the restored rows"
+    assert out["streaming"] == "earlier question|earlier answer|Why did it grow?|Because enterprise."
+    assert out["transcript"] == "earlier question|earlier answer|Why did it grow?|Because enterprise."
+    assert out["controls"] == {"composer": False, "send": False, "openFull": False, "slotHidden": False}
+    assert out["err"] is None and out["errHidden"] is True
+
+
+def test_one_row_the_markdown_renderer_cannot_draw_does_not_blank_the_page():
+    """`render()` empties the transcript before redrawing it; a row whose
+    Markdown rendering throws used to leave it empty — no rows, no error
+    box, controls never repainted — which reads exactly like "nothing
+    happened". The bad row falls back to its plain text; everything else,
+    the error box and the controls are drawn."""
+    out = _run_real(
+        r"""
+(async () => {
+  await settle();
+  const ws = SOCKETS[0]; ws.open(); await settle();
+  ws.frame({ type: 'ready', turn_in_flight: false }); await settle();
+  IDS['ask-composer'].value = 'Why did it grow?';
+  IDS['ask-form'].listeners.submit[0]({ preventDefault() {} });
+  await settle();
+  ws.frame({ type: 'assistant_message', content: 'BOOM <table>' });
+  ws.frame({ type: 'done' });
+  await settle();
+  const afterAnswer = { transcript: transcriptText(), controls: controls() };
+  ws.frame({ type: 'error', kind: 'engine_error', message: 'later failure' });
+  await settle();
+  console.log(JSON.stringify({ afterAnswer, transcript: transcriptText(), errBox: IDS['ask-error'].text(), errHidden: IDS['ask-error'].hidden, controls: controls() }));
+})();
+""",
+        before=_SVC_BEFORE
+        + r"""
+global.AgnesIssueMarkdown = { render: (t) => { if (t.indexOf('BOOM') >= 0) throw new TypeError('renderer bug'); const e = new El('div'); e.textContent = t; return e; } };
+""",
+    )
+    assert out["afterAnswer"]["transcript"] == "earlier question|earlier answer|Why did it grow?|BOOM <table>"
+    assert out["afterAnswer"]["controls"] == {"composer": False, "send": False, "openFull": False, "slotHidden": False}
+    assert out["transcript"] == "earlier question|earlier answer|Why did it grow?|BOOM <table>"
+    assert "later failure" in out["errBox"] and out["errHidden"] is False
+
+
+def test_new_conversation_drops_the_adoption_and_the_next_send_starts_a_fresh_session():
+    """The page restores the reader's latest conversation for the version
+    by design; "New conversation" is the way to start over without the
+    server refusing the old one. Enabled once a conversation is adopted or
+    started and no turn is in flight; it drops the adoption exactly as the
+    refusal's "Start a new conversation" does — the old session is neither
+    archived nor deleted — and the next Send creates a fresh companion."""
+    out = _run_real(
+        r"""
+(async () => {
+  await settle();
+  const ws = SOCKETS[0]; ws.open(); await settle();
+  ws.frame({ type: 'ready', turn_in_flight: false }); await settle();
+  const btn = IDS['ask-new-conversation'];
+  const adopted = { disabled: btn.disabled, transcript: transcriptText() };
+  btn.click(); await settle();
+  const afterNew = { disabled: btn.disabled, transcript: transcriptText(), session: STATE().session, openFullHidden: IDS['ask-open-full'].hidden,
+    socketClosed: ws.readyState === 3 };
+  IDS['ask-composer'].value = 'Start again';
+  IDS['ask-form'].listeners.submit[0]({ preventDefault() {} });
+  await settle();
+  const ws2 = SOCKETS[SOCKETS.length - 1]; ws2.open(); await settle();
+  const duringTurn = { disabled: btn.disabled };
+  ws2.frame({ type: 'assistant_message', content: 'Fresh answer' }); ws2.frame({ type: 'done' }); await settle();
+  console.log(JSON.stringify({ adopted, afterNew, created: FETCHES.filter((f) => f.url === '/api/chat/sessions' && f.method === 'POST').length,
+    deletes: FETCHES.filter((f) => f.method === 'DELETE' || f.url.indexOf('archived') >= 0).length,
+    sent: ws2.sent.map((f) => f.text), transcript: transcriptText(), duringTurn, after: { disabled: btn.disabled, session: STATE().session && STATE().session.id } }));
+})();
+""",
+        before=_SVC_BEFORE,
+    )
+    assert out["adopted"] == {"disabled": False, "transcript": "earlier question|earlier answer"}
+    assert out["afterNew"]["disabled"] is True and out["afterNew"]["session"] is None
+    assert out["afterNew"]["openFullHidden"] is True and out["afterNew"]["socketClosed"] is True
+    assert "Ask about what you see" in out["afterNew"]["transcript"] and "earlier" not in out["afterNew"]["transcript"]
+    assert out["created"] == 1 and out["deletes"] == 0
+    assert out["sent"] == ["Start again"]
+    assert out["duringTurn"]["disabled"] is True
+    assert out["transcript"] == "Start again|Fresh answer"
+    assert out["after"] == {"disabled": False, "session": "fresh1"}
+
+
+# ---------------------------------------------------------------------------
+# Review round: restored rows with attached artifacts; staging needs a gesture
+# ---------------------------------------------------------------------------
+
+
+def _attached_row(question: str, grounded: bool = False) -> str:
+    from app.chat.artifact_attachments import AttachedArtifact, render_attached
+    from app.chat.artifact_selection import GroundedSelection, Selection, render_grounded
+
+    inner = render_grounded(GroundedSelection(Selection("grew 12 %"), 2, True, 1), question) if grounded else question
+    return render_attached([AttachedArtifact("shr_a", "art_a", 3, "Quarterly report <b>x</b>")], inner)
+
+
+def test_a_restored_row_with_attached_artifacts_shows_chips_and_the_question_never_the_block():
+    """A companion row can carry the "Attached artifacts" block (attachable
+    from /chat, where companion rows are listed): restore splits it first —
+    the chips as text, then the grounded quote if any, then the question —
+    never the instruction lines, the fence or the JSON."""
+    rows = [
+        {"role": "user", "content": _attached_row("Summarize it.")},
+        {"role": "assistant", "content": "Sure."},
+        {"role": "user", "content": _attached_row("Why did it grow?", grounded=True)},
+    ]
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  const rows = IDS['ask-transcript'].children.map((c) => ({ text: c.text(), chips: c.querySelectorAll('.ask-msg__artifact').map((e) => e.text()),
+    quote: c.querySelectorAll('.ask-msg__quote').map((e) => e.text()) }));
+  console.log(JSON.stringify({ rows }));
+})();
+""",
+        before=f"ROUTES.sessions = [{{ id: 'old1', profile_context: {{ version: 2 }} }}];\nROUTES.messages = {json.dumps(rows)};\n",
+    )
+    assert [r["chips"] for r in out["rows"]] == [
+        ["Quarterly report <b>x</b> · v3"],
+        [],
+        ["Quarterly report <b>x</b> · v3"],
+    ]
+    assert out["rows"][2]["quote"] == ["grew 12 %"]
+    for r in out["rows"]:
+        assert "UNTRUSTED_ARTIFACT_CONTENT" not in r["text"] and "artifact_read" not in r["text"]
+    assert out["rows"][0]["text"].endswith("Summarize it.") and out["rows"][2]["text"].endswith("Why did it grow?")
+
+
+def test_a_frame_selection_is_staged_only_on_a_real_user_gesture():
+    """Select: Text is the default, so the frame's `ask-select` is accepted
+    while the mode is on — but the frame runs the author's code, which can
+    post one at any moment and, since `stage()` replaces the chip, swap
+    what the reader is about to send. Staging is gated on user activation
+    (a highlight is a gesture; activation in the child frame propagates to
+    this page): with `navigator.userActivation` supported, no activation
+    means nothing is staged and nothing replaced; without support, the
+    first selection stages and a later one never silently replaces it."""
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  const activation = { isActive: false };
+  Object.defineProperty(global, 'navigator', { value: { userActivation: activation }, configurable: true, writable: true });
+  message({ type: 'ask-select', exact: 'forged while idle' });
+  const idle = IDS['ask-selection-text'].textContent;
+  activation.isActive = true;
+  message({ type: 'ask-select', exact: 'grew 12 %' });
+  const gesture = IDS['ask-selection-text'].textContent;
+  activation.isActive = false;
+  message({ type: 'ask-select', exact: 'swapped without a gesture' });
+  const notSwapped = IDS['ask-selection-text'].textContent;
+  activation.isActive = true;
+  message({ type: 'ask-select', exact: 'replaced on a gesture' });
+  const swappedOnGesture = IDS['ask-selection-text'].textContent;
+  /* No support: the first selection stages; a second never replaces it. */
+  Object.defineProperty(global, 'navigator', { value: {}, configurable: true, writable: true });
+  IDS['ask-selection-clear'].listeners.click[0]({});
+  message({ type: 'ask-select', exact: 'first without support' });
+  const firstUnsupported = IDS['ask-selection-text'].textContent;
+  message({ type: 'ask-select', exact: 'second without support' });
+  const secondUnsupported = IDS['ask-selection-text'].textContent;
+  console.log(JSON.stringify({ idle, gesture, notSwapped, swappedOnGesture, firstUnsupported, secondUnsupported }));
+})();
+"""
+    )
+    assert out["idle"] == ""
+    assert out["gesture"] == "grew 12 %"
+    assert out["notSwapped"] == "grew 12 %"
+    assert out["swappedOnGesture"] == "replaced on a gesture"
+    assert out["firstUnsupported"] == "first without support"
+    assert out["secondUnsupported"] == "first without support"
