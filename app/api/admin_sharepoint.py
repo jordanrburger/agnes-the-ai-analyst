@@ -1466,6 +1466,21 @@ async def browse_tree(
                     ),
                 },
             ) from exc
+        if exc.status_code == 403 and site_id and not drive_id:
+            # Listing a NAMED site's drives: under Sites.Selected a 403 here
+            # is that site's missing grant — the same verdict as the by-URL
+            # case above, and what "Test connection" keys on to tell a
+            # revoked grant from an outage (#2952).
+            raise HTTPException(
+                status_code=502,
+                detail={
+                    "error": "sharepoint_site_not_granted",
+                    "message": (
+                        "Graph refused this site (HTTP 403): the app registration has no grant on it. "
+                        "Grant the app access to this site (Sites.Selected)."
+                    ),
+                },
+            ) from exc
         if exc.status_code == 403 and not site_id and not drive_id:
             raise HTTPException(
                 status_code=502,

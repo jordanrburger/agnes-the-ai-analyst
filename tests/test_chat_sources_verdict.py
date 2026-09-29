@@ -12,6 +12,8 @@ path is one case; the ways it can be wrong are the rest.
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 import pytest
 
 from app.chat.sources import (
@@ -188,7 +190,10 @@ class TestTheManagerFeedsTheVerdictRealToolCalls:
         # stamp fails the invariant it breaks and not this slice. Bumped from
         # 6000 for the prior-session tool history fold (TEAG-216), which
         # reads `self._repo.list_messages` before the verdict is computed.
-        return src[i : i + 7000]
+        # Bumped again to 11000 for the artifact sources + conversation strip
+        # stamp (#2983) and its co-session identity note, which sit between
+        # the verdict and the fan-out.
+        return src[i : i + 11000]
 
     def test_the_verdict_is_fed_from_the_turn_buffer(self):
         block = self._stamp_block()
@@ -268,6 +273,28 @@ class TestTheManagerFeedsTheVerdictRealToolCalls:
         assert block.index("self._repo.list_recent_messages(live.chat_id)") < block.index('frame["sources"] ='), (
             "prior activity must be gathered before the verdict is computed, not after"
         )
+
+    def test_artifact_sources_and_roles_are_stamped_after_the_verdict_and_before_the_fan_out(self):
+        """#2983: the artifact chips and the conversation strip are derived
+        from the same `parts` the verdict is judged on, resolved for the
+        session owner, and stamped on the SAME frame before `_broadcast` —
+        so every sink, and a later reload, see one answer."""
+        src = self.SOURCE.read_text(encoding="utf-8")
+        i = src.index('frame["sources"] = sources_verdict(')
+        j = src.index("await self._broadcast(live, frame)", i)
+        block = src[i:j]
+        assert 'attach_artifact_sources(frame["sources"], turn_parts, identity, cache=cache)' in block
+        assert 'frame["artifacts"] = conversation_artifacts(' in block
+        assert "prior_parts" in block, "the strip is the whole conversation, not this turn alone"
+        assert "profile_subject_id" in block, "the session's own subject is listed as discussed"
+        # Review on PR E / Devin on #3017: one frame reaches every sink, so
+        # the artifacts resolve for the SESSION'S identity — the co-drive
+        # intersection, a scoped agent's authority — never the owner alone;
+        # `content_principal` answers the owner only for a plain solo
+        # session, and an unresolvable identity delivers nothing.
+        assert "content_principal(session_row, owner) if owner else None" in block
+        assert "is_co_session" not in block, "every narrowed session kind, not only co-sessions"
+        assert "if identity is not None:" in block
 
 
 class TestPushSinksDoNotShowTheRawFence:
@@ -980,3 +1007,65 @@ class TestAGlossaryTermIsEvidenceNotAnAssumption:
             fence = section[section.index("```sources") :]
             fence = fence[: fence.index("```", 3)]
             assert "glossary:" in fence, f"{name}'s example does not show a glossary line"
+
+
+class TestAnArtifactIsAClaimKind:
+    """#2983: an answer built from an artifact cited it as an opaque id in
+    inline code and the row read "none declared". The derived claim
+    (``app/chat/artifact_sources.py``) is the fix; this is the vocabulary
+    side — a model that DOES write ``artifact: <ref>`` is parsed and checked
+    rather than ignored, and the kind stays out of ``VERIFIABLE_KINDS`` so
+    the citation panel and the next-actions memory keep their contract."""
+
+    READ_CALLS: ClassVar[list[dict]] = [
+        {"tool": "mcp__agnes__artifact_read", "args": {"artifact_id": "shr_1", "version": 2}},
+    ]
+    READ_RESULTS: ClassVar[list[str]] = [
+        '{"artifact_id": "art1", "version": 2, "title": "Infra cost, last 6 months", "content": "…"}'
+    ]
+
+    def test_an_artifact_line_parses(self):
+        (c,) = parse_claims("artifact: `shr_1`")
+        assert c == SourceClaim(kind="artifact", ref="shr_1")
+
+    def test_an_artifact_cited_by_the_ref_the_call_used_verifies(self):
+        v = verdict(_answer("artifact: shr_1"), self.READ_CALLS, self.READ_RESULTS)
+        assert [(c.kind, c.verified) for c in v.claims] == [("artifact", True)]
+
+    def test_an_artifact_cited_by_its_title_is_not_verified_by_a_result(self):
+        """Review on PR E: substring containment over every tool RESULT let
+        an `artifact_list` result verify any listed title (and `artifact:
+        a` verify against anything). A declared line is checked against
+        the ARGUMENTS of artifact tool calls only — the ids and share ids
+        the agent actually passed — with a floor on the ref's length."""
+        v = verdict(_answer("artifact: Infra cost, last 6 months"), self.READ_CALLS, self.READ_RESULTS)
+        assert v.claims[0].verified is False
+
+    def test_a_tiny_ref_never_verifies(self):
+        calls = [{"tool": "mcp__agnes__artifact_read", "args": {"artifact_id": "a"}}]
+        v = verdict(_answer("artifact: a"), calls, ['{"data": [{"title": "a"}]}'])
+        assert v.claims[0].verified is False
+
+    def test_a_listing_result_verifies_nothing(self):
+        calls = [{"tool": "mcp__agnes__artifact_list", "args": {"q": "shr_1"}}]
+        v = verdict(_answer("artifact: shr_1"), calls, ['{"data": [{"share_id": "shr_1"}]}'])
+        assert v.claims[0].verified is False
+
+    def test_a_cli_read_verifies_the_ref_it_was_given(self):
+        calls = [{"tool": "Bash", "args": {"command": "agnes artifact read shr_1 --version 2"}}]
+        v = verdict(_answer("artifact: shr_1"), calls, [])
+        assert v.claims[0].verified is True
+
+    def test_an_artifact_nothing_read_is_unverified(self):
+        v = verdict(_answer("artifact: shr_other"), self.READ_CALLS, self.READ_RESULTS)
+        assert v.claims[0].verified is False
+
+    def test_the_kind_is_derived_not_verifiable(self):
+        from app.chat.sources import CLAIM_KINDS, DERIVED_KINDS, VERIFIABLE_KINDS
+
+        assert "artifact" in DERIVED_KINDS and "artifact" not in VERIFIABLE_KINDS
+        assert CLAIM_KINDS == VERIFIABLE_KINDS | DERIVED_KINDS | {"assumption"}
+
+    def test_an_artifact_claim_keeps_the_three_key_wire_shape(self):
+        v = verdict(_answer("artifact: shr_1"), self.READ_CALLS, self.READ_RESULTS)
+        assert v.to_dict()["claims"] == [{"kind": "artifact", "ref": "shr_1", "verified": True}]
