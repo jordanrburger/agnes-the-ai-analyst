@@ -28,7 +28,9 @@ def test_the_allow_for_session_button_is_skipped_for_an_artifact_conversation():
     src = _chat()
     i = src.index('mkBtn("Allow for session", "allow_session", "is-allow")')
     guard = src[src.rindex("\n", 0, src.rindex("\n", 0, i)) : i]
-    assert "if (!_isArtifactConversation())" in guard
+    # The frame's own flag first — always present, however the session was
+    # opened (a deep-linked companion has no listing row) — the row second.
+    assert "if (frame.allow_session !== false && !_isArtifactConversation())" in guard
 
 
 def test_an_artifact_conversation_is_read_from_the_session_row():

@@ -2765,7 +2765,9 @@ subject by the internal id AND the current share id, and adds
 not): "Allow for session" is honoured as a one-off *allow* (downgraded by
 `ChatManager.deliver_approval_decision` before the audit row and before any
 cross-gateway publish, and again where a forwarded decision is delivered),
-and a reader's standing unattended approvals never answer a card. The
+and a reader's standing unattended approvals never answer a card. Every
+`approval_request` frame of such a conversation carries `allow_session:
+false`, and the web chat's card then offers no "Allow for session". The
 `chat.approvals_enabled` kill-switch applies to these conversations like to
 every other chat: switched off, the runner's gate denies every gated tool
 instantly — no card, and nothing runs unasked.

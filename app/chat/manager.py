@@ -22,9 +22,8 @@ from uuid import uuid4
 # `runner` is imported for the stdin-protocol constants it defines (the
 # UNATTENDED approval decision) — it is stdlib-only at import time and does
 # not import back into this module.
-from app.chat import agent_profile, inbound, routing, runner
+from app.chat import agent_profile, approval_preview, inbound, routing, runner
 from app.chat.agent_run_chat import ChatRun, chat_run_outcome, close_chat_run, open_chat_run
-from app.chat import approval_preview
 from app.chat.artifact_chat import is_artifact_bound, is_artifact_profile
 from app.chat.artifact_chat import validate_bound_session as validate_companion_session
 from app.chat.artifact_companion import (
@@ -4778,6 +4777,16 @@ class ChatManager:
                 # kind of interactive web card, so a sink that can draw one
                 # can draw the other.
                 frame["attended"] = _approval_attended(live)
+            if frame.get("type") == "approval_request" and is_artifact_profile(live.profile):
+                # No "Allow for session" in a conversation about an artifact
+                # (#2983): `deliver_approval_decision` honours it as a
+                # one-off allow there, so the card must not offer it. Said
+                # ON THE FRAME — the one thing every client that draws the
+                # card holds, however it opened the session (a /chat deep
+                # link to a companion has no listing row to read) — and
+                # before the fan-out, so the pending registry a reconnect
+                # replays carries it too.
+                frame["allow_session"] = False
             if frame.get("type") == "approval_request":
                 # A readable card for an artifact write (#2983): the ONE seam
                 # both providers pass through, so the native runner and the

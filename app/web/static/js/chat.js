@@ -8850,8 +8850,10 @@ function renderApprovalRequest(frame) {
   } else {
     actions.appendChild(mkBtn("Allow once", "allow", "is-allow"));
     // A conversation about an artifact asks for every write: the server
-    // honours "Allow for session" there as a one-off allow (#2983).
-    if (!_isArtifactConversation()) {
+    // honours "Allow for session" there as a one-off allow (#2983), and says
+    // so on the frame itself (`allow_session: false`) — always present,
+    // unlike a listing row, which a deep-linked companion does not have.
+    if (frame.allow_session !== false && !_isArtifactConversation()) {
       actions.appendChild(mkBtn("Allow for session", "allow_session", "is-allow"));
     }
     actions.appendChild(mkBtn("Deny", "deny", "is-deny"));
