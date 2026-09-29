@@ -988,7 +988,9 @@ reads `stalled`) offer a **Cancel run** button behind a confirm dialog —
 terminal. Unlike Stop, cancel does not wait on the crawl: it force-finalizes
 the owning job (`status: failed`, `error: cancelled_by_admin`, its lease
 released — this is also what stops the worker's own lease-renewal loop) and
-closes the run row `interrupted` immediately, while still setting the same
+closes the run row `interrupted` immediately — for a sharded run, together
+with every queued or running shard job and child run of that run, so a shard
+stuck in one file cannot keep blocking the next crawl — while still setting the same
 cooperative flag Stop does in case the loop is merely slow and can still
 exit cleanly on its own. Whatever the run had ingested up to its last
 checkpoint is kept and counted resumable, exactly like a normal stop.
