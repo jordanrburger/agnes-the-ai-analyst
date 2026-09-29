@@ -305,7 +305,7 @@ def test_version_numbers_are_the_artifacts_not_the_models(readable, monkeypatch)
     assert preview["note"] == "Added September numbers"
     assert preview["title"] == "Infra cost review — October" and preview["title_changed"] is True
     assert preview["body_format"] == "markdown" and preview["body"].startswith("# New")
-    assert preview["change"] == {"new_chars": 26, "new_lines": 4, "base_bytes": 1200}
+    assert preview["change"] == {"new_chars": 26, "new_lines": 4, "base_bytes": 1200, "base_format": "markdown"}
     repo.get_version.assert_called_once_with(ARTIFACT["id"], 5)
 
     current = ap.build_artifact_preview(
@@ -329,7 +329,7 @@ def test_version_with_html_only_is_not_rendered_as_markdown(readable, monkeypatc
         USER,
     )
     assert preview["body_format"] == "html" and preview["body"] == "<h1>x</h1>"
-    assert preview["change"] == {"new_chars": 10, "new_lines": 1, "base_bytes": None}
+    assert preview["change"] == {"new_chars": 10, "new_lines": 1, "base_bytes": None, "base_format": None}
     assert preview["title_changed"] is None, "no new title → nothing to compare"
 
 
@@ -658,7 +658,7 @@ def test_a_denied_artifact_leaks_no_metadata(unreadable, monkeypatch):
     assert version["version"] is None and version["new_version"] is None
     assert version["base_version"] == 3 and version["base_stale"] is None, "the model's own argument, unjudged"
     assert version["title"] == "Guess" and version["title_changed"] is None, "unknown, not compared"
-    assert version["change"] == {"new_chars": 3, "new_lines": 1, "base_bytes": None}
+    assert version["change"] == {"new_chars": 3, "new_lines": 1, "base_bytes": None, "base_format": None}
     repo.get_version.assert_not_called()
 
 
@@ -947,3 +947,221 @@ def test_pump_skips_the_identity_lookups_for_non_artifact_tools(tmp_path, monkey
         assert calls == [], "no identity lookup for a Bash approval"
 
     asyncio.run(_run())
+
+
+# ---------------------------------------------------------------------------
+# Devin round 2: live data, the design system, and an HTML-only head's size
+# ---------------------------------------------------------------------------
+
+
+def _head_row(**over):
+    row = {"number": 5, "source_bytes": 1200, "html_bytes": 4000, "queries_key": None}
+    row.update(over)
+    return row
+
+
+def _store_with(bundle: dict | None, *, raises: bool = False):
+    store = MagicMock()
+    if raises:
+        store.get_bytes.side_effect = RuntimeError("store down")
+    else:
+        store.get_bytes.return_value = None if bundle is None else json.dumps(bundle).encode("utf-8")
+    return store
+
+
+def test_a_markdown_update_over_an_html_only_head_sizes_the_html_page(readable, monkeypatch):
+    """An HTML-only version retains no source (``source_bytes`` 0), but the
+    page is there: the card must size THAT and say which representation it
+    measured, never call a 4 KB document 0 B (Devin round 2, #3)."""
+    repo = MagicMock()
+    repo.get_version.return_value = _head_row(source_bytes=0, html_bytes=4000, source_key=None)
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
+    preview = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "base_version": 5, "markdown": "# x"}, USER
+    )
+    assert preview["change"] == {"new_chars": 3, "new_lines": 1, "base_bytes": 4000, "base_format": "html"}
+    repo.get_version.return_value = _head_row(source_bytes=1200, html_bytes=4000)
+    preview = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "base_version": 5, "markdown": "# x"}, USER
+    )
+    assert preview["change"]["base_bytes"] == 1200 and preview["change"]["base_format"] == "markdown"
+    preview = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "base_version": 5, "html": "<p>x</p>"}, USER
+    )
+    assert preview["change"]["base_bytes"] == 4000 and preview["change"]["base_format"] == "html"
+    assert repo.get_version.call_count == 3, "one registry lookup per preview"
+
+
+def test_a_version_without_queries_over_a_head_without_queries_says_nothing_about_live_data(readable, monkeypatch):
+    repo = MagicMock()
+    repo.get_version.return_value = _head_row(queries_key=None)
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
+    svc = MagicMock(store=_store_with(None))
+    monkeypatch.setattr("src.artifacts.service.service", lambda: svc)
+    preview = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "base_version": 5, "markdown": "x"}, USER
+    )
+    assert preview["live_data"] is None and preview["design_system"] is None
+    svc.store.get_bytes.assert_not_called()
+
+
+def test_a_version_that_changes_live_data_says_which_queries_and_shows_their_sql(readable, monkeypatch):
+    """`artifact_update(queries=[…])` replaces the version's bundle; the card
+    must say what that does to live data — by query name, against the
+    head's bundle — and show the SQL, bounded and said so, because the raw
+    `command` is cut at 2 000 chars and hides it after a long document
+    (Devin round 2, #1)."""
+    repo = MagicMock()
+    repo.get_version.return_value = _head_row(queries_key="artifacts/x/v5/queries.json")
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
+    head_bundle = {
+        "schema": 1,
+        "queries": [
+            {"name": "revenue", "sql": "SELECT 1", "max_rows": 10},
+            {"name": "churn", "sql": "SELECT 2", "max_rows": 10},
+            {"name": "gone", "sql": "SELECT 3", "max_rows": 10},
+        ],
+    }
+    svc = MagicMock(store=_store_with(head_bundle))
+    monkeypatch.setattr("src.artifacts.service.service", lambda: svc)
+    long_sql = "SELECT " + "x" * ap.QUERY_SQL_MAX_CHARS
+    preview = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update",
+        {
+            "artifact_id": ARTIFACT["id"],
+            "base_version": 5,
+            "markdown": "x",
+            "queries": [
+                {"name": "revenue", "sql": "SELECT 1", "max_rows": 10},
+                {"name": "churn", "sql": long_sql, "max_rows": 10},
+                {"name": "new_one", "sql": "SELECT 9", "max_rows": 10},
+                "not a query",
+            ],
+        },
+        USER,
+    )
+    svc.store.get_bytes.assert_called_once_with("artifacts/x/v5/queries.json")
+    ld = preview["live_data"]
+    assert ld["comparable"] is True and ld["submitted"] == 3 and ld["current"] == 3
+    assert ld["added"] == ["new_one"] and ld["removed"] == ["gone"] and ld["changed"] == ["churn"]
+    assert [q["name"] for q in ld["queries"]] == ["revenue", "churn", "new_one"]
+    assert ld["queries"][0] == {"name": "revenue", "sql": "SELECT 1", "sql_truncated": False}
+    assert len(ld["queries"][1]["sql"]) == ap.QUERY_SQL_MAX_CHARS and ld["queries"][1]["sql_truncated"] is True
+    assert ld["queries_omitted"] == 0
+
+    # Omitting `queries` publishes a version WITHOUT live data: over a head
+    # that has some, that is a removal and is said as one.
+    removal = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "base_version": 5, "markdown": "x"}, USER
+    )
+    ld = removal["live_data"]
+    assert ld["submitted"] == 0 and ld["current"] == 3 and ld["comparable"] is True
+    assert ld["removed"] == ["churn", "gone", "revenue"] and ld["added"] == [] and ld["queries"] == []
+
+    # More queries than the card lists: the rest is counted, never dropped silently.
+    many = [{"name": f"q{i}", "sql": "SELECT 1"} for i in range(ap.LIVE_DATA_MAX_QUERIES + 4)]
+    big = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "markdown": "x", "queries": many}, USER
+    )
+    assert len(big["live_data"]["queries"]) == ap.LIVE_DATA_MAX_QUERIES
+    assert big["live_data"]["queries_omitted"] == 4 and big["live_data"]["submitted"] == len(many)
+
+
+def test_live_data_that_cannot_be_compared_is_flagged_for_review(readable, monkeypatch):
+    """No head bundle to compare against (the store fails, the JSON is
+    unreadable, or the artifact cannot be opened): the card must not guess
+    — it says the change cannot be checked and asks for a look."""
+    repo = MagicMock()
+    repo.get_version.return_value = _head_row(queries_key="artifacts/x/v5/queries.json")
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
+    monkeypatch.setattr("src.artifacts.service.service", lambda: MagicMock(store=_store_with(None, raises=True)))
+    submitted = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update",
+        {"artifact_id": ARTIFACT["id"], "markdown": "x", "queries": [{"name": "a", "sql": "SELECT 1"}]},
+        USER,
+    )
+    ld = submitted["live_data"]
+    assert ld["comparable"] is False and ld["current"] is None and ld["submitted"] == 1
+    assert ld["added"] == [] and ld["removed"] == [] and ld["changed"] == []
+    assert ld["queries"] == [{"name": "a", "sql": "SELECT 1", "sql_truncated": False}]
+    # A head that HAS a bundle we cannot read, and a submission without one:
+    # that may be a removal, and must be said as unverifiable.
+    omitted = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "markdown": "x"}, USER
+    )
+    assert omitted["live_data"] == {
+        "submitted": 0,
+        "current": None,
+        "comparable": False,
+        "added": [],
+        "removed": [],
+        "changed": [],
+        "queries": [],
+        "queries_omitted": 0,
+    }
+    # Unreadable JSON in the store reads as "unknown" too, never a crash.
+    monkeypatch.setattr("src.artifacts.service.service", lambda: MagicMock(store=_store_with(None)))
+    svc = MagicMock()
+    svc.store.get_bytes.return_value = b"{not json"
+    monkeypatch.setattr("src.artifacts.service.service", lambda: svc)
+    assert (
+        ap.build_artifact_preview(
+            "mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "markdown": "x"}, USER
+        )["live_data"]["comparable"]
+        is False
+    )
+
+
+def test_an_unreadable_artifact_still_shows_the_submitted_queries_but_nothing_from_the_registry(
+    unreadable, monkeypatch
+):
+    repo = MagicMock()
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
+    svc = MagicMock()
+    monkeypatch.setattr("src.artifacts.service.service", lambda: svc)
+    with_queries = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update",
+        {"artifact_id": ARTIFACT["id"], "markdown": "x", "queries": [{"name": "a", "sql": "SELECT 1"}]},
+        USER,
+    )
+    ld = with_queries["live_data"]
+    assert ld["comparable"] is False and ld["current"] is None and ld["submitted"] == 1
+    assert ld["queries"][0]["name"] == "a"
+    without = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "markdown": "x"}, USER
+    )
+    assert without["live_data"] is None, "the registry contributes nothing for a denied artifact"
+    assert without["design_system"] is None
+    repo.get_version.assert_not_called()
+    svc.store.get_bytes.assert_not_called()
+
+
+def test_the_design_system_reference_is_compared_with_the_artifacts_current_one(monkeypatch):
+    """A version is branded only by what it declares: publishing without
+    `design_system` CLEARS the artifact's reference. The card says the new
+    reference and what it replaces or clears (Devin round 2, #1)."""
+    branded = {**ARTIFACT, "design_system_ref": "acme@2"}
+    monkeypatch.setattr(access, "resolve_agent_artifact", lambda ref: dict(branded))
+    monkeypatch.setattr(access, "effective_level", lambda user, artifact: "read")
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"host": "hub.example.com"})
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: MagicMock(get_version=lambda *a: _head_row()))
+    monkeypatch.setattr("src.artifacts.service.service", lambda: MagicMock())
+
+    def _preview(args):
+        return ap.build_artifact_preview(
+            "mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "markdown": "x", **args}, USER
+        )["design_system"]
+
+    assert _preview({"design_system": "acme@3"}) == {"new": "acme@3", "current": "acme@2", "changed": True}
+    assert _preview({"design_system": "acme@2"}) == {"new": "acme@2", "current": "acme@2", "changed": False}
+    assert _preview({}) == {"new": None, "current": "acme@2", "changed": True}, "omitting it clears the reference"
+    assert _preview({"design_system": "   "}) == {"new": None, "current": "acme@2", "changed": True}
+
+    plain = {**ARTIFACT, "design_system_ref": None}
+    monkeypatch.setattr(access, "resolve_agent_artifact", lambda ref: dict(plain))
+    assert _preview({}) is None, "no reference either side: nothing to say"
+    assert _preview({"design_system": "acme@1"}) == {"new": "acme@1", "current": None, "changed": True}
+
+    monkeypatch.setattr(access, "effective_level", lambda user, artifact: None)
+    assert _preview({"design_system": "acme@1"}) == {"new": "acme@1", "current": None, "changed": None}
+    assert _preview({}) is None

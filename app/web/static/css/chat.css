@@ -5158,6 +5158,25 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after
   font-size: var(--text-xs);
   color: var(--ds-text-muted);
 }
+.cloud-chat-approval-preview-queries {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  max-height: 22rem;
+  overflow: auto;
+}
+.cloud-chat-approval-preview-query {
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--ds-border);
+  border-radius: var(--radius-sm);
+  background: var(--ds-surface);
+  color: var(--ds-text-primary);
+}
+.cloud-chat-approval-preview-query-name {
+  margin: 0 0 var(--space-1);
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+}
 .cloud-chat-approval-preview-link {
   align-self: flex-start;
   font-size: var(--text-sm);

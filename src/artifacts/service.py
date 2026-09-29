@@ -247,7 +247,9 @@ def comment_url_for(artifact: dict, config: dict, thread_id: str, version: int |
 
     A write's result carries it so the chat agent can say WHERE the comment
     landed — "thread pct_…, status open" sent a reader looking on the wrong
-    document (#2983).
+    document (#2983). The version may be deleted later (only open passage
+    comments pin one): the review page then redirects ``?v=N`` to the head's
+    page, keeping the fragment, so a saved link still finds the thread.
     """
     base = reader_urls_for(artifact, config).get("url")
     if not base or not thread_id:

@@ -675,3 +675,186 @@ def test_pinned_head_and_markdown_source_are_said():
     assert _sentence_text(res["html"]) == "Agnes wants to publish version 6 of Infra cost review (replacing version 5)."
     assert res["html"]["sourceNote"] == "HTML page; the Markdown source is kept alongside it."
     assert res["html"]["bodyFormat"] == "html"
+
+
+# ── live data, the design system, an HTML-only head (Devin round 2) ─────────
+
+
+def _version(**over):
+    base = {
+        "kind": "version",
+        "tool": "artifact_update",
+        "readable": True,
+        "artifact_title": "Infra cost review",
+        "artifact_url": None,
+        "version": 5,
+        "new_version": 6,
+        "body": "# x",
+        "body_format": "markdown",
+    }
+    base.update(over)
+    return base
+
+
+def test_change_line_names_the_representation_it_measured():
+    """An HTML-only head keeps no Markdown source: the server sizes the HTML
+    page and says so, and the card repeats it instead of "0 B"."""
+    res = _describe(
+        {
+            "same": _version(change={"new_chars": 3, "new_lines": 1, "base_bytes": 1200, "base_format": "markdown"}),
+            "html_head": _version(change={"new_chars": 3, "new_lines": 1, "base_bytes": 4096, "base_format": "html"}),
+            "html_new": _version(
+                body="<p>x</p>",
+                body_format="html",
+                change={"new_chars": 8, "new_lines": 1, "base_bytes": 4096, "base_format": "html"},
+            ),
+            "unknown": _version(change={"new_chars": 3, "new_lines": 1, "base_bytes": None, "base_format": None}),
+        }
+    )
+    assert res["same"]["change"] == "The new version has 3 characters on 1 line; the current one is 1.2 KB."
+    assert res["html_head"]["change"] == (
+        "The new version has 3 characters on 1 line; the current one is 4.0 KB of HTML (it keeps no Markdown source)."
+    )
+    assert res["html_new"]["change"] == "The new version has 8 characters on 1 line; the current one is 4.0 KB."
+    assert res["unknown"]["change"] == "The new version has 3 characters on 1 line."
+
+
+def test_live_data_changes_are_said_by_query_name_and_the_sql_is_listed():
+    ld = {
+        "submitted": 3,
+        "current": 3,
+        "comparable": True,
+        "added": ["new_one"],
+        "removed": ["gone"],
+        "changed": ["churn"],
+        "queries": [
+            {"name": "revenue", "sql": "SELECT 1", "sql_truncated": False},
+            {"name": "churn", "sql": "SELECT 2", "sql_truncated": True},
+            {"name": "new_one", "sql": "SELECT 9", "sql_truncated": False},
+        ],
+        "queries_omitted": 0,
+    }
+    res = _describe(
+        {
+            "none": _version(live_data=None),
+            "diff": _version(live_data=ld),
+            "same": _version(live_data={**ld, "added": [], "removed": [], "changed": []}),
+            "adds": _version(
+                live_data={**ld, "current": 0, "added": ["a", "b"], "removed": [], "changed": [], "submitted": 2}
+            ),
+            "removes": _version(
+                live_data={
+                    **ld,
+                    "submitted": 0,
+                    "queries": [],
+                    "added": [],
+                    "changed": [],
+                    "removed": ["churn", "gone", "revenue"],
+                }
+            ),
+            "omitted": _version(live_data={**ld, "submitted": 24, "queries_omitted": 21}),
+            "unchecked": _version(
+                live_data={**ld, "current": None, "comparable": False, "added": [], "removed": [], "changed": []}
+            ),
+            "maybe_removed": _version(
+                live_data={
+                    "submitted": 0,
+                    "current": None,
+                    "comparable": False,
+                    "added": [],
+                    "removed": [],
+                    "changed": [],
+                    "queries": [],
+                    "queries_omitted": 0,
+                }
+            ),
+        }
+    )
+    assert res["none"]["liveDataNote"] is None and res["none"]["queries"] == []
+    assert res["diff"]["liveDataNote"] == (
+        "Changes live data: adds the query new_one; removes gone; changes churn. The version carries 3 queries; the current one has 3."
+    )
+    assert res["same"]["liveDataNote"] == "Live data is unchanged: the same 3 queries as the current version."
+    assert res["adds"]["liveDataNote"] == "Adds live data: 2 queries (a, b); the current version has none."
+    assert res["removes"]["liveDataNote"] == (
+        "Removes live data: the current version's 3 queries (churn, gone, revenue) are not carried by this one."
+    )
+    assert res["omitted"]["queriesOmittedNote"] == "21 more queries are not shown here."
+    assert res["diff"]["queriesOmittedNote"] is None
+    assert res["unchecked"]["liveDataNote"] == (
+        "Changes live data: 3 queries; the current version's queries could not be compared — review them before allowing."
+    )
+    assert res["maybe_removed"]["liveDataNote"] == (
+        "May change live data: this version carries no queries and the current version's could not be checked — review before allowing."
+    )
+    assert res["diff"]["queries"] == [
+        {"name": "revenue", "sql": "SELECT 1", "truncated": False},
+        {"name": "churn", "sql": "SELECT 2", "truncated": True},
+        {"name": "new_one", "sql": "SELECT 9", "truncated": False},
+    ]
+
+
+def test_the_design_system_reference_is_said_with_what_it_replaces_or_clears():
+    res = _describe(
+        {
+            "none": _version(design_system=None),
+            "swap": _version(design_system={"new": "acme@3", "current": "acme@2", "changed": True}),
+            "same": _version(design_system={"new": "acme@2", "current": "acme@2", "changed": False}),
+            "clears": _version(design_system={"new": None, "current": "acme@2", "changed": True}),
+            "adds": _version(design_system={"new": "acme@1", "current": None, "changed": True}),
+            "unknown": _version(readable=False, design_system={"new": "acme@1", "current": None, "changed": None}),
+        }
+    )
+    assert res["none"]["designSystemNote"] is None
+    assert res["swap"]["designSystemNote"] == "Design system: acme@3 (the current version uses acme@2)."
+    assert res["same"]["designSystemNote"] == "Design system: acme@2 (unchanged)."
+    assert res["clears"]["designSystemNote"] == "Design system: none — this version clears acme@2 from the artifact."
+    assert res["adds"]["designSystemNote"] == "Design system: acme@1 (the current version has none)."
+    assert res["unknown"]["designSystemNote"] == "Design system: acme@1."
+
+
+def test_render_puts_query_names_and_sql_in_text_nodes():
+    hostile = HOSTILE_TITLE
+    preview = _version(
+        live_data={
+            "submitted": 1,
+            "current": 0,
+            "comparable": True,
+            "added": [hostile],
+            "removed": [],
+            "changed": [],
+            "queries": [{"name": hostile, "sql": "SELECT '" + hostile + "'", "sql_truncated": True}],
+            "queries_omitted": 2,
+        },
+        design_system={"new": hostile, "current": None, "changed": True},
+    )
+    script = (
+        _DOM_STUB
+        + f"const api = require({json.dumps(str(COMPONENT.resolve()))});\n"
+        + f"const preview = {json.dumps(preview)};\n"
+        + "function walk(node, out) { out.push(node); (node.children || []).forEach(function (c) { walk(c, out); }); return out; }\n"
+        + "const nodes = walk(api.render(preview, { renderMarkdown: function (md) { return '<b>S</b>'; } }), []);\n"
+        + "process.stdout.write(JSON.stringify({\n"
+        + "  strings: nodes.map(function (n) { return n.text !== undefined ? n.text : n.textContent; }).filter(Boolean),\n"
+        + "  inner: nodes.filter(function (n) { return n.innerHTML; }).map(function (n) { return n.innerHTML; }),\n"
+        + "  classes: nodes.map(function (n) { return n.className; }).filter(Boolean),\n"
+        + "}));\n"
+    )
+    res = json.loads(_node(script))
+    assert res["inner"] == ["<b>S</b>"], "the body is the only innerHTML; queries and notes are text"
+    assert res["strings"].count(hostile) == 1, "the query name heading is its own text node"
+    assert "SELECT '" + hostile + "'" in res["strings"], "the SQL is a text node inside <pre><code>"
+    assert any(s.startswith("Adds live data: 1 query (") for s in res["strings"])
+    assert any(s.startswith("Design system: ") and hostile in s for s in res["strings"])
+    assert "2 more queries are not shown here." in res["strings"]
+    assert "The query is longer than shown here; the rest cannot be previewed." in res["strings"]
+    for cls in (
+        "cloud-chat-approval-preview-queries",
+        "cloud-chat-approval-preview-query",
+        "cloud-chat-approval-preview-query-name",
+        "cloud-chat-approval-preview-plain",
+    ):
+        assert cls in res["classes"], cls
+    for cls in ("-queries", "-query", "-query-name"):
+        assert f".cloud-chat-approval-preview{cls}" in _read(CHAT_CSS), cls
+        assert f".ask-preview{cls}" in _read(ASK_HTML), cls

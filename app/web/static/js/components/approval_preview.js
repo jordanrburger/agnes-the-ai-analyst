@@ -120,8 +120,98 @@
     var text = "The new version has " + formatCount(change.new_chars, "character", "characters");
     if (isInt(change.new_lines)) { text += " on " + formatCount(change.new_lines, "line", "lines"); }
     var base = formatBytes(change.base_bytes);
-    if (base) { text += "; the current one is " + base; }
+    if (base) {
+      text += "; the current one is " + base;
+      // An HTML-only version keeps no Markdown source: the server sized the
+      // HTML page instead of calling the document 0 B, and the card says
+      // which representation the number is.
+      if (change.base_format === "html" && preview.body_format === "markdown") {
+        text += " of HTML (it keeps no Markdown source)";
+      }
+    }
     return text + ".";
+  }
+
+  var MAX_NAMES = 10;
+
+  function names(list) {
+    if (!Array.isArray(list)) { return ""; }
+    var shown = list.slice(0, MAX_NAMES).map(String);
+    return shown.join(", ") + (list.length > MAX_NAMES ? ", …" : "");
+  }
+
+  /** What the version does to live data, in one sentence, from the
+   *  server's by-name comparison with the head's bundle. When that
+   *  comparison could not be made the card says so and asks for a look —
+   *  it never guesses "unchanged". Null when there is nothing to say. */
+  function liveDataNote(preview) {
+    var ld = preview && preview.live_data;
+    if (!ld || typeof ld !== "object") { return null; }
+    var submitted = isInt(ld.submitted) ? ld.submitted : 0;
+    if (ld.comparable !== true) {
+      if (submitted > 0) {
+        return "Changes live data: " + formatCount(submitted, "query", "queries") +
+          "; the current version's queries could not be compared — review them before allowing.";
+      }
+      return "May change live data: this version carries no queries and the current version's could not be checked" +
+        " — review before allowing.";
+    }
+    var current = isInt(ld.current) ? ld.current : 0;
+    var added = Array.isArray(ld.added) ? ld.added : [];
+    var removed = Array.isArray(ld.removed) ? ld.removed : [];
+    var changed = Array.isArray(ld.changed) ? ld.changed : [];
+    if (submitted === 0 && current > 0) {
+      return "Removes live data: the current version's " + formatCount(current, "query", "queries") +
+        " (" + names(removed) + ") are not carried by this one.";
+    }
+    if (current === 0 && submitted > 0) {
+      return "Adds live data: " + formatCount(submitted, "query", "queries") + " (" + names(added) +
+        "); the current version has none.";
+    }
+    if (!added.length && !removed.length && !changed.length) {
+      return "Live data is unchanged: the same " + formatCount(submitted, "query", "queries") + " as the current version.";
+    }
+    var parts = [];
+    if (added.length) { parts.push("adds " + (added.length === 1 ? "the query " : "the queries ") + names(added)); }
+    if (removed.length) { parts.push("removes " + names(removed)); }
+    if (changed.length) { parts.push("changes " + names(changed)); }
+    return "Changes live data: " + parts.join("; ") + ". The version carries " +
+      formatCount(submitted, "query", "queries") + "; the current one has " + current + ".";
+  }
+
+  function queriesOmittedNote(preview) {
+    var ld = preview && preview.live_data;
+    if (!ld || !isInt(ld.queries_omitted) || ld.queries_omitted <= 0) { return null; }
+    return formatCount(ld.queries_omitted, "more query is", "more queries are") + " not shown here.";
+  }
+
+  /** The submitted queries, bounded by the server (`sql_truncated` says
+   *  when), as data for the card's query blocks. */
+  function queryList(preview) {
+    var ld = preview && preview.live_data;
+    var list = ld && Array.isArray(ld.queries) ? ld.queries : [];
+    return list.filter(function (q) { return q && typeof q === "object" && typeof q.name === "string"; })
+      .map(function (q) {
+        return { name: q.name, sql: typeof q.sql === "string" ? q.sql : "", truncated: q.sql_truncated === true };
+      });
+  }
+
+  /** The design-system reference the version declares, against the
+   *  artifact's current one. Publishing WITHOUT one clears the artifact's
+   *  reference, so "none" over a branded artifact is a change and is said. */
+  function designSystemNote(preview) {
+    var ds = preview && preview.design_system;
+    if (!ds || typeof ds !== "object") { return null; }
+    var next = typeof ds.new === "string" && ds.new ? ds.new : null;
+    var current = typeof ds.current === "string" && ds.current ? ds.current : null;
+    if (ds.changed !== true && ds.changed !== false) {
+      return next ? "Design system: " + next + "." : null;
+    }
+    if (ds.changed === false) { return "Design system: " + (next || "none") + " (unchanged)."; }
+    if (!next && current) { return "Design system: none — this version clears " + current + " from the artifact."; }
+    if (next && current) { return "Design system: " + next + " (the current version uses " + current + ")."; }
+    if (next) { return "Design system: " + next + " (the current version has none)."; }
+    return null;
   }
 
   /** What a body over the server's bound says about the rest. Honest on
@@ -189,6 +279,10 @@
       fieldNotice: fieldNotice(preview),
       change: changeSummary(preview),
       baseNote: baseNote(preview),
+      liveDataNote: liveDataNote(preview),
+      queries: queryList(preview),
+      queriesOmittedNote: queriesOmittedNote(preview),
+      designSystemNote: designSystemNote(preview),
       link: preview.readable && preview.artifact_url ? String(preview.artifact_url) : null,
       linkLabel: preview.kind === "version" ? "Open current version" : "Open the artifact",
     };
@@ -280,6 +374,30 @@
     }
     if (d.fieldNotice) { root.appendChild(el(doc, "p", prefix + "-truncated", d.fieldNotice)); }
 
+    // Live data and the design system: published with the version and
+    // hidden by the truncated raw `command` after a long body, so they get
+    // their own lines and blocks. Query names and SQL are author-written:
+    // text nodes only (a name in an <h5>, the SQL in <pre><code>).
+    if (d.designSystemNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.designSystemNote)); }
+    if (d.liveDataNote) { root.appendChild(el(doc, "p", prefix + "-meta", d.liveDataNote)); }
+    if (d.queries.length) {
+      var queries = el(doc, "div", prefix + "-queries");
+      d.queries.forEach(function (q) {
+        var block = el(doc, "div", prefix + "-query");
+        block.appendChild(el(doc, "h5", prefix + "-query-name", q.name));
+        var sql = el(doc, "pre", prefix + "-plain");
+        sql.appendChild(el(doc, "code", null, q.sql));
+        block.appendChild(sql);
+        if (q.truncated) {
+          block.appendChild(el(doc, "p", prefix + "-truncated",
+            "The query is longer than shown here; the rest cannot be previewed."));
+        }
+        queries.appendChild(block);
+      });
+      if (d.queriesOmittedNote) { queries.appendChild(el(doc, "p", prefix + "-truncated", d.queriesOmittedNote)); }
+      root.appendChild(queries);
+    }
+
     if (d.link) {
       var link = el(doc, "a", prefix + "-link", d.linkLabel);
       link.setAttribute("href", d.link);
@@ -292,7 +410,8 @@
 
   var api = {
     describe: describe, headline: headline, sentence: sentence, changeSummary: changeSummary,
-    truncatedNotice: truncatedNotice, fieldNotice: fieldNotice, render: render,
+    truncatedNotice: truncatedNotice, fieldNotice: fieldNotice, liveDataNote: liveDataNote,
+    designSystemNote: designSystemNote, render: render,
   };
   global.ArtifactApprovalPreview = api;
   if (typeof module === "object" && module && module.exports) { module.exports = api; }

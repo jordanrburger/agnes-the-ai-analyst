@@ -88,8 +88,9 @@ comments.**
 When you ask {{ brand }} in a [chat](/documentation/chats) to comment,
 reply or publish a version for you, it first shows an approval card that
 names the document and shows the text it is about to post; nothing lands
-until you allow it. Afterwards it answers with a link to the comment or
-version, so you can open it in the review page straight away.
+until you allow it. The result carries a link to the comment or version:
+in a conversation opened from the artifact, {{ brand }} answers with it; in
+any other chat you find it in the tool's result in the conversation.
 
 As the author, read the open comments, publish a new version that takes
 them into account, and mark each comment **addressed** in that version (or

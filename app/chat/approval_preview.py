@@ -10,7 +10,8 @@ module only derives labels from them plus what the server can vouch for.
 
 Exactly three tools get a preview — ``artifact_comment``,
 ``artifact_comment_reply``, ``artifact_update`` — the writes whose whole
-decision is "is this text right". Every other ``artifact_*`` call (share,
+decision is "is this text right" (for a version: the text, plus what it
+does to live data and the design system, both published with it). Every other ``artifact_*`` call (share,
 unshare, password, rotate link, trash, purge, delete a version, settings)
 keeps the engine's own reason and its visible arguments: the recipients,
 the level and the confirm flags ARE the decision there, and the push sinks
@@ -34,7 +35,14 @@ is deciding on.
 One seam for both providers: the native runner (``app/chat/runner.py``,
 tools named ``mcp__agnes__<tool>``) and the kai engine provider
 (``app/chat/kai_engine_provider.py``, ``mcp__host__<tool>``) each put the
-raw ``arguments`` on their ``approval_request`` frame, and
+raw ``arguments`` on their ``approval_request`` frame — though today only
+the kai engine can ask about these three tools: its ``/api/kai/mcp`` serves
+the HTTP foundation surface, while the native runner's stdio ``agnes mcp``
+server (``cli/mcp/server.py``) does not register ``artifact_comment``,
+``artifact_comment_reply`` or ``artifact_update`` (a native-runner agent
+reaches artifacts through the ``agnes artifact`` CLI in Bash, whose
+approval is the plain Bash card). The native naming is handled so that
+registering the tools there needs no change here — and
 ``ChatManager._pump_frames`` calls :func:`attach_artifact_preview` before the
 fan-out, so the web card and the pending registry a reconnect replays carry
 the same envelope. The raw ``arguments`` key is dropped there: the bounded
@@ -71,6 +79,12 @@ _NOTE_MAX_CHARS = 500
 #: A reply card names the thread it answers: its title, else the first
 #: words of its body, cut with an ellipsis.
 THREAD_LABEL_MAX_CHARS = 80
+#: A version's live-data bundle on the card: at most this many queries are
+#: listed (the rest counted), each SQL cut here and said to be cut. The raw
+#: ``command`` is truncated at 2 000 chars by both providers, so after a long
+#: document body it holds none of this — the card must carry it itself.
+LIVE_DATA_MAX_QUERIES = 20
+QUERY_SQL_MAX_CHARS = 2_000
 
 #: MCP server segments, per provider — pinned equal to the grants module's
 #: constants by a test so the two cannot drift: the native runner spawns
@@ -222,10 +236,9 @@ def _reader_url(artifact: dict) -> str | None:
         return None
 
 
-def _version_bytes(artifact_id: str, number: int | None, fmt: str | None) -> int | None:
-    """The CURRENT version's size in the same representation the new content
-    arrives in — the cheapest honest "what changes" the server can give
-    without reading the object store."""
+def _head_version_row(artifact_id: str, number: int | None) -> dict | None:
+    """The CURRENT version's registry row — one lookup, shared by the size
+    and the live-data comparison. ``None`` when there is none or it fails."""
     if number is None:
         return None
     try:
@@ -235,11 +248,115 @@ def _version_bytes(artifact_id: str, number: int | None, fmt: str | None) -> int
     except Exception:
         logger.debug("artifact approval preview: version lookup failed", exc_info=True)
         return None
+    return row if isinstance(row, dict) else None
+
+
+def _version_bytes(row: dict | None, fmt: str | None) -> tuple[int | None, str | None]:
+    """``(size, representation)`` of the current version, in the same
+    representation the new content arrives in when it exists — the cheapest
+    honest "what changes" the server can give without reading the object
+    store. An HTML-only version retains no source (``source_bytes`` 0), so a
+    Markdown update over it is sized against the HTML page and SAYS so,
+    never "0 B"."""
+    if not row:
+        return None, None
+    if fmt == "markdown":
+        source = row.get("source_bytes")
+        if isinstance(source, int) and source > 0:
+            return source, "markdown"
+    html = row.get("html_bytes")
+    return (html, "html") if isinstance(html, int) else (None, None)
+
+
+def _bundle_queries(doc: Any) -> list[dict] | None:
+    """``[{name, sql}]`` from a ``queries.json`` document or a submitted
+    ``queries`` list — entries that are not a named query are skipped;
+    anything that is not a list at all is ``None``."""
+    items = doc.get("queries") if isinstance(doc, dict) else doc
+    if not isinstance(items, list):
+        return None
+    out = []
+    for item in items:
+        if isinstance(item, dict) and isinstance(item.get("name"), str) and item["name"]:
+            sql = item.get("sql")
+            out.append({"name": item["name"], "sql": sql if isinstance(sql, str) else ""})
+    return out
+
+
+def _head_queries(row: dict | None) -> list[dict] | None:
+    """The head's live-data bundle as ``[{name, sql}]``: ``[]`` when the
+    version carries none, ``None`` when it cannot be known (no row, an
+    object-store failure, unreadable JSON)."""
     if not row:
         return None
-    key = "html_bytes" if fmt == "html" else "source_bytes"
-    value = row.get(key)
-    return value if isinstance(value, int) else None
+    key = row.get("queries_key")
+    if not key:
+        return []
+    try:
+        from src.artifacts.service import service
+
+        data = service().store.get_bytes(key)
+        if data is None:
+            return None
+        return _bundle_queries(json.loads(data.decode("utf-8", "replace")))
+    except Exception:
+        logger.debug("artifact approval preview: head queries unreadable", exc_info=True)
+        return None
+
+
+def _live_data(args: dict, head_row: dict | None, readable: bool) -> dict | None:
+    """What the version does to live data. A submitted ``queries`` list
+    REPLACES the version's bundle and an omitted one publishes a version
+    with none — so over a head that has queries, omitting them is a removal.
+    Compared by name against the head's bundle when it can be read;
+    otherwise ``comparable`` is false and the client asks for a look rather
+    than guessing. ``None`` when there is nothing to say: no queries either
+    side, or an unreadable artifact and no queries submitted (the registry
+    contributes nothing for it)."""
+    new = _bundle_queries(args.get("queries"))
+    current = _head_queries(head_row) if readable else None
+    if new is None and current == []:
+        return None
+    if new is None and not readable:
+        return None
+    comparable = current is not None
+    new_map = {q["name"]: q["sql"] for q in (new or [])}
+    out: dict[str, Any] = {
+        "submitted": len(new or []),
+        "current": len(current) if current is not None else None,
+        "comparable": comparable,
+        "added": [],
+        "removed": [],
+        "changed": [],
+        "queries": [],
+        "queries_omitted": max(0, len(new or []) - LIVE_DATA_MAX_QUERIES),
+    }
+    if comparable:
+        cur_map = {q["name"]: q["sql"] for q in current or []}
+        out["added"] = sorted(n for n in new_map if n not in cur_map)
+        out["removed"] = sorted(n for n in cur_map if n not in new_map)
+        out["changed"] = sorted(n for n in new_map if n in cur_map and new_map[n] != cur_map[n])
+    for q in (new or [])[:LIVE_DATA_MAX_QUERIES]:
+        sql, cut = _text(q["sql"], QUERY_SQL_MAX_CHARS)
+        out["queries"].append({"name": q["name"], "sql": sql or "", "sql_truncated": cut})
+    return out
+
+
+def _design_system(args: dict, artifact: dict | None) -> dict | None:
+    """The design-system reference the version declares against the
+    artifact's current one. A version is branded only by what it itself
+    declares — publishing without ``design_system`` CLEARS the artifact's
+    reference — so "omitted" over a branded artifact is a change and is
+    said. ``changed`` is ``None`` when the artifact cannot be opened (its
+    reference is registry data); ``None`` altogether when neither side has
+    one."""
+    ref = args.get("design_system")
+    new = ref.strip() if isinstance(ref, str) and ref.strip() else None
+    current = artifact.get("design_system_ref") if artifact else None
+    current = str(current) if current else None
+    if new is None and current is None:
+        return None
+    return {"new": new, "current": current, "changed": (new != current) if artifact else None}
 
 
 def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, *, engine: bool = False) -> dict | None:
@@ -278,6 +395,8 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         "note": None,
         "markdown_source_provided": False,
         "change": None,
+        "live_data": None,
+        "design_system": None,
     }
     if kind == "comment":
         wanted = _int(args.get("version"))
@@ -328,12 +447,20 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         preview["body"], preview["body_truncated"] = _text(content, PREVIEW_TEXT_MAX_CHARS)
         preview["body_total_chars"] = len(content) if preview["body"] else None
         preview["body_format"] = fmt if preview["body"] else None
+        head_row = _head_version_row(str(artifact["id"]), head) if artifact else None
         if content is not None:
+            base_bytes, base_format = _version_bytes(head_row, fmt)
             preview["change"] = {
                 "new_chars": len(content),
                 "new_lines": content.count("\n") + 1,
-                "base_bytes": _version_bytes(str(artifact["id"]), head, fmt) if artifact else None,
+                "base_bytes": base_bytes,
+                "base_format": base_format,
             }
+        # Live data and the design system are published with the version
+        # too, and the raw `command` (cut at 2 000 chars) hides them after a
+        # long body: said here, by name, or flagged as unverifiable.
+        preview["live_data"] = _live_data(args, head_row, readable)
+        preview["design_system"] = _design_system(args, artifact)
     return preview
 
 
@@ -398,7 +525,9 @@ __all__ = [
     "AGNES_MCP_SERVER",
     "ARTIFACT_APPROVAL_REASON",
     "ENGINE_MCP_SERVER",
+    "LIVE_DATA_MAX_QUERIES",
     "PREVIEW_TEXT_MAX_CHARS",
+    "QUERY_SQL_MAX_CHARS",
     "THREAD_LABEL_MAX_CHARS",
     "artifact_write_kind",
     "attach_artifact_preview",

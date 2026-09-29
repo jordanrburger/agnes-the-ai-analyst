@@ -37,11 +37,16 @@ When the action is a write to an [artifact](/documentation/artifacts) —
 posting a comment, replying to one, or publishing a new version — the card
 reads as one sentence naming the document: "{{ brand }} wants to **post a
 comment** on *Q3 review* (version 2)", with the title linked to the document
-and a reply naming the comment it answers. Below it you see the text as
-readers would: the comment or the new version, its title, the quoted
-passage, and for a version a short line on what changes (a version built on
-an older number, or a document pinned to an earlier version, is said too). A
-document you cannot open is named as such and gets no link. The raw call
+and a reply naming the comment it answers. Below it you see the text it is
+about to post: a comment, or a new version — Markdown rendered, an HTML page
+shown as its source — with its title, the quoted passage, and for a version
+a short line on what changes (a version built on an older number, or a
+document pinned to an earlier version, is said too). A version that adds,
+removes or changes the document's live-data queries says so by query name
+and lists their SQL, and one that changes or clears the design system says
+that; when the current version's queries cannot be checked, the card asks
+you to review them before allowing. A document you cannot open is named as
+such and gets no link. The raw call
 stays behind **Technical details**. Nothing is posted until you allow it, and
 once it is, {{ brand }} confirms with a link to where the comment or version
 landed.

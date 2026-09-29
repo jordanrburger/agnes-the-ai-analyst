@@ -1228,7 +1228,13 @@ The created thread (and a created reply) also carries `artifact_title` and
 `https://<reader host>/p/<share_id>/review?v=N#rv-thread-<id>`, a fragment
 the review page focuses once the threads have loaded — so whoever posted it
 (the CLI, an MCP tool, the chat agent) can say WHICH document it landed on,
-by title and link, rather than by a thread id (#2983).
+by title and link, rather than by a thread id (#2983). The link outlives its
+version: only OPEN PASSAGE comments pin a version against deletion, so an
+Editor may delete the version a document comment names; `/review?v=N` for a
+version that is no longer live then redirects (302) to the head's review
+page, and browsers carry the `#rv-thread-<id>` fragment across a redirect
+whose Location has none, so the thread — still listed there, badged with
+its version — stays focused.
 
 The loop:
 
@@ -1785,10 +1791,12 @@ a first question.
 **Approving a write from chat.** A comment, a reply or a new version still
 goes through the ordinary approval card, but the card is written for the
 person deciding, not for the tool (#2983): one plain sentence — "Agnes wants
-to **post a comment** on *<title>* (version N)" — then the comment or version
-text as the document's readers would see it (title, quoted passage, note, a
-compact what-changes line for a version), a link to the current version, and
-the raw arguments behind a "Technical details" disclosure. The title and link
+to **post a comment** on *<title>* (version N)" — then the text it is about
+to post: a comment rendered as Markdown, a Markdown version rendered, an HTML
+version shown as source (never rendered on the card), with the title, quoted
+passage, note and a compact what-changes line for a version, a link to the
+current version, and the raw arguments behind a "Technical details"
+disclosure. The title and link
 are resolved by the SERVER for the session's **effective** identity — the
 same `content_principal` the delivered content and the broker's tool calls
 resolve for, so a co-session or a scoped agent sees its intersection, never
@@ -1805,12 +1813,34 @@ and the card says how many characters cannot be previewed — the raw
 `command` is itself truncated, so it does not hold the rest. The title and
 quoted-passage caps are the routes' own input limits (500 and 2 000), so a
 run would refuse anything the preview cuts — and a cut is still said
-(`title_truncated` / `quote_truncated`), never shown as if whole. `ChatManager._pump_frames` derives the `preview` in one place for
-both providers (`app/chat/approval_preview.py`), so the native runner and the
-kai engine draw the same card, and the pending registry a reconnect replays
-carries it too; the AG-UI stream (`app/api/agent_sse.py`) forwards a fixed
-field set, so an `agnes chat` client gets the plain reason and the truncated
-`command` only. Exactly three tools are previewed — `artifact_comment`,
+(`title_truncated` / `quote_truncated`), never shown as if whole. A version
+also says what it does to **live data** and the **design system**, because
+both are published with it and the truncated raw `command` hides them after
+a long body: the submitted `queries` are compared BY NAME with the head's
+`queries.json` (read through the service's store as the same principal) —
+"adds the query x; removes y; changes z", "Removes live data: …" when
+`queries` is omitted over a head that has some (an omitted bundle publishes a
+version without one), and each submitted query's SQL is listed under the
+card, bounded (`QUERY_SQL_MAX_CHARS`, at most `LIVE_DATA_MAX_QUERIES` listed,
+the rest counted). When the head's bundle cannot be read the card does not
+guess: "could not be compared — review before allowing". `design_system` is
+compared with the artifact's `design_system_ref` and an omitted reference
+over a branded artifact is said as clearing it. A Markdown update over an
+HTML-only head (which keeps no source, `source_bytes` 0) is sized against
+the HTML page and says so, never "0 B". `ChatManager._pump_frames` derives
+the `preview` in one place for both providers (`app/chat/approval_preview.py`),
+and the pending registry a reconnect replays carries it too; the AG-UI
+stream (`app/api/agent_sse.py`) forwards a fixed field set, so an `agnes
+chat` client gets the plain reason and the truncated `command` only. The
+seam understands both tool namings (`mcp__agnes__<tool>` for the native
+runner, `mcp__host__<tool>` for the kai engine), but today only the kai
+engine's `/api/kai/mcp` — the HTTP foundation surface — exposes the three
+tools: the native runner's stdio `agnes mcp` server (`cli/mcp/server.py`)
+does not register `artifact_comment`, `artifact_comment_reply` or
+`artifact_update`, so an agent on the native runner reaches artifacts
+through the `agnes artifact` CLI in Bash and gets the plain Bash card.
+Registering the tools on the stdio server would light the card there
+without a change here. Exactly three tools are previewed — `artifact_comment`,
 `artifact_comment_reply`, `artifact_update`; a share, unshare, password,
 rotate-link, trash, purge or version-delete call keeps the engine's reason and
 its visible arguments, because the recipients, level and confirm flags are
@@ -1826,8 +1856,10 @@ through the service's own visibility rule). The arguments remain the truth of wh
 reading aid derived from them. The companion chat draws the same card. After
 the write, the result's `artifact_title` and `url` (see [Comments](#comments))
 let the agent confirm "Your comment is on [<title>](<url>) (version 1)" — the
-`artifact-discuss` persona also tells it to write the comment itself for the
-document's readers: short title, conclusion first, numbers with unit and
+`artifact-discuss` persona instructs it to answer with that link (in another
+chat the link is in the tool result, which the transcript's tool row shows,
+and whether the answer repeats it is up to the model); the persona also tells
+it to write the comment itself for the document's readers: short title, conclusion first, numbers with unit and
 period, sources in words with a link by title, no ids, tool names or
 boilerplate, no signature (the author is recorded).
 
