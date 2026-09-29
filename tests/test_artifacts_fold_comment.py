@@ -584,6 +584,21 @@ def test_the_discuss_persona_pages_the_source_and_carries_the_version_forward():
         assert "artifact_update" in fold
 
 
+def test_the_persona_pins_the_version_while_paging_the_source():
+    """`artifact_read` without `version` reads the CURRENT head on every
+    call; a head that moves mid-paging (a colleague publishes) would splice
+    two versions' pages together. The tool takes `version`, so the persona
+    pins every page after the first to the version the first page came
+    back with — which is also the `base_version` it publishes against."""
+    from app.chat.profiles import get_profile
+
+    p = get_profile("artifact-discuss")
+    for text in (p.claude_md, p.skill_body):
+        fold = text[text.index("Incorporat") :]
+        assert "version=<base_version>" in fold
+        assert "every following page" in fold or "each following page" in fold
+
+
 def test_the_persona_never_rebuilds_the_bundle_from_what_it_can_see():
     """`artifact_data` shows nothing while `data_mode` is `none`, so a bundle
     rebuilt from it would erase queries the agent cannot see. The server

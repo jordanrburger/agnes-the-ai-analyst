@@ -1717,6 +1717,31 @@ def test_an_unparseable_base_bundle_is_invalid_queries_not_silently_dropped(svc,
     assert v2["number"] == 2
 
 
+def test_the_base_row_is_read_once_so_a_deletion_in_between_cannot_drop_the_bundle(svc, store, catalog, monkeypatch):
+    """The row that passed `base_version` validation is the row whose bundle
+    is inherited. Read twice, a non-head base deleted between the reads
+    came back as "missing" and was taken for "no bundle" — the queries were
+    lost. Here v1 is deleted the moment it is first read: the submit still
+    carries v1's queries, and never reads the row again."""
+    pub = _create(svc, queries=_QUERIES)
+    _submit(svc, pub, queries=[{"name": "other", "sql": "SELECT 2 AS n FROM orders"}])  # v2 is the head
+    real = svc.repo.get_version
+    reads: list[int] = []
+
+    def read_then_delete(artifact_id, number):
+        row = real(artifact_id, number)
+        if number == 1:
+            reads.append(number)
+            svc._delete_version_rows(artifact_id, 1, recompute_head=False)
+        return row
+
+    monkeypatch.setattr(svc.repo, "get_version", read_then_delete)
+    v3 = _submit(svc, pub, base_version=1)
+    monkeypatch.undo()
+    assert reads == [1]
+    assert json.loads(store.objects[v3["queries_key"]])["queries"][0]["name"] == "revenue"
+
+
 def test_the_carry_forward_follows_the_base_version_not_the_latest(svc, store, catalog):
     """``base_version`` is what the edit was built against; its bundle is the
     one that is "unchanged"."""

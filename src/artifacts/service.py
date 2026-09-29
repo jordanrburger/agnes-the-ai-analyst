@@ -693,11 +693,14 @@ class ArtifactsService:
         self._check_title(title)
         self._check_note(note)
         summary, keywords = normalize_summary(summary), normalize_keywords(keywords)
+        # ONE read of the base row: the row that passed validation is the row
+        # whose bundle is inherited below. A second lookup could miss a
+        # non-head base deleted in between and take that for "no bundle".
         base = self._check_base_version(artifact_id, base_version)
         built = self._build(content, title)
         manifest = self._validate_queries(queries, remote_allowed=bool(artifact.get("remote_allowed")))
         if manifest is None:
-            manifest = self._inherited_queries(artifact_id, base)
+            manifest = self._inherited_queries(base)
         # An explicit title renames the artifact too — the same Editor could
         # do it through settings, and an `update --title` that published the
         # version but left the old name was a silent no-op. A title derived
@@ -707,7 +710,7 @@ class ArtifactsService:
             actor=actor,
             built=built,
             note=note,
-            base_version=base,
+            base_version=base["number"],
             design_system_ref=design_system_ref,
             state="live",
             queries=manifest,
@@ -1328,9 +1331,11 @@ class ArtifactsService:
         """
         return sorted(self.repo.share_user_ids(artifact_id))
 
-    def _inherited_queries(self, artifact_id: str, base_version: int) -> Manifest | None:
+    def _inherited_queries(self, base: dict) -> Manifest | None:
         """The bundle a version published WITHOUT ``queries`` carries: its
-        base version's, byte for byte, or ``None`` when that had none.
+        base version's (``base`` is the row ``_check_base_version`` already
+        read — never looked up again here), byte for byte, or ``None`` when
+        that had none.
 
         Omitting ``queries`` means "unchanged", not "none" — a text fix must
         not erase the live data, and an Editor (or an agent folding in a
@@ -1351,8 +1356,7 @@ class ArtifactsService:
         """
         from src.artifacts.queries import parse_manifest
 
-        base = self.repo.get_version(artifact_id, base_version)
-        if not base or not base.get("queries_key"):
+        if not base.get("queries_key"):
             return None
         try:
             raw = self._stored_queries(base)
@@ -2701,16 +2705,17 @@ class ArtifactsService:
         except ValueError as exc:
             raise InvalidContent(str(exc)) from exc
 
-    def _check_base_version(self, artifact_id: str, base_version: int | None) -> int:
+    def _check_base_version(self, artifact_id: str, base_version: int | None) -> dict:
         """``base_version`` is required on a submit and must name a real version.
 
         It records what the new version was edited against, which is what
-        a later reader of the history needs to follow the edits.
+        a later reader of the history needs to follow the edits. Returns the
+        version ROW, so the caller inherits its bundle from the same read
+        that validated it (``_inherited_queries``).
         """
         if base_version is None:
             raise InvalidContent("base_version is required", hint="send the version number you started from")
-        self._require_version(artifact_id, int(base_version), servable=True)
-        return int(base_version)
+        return self._require_version(artifact_id, int(base_version), servable=True)
 
     def _require_design_system(self, ref: str | None) -> None:
         """Validate design-system provenance at submit time, once.

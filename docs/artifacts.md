@@ -1302,7 +1302,9 @@ source (`artifact_read(representation="source")`, `base_version` = head),
 publishes (`artifact_update`) and marks the comment addressed
 (`artifact_comment_status`) — each write through the chat's usual approval
 card. No new write path. The persona pages the source (`offset=next_offset`
-until `truncated` is false) and publishes only the complete text, and carries
+until `truncated` is false, with `version=<base_version>` pinned on every
+page after the first so a head that moves mid-paging cannot splice two
+versions together) and publishes only the complete text, and carries
 the head forward — `design_system` from `artifact_get`'s `design_system_ref`
 and the summary/keywords, because a version stores only what
 `artifact_update` is given. The live-data `queries` bundle is the one thing
