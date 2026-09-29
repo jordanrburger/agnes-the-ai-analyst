@@ -6391,7 +6391,7 @@ export interface paths {
          *     defaults to 90 days: its rows hold only timings, never content or a
          *     user id, so a bounded default is the safer one. ``audit_log`` has its own
          *     standalone job (``run-audit-prune`` above, unchanged); ``usage_events``
-         *     keeps its own standalone job (``POST /api/admin/usage/prune``) — see
+         *     keeps its own standalone job (``POST /api/admin/telemetry/prune``) — see
          *     ``src/audit_retention.py``'s module docstring for why those two aren't
          *     folded into this sweep. ``llm_calls`` is Postgres-only (the LLM
          *     observability ledger, design 2026-09-08); its pruner reports nothing
@@ -11290,6 +11290,11 @@ export interface paths {
          *     see ``app.instance_config.get_usage_events_retention_days``. Default
          *     retention: unset or ``0`` → no pruning (forever). Daily rollup tables
          *     untouched — they're tiny and lossy-by-design.
+         *
+         *     On the DuckDB app-state backend one call deletes at most a fixed number of
+         *     expired rows, oldest first; ``capped`` is true in the response when it
+         *     stopped at that limit, and the daily job carries on with the rest on its
+         *     next runs. Postgres deletes every expired row in one call.
          */
         post: operations["prune_usage_api_admin_telemetry_prune_post"];
         delete?: never;
