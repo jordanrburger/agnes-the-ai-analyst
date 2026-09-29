@@ -241,27 +241,39 @@ def test_sanitize_allows_safe_html():
 # _sanitize_banner_html is linear (ReDoS hardening)
 # ---------------------------------------------------------------------------
 #
-# `_RE_SCRIPT` (`<script[\s\S]*?</script>`) and `_RE_IFRAME`
-# (`<iframe[\s\S]*?(?:</iframe>|/>)`) both go quadratic on ordinary content
-# with no closing tag: every occurrence of the opener triggers a fresh scan
-# to the end of the document before the whole match attempt fails, and
-# `.sub()` retries at the next occurrence. `render_agent_prompt_banner` runs
-# this on EVERY anonymous `GET /setup` request (`Depends(get_optional_user)`)
-# whenever an admin has saved an "install prompt" override, and that
-# override's only validation is a 200,000-character length cap
-# (`app/api/prompts.py` `ContentField`) -- no shape check. `re` holds the GIL
-# for the whole match, so a worker thread does not help.
+# `_RE_SCRIPT` (`<script[\s\S]*?</script>`), `_RE_IFRAME`
+# (`<iframe[\s\S]*?(?:</iframe>|/>)`), and the old `_RE_ON_EVENT`
+# (`\s+on\w+\s*=\s*...`) all went quadratic on ordinary content: every
+# occurrence of an opener/leading-whitespace-run triggers a fresh backtrack
+# to the end of the document (or, for `_RE_ON_EVENT`, to the run's own end)
+# before the whole match attempt fails, and `.sub()` retries at the next
+# occurrence -- or, for a whitespace run, at every position WITHIN it,
+# before moving on. `render_agent_prompt_banner` runs this on EVERY
+# anonymous `GET /setup` request (`Depends(get_optional_user)`) whenever an
+# admin has saved an "install prompt" override, and that override's only
+# validation is a 200,000-character length cap (`app/api/prompts.py`
+# `ContentField`) -- no shape check. `re` holds the GIL for the whole match,
+# so a worker thread does not help.
 #
-# `_RE_ON_EVENT` and `_RE_JS_URI` were measured too (many separate hostile
-# units, up to the 200,000-char cap) and stay in the millisecond range:
-# `_RE_ON_EVENT` requires a leading `\s+` before "on", which -- unlike
-# designs.py's boundary-free `on\w+\s*=` -- confines each attempt's `\w+`
-# backtracking to its own word-run instead of letting later "on" occurrences
-# retry the same long run; `_RE_JS_URI`'s `\s*` sits directly next to a
-# required literal on both sides, the same bounded shape as the closer
-# patterns in selectors.py/designs.py. Left as regexes.
+# `_RE_ON_EVENT`'s replacement, `_strip_on_event_attrs`, was reached only
+# after an earlier "measured safe, left as a regex" call on this same
+# pattern turned out to be wrong: that measurement tested `\w+` (many "on"
+# occurrences with no whitespace) but never the pattern's OWN leading `\s+`
+# on a run of whitespace that never leads to "on" at all -- the identical
+# shape, just one token earlier in the pattern.
+#
+# `_RE_JS_URI` was measured (many separate hostile units, up to the
+# 200,000-char cap) and stays in the millisecond range: every `\s*`/`\s+` in
+# it sits directly next to a required literal on both sides, the same
+# bounded shape as the closer patterns in selectors.py/designs.py. Left as
+# a regex.
 
-_N = 200_000  # the system's own enforced cap (ContentField max_length)
+_N = 200_000  # a repetition COUNT, not a character count -- most of the
+# hostile strings below repeat a multi-character token this many times, so
+# the actual payload is several times the system's 200,000-character
+# override-length cap (`app/api/prompts.py` `ContentField`); proving
+# linearity at a larger size than the cap is a strictly stronger check, not
+# a weaker one.
 
 
 class TestSanitizeBannerHtmlIsLinear:
