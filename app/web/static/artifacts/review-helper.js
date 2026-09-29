@@ -2,11 +2,11 @@
  *
  * WHERE THIS RUNS. Appended by the reader router to the document served at
  * `/p/{share_id}/review/frame`, which the review page embeds in
- * `<iframe sandbox="allow-scripts">`. No `allow-same-origin`, so this code
- * runs in an OPAQUE origin: it cannot read the review page's DOM, its
- * cookies, its storage or the reader session the page holds. Its only channel
- * out is `postMessage`, and the only thing it can put on that channel is a
- * proposed quote from the document it is already in.
+ * `<iframe sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox">`.
+ * No `allow-same-origin`, so this code runs in an OPAQUE origin: it cannot
+ * read the review page's DOM, its cookies, its storage or the reader session
+ * the page holds. Its only channel out is `postMessage`, and the only thing it
+ * can put on that channel is a proposed quote from the document it is already in.
  *
  * WHAT THE PARENT MUST ASSUME. Everything here is untrusted: this file ships
  * with Agnes, but the document it is appended to is author-controlled and may
@@ -312,6 +312,33 @@
     }, 0);
   });
 
+  /* Links open in a new tab. A link that navigated this frame would load a
+     page that refuses to be framed (every reader-host document but this one,
+     and the main Agnes site, send `frame-ancestors 'none'`), so the reader
+     saw "refused to connect"; `_top`/`_parent` are blocked outright by the
+     sandbox. The review page's iframe lets a popup escape the sandbox, so
+     the new tab is an ordinary one. A same-document fragment link still
+     scrolls in place, and anything that is not http(s) is left alone. */
+  function linkOf(node) {
+    while (node && node !== document) {
+      if (node.nodeType === 1 && (node.nodeName === "A" || node.nodeName === "AREA") &&
+          node.hasAttribute("href")) {
+        return node;
+      }
+      node = node.parentNode;
+    }
+    return null;
+  }
+
+  function opensInNewTab(link) {
+    var raw = String(link.getAttribute("href") || "");
+    if (!raw || raw.charAt(0) === "#" || link.hasAttribute("download")) { return false; }
+    var url = String(link.href || "");
+    if (url.indexOf("https:") !== 0 && url.indexOf("http:") !== 0) { return false; }
+    var here = String(document.URL || "").split("#")[0];
+    return !(url.split("#")[0] === here && url.indexOf("#") >= 0);
+  }
+
   document.addEventListener("click", function (event) {
     var node = event.target;
     while (node && node !== document) {
@@ -320,6 +347,11 @@
         return;
       }
       node = node.parentNode;
+    }
+    var link = linkOf(event.target);
+    if (link && opensInNewTab(link)) {
+      link.setAttribute("target", "_blank");
+      link.setAttribute("rel", "noopener noreferrer");
     }
   });
 
