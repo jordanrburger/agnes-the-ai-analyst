@@ -11,6 +11,19 @@ Why each piece earns its place:
   gives every document an opaque origin, so artifact A's script cannot
   read B's DOM, cookies or storage even though A and B share a hostname and
   a cookie jar. Nothing else on this list would stop that.
+* ``allow-popups-to-escape-sandbox``: a tab the document opens (a
+  ``target="_blank"`` link, ``window.open``) is an ordinary tab, not a second
+  sandbox. Without it the new tab inherited the opaque origin, so an Agnes
+  page opened from an artifact could not call its own API, and a reader-host
+  page refused to open at all (``Cross-Origin-Opener-Policy`` vs. a
+  sandboxed opener). The document itself stays sandboxed. What the escape
+  gives up is one layer of the 2026-09-24 CSRF audit — "not even a popup can
+  submit a form" — so a page opened from an artifact is exactly as capable as
+  a link the reader follows from an e-mail; ``CsrfOriginMiddleware`` is what
+  refuses a cookie-borne state change from it, pinned for every mutating
+  route by ``tests/test_artifacts_reader_host_cannot_csrf_main_origin.py``.
+  It widens no data channel: the sandboxed document could already navigate
+  a tab to a URL carrying data.
 * ``connect-src`` is the reader host and nothing else: the document may ask
   its OWN host for its live data (wave 2, §2.3) and cannot reach any other
   origin with ``fetch``, ``XHR``, ``WebSocket`` or ``sendBeacon``. Without an
@@ -55,7 +68,7 @@ if TYPE_CHECKING:  # pragma: no cover - typing only
 
 #: The CSP of spec §8.1, for any response carrying author content.
 CONTENT_CSP = (
-    "sandbox allow-scripts allow-popups allow-downloads; default-src 'none'; "
+    "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads; default-src 'none'; "
     "script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src data: blob:; "
     "font-src data:; media-src data: blob:; connect-src 'none'; worker-src 'none'; frame-src 'none'; "
     "object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'"
