@@ -53,7 +53,7 @@ def frontmatter(path: Path) -> dict:
         raise ValueError(f"{path}: no YAML frontmatter")
     data = yaml.safe_load(match.group(1)) or {}
     if not isinstance(data, dict):
-        raise ValueError(f"{path}: frontmatter is not a mapping")
+        raise ValueError(f"{path}: frontmatter is not a mapping")  # noqa: TRY004 -- callers (main) handle ValueError as "invalid kit"
     return data
 
 
