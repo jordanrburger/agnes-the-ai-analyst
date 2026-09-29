@@ -1,3 +1,4 @@
+import { Button, SearchInput } from '@keboola/design'
 import type { ReactNode } from 'react'
 import { IndexBody, type IndexBodyProps } from './IndexBody'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
@@ -64,15 +65,15 @@ function deriveState<T>(query: QueryLike<T[]>, rows: T[], term: string): ViewSta
 function PrimaryActionButton({ action }: { action: PrimaryAction }) {
   if ('href' in action) {
     return (
-      <a className="btn btn-primary" href={action.href}>
-        {action.label}
-      </a>
+      <Button asChild variant="primary">
+        <a href={action.href}>{action.label}</a>
+      </Button>
     )
   }
   return (
-    <button type="button" className="btn btn-primary" onClick={action.onClick}>
+    <Button type="button" variant="primary" onClick={action.onClick}>
       {action.label}
-    </button>
+    </Button>
   )
 }
 
@@ -110,14 +111,16 @@ function SingleList<T>({ query, search, primaryAction, body }: IndexPageSingle<T
       {(search || primaryAction) && (
         <div className="index-toolbar">
           {search && (
-            <input
+            <SearchInput
               type="search"
               className="index-toolbar__search"
               placeholder={search.placeholder}
               aria-label={search.label}
               autoComplete="off"
               value={search.value}
-              onChange={(e) => search.onChange(e.target.value)}
+              disableDebounce
+              allowClear
+              onValueChange={search.onChange}
             />
           )}
           {primaryAction && <PrimaryActionButton action={primaryAction} />}
