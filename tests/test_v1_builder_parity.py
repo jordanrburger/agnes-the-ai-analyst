@@ -600,6 +600,62 @@ def test_v1_get_shared_agent_carries_owner_name(env):
     assert got["owner_name"] == "Owner"
 
 
+def test_v1_list_shared_row_reports_id_as_slug_for_a_grantee(env):
+    """TEAG-220: a grantee cannot address a shared agent by its real slug —
+    ``(owner_user_id, slug)`` is the only unique key on ``agents.slug``, so
+    the slug means nothing outside the owner's namespace and
+    ``get_runnable_by_slug`` falls back to treating it as an id, which fails
+    for a human-readable slug. The listing must hand the grantee something
+    the runtime will actually resolve: the agent's id, in the same `slug`
+    field an owner's own row uses for its real slug. Own rows are
+    unaffected."""
+    shared = (
+        env["client"]
+        .post(
+            "/api/v1/agents",
+            json={"name": "Shared Slug", "slug": "shared-slug-agent"},
+            headers=_auth(env["owner"]["token"]),
+        )
+        .json()
+    )
+    gid = _group_with_members("v1-parity-slug-grp", env["owner"]["id"], env["grantee"]["id"])
+    env["client"].put(
+        f"/api/sharing/agent/{shared['id']}", json={"group_ids": [gid]}, headers=_auth(env["owner"]["token"])
+    )
+
+    rows = {
+        a["id"]: a for a in env["client"].get("/api/v1/agents", headers=_auth(env["grantee"]["token"])).json()["data"]
+    }
+    shared_row = rows[shared["id"]]
+    assert shared_row["mine"] is False
+    assert shared_row["slug"] == shared["id"]
+
+    own_row = env["client"].get("/api/v1/agents", headers=_auth(env["owner"]["token"])).json()["data"]
+    owner_view = next(a for a in own_row if a["id"] == shared["id"])
+    assert owner_view["slug"] == "shared-slug-agent"
+
+
+def test_v1_get_shared_agent_reports_id_as_slug_for_a_grantee(env):
+    """Same substitution on the single-row read (``_serialize`` runs on both
+    paths)."""
+    shared = (
+        env["client"]
+        .post(
+            "/api/v1/agents",
+            json={"name": "Shared Slug Get", "slug": "shared-slug-get-agent"},
+            headers=_auth(env["owner"]["token"]),
+        )
+        .json()
+    )
+    gid = _group_with_members("v1-parity-slug-get-grp", env["owner"]["id"], env["grantee"]["id"])
+    env["client"].put(
+        f"/api/sharing/agent/{shared['id']}", json={"group_ids": [gid]}, headers=_auth(env["owner"]["token"])
+    )
+
+    got = env["client"].get(f"/api/v1/agents/{shared['id']}", headers=_auth(env["grantee"]["token"])).json()
+    assert got["slug"] == shared["id"]
+
+
 # ---------------------------------------------------------------------------
 # PAT-vs-session gating matrix on the extended (mutation) fields — a plain
 # user PAT must stay denied on every mutation, builder-shaped payload or not.

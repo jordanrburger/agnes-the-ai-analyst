@@ -4104,6 +4104,17 @@ KNOWN_UNTESTED = {
     # restricted principal).
     "POST /api/telemetry/web-journeys",
     "GET /api/admin/telemetry/web-journeys",
+    # Admin-triggered process restarts (spec 2026-09-29): all four resolve the
+    # Postgres-only process_restart_requests repo (A3) behind a gate that runs
+    # before any validation, so this sweep's DuckDB instance would only see
+    # the typed 501. Behaviourally covered on Postgres in
+    # tests/db_pg/test_process_restart_requests_pg.py (round trip, cooldown,
+    # acks, audit rows) and on DuckDB in tests/test_process_restart.py (admin
+    # gate, typed 501, validation, cooldown, the watcher and the scheduler).
+    "POST /api/admin/processes/restart",
+    "GET /api/admin/processes/restarts",
+    "GET /api/admin/processes/restart-signal",
+    "POST /api/admin/processes/restarts/{request_id}/ack",
     "GET /api/admin/telemetry/llm-cost",
     "GET /api/admin/telemetry/llm-calls",
     "GET /api/admin/telemetry/feedback",
