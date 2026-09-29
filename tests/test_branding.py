@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import copy
+import dataclasses
 import json
 import logging
 from pathlib import Path
@@ -148,10 +150,76 @@ def test_default_brand_is_identity_over_paper_tokens():
     would emit already has that exact value in the paper theme."""
     overrides = branding.brand_to_ds_overrides(branding.get_brand())
     paper = _paper_tokens()
-    ds_vars = {k: v.lower() for k, v in overrides.items() if k.startswith("--ds-")}
-    assert ds_vars, "the default brand derives no --ds-* variables at all"
+    # Colours only: `_paper_tokens` reads hex values, and the font variables are
+    # checked against the paper stylesheet by the next test.
+    ds_vars = {k: v.lower() for k, v in overrides.items() if k.startswith("--ds-") and v.startswith("#")}
+    assert ds_vars, "the default brand derives no --ds-* colour variables at all"
     diverging = {k: (v, paper.get(k)) for k, v in ds_vars.items() if paper.get(k) != v}
     assert diverging == {}, f"default brand would repaint the paper theme: {diverging}"
+
+
+def _css_decl(path: str, block_re: str, var: str) -> str:
+    css = re.sub(r"/\*.*?\*/", "", (Path(__file__).parent.parent / path).read_text(encoding="utf-8"), flags=re.DOTALL)
+    block = re.search(block_re + r"\s*\{(.*?)\}", css, re.DOTALL).group(1)
+    return re.search(re.escape(var) + r"\s*:\s*([^;]+);", block).group(1).strip()
+
+
+def test_default_brand_font_and_radii_are_identity_over_paper():
+    """The default brand's typography and radii name exactly what the paper chrome
+    already renders (quote style aside), so a copy of it changes no shape."""
+    overrides = branding.brand_to_ds_overrides(branding.get_brand())
+    paper_font = _css_decl("app/web/static/css/design-tokens.css", r':root\[data-theme="paper"\]', "--ds-font")
+    assert overrides["--ds-font"].replace('"', "'") == paper_font.replace('"', "'")
+    assert overrides["--font-primary"] == overrides["--ds-font"]
+    base_mono = _css_decl("app/web/static/css/design-tokens.css", r":root", "--ds-font-mono")
+    assert overrides["--ds-font-mono"].replace('"', "'") == base_mono.replace('"', "'")
+    for step in ("sm", "md", "lg"):
+        assert overrides[f"--radius-{step}"] == _css_decl("app/web/static/style-custom.css", r":root", f"--radius-{step}")
+    assert overrides["--radius"] == overrides["--radius-lg"]
+
+
+def test_operator_brand_typography_and_radii_reach_the_chrome(tmp_path, monkeypatch):
+    doc = copy.deepcopy(VALID)
+    doc["theme"]["typography"] = {"fontFamily": "Georgia, 'Times New Roman', serif", "fontDisplay": "Georgia", "fontMono": "Menlo"}
+    doc["theme"]["radii"] = {"sm": "2px", "md": "16px", "lg": "24px"}
+    monkeypatch.setenv(branding.BRAND_FILE_ENV, str(_write(tmp_path, doc)))
+    overrides = branding.brand_css_overrides()
+    assert overrides["--ds-font"] == overrides["--font-primary"] == "Georgia, 'Times New Roman', serif"
+    assert overrides["--ds-font-mono"] == overrides["--font-mono"] == "Menlo"
+    assert not any("display" in k for k in overrides), "the chrome has no display-font variable"
+    assert (overrides["--radius-sm"], overrides["--radius-md"], overrides["--radius-lg"]) == ("2px", "16px", "24px")
+    assert overrides["--radius"] == "24px"
+    assert "--ds-radius-btn" not in overrides
+
+
+def test_a_quoted_brand_font_renders_unescaped_in_theme_html(tmp_path, monkeypatch):
+    """`_theme.html` writes into a `<style>` element, where an autoescaped `&#39;`
+    stays literal and invalidates the declaration."""
+    from types import SimpleNamespace
+
+    from app.instance_config import get_theme_css_overrides
+    from app.web.router import templates
+
+    doc = copy.deepcopy(VALID)
+    doc["theme"]["typography"] = {"fontFamily": "'Source Sans 3', sans-serif"}
+    doc["extensions"]["agnes"]["tokens"]["--ds-font-mono"] = "'JetBrains Mono', monospace"
+    monkeypatch.setenv(branding.BRAND_FILE_ENV, str(_write(tmp_path, doc)))
+    html = templates.env.get_template("_theme.html").render(config=SimpleNamespace(theme_overrides=get_theme_css_overrides))
+    assert "--ds-font: 'Source Sans 3', sans-serif;" in html
+    assert "--ds-font-mono: 'JetBrains Mono', monospace;" in html
+    assert "&#39;" not in html
+
+
+def test_brand_css_overrides_drops_a_value_that_is_not_plain_css(tmp_path, monkeypatch):
+    """The schema already refuses it; the render-time check is what the unescaped
+    output relies on, so it must hold on its own."""
+    monkeypatch.setenv(branding.BRAND_FILE_ENV, str(_write(tmp_path, VALID)))
+    brand = branding.get_brand()
+    evil = dataclasses.replace(brand, tokens={"--ds-hero-bg": "red</style><script>x</script>"})
+    monkeypatch.setattr(branding, "get_brand", lambda: evil)
+    overrides = branding.brand_css_overrides()
+    assert "--ds-hero-bg" not in overrides
+    assert overrides["--ds-primary"] == "#111827"
 
 
 def test_brand_css_overrides_is_empty_without_an_operator_brand():

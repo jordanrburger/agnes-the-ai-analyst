@@ -10,6 +10,13 @@
   carries a dark palette, typography and shape tokens, generated
   deterministically from the same `paper` stylesheet blocks as its colours
   (`scripts/brand_from_tokens.py`).
+- **An operator brand's typography and radii now reach the server-rendered
+  pages too.** `theme.typography.fontFamily`/`fontMono` and `theme.radii`
+  set the chrome's font and radius variables, where before only colours
+  applied. A quoted font family (`'Inter', sans-serif`) — in `typography` or
+  in `extensions.agnes.tokens` — now renders as written instead of being
+  HTML-escaped into an invalid declaration. The bundled default brand is
+  unaffected.
 
 ### Internal
 - A new cross-language contract test

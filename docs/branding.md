@@ -101,15 +101,19 @@ Validate before deploying:
 | `primaryForeground` | `--ds-primary-ink` — the label on the primary fill, read by every `.btn-primary` rule | `--primary-foreground` |
 | `success`, `warning`, `destructive` | `--ds-accent-success-ink`, `--ds-accent-warn-ink`, `--ds-accent-danger-ink` (+ legacy) | same names |
 | `theme.colorsDark` | not applied | scoped `[data-theme="dark"]` override of the same names — a colour this key omits keeps its light value, since the CSS cascade (not a merged object) is what resolves the fallback |
-| `theme.typography` | not applied | `--font-sans`, `--font-display`, `--font-mono` |
-| `theme.radii` | not applied | `--radius-sm`, `--radius-md`, `--radius-lg` |
+| `theme.typography` | `fontFamily` → `--ds-font` + `--font-primary`, `fontMono` → `--ds-font-mono` + `--font-mono`; `fontDisplay` has no chrome variable | `--font-sans`, `--font-display`, `--font-mono` |
+| `theme.radii` | `--radius-{sm,md,lg,xl,2xl,full}`, and `lg` also `--radius` (what `theme.radius` sets). `--ds-radius-btn` is off-scale by design and stays put — set it in `extensions.agnes.tokens` | `--radius-sm`, `--radius-md`, `--radius-lg` |
 | `theme.shadows` | not applied | `--shadow-sm`, `--shadow-md`, `--shadow-lg`, `--shadow-lift` |
 | `extensions.agnes.tokens` | applied verbatim, after the derived colours | not applied |
 | `shell` | default `nav_style` (`sidebar`→rail, `topnav`→topbar) | same |
 | `logo` | read from Phase 6 (AppShell) on | `data-brand` + logo slot |
 
-The full colour→variable table is `BRAND_TO_THEME_KEY` / `BRAND_TO_DS_EXTRA`
-in `app/branding.py`; the chrome side reuses `THEME_CSS_VAR_MAP` from
+The full brand→chrome tables are `BRAND_TO_THEME_KEY` / `BRAND_TO_DS_EXTRA`
+(colours) and `BRAND_TYPOGRAPHY_TO_CHROME` / `BRAND_RADII_TO_CHROME` in
+`app/branding.py`. Brand values reach `_theme.html` unescaped, so a quoted
+font family renders as written; that is safe only because every one matches
+the schema's `cssValue` (no `<`, `;`, `{`, `}` or `"`), which
+`brand_css_overrides()` re-checks at render time. For colours, the chrome side reuses `THEME_CSS_VAR_MAP` from
 `app/instance_config.py`, so a brand recolors exactly what an operator
 `theme:` block can.
 

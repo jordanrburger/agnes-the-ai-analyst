@@ -52,6 +52,7 @@ from typing import Any, Final
 
 from jsonschema import Draft202012Validator
 from jsonschema.exceptions import SchemaError
+from markupsafe import Markup
 
 from app import instance_config as _cfg
 
@@ -340,14 +341,38 @@ BRAND_TO_DS_EXTRA: Final[dict[str, tuple[str, ...]]] = {
     # brand file had already stated the ink to use.
     "primaryForeground": ("--ds-primary-ink",),
 }
+# Registry typography → the chrome's font variables. Both families are set
+# because only the paper theme derives `--font-primary` from `--ds-font`; the
+# blue/navy/dark palettes (style-custom.css) declare it literally. There is no
+# display-font variable in the chrome, so `fontDisplay` reaches the SPA only.
+BRAND_TYPOGRAPHY_TO_CHROME: Final[dict[str, tuple[str, ...]]] = {
+    "fontFamily": ("--ds-font", "--font-primary"),
+    "fontMono": ("--ds-font-mono", "--font-mono"),
+}
+# Registry radii → style-custom.css's radius scale, one step each; `lg` also
+# sets the legacy `--radius` (what `theme.radius` sets), which most chrome rules
+# read. `--ds-radius-btn` (paper: 9px) is deliberately off-scale and stays out:
+# a brand that wants its buttons rounder says so in `extensions.agnes.tokens`.
+BRAND_RADII_TO_CHROME: Final[dict[str, tuple[str, ...]]] = {
+    "sm": ("--radius-sm",),
+    "md": ("--radius-md",),
+    "lg": ("--radius-lg", "--radius"),
+    "xl": ("--radius-xl",),
+    "2xl": ("--radius-2xl",),
+    "full": ("--radius-full",),
+}
+# brand.schema.json's `cssValue`: nothing that can end the declaration, the rule
+# or the `<style>` element. Re-checked at render time, next to the Markup below.
+_BRAND_CSS_VALUE_RE: Final = re.compile(r"^[A-Za-z0-9#(),.%'/ _-]{1,200}$")
 
 
 def brand_to_ds_overrides(brand: Brand) -> dict[str, str]:
-    """Every CSS variable ``brand`` recolors in the Jinja chrome, as ``{var: value}``.
+    """Every CSS variable ``brand`` sets in the Jinja chrome, as ``{var: value}``.
 
     Pure: does not consult which brand is active. Registry colours go through
-    THEME_CSS_VAR_MAP first, then ``extensions.agnes.tokens`` overlays verbatim
-    so a per-token value always wins over a derived one.
+    THEME_CSS_VAR_MAP first, typography and radii through their own maps
+    above, then ``extensions.agnes.tokens`` overlays verbatim so a per-token
+    value always wins over a derived one.
     """
     out: dict[str, str] = {}
     for color, theme_key in BRAND_TO_THEME_KEY.items():
@@ -362,6 +387,13 @@ def brand_to_ds_overrides(brand: Brand) -> dict[str, str]:
             continue
         for css_var in css_vars:
             out[css_var] = rgb_triplet_to_hex(triplet)
+    theme = brand.raw.get("theme", {})
+    for group, mapping in (("typography", BRAND_TYPOGRAPHY_TO_CHROME), ("radii", BRAND_RADII_TO_CHROME)):
+        for name, value in (theme.get(group) or {}).items():
+            if not (isinstance(value, str) and value.strip()):
+                continue
+            for css_var in mapping.get(name, ()):
+                out[css_var] = value
     out.update(brand.tokens)
     return out
 
@@ -376,7 +408,18 @@ def brand_css_overrides() -> dict[str, str]:
     brand = get_brand()
     if not is_operator_brand(brand):
         return {}
-    return brand_to_ds_overrides(brand)
+    # Marked safe so autoescape leaves a quoted font family (`'Inter', …`) as
+    # written: `_theme.html` renders into a `<style>` element, where `&#39;` is
+    # not decoded and would break the whole declaration. Safe because every
+    # value is either a derived hex or matches the schema's `cssValue`, which
+    # admits no `<`, `;`, `{`, `}` or `"` — re-checked here rather than trusted.
+    out: dict[str, str] = {}
+    for css_var, value in brand_to_ds_overrides(brand).items():
+        if _BRAND_CSS_VALUE_RE.match(value):
+            out[css_var] = Markup(value)
+        else:
+            logger.warning("brand %s: %s ignored, not a plain CSS value", brand.id, css_var)
+    return out
 
 
 # --------------------------------------------------------------------------
