@@ -429,7 +429,7 @@ def test_the_send_catch_routes_through_the_notice() -> None:
     catch = _submit_catch(CHAT_JS.read_text(encoding="utf-8"))
     code = re.sub(r"(?m)^[ \t]*//.*$", "", catch)
     assert "_submitFailureNotice(err)" in code, code
-    assert "renderSystemNote(_noticeSentence(notice), notice.tone);" in code, code
+    assert "_announceNeverStarted(filed, { sentence: _noticeSentence(notice), tone: notice.tone });" in code, code
     # No hardcoded copy: every sentence this block can show is chosen in
     # `_submitFailureNotice`, which is the one place that knows what failed.
     assert "couldn't be reached" not in code, code

@@ -35,11 +35,13 @@ action and tells you.
 
 If your connection drops while you send — or {{ brand }} cannot be reached
 at all — the message is marked **Not sent** with a **Resend** button, so
-nothing you typed is lost: the message keeps its own attachments, and
+nothing you typed is lost: the message keeps its own attachments — a
+screenshot sent on its own, with no words, is kept the same way — and
 **Resend** sends exactly that message again. It is not put back into the
 message box, so whatever you have typed since stays yours; **Discard** drops
-it. If you switched to another conversation while it was on its way, you
-will find it, still marked **Not sent**, when you come back. A message
+it. If you switched to another conversation while it was on its way, a
+short notice names the conversation it is kept in, and you will find it
+there, still marked **Not sent**, when you come back. A message
 {{ brand }} refuses before it is sent — an attached artifact you cannot
 read, for example — is marked **Not sent** with a **Restore** button: press
 it to put the message and its attachments back into the box, edit it and

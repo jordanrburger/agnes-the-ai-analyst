@@ -61,7 +61,9 @@ const drawn = [];
 function autosizeComposer() {}
 function _setComposerText(ta, value) { ta.value = value; }
 let currentChatId = 'c1';
-let _sessionHasTurns = true;
+const toasts = [];
+function showToast(text, kind, opts) { toasts.push([text, kind]); }
+const _sessionsCache = [{ id: 'c1', title: 'Quarterly numbers' }, { id: 'c2', title: 'Other' }];
 const currentUserEmail = 'me@example.com';
 const lastSeenSeqByChat = new Map();
 const console = { error: () => {}, warn: () => {}, log: (s) => process.stdout.write(String(s) + "\n") };
@@ -87,11 +89,19 @@ const restored = [];
 """
 
 
+def _compose_text_fn() -> str:
+    """`ChatAttachments.composeText`, the pure line builder, out of its IIFE."""
+    js = _read()
+    start = js.index("  function composeText(text, files) {")
+    end = js.index("\n  }\n", start) + len("\n  }\n")
+    return js[start:end]
+
+
 def _run(body: str) -> dict:
     node = shutil.which("node")
     if not node:
         pytest.skip("node not available")
-    script = _HARNESS + _PICKER_JS.read_text() + "\n" + _undelivered_submit_block() + _helpers_block() + _PICKER + body
+    script = _HARNESS + _PICKER_JS.read_text() + "\n" + _undelivered_submit_block() + _helpers_block() + _compose_text_fn() + _PICKER + body
     out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
     return json.loads(out.stdout.strip().splitlines()[-1])
@@ -378,10 +388,11 @@ console.log(JSON.stringify({{ outcome, composer: _composer.value, staged: window
   persisted: JSON.parse(store['agnes-chat-pending:c1']).map((r) => [r.id, r.unsent, (r.artifacts || []).map((a) => a.ref), r.attachments || null]) }}));
 """
     )
-    assert out["outcome"] == "shown"
+    assert out["outcome"] == {"outcome": "shown", "chatId": "c1"}
     assert out["composer"] == "summarize B" and out["staged"] == ["artB"] and out["notes"] == 0
     assert out["row"] == {"chatId": "c1", "text": "summarize A", "unsent": True, "arts": ["art1"], "files": ["a.png"], "after": "m9", "drawn": True}
-    assert out["buttons"] == ["Resend", "Discard"] and out["drawn"] == [["summarize A", ["art1"]]]
+    # The redrawn bubble names the files it carries (round 5).
+    assert out["buttons"] == ["Resend", "Discard"] and out["drawn"] == [["summarize A\n\n[Attached image: a.png]", ["art1"]]]
     assert out["persisted"] == [["s1", True, ["art1"], [{"uploadName": "a.png", "path": "/uploads/a.png", "kind": "image"}]]]
 
 
@@ -405,8 +416,8 @@ const p = _pendingUndeliveredSubmits.get('s1');
 console.log(JSON.stringify({{ away, back: {{ drawn: drawn.map((m) => m.content), buttons: {_unsent_buttons("p.el")}, files: p.attachments.map((a) => [a.uploadName, a.path, a.status]) }} }}));
 """
     )
-    assert out["away"] == {"outcome": "stored", "drawn": 0, "bubbles": 0, "c1": ["s1"], "c2": None, "tracked": [["s1", "c1", False]]}
-    assert out["back"] == {"drawn": ["summarize A"], "buttons": ["Resend", "Discard"], "files": [["a.png", "/uploads/a.png", "ready"]]}
+    assert out["away"] == {"outcome": {"outcome": "stored", "chatId": "c1"}, "drawn": 0, "bubbles": 0, "c1": ["s1"], "c2": None, "tracked": [["s1", "c1", False]]}
+    assert out["back"] == {"drawn": ["summarize A\n\n[Attached image: a.png]"], "buttons": ["Resend", "Discard"], "files": [["a.png", "/uploads/a.png", "ready"]]}
 
 
 def test_resend_reuses_the_rows_id_and_hands_its_own_chips_and_files_back_in_and_a_failed_resend_stays_one_row():
@@ -430,12 +441,12 @@ const kept = _fileNeverStartedSubmit({_snapshot()}, {{ resend: true }});
 const same = _pendingUndeliveredSubmits.get('s1') === p;
 const keptTracked = [..._pendingUndeliveredSubmits.keys()];
 _pendingUndeliveredSubmits.clear(); store = {{}};
-currentChatId = null; _sessionHasTurns = false;
+currentChatId = null;
 const landing = _fileNeverStartedSubmit({_snapshot(chatId=None, submitId="s2", afterMessageId=None)});
 const q = _pendingUndeliveredSubmits.get('s2');
 const inMemory = {{ landing, chatId: q.chatId, drawn: !!(q.el && q.el.isConnected), stored: Object.keys(store) }};
 currentChatId = 'new1';
-const adopted = _fileNeverStartedSubmit({_snapshot(chatId=None, submitId="s2", afterMessageId=None)}, {{ resend: true }});
+const adopted = _fileNeverStartedSubmit({_snapshot(chatId=None, submitId="s2", afterMessageId=None)}, {{ resend: true, createdChatId: 'new1' }});
 console.log(JSON.stringify({{ afterResend, kept, same, tracked: keptTracked, inMemory, adopted, adoptedChat: q.chatId, stored: Object.keys(store) }}));
 }})();
 """
@@ -446,9 +457,9 @@ console.log(JSON.stringify({{ afterResend, kept, same, tracked: keptTracked, inM
         "staged": 0,
         "tracked": ["s1"],
     }
-    assert out["kept"] == "kept" and out["same"] is True and out["tracked"] == ["s1"]
-    assert out["inMemory"] == {"landing": "shown", "chatId": None, "drawn": True, "stored": []}
-    assert out["adopted"] == "kept" and out["adoptedChat"] == "new1" and out["stored"] == ["agnes-chat-pending:new1"]
+    assert out["kept"] == {"outcome": "kept", "chatId": "c1"} and out["same"] is True and out["tracked"] == ["s1"]
+    assert out["inMemory"] == {"landing": {"outcome": "shown", "chatId": None}, "chatId": None, "drawn": True, "stored": []}
+    assert out["adopted"] == {"outcome": "kept", "chatId": "new1"} and out["adoptedChat"] == "new1" and out["stored"] == ["agnes-chat-pending:new1"]
 
 
 def test_submit_user_message_snapshots_before_the_wait_and_its_catch_files_the_snapshot_and_nothing_else():
@@ -464,12 +475,156 @@ def test_submit_user_message_snapshots_before_the_wait_and_its_catch_files_the_s
         "const snapshot = { chatId: currentChatId || null, submitId, text, artifacts: pendingArtifacts, "
         "attachments: pendingAttachments, afterMessageId: currentChatId ? _lastPersistedMessageId() : null };"
     )
-    assert snap in body and body.index(snap) < body.index("await ensureWsReady(swapAgent, releaseLeaving);")
+    assert snap in body and body.index(snap) < body.index("await ensureWsReady(swapAgent, releaseLeaving, sessionOut);")
     catch = body[body.index("} catch (err) {") : body.index("// 3. Now ``#chat-messages`` is stable")]
-    assert "_fileNeverStartedSubmit(snapshot, { resend: keepComposer });" in catch
-    assert "renderSystemNote(" in catch and "_submitFailureNotice(err)" in catch
+    assert "const sessionOut = { chatId: null };" in body and body.index("const sessionOut = { chatId: null };") < body.index("await ensureWsReady(swapAgent, releaseLeaving, sessionOut);")
+    assert "const filed = _fileNeverStartedSubmit(snapshot, { resend: keepComposer, createdChatId: sessionOut.chatId });" in catch
+    assert "_announceNeverStarted(filed, { sentence: _noticeSentence(notice), tone: notice.tone });" in catch
+    assert "renderSystemNote(" not in catch, "the notice is placed by the announcer: in the transcript only when the row is on screen"
+    assert "_sessionHasTurns" not in catch
+    assert "_submitFailureNotice(err)" in catch
     for forbidden in ("taFailed", "ChatAttachments.restore(", "picker.restore(", "showSuggestionFailure(", "showCapabilities();", "_markConversationNotStarted();", "submitUserMessage(text)"):
         assert forbidden not in catch, forbidden
     assert "picker.restore(" not in body
     # A resend hands the row's files back in the way it hands its chips.
     assert "const pendingAttachments = _resendAttachments.get(submitId) || (!keepComposer && ChatAttachments.count() ? ChatAttachments.take() : []);" in body
+
+
+def test_a_file_only_submit_that_failed_is_kept_with_resend_and_survives_a_reload():
+    """Devin (#3028, round 5, red): `_markUnsent` dropped a detached entry
+    with neither text nor chips — which is exactly what a screenshot sent
+    with an empty box is once its connection failed (no optimistic bubble
+    exists before the wait), and what it is again after a refresh. An
+    entry is content when it has text OR chips OR files; the bubble names
+    the files so the reader can tell which message it is. An entry with
+    none of the three is still dropped."""
+    out = _run(
+        f"""
+const r = _fileNeverStartedSubmit({_snapshot(text="", artifacts=[])});
+const p = _pendingUndeliveredSubmits.get('s1');
+const first = {{ r, buttons: {_unsent_buttons("p.el")}, drawn: drawn.map((m) => m.content), persisted: JSON.parse(store['agnes-chat-pending:c1']).map((x) => [x.id, x.text, (x.attachments || []).map((a) => a.uploadName)]) }};
+_pendingUndeliveredSubmits.clear(); drawn.length = 0;
+_rehydratePendingSubmits('c1');
+_restoreUndeliveredSubmits('c1', {{ note: false }});
+const q = _pendingUndeliveredSubmits.get('s1');
+_pendingUndeliveredSubmits.set('empty', {{ chatId: 'c1', text: '', el: null, afterMessageId: null }});
+_markUnsent('empty', _pendingUndeliveredSubmits.get('empty'));
+console.log(JSON.stringify({{ first, reload: {{ buttons: {_unsent_buttons("q.el")}, drawn: drawn.map((m) => m.content), files: q.attachments.map((a) => a.status) }}, tracked: [..._pendingUndeliveredSubmits.keys()] }}));
+"""
+    )
+    assert out["first"] == {"r": {"outcome": "shown", "chatId": "c1"}, "buttons": ["Resend", "Discard"], "drawn": ["[Attached image: a.png]"], "persisted": [["s1", "", ["a.png"]]]}
+    assert out["reload"] == {"buttons": ["Resend", "Discard"], "drawn": ["[Attached image: a.png]"], "files": ["ready"]}
+    assert out["tracked"] == ["s1"], "an entry with no text, no chips and no files is still dropped"
+
+
+def test_a_sessionless_submit_is_owned_by_the_session_it_created_and_never_by_the_chat_on_screen():
+    """Devin (#3028, round 5, red): a sessionless send that failed after the
+    reader opened another EMPTY chat adopted that chat (the fallback read
+    `currentChatId` at failure time). The owner comes from the submit
+    alone — the session its own `ensureWsReady` created (`createdChatId`) —
+    or the row stays in the in-memory landing tracker, shown only on the
+    landing. Nothing ever appears in the chat that merely happens to be on
+    screen."""
+    out = _run(
+        f"""
+currentChatId = 'B';
+const none = _fileNeverStartedSubmit({_snapshot(chatId=None, afterMessageId=None)}, {{ createdChatId: null }});
+const inB = {{ none, drawn: drawn.length, bubbles: messages.children.length, stored: Object.keys(store), tracked: [..._pendingUndeliveredSubmits.entries()].map(([id, p]) => [id, p.chatId]) }};
+_pendingUndeliveredSubmits.clear();
+const created = _fileNeverStartedSubmit({_snapshot(chatId=None, submitId="s2", afterMessageId=None)}, {{ createdChatId: 'A1' }});
+const ownedByA1 = {{ created, drawn: drawn.length, stored: Object.keys(store), a1: JSON.parse(store['agnes-chat-pending:A1']).map((x) => x.id) }};
+currentChatId = 'A1';
+_pendingUndeliveredSubmits.clear();
+_rehydratePendingSubmits('A1');
+_restoreUndeliveredSubmits('A1', {{ note: false }});
+const backInA1 = drawn.map((m) => m.content);
+currentChatId = null; drawn.length = 0; _pendingUndeliveredSubmits.clear();
+const landing = _fileNeverStartedSubmit({_snapshot(chatId=None, submitId="s3", afterMessageId=None)}, {{ createdChatId: null }});
+console.log(JSON.stringify({{ inB, ownedByA1, backInA1, landing: {{ landing, drawn: drawn.map((m) => m.content) }} }}));
+"""
+    )
+    assert out["inB"] == {"none": {"outcome": "stored", "chatId": None}, "drawn": 0, "bubbles": 0, "stored": [], "tracked": [["s1", None]]}
+    assert out["ownedByA1"] == {"created": {"outcome": "stored", "chatId": "A1"}, "drawn": 0, "stored": ["agnes-chat-pending:A1"], "a1": ["s2"]}
+    assert out["backInA1"] == ["summarize A\n\n[Attached image: a.png]"]
+    assert out["landing"] == {"landing": {"outcome": "shown", "chatId": None}, "drawn": ["summarize A\n\n[Attached image: a.png]"]}
+
+
+def test_the_failure_is_announced_where_the_row_is_a_note_beside_it_or_a_toast_naming_the_conversation():
+    """Devin (#3028, round 5): the failure sentence was rendered in whatever
+    chat was on screen, under a row that was not there. A note in the
+    transcript only when the row is ("shown", or a resend's own row);
+    otherwise a transient toast naming the conversation the message is
+    kept in — or the new chat, for a landing row not on screen."""
+    out = _run(
+        r"""
+const N = { sentence: "Agnes couldn't be reached just now. It is kept above as Not sent — Resend sends it again.", tone: 'error' };
+_announceNeverStarted({ outcome: 'shown', chatId: 'c1' }, N);
+_announceNeverStarted({ outcome: 'kept', chatId: 'c1' }, N);
+_announceNeverStarted({ outcome: 'stored', chatId: 'c1' }, N);
+_announceNeverStarted({ outcome: 'stored', chatId: 'zzz' }, { sentence: 'x', tone: 'warn' });
+_announceNeverStarted({ outcome: 'stored', chatId: null }, N);
+console.log(JSON.stringify({ notes: notes.map((n) => [n.text, n.tone]), toasts }));
+"""
+    )
+    assert out["notes"] == [
+        ["Agnes couldn't be reached just now. It is kept above as Not sent — Resend sends it again.", "error"],
+        ["Agnes couldn't be reached just now. It is kept above as Not sent — Resend sends it again.", "error"],
+    ]
+    assert out["toasts"] == [
+        ['Your message in "Quarterly numbers" was not sent — it is kept there as Not sent.', "error"],
+        ["Your message in another conversation was not sent — it is kept there as Not sent.", "warn"],
+        ["Your message on the new chat was not sent — it is kept there as Not sent.", "error"],
+    ]
+
+
+def test_uploads_ride_every_tracker_entry_including_the_post_send_window_and_a_reload():
+    """Devin (#3028, round 5, analysis): the snapshot owned the files only in
+    the pre-send window; `_neverLeft` and the post-send entry persisted text
+    and chips without them. `_attachSubmitAttachments` puts the files on any
+    entry (as `_attachSubmitArtifacts` does the chips), they persist and
+    rehydrate as ready, and the bubble names only the files whose line the
+    composed text does not already carry — a post-send entry's text has
+    the lines, so a Resend must not double them: `composeText` skips a file
+    whose line is already in the text."""
+    out = _run(
+        f"""
+const composed = 'question\\n\\n[Attached image: /uploads/a.png — open it with the Read tool before answering.]';
+_pendingUndeliveredSubmits.set('s9', {{ chatId: 'c1', text: composed, el: null, afterMessageId: 'm1' }});
+_attachSubmitAttachments('s9', {json.dumps(UPLOAD)});
+_attachSubmitAttachments('s9', []);
+const p = _pendingUndeliveredSubmits.get('s9');
+_markUnsent('s9', p);
+const live = {{ files: p.attachments.map((a) => a.uploadName), drawn: drawn.map((m) => m.content), persisted: JSON.parse(store['agnes-chat-pending:c1']).map((x) => [x.id, (x.attachments || []).map((a) => a.path)]) }};
+_pendingUndeliveredSubmits.clear(); drawn.length = 0;
+_rehydratePendingSubmits('c1');
+const q = _pendingUndeliveredSubmits.get('s9');
+_markUnsent('s9', q);
+console.log(JSON.stringify({{ live, reload: {{ files: q.attachments.map((a) => [a.uploadName, a.status]), drawn: drawn.map((m) => m.content), buttons: {_unsent_buttons("q.el")} }},
+  compose: [composeText('question', {json.dumps(UPLOAD)}), composeText(composed, {json.dumps(UPLOAD)})] }}));
+"""
+    )
+    assert out["live"] == {"files": ["a.png"], "drawn": ["question\n\n[Attached image: /uploads/a.png — open it with the Read tool before answering.]"], "persisted": [["s9", ["/uploads/a.png"]]]}
+    assert out["reload"] == {"files": [["a.png", "ready"]], "drawn": ["question\n\n[Attached image: /uploads/a.png — open it with the Read tool before answering.]"], "buttons": ["Resend", "Discard"]}
+    composed = "question\n\n[Attached image: /uploads/a.png — open it with the Read tool before answering.]"
+    assert out["compose"] == [composed, composed], "a line already in the text is not added twice"
+
+
+def test_source_pins_the_holder_and_the_post_send_entries_carry_uploads():
+    js = _read()
+    # The session THIS submit's readiness wait created is reported through a
+    # holder — never inferred from the chat on screen.
+    assert "async function ensureWsReady(swapAgent = false, releaseLeaving = false, sessionOut = null) {" in js
+    ews = js[js.index("async function ensureWsReady(") :]
+    ews = ews[: ews.index("\n}\n")]
+    assert ews.count("await newChat(_pendingAgentSlug || undefined, undefined, sessionOut);") == 2
+    assert "async function newChat(agentSlug, artifactId, sessionOut = null) {" in js
+    nc = js[js.index("async function newChat(") :]
+    nc = nc[: nc.index("\n}\n")]
+    assert "if (sessionOut) sessionOut.chatId = created.id;" in nc and nc.index("if (sessionOut) sessionOut.chatId = created.id;") < nc.index("openSession(created.id, created.ws_url);")
+    body = js[js.index("async function submitUserMessage(") :]
+    body = body[: body.index("\n}\n")]
+    never_left = body[body.index("const _neverLeft = () => {") :]
+    never_left = never_left[: never_left.index("};")]
+    assert "_attachSubmitAttachments(submitId, pendingAttachments);" in never_left
+    post = body[body.index("_pendingUndeliveredSubmits.set(submitId, { chatId: submitChatId, text, el: echoedBubble, afterMessageId });") :]
+    assert "_attachSubmitAttachments(submitId, pendingAttachments);" in post[:400]

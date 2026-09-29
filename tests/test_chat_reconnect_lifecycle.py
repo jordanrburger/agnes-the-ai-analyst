@@ -1326,7 +1326,7 @@ def test_resend_keeps_the_original_submit_id_and_leaves_the_composer_alone():
     assert "const nextActionSeed = keepComposer ? null : _takeComposerSeed();" in submit
     # A submit that never started files its snapshot as a not-sent row and
     # leaves the composer alone — a resend's row is the same row (#3028).
-    assert "_fileNeverStartedSubmit(snapshot, { resend: keepComposer });" in submit
+    assert "_fileNeverStartedSubmit(snapshot, { resend: keepComposer, createdChatId: sessionOut.chatId });" in submit
     assert 'querySelectorAll(".msg.msg-user")].pop() || null : givenEl;' in submit
 
 
@@ -1811,7 +1811,7 @@ def test_submit_tracks_in_flight_only_after_the_send_and_marks_earlier_exits_not
     # awaits after that can outlive a chat switch, and the tracker entry,
     # the redraw and the send itself all follow the captured id, never
     # `currentChatId` at exit time.
-    settled = submit.index("await ensureWsReady(swapAgent, releaseLeaving);")
+    settled = submit.index("await ensureWsReady(swapAgent, releaseLeaving, sessionOut);")
     assert "submitChatId = currentChatId;" in submit[settled : settled + 200]
     assert "if (currentChatId !== submitChatId) {" in before_send
     assert "chatId: currentChatId" not in submit[helper:]

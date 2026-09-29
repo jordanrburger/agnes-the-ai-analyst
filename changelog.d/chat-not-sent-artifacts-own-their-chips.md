@@ -19,7 +19,14 @@
   there when you are still in it, waiting there when you come back — that
   owns its text, its uploads and its chips; its **Resend** sends that same
   message again (the same message, never a duplicate), **Discard** drops it,
-  and the message box is left exactly as you have it.
+  and the message box is left exactly as you have it. A message with no
+  words — a screenshot sent on its own — is kept the same way, its file
+  named on the row; the first message of a new chat is kept in the chat
+  that send created, never in one you opened meanwhile; and when the
+  message is kept in a conversation other than the one on screen, a short
+  notice names it instead of a line in the wrong transcript. Every *Not
+  sent* row now keeps its uploads, also one whose send failed after the
+  connection was up, and across a page refresh.
 - **The artifact companion keeps the explanation for a refused
   attachment.** The refusal's own sentence ("remove it and send again") was
   replaced a moment later by the generic "could not answer:
