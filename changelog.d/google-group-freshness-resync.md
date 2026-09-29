@@ -10,7 +10,9 @@
   slowed and proceeds on the current snapshot, the next one sees the change.
   Admin SDK cost is at most one Directory call per active user per 15 minutes; a
   failed call keeps the previous memberships and is not retried inside the
-  window. A resync that changes memberships writes an `auth.refresh_groups`
+  window. A user whom Google still lists in groups, but in none matching
+  `AGNES_GOOGLE_GROUP_PREFIX`, loses their synced memberships (the same user
+  would be refused at sign-in). A resync that changes memberships writes an `auth.refresh_groups`
   audit row (`trigger: freshness`, `added`, `removed`); a no-op sync writes
   none. Postgres app-state only (new table `google_group_sync_state`, migration
   `0170`); on the DuckDB backend behaviour is unchanged. See

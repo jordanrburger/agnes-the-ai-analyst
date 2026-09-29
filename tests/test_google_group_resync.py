@@ -158,3 +158,37 @@ def test_pat_request_schedules(seeded_app, scheduled):
     user, reason = resolve_token_to_user(None, pat)
     assert reason is None and user["id"] == "analyst1"
     assert [u["id"] for u in scheduled] == ["analyst1"]
+
+
+def test_failed_submit_does_not_hold_off_the_next_request(executor, monkeypatch):
+    class _Dead:
+        def submit(self, fn, *args):
+            raise RuntimeError("cannot schedule new futures after shutdown")
+
+    monkeypatch.setattr(group_resync, "_get_executor", lambda: _Dead())
+    assert group_resync.schedule_if_stale(_user()) is False
+    assert "u1" not in group_resync._next_due and "u1" not in group_resync._inflight
+    monkeypatch.setattr(group_resync, "_get_executor", lambda: executor)
+    assert group_resync.schedule_if_stale(_user()) is True
+
+
+def test_tracked_users_stay_bounded(executor, monkeypatch):
+    monkeypatch.setattr(group_resync, "_MAX_TRACKED_USERS", 10)
+    past = time.monotonic() - 1
+    for i in range(10):
+        group_resync._next_due[f"old{i}"] = past
+    group_resync.schedule_if_stale(_user())
+    assert set(group_resync._next_due) == {"u1"}
+
+
+def test_storage_api_token_path_schedules(seeded_app, scheduled, monkeypatch):
+    """`X-StorageApi-Token` bypasses resolve_token_to_user; it schedules too."""
+    import app.auth.keboola_header as kh
+    from src.repositories import users_repo
+
+    analyst = users_repo().get_by_id("analyst1")
+    monkeypatch.setattr(kh, "enabled", lambda: True)
+    monkeypatch.setattr(kh, "resolve_header_user", lambda token, request: (dict(analyst), None))
+    r = seeded_app["client"].get("/api/me", headers={"X-StorageApi-Token": "kbc-token"})
+    assert r.status_code == 200, r.text
+    assert [u["id"] for u in scheduled] == ["analyst1"]

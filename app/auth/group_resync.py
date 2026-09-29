@@ -55,6 +55,9 @@ _lock = threading.Lock()
 # user_id -> monotonic time before which this process will not schedule again.
 _next_due: dict[str, float] = {}
 _inflight: set[str] = set()
+# Past this many tracked users, expired deadlines are pruned on the next
+# schedule call, so the map stays bounded by users active in one interval.
+_MAX_TRACKED_USERS = 4096
 _executor: ThreadPoolExecutor | None = None
 
 
@@ -93,6 +96,8 @@ def schedule_if_stale(user: Any) -> bool:
     with _lock:
         if user_id in _inflight or now < _next_due.get(user_id, 0.0):
             return False
+        if len(_next_due) >= _MAX_TRACKED_USERS:
+            _prune_expired(now)
         _inflight.add(user_id)
         _next_due[user_id] = now + RESYNC_INTERVAL_SECONDS
     try:
@@ -100,8 +105,17 @@ def schedule_if_stale(user: Any) -> bool:
     except Exception:  # noqa: BLE001 - executor shut down (process exiting)
         with _lock:
             _inflight.discard(user_id)
+            # Nothing was scheduled, so nothing should hold the next request off.
+            _next_due.pop(user_id, None)
         return False
     return True
+
+
+def _prune_expired(now: float) -> None:
+    """Drop entries whose deadline has passed — they carry no information
+    (a missing entry and an expired one both mean "due"). Caller holds _lock."""
+    for uid in [u for u, due in _next_due.items() if due <= now and u not in _inflight]:
+        del _next_due[uid]
 
 
 def _background_resync(user_id: str, email: str) -> None:
@@ -163,6 +177,11 @@ def resync_user(user_id: str, email: str, *, min_age_seconds: float, trigger: st
         row = users_repo().get_by_id(user_id)
         if not row or row.get("active") is False or (row.get("kind") or "human") != "human":
             return "inactive"
+        # The task may have waited in the queue: fetch for the account's
+        # CURRENT email, never the one captured at request time.
+        email = row.get("email") or ""
+        if not email:
+            return "inactive"
         if not _is_google_user(user_id, state_repo.get(user_id)):
             return "not_google"
 
@@ -175,7 +194,18 @@ def resync_user(user_id: str, email: str, *, min_age_seconds: float, trigger: st
     before = _google_sync_names(user_id)
     result = apply_user_groups(user_id, email, None)
     outcome = "applied" if result.applied else "denied" if result.denied else "soft_failed"
-    if result.applied:
+    if result.denied:
+        # Google answered with a NON-EMPTY group list and none of it matches
+        # the prefix: the user is in no allowed group any more. Sign-in turns
+        # this into a refusal; for a user already holding a session or a PAT
+        # the equivalent is dropping the synced memberships, otherwise the
+        # last removed group would keep its grants for as long as the
+        # credential lives. (An empty or failed fetch is `soft_failed`, never
+        # `denied`, so an Admin SDK outage still cannot clear anything.)
+        from src.repositories import user_group_members_repo
+
+        user_group_members_repo().replace_google_sync_groups(user_id, [], added_by="system:google-sync")
+    if result.applied or result.denied:
         after = _google_sync_names(user_id)
         added, removed = sorted(after - before), sorted(before - after)
         if added or removed:
@@ -185,7 +215,7 @@ def resync_user(user_id: str, email: str, *, min_age_seconds: float, trigger: st
                 user_id=user_id,
                 action="auth.refresh_groups",
                 resource=f"user:{user_id}",
-                params={"trigger": trigger, "added": added, "removed": removed},
+                params={"trigger": trigger, "added": added, "removed": removed, "denied": result.denied},
                 result="success",
                 client_kind="system",
             )

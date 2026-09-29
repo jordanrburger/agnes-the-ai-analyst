@@ -106,7 +106,13 @@ What the OAuth callback does with the list returned by `fetch_user_groups`:
      accounts that never synced from Google (no sync-state row and no
      `google_sync` membership). A sync that changes memberships writes an
      `auth.refresh_groups` audit row with `trigger: freshness` and the
-     `added` / `removed` group names; a no-op sync writes none;
+     `added` / `removed` group names; a no-op sync writes none. If Google
+     answers with groups but none match `AGNES_GOOGLE_GROUP_PREFIX` — the
+     user left every allowed group — this path **drops** the user's
+     `google_sync` memberships (sign-in would refuse the same user; a live
+     session or PAT must not keep the last removed group's grants). An empty
+     or failed fetch never does: it is indistinguishable from an outage, so
+     the snapshot is kept;
    - on an access **denial** (`require_resource_access` and friends), which
      resyncs synchronously and re-checks — at most once a minute per user,
      and not at all when the background path synced the user within that

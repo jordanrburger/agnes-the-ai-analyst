@@ -282,3 +282,57 @@ def test_self_heal_stamps_the_clock_the_background_reads(alice, google, pg_insta
     # The background path now sees a fresh clock.
     assert resync_user(alice["id"], alice["email"], min_age_seconds=INTERVAL, trigger="freshness") == "fresh"
     assert google.calls == calls + 1
+
+
+def test_losing_the_last_allowed_group_drops_synced_memberships(alice, google, pg_instance, monkeypatch):
+    """Google answers with groups, none under the prefix: the user left every
+    allowed group. Sign-in would refuse them; a live session must lose the
+    grants too, not keep the last removed group forever."""
+    from app.auth.group_resync import resync_user
+    from app.auth.group_sync import apply_user_groups
+
+    monkeypatch.setenv("AGNES_GOOGLE_GROUP_PREFIX", "grp_")
+    google.groups = ["grp_analysts@example.com"]
+    apply_user_groups(alice["id"], alice["email"], None)
+    assert _synced(alice["id"]) == {"grp_analysts@example.com"}
+
+    google.groups = ["all-staff@example.com"]
+    _age_clock(pg_instance, alice["id"], INTERVAL + 5)
+    assert resync_user(alice["id"], alice["email"], min_age_seconds=INTERVAL, trigger="freshness") == "denied"
+    assert _synced(alice["id"]) == set()
+    with pg_instance.connect() as conn:
+        params = conn.execute(
+            sa.text("SELECT params FROM audit_log WHERE action = 'auth.refresh_groups' AND user_id = :u"),
+            {"u": alice["id"]},
+        ).scalar_one()
+    assert params["removed"] == ["grp_analysts@example.com"] and params["denied"] is True
+
+
+def test_empty_fetch_is_never_treated_as_leaving_every_group(alice, google, pg_instance, monkeypatch):
+    from app.auth.group_resync import resync_user
+    from app.auth.group_sync import apply_user_groups
+
+    monkeypatch.setenv("AGNES_GOOGLE_GROUP_PREFIX", "grp_")
+    google.groups = ["grp_analysts@example.com"]
+    apply_user_groups(alice["id"], alice["email"], None)
+    google.groups = []
+    _age_clock(pg_instance, alice["id"], INTERVAL + 5)
+    assert resync_user(alice["id"], alice["email"], min_age_seconds=INTERVAL, trigger="freshness") == "soft_failed"
+    assert _synced(alice["id"]) == {"grp_analysts@example.com"}
+
+
+def test_background_resync_uses_the_current_email(alice, google, pg_instance, monkeypatch):
+    """A task queued before an email change must not fetch the OLD address's groups."""
+    import app.auth.group_sync as gs
+    from app.auth.group_resync import resync_user
+    from app.auth.group_sync import apply_user_groups
+
+    google.groups = ["analysts@example.com"]
+    apply_user_groups(alice["id"], alice["email"], None)
+    with pg_instance.begin() as conn:
+        conn.execute(sa.text("UPDATE users SET email = 'alice.new@example.com' WHERE id = :u"), {"u": alice["id"]})
+    seen: list[str] = []
+    monkeypatch.setattr(gs, "fetch_user_groups", lambda email: seen.append(email) or ["analysts@example.com"])
+    _age_clock(pg_instance, alice["id"], INTERVAL + 5)
+    resync_user(alice["id"], "alice@example.com", min_age_seconds=INTERVAL, trigger="freshness")
+    assert seen == ["alice.new@example.com"]
