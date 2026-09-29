@@ -111,7 +111,9 @@ The module does **not** manage DNS for any hostname (not even the primary
 The startup script is `ignore_changes` on an existing VM, so turning this on
 for a running instance takes a `terraform apply -replace=
 'module.<name>.google_compute_instance.vm["<vm>"]'` (the data disk survives),
-or the same `.env` lines added by hand.
+or the same `.env` lines added by hand. Turning it off and on again is the
+same: the new bucket gets a new random suffix, and a VM that is not replaced
+keeps the old bucket's name in its `.env`.
 
 ### 2. DNS and TLS
 

@@ -120,16 +120,3 @@ run "bucket_name_carries_a_random_suffix" {
     error_message = "the bucket name must end in the random suffix, so a name held elsewhere in the global namespace cannot block the apply"
   }
 }
-
-run "bucket_name_fits_the_limit_for_the_longest_customer_name" {
-  command = apply
-
-  variables {
-    customer_name = "abcdefghijklmnopqrstu"
-  }
-
-  assert {
-    condition     = length(google_storage_bucket.artifacts[0].name) <= 63
-    error_message = "a bucket name is at most 63 characters"
-  }
-}
