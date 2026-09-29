@@ -7,7 +7,7 @@ import {
   noteTurnStarted as onboardingNoteTurnStarted,
   noteTurnEnded as onboardingNoteTurnEnded,
 } from "./chat_onboarding.js";
-import { initChatDashboard, updateDashboardSuggestions } from "./chat_dashboard.js";
+import { initChatDashboard, showSuggestionFailure, updateDashboardSuggestions } from "./chat_dashboard.js";
 import { applyInlineIcons, iconEl } from "./chat_icons.js";
 import {
   chatErrorCopy,
@@ -4720,15 +4720,14 @@ function _artifactStartMessage(err) {
  *  counted in the numbers and left unnamed. Deliberate — a raw uuid, or a
  *  label invented for a conversation somebody else titled, is worse than a
  *  list one line shorter than the count above it. */
-function _submitFailureNotice(err, { held = false } = {}) {
+function _submitFailureNotice(err) {
   const status = err && typeof err.status === "number" ? err.status : 0;
   const code = String((err && err.code) || "");
   const detail = (err && err.detail) || null;
-  // "It is kept above as Not sent" is true on every path out of the catch —
-  // the submit's snapshot becomes a not-sent row whose Resend is the retry
-  // (#3028) — so it is appended to whichever cause we name rather than being
-  // a sentence of its own.
-  const BACK = held ? "It is still in the box." : "It is kept above as Not sent — Resend sends it again.";
+  // "Your question is back in the box" is true on every path out of the catch
+  // — the composer is refilled a few lines above — so it is appended to
+  // whichever cause we name rather than being a sentence of its own.
+  const BACK = "Your question is back in the box.";
   // The sentence for a failure NOBODY explained: a socket that never opened, a
   // dropped connection, a fetch that threw. This is what the catch used to say
   // for every failure, and it is right for exactly these.
@@ -4744,14 +4743,6 @@ function _submitFailureNotice(err, { held = false } = {}) {
     // ("delete one") needs to say WHICH.
     items: code === "concurrency_cap" ? _openConversationTitles(detail && detail.sessions) : [],
   };
-}
-
-/** The notice as one line for the transcript: the sentence, then the
- *  conversations a cap refusal named (user-authored titles — the note is
- *  written with textContent). */
-function _noticeSentence(notice) {
-  const items = Array.isArray(notice.items) ? notice.items.filter(Boolean) : [];
-  return items.length ? `${notice.message} Open: ${items.join(" · ")}.` : notice.message;
 }
 
 /** Titles for the session ids a cap refusal named, in the refusal's own order.
@@ -4800,7 +4791,6 @@ function _openConversationTitles(ids) {
  * by mistake costs the conversation. */
 async function _releaseEmptyCurrentSession() {
   if (!currentChatId || _sessionHasTurns || !_sessionEmptyConfirmed) return;
-  if (_sessionOwnsPendingRow(currentChatId)) return;
   const leaving = currentChatId;
   try {
     await api(`/api/chat/sessions/${leaving}/archived`, {
@@ -4812,7 +4802,7 @@ async function _releaseEmptyCurrentSession() {
   }
 }
 
-async function newChat(agentSlug, artifactId, sessionOut = null) {
+async function newChat(agentSlug, artifactId) {
   await _releaseEmptyCurrentSession();
   const body = { surface: "web" };
   if (agentSlug) body.agent_slug = agentSlug;
@@ -4857,7 +4847,6 @@ async function newChat(agentSlug, artifactId, sessionOut = null) {
   });
   // A pending `chat_new` is this create's; the open below claims it.
   _journeyTag("chat_new", "opening");
-  if (sessionOut) sessionOut.chatId = created.id;
   openSession(created.id, created.ws_url);
   // `openSession` claimed `chat_new` for this generation before its first await.
   const openGen = _openGeneration;
@@ -4895,7 +4884,6 @@ async function newChat(agentSlug, artifactId, sessionOut = null) {
   } catch (err) {
     console.warn("chat: sidebar refresh failed after opening new session", err);
   }
-  return created.id;
 }
 
 /** A chat_id for an upload that may fire before any session exists (paste,
@@ -7221,27 +7209,6 @@ let _localSubmitPending = false;
  *  duplicate the id was meant to prevent. */
 const _pendingUndeliveredSubmits = new Map();
 
-/* The invariants of a "Not sent" row (#3028, round 7 — written down once
- * after seven rounds of edge fixes; `tests/test_chat_submit_lifecycle_js.py`
- * asserts them over the whole scenario matrix):
- *
- *   I1  A row belongs to exactly ONE owner key — a session id, or the landing
- *       key while no chat exists — fixed when it is filed
- *       (`_fileNeverStartedSubmit`, `_neverLeft`, the post-send entry).
- *   I2  It is drawn only while its owner is on screen (`currentChatId`, null
- *       for the landing); otherwise it waits in the owner's store for the
- *       owner's next open.
- *   I3  It is persisted on every change of its content — text, chips, files,
- *       the refused flag — including an upload that finishes after the row
- *       was filed (`_attachSubmitAttachments` re-persists on settle).
- *   I4  A session that owns a row is never treated as empty: not archived by
- *       "+ New chat" or an agent swap (`_sessionOwnsPendingRow`), and shown
- *       in the thread chrome, not the empty-state dashboard, when reopened.
- *   I5  A redrawn bubble always carries the row's chips and names its files.
- *   I6  Resend never changes the owner — except a landing row, which moves
- *       to the session that resend created.
- */
-
 /** The tracker's entries for one conversation, kept in `sessionStorage` so a
  *  page refresh does not lose them (review on #2701, round 10): the
  *  next open of that conversation rehydrates them
@@ -7251,19 +7218,12 @@ const _pendingUndeliveredSubmits = new Map();
  *  second row. Per tab (sessionStorage), so two tabs never trade submits.
  *  Bubbles are not stored; a rehydrated entry is drawn afresh. */
 const _PENDING_SUBMITS_KEY = "agnes-chat-pending:";
-//: The store for rows that belong to no conversation yet: a first message
-//: whose chat creation failed (#3028, round 6). One per tab, like the
-//: others; a row leaves it for the conversation a Resend creates.
-const _PENDING_LANDING_KEY = "__landing__";
-
-function _pendingKey(chatId) {
-  return `${_PENDING_SUBMITS_KEY}${chatId || _PENDING_LANDING_KEY}`;
-}
 
 function _persistPendingSubmits(chatId) {
+  if (!chatId) return;
   try {
-    const key = _pendingKey(chatId);
-    const rows = _pendingSubmitsFor(chatId || null).map(([id, p]) => ({
+    const key = `${_PENDING_SUBMITS_KEY}${chatId}`;
+    const rows = _pendingSubmitsFor(chatId).map(([id, p]) => ({
       id,
       text: p.text || "",
       afterMessageId: p.afterMessageId || null,
@@ -7280,18 +7240,18 @@ function _persistPendingSubmits(chatId) {
 }
 
 /** The files a row can carry across a refresh: the ones that finished
- *  uploading (a path in the workspace); one still uploading has its bytes in
- *  this page's memory only. */
+ *  uploading (a path in the workspace). */
 function _persistableAttachments(items) {
   return (Array.isArray(items) ? items : [])
-    .filter((a) => a && a.uploadName && (a.status === "ready" ? !!a.path : a.status === "uploading" || a.status === "failed"))
-    .map((a) => (a.status === "ready" ? { uploadName: a.uploadName, path: a.path, kind: a.kind } : { uploadName: a.uploadName, kind: a.kind, status: a.status }));
+    .filter((a) => a && a.status === "ready" && a.path)
+    .map((a) => ({ uploadName: a.uploadName, path: a.path, kind: a.kind }));
 }
 
 function _rehydratePendingSubmits(chatId) {
+  if (!chatId) return;
   let rows = null;
   try {
-    const raw = sessionStorage.getItem(_pendingKey(chatId));
+    const raw = sessionStorage.getItem(`${_PENDING_SUBMITS_KEY}${chatId}`);
     rows = raw ? JSON.parse(raw) : null;
   } catch (_) {
     rows = null;
@@ -7300,20 +7260,14 @@ function _rehydratePendingSubmits(chatId) {
   for (const r of rows) {
     if (!r || !r.id || _pendingUndeliveredSubmits.has(r.id)) continue;
     _pendingUndeliveredSubmits.set(r.id, {
-      chatId: chatId || null,
+      chatId,
       text: String(r.text || ""),
       el: null,
       afterMessageId: r.afterMessageId || null,
       unsent: !!r.unsent,
       ...(r.refused ? { refused: true } : {}),
       ...(Array.isArray(r.artifacts) && r.artifacts.length ? { artifacts: r.artifacts } : {}),
-      // A file that was still uploading when the page went away is named on
-      // the row but cannot be sent (its bytes were this page's): kept as
-      // failed, so the row keeps its content and a Resend says the file did
-      // not upload rather than losing the message.
-      ...(Array.isArray(r.attachments) && r.attachments.length
-        ? { attachments: r.attachments.map((a) => (a.status === "uploading" || a.status === "failed" ? { ...a, path: null, status: "failed" } : { ...a, status: "ready" })) }
-        : {}),
+      ...(Array.isArray(r.attachments) && r.attachments.length ? { attachments: r.attachments.map((a) => ({ ...a, status: "ready" })) } : {}),
     });
   }
 }
@@ -7365,14 +7319,6 @@ function _pendingSubmitsFor(chatId) {
   return [..._pendingUndeliveredSubmits.entries()].filter(([, p]) => p.chatId === chatId);
 }
 
-/** I4: whether `chatId` owns a not-sent row — the only copy of a message
- *  the server never got. Such a session is not empty, whatever its history
- *  says. */
-function _sessionOwnsPendingRow(chatId) {
-  return !!chatId && _pendingSubmitsFor(chatId).length > 0;
-}
-
-
 /** Show one tracked submit as NOT SENT: its bubble (the optimistic echo, or
  *  a fresh one when a reload wiped the transcript) gets a "Not sent" row
  *  with Resend and Discard. Idempotent — a bubble already marked is left
@@ -7380,34 +7326,16 @@ function _sessionOwnsPendingRow(chatId) {
  *  reconciliation can still find that its row landed after all. A submit
  *  with neither text nor a bubble (an attachment-only prompt whose chips
  *  died with the transcript) has nothing left to resend and is dropped. */
-/** An entry is content when it has text OR artifact chips OR files. */
-function _submitHasContent(p) {
-  return !!(p.text || (Array.isArray(p.artifacts) && p.artifacts.length) || (Array.isArray(p.attachments) && p.attachments.length));
-}
-
-/** What a redrawn not-sent bubble says: the text, then the files it
- *  carries whose line the text does not already hold (a post-send entry's
- *  text is the composed one, with the lines in it; a pre-send entry's is
- *  what was typed). Names only — the path is the agent's business. */
-function _unsentBubbleText(p) {
-  const text = p.text || "";
-  const files = (Array.isArray(p.attachments) ? p.attachments : []).filter((f) => f && f.uploadName && !(f.path && text.includes(f.path)));
-  const lines = files.map((f) => `[Attached ${f.kind === "image" ? "image" : "file"}: ${f.uploadName}]`);
-  return [text, lines.join("\n")].filter(Boolean).join("\n\n");
-}
-
 function _markUnsent(id, p) {
   if (!(p.el && p.el.isConnected)) {
     // Nothing to show and nothing to resend — unless the submit carried
-    // artifact chips or files, which are a message on their own ("read
-    // this", "what is this?"); round 5 on #3028: a screenshot sent with an
-    // empty box used to vanish here once its connection failed.
-    if (!_submitHasContent(p)) {
+    // artifact chips, which are a message on their own ("read this").
+    if (!p.text && !(Array.isArray(p.artifacts) && p.artifacts.length)) {
       _pendingUndeliveredSubmits.delete(id);
       _persistPendingSubmits(p.chatId);
       return;
     }
-    renderMessage({ role: "user", content: _unsentBubbleText(p), attached_artifacts: p.artifacts || [] });
+    renderMessage({ role: "user", content: p.text, attached_artifacts: p.artifacts || [] });
     p.el = [...$("chat-messages").querySelectorAll(".msg.msg-user")].pop() || null;
   }
   p.unsent = true;
@@ -7433,8 +7361,8 @@ function _markUnsent(id, p) {
     // is faster than that.
     resend.disabled = true;
     if (p.refused) {
-      // A Restore that could not go through (the chips would not fit
-      // beside the staged ones) leaves the row, and the button, in play.
+      // A Restore that could not go through (the chips or files would not
+      // fit beside the staged ones) leaves the row, and the button, in play.
       if (!_restoreRefusedSubmit(id)) resend.disabled = false;
     } else {
       void _resendUnsentSubmit(id);
@@ -7566,19 +7494,8 @@ async function _resendUnsentSubmit(id) {
   }
   _unmarkUnsent(p);
   if (Array.isArray(p.artifacts) && p.artifacts.length) _resendArtifacts.set(id, p.artifacts);
-  if (Array.isArray(p.attachments) && p.attachments.length) _resendAttachments.set(id, p.attachments);
   await submitUserMessage(p.text, { echo: false, submitId: id, el: p.el, keepComposer: true });
-  if (_pendingUndeliveredSubmits.get(id) !== p) return;
-  // I2: back to "not sent" — drawn only while the owner is on screen. The
-  // reader may have opened another conversation during the wait (which
-  // wiped the bubble): then the row waits, marked, in the owner's store.
-  if ((p.chatId || null) === (currentChatId || null)) {
-    _markUnsent(id, p);
-  } else {
-    p.unsent = true;
-    p.el = null;
-    _persistPendingSubmits(p.chatId);
-  }
+  if (_pendingUndeliveredSubmits.get(id) === p) _markUnsent(id, p);
 }
 
 function _discardUnsentSubmit(id) {
@@ -7602,83 +7519,8 @@ function _restoreUndeliveredSubmits(chatId, { note = true, only = null } = {}) {
   const entries = _pendingSubmitsFor(chatId).filter(([id]) => !wanted || wanted.has(id));
   if (!entries.length) return;
   const fresh = entries.filter(([, p]) => !p.unsent).length;
-  // I4: an otherwise empty conversation that owns a row is shown as a
-  // thread, not as the empty-state dashboard the empty history put up.
-  if (!_sessionHasTurns) {
-    hideCapabilities();
-    _markConversationStarted();
-  }
   for (const [id, p] of entries) _markUnsent(id, p);
   if (note && fresh) renderSystemNote(SAY.undeliveredSubmit, "warn");
-}
-
-/** ONE rule for a submit that never started (#3028) — the ticket or the
- *  socket failed before the server accepted the message: its SNAPSHOT
- *  (`submitUserMessage` takes it before any await — the conversation the
- *  submit belongs to, its id, text, chips and files) becomes a "Not sent"
- *  row OWNED BY THAT CONVERSATION. The owner comes from the submit alone:
- *  the snapshot's conversation, or — for the first message of a new chat,
- *  whose session the send itself creates — the session ITS OWN readiness
- *  wait created (`createdChatId`, reported through `ensureWsReady`'s
- *  holder). Never whatever is on screen when the failure lands (round 5: a
- *  reader who had opened another empty chat meanwhile saw the message
- *  filed there). A reader still in the owning conversation sees the row at
- *  once ("shown"); one who switched gets it persisted into that
- *  conversation's store only ("stored"), where the next open rehydrates
- *  and reconciles it; a snapshot with no conversation at all stays in the
- *  in-memory landing tracker, shown only on the landing. Nothing else
- *  moves: not the composer, not the picker, not the attachment strip —
- *  those are the reader's NEXT message — and there is no separate retry,
- *  because the row's Resend IS the retry, under the original id. A resend
- *  that never started is the same row ("kept", `_resendUnsentSubmit`
- *  re-marks it). Returns `{ outcome, chatId }` — the owner, for whoever
- *  announces the failure (`_announceNeverStarted`). */
-function _fileNeverStartedSubmit(snapshot, { resend = false, createdChatId = null } = {}) {
-  const owner = snapshot.chatId || createdChatId || null;
-  const arts = Array.isArray(snapshot.artifacts) ? snapshot.artifacts : [];
-  const files = Array.isArray(snapshot.attachments) ? snapshot.attachments : [];
-  const existing = resend ? _pendingUndeliveredSubmits.get(snapshot.submitId) : null;
-  if (existing) {
-    if (!existing.chatId && owner) {
-      existing.chatId = owner;
-      _persistPendingSubmits(owner);
-      _persistPendingSubmits(null);
-    }
-    return { outcome: "kept", chatId: existing.chatId || null };
-  }
-  _pendingUndeliveredSubmits.set(snapshot.submitId, {
-    chatId: owner,
-    text: snapshot.text || "",
-    el: null,
-    afterMessageId: snapshot.afterMessageId || null,
-    ...(arts.length ? { artifacts: arts } : {}),
-  });
-  _persistPendingSubmits(owner);
-  _attachSubmitAttachments(snapshot.submitId, files);
-  if (owner !== currentChatId) return { outcome: "stored", chatId: owner };
-  _restoreUndeliveredSubmits(owner, { only: snapshot.submitId, note: false });
-  return { outcome: "shown", chatId: owner };
-}
-
-/** Where the failure is said: beside the row when the row is on screen
- *  ("shown"; a resend's own row, "kept") — a note in the transcript — and
- *  otherwise a transient toast naming the conversation the message is kept
- *  in (round 5: the note used to land in whatever chat was on screen, under
- *  a row that was not there). Titles are user-authored — the toast is text. */
-function _announceNeverStarted(filed, { sentence, tone }) {
-  const kind = tone === "error" ? "error" : "warn";
-  // Beside the row iff its owner is on screen (I2) — also for a resend
-  // whose wait the reader spent in another conversation.
-  if ((filed.chatId || null) === (currentChatId || null)) {
-    renderSystemNote(sentence, kind);
-    return;
-  }
-  let where = "on the new chat";
-  if (filed.chatId) {
-    const row = _sessionsCache.find((s) => s.id === filed.chatId);
-    where = row && row.title ? `in "${row.title}"` : "in another conversation";
-  }
-  showToast(`Your message ${where} was not sent — it is kept there as Not sent.`, kind, { durationMs: 9000 });
 }
 
 /** Forget a submit the server answered without a resend being wanted: an
@@ -10670,7 +10512,6 @@ function prewarmSession(chatId) {
  *  reading the flag here always answered "unproven". */
 async function _releaseSwappedEmptySession(confirmedEmpty) {
   if (!currentChatId || !confirmedEmpty) return;
-  if (_sessionOwnsPendingRow(currentChatId)) return;
   const leaving = currentChatId;
   try {
     await api(`/api/chat/sessions/${leaving}/archived`, {
@@ -10682,10 +10523,7 @@ async function _releaseSwappedEmptySession(confirmedEmpty) {
   }
 }
 
-/** `sessionOut` (optional `{ chatId }`): reports the session THIS wait
- *  created, so a submit that fails afterwards knows which conversation it
- *  belongs to without asking what is on screen (#3028). */
-async function ensureWsReady(swapAgent = false, releaseLeaving = false, sessionOut = null) {
+async function ensureWsReady(swapAgent = false, releaseLeaving = false) {
   // A pick made on the landing beats an EMPTY session sitting under it.
   //
   // `swapAgent` is DECIDED BY THE CALLER, and it has to be. The condition is
@@ -10720,7 +10558,7 @@ async function ensureWsReady(swapAgent = false, releaseLeaving = false, sessionO
     // `newChat` would try, but its own helper reads `_sessionHasTurns`,
     // which the caller has already set (see `_releaseSwappedEmptySession`).
     await _releaseSwappedEmptySession(releaseLeaving);
-    await newChat(_pendingAgentSlug || undefined, undefined, sessionOut);
+    await newChat(_pendingAgentSlug || undefined);
   } else if (ws && ws.readyState === 1) {
     return;
   } else if (currentChatId) {
@@ -10732,13 +10570,12 @@ async function ensureWsReady(swapAgent = false, releaseLeaving = false, sessionO
     // calls each open their own session, and whichever opens last becomes
     // `currentChatId` while the upload stays scoped to the one it created
     // itself (#2869, round 5).
-    const uploadCreated = await _pendingUploadChatId;
-    if (sessionOut && uploadCreated) sessionOut.chatId = uploadCreated;
+    await _pendingUploadChatId;
   } else {
     // The agent the empty state was showing when the reader hit send. This is
     // the ONLY place a picked agent becomes a session — see the switcher's
     // `choose` above for why it is not bound at pick time.
-    await newChat(_pendingAgentSlug || undefined, undefined, sessionOut);
+    await newChat(_pendingAgentSlug || undefined);
   }
   for (let i = 0; i < 60; i++) {
     if (ws && ws.readyState === 1) return;
@@ -10812,45 +10649,34 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // a chip or a starter would otherwise start a second submit beside it.
   if (_composerHeld && !keepComposer) return;
   const submitId = givenId || _newSubmitId();
-  const ta = $("chat-input");
-  // A conversation with turns whose socket is not open waits in
-  // `ensureWsReady` for up to six seconds to get it back, and may fail at the
-  // end of it: keep the text on screen, locked, until the socket is really
-  // there (TEAG-205). A conversation's first message — a new chat, an empty
-  // session, an agent swap — still clears at once: its wait is the runner
-  // booting, and the cleared box is the feedback that the send registered.
-  // Decided HERE, before anything is taken: a held composer is the message,
-  // and its chips and files stay staged beside the locked text until the
-  // socket is up (`takeNow` false) — so a failure has nothing to put back
-  // and a chat switch mid-wait leaves the whole message where it was.
-  // `hadTurns` is captured before the flag is flipped, like `swapAgent`:
-  // asking once the conversation is marked started always answers yes.
-  const hadTurns = _sessionHasTurns;
-  const holdComposer = !!(ta && !keepComposer && currentChatId && hadTurns && !(ws && ws.readyState === 1));
-  const takeNow = !keepComposer && !holdComposer;
   // Attachments pasted into the composer (§5b) ride along with this turn. They
   // are TAKEN synchronously — the chips clear with the text, in the same tick,
   // so the composer empties as one thing — and settled further down, once the
   // socket is up, because by then a paste from a few seconds ago has almost
   // always finished uploading and the wait costs nothing.
-  // A resend hands its own row's files back in (`_resendUnsentSubmit`).
-  let pendingAttachments = _resendAttachments.get(submitId) || (takeNow && ChatAttachments.count() ? ChatAttachments.take() : []);
-  _resendAttachments.delete(submitId);
+  const pendingAttachments = !keepComposer && ChatAttachments.count() ? ChatAttachments.take() : [];
   // Artifacts staged from "+ → Artifact" (#2983 PR D) go the same way: taken
-  // with the text, sent as `artifacts: [{ref}]` on the frame, and owned by
-  // the not-sent row every path below that never sends files them under
-  // (`_neverLeft`, `_fileNeverStartedSubmit`) — never put back into the
-  // composer, which is the reader's NEXT message. A resend hands its own
-  // row's back in.
+  // with the text, sent as `artifacts: [{ref}]` on the frame, and put back
+  // by every path below that never sends. A resend hands its own back in.
   const picker = window.ChatArtifactPicker || null;
-  let pendingArtifacts = _resendArtifacts.get(submitId) || (takeNow && picker && picker.count() ? picker.take() : []);
+  const pendingArtifacts = _resendArtifacts.get(submitId) || (!keepComposer && picker && picker.count() ? picker.take() : []);
   _resendArtifacts.delete(submitId);
+  const _restoreArtifacts = () => {
+    // Back to the picker on exactly the paths that put the FILES back into
+    // the strip — an ordinary submit's chips came from there. A RESEND's
+    // chips are its not-sent row's own and stay there (#3028): put into the
+    // composer they rode along with the next, unrelated message as well.
+    // Whole or not at all (`restore` never re-stages under the cap by
+    // evicting newer picks): when they would not fit, the reader is told.
+    if (keepComposer || !picker || !pendingArtifacts.length) return;
+    if (!picker.restore(pendingArtifacts)) {
+      renderSystemNote("Your attached artifacts could not be put back — remove some and attach them again.", "warn");
+    }
+  };
   // A screenshot with no words is a complete message ("what is this?" is
   // implied by sending it) — so is a document ("read this") — so an empty box
-  // is only empty when nothing came with it (a held composer's chips and
-  // files are still beside it, not yet taken).
-  const heldExtras = holdComposer && !!(ChatAttachments.count() || (picker && picker.count()));
-  if (!text && !pendingAttachments.length && !pendingArtifacts.length && !heldExtras) return;
+  // is only empty when nothing came with it.
+  if (!text && !pendingAttachments.length && !pendingArtifacts.length) return;
   // The wait the reader feels starts at the submit. It counts only once the
   // message has actually gone down a socket (tagged below); a submit that
   // returns early never tags it, so no later paint can end it.
@@ -10859,15 +10685,6 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // the composer is cleared below; it is recorded only once `user_msg` has
   // actually gone out (see `_takeComposerSeed`).
   const nextActionSeed = keepComposer ? null : _takeComposerSeed();
-  // THE SNAPSHOT (#3028): what this submit IS, fixed before any await — the
-  // conversation it belongs to (the one on screen now; null on a landing
-  // whose session the send itself creates), its id, its text, its chips and
-  // its files, and the last persisted message on screen in THAT
-  // conversation (the reconnect recovery's anchor). Every failure before
-  // the server accepted the message turns this into a "Not sent" row owned
-  // by that conversation (`_fileNeverStartedSubmit`) — never by whatever is
-  // on screen when the failure lands — and touches nothing else.
-  const snapshot = { chatId: currentChatId || null, submitId, text, artifacts: pendingArtifacts, attachments: pendingAttachments, afterMessageId: currentChatId ? _lastPersistedMessageId() : null };
   // 1. Clear the composer + hide the dashboard SYNCHRONOUSLY so the user
   //    gets immediate visual feedback that their submit was accepted.
   //    Without this they sit watching their typed "ahoj" + the
@@ -10882,6 +10699,9 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // the eagerly-created session already had. Order is the bug; capturing here
   // is the fix.
   const swapAgent = !!currentChatId && !_sessionHasTurns && _pendingPickChangesAgent();
+  // Captured for the same reason: whether this is a conversation that already
+  // has turns decides below whether the composer is held or cleared.
+  const hadTurns = _sessionHasTurns;
   // …and the PROOF that the session a swap abandons is safe to archive,
   // captured here for the same reason: `_markConversationStarted` resets
   // `_sessionEmptyConfirmed` along with setting `_sessionHasTurns`, so the
@@ -10893,7 +10713,14 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // re-pointed mid-thread. Marking it here rather than at session creation is
   // what keeps an empty "+ New chat" showing its selector.
   _markConversationStarted();
-  // Held or cleared — decided at the top, with `hadTurns` (TEAG-205).
+  const ta = $("chat-input");
+  // A conversation with turns whose socket is not open waits in
+  // `ensureWsReady` for up to six seconds to get it back, and may fail at the
+  // end of it: keep the text on screen, locked, until the socket is really
+  // there (TEAG-205). A conversation's first message — a new chat, an empty
+  // session, an agent swap — still clears at once: its wait is the runner
+  // booting, and the cleared box is the feedback that the send registered.
+  const holdComposer = !!(ta && !keepComposer && currentChatId && hadTurns && !(ws && ws.readyState === 1));
   if (holdComposer) {
     _holdComposer(ta);
   } else if (ta && !keepComposer) {
@@ -10934,33 +10761,25 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // with the conversation, not later — the transcript on screen after the
   // awaits below may be another conversation's (round 16).
   let afterMessageId = null;
-  // The session this submit's own readiness wait creates, if any — the
-  // owner of its not-sent row should the wait fail afterwards.
-  const sessionOut = { chatId: null };
   // What the reader typed, as the draft holds it until the message leaves.
   const draftText = text;
   // The conversation a held composer's text was written for.
   const heldChatId = currentChatId;
   try {
     _resetWsReconnect();
-    await ensureWsReady(swapAgent, releaseLeaving, sessionOut);
+    await ensureWsReady(swapAgent, releaseLeaving);
     submitChatId = currentChatId;
     afterMessageId = _lastPersistedMessageId();
     if (holdComposer && submitChatId !== heldChatId) {
       // The reader opened another conversation while this one reconnected:
       // the text was not written for it, so nothing is sent — it stays in the
-      // composer, unlocked, with what was attached (never taken from beside
-      // it — see `takeNow`), for the reader to decide.
+      // composer, unlocked, with what was attached, for the reader to decide.
       _releaseComposer(ta, null);
+      ChatAttachments.restore(pendingAttachments);
+      _restoreArtifacts();
       return;
     }
     if (holdComposer) _releaseComposer(ta, text);
-    if (holdComposer) {
-      // The held message leaves the composer now, whole: the chips and files
-      // that stayed staged beside the locked text go with it.
-      pendingAttachments = ChatAttachments.count() ? ChatAttachments.take() : [];
-      pendingArtifacts = picker && picker.count() ? picker.take() : [];
-    }
     // The socket is up but the message has not left the tab: the runner may
     // still be booting. The draft keeps it until the send, or a not-sent row,
     // takes over — unless the reader has typed something new since.
@@ -10980,63 +10799,76 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // and redirects to sign-in, 403 says the reader has no chat access at all.
     // Both own the status pill legitimately, so this stays.
     const authFailed = handleExpiredSession(err);
+    // Gap C (TEAG-126, minimal): `handleExpiredSession` above already
+    // scheduled a FULL PAGE navigation to /login for a 401 — the composer
+    // refill a few lines below still runs, but it dies with the page a
+    // moment later, which is what made the retry silently useless rather
+    // than merely inconvenient. `currentChatId` is set by `openSession`
+    // before either the history fetch or the ticket mint can 401, so it
+    // names the right conversation for every case except a session that
+    // never got created at all (nothing to key the draft by there, and the
+    // redirect's own `next=` carries no session either — same outcome).
     if (authFailed && err && err.status === 401 && currentChatId) {
-      // Gap C (TEAG-126, minimal): `handleExpiredSession` above already
-      // scheduled a FULL PAGE navigation to /login, so a not-sent row would
-      // die with the page. The draft is stashed instead, keyed by the
-      // conversation it belongs to, and read back once at boot for the same
-      // `?session=` id `/login`'s `next=` round-trips to. `currentChatId` is
-      // set by `openSession` before either the history fetch or the ticket
-      // mint can 401, so it names the right conversation for every case
-      // except a session that never got created at all (nothing to key the
-      // draft by there, and the redirect's own `next=` carries no session
-      // either — same outcome). The attachments that already finished
-      // uploading are files in the workspace — only their chips die with the
-      // page — so their references ride along; one still uploading cannot
-      // (its bytes are in this page's memory). An attachment-only prompt has
-      // empty text and is still worth keeping (review on #2701).
+      // The attachments that already finished uploading are files in the
+      // workspace — only their chips die with the page — so their
+      // references ride along; one still uploading cannot (its bytes are
+      // in this page's memory). An attachment-only prompt has empty text
+      // and is still worth keeping (review on #2701).
       const readyFiles = (pendingAttachments || [])
         .filter((a) => a.status === "ready" && a.path)
         .map((a) => ({ uploadName: a.uploadName, path: a.path, kind: a.kind }));
       _stashDraftForSignIn(currentChatId, { typed: text, attachments: readyFiles, artifacts: pendingArtifacts });
-      return;
     }
-    // The detail is not lost: `err` is still logged, and a reader who needs
-    // it has the console. What the screen owes them is what happened and
-    // where their message is.
+    // For every OTHER failure, no status pill. It is the thread's error
+    // surface — a pill at the top-right of the chat area — and this catch
+    // always hands the reader back to the EMPTY STATE (the calls below), where
+    // that corner is ~700px from the composer they just used. The pill and the
+    // inline failure fired together for one failure, in two different wordings,
+    // both quoting a raw HTTP status at a business reader. The inline one is
+    // the one that gets read, and it is the one that carries the retry.
+    //
+    // The detail is not lost: `err` is still logged, and a reader who needs it
+    // has the console. What the screen owes them is what happened and how to
+    // try again.
     console.warn("chat: could not start a conversation", err);
-    if (holdComposer) {
-      // A held composer IS the message (TEAG-205): its text is still on
-      // screen, unlocked a moment ago, and its chips and files were never
-      // taken from beside it — there is nothing to file, and the failure is
-      // said beside it. Not on the auth paths (see below).
-      if (!authFailed) {
-        const notice = _submitFailureNotice(err, { held: true });
-        renderSystemNote(_noticeSentence(notice), notice.tone);
-      }
-      return;
+    showCapabilities();
+    // Step 1 cleared the composer optimistically (a new chat or an agent
+    // swap — a held composer still has the text), but no turn ever started:
+    // give the text back rather than destroying what they typed. A chat
+    // backend that is down must cost a retry, not the message — otherwise
+    // the only record of a long prompt is the user's memory of it.
+    const taFailed = $("chat-input");
+    if (taFailed && !keepComposer && !taFailed.value) {
+      taFailed.value = text;
+      autosizeComposer();
     }
-    // ONE rule (#3028): the snapshot becomes a "Not sent" row owned by the
-    // conversation the submit belongs to — drawn here when that is the one on
-    // screen, persisted for its next open otherwise, the same row again for a
-    // resend. The composer, the picker and the attachment strip are the
-    // reader's NEXT message and are not touched; the row's Resend is the
-    // retry, under the original id, so no separate "Try again" that would
-    // mint a second one; and no hand-back to the empty state — the row lives
-    // in the transcript, in the thread chrome step 1 already put up.
-    const filed = _fileNeverStartedSubmit(snapshot, { resend: keepComposer, createdChatId: sessionOut.chatId });
-    // The row owns the text now: the draft the cleared box kept for a reload
-    // (TEAG-205) would otherwise put it back a second time.
-    if (!keepComposer && _readComposerDraft() === draftText) _saveComposerDraft("");
-    // …and say so where the row is: a note in the transcript when it is on
-    // screen, a toast naming the conversation it is kept in otherwise. Which
-    // sentence is chosen in `_submitFailureNotice`, the one place that knows
-    // what failed. Not on the auth paths: 401 is already navigating to
-    // sign-in, and 403 means the reader cannot chat at all —
-    // `handleExpiredSession` said so.
+    // Same reasoning for what was attached: the turn never started, so the
+    // screenshot belongs to the retry, not to the void.
+    ChatAttachments.restore(pendingAttachments);
+    _restoreArtifacts();
+    // The turn never started, so nothing is settled — hand the empty state
+    // back with the dashboard. Otherwise a chat backend that is down strands
+    // the reader in thread chrome for a conversation that never began.
+    _markConversationNotStarted();
+    // …and say so where the reader is actually looking. On the landing the
+    // status bar is a pill in the far top-right corner of the surface, ~700px
+    // from the suggestion they just pressed and the composer they just used,
+    // so on its own it reads as nothing having happened at all. The retry
+    // re-runs this same submit with the same text.
+    //
+    // LAST, deliberately: `_markConversationNotStarted` repaints the hero,
+    // which repaints the suggestion row, which clears any failure showing
+    // under it — so a failure raised before that line is wiped by it.
+    //
+    // Not on the auth paths: 401 is already navigating to sign-in, and 403
+    // means the reader cannot chat at all — a retry under the row is an
+    // invitation to press the same wall twice.
     if (!authFailed) {
       const notice = _submitFailureNotice(err);
-      _announceNeverStarted(filed, { sentence: _noticeSentence(notice), tone: notice.tone });
+      showSuggestionFailure(notice.message, () => submitUserMessage(text), {
+        tone: notice.tone,
+        items: notice.items,
+      });
     }
     return;
   }
@@ -11108,7 +10940,6 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     _pendingUndeliveredSubmits.set(submitId, { chatId: submitChatId, text, el: null, afterMessageId, unsent: true });
     _persistPendingSubmits(submitChatId);
     _attachSubmitArtifacts(submitId, pendingArtifacts);
-    _attachSubmitAttachments(submitId, pendingAttachments);
     return;
   }
   // Still this conversation: read the anchor again from the transcript as
@@ -11123,19 +10954,15 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // so the reconciliation above must stay free to recover a genuinely
   // unrelated turn that finished while this chat was disconnected. Only from
   // here on is there an unpersisted bubble the reconciliation could wipe.
-  // A resend hands in its own bubble as the echo — unless a session open
-  // during the wait wiped it (a landing's retry creates the session, and
-  // `openSession` empties the transcript on entry): then it is drawn afresh.
-  const drawEcho = echo || !!(givenEl && !givenEl.isConnected);
   _localSubmitPending = true;
-  if (drawEcho) renderMessage({ role: "user", content: text });
+  if (echo) renderMessage({ role: "user", content: text });
   // The optimistic bubble just drawn — kept only so that a submit the server
   // never persisted can take it back out of the transcript when the text
   // returns to the composer (TEAG-126); delivered submits never read it.
-  const echoedBubble = drawEcho ? [...$("chat-messages").querySelectorAll(".msg.msg-user")].pop() || null : givenEl;
+  const echoedBubble = echo ? [...$("chat-messages").querySelectorAll(".msg.msg-user")].pop() || null : givenEl;
   // The chips the composer showed ride on the echo too (the persisted row
   // carries them server-composed; the echo is drawn before that exists).
-  if (drawEcho && echoedBubble) _decorateArtifactChips(echoedBubble, pendingArtifacts);
+  if (echo && echoedBubble) _decorateArtifactChips(echoedBubble, pendingArtifacts);
   // A submit that never leaves this tab AFTER its bubble is on screen and
   // the composer emptied — the readiness wait timing out, the socket gone
   // before the send, the send itself throwing — is tracked under its own id
@@ -11149,10 +10976,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     _dropDraft();
     _pendingUndeliveredSubmits.set(submitId, { chatId: submitChatId, text, el: echoedBubble, afterMessageId });
     _persistPendingSubmits(submitChatId);
-    // A resent landing row now belongs to the session the resend created.
-    if (givenId) _persistPendingSubmits(null);
     _attachSubmitArtifacts(submitId, pendingArtifacts);
-    _attachSubmitAttachments(submitId, pendingAttachments);
     _restoreUndeliveredSubmits(submitChatId, { only: submitId, note: false });
   };
   lastUserText = text;
@@ -11266,9 +11090,6 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // `_pendingUndeliveredSubmits`' own comment (TEAG-126).
   _pendingUndeliveredSubmits.set(submitId, { chatId: submitChatId, text, el: echoedBubble, afterMessageId });
   _persistPendingSubmits(submitChatId);
-  // A resent landing row (kept under the landing key while no chat existed)
-  // now belongs to the session the resend created: out of that key.
-  if (givenId) _persistPendingSubmits(null);
   _attachSubmitArtifacts(submitId, pendingArtifacts);
   _attachSubmitAttachments(submitId, pendingAttachments);
 }
@@ -11278,11 +11099,6 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
  *  of the submit. A handoff rather than an option so the signature every
  *  pinned caller uses stays what it is. */
 const _resendArtifacts = new Map();
-
-/** The files (uploads) a resend hands back the same way — a not-sent row
- *  that never started owns the files it was sent with (#3028), and its
- *  Resend is the only thing that sends them again. */
-const _resendAttachments = new Map();
 
 /** Record the chips a tracked submit carried, so a take-back can re-stage
  *  them and a resend can send them again. */
@@ -11296,26 +11112,15 @@ function _attachSubmitArtifacts(submitId, artifacts) {
 }
 
 /** Record the files a tracked submit carried (the ones that did not fail
- *  to upload), so a redraw can name them, a refresh keeps the ready ones
- *  (`_persistPendingSubmits`) and a Resend hands them in again — the same
- *  promise as for its chips, in every failure window (round 5 on #3028).
- *  Never called with the same batch twice for one entry: a second call
- *  replaces the list rather than extending it. */
+ *  to upload), so a refused message's Restore can hand them back to the
+ *  attachment strip as chips and a refresh keeps the ready ones
+ *  (`_persistPendingSubmits`). */
 function _attachSubmitAttachments(submitId, attachments) {
   const p = _pendingUndeliveredSubmits.get(submitId);
   const files = (Array.isArray(attachments) ? attachments : []).filter((a) => a && a.status !== "failed");
   if (!p || !files.length) return;
   p.attachments = files;
   _persistPendingSubmits(p.chatId);
-  // I3: a file still uploading is persisted as such; once it settles the row
-  // is persisted again, so a refresh after that keeps it ready.
-  for (const f of files) {
-    if (f.status === "uploading" && f.promise && typeof f.promise.finally === "function") {
-      f.promise.finally(() => {
-        if (_pendingUndeliveredSubmits.get(submitId) === p) _persistPendingSubmits(p.chatId);
-      });
-    }
-  }
 }
 
 /** A resubmit that carries artifacts (the onboarding gap resolver's card,
@@ -11376,19 +11181,18 @@ function _decorateArtifactChips(el, items) {
 
 /** A submit the server refused for its artifacts (`artifact_not_found`,
  *  `artifacts_invalid` — an `error` frame naming the submit, `persisted:
- *  false`): the message never became a row. ONE rule for it (#3021, round
- *  3), the same as for a delivery that failed: the not-sent row OWNS its
- *  text and chips, and nothing moves them into the composer on its own —
- *  not this refusal, not a reload — because the composer is the reader's
- *  NEXT message: text put back there merged with a draft typed since, chips
- *  put back there evicted the reader's newer picks under the cap, and a
- *  one-time note offering them back was retired by the next user bubble
- *  (Devin, rounds 1–3). So the entry STAYS in the tracker, flagged, drawn
- *  as "Not sent" with Restore and Discard — durable across a reload, spared
- *  by the nack that follows the error frame (`_settlePendingSubmit`), and
- *  the reader's to settle: Restore (`_restoreRefusedSubmit`) is the only way
- *  its text and chips enter the composer. The note the generic error path
- *  renders right after says why it was refused. */
+ *  false`): the message never became a row. The entry STAYS in the tracker,
+ *  flagged, drawn as "Not sent" with Restore and Discard — whatever the
+ *  composer holds. Nothing moves into the composer on its own: text put back
+ *  there merged with a draft typed since, chips put back there evicted the
+ *  reader's newer picks under the cap, and a one-time note offering them
+ *  back was retired by the next user bubble (Devin on #3021, rounds 1–3).
+ *  The row owns the message — its text, its artifact chips and its uploaded
+ *  files — durable across a reload, spared by the nack that follows the
+ *  error frame (`_settlePendingSubmit`), and the reader's to settle: Restore
+ *  (`_restoreRefusedSubmit`) is the only way its content enters the
+ *  composer. The note the generic error path renders right after says why
+ *  it was refused. */
 function _takeBackRefusedArtifacts(chatId, clientMsgId) {
   if (!clientMsgId || chatId !== currentChatId) return false;
   const p = _pendingUndeliveredSubmits.get(clientMsgId);
@@ -11398,24 +11202,21 @@ function _takeBackRefusedArtifacts(chatId, clientMsgId) {
   return true;
 }
 
-/** Restore on a kept refused submit's "Not sent" row (and what a Resend on
- *  one does instead of sending — the same unreadable reference would only
- *  be refused again): out of the tracker, its bubble down, its text into
- *  the composer — never over a draft typed since: appended after it, on
- *  its own paragraph — and its chips staged. ALL OR NOTHING: when the
- *  row's chips would not fit beside the ones staged since, nothing moves
- *  (no chip is dropped from either side), the row stays and says what to
- *  do. True when restored. */
+/** Restore on a refused submit's "Not sent" row (and what a Resend on one
+ *  does instead of sending — the same unreadable reference would only be
+ *  refused again): out of the tracker, its bubble down, its text into the
+ *  composer — never over a draft typed since: appended after it, on its own
+ *  paragraph — its chips staged, and its uploaded files back in the
+ *  attachment strip as chips with their lines taken out of the text
+ *  (`ChatAttachments.stripLines`, the inverse of `composeText`). ALL OR
+ *  NOTHING: when the row's chips or files would not fit beside what is
+ *  staged, nothing moves (no chip is dropped from either side), the row
+ *  stays and says what to do. True when restored. */
 function _restoreRefusedSubmit(id) {
   const p = _pendingUndeliveredSubmits.get(id);
   if (!p || !p.refused || p.chatId !== currentChatId) return false;
   const picker = window.ChatArtifactPicker || null;
   const arts = Array.isArray(p.artifacts) ? p.artifacts : [];
-  // The files go back as chips — the ones that finished uploading, whose
-  // lines the composed text carries — and their lines come out of the text
-  // (`stripLines`, the inverse of `composeText`); round 6 on #3028: a
-  // restored upload used to stay a raw path line the reader could not
-  // remove as a chip.
   const files = (Array.isArray(p.attachments) ? p.attachments : []).filter((f) => f && f.status === "ready" && f.path);
   if (picker && arts.length && !picker.canStage(arts)) {
     _noteOnUnsentRow(p.el, "Remove some attached artifacts first.");
@@ -12299,18 +12100,13 @@ const ChatAttachments = (() => {
   }
 
   function composeText(text, files) {
-    const given = String(text || "");
-    // A Resend of a not-sent entry whose text is already the composed one
-    // (the post-send window) hands its files in again: a line the text
-    // carries is not added twice (round 5 on #3028).
-    const lines = files.map(_lineFor).filter((line) => !given.includes(line));
-    return [given.trim(), lines.join("\n")].filter(Boolean).join("\n\n");
+    return [String(text || "").trim(), files.map(_lineFor).join("\n")].filter(Boolean).join("\n\n");
   }
 
   /** The inverse of `composeText`: the text without the lines naming
    *  `files`, blank runs collapsed — what Restore puts back into the
-   *  composer when the files go back to the strip as chips (#3028, round
-   *  6). Pure. */
+   *  composer when a refused message's files go back to the strip as chips
+   *  (#3028). Pure. */
   function stripLines(text, files) {
     const drop = new Set((files || []).filter((f) => f && f.path).map(_lineFor));
     const kept = String(text || "")
@@ -12561,7 +12357,7 @@ const ChatAttachments = (() => {
   }
 
   /** Whether `n` more chips fit under the cap — asked before a Restore
-   *  re-adds a not-sent row's files, so it is all or nothing. */
+   *  re-adds a refused message's files, so it is all or nothing. */
   function canAdd(n) {
     return _items.length + n <= MAX_ITEMS;
   }
@@ -12962,19 +12758,6 @@ ChatAttachments.setChatIdResolver(_ensureUploadChatId);
 if (window.ChatArtifactPicker) window.ChatArtifactPicker.bindStrip($("chat-artifact-chips"), (name) => iconEl(name));
 // Gap C (TEAG-126) for the chips: a 401 mid-submit stashed them with the
 // draft; re-staged here, after the strip exists.
-// A first message whose chat creation failed (#3028, round 6): its not-sent
-// row was kept under the landing key, and this boot is the landing — no
-// deep link, no session yet — so it is drawn here, in the thread chrome,
-// with the same Resend/Discard. Read off the body directly: the module's
-// `_initialSessionId` is consumed by the early restore above.
-if (!(document.body.dataset.initialSession || "").trim() && !currentChatId) {
-  _rehydratePendingSubmits(null);
-  if (_pendingSubmitsFor(null).length) {
-    hideCapabilities();
-    _markConversationStarted();
-    _restoreUndeliveredSubmits(null, { note: false });
-  }
-}
 if (_recoveredDraftArtifacts.length && window.ChatArtifactPicker) {
   window.ChatArtifactPicker.restore(_recoveredDraftArtifacts);
   _recoveredDraftArtifacts = [];

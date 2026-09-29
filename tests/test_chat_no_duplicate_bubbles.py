@@ -31,11 +31,7 @@ class TestOnboardingResubmitDoesNotEchoTwice:
 
     def test_the_echo_is_conditional(self):
         body = _slice(_js(), "async function submitUserMessage", "lastUserText = text;")
-        # Still conditional on `echo`; the one addition (#3028) is a resend
-        # whose own bubble a session open wiped during the wait — drawn afresh
-        # rather than handed in detached.
-        assert "const drawEcho = echo || !!(givenEl && !givenEl.isConnected);" in body
-        assert 'if (drawEcho) renderMessage({ role: "user", content: text });' in body
+        assert 'if (echo) renderMessage({ role: "user", content: text });' in body
 
     def test_the_parameter_defaults_to_echoing(self):
         assert (

@@ -92,7 +92,7 @@ def _node(script: str) -> dict:
         # Round 13: the fatal exit ends the onboarding turn too.
         "const onboardingNoteTurnEnded = () => {};\n"
         "const opened = [];\n"
-        "let currentChatId = 'c1';\nlet _sessionHasTurns = true;\nfunction hideCapabilities() {}\nfunction _markConversationStarted() {}\n"
+        "let currentChatId = 'c1';\n"
         "let ws = null;\n"
         "const lastSeenSeqByChat = new Map();\n"
         "const console = { error: () => {} };\n"
@@ -487,9 +487,6 @@ def _run_ready_case(
     let _localSubmitPending = {json.dumps(local_submit_pending)};
     let _historyRecheckInFlight = null;
     let currentChatId = {json.dumps(current_chat_id)};
-    let _sessionHasTurns = true;
-    function hideCapabilities() {{}}
-    function _markConversationStarted() {{}}
     let _serverReadySettled = false;
     let resolveServerReady = null;
     const frame = {json.dumps(frame)};
@@ -653,7 +650,7 @@ def test_submit_arms_local_submit_pending_right_before_the_bubble_it_protects():
     assert "_localSubmitPending = true;" in head
     arm_pos = head.index("_localSubmitPending = true;")
     # After the socket is confirmed ready and any attachments are settled —
-    render_pos = head.index('if (drawEcho) renderMessage({ role: "user", content: text });')
+    render_pos = head.index('if (echo) renderMessage({ role: "user", content: text });')
     assert head.index("await ensureWsReady(") < arm_pos
     if "await ChatAttachments.settle(pendingAttachments);" in head:
         assert head.index("await ChatAttachments.settle(pendingAttachments);") < arm_pos
@@ -832,7 +829,7 @@ def _run_undelivered(
         fetch_stub = f"async function api(url) {{ fetched.push(url); return {json.dumps(fetch_rows or [])}; }}\n"
     harness = (
         '"use strict";\n'
-        "let currentChatId = 'c1';\nlet _sessionHasTurns = true;\nfunction hideCapabilities() {}\nfunction _markConversationStarted() {}\n"
+        "let currentChatId = 'c1';\n"
         "const currentUserEmail = 'alice@x';\n" + _DOM_STUB + "const storage = new Map();\n"
         "const sessionStorage = { getItem: (k) => (storage.has(k) ? storage.get(k) : null),"
         " setItem: (k, v) => storage.set(k, String(v)), removeItem: (k) => storage.delete(k) };\n"
@@ -1122,7 +1119,7 @@ def test_a_submit_sent_during_the_lookup_is_left_to_its_own_ack():
         pytest.skip("node not available")
     harness = (
         '"use strict";\n'
-        "let currentChatId = 'c1';\nlet _sessionHasTurns = true;\nfunction hideCapabilities() {}\nfunction _markConversationStarted() {}\n"
+        "let currentChatId = 'c1';\n"
         "const currentUserEmail = 'alice@x';\n" + _DOM_STUB + "const fetched = [];\n"
         "async function api(url) {\n"
         "  fetched.push(url);\n"
@@ -1163,7 +1160,7 @@ def test_a_lookup_that_returns_after_a_chat_switch_settles_nothing_on_screen():
     ):
         harness = (
             '"use strict";\n'
-            "let currentChatId = 'c1';\nlet _sessionHasTurns = true;\nfunction hideCapabilities() {}\nfunction _markConversationStarted() {}\n"
+            "let currentChatId = 'c1';\n"
             "const currentUserEmail = 'alice@x';\n" + _DOM_STUB + "const fetched = [];\n"
             "async function api(url) {\n"
             "  fetched.push(url);\n"
@@ -1324,12 +1321,10 @@ def test_resend_keeps_the_original_submit_id_and_leaves_the_composer_alone():
     )
     assert 'if (ta && !keepComposer) {\n    ta.value = "";' in submit
     assert (
-        "let pendingAttachments = _resendAttachments.get(submitId) || (takeNow && ChatAttachments.count() ? ChatAttachments.take() : []);" in submit
+        "const pendingAttachments = !keepComposer && ChatAttachments.count() ? ChatAttachments.take() : [];" in submit
     )
     assert "const nextActionSeed = keepComposer ? null : _takeComposerSeed();" in submit
-    # A submit that never started files its snapshot as a not-sent row and
-    # leaves the composer alone — a resend's row is the same row (#3028).
-    assert "_fileNeverStartedSubmit(snapshot, { resend: keepComposer, createdChatId: sessionOut.chatId });" in submit
+    assert "if (taFailed && !keepComposer && !taFailed.value) {" in submit
     assert 'querySelectorAll(".msg.msg-user")].pop() || null : givenEl;' in submit
 
 
@@ -1503,7 +1498,7 @@ def test_reconnect_budget_exhausted_marks_the_submit_not_sent_and_notes():
         "const turnFlags = [];\n"
         "const setTurnInFlight = (on) => turnFlags.push(!!on);\n"
         "const opened = [];\n"
-        "let currentChatId = 'c1';\nlet _sessionHasTurns = true;\nfunction hideCapabilities() {}\nfunction _markConversationStarted() {}\n"
+        "let currentChatId = 'c1';\n"
         "let ws = null;\n"
         "const lastSeenSeqByChat = new Map();\n"
         "const console = { error: () => {} };\n"
@@ -1559,7 +1554,7 @@ def test_a_fatal_reconnect_answer_gives_the_pending_submits_up_too():
             "const setTurnInFlight = (on) => turnFlags.push(!!on);\n"
             "let turnEnded = 0;\n"
             "const onboardingNoteTurnEnded = () => { turnEnded += 1; };\n"
-            "let currentChatId = 'c1';\nlet _sessionHasTurns = true;\nfunction hideCapabilities() {}\nfunction _markConversationStarted() {}\n"
+            "let currentChatId = 'c1';\n"
             "let ws = null;\n"
             "const lastSeenSeqByChat = new Map();\n"
             "const console = { error: () => {} };\n"
@@ -1634,7 +1629,7 @@ def _run_error_case(frame_literal: str, *, copy_stub: str | None = None) -> dict
         pytest.skip("node not available")
     harness = (
         '"use strict";\n'
-        "let currentChatId = 'c1';\nlet _sessionHasTurns = true;\nfunction hideCapabilities() {}\nfunction _markConversationStarted() {}\n"
+        "let currentChatId = 'c1';\n"
         # The stopped-turn cases cancel the socket's first-token journey (#2951).
         "let ws = null;\n"
         + _DOM_STUB
@@ -1732,7 +1727,7 @@ def test_handle_frame_settles_a_submit_only_on_its_own_answer():
     ):
         harness = (
             '"use strict";\n'
-            "let currentChatId = 'c1';\nlet _sessionHasTurns = true;\nfunction hideCapabilities() {}\nfunction _markConversationStarted() {}\n"
+            "let currentChatId = 'c1';\n"
             + _DOM_STUB
             + _undelivered_submit_block()
             + "const bubble = _bubble('hello');\n"
@@ -1814,7 +1809,7 @@ def test_submit_tracks_in_flight_only_after_the_send_and_marks_earlier_exits_not
     # awaits after that can outlive a chat switch, and the tracker entry,
     # the redraw and the send itself all follow the captured id, never
     # `currentChatId` at exit time.
-    settled = submit.index("await ensureWsReady(swapAgent, releaseLeaving, sessionOut);")
+    settled = submit.index("await ensureWsReady(swapAgent, releaseLeaving);")
     assert "submitChatId = currentChatId;" in submit[settled : settled + 200]
     assert "if (currentChatId !== submitChatId) {" in before_send
     assert "chatId: currentChatId" not in submit[helper:]
@@ -1823,14 +1818,10 @@ def test_submit_tracks_in_flight_only_after_the_send_and_marks_earlier_exits_not
     # is read with the conversation, and the draw is refused for another
     # one: the submit is kept for its own conversation, waiting on the reader.
     assert "afterMessageId = _lastPersistedMessageId();" in submit[settled : settled + 400]
-    draw = submit.index('if (drawEcho) renderMessage({ role: "user", content: text });')
+    draw = submit.index('if (echo) renderMessage({ role: "user", content: text });')
     recheck = submit[submit.index("await _historyRecheckInFlight.promise;") : draw]
     assert "if (currentChatId !== submitChatId) {" in recheck
     assert "{ chatId: submitChatId, text, el: null, afterMessageId, unsent: true }" in recheck
-    # …and the entry owns its chips AND its files, like every other one
-    # (#3028: "a Not-sent row owns its files" holds in this window too).
-    assert "_attachSubmitArtifacts(submitId, pendingArtifacts);" in recheck
-    assert "_attachSubmitAttachments(submitId, pendingAttachments);" in recheck
     assert "const afterMessageId" not in submit
     # Round 17: for the conversation still on screen the anchor is read
     # AGAIN after the awaits, from the transcript as it stands — a row the

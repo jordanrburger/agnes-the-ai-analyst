@@ -33,35 +33,22 @@ conversation with buttons such as **Allow once**, **Allow for session** and
 wants to do before approving. Denying is always safe: {{ brand }} stops that
 action and tells you.
 
-If your connection drops while you send — or {{ brand }} cannot be reached
-at all — the message is marked **Not sent** with a **Resend** button, so
-nothing you typed is lost: the message keeps its own attachments — a
-screenshot sent on its own, with no words, is kept the same way — and
-**Resend** sends exactly that message again. It is not put back into the
-message box, so whatever you have typed since stays yours; **Discard** drops
-it. If you switched to another conversation while it was on its way, a
-short notice names the conversation it is kept in, and you will find it
-there, still marked **Not sent**, when you come back. A message
+If your connection drops while you send, the message is marked **Not sent**
+with a **Resend** button, so nothing you typed is lost. A message
 {{ brand }} refuses before it is sent — an attached artifact you cannot
 read, for example — is marked **Not sent** with a **Restore** button: press
-it to put the message and its attachments back into the box, edit it and
-send again, or **Discard** it. Nothing is moved into the box until you say
-so, so a message you are already typing is never mixed up with it; if the
-attachments would not fit beside the ones you have staged (five artifacts
-or eight files per message), remove some first and press Restore again. The
-first message of a new chat is kept the same way when the chat could not be
-created — also across a page refresh — until Resend creates it. A
-conversation that holds a *Not sent* message is never tidied away as empty
-by **New chat**. A file that was still uploading when the send failed stays
-on the message by name; if you reload before it finished, Resend tells you
-it did not upload, so attach it again. When you send into a
+it to put the message, its attachments and its artifacts back into the box,
+edit it and send again, or **Discard** it. Nothing is moved into the box
+until you say so, so a message you are already typing is never mixed up
+with it; if the attachments would not fit beside the ones you have staged
+(five artifacts or eight files per message), remove some first and press
+Restore again. When you send into a
 conversation that is still reconnecting, your text stays in the message box,
-dimmed, with its attachments beside it, until the connection is back; if it
-does not come back, or you open another conversation meanwhile, everything
-is still there to send again. What you are typing is also kept if you reload
-the page in the same browser tab, until the message has actually gone out;
-opening a link that starts the chat with a question puts that question in
-the box instead.
+dimmed, until the connection is back; if it does not come back, or you open
+another conversation meanwhile, the text is still there to send again. What you
+are typing is also kept if you reload the page in the same browser tab, until
+the message has actually gone out; opening a link that starts the chat with a
+question puts that question in the box instead.
 
 ## The chats list
 

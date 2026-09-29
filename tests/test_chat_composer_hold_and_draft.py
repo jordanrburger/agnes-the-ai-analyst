@@ -54,8 +54,8 @@ def _hold_block() -> str:
 def _submit_head() -> str:
     js = _read()
     start = js.index("async function submitUserMessage")
-    catch = js.index("} catch (err) {", js.index("await ensureWsReady(swapAgent, releaseLeaving, sessionOut);", start))
-    return js[start : js.index("// 3. Now ``#chat-messages`` is stable", catch)]
+    catch = js.index("} catch (err) {", js.index("await ensureWsReady(swapAgent, releaseLeaving);", start))
+    return js[start : js.index("ChatAttachments.restore(pendingAttachments);", catch)]
 
 
 def _node(script: str) -> dict:
@@ -253,7 +253,7 @@ def test_submit_holds_only_a_conversation_with_turns_whose_socket_is_not_open():
 
 def test_submit_releases_the_hold_on_both_outcomes():
     head = _submit_head()
-    ready = head.index("await ensureWsReady(swapAgent, releaseLeaving, sessionOut);")
+    ready = head.index("await ensureWsReady(swapAgent, releaseLeaving);")
     assert head.index("if (holdComposer) _releaseComposer(ta, text);") > ready
     catch = head.index("} catch (err) {", ready)
     assert head.index("if (holdComposer) _releaseComposer(ta, null);") > catch
@@ -297,7 +297,7 @@ def test_the_draft_is_dropped_only_once_the_message_is_taken_over():
 def test_a_conversation_switch_during_the_hold_sends_nothing_and_unlocks():
     head = _submit_head()
     assert "const heldChatId = currentChatId;" in head
-    ready = head.index("await ensureWsReady(swapAgent, releaseLeaving, sessionOut);")
+    ready = head.index("await ensureWsReady(swapAgent, releaseLeaving);")
     bail = head.index("if (holdComposer && submitChatId !== heldChatId) {")
     assert ready < head.index("submitChatId = currentChatId;") < bail
     assert bail < head.index("if (holdComposer) _releaseComposer(ta, text);")

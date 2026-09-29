@@ -32,7 +32,7 @@ _SLICES = (
     "function _selectedAgent() {",
     "function _pendingPickChangesAgent() {",
     "async function _releaseSwappedEmptySession(confirmedEmpty) {",
-    "async function ensureWsReady(swapAgent = false, releaseLeaving = false, sessionOut = null) {",
+    "async function ensureWsReady(swapAgent = false, releaseLeaving = false) {",
 )
 
 AGENTS = [
@@ -65,9 +65,6 @@ def _run(state: dict) -> dict:
             # The only network call the sliced functions make is the archive
             # PUT that releases the session a swap abandons.
             "async function api(path, opts) { calls.released.push(path); }",
-            # I4 (#3028): the release helpers spare a session that owns a not-sent
-            # row; none of this file's scenarios has one.
-            "function _sessionOwnsPendingRow() { return false; }",
             f"const _agentsCache = {json.dumps(AGENTS)};",
             *[f"let {k} = {json.dumps(v)};" for k, v in state.items()],
             # A socket exists exactly when a session does — `openSession` is the
@@ -241,8 +238,7 @@ class TestTheOrderIsTheContract:
         capture = body.index("const releaseLeaving = swapAgent && _sessionEmptyConfirmed;")
         mark = body.index("_markConversationStarted()")
         assert capture < mark, "the emptiness proof is read after the line that resets it"
-        # (`sessionOut` reports the session the wait created — #3028.)
-        assert "ensureWsReady(swapAgent, releaseLeaving, sessionOut)" in body
+        assert "ensureWsReady(swapAgent, releaseLeaving)" in body
 
     def test_the_decision_is_passed_in_rather_than_remade(self):
         """`ensureWsReady` must not re-derive it: by the time it runs, the flag

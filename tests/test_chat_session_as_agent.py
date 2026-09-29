@@ -980,7 +980,7 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         )
         ready = js[js.index("async function ensureWsReady(") :]
         ready = ready[: ready.index("\n}\n")]
-        assert "newChat(_pendingAgentSlug || undefined, undefined, sessionOut)" in ready, (
+        assert "newChat(_pendingAgentSlug || undefined)" in ready, (
             "the held choice never reaches the session the first message creates"
         )
 
@@ -1000,7 +1000,7 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
             "upload's own in-flight chat creation before starting a new one"
         )
         assert no_chat_branch.index("_pendingUploadChatId") < no_chat_branch.index(
-            "newChat(_pendingAgentSlug || undefined, undefined, sessionOut)"
+            "newChat(_pendingAgentSlug || undefined)"
         ), "the shared in-flight creation must be checked before falling back to a fresh newChat()"
 
     def test_an_empty_agent_session_opens_with_the_authored_greeting(self):

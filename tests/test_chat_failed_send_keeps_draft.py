@@ -20,16 +20,13 @@ def _submit_body() -> str:
     return js[start:end]
 
 
-def test_failed_send_keeps_the_message_as_a_not_sent_row_and_leaves_the_composer_alone():
-    """The ensureWsReady() failure path used to put the typed text back in
-    #chat-input (the composer was cleared optimistically before the turn was
-    known to start). Since #3028 the composer is the reader's NEXT message and
-    is never written to by a failure: the submit's snapshot — text, chips and
-    files — becomes a "Not sent" row whose Resend is the retry, so a draft
-    typed during the wait is neither overwritten nor merged with it."""
+def test_failed_send_restores_the_composer_text():
     body = _submit_body()
-    assert "taFailed.value = text;" not in body
-    assert "_fileNeverStartedSubmit(snapshot, { resend: keepComposer, createdChatId: sessionOut.chatId });" in body
+    assert "taFailed.value = text;" in body, (
+        "the ensureWsReady() failure path must put the typed text back in "
+        "#chat-input — the composer was cleared optimistically before the "
+        "turn was known to start"
+    )
 
 
 def test_failed_send_still_reports_the_failure_and_unsettles_the_agent():
@@ -48,15 +45,9 @@ def test_failed_send_still_reports_the_failure_and_unsettles_the_agent():
     choosing.
     """
     body = _submit_body()
-    # Surfaced where the row is — a note beside it, or a toast naming the
-    # conversation it is kept in when that one is not on screen (#3028).
-    assert "_announceNeverStarted(filed, { sentence: _noticeSentence(notice), tone: notice.tone });" in body, "the failure is not surfaced at all"
+    assert "showSuggestionFailure(" in body, "the failure is not surfaced at all"
     assert "_submitFailureNotice(err)" in body, "the failure is surfaced with a sentence nobody chose"
-    # No separate "Try again": it minted a second submit id beside the row
-    # whose Resend already carries the original (#3028). And no hand-back to
-    # the empty state — the row lives in the transcript.
-    assert "showSuggestionFailure(" not in body
-    assert "_markConversationNotStarted();" not in body
+    assert "_markConversationNotStarted();" in body
 
 
 # ---------------------------------------------------------------------------
