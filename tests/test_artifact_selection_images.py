@@ -82,11 +82,35 @@ def test_the_re_encode_downscales_to_fit_the_delivery_cap():
     raw = buf.getvalue()
     assert len(raw) <= si.MAX_IMAGE_DECODED_BYTES * 3  # only the string cap is relaxed below
     prepared = si.prepare_selection_image(
-        _url(raw), max_bytes=300 * 1024, max_decoded=len(raw) + 1, max_string=len(raw) * 2
+        _url(raw), max_bytes=1200 * 1024, max_decoded=len(raw) + 1, max_string=len(raw) * 2
     )
-    assert len(prepared.png) <= 300 * 1024
+    assert len(prepared.png) <= 1200 * 1024
     assert prepared.width < 1400 and prepared.height < 1000
     assert prepared.downscaled is True
+
+
+def test_a_pathological_image_stops_after_two_encode_attempts(monkeypatch):
+    """The re-encode's CPU is bounded: one encode, one halving + encode,
+    then the image is dropped as too large — never a loop of ever smaller
+    encodes on an image that will not fit."""
+    import os
+
+    encodes: list[tuple[int, int]] = []
+    real = si._encode
+
+    def _counting(image):
+        encodes.append(image.size)
+        return real(image)
+
+    monkeypatch.setattr(si, "_encode", _counting)
+    im = Image.frombytes("RGB", (1024, 1024), os.urandom(1024 * 1024 * 3))
+    buf = io.BytesIO()
+    im.save(buf, format="PNG")
+    raw = buf.getvalue()
+    with pytest.raises(si.ImageTooLargeForTurn):
+        si.prepare_selection_image(_url(raw), max_bytes=1000, max_decoded=len(raw) + 1, max_string=len(raw) * 2)
+    assert len(encodes) == si.MAX_ENCODE_ATTEMPTS == 2
+    assert encodes == [(1024, 1024), (512, 512)]
 
 
 def test_a_png_at_the_dimension_cap_is_accepted():

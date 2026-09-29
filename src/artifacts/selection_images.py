@@ -49,6 +49,7 @@ from PIL import Image
 __all__ = [
     "IMAGE_PREFIX",
     "IMAGE_REJECTION_REASONS",
+    "MAX_ENCODE_ATTEMPTS",
     "MAX_IMAGE_DECODED_BYTES",
     "MAX_IMAGE_PIXELS",
     "MAX_IMAGE_SIDE",
@@ -75,8 +76,13 @@ MAX_IMAGE_SIDE = 2048
 #: the most this gate ever asks Pillow to allocate.
 MAX_IMAGE_PIXELS = MAX_IMAGE_SIDE * MAX_IMAGE_SIDE
 
-#: How many halvings the re-encode tries before giving up on ``max_bytes``.
-_MAX_HALVINGS = 5
+#: The re-encode's work bound: ONE re-encode after the first (two encode
+#: attempts per image), then the image is dropped as too large. Together
+#: with the per-selection image caps (one for a pick, three for a region —
+#: ``MAX_REGION_IMAGES``) this bounds the CPU a frame message can cost the
+#: server: at most six PNG encodes of ≤ 2048×2048 per submit.
+MAX_ENCODE_ATTEMPTS = 2
+_MAX_HALVINGS = MAX_ENCODE_ATTEMPTS - 1
 #: The smallest side the re-encode will shrink to; below this a chart is
 #: not a chart any more.
 _MIN_SIDE = 64

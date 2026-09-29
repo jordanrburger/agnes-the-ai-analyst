@@ -6,9 +6,9 @@
   beside Text. A pick or region stages a chip — an excerpt with the whole
   text behind *Show all*, the bound query name, "chart image attached" or
   "image unavailable", and a thumbnail of every staged image — and rides
-  with the reader's next question; a `<canvas>` or inline `<svg>` chart is
-  captured as a PNG inside the frame, under the reader host's existing
-  CSP. A chip is staged or replaced only while the reader is acting, never
+  with the reader's next question; a `<canvas>` chart (Chart.js, ECharts'
+  canvas renderer) is captured as a PNG inside the frame, under the reader
+  host's existing CSP. A chip is staged or replaced only while the reader is acting, never
   by author code on its own. The server grounds it, never trusting the frame: the text
   is verified against the bound version, every named query is resolved
   from the reader's own displayed snapshot (never a fresh run, never the

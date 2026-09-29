@@ -48,7 +48,11 @@ def test_the_guide_says_what_a_chip_shows_and_how_an_image_reaches_the_model():
     assert "too large to send" in section and "unavailable" in section
     flat = " ".join(section.split())
     assert "A chart drawn as an SVG (d3 and the like) is not sent as a picture" in flat
-    assert "An image that does not fit this question is sent with the next one" in flat
+    assert (
+        "did not fit into the same delivery as an earlier file you attached reaches {{ brand }} with the next question"
+        in flat
+    )
+    assert "a chart too large to send at all is dropped and reported as unavailable" in flat
 
 
 def test_the_guide_promises_nothing_is_staged_without_the_readers_own_gesture():

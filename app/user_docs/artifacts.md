@@ -180,8 +180,11 @@ document on one side, a conversation about it on the other. On that page:
   like) is not sent as a picture — its text and its bound data go instead
   and the chip says the image is unavailable; the same happens for a chart
   that could not be captured (some 3D scenes) or that is too large to send
-  with one question, and the rest of the selection still goes. An image
-  that does not fit this question is sent with the next one.
+  with one question, and the rest of the selection still goes. A chart
+  image that is listed with your question but did not fit into the same
+  delivery as an earlier file you attached reaches {{ brand }} with the
+  next question; a chart too large to send at all is dropped and reported
+  as unavailable.
 - The page brings back your latest conversation for the version you are
   viewing. **New conversation** starts a fresh one; the old one is kept as
   it is, and is the one you find again until the new one has a message.

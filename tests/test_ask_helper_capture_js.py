@@ -30,6 +30,8 @@ _PURE = (
     "pickMessage",
     "regionMessage",
     "echartsHitFor",
+    "pairValue",
+    "pairHit",
     "captureScale",
     "wordSpans",
     "wordsInRect",
@@ -40,7 +42,7 @@ _CAPS = r"""
 var MAX_PICK_TEXT = 2000, MAX_REGION_TEXT = 4000, MAX_QUERY = 64, MAX_KEYS = 20, MAX_KEY = 200,
     MAX_QUERIES = 10, MAX_SECTION = 200, MAX_CHART_FIELD = 200, MAX_CHART_VALUE = 64, MAX_REGION_IMAGES = 3, HIT_PX = 12;
 var IMAGE_ERRORS = ["blank", "tainted", "too_large", "failed", "svg_not_captured"];
-var MAX_SIDE = 2048, MAX_PIXELS = 2048 * 2048;
+var MAX_SIDE = 2048, MAX_PIXELS = 2048 * 2048, MAX_PAIR_POINTS = 5000;
 """
 
 
@@ -381,3 +383,31 @@ console.log(JSON.stringify({ all, capped, many, msg: regionMessage({ rect: box, 
     assert out["capped"] == {"names": ["big", "half"], "omitted": 3}
     assert out["many"]["names"] == [f"q{i}" for i in range(10)] and out["many"]["omitted"] == 5
     assert out["msg"] == 4 and out["neg"] == 0
+
+
+def test_an_echarts_scatter_of_coordinate_pairs_names_the_nearest_point():
+    """`[x, y]` and `{value: [x, y]}` points: each is converted back to
+    pixels and the nearest within 12 px wins (x as the label, y as the
+    value); off every point the generic descriptor answers; a series that
+    is not pairs still takes the category path."""
+    out = _node(
+        r"""
+const opt = { xAxis: [{ type: 'value' }], yAxis: [{ type: 'value' }],
+  series: [{ type: 'scatter', name: 'Deals', data: [[10, 20], { value: [30, 40] }, [50, 60]] }] };
+const chart = { getOption: () => opt, containPixel: () => true,
+  convertFromPixel: () => { throw new Error('not used for pairs'); },
+  convertToPixel: (f, pt) => [pt[0] * 10, 600 - pt[1] * 10] };
+const cat = { getOption: () => ({ xAxis: [{ type: 'category', data: ['A', 'B'] }], series: [{ type: 'bar', name: 'S', data: [5, 7] }] }),
+  containPixel: () => true, convertFromPixel: () => [1, 3], convertToPixel: (f, pt) => [100 + pt[0] * 100, 300 - pt[1] * 10] };
+console.log(JSON.stringify([
+  echartsHitFor(chart, [101, 399]),   // 1.4 px from [10, 20]
+  echartsHitFor(chart, [305, 205]),   // near {value: [30, 40]}
+  echartsHitFor(chart, [200, 500]),   // off every point
+  echartsHitFor(cat, [200, 250]),     // category series unaffected
+]));
+"""
+    )
+    assert out[0] == {"kind": "echarts", "dataset": "Deals", "label": 10, "value": 20}
+    assert out[1] == {"kind": "echarts", "dataset": "Deals", "label": 30, "value": 40}
+    assert out[2] == {"kind": "echarts"}
+    assert out[3] == {"kind": "echarts", "dataset": "S", "label": "B", "value": 7}

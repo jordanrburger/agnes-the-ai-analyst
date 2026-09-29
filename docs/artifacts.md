@@ -2200,8 +2200,8 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   grid answers the bare `{kind: "echarts"}` and never a fabricated nearest
   point), the nearest `data-agnes-query` and `data-agnes-key`
   ancestors (a chart hit's category label is the key when none is bound),
-  the last preceding heading as `section`, and — for a `<canvas>` or an
-  `<svg>` — ONE PNG. **Region**: with *Select: Region* on, the helper draws
+  the last preceding heading as `section`, and — for a `<canvas>` — ONE
+  PNG (an `<svg>` chart reports `image_error: "svg_not_captured"`). **Region**: with *Select: Region* on, the helper draws
   a fixed crosshair overlay inside the frame (the page cannot paint over a
   cross-origin frame; Escape abandons a drag, `off` removes the overlay)
   and a drag of at least 4 × 4 px posts `ask-region {rect, text ≤ 4000,
@@ -2249,7 +2249,7 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   user-activation gate as a text selection (above), checked at GESTURE
   time: the page accepts an `ask-capture-start` only while the reader is
   acting (and, with a chip staged, only then too) and remembers its id for
-  6 s — the helper's 5 s SVG rasterisation timeout plus a margin — and a
+  6 s — the helper's 5 s capture timeout plus a margin — and a
   pick/region result is accepted only with a remembered, unused id, so a
   slow capture that outlives the activation window is still the reader's
   while author code posting on its own (no announced capture, a reused or
@@ -2737,7 +2737,7 @@ which posts the reader's selections to the companion page and nothing
 else — a text selection (`ask-select`, at most 2 000 + 64 + 64
 characters), a picked element (`ask-pick`) or a dragged region
 (`ask-region`), the latter two with PNGs made from the document's own
-canvases and SVGs inside this same CSP — and only in the mode the page has
+canvases inside this same CSP (inline SVG is never rasterised) — and only in the mode the page has
 turned on (`ask-mode`); see *Pick and Region* under the companion page. It sends **no**
 `X-Frame-Options` (the header cannot name one other origin; the route marks
 itself so the app-wide security-header middleware does not default `DENY`

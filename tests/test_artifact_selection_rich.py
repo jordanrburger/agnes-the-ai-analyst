@@ -1053,3 +1053,61 @@ def test_a_region_says_how_many_bound_queries_it_left_out(world):
         render_rich(ground_rich(USER, BINDING, parse_rich_selection(_region())), "q", image_paths=[])
     )
     assert "queries_omitted" not in plain
+
+
+def test_a_partial_session_sync_leaves_no_hard_link_of_this_selection_behind(world, monkeypatch):
+    """``_sync_visible_uploads`` can link the first file and fail on the
+    second: the failure branch unlinks THIS selection's files from the
+    session uploads dir too (by name, under the contained session path),
+    then discards them — no orphan link is left for the container."""
+    import os
+
+    from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection, stage_images
+
+    sdir = world["sessions_dir"] / "chat-1"
+    (sdir / "uploads").mkdir(parents=True)
+    other = sdir / "uploads" / "other-chat-file.png"
+    other.write_bytes(b"x")
+
+    def _partial(sdir_, ws, email, chat_id):
+        names = sorted(world["uploads"].visible_filenames(email, chat_id))
+        os.link(ws / "uploads" / names[0], sdir_ / "uploads" / names[0])
+        raise OSError("second link failed")
+
+    monkeypatch.setattr("app.chat.workdir.WorkdirManager._sync_visible_uploads", staticmethod(_partial))
+    g = ground_rich(USER, BINDING, parse_rich_selection(_region(images=[_png(), _png()])))
+    staged = stage_images(g, user_email=USER["email"], chat_id="chat-1")
+    assert staged.paths == [] and staged.failed == 2
+    assert [p.name for p in (sdir / "uploads").iterdir()] == ["other-chat-file.png"], "only the untouched file stays"
+    assert list(world["uploads_dir"].glob("*.png")) == []
+
+
+def test_bound_queries_are_resolved_for_the_ref_the_companion_was_opened_with(world, monkeypatch):
+    """A grantless public-link reader CAN open the companion: ``validate_
+    binding`` resolves the stored ref (the CURRENT share id) through
+    ``agent_read_level``, which raises a plain signed-in person to ``read``
+    on a public artifact addressed by that share id. Query access is then
+    resolved through the SAME function with the SAME ref — never the
+    internal id, which would answer ``None`` and drop every query the page
+    itself shows; and never wider than the page."""
+    from app.artifacts import access
+    from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection
+
+    seen: list[str] = []
+    real = access.agent_read_level
+
+    def _spy(user, pub, ref):
+        seen.append(ref)
+        return real(user, pub, ref)
+
+    monkeypatch.setattr("app.artifacts.access.agent_read_level", _spy)
+    world["level"] = None  # no grant, no ownership: a public-link reader
+    world["artifacts"] = _ArtifactsRepo(_pub(visibility="public", data_mode="shared"))
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"external_access": "allow"})
+    g = ground_rich(USER, BINDING, parse_rich_selection(_pick()))
+    assert [d.name for d in g.data] == ["revenue_by_region"]
+    assert seen and set(seen) == {"shr_cur"}, "the share id the companion is bound to, never the internal id"
+    # A rotated link: the stored share id no longer resolves, the binding is refused before any query.
+    world["artifacts"] = _ArtifactsRepo(_pub(visibility="public", data_mode="shared", share_id="shr_new"))
+    with pytest.raises(CompanionRefused):
+        ground_rich(USER, BINDING, parse_rich_selection(_pick()))

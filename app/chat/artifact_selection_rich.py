@@ -60,6 +60,7 @@ import logging
 import math
 import secrets
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 from app.chat.artifact_companion import CompanionBinding, validate_binding
@@ -713,12 +714,18 @@ def stage_images(grounded: GroundedRich, *, user_email: str, chat_id: str) -> St
     if written and not _expose_to_running_session(user_email, chat_id):
         # A running docker session that could not be given the files: the
         # question must never name a file the sandbox cannot open. Take
-        # them back and report them as failed.
+        # them back — the workspace file, the hard link a PARTIAL sync may
+        # already have made in the session dir (by name, under the
+        # contained session path), the scoping row — and report them as
+        # failed.
+        session_uploads = _session_uploads_dir(user_email, chat_id)
         for name in written:
-            try:
-                (uploads / name).unlink(missing_ok=True)
-            except OSError:
-                logger.debug("selection grounding: cleanup of %s failed", name, exc_info=True)
+            for path in [uploads / name] + ([session_uploads / name] if session_uploads is not None else []):
+                try:
+                    if path.is_symlink() or path.is_file():
+                        path.unlink(missing_ok=True)
+                except OSError:
+                    logger.debug("selection grounding: cleanup of %s failed", path, exc_info=True)
             try:
                 repo.delete_by_filename(user_email, name)
             except Exception:
@@ -726,6 +733,20 @@ def stage_images(grounded: GroundedRich, *, user_email: str, chat_id: str) -> St
         failed += len(written)
         written = []
     return StagedImages(paths=[f"{UPLOADS_DIRNAME}/{name}" for name in written], failed=failed)
+
+
+def _session_uploads_dir(user_email: str, chat_id: str | None) -> Path | None:
+    """The running session's ``uploads/`` mount point for ``chat_id`` —
+    validated and contained by :func:`session_dir_for` — or ``None``."""
+    if not chat_id:
+        return None
+    from app.chat.workdir import UPLOADS_DIRNAME, session_dir_for
+
+    try:
+        return session_dir_for(user_email, chat_id) / UPLOADS_DIRNAME
+    except ValueError:
+        logger.warning("selection grounding: refusing to touch a session dir for an invalid chat id")
+        return None
 
 
 def _expose_to_running_session(user_email: str, chat_id: str) -> bool:
@@ -767,15 +788,10 @@ def discard_staged_images(user_email: str, names: list[str], chat_id: str | None
     effort, idempotent, never raises."""
     if not names:
         return
-    from app.chat.workdir import UPLOADS_DIRNAME, session_dir_for, user_uploads_dir
+    from app.chat.workdir import user_uploads_dir
 
     uploads = user_uploads_dir(user_email)
-    session_uploads = None
-    if chat_id:
-        try:
-            session_uploads = session_dir_for(user_email, chat_id) / UPLOADS_DIRNAME
-        except ValueError:
-            logger.warning("selection grounding: refusing to touch a session dir for an invalid chat id")
+    session_uploads = _session_uploads_dir(user_email, chat_id)
     for name in names:
         for path in [uploads / name] + ([session_uploads / name] if session_uploads is not None else []):
             try:

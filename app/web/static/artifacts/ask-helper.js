@@ -474,6 +474,35 @@
      chart object, so it runs under node against a scripted chart. */
   var HIT_PX = 12;
 
+  var MAX_PAIR_POINTS = 5000;
+
+  function pairValue(raw) {
+    var v = raw && typeof raw === "object" && !Array.isArray(raw) ? raw.value : raw;
+    if (!Array.isArray(v) || v.length < 2 || typeof v[0] !== "number" || typeof v[1] !== "number") { return null; }
+    return isFinite(v[0]) && isFinite(v[1]) ? v : null;
+  }
+
+  /* -> a hit for a series of coordinate pairs, `null` when the series is
+     pairs but nothing is within HIT_PX, `undefined` when the series is not
+     pairs at all (the category path applies). */
+  function pairHit(chart, finder, s, data, px) {
+    var first = data.length ? pairValue(data[0]) : null;
+    if (!first) { return undefined; }
+    var best = null, bestD = HIT_PX + 1;
+    for (var k = 0; k < data.length && k < MAX_PAIR_POINTS; k++) {
+      var v = pairValue(data[k]);
+      if (!v) { continue; }
+      var p;
+      try { p = chart.convertToPixel(finder, [v[0], v[1]]); } catch (err) { continue; }
+      if (!p) { continue; }
+      var dx = px[0] - p[0], dy = px[1] - p[1];
+      var d = Math.sqrt(dx * dx + dy * dy);
+      if (d < bestD) { bestD = d; best = v; }
+    }
+    if (!best) { return null; }
+    return { kind: "echarts", dataset: s.name || ("series " + finder.seriesIndex), label: best[0], value: best[1] };
+  }
+
   function echartsHitFor(chart, px) {
     var generic = { kind: "echarts" };
     var opt;
@@ -495,6 +524,15 @@
       var pt, here, base, next;
       try {
         if (!chart.containPixel(finder, px)) { continue; }
+      } catch (err) { continue; }
+      /* Coordinate pairs — `[x, y]` or `{value: [x, y]}` (a scatter, a
+         value-axis line): every point is converted BACK to pixels and the
+         nearest within HIT_PX wins; the hit names x as the label and y as
+         the value. Bounded so a dense series cannot cost the click. */
+      var pair = pairHit(chart, finder, s, data, px);
+      if (pair) { return pair; }
+      if (pair === null) { continue; }
+      try {
         pt = chart.convertFromPixel(finder, px);
       } catch (err) { continue; }
       if (!pt || typeof pt[ci] !== "number" || !isFinite(pt[ci])) { continue; }
