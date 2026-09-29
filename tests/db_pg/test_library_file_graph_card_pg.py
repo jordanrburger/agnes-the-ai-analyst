@@ -211,9 +211,10 @@ def test_a_restricted_principal_gets_a_404_not_a_crash(tmp_path, monkeypatch, pg
     """A live agent-session token resolves to an AgentPrincipal, not a user
     dict. The file page and its graph card are a person's Library view, so it
     must answer the same 404 as no access, never a 500 from `user["id"]`."""
+    from fastapi import HTTPException
+
     from app.auth.session_principal import AgentPrincipal
     from app.web.router import _resolve_library_file
-    from fastapi import HTTPException
 
     monkeypatch.setenv("AGNES_GRAPH_ENABLED", "true")
     build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
@@ -231,3 +232,37 @@ def test_a_restricted_principal_gets_a_404_not_a_crash(tmp_path, monkeypatch, pg
         assert exc.status_code == 404
     else:
         raise AssertionError("expected a 404")
+
+
+def test_the_collection_pages_refuse_a_restricted_principal_with_a_404(tmp_path, monkeypatch, pg_engine):
+    """The collection page and its Facts fragment share the file page's
+    guard: a live agent-session principal gets a 404, never a 500."""
+    import asyncio
+
+    from fastapi import HTTPException
+
+    from app.auth.session_principal import AgentPrincipal
+    from app.web.router import library_detail, library_graph_section
+
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "true")
+    build_seeded_client("pg", tmp_path, monkeypatch, pg_engine)
+    _seed(pg_engine)
+    principal = AgentPrincipal(
+        session_id="s1",
+        agent_id="a1",
+        owner_user_id="analyst1",
+        owner_email="analyst@test.com",
+        intersection={"collection": frozenset({COL})},
+    )
+    for call in (
+        lambda: library_graph_section(COL, request=None, user=principal, conn=None),
+        lambda: library_detail(COL, request=None, user=principal, conn=None),
+    ):
+        try:
+            result = call()
+            if asyncio.iscoroutine(result):
+                asyncio.run(result)
+        except HTTPException as exc:
+            assert exc.status_code == 404
+        else:
+            raise AssertionError("expected a 404")

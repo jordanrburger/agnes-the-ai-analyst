@@ -154,3 +154,27 @@ def test_a_retry_status_reads_as_pending(monkeypatch, ledger_status):
     status = _status_with(monkeypatch, {"status": ledger_status, "retry_count": 1})
     assert status["state"] == "pending"
     assert "retried" in status["message"]
+
+
+def test_the_failure_reason_is_for_admins_only(monkeypatch):
+    entry = {"status": "failed", "reason": "model reply could not be parsed"}
+    assert _status_with(monkeypatch, entry)["detail"] is None  # a non-admin reader
+
+    import src.collection_sources as collection_sources
+    from connectors.sharepoint import state_store
+
+    from app.web.file_graph_view import extraction_status
+
+    monkeypatch.setattr(
+        collection_sources, "connections_for_collection", lambda _cid: [{"id": "c1", "source_type": "sharepoint"}]
+    )
+    monkeypatch.setattr(state_store, "get_doc_entry", lambda _k, _c, _f: entry)
+    admin = extraction_status(collection_id="col", file_id="f1", has_facts=False, is_admin=True)
+    assert admin["detail"] == "model reply could not be parsed"
+
+
+def test_rows_that_tie_on_the_name_keep_a_stable_order():
+    nodes = [{"id": f"n{i}", "type": "person", "display_name": f"n{i}", "attrs": [], "quotes": []} for i in (3, 1, 2)]
+    (group,) = build_view({"nodes": nodes, "edges": []}, status={"state": "extracted"})["groups"]
+    assert [r["id"] for r in group["rows"]] == ["n1", "n2", "n3"]
+    assert {r["title"] for r in group["rows"]} == {"Unnamed person"}
