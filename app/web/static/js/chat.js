@@ -612,15 +612,20 @@ if (_initialSessionId) {
   }
 }
 // TEAG-205: then the ordinary draft — what the composer held when this tab
-// last left the page. After the sign-in recovery above, and only into an empty
-// composer, so the one never overwrites the other. Not under a `/chat?q=…`
-// link either: following an "Ask Agnes" link is a new question, and the
-// prefill further down fills only an empty composer.
+// last left the page. After the sign-in recovery above, and never instead of
+// it: when that refilled the box, a draft it does not already hold is the
+// question typed while the refused send was waiting, so it is appended the way
+// the stash joins its own parts (its deferred autosize, queued above, then
+// mirrors both). Into an empty composer, not under a `/chat?q=…` link:
+// following an "Ask Agnes" link is a new question, and the prefill further
+// down fills only an empty composer.
 {
   const _draftTa = $("chat-input");
   const _savedDraft = _readComposerDraft();
   const _linkedQuestion = new URLSearchParams(window.location.search).get("q");
-  if (_draftTa && !_draftTa.value && _savedDraft && !_linkedQuestion) {
+  if (_draftTa && _savedDraft && _draftTa.value) {
+    if (!_draftTa.value.includes(_savedDraft.trim())) _draftTa.value += `\n\n${_savedDraft}`;
+  } else if (_draftTa && _savedDraft && !_linkedQuestion) {
     _draftTa.value = _savedDraft;
     queueMicrotask(autosizeComposer); // deferred for the reason given just above
   }

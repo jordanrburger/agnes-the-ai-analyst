@@ -132,7 +132,41 @@ def test_boot_restores_the_draft_after_the_sign_in_stash_and_only_into_an_empty_
     restore = js.index("const _savedDraft = _readComposerDraft();")
     assert js.index("_recoveredDraftAttachments = _draft.attachments;") < restore
     block = js[restore : js.index("\n}\n", restore)]
-    assert "!_draftTa.value && _savedDraft" in block
+    assert "} else if (_draftTa && _savedDraft && !_linkedQuestion) {" in block
+
+
+def test_a_draft_typed_behind_a_refused_send_survives_the_sign_in_recovery():
+    """The 401 stash refills the box with the refused send; a question typed
+    while it waited is in the tab draft only. Skipping it there let the
+    deferred autosize overwrite it with the stash (Devin on #3032)."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    js = _read()
+    start = js.index("{\n  const _draftTa = $(\"chat-input\");\n  const _savedDraft = _readComposerDraft();")
+    block = js[start : js.index("\n}\n", start) + 3]
+    script = (
+        "const out = [];\n"
+        "const autosizeComposer = () => {};\n"
+        "for (const [box, draft] of [['What happened Monday?', 'And on Tuesday?'],\n"
+        "                            ['What happened Monday?', 'What happened Monday?'],\n"
+        "                            ['', 'half typed']]) {\n"
+        "  const ta = { value: box };\n"
+        "  const $ = () => ta;\n"
+        "  const _readComposerDraft = () => draft;\n"
+        "  const queueMicrotask = () => {};\n"
+        "  const window = { location: { search: '' } };\n"
+        + block
+        + "  out.push(ta.value);\n}\n"
+        "console.log(JSON.stringify(out));\n"
+    )
+    res = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert res.returncode == 0, res.stderr
+    assert json.loads(res.stdout) == [
+        "What happened Monday?\n\nAnd on Tuesday?",
+        "What happened Monday?",
+        "half typed",
+    ]
 
 
 def test_the_draft_key_is_not_the_sign_in_stash():
