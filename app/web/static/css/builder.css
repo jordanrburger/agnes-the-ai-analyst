@@ -664,7 +664,7 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 .ag-offer-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   scroll-margin-bottom: 44px; }
 
-/* "Keep mine", after the fact. The proposal is shut, not destroyed — one
+/* "Keep current", after the fact. The proposal is shut, not destroyed — one
    quiet line that can be reopened, rather than a card that has to be earned
    back by finding the file on disk and paying another turn for it. */
 .ag-offer--shut { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; }
@@ -925,7 +925,7 @@ body.ag-building #pkg-builder-view { display: flex; flex-direction: column; min-
 /* ── One card per turn ──
    What the turn did and what it proposes, in one object with one border.
    They were three blocks in three registers, about different fields, with
-   "Undo — put the description back" sitting above "Keep mine" and nothing
+   "Undo — put the description back" sitting above "Keep current" and nothing
    saying the two were unrelated. */
 .ag-turn { margin: 10px 22px 0; border: 1px solid var(--ds-border); border-radius: 10px;
   background: var(--ds-surface); overflow: hidden; }

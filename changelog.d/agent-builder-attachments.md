@@ -7,6 +7,12 @@
   file is read, never stored; nothing is saved until Save. As on `/skills`, a
   file fills only empty fields: where the owner has already written something
   (instructions, role, name…), the builder offers the change with Replace /
-  Keep mine, and anything it wrote has an Undo. Works on both the
+  Keep current, and anything it wrote has an Undo. Works on both the
   chat-engine conversation and the one-shot fallback
   (`POST /api/agents/{id}/builder/turn` accepts `attachments`).
+
+### Changed
+- **The builder's proposal card no longer calls existing text "yours".** On
+  both `/skills` and `/agents`, the text a file would replace may itself have
+  come from an earlier file, so the card now reads "What's there now stays
+  until you choose", with Replace / **Keep current** (was Keep mine).

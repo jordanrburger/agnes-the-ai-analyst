@@ -42,7 +42,7 @@ reads Markdown, plain text, CSV, JSON, YAML, SQL and log files up to 512 KB
 from them. The file is only read, never stored, and nothing is saved until you
 press **Save**. A file fills in what is still empty; where you have already
 written something, such as your instructions, the builder shows what the file
-would change and asks: **Replace** or **Keep mine**. Anything it wrote can be
+would change and asks: **Replace** or **Keep current**. Anything it wrote can be
 undone from the same card.
 
 The configuration panel's sections:

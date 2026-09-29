@@ -2422,7 +2422,7 @@
 
   /* One card per turn, the Library builder's layout (skills.html →
      `turnCardHtml`): what the file turn WROTE, with Undo, above what it
-     OFFERS, with Replace / Keep mine. Same classes, so the two builders look
+     OFFERS, with Replace / Keep current. Same classes, so the two builders look
      and read the same. */
   var OFFER_PEEK_LINES = 8;
   /* Every field the proposal would change is shown before the click —
@@ -2476,7 +2476,6 @@
   }
   function offerRowHtml() {
     var what = fieldWords(convOffer.names);
-    var many = convOffer.names.length > 1;
     var text = typeof convOffer.fields.instructions === 'string' ? convOffer.fields.instructions : '';
     var lines = text ? text.split('\n') : [];
     var long = lines.length > OFFER_PEEK_LINES;
@@ -2489,12 +2488,12 @@
         '<p class="ag-turn-line"><span class="ag-turn-src">' + esc(convOffer.file || 'That file') +
           '</span> would rewrite ' + esc(what) + '.' +
           (lines.length > 1 ? ' <span class="ag-turn-size">' + lines.length + ' lines</span>' : '') + '</p>' +
-        '<p class="ag-turn-sub">' + (many ? 'Yours are' : 'Yours is') + ' untouched until you choose.</p>' +
+        '<p class="ag-turn-sub">What\u2019s there now stays until you choose.</p>' +
         offerChangesHtml(convOffer) +
         peek +
         '<div class="ag-turn-acts">' +
           '<button type="button" class="ag-offer-act ag-offer-act--go" data-ag-offer="take">Replace ' + esc(what) + '</button>' +
-          '<button type="button" class="ag-offer-act" data-ag-offer="keep">Keep mine</button>' +
+          '<button type="button" class="ag-offer-act" data-ag-offer="keep">Keep current</button>' +
           (long ? '<button type="button" class="ag-turn-link ag-turn-link--end" data-ag-offer="peek" aria-expanded="' +
             (offerPeekOpen ? 'true' : 'false') + '">' + (offerPeekOpen ? 'Hide the text' : 'Show the text') + '</button>' : '') +
         '</div>' +
@@ -2505,7 +2504,7 @@
       '<span class="ag-turn-mark" aria-hidden="true">\u2014</span>' +
       '<div class="ag-turn-main">' +
         '<p class="ag-turn-line">' +
-          (convOffer.viaUndo ? 'Put ' + esc(fieldWords(convOffer.names)) + ' back. ' : 'Kept yours. ') +
+          (convOffer.viaUndo ? 'Put ' + esc(fieldWords(convOffer.names)) + ' back. ' : 'Kept what was there. ') +
           (convOffer.file ? 'The version from <span class="ag-turn-src">' + esc(convOffer.file) + '</span>' : 'That version') +
           ' is still here.</p>' +
         '<div class="ag-turn-acts">' +
