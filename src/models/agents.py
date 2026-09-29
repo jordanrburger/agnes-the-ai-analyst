@@ -328,6 +328,9 @@ class AgentRun(Base):
     summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     outcome_json: Mapped[dict | None] = mapped_column(JSON, nullable=True)
     attention_reason: Mapped[str | None] = mapped_column(Text, nullable=True)
+    #: The first tool call an unattended run had refused (0173) — what
+    #: "Allow the tool it needed" pre-selects. Null for every other run.
+    attention_tool: Mapped[str | None] = mapped_column(String, nullable=True)
     acknowledged_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     acknowledged_by: Mapped[str | None] = mapped_column(String, nullable=True)
     error_code: Mapped[str | None] = mapped_column(String, nullable=True)

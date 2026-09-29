@@ -39,7 +39,7 @@ from src.agent_runs import ATTENTION_STATUSES, ATTENTION_TRIGGER_KINDS, SUPERSED
 
 _COLS = (
     "id, agent_id, owner_user_id, trigger_kind, trigger_ref, triggered_by_user_id, "
-    "prompt, job_id, session_id, status, summary, outcome_json, attention_reason, "
+    "prompt, job_id, session_id, status, summary, outcome_json, attention_reason, attention_tool, "
     "acknowledged_at, acknowledged_by, error_code, error_message, "
     "tokens_input, tokens_output, tokens_cache_read, tokens_cache_creation, cost_usd, "
     "started_at, finished_at, duration_ms"
@@ -243,6 +243,7 @@ class AgentRunsPgRepository:
         session_id: str | None = None,
         outcome: Any = None,
         attention_reason: str | None = None,
+        attention_tool: str | None = None,
         error_code: str | None = None,
         error_message: str | None = None,
         tokens_input: int | None = None,
@@ -295,6 +296,7 @@ class AgentRunsPgRepository:
                         ELSE CAST(:outcome AS JSON)
                       END,
                       attention_reason = COALESCE(:attention_reason, attention_reason),
+                      attention_tool = COALESCE(:attention_tool, attention_tool),
                       error_code = :error_code,
                       error_message = :error_message,
                       tokens_input = COALESCE(:tokens_input, tokens_input),
@@ -316,6 +318,7 @@ class AgentRunsPgRepository:
                     "session_id": session_id,
                     "outcome": json.dumps(outcome) if outcome is not None else None,
                     "attention_reason": attention_reason,
+                    "attention_tool": attention_tool,
                     "error_code": error_code,
                     "error_message": error_message,
                     "tokens_input": tokens_input,

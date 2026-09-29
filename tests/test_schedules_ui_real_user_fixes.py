@@ -77,3 +77,24 @@ class TestEveryNextStepLeadsSomewhere:
         page = (ROOT / "app/web/templates/agents.html").read_text(encoding="utf-8")
         assert "[600, 1500].forEach(function (ms) { setTimeout(function () { bring(false); }, ms); });" in page
         assert "if (moved) return;" in page, "never pull the page away from a reader who scrolled"
+
+
+class TestTheRefusedToolAndTheChat:
+    def test_the_builder_opens_the_approvals_list_on_the_refused_tool(self):
+        page = (ROOT / "app/web/templates/agents.html").read_text(encoding="utf-8")
+        assert "params.get('tool')" in page and "params.delete('tool')" in page
+        assert "focusTool: opts && opts.tool" in page
+        aut = (ROOT / "app/web/static/js/agents_autonomy.js").read_text(encoding="utf-8")
+        focus = aut[aut.index("function applyFocusTool()") :]
+        focus = focus[: focus.index("\n  }\n")]
+        assert "split('__').pop()" in focus, "the engine's prefixed name must match the list's bare label"
+        assert "S.appr.focusMissing = want" in focus, "a tool not in the list is said, not an empty search"
+        assert "isn’t in this list" in aut
+
+    def test_a_scheduled_conversation_invites_a_reply(self):
+        chat = (ROOT / "app/web/static/js/chat.js").read_text(encoding="utf-8")
+        sync = chat[chat.index("function _syncComposerForRun(meta)") :]
+        sync = sync[: sync.index("\n}\n")]
+        assert "meta.unattended" in sync and "Reply to ${meta.agent_name}…" in sync
+        assert "runPlaceholderSaved" in sync, "every other chat gets its own placeholder back"
+        assert "_syncComposerForRun(meta);" in chat and "_syncComposerForRun(null);" in chat

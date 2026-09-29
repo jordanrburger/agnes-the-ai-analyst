@@ -78,7 +78,11 @@
   **Answer in chat** for that run, and **Edit the prompt** for the runs
   after it, which opens the schedule's prompt with the question shown above
   it. Newest problems come first, and a paused schedule or a draft agent is
-  marked as such. Anything else opens its conversation or
+  marked as such. **Allow the tool it needed** opens the agent's approvals
+  list on the tool the run was refused (runs record it: `agent_runs.
+  attention_tool`, migration `0173`), or says when that tool is not in the
+  list. A conversation a schedule started invites a reply ("Reply to
+  Pipeline Watch…") rather than the new-chat prompt. Anything else opens its conversation or
   the agent. Runs gain `fix`.
 - **A notification when a schedule starts needing you.** The first time a
   schedule's unattended run fails, asks a question or has a tool call
@@ -90,6 +94,10 @@
   are separate work.
 
 ### Fixed
+
+- A run that failed because an approval decision could not reach the agent
+  (`engine_approval_failed`) now offers **Try again**; it used to send you to
+  the approvals list, which could not fix it.
 
 - Changing a schedule's cadence no longer fires an unrequested run: the new
   cadence counts from the edit, the way a new schedule's does. Before, an

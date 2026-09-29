@@ -67,3 +67,26 @@ def test_a_question_is_answered_and_a_flagged_run_is_allowed():
 @pytest.mark.parametrize("status", ["succeeded", "running", "queued", "cancelled"])
 def test_nothing_to_fix_for_a_run_that_is_not_asking(status):
     assert fix_for({"status": status, "agent_id": "a1"}) is None
+
+
+def test_a_refused_tool_opens_the_approvals_list_on_it():
+    fix = fix_for({"status": "needs_attention", "agent_id": "a1", "attention_tool": "mcp__agnes__artifact comment"})
+    assert fix["href"] == "/agents?open=a1&section=approvals&tool=mcp__agnes__artifact%20comment"
+    bare = fix_for({"status": "needs_attention", "agent_id": "a1"})
+    assert bare["href"] == "/agents?open=a1&section=approvals"
+
+
+def test_an_undelivered_approval_is_a_retry_not_an_approvals_fix():
+    """`engine_approval_failed` is the approval DECISION failing to reach the
+    engine (`kai_engine_provider`), not a tool that lacked approval."""
+    fix = fix_for({"status": "failed", "error_code": "engine_approval_failed", "agent_id": "a1"})
+    assert fix["kind"] == "retry" and fix["href"] is None
+
+
+def test_the_denied_tool_is_recorded_only_for_a_flagged_run():
+    from src.agent_runs import unattended_denied_tool
+
+    result = {"unattended_denials": 1, "unattended_denied_tool": "write_file"}
+    assert unattended_denied_tool(result, "needs_attention") == "write_file"
+    assert unattended_denied_tool(result, "failed") is None
+    assert unattended_denied_tool({"unattended_denied_tool": "unknown_tool"}, "needs_attention") is None

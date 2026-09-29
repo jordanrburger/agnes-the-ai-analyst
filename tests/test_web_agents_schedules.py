@@ -1825,7 +1825,7 @@ class TestEditScheduleLandsOnSchedules:
         page = self._page()
         assert "params.get('section')" in page
         assert "params.delete('section')" in page, "the param survives into the address bar"
-        assert "var openOpts = wantSection ? { section: wantSection } : undefined;" in page
+        assert "var openOpts = wantSection ? { section: wantSection, tool: wantTool } : undefined;" in page
         assert "openBuilder(openId, openOpts)" in page
 
     def test_edit_opens_that_schedule_not_just_its_section(self):

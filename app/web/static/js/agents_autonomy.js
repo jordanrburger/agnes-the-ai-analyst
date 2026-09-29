@@ -318,6 +318,9 @@
     if (o && typeof o.isCollapsed === 'function') hostCollapsed = o.isCollapsed;
     S = appliesTo(a) ? freshState(a) : null;
     if (!S) return Promise.resolve();
+    // `&tool=` (the Schedules tab's "Allow the tool it needed"): the tool a run
+    // had refused, which the approvals list opens on once it has loaded.
+    if (o && o.focusTool) S.appr.focusTool = String(o.focusTool);
     var g = gen;
     return Promise.all([
       loadSources(g), loadTriggers(g), loadApprovals(g), loadCredentials(g), loadExecution(g), loadRuns(g)
@@ -390,7 +393,9 @@
         JSON.stringify(S.appr.working.slice().sort()) !== JSON.stringify((prev.approvals || []).slice().sort());
       S.appr.data = d || { approvals: [], available: [] };
       if (!dirty) S.appr.working = (S.appr.data.approvals || []).slice();
+      var focused = applyFocusTool();
       refresh('approvals');
+      if (focused) revealFocusedTool();
     }).catch(function (e) {
       if (!live(g) || S.apprSeq !== seq) return;
       S.appr.err = loadErr(e); refresh('approvals');
@@ -745,9 +750,39 @@
     return groups;
   }
 
+  /* Resolve `S.appr.focusTool` against the list, once: the engine can name a
+     tool with its server prefix (`mcp__agnes__artifact_comment`) where the list
+     says `artifact_comment`, so the last `__` segment is compared too. A match
+     narrows the Agnes-tools search to it and marks its row; no match is said
+     in words rather than left as an empty search. Returns whether a row is
+     marked. */
+  function applyFocusTool() {
+    var want = S.appr.focusTool;
+    if (!want) return false;
+    S.appr.focusTool = null;
+    var name = want.toLowerCase();
+    var tail = name.split('__').pop();
+    var hit = (S.appr.data.available || []).filter(function (i) {
+      var label = String(i.label || '').toLowerCase();
+      var key = String(i.key || '').toLowerCase();
+      return label === name || label === tail || key === name || key.slice(key.lastIndexOf(':') + 1) === tail;
+    })[0];
+    if (!hit) { S.appr.focusMissing = want; return false; }
+    S.appr.focusKey = hit.key;
+    if (hit.kind === 'agnes') S.appr.query = hit.label;
+    return true;
+  }
+  function revealFocusedTool() {
+    setTimeout(function () {
+      var row = document.querySelector('.aa-appr--focus');
+      if (row) row.scrollIntoView({ block: 'center', behavior: 'auto' });
+    }, 60);
+  }
+
   function apprItemRow(item, has, covered) {
     var on = has(item.key);
-    return '<div class="ag-row">' +
+    var focus = S.appr.focusKey === item.key;
+    return '<div class="ag-row' + (focus ? ' aa-appr--focus' : '') + '">' +
       '<div class="ag-row-body"><div class="ag-row-name">' + esc(item.label) +
         (item.mutating ? ' <span class="ag-sch-status aa-tone--warn" title="Can change state">mutating</span>' : '') +
       '</div></div>' +
@@ -870,13 +905,23 @@
     var stale = working.filter(function (k) { return !known[k]; });
     var dirty = JSON.stringify(working.slice().sort()) !== JSON.stringify((p.data.approvals || []).slice().sort());
 
+    // Which tool the run that sent the reader here had refused.
+    var focusNote = '';
+    if (p.focusKey) {
+      var fi = (p.data.available || []).filter(function (i) { return i.key === p.focusKey; })[0];
+      if (fi) focusNote = '<p class="ag-hint aa-appr-focusnote">A scheduled run was refused <strong>' + esc(fi.label) +
+        '</strong> because nobody was there to approve it. Switch it to <em>Without asking</em> below, then save.</p>';
+    } else if (p.focusMissing) {
+      focusNote = '<p class="ag-hint aa-appr-focusnote">A scheduled run was refused <strong>' + esc(p.focusMissing) +
+        '</strong>, which isn’t in this list: this agent may no longer reach it, or it may need an admin’s grant first.</p>';
+    }
     var body = (!mcpGroups.length && (!agnesGroup || !agnesGroup.items.length))
       ? '<p class="ag-emptyrows">Nothing this agent can reach asks for approval.</p>'
       : mcpGroups.map(function (g) { return mcpGroupHtml(g, has); }).join('') +
         apprApprovedBlock(groups, has) +
         apprAgnesToolsHtml(agnesGroup, has);
 
-    return body +
+    return focusNote + body +
       (stale.length
         ? '<p class="ag-hint aa-stale">' + stale.length + ' earlier approval' + (stale.length === 1 ? ' is' : 's are') +
           ' for tools this agent can no longer reach. They stay inert and are kept unless you clear them. ' +

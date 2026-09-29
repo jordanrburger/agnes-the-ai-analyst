@@ -3176,11 +3176,30 @@ function _noteIncomingActivity() {
  * "has this conversation started", not "does a session row exist" — so the
  * header is driven from here too, and a session with no turns keeps the
  * empty-state layout it had before the switch. */
+/** The composer's invitation inside a conversation a SCHEDULE started: the
+ *  instance-wide one ("Ask how to get Agnes set up…" for an admin mid-setup,
+ *  else "Ask a question…") reads as if the reader opened a fresh chat, when
+ *  they came to reply to a run — often to answer the question it asked.
+ *  Every other conversation gets the page's own placeholder back. */
+function _syncComposerForRun(meta) {
+  const ta = $("chat-input");
+  if (!ta) return;
+  const scheduled = !!(meta && meta.unattended);
+  if (scheduled) {
+    if (!("runPlaceholderSaved" in ta.dataset)) ta.dataset.runPlaceholderSaved = ta.placeholder;
+    ta.placeholder = meta.agent_name ? `Reply to ${meta.agent_name}…` : "Reply…";
+  } else if ("runPlaceholderSaved" in ta.dataset) {
+    ta.placeholder = ta.dataset.runPlaceholderSaved;
+    delete ta.dataset.runPlaceholderSaved;
+  }
+}
+
 function _markConversationStarted() {
   _sessionHasTurns = true;
   _sessionEmptyConfirmed = false;
   _syncAgentIdentity();
   const meta = _sessionsCache.find(s => s.id === currentChatId);
+  _syncComposerForRun(meta);
   setThreadTitle(meta && meta.title ? meta.title : "Untitled chat");
   // #1914: the moment a conversation has a turn is the moment it deserves a
   // refreshable URL. Reads `currentChatId` rather than taking a parameter —
@@ -3193,6 +3212,7 @@ function _markConversationStarted() {
  * no thread chrome for a transcript that does not exist yet. */
 function _markConversationNotStarted() {
   _sessionHasTurns = false;
+  _syncComposerForRun(null);
   _syncAgentIdentity();
   setThreadTitle(null);
 }

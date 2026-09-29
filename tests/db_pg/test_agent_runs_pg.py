@@ -149,6 +149,15 @@ class TestClosingARun:
         # reliably know when the run was opened.
         assert row["duration_ms"] == 252_000
 
+    def test_the_refused_tool_is_kept_as_data(self, repo):
+        """0173: "Allow the tool it needed" opens the approvals list on it."""
+        _open(repo, "run_1", started=_T0)
+        repo.close_run("run_1", "needs_attention", attention_reason="auto-denied", attention_tool="mcp__agnes__artifact_comment")
+        assert repo.get("run_1")["attention_tool"] == "mcp__agnes__artifact_comment"
+        _open(repo, "run_2", started=_T0)
+        repo.close_run("run_2", "succeeded")
+        assert repo.get("run_2")["attention_tool"] is None
+
     @pytest.mark.parametrize(
         "outcome",
         ["hello", "true", "123", "null", '{"a": 1}', "", 7, 3.5, True, False, 0, ["a", 1], {"n": None}],

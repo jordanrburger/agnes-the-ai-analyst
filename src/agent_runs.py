@@ -31,6 +31,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from typing import Any
+from urllib.parse import quote
 
 #: What started the run. Closed set — the read surfaces label rows from it,
 #: so a new kind is a deliberate addition, never an ad-hoc string.
@@ -162,7 +163,10 @@ def asks_owner(row: Mapping[str, Any]) -> bool:
 FIX_ACTIONS: dict[str, tuple[str, str, str | None]] = {
     "run_budget_exhausted": ("section", "Raise the run budget", "execution"),
     "budget_exhausted": ("section", "See its monthly token cap", "boundaries"),
-    "engine_approval_failed": ("section", "Allow the tool it needed", "approvals"),
+    # The approval DECISION could not be delivered to the engine (a transport
+    # failure, `kai_engine_provider`), not a tool that lacked approval: the
+    # approvals list would not change anything, a second run usually works.
+    "engine_approval_failed": ("retry", "Try again — the approval didn't reach the agent", None),
     "daily_budget": ("admin", "Ask an admin: the instance's daily AI budget is used up", None),
     "max_session_tokens": ("retry", "Try again — the conversation hit its length limit", None),
     "rate_limit": ("retry", "Try again — the model was busy", None),
@@ -202,7 +206,12 @@ def fix_for(row: Mapping[str, Any], agent_id: str | None = None) -> dict[str, An
     if status == "needs_input" and session:
         return {"kind": "conversation", "label": "Answer it", "href": f"/chat?session={session}"}
     if status == "needs_attention":
-        return {"kind": "section", "label": "Allow the tool it needed", "href": builder("approvals")}
+        href = builder("approvals")
+        tool = row.get("attention_tool")
+        if href and tool:
+            # The approvals list opens on this tool rather than on all of them.
+            href += "&tool=" + quote(str(tool), safe="")
+        return {"kind": "section", "label": "Allow the tool it needed", "href": href}
     action = FIX_ACTIONS.get(str(row.get("error_code") or ""))
     if action is not None:
         kind, label, section = action
@@ -234,6 +243,17 @@ def needs_attention(row: Mapping[str, Any]) -> bool:
     if row.get("status") not in ATTENTION_STATUSES:
         return False
     return row.get("acknowledged_at") is None
+
+
+def unattended_denied_tool(result: Mapping[str, Any], status: str) -> str | None:
+    """The first tool a run's turn auto-denied, when that flagged the run —
+    stored as ``attention_tool`` so "Allow the tool it needed" can open the
+    approvals list on it. ``status`` is the one ``unattended_denial_outcome``
+    returned; any other run records none."""
+    if status != "needs_attention":
+        return None
+    tool = result.get("unattended_denied_tool")
+    return str(tool) if tool and tool != "unknown_tool" else None
 
 
 def unattended_denial_outcome(result: Mapping[str, Any], status: str) -> tuple[str, str | None]:

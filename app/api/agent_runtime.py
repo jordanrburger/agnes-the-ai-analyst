@@ -79,6 +79,7 @@ from src.agent_runs import (
     needs_attention,
     summarize_answer,
     unattended_denial_outcome,
+    unattended_denied_tool,
 )
 from src.audit_helpers import log_safe
 from src.repositories import (
@@ -543,6 +544,7 @@ def _close_sync_run(
     status, attention_reason = unattended_denial_outcome(run_result, "succeeded" if ok else "failed")
     if terminal_status is not None:
         status, attention_reason = terminal_status, None
+    attention_tool = unattended_denied_tool(run_result, status)
     _run_repo_best_effort(
         "close_run",
         close_run_with_outcome_fallback,
@@ -553,6 +555,7 @@ def _close_sync_run(
         session_id=run_result.get("chat_id"),
         outcome=outcome,
         attention_reason=attention_reason,
+        attention_tool=attention_tool,
         error_code=None if ok else str(result_body.get("code") or "response_not_returned"),
         error_message=None if ok else (str(result_body.get("message") or "")[:2000] or None),
         tokens_input=usage.get("input"),

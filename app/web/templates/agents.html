@@ -1008,7 +1008,7 @@
     });
     // The autonomy sections refresh their own bodies as each load lands, so
     // no renderBuilder here — a full re-render would take the caret.
-    AgentAutonomy.open(current(), { isCollapsed: function (k) { return !!collapsed[k]; } });
+    AgentAutonomy.open(current(), { isCollapsed: function (k) { return !!collapsed[k]; }, focusTool: opts && opts.tool });
     // Late-arriving skills only swap the <select> options in place — a full
     // re-render here could pull the caret out of a form someone is typing in.
     loadSkills().then(refreshSkillSelect);
@@ -3684,6 +3684,9 @@
     /* `&focus=prompt` — the Schedules tab's "Edit the prompt": the caret goes
        to the Prompt, not the Name. */
     var wantFocus = params.get('focus');
+    /* `&tool=<name>` — "Allow the tool it needed": the approvals list opens
+       on the tool the run had refused. */
+    var wantTool = params.get('tool');
     if (!openId && !wantNew && !wantTemplate && !wantPicker) return false;
     params.delete('open');
     params.delete('new');
@@ -3693,12 +3696,13 @@
     params.delete('schedule');
     params.delete('new_schedule');
     params.delete('focus');
+    params.delete('tool');
     var qs = params.toString();
     try {
       history.replaceState(null, '', window.location.pathname + (qs ? '?' + qs : ''));
     } catch (e) { /* history unavailable — non-fatal */ }
     if (openId && agents.some(function (a) { return a.id === openId; })) {
-      var openOpts = wantSection ? { section: wantSection } : undefined;
+      var openOpts = wantSection ? { section: wantSection, tool: wantTool } : undefined;
       if (wantSchedule || wantNewSchedule) {
         openOpts = { section: 'schedules', schedule: wantSchedule || null, newSchedule: !!wantNewSchedule, focus: wantFocus };
       }
