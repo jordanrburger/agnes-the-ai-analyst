@@ -28,6 +28,10 @@ GROUP_VISIBLE_ROWS = 5
 #: The SharePoint facts ledger's per-document statuses
 #: (``connectors/sharepoint/facts_extraction.py``), said in plain words.
 _LEDGER_STATE: dict[str, tuple[str, str]] = {
+    # Said only to an admin, who sees every claim. Anyone else gets
+    # `_EMPTY_FOR_READER`: their empty summary may be empty because audience
+    # rules hid what was extracted, and the graph never says that something
+    # exists that the reader cannot see (spec S1).
     "done": ("empty", "Extracted — nothing in this file matched what the knowledge graph looks for."),
     "batch-submitted": ("pending", "Extraction is in progress. Check back shortly."),
     "skipped-no-text": ("skipped", "Skipped — there is no readable text in this file."),
@@ -39,6 +43,8 @@ _LEDGER_STATE: dict[str, tuple[str, str]] = {
     "ingest_refused": ("pending", "Extraction will be retried on the next run."),
     "no_claims": ("pending", "Extraction will be retried on the next run."),
 }
+
+_EMPTY_FOR_READER = "There's nothing from this file in the knowledge graph for you to see."
 
 #: A `done` entry whose evidence landed on a byte-identical sibling file
 #: (the loader collapses duplicate copies onto one winner and records it in
@@ -139,9 +145,10 @@ def build_view(summary: dict[str, Any], *, status: dict[str, Any]) -> dict[str, 
     for node in summary.get("nodes") or []:
         title = _node_title(node)
         titles[node["id"]] = title
-        attrs = [
+        all_attrs = [
             {
                 "label": humanize_key(a["key"]),
+                "is_name": a.get("key") in _NAME_KEYS,
                 "value": format_value(a["value"]),
                 "differs_elsewhere": bool(a.get("differs_elsewhere")),
                 "elsewhere": [
@@ -165,13 +172,16 @@ def build_view(summary: dict[str, Any], *, status: dict[str, Any]) -> dict[str, 
                 ],
             }
             for a in node.get("attrs") or []
-            if a.get("key") not in _NAME_KEYS
         ]
+        attrs = [a for a in all_attrs if not a["is_name"]]
         groups.setdefault(node.get("type") or "other", []).append(
             {
                 "id": node["id"],
                 "title": title,
                 "attrs": attrs,
+                # Name-like attributes become the title and leave `attrs`,
+                # but a disagreement about the name must still be shown.
+                "disagreements": [a for a in all_attrs if a["differs_elsewhere"]],
                 "quotes": node.get("quotes") or [],
                 "revealed": bool(node.get("revealed")),
             }
@@ -249,6 +259,8 @@ def extraction_status(*, collection_id: str, file_id: str, has_facts: bool, is_a
         state, message = _LEDGER_STATE.get(
             str(entry.get("status")), ("unknown", "The knowledge graph hasn't recorded anything from this file.")
         )
+        if state == "empty" and not is_admin:
+            message = _EMPTY_FOR_READER
         detail = entry.get("reason") if is_admin and state == "failed" else None
         return {"state": state, "message": message, "at": at_date, "detail": detail}
     if managed:

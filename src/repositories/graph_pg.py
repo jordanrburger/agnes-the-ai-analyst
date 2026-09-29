@@ -4577,18 +4577,47 @@ class GraphPgRepository:
                         "revealed": bool(r["is_revealed"]),
                         "claim_count": 0,
                         "_attrs": {},
+                        "_quoted": [],
                         "quotes": [],
                     }
                 node["claim_count"] += 1
-                for key, value in (_decode_jsonb(r["attrs"]) or {}).items():
+                claim_attrs = _decode_jsonb(r["attrs"]) or {}
+                for key, value in claim_attrs.items():
                     node["_attrs"].setdefault(key, {}).setdefault(json.dumps(value, sort_keys=True), value)
-                if not node["revealed"] and r["quote"] and len(node["quotes"]) < quotes_per_subject:
-                    node["quotes"].append(
-                        {
-                            "quote": r["quote"],
-                            "document_date": r["document_date"].isoformat() if r["document_date"] else None,
-                        }
+                if not node["revealed"] and r["quote"]:
+                    node["_quoted"].append((set(claim_attrs), r))
+
+            # The quotes kept per node cover its attributes first: an
+            # attribute shown without any quote behind it is exactly the
+            # unsupported value the card must not present. Claims arrive
+            # newest first, so the newest claim stating each attribute is
+            # chosen, then the remaining slots go to the newest of the rest.
+            for node in nodes_by_id.values():
+                chosen: List[Any] = []
+                covered: Set[str] = set()
+                for keys, r in node["_quoted"]:
+                    if len(chosen) < quotes_per_subject and keys - covered:
+                        chosen.append(r)
+                        covered |= keys
+                for _keys, r in node["_quoted"]:
+                    if len(chosen) >= quotes_per_subject:
+                        break
+                    if r not in chosen:
+                        chosen.append(r)
+                chosen.sort(
+                    key=lambda r: (
+                        r["document_date"] is None,
+                        -(r["document_date"].toordinal() if r["document_date"] else 0),
+                        r["id"],
                     )
+                )
+                node["quotes"] = [
+                    {
+                        "quote": r["quote"],
+                        "document_date": r["document_date"].isoformat() if r["document_date"] else None,
+                    }
+                    for r in chosen
+                ]
 
             edges_by_id: Dict[str, Dict[str, Any]] = {}
             for r in edge_rows:

@@ -66,7 +66,9 @@ def test_build_view_prefers_the_files_own_name_and_keeps_it_out_of_the_attribute
     assert group["label"] == "Person"
     (row,) = group["rows"]
     assert row["title"] == "Ada Novák"
-    assert row["attrs"] == [{"label": "Role", "value": "CTO", "differs_elsewhere": True, "elsewhere": []}]
+    assert row["attrs"] == [
+        {"label": "Role", "is_name": False, "value": "CTO", "differs_elsewhere": True, "elsewhere": []}
+    ]
     (edge,) = view["edges"]
     assert (edge["src"], edge["label"], edge["dst"]) == ("Ada Novák", "works at", "Northwind")
     assert view["type_counts"] == [{"type": "person", "label": "person", "n": 1}]
@@ -178,3 +180,48 @@ def test_rows_that_tie_on_the_name_keep_a_stable_order():
     (group,) = build_view({"nodes": nodes, "edges": []}, status={"state": "extracted"})["groups"]
     assert [r["id"] for r in group["rows"]] == ["n1", "n2", "n3"]
     assert {r["title"] for r in group["rows"]} == {"Unnamed person"}
+
+
+def test_a_disagreement_about_the_name_is_still_shown():
+    summary = {
+        "nodes": [
+            {
+                "id": "n1",
+                "type": "client",
+                "display_name": "client:northwind",
+                "attrs": [
+                    {
+                        "key": "name",
+                        "value": "Northwind Trading",
+                        "differs_elsewhere": True,
+                        "elsewhere": [{"value": "Northwind Group", "documents": [{"name": "B.md"}]}],
+                    }
+                ],
+                "quotes": [],
+            }
+        ],
+        "edges": [],
+    }
+    (row,) = build_view(summary, status={"state": "extracted"})["groups"][0]["rows"]
+    assert row["title"] == "Northwind Trading"
+    assert row["attrs"] == []  # the name is the title, not a row attribute
+    (d,) = row["disagreements"]
+    assert d["label"] == "Name" and d["elsewhere"][0]["value"] == "Northwind Group"
+
+
+def test_an_empty_done_entry_is_neutral_for_a_reader_and_precise_for_an_admin(monkeypatch):
+    """A reader's empty summary may be empty because audience rules hid
+    what was extracted; the graph never says so (spec S1)."""
+    import src.collection_sources as collection_sources
+    from connectors.sharepoint import state_store
+
+    from app.web.file_graph_view import extraction_status
+
+    monkeypatch.setattr(
+        collection_sources, "connections_for_collection", lambda _cid: [{"id": "c1", "source_type": "sharepoint"}]
+    )
+    monkeypatch.setattr(state_store, "get_doc_entry", lambda _k, _c, _f: {"status": "done", "nodes": 3})
+    reader = extraction_status(collection_id="col", file_id="f1", has_facts=False, is_admin=False)
+    admin = extraction_status(collection_id="col", file_id="f1", has_facts=False, is_admin=True)
+    assert "for you to see" in reader["message"] and "matched" not in reader["message"]
+    assert "matched" in admin["message"]

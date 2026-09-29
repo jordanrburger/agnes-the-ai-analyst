@@ -58,7 +58,7 @@
   {# The disagreement stays visible whether or not the row is expanded, and
      outside the <summary> so its link is a plain link, not a toggle. #}
   {% macro elsewhere(n) %}
-    {% for a in n.attrs if a.differs_elsewhere %}
+    {% for a in n.disagreements %}
     <p class="kg-elsewhere">
       {{ ico.icon('warning', 12) }}
       <span><span class="kg-attr__k">{{ a.label }}</span> differs elsewhere:

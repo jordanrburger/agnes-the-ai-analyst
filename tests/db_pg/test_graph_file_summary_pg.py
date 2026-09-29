@@ -371,3 +371,38 @@ def test_the_quotes_shown_are_the_newest(pg_env, repo):
 
     (node,) = repo.file_graph_summary(caller, "cf_a1", corpus_id=CORPUS_A, quotes_per_subject=2)["nodes"]
     assert [q["quote"] for q in node["quotes"]] == ["Month 4.", "Month 3."]
+
+
+def test_the_quotes_kept_cover_every_attribute_the_row_shows(pg_env, repo):
+    """Three quotes per row, but four claims: the three newest restate the
+    name, the oldest alone gives the region. The region must keep its quote."""
+    _seed_uploader("uploader1")
+    _seed_collection(collection_id=CORPUS_A, created_by="uploader1")
+    _seed_corpus_file(corpus_id=CORPUS_A, file_id="cf_a1")
+    nid = repo.create_node(type="client")
+    repo.add_claim(
+        fact_id=nid,
+        corpus_file_id="cf_a1",
+        corpus_id=CORPUS_A,
+        file_sha256="sha1",
+        quote="Region is EMEA.",
+        attrs={"region": "EMEA"},
+        document_date=dt.date(2026, 1, 1),
+    )
+    for month in (2, 3, 4):
+        repo.add_claim(
+            fact_id=nid,
+            corpus_file_id="cf_a1",
+            corpus_id=CORPUS_A,
+            file_sha256="sha1",
+            quote=f"Northwind, month {month}.",
+            attrs={"name": "Northwind"},
+            document_date=dt.date(2026, month, 1),
+        )
+    caller = _reader_of("sven", CORPUS_A)
+
+    (node,) = repo.file_graph_summary(caller, "cf_a1", corpus_id=CORPUS_A, quotes_per_subject=3)["nodes"]
+    quotes = [q["quote"] for q in node["quotes"]]
+    assert "Region is EMEA." in quotes
+    assert quotes[0] == "Northwind, month 4."  # still newest first
+    assert len(quotes) == 3
