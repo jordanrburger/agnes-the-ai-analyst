@@ -90,10 +90,12 @@
 }
 
 /* ── Inputs — tight corners, hairline borders, emerald focus ──── */
-/* Not inside a `@keboola/design` component (`.tailwindcss-preflight`): its
-   input is a transparent field in a wrapper that owns the border, fill and
-   radius, and painting the inner field too gave SearchInput a white box inside
-   a tinted one. `:where` keeps the specificity these rules had. */
+/* Not inside a `@keboola/design` component: every one puts
+   `.tailwindcss-preflight` on its own root element (SearchInput's wrapper
+   included), inside `#agnes-spa` as well as in the portal div. Its input is a
+   transparent field in a wrapper that owns the border, fill and radius, and
+   painting the inner field too gave SearchInput a white box inside a tinted
+   one. `:where` keeps the specificity these rules had. */
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) input[type="text"]:where(:not(.tailwindcss-preflight *)),
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) input[type="search"]:where(:not(.tailwindcss-preflight *)),
 :is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) input[type="email"]:where(:not(.tailwindcss-preflight *)),
