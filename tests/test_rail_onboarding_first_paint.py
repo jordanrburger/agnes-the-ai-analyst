@@ -8,7 +8,7 @@ rendered it VISIBLE on every page while `chat_onboarding.js` hid it only after
 `/api/chat/journey` resolved (`.is-complete`, rail.css `display: none`). So a
 caller who had finished onboarding got the card for one paint on every page
 load, and the bottom zone jumped up and back down with it. A caller mid-way
-got a smaller version of the same thing (6px): the "N of 6 steps complete"
+got a smaller version of the same thing (6px): the "N of 3 steps complete"
 line rendered empty, then filled in, and the row grew.
 
 The admin setup chain beside it never had the problem because it is rendered
@@ -121,8 +121,9 @@ def _js_step_keys():
 
 def test_the_server_counts_the_same_steps_the_script_does():
     """`complete` is "every step done", and which flags are steps is the
-    script's `STEP_KEYS` — six of the journey's seven booleans (`onboarded`
-    is the greeting, not a step). The server has to agree exactly, in order,
+    script's `STEP_KEYS` — THREE of the journey's booleans now (the list was
+    cut from six; see JOURNEY_STEP_KEYS for why, and note the retired flags are
+    still written, just not counted). The server has to agree exactly, in order,
     or it retires a card the script would bring straight back (or the
     reverse), which is the flash this exists to remove, in a new place."""
     from app.services.journey import JOURNEY_STEP_KEYS
@@ -136,57 +137,66 @@ def test_a_finished_journey_paints_the_card_already_retired(chat_rail, admin_coo
     assert "is-complete" in _opening_tag(card), (
         "a caller who has finished onboarding must not see the card for one paint on every page"
     )
-    assert ">6 of 6 steps complete<" in card
+    assert ">0</span>" in card, "nothing left — the count says so even while the row is retired"
 
 
-def test_a_journey_in_progress_paints_its_count_title_and_arc(chat_rail, admin_cookie):
-    _seed_journey(first_asked=True, explored_stack=True)
+def test_a_journey_in_progress_paints_its_count_and_title(chat_rail, admin_cookie):
+    # `explored_stack` is deliberately NOT one of the two: it is no longer a
+    # counted step, so seeding it must leave the count alone — which is the
+    # cheapest proof that the retired flags really are uncounted rather than
+    # merely relabelled.
+    _seed_journey(first_asked=True, stack_setup_done=True, explored_stack=True)
     card = _card(chat_rail, admin_cookie)
     assert "is-complete" not in _opening_tag(card)
-    assert ">Continue setup<" in card
-    assert ">2 of 6 steps complete<" in card
-    # Same 2πr the script draws (r=15 → 94.248), same fraction.
-    assert 'style="stroke-dasharray: 31.42 94.248"' in card
+    assert ">Getting started<" in card
+    # The visible count is steps LEFT — the same fact the admin's "Finish setup"
+    # row shows — so 2 of 3 done paints as 1.
+    assert 'id="rail-getstarted-count" aria-hidden="true">1</span>' in card
     # The row's accessible name is the same sentence the script writes.
-    assert 'aria-label="Continue setup — 2 of 6 steps complete"' in card
+    assert 'aria-label="Getting started — 2 of 3 steps complete"' in card
 
 
-def test_an_untouched_journey_paints_zero_of_six(chat_rail, admin_cookie):
-    # /agents rather than /library: opening the Library IS a step ("Explore
-    # your Library" lands on the visit — see the test below), so the one page
-    # that leaves a fresh journey untouched is the honest probe here.
+def test_an_untouched_journey_paints_zero_of_three(chat_rail, admin_cookie):
+    # /agents is still the honest probe, and now for a simpler reason than
+    # before: no counted step lands on merely opening it. (It used to be chosen
+    # because /library ticked a step on arrival — that flag is still written but
+    # no longer counted, so /library would work here too.)
     card = _card(chat_rail, admin_cookie, path="/agents")
     assert "is-complete" not in _opening_tag(card)
-    assert ">Set up Agnes<" in card
-    assert ">0 of 6 steps complete<" in card
-    assert 'style="stroke-dasharray: 0.00 94.248"' in card
+    assert ">Getting started<" in card
+    assert 'id="rail-getstarted-count" aria-hidden="true">3</span>' in card
+    assert 'aria-label="Getting started — 0 of 3 steps complete"' in card
 
 
-def test_the_library_counts_the_step_its_own_visit_lands(chat_rail, admin_cookie):
-    """`/library` marks `explored_stack` BEFORE it renders (the Library page
-    is the "Explore your Library" step), so its own response already says
-    "1 of 6" for a fresh caller — and so does the script's fetch a moment
-    later, which is the whole point: the two must agree on the same page, or
-    the row would still grow between the two answers."""
-    card = _card(chat_rail, admin_cookie, path="/library")
+def test_a_page_that_lands_a_step_counts_it_in_its_own_first_paint(chat_rail, admin_cookie):
+    """A page that marks a step BEFORE it renders must already say so, or the
+    row grows between the server's answer and the script's fetch a moment later
+    — the flash this whole file exists to remove.
+
+    The probe moved from `/library` to `/how-it-works`. `/library` marked
+    `explored_stack`, which is no longer a counted step, so it can no longer
+    demonstrate anything here; `/how-it-works` marks `use_anywhere`, which is.
+    The property under test is unchanged — only the page that still exhibits
+    it."""
+    card = _card(chat_rail, admin_cookie, path="/how-it-works")
     assert "is-complete" not in _opening_tag(card)
-    assert ">Continue setup<" in card
-    assert ">1 of 6 steps complete<" in card
-    assert 'style="stroke-dasharray: 15.71 94.248"' in card
+    assert ">Getting started<" in card
+    assert 'id="rail-getstarted-count" aria-hidden="true">2</span>' in card
 
 
 def test_an_unreadable_journey_falls_back_to_the_blank_the_script_fills(chat_rail, admin_cookie, monkeypatch):
     """A failed read is "we could not check", never "you are done" — the card
-    renders exactly as it did before this change (empty count, zero arc, not
-    retired) and the script resolves it, the honest fallback direction."""
+    renders exactly as it did before this change (empty count, not retired) and the script resolves it, the honest fallback direction."""
     import app.web.router as _router
 
     monkeypatch.setitem(_router.templates.env.globals, "journey_rail", lambda user_id: None)
     _seed_journey(**ALL_STEPS)
     card = _card(chat_rail, admin_cookie)
     assert "is-complete" not in _opening_tag(card)
-    assert '<span class="rail-getstarted-sub" id="rail-getstarted-count"></span>' in card
-    assert "stroke-dasharray" not in card
+    assert 'id="rail-getstarted-count" aria-hidden="true"></span>' in card
+    # No sentence on the button either — the panel's own `aria-label` is a
+    # different element and stays.
+    assert 'aria-label="Getting started —' not in card
 
 
 def test_the_journey_is_read_once_per_page_and_never_on_an_admin_page(chat_rail, admin_cookie, monkeypatch):
@@ -199,7 +209,7 @@ def test_the_journey_is_read_once_per_page_and_never_on_an_admin_page(chat_rail,
 
     def spy(user_id):
         calls.append(user_id)
-        return {"done": 0, "total": 6, "complete": False}
+        return {"done": 0, "total": 3, "complete": False}
 
     monkeypatch.setitem(_router.templates.env.globals, "journey_rail", spy)
     _card(chat_rail, admin_cookie)

@@ -24,6 +24,7 @@ from cli.commands.admin_mcp import mcp_app as admin_mcp_app
 from cli.commands.admin_memory_domain import admin_memory_domain_app
 from cli.commands.admin_metrics import admin_metrics_app
 from cli.commands.admin_news import admin_news_app
+from cli.commands.admin_process import admin_process_app
 from cli.commands.admin_artifacts import admin_artifacts_app
 from cli.commands.admin_semantic import admin_semantic_app
 from cli.commands.admin_service_account import service_account_app as admin_service_account_app
@@ -77,6 +78,9 @@ admin_app.add_typer(
     help="Service-account identities (headless, own grants, own PATs) — issue #1534",
 )
 admin_app.add_typer(admin_sharepoint_app, name="sharepoint", help="SharePoint connector maintenance triggers")
+admin_app.add_typer(
+    admin_process_app, name="process", help="Restart Agnes's own processes (scheduler, worker, api, gateway)"
+)
 admin_app.add_typer(
     admin_doctor_app, name="doctor", help="Deployment-gate diagnostics (`agnes admin doctor --new-instance`)"
 )

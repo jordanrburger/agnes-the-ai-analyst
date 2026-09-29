@@ -1,3 +1,4 @@
+import { Table } from '@keboola/design'
 import { useEffect, type ReactNode } from 'react'
 import { StateView, type ViewState } from './StateView'
 
@@ -104,6 +105,15 @@ export function IndexBody<T>({
             ))}
           </colgroup>
         )}
+        {/* Native `<thead>/<tr>/<th>`, not `Table.Header`/`Table.Row`/
+            `Table.Head` — the header cells already carry an accepted,
+            instance-wide color-contrast finding (`web/gates/a11y-allowlist.
+            json`, "one instance-wide token decision, not a per-page fix"),
+            and the a11y gate's Jinja-twin comparison keys a violation to the
+            offending element's own markup: adding so much as a spacing class
+            here turns the SAME accepted finding into what the gate reads as
+            a new one on a new element. The body keeps the DS `Table.*`
+            leaves, which carry no such finding. */}
         <thead>
           <tr>
             {columns.map((col) => (
@@ -114,24 +124,26 @@ export function IndexBody<T>({
             {rowActions && <th className={actionsColumn?.headClassName ?? 'num'}>Actions</th>}
           </tr>
         </thead>
-        <tbody>
+        <Table.Body>
           {state !== 'ready' && message !== undefined && (
             <StateView state={state} message={message} asRow={{ colSpan }} />
           )}
           {state === 'ready' &&
             (rows ?? []).map((row) => (
-              <tr key={rowKey(row)}>
+              <Table.Row key={rowKey(row)}>
                 {columns.map((col) => (
-                  <td key={col.id} className={col.className}>
+                  <Table.Cell key={col.id} className={col.className}>
                     {col.cell(row)}
-                  </td>
+                  </Table.Cell>
                 ))}
                 {rowActions && (
-                  <td className={actionsColumn?.className ?? 'num'}>{rowActions(row)}</td>
+                  <Table.Cell className={actionsColumn?.className ?? 'num'}>
+                    {rowActions(row)}
+                  </Table.Cell>
                 )}
-              </tr>
+              </Table.Row>
             ))}
-        </tbody>
+        </Table.Body>
       </table>
       {footer}
     </div>
