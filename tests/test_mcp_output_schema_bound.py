@@ -274,6 +274,18 @@ def test_an_evaluator_that_is_down_refuses_the_result_it_could_not_check(monkeyp
     assert "secret-path" not in summary
 
 
+def test_the_shared_pool_being_full_refuses_the_result_it_could_not_check(monkeypatch):
+    """The admission limit is shared with `response_format` checks (`src/schema_evaluation.py`):
+    filling it — from ANY caller, not just other MCP calls — refuses a tool result the same clean
+    way an evaluator that is down does, instead of queueing the call without bound (a hostile or
+    merely busy upstream could otherwise exhaust memory with queued results the two workers have
+    not reached yet)."""
+    monkeypatch.setattr(schema_evaluation, "_EVALUATION_ADMISSION_LIMIT", 0)
+    summary = _failure_of(_ORDINARY)
+
+    assert summary == _unevaluable("too many evaluations are waiting")
+
+
 def test_a_catastrophic_pattern_fails_the_call_inside_the_bound_and_the_loop_keeps_turning(short_bound):
     started = time.monotonic()
     outcome, longest_silence = asyncio.run(_watched(_CATASTROPHIC))

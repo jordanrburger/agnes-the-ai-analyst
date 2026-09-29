@@ -5298,8 +5298,10 @@ killed after about 5 seconds and capped in memory (Linux), that resolves nothing
 schema it was given. A schema that has not finished by then, outgrows its allowance, or refers to
 a document outside itself by URL or `file:` path (`#/$defs/…`, `$anchor` and `$id` still
 resolve), a result too large to be checked in that time (roughly 15 MB of JSON on an idle host, a few MB
-while every CPU is busy), and an evaluator that is itself down (it could not start or crashed,
-after three tries), fail the call the same way: `502 upstream call failed: RuntimeError: Could not
+while every CPU is busy), and an evaluator that is itself down (it could not start or crashed
+after three tries, or the pool has no room for another evaluation right now — shared with every
+`response_format` check, so a burst of either kind turns away the other too instead of queueing
+without bound), fail the call the same way: `502 upstream call failed: RuntimeError: Could not
 check the structured content returned by tool … against its output schema: <reason>`. The check
 covers the passthrough route below, the SSE and Streamable-HTTP MCP transports, and scheduled
 materialization; a tool that declares no schema, and a result the upstream flags as an error, cost

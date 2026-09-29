@@ -36,6 +36,7 @@ from __future__ import annotations
 import asyncio
 import contextvars
 import logging
+import threading
 import time
 from collections.abc import Callable
 from concurrent.futures import Future, ThreadPoolExecutor
@@ -67,6 +68,22 @@ _EVALUATOR_MODULE = "src._schema_eval_worker"
 #: it runs under its own lane's concurrency.
 _EVALUATION_WORKERS = 2
 _evaluation_pool = ThreadPoolExecutor(max_workers=_EVALUATION_WORKERS, thread_name_prefix="schema-eval")
+
+#: How many evaluations :func:`submit` holds at once, running plus waiting, across EVERY caller — a
+#: ``response_format`` check, an MCP tool-result check — not per caller: `_evaluation_pool` is a
+#: `ThreadPoolExecutor`, whose own work queue has no bound of its own, so a caller that submits
+#: faster than the two workers drain would otherwise queue without limit, and every queued item
+#: holds its own value and schema in memory until a worker reaches it.
+_EVALUATION_ADMISSION_LIMIT = 16
+_evaluations_held = 0
+_evaluations_lock = threading.Lock()
+
+
+def _release_evaluation_slot(_future: Any) -> None:
+    global _evaluations_held
+    with _evaluations_lock:
+        _evaluations_held -= 1
+
 
 #: How many times ONE evaluation is attempted when the evaluator itself fails (cannot start, or
 #: exits abnormally): a fork that fails once under memory pressure usually works a moment later.
@@ -176,14 +193,26 @@ def submit(func: Callable[..., _T], *args: Any) -> Future[_T]:  # noqa: UP047
 
     Never on the event loop, and never on the loop's default executor: that one is shared with
     ``/api/health`` and the LLM broker, and a caller who parks every thread of it behind hostile
-    schemas would take those down with it. The pool is also what caps how many children the process
-    runs at once. Raises :class:`EvaluatorUnavailable` once the interpreter is shutting down and the
-    pool refuses work.
+    schemas would take those down with it. What THIS holds, running plus waiting, is capped at
+    :data:`_EVALUATION_ADMISSION_LIMIT` — across every caller (a ``response_format`` check, an MCP
+    tool-result check), not per caller, since this is the one door both go through: a burst beyond
+    it raises :class:`EvaluatorUnavailable` at once instead of queueing without bound, and the slot
+    is freed when the future ENDS (finishes, fails, or is cancelled before it starts running), not
+    when whoever is awaiting it stops waiting. Also raises :class:`EvaluatorUnavailable` once the
+    interpreter is shutting down and the pool refuses work.
     """
+    global _evaluations_held
+    with _evaluations_lock:
+        if _evaluations_held >= _EVALUATION_ADMISSION_LIMIT:
+            raise EvaluatorUnavailable("too many evaluations are waiting")
+        _evaluations_held += 1
     try:
-        return _evaluation_pool.submit(contextvars.copy_context().run, func, *args)
+        future = _evaluation_pool.submit(contextvars.copy_context().run, func, *args)
     except RuntimeError as exc:
+        _release_evaluation_slot(None)
         raise EvaluatorUnavailable("the evaluator is shutting down") from exc
+    future.add_done_callback(_release_evaluation_slot)
+    return future
 
 
 async def run_in_pool(func: Callable[..., _T], *args: Any) -> _T:  # noqa: UP047

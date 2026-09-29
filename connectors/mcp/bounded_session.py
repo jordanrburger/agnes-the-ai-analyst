@@ -19,9 +19,10 @@ has not seen, skipping a tool that declares no schema, refusing a schema'd tool 
 structured content — is the SDK's, kept as it was, and so are the error class and the wording of
 the two failures the SDK already had. What is new is a third: a schema that could not be
 evaluated (it did not finish, outgrew its memory allowance, or points outside itself), or an
-evaluator that is itself down (it could not start, it crashed), refuses the result, cleanly, as
-``RuntimeError`` like the other two. The result is never handed on unchecked because its check
-could not be made. The wording says the CHECK failed, not that the
+evaluator that is itself down (it could not start, it crashed, or the pool it shares with every
+``response_format`` check has no room for another evaluation right now), refuses the result,
+cleanly, as ``RuntimeError`` like the other two. The result is never handed on unchecked because
+its check could not be made. The wording says the CHECK failed, not that the
 schema is at fault: a very large result that cannot be checked inside the bound (roughly 15 MB of
 JSON on an idle host, a few MB while every CPU is busy) ends the same way.
 

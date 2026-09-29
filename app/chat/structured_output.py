@@ -42,13 +42,12 @@ import asyncio
 import json
 import logging
 import math
-import threading
-from typing import Any, Optional, Tuple
+from typing import Any
 
 import jsonschema
 
 from app.chat.sources import strip_block, strip_next_actions_block
-from src.schema_evaluation import EvaluatorUnavailable, evaluate, submit
+from src.schema_evaluation import EvaluatorUnavailable, evaluate, submit  # noqa: F401 — re-exported, see below
 
 logger = logging.getLogger(__name__)
 
@@ -129,14 +128,6 @@ def _loads(text: str) -> Any:
     return json.loads(text, parse_constant=_refuse, parse_float=_finite)
 
 
-#: How many evaluations the API path holds at once, running plus waiting. A burst beyond it is
-#: turned away at once (:class:`EvaluatorUnavailable`) instead of queueing without bound: every
-#: waiter holds its answer and schema in memory, and the last would wait n/2 times the bound.
-_EVALUATION_ADMISSION_LIMIT = 16
-_evaluations_held = 0
-_evaluations_lock = threading.Lock()
-
-
 def _evaluation_problem(parsed: Any, schema: Any) -> str | None:
     """Why ``parsed`` fails ``schema`` (phrased for the caller), or ``None`` when it
     satisfies it.
@@ -161,7 +152,7 @@ def _evaluation_problem(parsed: Any, schema: Any) -> str | None:
     return f"response_format schema could not be evaluated: {verdict.message}"
 
 
-def validate(answer: str, response_format: Optional[dict]) -> Tuple[bool, Any, Optional[str]]:
+def validate(answer: str, response_format: dict | None) -> tuple[bool, Any, str | None]:
     """Validate ``answer`` against ``response_format``.
 
     ``response_format`` other than ``{"type": "json_schema", "schema": {...}}``
@@ -239,40 +230,21 @@ async def validate_async(answer: str, response_format: dict | None) -> tuple[boo
     It runs on the small pool of its own that ``src/schema_evaluation.py`` owns, never on
     the loop and never on the loop's default executor: that one is shared with
     ``/api/health`` and the LLM broker, and a caller who parks every thread of it behind
-    hostile schemas would take those down with it. The pool is also what caps how many
-    children the API path runs at once (the worker path calls :func:`validate` directly,
-    under its lane's own concurrency). A request that asks for no schema is passed
-    straight through (the same condition as :func:`validate`) so it never queues behind
-    one that does; two that do queue behind each other once two are running. What THIS
-    path holds, running plus waiting, is capped at :data:`_EVALUATION_ADMISSION_LIMIT`: a
-    burst beyond it raises :class:`EvaluatorUnavailable` at once, so a flood of slow
-    schemas delays structured output by a bounded amount and holds a bounded amount of
-    memory. The pool is shared with the MCP tool-result check, whose evaluations are not
-    counted here, so a flood of slow ones can still delay structured output. The caller's
-    context variables travel with the call, as with ``asyncio.to_thread``.
+    hostile schemas would take those down with it. A request that asks for no schema is
+    passed straight through (the same condition as :func:`validate`) so it never queues
+    behind one that does; two that do queue behind each other once two are running. What
+    THIS holds, running plus waiting, is capped by ``src/schema_evaluation.py``'s own
+    :data:`~src.schema_evaluation._EVALUATION_ADMISSION_LIMIT` — shared with the MCP
+    tool-result check, not counted separately, so a flood of slow checks from either side
+    turns the other away too rather than growing the pool's queue without bound. A burst
+    beyond it raises :class:`EvaluatorUnavailable` out of :func:`~src.schema_evaluation.submit`
+    at once (the worker path calls :func:`validate` directly, under its lane's own
+    concurrency, and is not counted here). The caller's context variables travel with the
+    call, as with ``asyncio.to_thread``.
     """
     if not response_format or response_format.get("type") != "json_schema":
         return True, None, None
-    global _evaluations_held
-    with _evaluations_lock:
-        if _evaluations_held >= _EVALUATION_ADMISSION_LIMIT:
-            raise EvaluatorUnavailable("too many evaluations are waiting")
-        _evaluations_held += 1
-    try:
-        future = submit(validate, answer, response_format)
-    except EvaluatorUnavailable:  # the pool refuses work once the interpreter is shutting down
-        _release_evaluation_slot(None)
-        raise
-    # The slot is freed when the evaluation ENDS, not when the awaiting request gives up: a
-    # cancelled request leaves its child running, and that child still occupies the pool.
-    future.add_done_callback(_release_evaluation_slot)
-    return await asyncio.wrap_future(future)
-
-
-def _release_evaluation_slot(_future: Any) -> None:
-    global _evaluations_held
-    with _evaluations_lock:
-        _evaluations_held -= 1
+    return await asyncio.wrap_future(submit(validate, answer, response_format))
 
 
 #: Keywords that make a schema depend on a lookup which can fail — jsonschema
@@ -338,7 +310,7 @@ def _selects_draft3(schema: dict[str, Any]) -> bool:
     )
 
 
-def _schema_problem(schema: Any) -> Optional[str]:
+def _schema_problem(schema: Any) -> str | None:
     """The first thing in the (sub)schema ``schema`` that a scheduled schema may
     not carry — a reference keyword, a regex, or a draft-3 dialect — or ``None``.
     Each only bites when an answer reaches it, after the turn was paid for, on
@@ -373,7 +345,7 @@ def _schema_problem(schema: Any) -> Optional[str]:
     return None
 
 
-def response_format_error(response_format: Optional[dict]) -> Optional[str]:
+def response_format_error(response_format: dict | None) -> str | None:
     """Why ``response_format`` cannot be honoured, or ``None`` when it can.
 
     :func:`validate` is deliberately lenient: anything but a ``json_schema``
