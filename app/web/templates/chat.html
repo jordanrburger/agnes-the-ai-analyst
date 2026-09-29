@@ -26,6 +26,7 @@
   {# Pre-conversation dashboard styles (.rdb-* — greeting, activity panels,
      task starters). #}
   <link rel="stylesheet" href="{{ static_url('css/chat_dashboard.css') }}" />
+  <link rel="stylesheet" href="{{ static_url('css/suggested_questions.css') }}" />
   <link rel="stylesheet" href="{{ static_url('vendor/highlight.min.css') }}" />
   {# The shared file-preview modal (.fp-*) — the same surface the Library
      uses, reused by the session-files drawer so a deck the agent just built
@@ -176,6 +177,18 @@
          the request itself. Empty otherwise. #}
       <span id="chat-subject-comment" class="cloud-chat-subject-comment"></span>
     </p>
+    {# Suggested questions (issue #2983) — the artifact Editor's chips under
+       the "Discussing" line of an EMPTY Discuss conversation, from the
+       session's `subject.suggested_questions`. Built by
+       js/suggested_questions.js (textContent only); a click puts the
+       question in the composer for the reader to send; cleared once the
+       conversation has a turn or the subject is reset (chat.js
+       _syncArtifactStarterChips). Its OWN id and class: `#chat-suggested` /
+       `.cloud-chat-suggested` are the dashboard's starter block below, and a
+       second element with that id hid the dashboard's starters on every
+       visit (getElementById returned this empty one first). #}
+    <div id="chat-artifact-questions" class="sq-chips cloud-chat-artifact-questions" hidden aria-label="Questions to start with"></div>
+
     {# "Artifacts in this conversation" (#2983): every artifact the
        conversation touched, once, with what happened to it — the server's
        list (derived from the session's own tool calls, never the model's
@@ -1185,6 +1198,10 @@
      quote chip + the question. Classic script, defined before the module. #}
   <script src="{{ static_url('js/grounded_selection.js') }}"></script>
   <script src="{{ static_url('js/chat_artifact_picker.js') }}"></script>
+
+  {# Suggested-question chips for a Discuss conversation (issue #2983); a classic
+     script, before chat.js, which reads window.suggestedQuestionChips. #}
+  <script src="{{ static_url('js/suggested_questions.js') }}" defer></script>
   <script type="module" src="{{ static_url('js/chat.js') }}"></script>
   {{ spa_island_tags('src/islands/deck-preview/main.tsx') }}
 {% endblock %}

@@ -19,6 +19,7 @@
 {% block title %}Ask {{ instance_brand_short or 'Agnes' }} — {{ pub.title }} — {{ config.INSTANCE_NAME }}{% endblock %}
 {% block container_modifier %}container--wide{% endblock %}
 {% block head_extra %}
+<link rel="stylesheet" href="{{ static_url('css/suggested_questions.css') }}">
 <style>
   .ask-head { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; margin-bottom: 12px; }
   .ask-head .page-title { margin: 0; }
@@ -148,7 +149,12 @@
      data-artifact-id="{{ pub.id }}" data-ref="{{ ref }}" data-share-id="{{ pub.share_id }}" data-back-url="{{ back_url }}"
      data-version="{{ version }}" data-head-version="{{ head_version or '' }}"
      data-reader-url="{{ reader_url }}" data-reader-origin="{{ reader_origin }}"
-     data-brand="{{ instance_brand_short or 'Agnes' }}">
+     data-brand="{{ instance_brand_short or 'Agnes' }}"
+     {#- Author text as JSON in a SINGLE-quoted attribute: `tojson` escapes
+         < > & and the single quote, but not the double quote, so a
+         double-quoted attribute would end at the first `"` in a question
+         (and let `x" onmouseover=…` inject a handler on this origin). #}
+     data-suggested-questions='{{ (pub.chat_suggested_questions or []) | tojson }}'>
   <div class="ask-toolbar" role="toolbar" aria-label="Companion controls">
     <fieldset class="ask-mode" id="ask-mode">
       <legend>Select</legend>
@@ -202,6 +208,12 @@
            excerpt cut it. #}
         <pre id="ask-selection-full" class="ask-selection__full" hidden></pre>
       </div>
+      {# Suggested questions (issue #2983): the Editor's chips, above the
+         composer while the conversation is empty. Built by
+         js/suggested_questions.js with textContent from the JSON on
+         #ask-page; a click puts the question in the composer — the reader
+         sends it. #}
+      <div id="ask-suggested" class="sq-chips ask-suggested" hidden aria-label="Questions to start with"></div>
       <form id="ask-form" class="ask-composer">
         <textarea id="ask-composer" rows="2" placeholder="Ask about this document…" aria-label="Your question"></textarea>
         <button type="submit" class="btn btn-primary" id="ask-send">Send</button>
@@ -219,6 +231,7 @@
 <script src="{{ static_url('js/components/builder_preview.js') }}" defer></script>
 <script>window.AGNES_BRAND_SHORT = {{ (instance_brand_short or 'Agnes') | tojson }};</script>
 <script src="{{ static_url('js/components/approval_preview.js') }}" defer></script>
+<script src="{{ static_url('js/suggested_questions.js') }}" defer></script>
 <script src="{{ static_url('js/artifact_ask.js') }}" defer></script>
 {% endif %}
 {% endblock %}

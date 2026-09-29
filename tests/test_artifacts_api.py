@@ -1007,6 +1007,80 @@ def test_comment_url_for_needs_a_reader_host():
     assert comment_url_for(artifact, {"host": "hub.example.com"}, "") is None
 
 
+def test_chat_suggested_questions_follow_the_instance_switch_over_the_api(
+    client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch
+):
+    """Review round: with ``artifacts.chat.enabled`` off, every read answers
+    an empty list (the stored list is kept), a non-empty write is still
+    ``409 artifact_chat_disabled``, and clearing is allowed."""
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    url = f"/api/artifacts/{created_pub['id']}"
+    r = client.patch(url, json={"chat_suggested_questions": ["Why?"]}, headers=auth_headers)
+    assert r.status_code == 200 and r.json()["chat_suggested_questions"] == ["Why?"]
+
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    body = client.get(url, headers=auth_headers).json()
+    assert body["chat_suggested_questions"] == [] and body["chat_available"] is False
+    rows = client.get("/api/artifacts", headers=auth_headers).json()["data"]
+    assert next(r for r in rows if r["id"] == created_pub["id"])["chat_suggested_questions"] == []
+    assert fake_repo._pubs[created_pub["id"]]["chat_suggested_questions"] == ["Why?"]
+    r = client.patch(url, json={"chat_suggested_questions": ["Again?"]}, headers=auth_headers)
+    assert r.status_code == 409 and r.json()["detail"]["error"] == "artifact_chat_disabled"
+    r = client.patch(url, json={"chat_suggested_questions": []}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert fake_repo._pubs[created_pub["id"]]["chat_suggested_questions"] is None
+
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    assert client.get(url, headers=auth_headers).json()["chat_suggested_questions"] == []
+
+
+def test_chat_suggested_questions_round_trip_over_the_api(
+    client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch
+):
+    """Issue #2983: ``PATCH`` accepts ``chat_suggested_questions`` (a list;
+    ``[]`` or an explicit ``null`` clears, an omitted key leaves it), the
+    service normalises it, and every artifact response carries the list —
+    empty when none are set — for its readers."""
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    assert created_pub["chat_suggested_questions"] == []
+    url = f"/api/artifacts/{created_pub['id']}"
+
+    r = client.patch(url, json={"chat_suggested_questions": [" Why? ", "", "why?", "How?"]}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["chat_suggested_questions"] == ["Why?", "How?"]
+    assert fake_repo._pubs[created_pub["id"]]["chat_suggested_questions"] == ["Why?", "How?"]
+
+    r = client.patch(url, json={"chat_enabled": True}, headers=auth_headers)  # untouched: the key was not sent
+    assert r.status_code == 200 and r.json()["chat_suggested_questions"] == ["Why?", "How?"]
+    assert client.get(url, headers=auth_headers).json()["chat_suggested_questions"] == ["Why?", "How?"]
+
+    r = client.patch(url, json={"chat_suggested_questions": ["a\nb"]}, headers=auth_headers)
+    assert r.status_code == 422 and r.json()["detail"]["error"] == "invalid_chat_questions"
+    # Review round: a wrong SHAPE is the service's typed 422 too, not
+    # FastAPI's generic one — the caller gets the documented error code.
+    for bad in ("Why?", [3], ["Why?", None], [{"q": "x"}]):
+        r = client.patch(url, json={"chat_suggested_questions": bad}, headers=auth_headers)
+        assert r.status_code == 422, (bad, r.text)
+        assert r.json()["detail"]["error"] == "invalid_chat_questions", (bad, r.text)
+
+    r = client.patch(url, json={"chat_suggested_questions": []}, headers=auth_headers)
+    assert r.status_code == 200 and r.json()["chat_suggested_questions"] == []
+    assert fake_repo._pubs[created_pub["id"]]["chat_suggested_questions"] is None
+    client.patch(url, json={"chat_suggested_questions": ["Again?"]}, headers=auth_headers)
+    r = client.patch(url, json={"chat_suggested_questions": None}, headers=auth_headers)
+    assert r.status_code == 200 and r.json()["chat_suggested_questions"] == []
+
+
+def test_chat_suggested_questions_are_refused_while_the_switch_is_off(
+    client: TestClient, auth_headers, created_pub, monkeypatch
+):
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    r = client.patch(
+        f"/api/artifacts/{created_pub['id']}", json={"chat_suggested_questions": ["Why?"]}, headers=auth_headers
+    )
+    assert r.status_code == 409 and r.json()["detail"]["error"] == "artifact_chat_disabled"
+
+
 # -- request-body cap (ArtifactsBodyLimitMiddleware) -------------------------
 
 _BODY_CAP_HTML = 200_000

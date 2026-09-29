@@ -15,6 +15,13 @@ A few things on the new-chat page are worth knowing:
 
 - **Starter questions.** Under the message box you will often see suggested
   questions based on what you have access to. Click one to use it.
+- **Discussing an artifact.** A conversation opened from an artifact says
+  what it is about ("Discussing: …"), and if the artifact's Editor wrote
+  suggested questions they appear as chips there while the conversation is
+  empty. Clicking one fills the question into the message box for you to
+  edit and send — nothing is sent on its own — and the chips go away once
+  the conversation has its first message. See
+  [Artifacts](/documentation/artifacts#suggested-questions).
 - **Choosing an agent.** If your instance has agents turned on and you can
   use more than one, the name at the top of a new chat is a picker. Choose
   the agent *before* you send your first message: the conversation runs as

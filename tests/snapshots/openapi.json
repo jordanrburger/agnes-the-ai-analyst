@@ -2082,6 +2082,20 @@
             ],
             "title": "Chat Enabled"
           },
+          "chat_suggested_questions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Suggested Questions"
+          },
           "comments_open": {
             "anyOf": [
               {
@@ -2757,6 +2771,20 @@
               }
             ],
             "title": "Chat Enabled"
+          },
+          "chat_suggested_questions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Suggested Questions"
           },
           "comments_open": {
             "anyOf": [
@@ -3519,6 +3547,20 @@
               }
             ],
             "title": "Chat Enabled"
+          },
+          "chat_suggested_questions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Suggested Questions"
           },
           "comments_open": {
             "anyOf": [
@@ -20487,6 +20529,20 @@
               }
             ],
             "title": "Chat Enabled"
+          },
+          "chat_suggested_questions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Suggested Questions"
           },
           "comments_open": {
             "anyOf": [

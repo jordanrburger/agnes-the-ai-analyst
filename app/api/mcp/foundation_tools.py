@@ -8311,6 +8311,7 @@ def register_foundation_tools(
         expiry_reminder_agent_id: str | None = None,
         chat_enabled: bool | None = None,
         chat_agent: str | None = None,
+        chat_suggested_questions: list[str] | None = None,
     ) -> dict:
         """Change an artifact's settings — People & access, Lifecycle and Ask Agnes on the detail page; Editors.
 
@@ -8379,6 +8380,18 @@ def register_foundation_tools(
                                    access applies. ``403 chat_agent_not_owned``
                                    for someone else's agent, ``422
                                    invalid_chat_agent`` for none of yours.
+            chat_suggested_questions: Up to 5 short, concrete questions a
+                                   reader would ask about this artifact,
+                                   offered as chips on the Ask Agnes page
+                                   and in a Discuss conversation — a click
+                                   puts the question in the composer for the
+                                   reader to send (one line each, at most
+                                   200 characters). ``[]`` clears them.
+                                   While the instance switch
+                                   ``artifacts.chat.enabled`` is off readers
+                                   are offered none, setting a non-empty
+                                   list is ``409 artifact_chat_disabled``,
+                                   and clearing is still allowed.
 
         Returns the updated artifact row (with ``chat_enabled``,
         ``chat_available`` — the switch AND the opt-in — and, for managers,
@@ -8432,6 +8445,9 @@ def register_foundation_tools(
         if chat_agent is not None:
             # Same "none" sentinel: an explicit JSON null clears the pin.
             fields["chat_agent_id"] = None if chat_agent.strip().lower() == "none" else chat_agent
+        if chat_suggested_questions is not None:
+            # A list, possibly empty (which clears); the server validates it.
+            fields["chat_suggested_questions"] = list(chat_suggested_questions)
         result: dict | None = None
         if visibility is not None:
             result = await _artifact_call(
