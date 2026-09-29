@@ -462,6 +462,83 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
 }
 /* end cloud-chat-subject */
 
+/* "Artifacts in this conversation" (#2983) — a header line under the subject
+   line, same rhythm: label, then one compact row per artifact (title link,
+   version, role badges), folding behind "N artifacts" past two. */
+.cloud-chat-artifacts {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: var(--space-1) var(--space-6) var(--space-2);
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-3);
+  min-width: 0;
+  font-size: var(--text-sm);
+  color: var(--ds-text-secondary);
+}
+.cloud-chat-artifacts[hidden] { display: none; }
+.cloud-chat-artifacts-label { flex: 0 0 auto; }
+.cloud-chat-artifacts-list { display: contents; }
+.cloud-chat-artifact {
+  display: inline-flex;
+  align-items: baseline;
+  gap: var(--space-1);
+  min-width: 0;
+  max-width: 100%;
+}
+.cloud-chat-artifact-title {
+  min-width: 0;
+  max-width: 28ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: var(--font-semibold);
+  color: var(--ds-text-primary);
+}
+a.cloud-chat-artifact-title[href] { color: var(--ds-primary); }
+.cloud-chat-artifact-version { color: var(--ds-text-muted); }
+.cloud-chat-artifact-role {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: var(--ds-radius-pill);
+  border: 1px solid var(--ds-border);
+  font-size: var(--text-xs);
+  color: var(--ds-text-secondary);
+  background: var(--ds-surface-dim);
+  text-decoration: none;
+}
+/* A write is what the reader most needs to notice. */
+.cloud-chat-artifact-role.is-role-commented,
+.cloud-chat-artifact-role.is-role-new-version {
+  background: var(--ds-assistant-soft);
+  color: var(--ds-assistant-dark);
+  border-color: var(--ds-assistant-line, var(--ds-border));
+}
+a.cloud-chat-artifact-role[href]:hover { text-decoration: underline; }
+.cloud-chat-artifacts-more {
+  font: inherit;
+  font-size: var(--text-xs);
+  color: var(--ds-primary);
+  background: none;
+  border: 0;
+  padding: 0;
+  cursor: pointer;
+}
+.cloud-chat-artifacts-more[hidden] { display: none; }
+.cloud-chat-artifacts-more:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) > .cloud-chat-artifacts {
+  align-self: center;
+  width: var(--rdb-col);
+  padding-left: 0;
+  padding-right: 0;
+  justify-content: center;
+}
+/* end cloud-chat-artifacts */
+
 /* Status banner. Tone reflects the kind set by setStatus() in
    chat.js: ok = success palette, warn = amber, error = danger, info
    = neutral. ``:empty`` hides the bar entirely so the chat area
@@ -942,6 +1019,16 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
    UA's button defaults are the whole difference between the two elements, so
    they are reset here rather than in a parallel rule that could drift from
    the one above. */
+/* An artifact chip's metadata (version, query, "data as of") sits after the
+   title in the muted tone — the title is the thing, the rest qualifies it. */
+.msg-source-meta {
+  color: var(--ds-text-muted);
+  font-family: var(--ds-font-sans, inherit);
+}
+.msg-source-meta::before { content: " · "; }
+/* The safety net for a bare artifact id in the answer text: the code span
+   becomes a link carrying the title (see _linkArtifactIds). */
+.msg-artifact-ref { color: var(--ds-primary); font-weight: var(--font-semibold); }
 button.msg-source-chip {
   font: inherit;
   font-size: var(--text-xs);

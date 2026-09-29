@@ -31,6 +31,13 @@ from app.chat.artifact_companion import (
     is_companion_session,
 )
 from app.chat.artifact_companion import validate_session as validate_companion_session
+from app.chat.artifact_sources import (
+    ArtifactResolver,
+    attach_artifact_sources,
+    conversation_artifacts,
+    has_artifact_uses,
+    strip_prior_parts,
+)
 from app.chat.audit import hash_args, write_audit
 from app.chat.config import ChatConfig, concurrency_cap, sandbox_rails_url
 from app.chat.document_links import attach_document_urls
@@ -43,8 +50,10 @@ from app.chat.message_parts import (
 )
 from app.chat.persistence import ChatRepository
 from app.chat.profile_context import PROFILE_KV_PREFIX
+from app.chat.profiles import ARTIFACT_DISCUSS_SLUG
 from app.chat.provider import SandboxCapacityError, SandboxHandle, SandboxProvider
 from app.chat.replay import append_frame
+from app.chat.session_identity import content_principal
 from app.chat.session_status import build_status, derive_state, publish_session_status
 from app.chat.sources import verdict as sources_verdict
 from app.chat.turn_context import TurnRecord, publish_turn, read_turn, workload_for_surface
@@ -4740,7 +4749,16 @@ class ChatManager:
                 # about presence, not position.
                 prior_tool_calls: list[Any] = []
                 prior_tool_results: list[Any] = []
-                for earlier_message in reversed(self._repo.list_recent_messages(live.chat_id)):
+                # Every earlier assistant turn's ordered `parts` too, for the
+                # conversation-level artifact roles below (#2983) — off the
+                # same read, no second repository call, but ONE ROW FEWER
+                # than the verdict fold: the strip's window is
+                # ARTIFACTS_WINDOW rows INCLUDING this frame, which is how a
+                # reload counts it (`_artifact_history`), so the live path
+                # takes the newest window-1 prior rows (Devin on #3017).
+                recent_messages = self._repo.list_recent_messages(live.chat_id)
+                prior_parts: list[Any] = strip_prior_parts(recent_messages)
+                for earlier_message in reversed(recent_messages):
                     extend_tool_history(earlier_message, prior_tool_calls, prior_tool_results)
                 frame["sources"] = sources_verdict(
                     frame.get("content", "") or "",
@@ -4755,10 +4773,54 @@ class ChatManager:
                 # Skipped entirely when there is no document claim to resolve
                 # (`attach_document_urls`'s own guard) and again here when the
                 # owner row is gone (a deleted account mid-session).
+                owner: dict | None = None
                 if any(c.get("kind") == "document" for c in frame["sources"].get("claims", [])):
                     owner = users_repo().get_by_email(live.user_email)
                     if owner:
                         attach_document_urls(frame["sources"], owner)
+                # The artifacts this answer was BUILT from, and what the whole
+                # conversation has done to which artifact (#2983) — both
+                # derived from the tool record, never from the model's text
+                # (see app/chat/artifact_sources.py). `has_artifact_uses` is
+                # pure, so a turn (and a conversation) that never touched an
+                # artifact pays no lookup. `artifacts` is the aggregate AS OF
+                # this message; `GET /sessions/{id}/messages` stamps the same
+                # list on the conversation's last assistant row so a reload
+                # draws the identical strip.
+                #
+                # Resolved for the SESSION'S IDENTITY, not for the owner
+                # (review on PR E, Devin on #3017): one stamped frame goes
+                # to every sink and into the replay stream, so the
+                # artifacts resolve for whatever authority this session's
+                # content is delivered under — the participants' grant
+                # INTERSECTION for a co-drive session, a scoped agent's
+                # authority for an agent session — the same answer every
+                # other content-delivery seam takes from
+                # `app.chat.session_identity.content_principal`, which
+                # returns the owner only for a plain solo session. A
+                # participant (or an agent) that cannot read artifact X
+                # never learns its title from the owner's frame. An
+                # unresolvable identity is the fail-closed `None`: nothing
+                # is stamped, and each reader's own reload (per caller)
+                # fills the chips in.
+                turn_parts = frame.get("parts")
+                subject_ref = None
+                session_row = None
+                if live.profile in (ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG):
+                    session_row = self._repo.get_session(live.chat_id)
+                    subject_ref = getattr(session_row, "profile_subject_id", None)
+                if subject_ref or has_artifact_uses(turn_parts) or any(has_artifact_uses(p) for p in prior_parts):
+                    if owner is None:
+                        owner = users_repo().get_by_email(live.user_email)
+                    if session_row is None:
+                        session_row = self._repo.get_session(live.chat_id)
+                    identity: Any = content_principal(session_row, owner) if owner else None
+                    if identity is not None:
+                        cache = ArtifactResolver(identity)
+                        attach_artifact_sources(frame["sources"], turn_parts, identity, cache=cache)
+                        frame["artifacts"] = conversation_artifacts(
+                            [*prior_parts, turn_parts], identity, subject_ref=subject_ref, cache=cache
+                        )
             # REGISTER BEFORE PUBLISH (Devin review round 3). A card becomes
             # answerable the instant the fan-out below hands it to a sink, and
             # the answer routes refuse an id this registry does not hold — so

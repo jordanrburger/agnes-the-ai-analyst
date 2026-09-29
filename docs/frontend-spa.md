@@ -176,9 +176,15 @@ decided on measured numbers rather than estimates.
 | Gate | Page | Calendar days / PRs | Review rounds / findings | Tests added | axe (React vs. legacy) | SPA entry gzip |
 |---|---|---|---|---|---|---|
 | **Decision gate #2** | `/admin/data-packages/{package_id}` | 1 day (2026-09-25), 1 PR for Tasks 5–8, stacked on 2 prerequisite PRs (param routes + structural gate, `IndexPage` archetype) | 1 local `/agnes-review` round before the PR opened: 0 blocking, 1 non-blocking (a Postgres happy-path test, added), 1 nit (inherited, no action) | 56 Vitest `it` + 16 pytest functions, counted as the diff over the two prerequisite PRs merged | 5 vs. 5, the same rules on the same elements | `main` 45.13 kB + shared styles chunk 70.97 kB; the page's own lazy chunk 3.31 kB |
+| **Decision gate #2** | `/admin/data-packages` | 2 calendar days (2026-09-28–29), 1 PR for Tasks 8–9 (route + flip), stacked on the same 2 prerequisite PRs plus `FacetFilter`/`IndexSection` (#3011) and the overview API/columns module (#3013) | fill at merge | 15 Vitest `it` (route test) + 1 Playwright gate spec (`data-packages-filters.spec.ts`, filtered/nothing-found states); ~87 existing pytest assertions re-pointed to `/_legacy/admin/data-packages` | 12 vs. 12, the same rules on the same elements (baseline re-keyed by the React shell's DOM, not regressed) | `main` 44.98 kB + shared styles chunk 70.97 kB; the page's own lazy chunk 2.88 kB |
 
 The number includes building `DetailPage` once. The next single-record page
-composes it instead of building it, so it should cost less.
+composes it instead of building it, so it should cost less. The prerequisite
+PRs for the reference chain — #3011 (`IndexPage`/`FacetFilter` patterns),
+#3013 (data-packages overview API + feature module), #3019 (section tab
+strip) — merged in 1 day each with 11, 5 and 2 commits respectively, one
+`github-actions` auto-approval and a handful of `devin-ai-integration` /
+author review comments apiece, no blocking findings.
 
 ## Gotchas
 

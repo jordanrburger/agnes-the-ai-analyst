@@ -186,7 +186,9 @@ def test_the_sources_row_says_each_thing_once():
     assert 'chip.setAttribute("aria-label"' in fn, (
         "what left the face must not leave the chip — the category and verdict ride the name"
     )
-    assert "`${kindWord} ${c.ref}, unverified`" in fn
+    # `name` is the ref for every kind but `artifact`, whose face and name
+    # are its title (#2983) — the id is what nobody recognised.
+    assert "`${kindWord} ${name}, unverified`" in fn
 
     # The verdict, once for the row rather than per chip.
     assert "const unverified = provenance.filter((c) => c.verified === false).length;" in fn
@@ -931,19 +933,18 @@ def test_the_client_knows_every_kind_the_server_can_send():
     assumption origins."""
     import re as _re
 
-    from app.chat.sources import VERIFIABLE_KINDS
+    from app.chat.sources import CLAIM_KINDS, DERIVED_KINDS, VERIFIABLE_KINDS
 
     js = _read(CHAT_JS)
     label = _re.search(r"const _CLAIM_LABEL = \{(.*?)\};", js, _re.DOTALL)
     assert label
     client_kinds = set(_re.findall(r"(\w+):", label.group(1)))
-    assert VERIFIABLE_KINDS | {"assumption"} == client_kinds, (
-        "the client's claim vocabulary and the server's have drifted"
-    )
-    # Every checkable kind also needs a glyph; assumptions deliberately have none.
+    assert set(CLAIM_KINDS) == client_kinds, "the client's claim vocabulary and the server's have drifted"
+    # Every checkable or derived kind also needs a glyph; assumptions
+    # deliberately have none.
     icon = _re.search(r"const _CLAIM_ICON = \{(.*?)\};", js, _re.DOTALL)
     assert icon
-    assert set(_re.findall(r"(\w+):", icon.group(1))) == set(VERIFIABLE_KINDS)
+    assert set(_re.findall(r"(\w+):", icon.group(1))) == set(VERIFIABLE_KINDS | DERIVED_KINDS)
 
 
 # ── the assumptions row opens closed ───────────────────────────────────────
@@ -1269,3 +1270,299 @@ def test_the_prompt_offers_the_kind_and_says_a_term_is_not_an_assumption():
         "over rows indexed by term/definition/see-also — an id would open an empty list, and a "
         "chip that lands on nothing is the dead label #1974 removed"
     )
+
+
+# ── artifacts (#2983) ─────────────────────────────────────────────────────
+# An answer built from a dashboard sat under "none declared" and named the
+# dashboard by its opaque id in inline code. The server now derives an
+# `artifact` claim from the turn's own artifact_read / artifact_query calls
+# (app/chat/artifact_sources.py) — title, reader link, version, and for live
+# data the query and its "data as of" — and the client draws it as a link
+# with the TITLE on its face. The title is author text: a text node, never
+# markup.
+
+_ARTIFACT = {
+    "kind": "artifact",
+    "ref": "PuPZvpKxgXUJ6EZCa7TnM3O5",
+    "verified": True,
+    "title": "Infra cost, last 6 months",
+    "url": "https://artifacts.example.com/p/shr_1",
+    "share_id": "shr_1",
+    "version": 2,
+    "query": None,
+    "refreshed_at": None,
+}
+
+
+def test_an_artifact_chip_shows_its_title_and_links_to_the_reader():
+    rows = _render({"declared": False, "claims": [_ARTIFACT]})
+    assert [_label(r) for r in rows] == ["Sources"]
+    (chip,) = _chips(rows[0])
+    assert chip["tag"] == "a" and chip["href"] == "https://artifacts.example.com/p/shr_1"
+    assert chip["attrs"]["rel"] == "noopener" if "rel" in chip["attrs"] else True
+    texts = [c for c in chip["children"] if c.get("text") is not None]
+    assert "Infra cost, last 6 months" in chip["text"]
+    assert "PuPZvpKxgXUJ6EZCa7TnM3O5" not in chip["text"], "the face is the title, not the id"
+    assert "v2" in chip["text"]
+    assert chip["attrs"]["aria-label"] == "artifact Infra cost, last 6 months, verified"
+    assert "is-ok" in chip["cls"] and "is-link" in chip["cls"]
+    assert not chip.get("on"), "an artifact chip is a plain link — no citation panel"
+    assert texts, "the chip carries text nodes"
+
+
+def test_an_answer_that_only_read_an_artifact_does_not_say_none_declared():
+    rows = _render({"declared": False, "claims": [_ARTIFACT]})
+    assert "none declared" not in [c["text"].strip() for c in _chips(rows[0])]
+
+
+def test_a_query_chip_names_the_query_and_when_its_rows_were_computed():
+    q = dict(_ARTIFACT, query="infra_cost", refreshed_at="2026-09-28T10:00:00Z")
+    rows = _render({"declared": False, "claims": [_ARTIFACT, q]})
+    (_doc, chip) = _chips(rows[0])
+    meta = [c for c in chip["children"] if "msg-source-meta" in c.get("cls", "")]
+    assert meta and "infra_cost" in meta[0]["text"] and "data as of" in meta[0]["text"]
+
+
+def test_a_hostile_title_is_text_never_markup():
+    hostile = dict(_ARTIFACT, title='<img src=x onerror=alert(1)> "Proposal"')
+    rows = _render({"declared": False, "claims": [hostile]})
+    (chip,) = _chips(rows[0])
+    text_nodes = [c for c in chip["children"] if "text" in c and "tag" not in c]
+    assert text_nodes[0]["text"] == '<img src=x onerror=alert(1)> "Proposal"'
+    assert not any(c.get("tag") == "img" for c in chip["children"])
+
+
+def test_a_link_that_is_not_http_is_dropped():
+    """The URL is server-built, but the chip still refuses anything that is
+    not an absolute http(s) link — the same rule the Discussing line keeps."""
+    rows = _render({"declared": False, "claims": [dict(_ARTIFACT, url="javascript:alert(1)")]})
+    (chip,) = _chips(rows[0])
+    assert chip["tag"] == "span" and not chip["href"]
+
+
+def test_an_artifact_without_a_title_falls_back_to_its_id():
+    rows = _render({"declared": False, "claims": [dict(_ARTIFACT, title="")]})
+    (chip,) = _chips(rows[0])
+    assert chip["text"].strip().startswith("PuPZvpKxgXUJ6EZCa7TnM3O5")
+
+
+def test_the_artifact_role_vocabulary_is_the_servers():
+    """`_ARTIFACT_ROLE` in chat.js and `_ROLE_ORDER` in
+    app/chat/artifact_sources.py are one contract written twice."""
+    from app.chat import artifact_sources as mod
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    js = _read(CHAT_JS)
+    fn = js[js.index("const _ARTIFACT_ROLE = {") : js.index("function _artifactRow")]
+    out = subprocess.run(
+        [node, "-e", fn + "process.stdout.write(JSON.stringify(Object.keys(_ARTIFACT_ROLE)));"],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert out.returncode == 0, out.stderr
+    assert sorted(json.loads(out.stdout)) == sorted(mod._ROLE_ORDER)
+
+
+# The safety net for the answer TEXT: a bare id in inline code that IS one of
+# this turn's artifact sources becomes a link carrying the title. Run against
+# a bubble that answers querySelectorAll, since the shared mini-DOM does not.
+
+_NET_DOM = r"""
+class Node {
+  constructor(tag, text) { this.tagName = tag; this.textContent = text || ""; this.children = []; this.replaced = null; this.attrs = {}; }
+  appendChild(c) { this.children.push(c); return c; }
+  setAttribute(k, v) { this.attrs[k] = v; }
+  closest(sel) { return this.inPre && /pre/.test(sel) ? this : null; }
+  replaceWith(n) { this.replaced = n; }
+}
+const CODES = %s.map((c) => { const n = new Node("code", c.text); n.inPre = !!c.pre; return n; });
+const body = { querySelectorAll: (sel) => (sel === "code" ? CODES : []) };
+const bubble = { querySelector: (sel) => (sel === ".msg-body" ? body : null) };
+const document = { createElement: (t) => new Node(t), createTextNode: (s) => new Node("#text", s) };
+"""
+
+
+def _run_net(codes: list[dict], claims: list[dict]) -> list[dict | None]:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    js = _read(CHAT_JS)
+    fn = js[js.index("function _artifactHref") : js.index("function renderSourcesChips")]
+    script = (
+        (_NET_DOM % json.dumps(codes))
+        + fn
+        + f"""
+_linkArtifactIds(bubble, {json.dumps(claims)});
+process.stdout.write(JSON.stringify(CODES.map((c) => c.replaced && {{ tag: c.replaced.tagName, href: c.replaced.href, text: c.replaced.textContent, rel: c.replaced.rel }})));
+"""
+    )
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+def test_a_bare_id_that_is_one_of_the_turns_sources_becomes_a_titled_link():
+    out = _run_net(
+        [
+            {"text": "PuPZvpKxgXUJ6EZCa7TnM3O5"},
+            {"text": "shr_1"},
+            {"text": "SELECT 1"},
+            {"text": "PuPZvpKxgXUJ6EZCa7TnM3O5", "pre": True},
+        ],
+        [_ARTIFACT],
+    )
+    assert out[0] == {
+        "tag": "a",
+        "href": "https://artifacts.example.com/p/shr_1",
+        "text": "Infra cost, last 6 months",
+        "rel": "noopener",
+    }
+    assert out[1]["text"] == "Infra cost, last 6 months", "the share id is the same artifact"
+    assert out[2] is None, "an unrelated code span is left alone"
+    assert out[3] is None, "a code block is never touched"
+
+
+def test_an_id_the_turn_did_not_read_is_never_guessed_into_a_link():
+    out = _run_net([{"text": "SomeOtherArtifactId0000"}], [_ARTIFACT])
+    assert out == [None]
+
+
+def test_no_link_is_made_without_a_reader_url():
+    out = _run_net([{"text": "PuPZvpKxgXUJ6EZCa7TnM3O5"}], [dict(_ARTIFACT, url=None)])
+    assert out == [None]
+
+
+# ── the "Artifacts in this conversation" strip ────────────────────────────
+
+_STRIP_DOM = r"""
+class El {
+  constructor(tag) { this.tagName = tag; this.children = []; this.className = ""; this.textContent = ""; this.hidden = false; this.attrs = {}; }
+  appendChild(c) { this.children.push(c); return c; }
+  replaceChildren(...c) { this.children = c.slice(); }
+  setAttribute(k, v) { this.attrs[k] = String(v); }
+  get text() { return this.children.length ? this.children.map((c) => c.text).join(" ") : this.textContent; }
+  toJSON() { return { tag: this.tagName, cls: this.className, href: this.href, target: this.target, rel: this.rel, text: this.text, hidden: this.hidden, attrs: this.attrs, children: this.children.map((c) => c.toJSON()) }; }
+}
+const IDS = { "chat-artifacts": new El("div"), "chat-artifacts-list": new El("span"), "chat-artifacts-more": new El("button") };
+IDS["chat-artifacts"].hidden = true; IDS["chat-artifacts-more"].hidden = true;
+const $ = (id) => IDS[id];
+const document = { createElement: (t) => new El(t) };
+const SUBJECT_TITLE_MAX = 120;
+"""
+
+
+def _run_strip(items, *, click: int = 0) -> dict:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    js = _read(CHAT_JS)
+    fn = js[js.index("const _ARTIFACTS_VISIBLE") : js.index("// ---------- end artifacts strip")]
+    fn += js[js.index("function _artifactHref") : js.index("function _artifactName")]
+    script = (
+        _STRIP_DOM
+        + fn
+        + f"""
+_syncArtifactsStrip({json.dumps(items)});
+for (let i = 0; i < {click}; i++) IDS["chat-artifacts-more"].onclick();
+process.stdout.write(JSON.stringify({{ strip: IDS["chat-artifacts"].toJSON(), list: IDS["chat-artifacts-list"].toJSON(), more: IDS["chat-artifacts-more"].toJSON() }}));
+"""
+    )
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+_ROW = {
+    "artifact_id": "art2",
+    "share_id": "shr_2",
+    "title": "<img src=x onerror=alert(1)> Proposal",
+    "url": "https://artifacts.example.com/p/shr_2",
+    "version": 5,
+    "roles": ["commented", "read"],
+    "new_version": None,
+    "comment_url": "https://artifacts.example.com/p/shr_2/review",
+}
+
+
+def test_the_strip_lists_each_artifact_with_its_title_version_and_roles():
+    out = _run_strip(
+        [
+            _ROW,
+            dict(
+                _ROW,
+                artifact_id="art1",
+                title="Infra cost",
+                url="https://artifacts.example.com/p/shr_1",
+                roles=["discussed", "read"],
+                version=2,
+                comment_url=None,
+            ),
+        ]
+    )
+    assert out["strip"]["hidden"] is False and out["more"]["hidden"] is True
+    first, second = out["list"]["children"]
+    title = first["children"][0]
+    assert title["tag"] == "a" and title["href"] == "https://artifacts.example.com/p/shr_2"
+    assert title["text"] == "<img src=x onerror=alert(1)> Proposal", "the title is a text node"
+    assert not any(c["tag"] == "img" for c in first["children"])
+    assert first["children"][1]["text"] == "v5"
+    roles = [c for c in first["children"] if "cloud-chat-artifact-role" in c["cls"]]
+    assert [r["text"] for r in roles] == ["commented", "read"]
+    assert roles[0]["tag"] == "a" and roles[0]["href"] == "https://artifacts.example.com/p/shr_2/review"
+    assert [r["text"] for r in second["children"] if "cloud-chat-artifact-role" in r["cls"]] == ["discussed", "read"]
+
+
+def test_a_new_version_badge_names_the_number():
+    out = _run_strip([dict(_ROW, roles=["new version"], new_version=6, version=6)])
+    (row,) = out["list"]["children"]
+    assert [c["text"] for c in row["children"] if "cloud-chat-artifact-role" in c["cls"]] == ["new version v6"]
+
+
+def test_the_strip_folds_past_two_artifacts_and_the_toggle_says_how_many():
+    items = [dict(_ROW, artifact_id=f"a{i}", title=f"Doc {i}") for i in range(3)]
+    out = _run_strip(items)
+    assert len(out["list"]["children"]) == 2
+    assert out["more"]["hidden"] is False and out["more"]["text"] == "3 artifacts"
+    assert out["more"]["attrs"]["aria-expanded"] == "false"
+    opened = _run_strip(items, click=1)
+    assert len(opened["list"]["children"]) == 3 and opened["more"]["text"] == "Show fewer"
+    assert opened["more"]["attrs"]["aria-expanded"] == "true"
+
+
+def test_an_empty_or_missing_list_hides_the_strip():
+    for items in ([], None):
+        out = _run_strip(items)
+        assert out["strip"]["hidden"] is True and out["list"]["children"] == []
+
+
+def test_a_non_http_link_leaves_the_title_unlinked():
+    out = _run_strip([dict(_ROW, url="javascript:alert(1)", comment_url="data:text/html,x")])
+    (row,) = out["list"]["children"]
+    assert row["children"][0]["tag"] == "span"
+    roles = [c for c in row["children"] if "cloud-chat-artifact-role" in c["cls"]]
+    assert roles[0]["tag"] == "span"
+
+
+def test_the_strip_markup_and_hooks_exist():
+    html = _read(CHAT_HTML)
+    for id_ in ("chat-artifacts", "chat-artifacts-list", "chat-artifacts-more"):
+        assert f'id="{id_}"' in html
+    js = _code_only(_read(CHAT_JS))
+    assert "_syncArtifactsStrip(frame.artifacts)" in js, "the live frame feeds the strip"
+    assert "_syncArtifactsStrip(_artifactsFromHistory(history))" in js, "a reload feeds the strip"
+    assert js.count("_syncArtifactsStrip(null)") >= 3, "every path that closes a conversation clears it"
+
+
+def test_the_strip_says_which_window_it_covers():
+    """Devin on #3017: the strip covers the conversation's newest
+    ARTIFACTS_WINDOW messages, not necessarily all of it — the label's
+    tooltip says so, pinned to the server's number."""
+    from app.api.chat import ARTIFACTS_WINDOW
+
+    html = _read(CHAT_HTML)
+    label = re.search(r'<span class="cloud-chat-artifacts-label"[^>]*title="([^"]+)"', html)
+    assert label, "the strip label carries a tooltip"
+    assert f"most recent {ARTIFACTS_WINDOW} messages" in label.group(1)
