@@ -535,8 +535,13 @@ def verify(
     claims: list[SourceClaim],
     tool_calls: Iterable[Any] | None,
     tool_results: Iterable[Any] | None = None,
+    *,
+    chat_id: Any = None,
 ) -> list[SourceClaim]:
     """Judge each checkable claim against the record of what the turn ran.
+
+    ``chat_id`` only names the session in the warning the fail-soft artifact
+    derivation logs (see below); the verdict itself is the same without it.
 
     Two records, not one, and which claim gets which is the substance here.
 
@@ -596,7 +601,7 @@ def verify(
                 # Fail-soft: a parsing failure leaves every `artifact:` line
                 # unverified rather than failing the whole verdict.
                 artifact_refs = set()
-                with derivation_guard(None, "artifact refs for the verdict"):
+                with derivation_guard(chat_id, "artifact refs for the verdict"):
                     artifact_refs = artifact_refs_in_calls(tool_calls)
             verified = len(ref) >= _MIN_DERIVED_NEEDLE and ref in artifact_refs
         elif c.kind == "document":
@@ -618,14 +623,17 @@ def verdict(
     content: str,
     tool_calls: Iterable[Any] | None = None,
     tool_results: Iterable[Any] | None = None,
+    *,
+    chat_id: Any = None,
 ) -> SourcesVerdict:
     """The whole pass: parse the block, check what can be checked.
 
     An answer with no block yields `declared=False` and no claims — which the
     UI renders only when the turn looks like it reported something (see
     `chat.js`), because "no source declared" under "hello" would be noise.
+    ``chat_id`` names the session in :func:`verify`'s fail-soft warning.
     """
     body = extract_block(content)
     if body is None:
         return SourcesVerdict(declared=False)
-    return SourcesVerdict(declared=True, claims=verify(parse_claims(body), tool_calls, tool_results))
+    return SourcesVerdict(declared=True, claims=verify(parse_claims(body), tool_calls, tool_results, chat_id=chat_id))

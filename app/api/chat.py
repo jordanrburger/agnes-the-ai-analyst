@@ -2283,6 +2283,7 @@ def _message_sources(
         m.content or "",
         (prior_tool_calls or []) + (m.tool_calls or []),
         (prior_tool_results or []) + (parts_to_tool_results(m.parts) or []),
+        chat_id=getattr(m, "session_id", None),
     ).to_dict()
     if any(c.get("kind") == "document" for c in sources.get("claims", [])):
         attach_document_urls(sources, user)

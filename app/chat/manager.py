@@ -4767,6 +4767,7 @@ class ChatManager:
                     frame.get("content", "") or "",
                     prior_tool_calls + (frame.get("tool_calls") or []),
                     prior_tool_results + (parts_to_tool_results(frame.get("parts")) or []),
+                    chat_id=live.chat_id,
                 ).to_dict()
                 # A `document:` claim's ref is a filename, not a stable id
                 # (see app/chat/document_links.py) — resolving it to a real

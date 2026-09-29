@@ -1085,3 +1085,22 @@ class TestAnArtifactIsAClaimKind:
     def test_an_artifact_claim_keeps_the_three_key_wire_shape(self):
         v = verdict(_answer("artifact: shr_1"), self.READ_CALLS, self.READ_RESULTS)
         assert v.to_dict()["claims"] == [{"kind": "artifact", "ref": "shr_1", "verified": True}]
+
+
+def test_a_failing_artifact_ref_derivation_leaves_the_claim_unverified_and_names_the_session(monkeypatch, caplog):
+    """Review on #3030: the fail-soft warning in `verify` said `session
+    None`. Both callers (the live stamp and the history row) now pass the
+    chat id through `verdict(..., chat_id=…)`, so an operator can find the
+    conversation; the claim itself is left unverified, never raised on."""
+    import logging
+
+    def boom(_calls):
+        raise IndexError("list index out of range")
+
+    monkeypatch.setattr("app.chat.artifact_sources.artifact_refs_in_calls", boom)
+    calls = [{"tool": "mcp__agnes__artifact_read", "args": {"artifact_id": "shr_1"}}]
+    with caplog.at_level(logging.WARNING, logger="app.chat.artifact_sources"):
+        v = verdict(_answer("artifact: shr_1"), calls, [], chat_id="chat-42")
+    assert [(c.kind, c.verified) for c in v.claims] == [("artifact", False)]
+    (warning,) = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert "chat-42" in warning.getMessage() and "artifact refs for the verdict" in warning.getMessage()
