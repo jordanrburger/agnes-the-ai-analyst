@@ -26,6 +26,7 @@ from app.chat.artifact_sources import (
     ArtifactResolver,
     attach_artifact_sources,
     conversation_artifacts,
+    derivation_guard,
 )
 from app.chat.audit import write_audit
 from app.chat.document_links import attach_document_urls
@@ -2289,8 +2290,11 @@ def _message_sources(
     # tool record, resolved for THIS reader under the agent read rule; a
     # no-op (no lookup) for a turn that read no artifact. `artifact_cache`
     # is the request's one resolver, so a conversation that reads the same
-    # artifact on every turn resolves it once.
-    attach_artifact_sources(sources, getattr(m, "parts", None), user, cache=artifact_cache)
+    # artifact on every turn resolves it once. Fail-soft: a failure costs
+    # this row its artifact chips (and drops the model's own `artifact:`
+    # claims, never delivered raw), not the transcript.
+    with derivation_guard(getattr(m, "session_id", None), "history row", sources=sources):
+        attach_artifact_sources(sources, getattr(m, "parts", None), user, cache=artifact_cache)
     return sources
 
 
@@ -2422,12 +2426,16 @@ def _message_rows(
     last_assistant = next((row for row in reversed(out) if row.get("role") == "assistant"), None)
     if stamp_artifacts and last_assistant is not None:
         history = rows if history_rows is None else history_rows
-        last_assistant["artifacts"] = conversation_artifacts(
-            [getattr(m, "parts", None) for m in history if getattr(m, "role", None) == "assistant"],
-            user,
-            subject_ref=subject_ref,
-            cache=artifact_cache,
-        )
+        # Always stamped, an empty list included — the client clears the
+        # strip on `[]`; a failure stamps `[]` too (fail-soft, one warning).
+        last_assistant["artifacts"] = []
+        with derivation_guard(getattr(rows[0], "session_id", None) if rows else None, "conversation strip"):
+            last_assistant["artifacts"] = conversation_artifacts(
+                [getattr(m, "parts", None) for m in history if getattr(m, "role", None) == "assistant"],
+                user,
+                subject_ref=subject_ref,
+                cache=artifact_cache,
+            )
     return out
 
 
@@ -2437,7 +2445,7 @@ def _message_rows(
 #: (``app/chat/manager.py``, ``strip_prior_parts``) are pinned to ONE number:
 #: the reload folds the newest ``ARTIFACTS_WINDOW`` rows including the turn
 #: just answered, the live path the newest ``ARTIFACTS_WINDOW - 1`` prior
-#: rows plus the frame (Devin on #3017).
+#: rows plus the frame (review on #3017).
 
 
 def _artifact_history(repo: Any, chat_id: str, rows: list[Any]) -> list[Any]:

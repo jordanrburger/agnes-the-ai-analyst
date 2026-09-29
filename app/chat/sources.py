@@ -591,9 +591,13 @@ def verify(
             # title (review on PR E). Exact match with the same floor a
             # derived needle gets: `artifact: a` is not a citation.
             if artifact_refs is None:
-                from app.chat.artifact_sources import artifact_refs_in_calls
+                from app.chat.artifact_sources import artifact_refs_in_calls, derivation_guard
 
-                artifact_refs = artifact_refs_in_calls(tool_calls)
+                # Fail-soft: a parsing failure leaves every `artifact:` line
+                # unverified rather than failing the whole verdict.
+                artifact_refs = set()
+                with derivation_guard(None, "artifact refs for the verdict"):
+                    artifact_refs = artifact_refs_in_calls(tool_calls)
             verified = len(ref) >= _MIN_DERIVED_NEEDLE and ref in artifact_refs
         elif c.kind == "document":
             needles = _document_needles(ref)
