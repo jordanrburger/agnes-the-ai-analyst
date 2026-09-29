@@ -22,7 +22,7 @@ customer's. Mount the file into the instance and point at it:
 |---|---|---|
 | 1 | `AGNES_BRAND_FILE` env var | `AGNES_BRAND_FILE=/etc/agnes/brand.json` |
 | 2 | `instance.brand_file` in `instance.yaml` | `brand_file: "brands/acme.json"` (relative to `CONFIG_DIR`, default `./config`) |
-| 3 | nothing | the bundled `app/brand_assets/agnes-paper.json` — renders **exactly** the default (`paper`) look on both the server-rendered chrome and the SPA mount, through the same brand-file mechanism an operator brand uses |
+| 3 | nothing | the bundled `app/brand_assets/agnes-paper.json` — renders **exactly** the default (`paper`) look on both the server-rendered chrome and the SPA mount, through the same brand-file mechanism an operator brand uses. An instance on the `blue` or `navy` theme gets that theme's bundled sibling (`agnes-blue.json`, `agnes-navy.json`) on the SPA instead |
 
 "Nothing" includes a setting present but **blank**: `AGNES_BRAND_FILE=` reads as
 unset and falls through to `instance.brand_file`, it does not disable it. An
@@ -118,8 +118,9 @@ the schema's `cssValue` (no `<`, `;`, `{`, `}` or `"`), which
 `theme:` block can.
 
 The SPA mount is unconditional — `app/web/spa.py::brand_tokens_css()` calls
-`app/branding.py::brand_spa_tokens_css()` on the resolved brand whether it is
-an operator file or the bundled default, deriving every `--*` name the way
+`app/branding.py::brand_spa_tokens_css()` on an operator brand, and otherwise
+`spa_theme_tokens_css()` on the bundled theme `bundled_spa_theme()` picks for
+`instance.theme` (below). Both derive every `--*` name the way
 `@keboola/design`'s own (unexported) `tokensToCssVars` does
 (`app/branding.py::spa_theme_css_vars`, cross-checked against the real
 `ThemeProvider` in `web/src/theme/spa-brand-css-vars.contract.test.tsx` via a
@@ -128,11 +129,13 @@ instead of silently diverging). The block is scoped to `#agnes-spa`, the
 SPA's portal containers and every `.tailwindcss-preflight` element under
 either (`SPA_TOKEN_SELECTOR`): each `@keboola/design` component re-declares the
 stock tokens on its own root, so a brand set only on the mount would not reach
-it. The bundled default's SPA look therefore
-matches its Jinja chrome, both being `paper`. `blue`/`navy` remain
-Jinja-chrome-only themes for now — the SPA has no equivalent brand file for
-either, an open question for whoever adds SPA support for them: ship them as
-sibling brand files, or retire them once the SPA is the only surface.
+it. Without an operator brand the SPA follows `instance.theme`, so it
+matches the Jinja chrome around it: `paper` paints from `agnes-paper.json`,
+`blue` from `agnes-blue.json`, and `navy` (and `auto`, whose light mode is the
+navy look) from `agnes-navy.json`. A `dark` instance a user flips to light gets
+the blue palette, and its dark mode is the plain dark palette, which is navy's
+(`branding.bundled_spa_theme`). An operator brand wins over the theme, on the
+SPA as on the chrome.
 
 Precedence on the chrome, most specific last: brand → `theme:` keys. A
 hand-set `theme.primary` still wins over the brand, and brings its own label
@@ -163,7 +166,7 @@ the SPA pages run in CI.
 The bundled default is not checked at startup; its known gap is documented in
 `tests/test_branding.py::test_default_brand_has_exactly_the_known_primary_contrast_gap`.
 
-## Regenerating the bundled default
+## Regenerating the bundled brands
 
 `app/brand_assets/agnes-paper.json` is generated, never hand-edited. It draws
 from three sources in `scripts/brand_from_tokens.py`:
@@ -188,3 +191,15 @@ python scripts/brand_from_tokens.py
 ```
 
 `tests/test_brand_from_tokens.py` fails until you do.
+
+The same run writes `agnes-navy.json` and `agnes-blue.json`, from the cascade
+that paints each legacy theme rather than one block (`LEGACY_THEMES`): navy is
+every bare `:root` block of `design-tokens.css`, blue adds its
+`:root[data-theme="blue"]` override. A `var()` is followed, including into
+`style-custom.css`'s legacy `--primary` family that blue repoints
+`--ds-primary` at, and an `rgba()` tint is flattened onto that theme's own
+`--ds-bg`. Their dark palettes are the dark blocks over the bare ones (plus
+`[data-theme-variant="blue"]` for blue) and, unlike paper's, complete. A
+fill label the stylesheet never redeclares for dark mode (the destructive
+button's white) becomes whichever of it and the dark background reads better
+on the lightened dark fill (`legacy_dark_fill_labels`).
