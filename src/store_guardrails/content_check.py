@@ -98,8 +98,54 @@ _PLACEHOLDER_LITERALS = {
     "n/a",
     "...",
 }
-# Unfilled jinja-style placeholder inside the description string itself.
-_PLACEHOLDER_TOKEN_RE = re.compile(r"\{\{\s*[A-Za-z_][A-Za-z0-9_\-]*[^}]*\}\}")
+
+
+def _has_placeholder_token(raw: str) -> bool:
+    """Whether ``raw`` contains an unfilled Jinja-style ``{{var}}`` token.
+
+    Replaces ``\\{\\{\\s*[A-Za-z_][A-Za-z0-9_\\-]*[^}]*\\}\\}``. The middle
+    character class (``[A-Za-z0-9_\\-]``) is a strict SUBSET of the one right
+    after it (``[^}]`` — every letter, digit, ``_`` and ``-`` is also "not
+    ``}``"), so the two adjacent greedy quantifiers can split a run of
+    qualifying characters in any of ``len + 1`` ways before the engine gives
+    up — the classic ``(a*)(a*)b`` shape. ``.search()`` then retries that
+    whole cost at every ``{{`` it finds, and a description string this checks
+    (a component's frontmatter, or ``plugin.json``) has no length cap of its
+    own beyond the 1 MiB multipart field limit — 60,000 repeats of ``{{a``
+    took several seconds. ``re`` holds the GIL for the whole match.
+
+    No such overlap survives here: after the mandatory first character, a
+    single pass looks for the FIRST ``}`` (there is only one way to find it,
+    so no backtracking is possible) and checks whether it starts a ``}}``
+    pair. A stray, un-paired ``}`` blocks the match outright — ``[^}]*``
+    cannot step over it either, so this is not a relaxation.
+    """
+    n = len(raw)
+    # `next_close[i]` = index of the first '}' at or after position `i`, or
+    # `n` (not found). One backward pass makes every later lookup O(1)
+    # instead of re-scanning the remaining text for each `{{` found below.
+    next_close = [n] * (n + 1)
+    for i in range(n - 1, -1, -1):
+        next_close[i] = i if raw[i] == "}" else next_close[i + 1]
+
+    start = 0
+    while True:
+        i = raw.find("{{", start)
+        if i == -1:
+            return False
+        j = i + 2
+        while j < n and raw[j].isspace():
+            j += 1
+        if j < n and (raw[j] == "_" or "A" <= raw[j] <= "Z" or "a" <= raw[j] <= "z"):
+            close = next_close[j + 1]
+            if close + 1 < n and raw[close] == "}" and raw[close + 1] == "}":
+                return True
+        # This `{{` is not a placeholder opener; an overlapping one may still
+        # start one character later (`{{{x}}`), so advance by exactly one —
+        # mirroring where `.search()` would retry next.
+        start = i + 1
+
+
 # Placeholder tokens at the START of the description string. Tightened
 # to start-of-string only so a legitimate description like "Use when
 # refactoring TODO-tagged code" doesn't false-positive.
@@ -449,7 +495,7 @@ def _evaluate_description_string(
                     "hint": _hint_for(component_kind, "placeholder_text"),
                 }
             ]
-    if _PLACEHOLDER_TOKEN_RE.search(raw):
+    if _has_placeholder_token(raw):
         return [
             {
                 "code": "placeholder_text",

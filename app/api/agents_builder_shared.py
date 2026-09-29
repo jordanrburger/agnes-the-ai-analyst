@@ -346,13 +346,13 @@ def _template_prefill(entity_id: str, user: dict) -> Dict[str, str]:
     cannot read 404s here exactly as it would on the store detail route.
     """
     from app.api.store import (
-        _FRONTMATTER_RE,
         _enforce_visibility,
         _entity_dir,
         _parse_frontmatter,
     )
     from app.auth.dependencies import _get_db
     from src.repositories import store_entities_repo
+    from src.store_guardrails._frontmatter import match_frontmatter
 
     entity = store_entities_repo().get(entity_id)
     if not entity or entity.get("type") != "agent":
@@ -377,7 +377,8 @@ def _template_prefill(entity_id: str, user: dict) -> Dict[str, str]:
 
     text = docs[0].read_text(encoding="utf-8", errors="replace")
     fm = _parse_frontmatter(text) or {}
-    body = _FRONTMATTER_RE.sub("", text, count=1).strip() if _FRONTMATTER_RE.match(text) else text.strip()
+    fm_match = match_frontmatter(text)
+    body = text[fm_match[2] :].strip() if fm_match else text.strip()
 
     out: Dict[str, str] = {"instructions": body}
     # `description` is the closest thing a template carries to a role. The

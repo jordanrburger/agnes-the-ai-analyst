@@ -58,9 +58,49 @@ _SKIP_EXTENSIONS = {
 # Cap per file so a 50 MB README full of `eval(` doesn't OOM the worker.
 _MAX_FILE_BYTES = 256 * 1024
 
-# Strip Jinja-style placeholders before scanning. A finding inside
-# `{{ASANA_PROJECT}}` is not a real exec call.
-_TEMPLATE_RE = re.compile(r"\{\{[^}]*\}\}")
+def _strip_template_placeholders(line: str) -> str:
+    """``line`` with every ``{{...}}`` Jinja-style placeholder removed.
+
+    A finding inside ``{{ASANA_PROJECT}}`` is not a real exec call, so this
+    runs before every rule below sees the line.
+
+    Replaces ``_TEMPLATE_RE = re.compile(r"\\{\\{[^}]*\\}\\}")``, applied via
+    ``.sub("", raw_line)``. ``[^}]*`` alone has no internal ambiguity — it can
+    only stop at the first ``}``, deterministically — but ``.sub()`` retries
+    that whole cost at EVERY ``{{`` it finds, and a line dense with unclosed
+    ``{{`` runs (an attacker's bundle, or just unbalanced braces in a config
+    snippet) supplies plenty of them: a real 256 KiB line (this module's own
+    per-file cap) built from repeated ``{{a`` took just over 7 seconds. ``re``
+    holds the GIL for the whole call.
+
+    Rewritten as one linear pass with a precomputed "next ``}``" lookup, so
+    each ``{{`` is resolved in O(1) instead of re-scanning the remaining line.
+    """
+    n = len(line)
+    # `next_close[i]` = index of the first '}' at or after position `i`, or
+    # `n` (not found).
+    next_close = [n] * (n + 1)
+    for i in range(n - 1, -1, -1):
+        next_close[i] = i if line[i] == "}" else next_close[i + 1]
+
+    out: list[str] = []
+    pos = 0
+    while True:
+        i = line.find("{{", pos)
+        if i == -1:
+            out.append(line[pos:])
+            break
+        close = next_close[i + 2] if i + 2 <= n else n
+        if close + 1 < n and line[close] == "}" and line[close + 1] == "}":
+            out.append(line[pos:i])
+            pos = close + 2
+        else:
+            # Not a placeholder — keep scanning one character later so an
+            # overlapping `{{` (`{{{x}}`) still gets a chance, mirroring
+            # where `.sub()` would retry next.
+            out.append(line[pos : i + 1])
+            pos = i + 1
+    return "".join(out)
 
 # Each rule: (severity, category, regex, human-readable reason).
 # Severities: "high" — always a blocker; "medium" — currently treated as
@@ -169,7 +209,7 @@ def scan_dir(plugin_dir: Path) -> Dict[str, Any]:
 
         rel = path.relative_to(plugin_dir).as_posix()
         for lineno, raw_line in enumerate(text.splitlines(), start=1):
-            stripped = _TEMPLATE_RE.sub("", raw_line)  # template-aware
+            stripped = _strip_template_placeholders(raw_line)  # template-aware
             for severity, category, regex, reason in _RULES:
                 if regex.search(stripped):
                     findings.append({
