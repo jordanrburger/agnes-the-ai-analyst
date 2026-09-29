@@ -973,6 +973,29 @@ def test_any_valid_spelling_of_the_root_end_tag_renders(close):
     assert html.startswith('<svg viewBox="0 0 10 10">'), f"expected the chart, got:\n{html}"
 
 
+@pytest.mark.parametrize(
+    "inner",
+    [
+        pytest.param("<!-- example: </svg > -->", id="in-a-comment"),
+        pytest.param("<text><![CDATA[a </svg> b]]></text>", id="in-cdata"),
+    ],
+)
+def test_an_end_tag_inside_a_comment_or_cdata_does_not_close_the_root(inner):
+    """In XML a literal ``</svg>`` can only stand inside a comment or a CDATA
+    section — ``<`` is not allowed in attribute values or text. Neither closes
+    anything, so the root's own end tag is the first one OUTSIDE them."""
+    html = _render_answer(f'```svg\n<svg viewBox="0 0 10 10">{inner}<circle r="5"/></svg>\n```\n')
+    assert html.startswith('<svg viewBox="0 0 10 10">'), f"expected the chart, got:\n{html}"
+
+
+def test_a_label_whose_lowercase_is_longer_still_renders():
+    """``"İ".toLowerCase()`` is two code units, so offsets found in a
+    lowercased copy of the fence stop pointing into the fence itself — an
+    Istanbul label must not turn the chart back into code."""
+    html = _render_answer('```svg\n<!-- İ -->\n<svg viewBox="0 0 10 10"><text>İstanbul</text></svg>\n```\n')
+    assert html.startswith('<svg viewBox="0 0 10 10"><text>İstanbul</text></svg>'), html
+
+
 def test_a_matplotlib_file_fenced_as_xml_renders_without_its_prolog():
     """matplotlib's file opens with an XML prolog, a doctype and a comment —
     which is what makes a model fence it as ``xml``. Only the ``<svg>`` goes

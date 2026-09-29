@@ -361,9 +361,40 @@ const _SVG_FENCE_LANGS = new Set(["svg", "xml", "html"]);
 // backtracked across every way of splitting a comment run (22 comments took
 // 17 ms and each two more roughly tripled it).
 const _SVG_FENCE_PREAMBLE = [["<?xml", "?>"], ["<!doctype", ">"], ["<!--", "-->"]];
-// An end tag as XML spells it: whitespace may stand before the `>`. Linear —
-// `\s*` can only run to the next non-space, and a failed try moves on.
-const _SVG_CLOSE_RE = /<\/svg\s*>/;
+// An end tag as XML spells it: whitespace may stand before the `>`. Sticky,
+// so each try is anchored where the scan stands and costs only the spaces.
+const _SVG_CLOSE_RE = /<\/svg\s*>/iy;
+// The only places XML lets a literal </svg> stand without closing anything —
+// `<` is not allowed in attribute values or text.
+const _SVG_OPAQUE = [["<!--", "-->"], ["<![cdata[", "]]>"]];
+
+/** Whether `text` has the ASCII `prefix` at `at`, ignoring case. Compares a
+ *  prefix-sized slice, never a lowercased copy of the whole text: lowercasing
+ *  can change a string's length ("İ" becomes two code units), and indices
+ *  found in such a copy would not point into `text`. */
+function _svgHasAt(text, prefix, at) {
+  return text.slice(at, at + prefix.length).toLowerCase() === prefix;
+}
+
+/** Index just past the first </svg> in `text` at or after `from` that is
+ *  outside a comment or CDATA section, or -1. One pass over the `<`s. */
+function _svgEndTagEnd(text, from) {
+  let at = from;
+  for (;;) {
+    const lt = text.indexOf("<", at);
+    if (lt < 0) return -1;
+    const opaque = _SVG_OPAQUE.find(([open]) => _svgHasAt(text, open, lt));
+    if (opaque) {
+      const end = text.indexOf(opaque[1], lt + opaque[0].length);
+      if (end < 0) return -1; // still streaming in, or never closed
+      at = end + opaque[1].length;
+      continue;
+    }
+    _SVG_CLOSE_RE.lastIndex = lt;
+    if (_SVG_CLOSE_RE.test(text)) return _SVG_CLOSE_RE.lastIndex;
+    at = lt + 1;
+  }
+}
 
 /** The SVG document a fenced code block holds, or null when it holds anything
  *  else. `infostring` is the fence's info string (`svg`, `xml title=…`). */
@@ -371,23 +402,21 @@ function svgFenceDocument(infostring, body) {
   const lang = String(infostring || "").trim().split(/\s+/)[0].toLowerCase();
   if (!_SVG_FENCE_LANGS.has(lang)) return null;
   const text = String(body || "").trim();
-  const lower = text.toLowerCase();
   let at = 0;
   for (;;) {
     while (at < text.length && /\s/.test(text[at])) at++;
-    const skip = _SVG_FENCE_PREAMBLE.find(([open]) => lower.startsWith(open, at));
+    const skip = _SVG_FENCE_PREAMBLE.find(([open]) => _svgHasAt(text, open, at));
     if (!skip) break;
-    const end = lower.indexOf(skip[1], at + skip[0].length);
+    const end = text.indexOf(skip[1], at + skip[0].length);
     if (end < 0) return null; // an unterminated prolog or comment is not a document
     at = end + skip[1].length;
   }
-  if (!/^<svg\b/.test(lower.slice(at, at + 5))) return null;
-  // ONE document: its root's </svg> is the first in the fence and the last
-  // thing in it. A second document, prose between two, or a nested <svg>
-  // closes one earlier and stays code; one still streaming in has none yet.
-  const doc = lower.slice(at);
-  const close = _SVG_CLOSE_RE.exec(doc);
-  return close && close.index + close[0].length === doc.length ? text.slice(at) : null;
+  if (!/^<svg\b/i.test(text.slice(at, at + 5))) return null;
+  // ONE document: its root's </svg> is the first in the fence (outside
+  // comments and CDATA) and the last thing in it. A second document, prose
+  // between two, or a nested <svg> closes one earlier and stays code; one
+  // still streaming in has none yet.
+  return _svgEndTagEnd(text, at) === text.length ? text.slice(at) : null;
 }
 
 let _answerParseOptions = null;
