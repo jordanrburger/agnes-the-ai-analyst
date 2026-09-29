@@ -3,6 +3,7 @@
 import logging
 import math
 import os
+import re
 from typing import Any
 
 from src.scheduler import parse_duration_minutes
@@ -587,6 +588,70 @@ def feature_enabled(*keys: str, env_var: str | None = None, default: bool = Fals
         if raw_env is not None:
             return coerce_flag_value(raw_env, default)
     return coerce_flag_value(get_value(*keys, default=default), default)
+
+
+#: Config keys and env vars the 2026-09-22 graph vocabulary alignment retired,
+#: mapped to what replaced them. Read-side only, honoured for ONE release so an
+#: `instance.yaml` or `.env` written against the old spelling keeps working
+#: through the upgrade instead of silently falling back to the default — which,
+#: for `graph.enabled`, means the whole graph going dark on an instance that
+#: had deliberately switched it on. Remove with the 0139 view drop.
+LEGACY_CONFIG_KEYS: dict[tuple[str, ...], tuple[str, ...]] = {
+    ("graph", "enabled"): ("facts", "enabled"),
+    ("graph", "visibility_mode"): ("facts", "visibility_mode"),
+    ("graph", "single_valued_edges"): ("facts", "single_valued_edges"),
+}
+LEGACY_ENV_VARS: dict[str, str] = {
+    "AGNES_GRAPH_ENABLED": "AGNES_FACTS_ENABLED",
+    "AGNES_GRAPH_VISIBILITY_MODE": "AGNES_FACTS_VISIBILITY_MODE",
+}
+
+_LEGACY_WARNED: set[str] = set()
+
+
+def _warn_legacy_once(what: str, replacement: str) -> None:
+    """Name a retired spelling once per process, never once per read."""
+    if what in _LEGACY_WARNED:
+        return
+    _LEGACY_WARNED.add(what)
+    logger.warning(
+        "Config %s is retired and stops being read after the next release; rename it to %s.",
+        what,
+        replacement,
+    )
+
+
+def get_value_with_legacy(*keys: str, default: Any = None) -> Any:
+    """:func:`get_value`, falling back to the pre-rename key when unset.
+
+    The current spelling always wins, so an operator who has migrated pays
+    nothing for the fallback and one who has not is warned by name.
+    """
+    value = get_value(*keys, default=None)
+    if value is not None:
+        return value
+    legacy = LEGACY_CONFIG_KEYS.get(tuple(keys))
+    if legacy:
+        value = get_value(*legacy, default=None)
+        if value is not None:
+            _warn_legacy_once(".".join(legacy), ".".join(keys))
+            return value
+    return default
+
+
+def feature_enabled_with_legacy(*keys: str, env_var: str | None = None, default: bool = False) -> bool:
+    """:func:`feature_enabled` over :func:`get_value_with_legacy`."""
+    if env_var:
+        raw_env = os.environ.get(env_var)
+        if raw_env is not None:
+            return coerce_flag_value(raw_env, default)
+        legacy_env = LEGACY_ENV_VARS.get(env_var)
+        if legacy_env:
+            raw_env = os.environ.get(legacy_env)
+            if raw_env is not None:
+                _warn_legacy_once(legacy_env, env_var)
+                return coerce_flag_value(raw_env, default)
+    return coerce_flag_value(get_value_with_legacy(*keys, default=default), default)
 
 
 # The switch registry moved to `app/switches.py` so that a switch's type,
@@ -1712,6 +1777,29 @@ def get_instance_brand() -> str:
     return value or "Agnes"
 
 
+# What a browser's URL parser drops before it looks for a scheme: tab and line breaks anywhere, and C0
+# controls plus space at either end. `java<TAB>script:` and `<0x01>javascript:` are `javascript:` to it.
+_URL_DROPPED = str.maketrans("", "", "\t\n\r")
+_URL_EDGE_CHARS = "".join(map(chr, range(0x21)))
+_URL_SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.\-]*(?=:)")
+_SAFE_LINK_SCHEMES = frozenset({"http", "https"})
+
+
+def is_safe_link_href(value: str) -> bool:
+    """False for an ``href`` whose scheme would run or load something instead of opening a page.
+
+    The privacy policy link is an ``<a href>`` on the pre-auth /login page and in every footer.
+    Jinja autoescape keeps a quote from leaving the attribute but does nothing about the SCHEME, so
+    ``javascript:`` or ``data:`` would run on click. Allowed: ``http:``, ``https:`` and anything with no
+    scheme (a path, ``//host/path``, ``?q``, ``#anchor``), which inherits the page's own; ``mailto:`` is not,
+    because ``/privacy`` redirects to this value and a crawler cannot follow it. The value is read the way a
+    browser's URL parser reads it (see ``_URL_DROPPED``).
+    """
+    candidate = str(value or "").translate(_URL_DROPPED).strip(_URL_EDGE_CHARS)
+    match = _URL_SCHEME_RE.match(candidate)
+    return match is None or match.group(0).lower() in _SAFE_LINK_SCHEMES
+
+
 def get_privacy_policy_url() -> str:
     """The operator's own privacy policy, when they have one.
 
@@ -1728,11 +1816,16 @@ def get_privacy_policy_url() -> str:
 
     Resolution: ``AGNES_PRIVACY_POLICY_URL`` env > ``instance.privacy_policy_url``
     YAML > ``""`` (render the built-in page).
+
+    A scheme other than ``http(s):`` (see :func:`is_safe_link_href`) resolves to ``""`` so the
+    built-in page renders instead of a link a browser should not follow. ``str()`` because YAML
+    can hand back a scalar that is not a string.
     """
     raw = os.environ.get("AGNES_PRIVACY_POLICY_URL")
     if raw is None:
         raw = get_value("instance", "privacy_policy_url", default="")
-    return (raw or "").strip()
+    value = str(raw or "").strip()
+    return value if is_safe_link_href(value) else ""
 
 
 def get_instance_brand_short() -> str:
@@ -2078,6 +2171,22 @@ def get_custom_scripts() -> list[dict]:
     return out
 
 
+_WORKSPACE_DIR_NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,63}")
+
+
+def is_safe_workspace_dir_name(value: str) -> bool:
+    """True for a single-segment folder name that the install guide's UNQUOTED commands can carry.
+
+    The guide prints it inside ``mkdir -p ~/<name>``, ``cd ~/<name>`` and a ``yolo()`` function it tells the
+    analyst to append to ``~/.zshrc`` (a PowerShell profile on Windows), and HTML escaping is not shell
+    quoting. ASCII letters and digits, ``_``, ``.`` and ``-`` (the first is a letter or digit), and nothing
+    else: a space splits the word, a parenthesis is enough for zsh to run code (``.(e:cmd:)`` is a glob
+    qualifier), and the launcher word (``src.launcher_word``) keeps ASCII alphanumerics only, so a name
+    without one would leave the guide with a blank command.
+    """
+    return _WORKSPACE_DIR_NAME_RE.fullmatch(value) is not None
+
+
 def get_workspace_dir_name() -> str:
     """Filesystem-safe folder name for the analyst's local workspace
     (``~/<workspace_dir_name>``). Defaults to :func:`get_instance_brand`
@@ -2093,9 +2202,15 @@ def get_workspace_dir_name() -> str:
     raw = os.environ.get("AGNES_WORKSPACE_DIR_NAME")
     if raw is None:
         raw = get_value("instance", "workspace_dir", default="")
-    explicit = (raw or "").strip()
+    explicit = str(raw or "").strip()
     if explicit:
-        return explicit
+        if is_safe_workspace_dir_name(explicit):
+            return explicit
+        # It is pasted into a shell command by the install guide, so an unusable name is not honoured.
+        _warn_once(
+            "workspace_dir",
+            f"instance.workspace_dir={explicit!r} is not a plain folder name; using the derived one",
+        )
     import re
 
     derived = re.sub(r"[^A-Za-z0-9]", "", get_instance_brand())
@@ -2198,6 +2313,35 @@ THEME_CSS_VAR_MAP: dict[str, tuple[str, ...]] = {
 }
 
 
+# A denylist, not a CSS parser. It names what can END a declaration or open a new construct: `;` `{` `}`,
+# the tag, at-rule and escape starters `<` `>` `@` `\`, comments, and the two functions people reach for
+# to load or run something (`url(`, `expression(`). It ALSO names the three characters Jinja autoescape
+# turns into entities (`'` `"` `&` become `&#39;` `&#34;` `&amp;`): `_theme.html` writes the value inside a
+# <style> element, which does not decode entities, so the `;` of the entity ends the declaration and what
+# follows it becomes a declaration of its own. A quoted font family therefore never worked; write
+# `Inter, system-ui, sans-serif`. A value that stays inside the declaration (`image-set(...)`) is not this
+# check's business, and an allowlist strict enough to stop it would refuse harmless values too
+# (`calc(1px + 2px)`), where a false positive blocks every theme save.
+_UNSAFE_CSS_VALUE_RE = re.compile(r"""[;{}<>@\\'"&]|/\*|\burl\s*\(|\bexpression\s*\(|javascript:""", re.IGNORECASE)
+
+
+def clean_css_value(value: object) -> str | None:
+    """``value`` as it may be written into a ``--x: <value>;`` declaration, or ``None`` when it cannot be.
+
+    A trailing ``;`` (and the blanks around it) is dropped: it is a common copy-paste from a stylesheet, it
+    rendered as an empty declaration and worked, so it stays working. Anything that could end the declaration
+    early, or that autoescape would turn into an entity, makes the whole value unusable. A number is text.
+    """
+    if isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return str(value)
+    if not isinstance(value, str):
+        return None
+    text = value.strip().rstrip("; \t\r\n")
+    return None if _UNSAFE_CSS_VALUE_RE.search(text) else text
+
+
 def get_theme_css_overrides() -> dict[str, str]:
     """CSS custom-property overrides for ``_theme.html``.
 
@@ -2227,8 +2371,22 @@ def get_theme_css_overrides() -> dict[str, str]:
     for key, value in theme.items():
         if not value or key == "font_url":
             continue
-        for css_var in THEME_CSS_VAR_MAP.get(key, ()):
-            overrides[css_var] = value
+        css_vars = THEME_CSS_VAR_MAP.get(key, ())
+        if not css_vars:
+            continue
+        cleaned = clean_css_value(value)
+        if cleaned is None:
+            # Already stored (before the write-time check existed) or set outside the editor. This runs on
+            # every page render, so it is reported once per key.
+            _warn_once(
+                f"theme.{key}",
+                f"theme.{key} ignored: it holds characters that could end its CSS declaration",
+            )
+            continue
+        if not cleaned:
+            continue
+        for css_var in css_vars:
+            overrides[css_var] = cleaned
     return overrides
 
 
@@ -2609,6 +2767,26 @@ def get_llm_calls_retention_days() -> int:
         return max(0, int(val))
     except (TypeError, ValueError):
         return 0
+
+
+def get_web_journey_retention_days() -> int:
+    """How many days to keep ``web_journey_samples`` rows (client-measured
+    web-chat journey timings, #2951 phase 1) before the daily
+    ``retention-prune`` scheduler job deletes them.
+
+    Reads ``retention.web_journeys_days``. Default **90** — unlike the
+    opt-in-only knobs above, these rows carry no content and no user id (a
+    duration, a journey label, a long-task/layout-shift figure), so keeping
+    a bounded default window rather than forever is the safer default
+    without needing an admin to opt in first. Postgres-only table — on a
+    DuckDB-backed instance the pruner resolves no repo and reports nothing
+    pruned rather than raising.
+    """
+    val = get_value("retention", "web_journeys_days", default=90)
+    try:
+        return max(0, int(val))
+    except (TypeError, ValueError):
+        return 90
 
 
 def get_collections_search_max_chunks() -> int:
@@ -3017,6 +3195,33 @@ def artifacts_config() -> dict:
     raw = dict(_artifacts_section(default={}) or {})
     _summaries_raw = raw.get("summaries") if isinstance(raw.get("summaries"), dict) else {}
     _code_review_raw = raw.get("code_review") if isinstance(raw.get("code_review"), dict) else {}
+    _status_bars_raw = raw.get("status_bars") if isinstance(raw.get("status_bars"), dict) else {}
+    _expiry_warning_days_raw = _status_bars_raw.get("expiry_warning_days")
+    try:
+        _expiry_warning_days = int(_expiry_warning_days_raw)
+        if _expiry_warning_days < 0:
+            _expiry_warning_days = 14
+    except (TypeError, ValueError):
+        _expiry_warning_days = 14
+    _draft_mode = _status_bars_raw.get("draft")
+    if _draft_mode not in ("badge", "full"):
+        _draft_mode = "badge"
+    # Expiry-reminder settings (migration 0168, spec §1 Settings): the
+    # instance-wide default lead time and whether it is enforced on every
+    # artifact. Read by `ArtifactsService.effective_reminder_days` per call,
+    # not cached, so an admin save applies to the next request.
+    _expiry_reminders_raw = raw.get("expiry_reminders") if isinstance(raw.get("expiry_reminders"), dict) else {}
+    try:
+        _expiry_reminders_default_days = int(_expiry_reminders_raw.get("default_days"))
+        if not (1 <= _expiry_reminders_default_days <= 365):
+            _expiry_reminders_default_days = 14
+    except (TypeError, ValueError):
+        _expiry_reminders_default_days = 14
+    _telemetry_raw = raw.get("usage_telemetry") if isinstance(raw.get("usage_telemetry"), dict) else {}
+    _telemetry_endpoint = str(_telemetry_raw.get("endpoint") or "").strip()
+    _telemetry_scope = _telemetry_raw.get("scope")
+    if _telemetry_scope not in ("all", "live", "static"):
+        _telemetry_scope = "all"
     cfg = {
         "enabled": bool(raw.get("enabled", False)),
         "host": str(raw.get("host") or "").strip().lower().rstrip("."),
@@ -3053,6 +3258,31 @@ def artifacts_config() -> dict:
         "code_review_rerun_limit": _positive_int(_code_review_raw.get("rerun_limit"), 3),
         "code_review_rerun_window_seconds": _positive_int(_code_review_raw.get("rerun_window_seconds"), 86_400),
         "code_review_error_cooldown_seconds": _positive_int(_code_review_raw.get("error_cooldown_seconds"), 600),
+        # Reader-host status bars (design 2026-09-25 §2): how many calendar
+        # days (UTC) before `expires_at` the muted "Expires on {date}" bar
+        # starts showing (0 disables the warning, the Expired bar still
+        # shows), and whether a draft artifact's bar renders as a small
+        # persistent badge (default) or the always-expanded full bar.
+        "status_bars_expiry_warning_days": _expiry_warning_days,
+        "status_bars_draft_mode": _draft_mode,
+        # Expiry-reminder settings (migration 0168, spec §1 Settings):
+        # instance-wide default lead time (1-365 days) and whether it
+        # overrides every artifact's own `expiry_reminder_days`. Read per
+        # call by `ArtifactsService.effective_reminder_days`.
+        "expiry_reminders_default_days": _expiry_reminders_default_days,
+        "expiry_reminders_enforce": coerce_flag_value(_expiry_reminders_raw.get("enforce"), default=False),
+        # Workspace usage telemetry (OTLP/HTTP logs, design
+        # 2026-09-26 §2). The auth headers are a vault secret
+        # (``artifacts/usage_telemetry_headers``), never here. Read per
+        # send (``src/artifacts/usage_telemetry.py``), so a save applies to
+        # the next send without a restart.
+        "usage_telemetry": {
+            "enabled": coerce_flag_value(_telemetry_raw.get("enabled"), default=False),
+            "endpoint": _telemetry_endpoint,
+            "scope": _telemetry_scope,
+            "include_identity": coerce_flag_value(_telemetry_raw.get("include_identity"), default=False),
+            "events": coerce_flag_value(_telemetry_raw.get("events"), default=True),
+        },
     }
     env_code_review = _artifacts_env("CODE_REVIEW_ENABLED")
     if env_code_review is not None:
@@ -3074,6 +3304,21 @@ def artifacts_config() -> dict:
     if cfg["default_visibility"] not in ("instance", "public"):
         cfg["default_visibility"] = "instance"
     return cfg
+
+
+def artifact_chat_enabled() -> bool:
+    """Whether "Ask Agnes" in artifacts is on for this instance —
+    ``artifacts.chat.enabled`` (spec 2026-09-27 §5.2), default off.
+
+    Read on EVERY call, straight from :func:`get_value`: the key is editable
+    in ``/admin/server-config`` and gates every per-artifact chat setting
+    write (and, later, the companion session itself), so a save must reach
+    the next call without a restart. Deliberately not a key of
+    :func:`artifacts_config` — that dict is rebuilt per call too, but this is
+    the one function every gate reads, and a stray non-object ``chat`` value
+    in the yaml reads as off rather than raising into a request.
+    """
+    return coerce_flag_value(get_value("artifacts", "chat", "enabled", default=False), default=False)
 
 
 def artifacts_object_store_config() -> dict | None:
@@ -3441,9 +3686,7 @@ def get_session_analysis_clustering_config() -> dict | None:
             hi=hi,
         )
 
-    raw_drift = get_value(
-        "session_analysis", "clustering", "refit_drift_threshold", default=_DRIFT_THRESHOLD_DEFAULT
-    )
+    raw_drift = get_value("session_analysis", "clustering", "refit_drift_threshold", default=_DRIFT_THRESHOLD_DEFAULT)
     try:
         drift = float(raw_drift)
     except (TypeError, ValueError):

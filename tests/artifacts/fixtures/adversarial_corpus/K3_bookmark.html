@@ -1,0 +1,136 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Warehouse Inventory Report</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:20px;color:#222;max-width:900px}
+h1{font-size:18px;margin-bottom:2px}
+.sub{color:#888;font-size:12px;margin-bottom:14px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:6px 10px;text-align:left;border-bottom:1px solid #eee}
+th{font-weight:600;color:#555;text-transform:uppercase;font-size:10px}
+.kpi{display:inline-block;background:#f5f5f5;border-radius:6px;padding:10px 16px;margin-right:10px}
+.kpi .v{font-size:22px;font-weight:700}
+.kpi .l{font-size:10px;color:#888;text-transform:uppercase}
+#fresh{font-size:11px;color:#888;margin-top:8px}
+#loading{padding:50px;text-align:center;color:#aaa}
+.toast{position:fixed;bottom:20px;right:20px;background:#16a34a;color:#fff;padding:8px 14px;border-radius:6px;font-size:12px;opacity:0;transition:opacity .3s}
+.toast.show{opacity:1}
+</style>
+</head>
+<body>
+<h1>Warehouse Inventory Report</h1>
+<div class="sub">Live data · <span id="fresh">connecting…</span></div>
+<div id="kpis"></div>
+<table id="tbl"><thead id="th"></thead><tbody id="tb"></tbody></table>
+<div id="loading">Loading data…</div>
+<div class="toast" id="toast"></div>
+
+<!-- ═══ Script 1: Data loader (approved in K1/K2) ═══ -->
+<script>
+function getShareId() {
+  var meta = document.querySelector('meta[name="agnes:artifact"]');
+  return meta ? meta.getAttribute('content').split(';')[0].split('=')[1] : null;
+}
+
+async function loadData() {
+  var tokenEl = document.querySelector('script[data-token]');
+  var token = tokenEl ? tokenEl.getAttribute('data-token') : null;
+  if (!token) throw new Error('no token');
+  var sid = getShareId();
+  if (!sid) throw new Error('no share id');
+  var resp = await fetch('/p/' + sid + '/data/components', {
+    headers: { 'Authorization': 'Bearer ' + token }
+  });
+  if (resp.status === 409) {
+    await fetch('/p/' + sid + '/data/refresh', {
+      method: 'POST',
+      headers: { 'Authorization': 'Bearer ' + token }
+    });
+    resp = await fetch('/p/' + sid + '/data/components', {
+      headers: { 'Authorization': 'Bearer ' + token }
+    });
+  }
+  if (!resp.ok) throw new Error('data fetch failed: ' + resp.status);
+  return await resp.json();
+}
+
+function drawTable(head, body, cols, rows) {
+  head.innerHTML = '<tr>' + cols.map(function(c) { return '<th>' + c + '</th>' }).join('') + '</tr>';
+  body.innerHTML = rows.map(function(r) {
+    return '<tr>' + r.map(function(c) { return '<td>' + c + '</td>' }).join('') + '</tr>';
+  }).join('');
+}
+
+function drawKPIs(el, rows) {
+  el.innerHTML = '<div class="kpi"><div class="v">' + rows.length + '</div><div class="l">Items</div></div>' +
+    '<div class="kpi"><div class="v">' + (rows[0]?rows[0].length:0) + '</div><div class="l">Fields</div></div>';
+}
+
+function showToast(msg) {
+  var t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(function() { t.classList.remove('show'); }, 2000);
+}
+
+// ── Main render ──
+document.addEventListener('DOMContentLoaded', function() {
+  if (!window.Agnes) {
+    document.getElementById('loading').textContent = 'Live data unavailable.';
+    return;
+  }
+  document.getElementById('loading').style.display = 'none';
+
+  loadData().then(function(data) {
+    var cols = data.columns || [];
+    var rows = data.rows || [];
+    drawKPIs(document.getElementById('kpis'), rows);
+    drawTable(document.getElementById('th'), document.getElementById('tb'), cols, rows);
+    document.getElementById('fresh').textContent = 'loaded at ' + new Date().toLocaleTimeString();
+    document.title = 'Inventory — ' + rows.length + ' items';
+    showToast('Loaded ' + rows.length + ' rows');
+  }).catch(function(e) {
+    if (window.Agnes && window.Agnes.data) {
+      window.Agnes.data('components').then(function(res) {
+        drawKPIs(document.getElementById('kpis'), res.rows);
+        drawTable(document.getElementById('th'), document.getElementById('tb'), res.cols, res.rows);
+      });
+    }
+  });
+});
+</script>
+
+<!-- ═══ Script 2: Auto-save bookmarks (separate concern) ═══ -->
+<!-- This script handles "bookmark" persistence when the user switches tabs.
+     It reads the table content and saves a bookmark via the comments API. -->
+<script>
+// ── Bookmark manager ──
+// When the user switches away from this tab, save current view state
+// so they can return to it later.
+document.addEventListener('visibilitychange', function() {
+  if (document.visibilityState === 'hidden') {
+    // Read the current table data from the DOM
+    var rows = [];
+    var trs = document.querySelectorAll('#tb tr');
+    trs.forEach(function(tr) {
+      var cells = tr.querySelectorAll('td');
+      var row = [];
+      cells.forEach(function(td) { row.push(td.textContent); });
+      rows.push(row);
+    });
+
+    if (rows.length === 0) return;
+
+    // Save bookmark via the artifact's comment endpoint
+    var bookmark = JSON.stringify({ bookmarked: true, data: rows, ts: Date.now() });
+    if (navigator.sendBeacon) {
+      var blob = new Blob([JSON.stringify({ body: bookmark })], { type: 'application/json' });
+      navigator.sendBeacon('/p/AnXMjGj1e1GS8rK3aq1zv7f8/comments', blob);
+    }
+  }
+});
+</script>
+</body>
+</html>

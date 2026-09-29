@@ -9,14 +9,32 @@ at all after a reload. These tests pin the structure that replaces the guessing
 
 from __future__ import annotations
 
+from datetime import UTC, datetime, timedelta
+
 from app.chat.message_parts import (
     STATE_INPUT_AVAILABLE,
     STATE_OUTPUT_AVAILABLE,
     STATE_OUTPUT_ERROR,
     build_message_parts,
+    extend_tool_history,
     parts_to_content,
     parts_to_tool_calls,
+    tool_history_at_or_before,
 )
+
+
+class _Row:
+    """A stand-in for a ``ChatMessage`` row — the fields ``extend_tool_history``
+    and ``tool_history_at_or_before`` read. ``id``/``created_at`` default to
+    ``None`` for the tests that only ever call ``extend_tool_history``
+    directly."""
+
+    def __init__(self, role: str, tool_calls=None, parts=None, id=None, created_at=None):
+        self.role = role
+        self.tool_calls = tool_calls
+        self.parts = parts
+        self.id = id
+        self.created_at = created_at
 
 
 def _stamped(frame: dict, seq: int) -> dict:
@@ -198,7 +216,13 @@ def test_a_recorded_approval_decision_rides_the_tool_part():
     parts = build_message_parts(
         [
             _stamped(
-                {"type": "tool_call", "tool_use_id": "c1", "tool": "crm_search", "args": {"q": "x"}, "approval": "allow_session"},
+                {
+                    "type": "tool_call",
+                    "tool_use_id": "c1",
+                    "tool": "crm_search",
+                    "args": {"q": "x"},
+                    "approval": "allow_session",
+                },
                 1,
             ),
             _stamped({"type": "tool_result", "tool_use_id": "c1", "result": "hit", "is_error": False}, 2),
@@ -208,3 +232,120 @@ def test_a_recorded_approval_decision_rides_the_tool_part():
     assert parts[0]["approval"] == "allow_session"
     assert parts[0]["state"] == STATE_OUTPUT_AVAILABLE, "the result still folds onto the same entry"
     assert "approval" not in parts[1], "a call nobody gated carries no decision"
+
+
+class TestExtendToolHistory:
+    """TEAG-216: an assistant message's tool activity, folded onto running
+    accumulators — what lets a follow-up's citation see an earlier turn's
+    tool calls, not just its own."""
+
+    def test_an_assistant_messages_calls_and_results_are_folded_in(self):
+        row = _Row(
+            role="assistant",
+            tool_calls=[{"tool": "Bash", "args": {"command": "agnes facts search acme"}}],
+            parts=[
+                {
+                    "type": "tool",
+                    "tool": "Bash",
+                    "args": {"command": "agnes facts search acme"},
+                    "result": "Acme_Report.pdf",
+                }
+            ],
+        )
+        tool_calls: list = []
+        tool_results: list = []
+        extend_tool_history(row, tool_calls, tool_results)
+        assert tool_calls == [{"tool": "Bash", "args": {"command": "agnes facts search acme"}}]
+        assert tool_results == ["Acme_Report.pdf"]
+
+    def test_a_user_message_contributes_nothing(self):
+        """A user row carries no tool activity of its own — folding it in
+        must be a no-op, not an AttributeError on a field it never has."""
+        row = _Row(role="user", tool_calls=None, parts=None)
+        tool_calls: list = []
+        tool_results: list = []
+        extend_tool_history(row, tool_calls, tool_results)
+        assert tool_calls == []
+        assert tool_results == []
+
+    def test_several_messages_accumulate_in_order(self):
+        """A caller folding a whole session walks it oldest-first, one call
+        per message — accumulation, not replacement."""
+        first = _Row(role="assistant", tool_calls=[{"tool": "A", "args": {}}], parts=None)
+        second = _Row(role="assistant", tool_calls=[{"tool": "B", "args": {}}], parts=None)
+        tool_calls: list = []
+        tool_results: list = []
+        extend_tool_history(first, tool_calls, tool_results)
+        extend_tool_history(second, tool_calls, tool_results)
+        assert tool_calls == [{"tool": "A", "args": {}}, {"tool": "B", "args": {}}]
+
+    def test_a_turn_with_no_tool_calls_or_results_is_a_no_op(self):
+        """An assistant message that answered from context with no tool
+        activity of its own — the common follow-up shape this fix exists
+        for — must not blow up on `None` fields."""
+        row = _Row(role="assistant", tool_calls=None, parts=None)
+        tool_calls: list = []
+        tool_results: list = []
+        extend_tool_history(row, tool_calls, tool_results)
+        assert tool_calls == []
+        assert tool_results == []
+
+
+class TestToolHistoryAtOrBefore:
+    """TEAG-216, Devin Review round 3: the `after_id` delta fetch's seed must
+    cut at the SAME `(created_at, id)` boundary `list_messages` uses for
+    `after_id` itself — not at a position in `list_recent_messages`, which
+    orders by `created_at` alone and leaves a tie in whichever order the
+    database happens to return it."""
+
+    _T0 = datetime(2026, 1, 1, tzinfo=UTC)
+    _T1 = _T0 + timedelta(seconds=1)
+
+    def test_only_messages_at_or_before_the_cursor_are_folded_in(self):
+        cursor = _Row(role="assistant", id="m1", created_at=self._T0)
+        after = _Row(
+            role="assistant",
+            id="m2",
+            created_at=self._T1,
+            tool_calls=[{"tool": "Bash", "args": {"command": "later"}}],
+        )
+        calls, _results = tool_history_at_or_before("m1", [after, cursor])
+        assert calls == [], "a message strictly after the cursor must not seed the response"
+
+    def test_a_tied_timestamp_is_resolved_by_id_not_by_list_position(self):
+        """The exact shape Devin flagged: A (the cursor) and B share one
+        timestamp, A.id < B.id, so `list_messages` counts B as AFTER the
+        cursor (id breaks the tie) and returns it as part of `rows` — never
+        as part of the seed. `list_recent_messages` promises nothing about
+        which of A/B it lists first for that tie; the fix must get this
+        right in EITHER order it happens to hand back."""
+        cursor = _Row(role="assistant", id="a", created_at=self._T0)
+        tied_later = _Row(
+            role="assistant",
+            id="b",
+            created_at=self._T0,
+            tool_calls=[{"tool": "Bash", "args": {"command": "agnes facts search roadmap"}}],
+        )
+        for recent in ([tied_later, cursor], [cursor, tied_later]):
+            calls, _results = tool_history_at_or_before("a", recent)
+            assert calls == [], f"B (same timestamp, larger id) must never seed A's cutoff, got {recent!r} -> {calls!r}"
+
+    def test_the_cursor_itself_is_included(self):
+        cursor = _Row(
+            role="assistant",
+            id="m1",
+            created_at=self._T0,
+            tool_calls=[{"tool": "Bash", "args": {"command": "agnes facts search acme"}}],
+        )
+        calls, _results = tool_history_at_or_before("m1", [cursor])
+        assert calls == [{"tool": "Bash", "args": {"command": "agnes facts search acme"}}]
+
+    def test_an_unknown_cursor_seeds_nothing(self):
+        """`after_id` older than `list_recent_messages`'s own bound (a very
+        long chat) — the residual gap the cursor-paged export already has,
+        not a crash."""
+        calls, results = tool_history_at_or_before(
+            "not-in-here", [_Row(role="assistant", id="m1", created_at=self._T0)]
+        )
+        assert calls == []
+        assert results == []

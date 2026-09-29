@@ -165,11 +165,11 @@ _VERB_PATH_ALLOWLIST = frozenset(
         # Registry rebuild — fire-and-forget; rebuilds the extract + master
         # views once. Companion to register-table's defer_rebuild (bulk onboarding).
         "/api/admin/registry/rebuild",
-        # Fact-graph collection-stats summary rebuild (TCRD-296 synthesis
+        # Node-graph collection-stats summary rebuild (TCRD-296 synthesis
         # E.21) — same fire-and-forget recompute-in-place shape as the
         # registry rebuild directly above; "rebuild" isn't a state change on
         # a single addressable resource.
-        "/api/admin/facts/stats/rebuild",
+        "/api/admin/graph/stats/rebuild",
         # Store submission rescan — re-runs guardrail scan on an existing submission
         "/api/admin/store/submissions/{submission_id}/rescan",
         # Telemetry export — GET because it streams a report, not a resource collection
@@ -288,6 +288,12 @@ def test_delete_returns_204(spec):
 
 _CREATOR_POST_ALLOWLIST = frozenset(
     {
+        # Chat upload (TEAG-212): POST predates the sibling GET added for the
+        # cross-chat attach picker, and has shipped as 200 (the response
+        # names the on-disk path/table registration outcome, not a distinct
+        # resource id a client would GET back) since before this rule
+        # existed. GET on the same path lists the caller's own uploads.
+        "/api/chat/uploads",
         # Config upserts — update existing config, not create a new resource
         "/api/admin/server-config",
         "/api/sync/settings",

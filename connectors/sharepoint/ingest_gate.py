@@ -15,8 +15,8 @@ not "should not" (spec §1.2's ratified fork).
 
 Two call sites consume this module: the collection upload endpoint
 (``app/api/collections.py::upload_files``, before a single byte is stored)
-and the fact-graph ingest endpoint (``app/api/facts.py::facts_ingest``,
-before ``facts_repo().ingest_batch``).
+and the fact-graph ingest endpoint (``app/api/graph.py::facts_ingest``,
+before ``graph_repo().ingest_batch``).
 
 Matching semantics (locked, do not relax):
 

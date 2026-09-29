@@ -19,6 +19,7 @@ import pytest
 
 from src.observability.llm_context import LlmCallContext
 from src.observability.llm_record import build_record
+from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -43,13 +44,12 @@ def _row(**kw):
 
 @pytest.fixture
 def repo(pg_engine):
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     from src.repositories.llm_calls_pg import LlmCallsPgRepository
 

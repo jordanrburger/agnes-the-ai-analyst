@@ -1,7 +1,7 @@
 """Static-asset presence tests for the cloud-chat web UI (architect finding #3).
 
 `chat.html` and `admin_chat.html` reference `marked.min.js`,
-`highlight.min.js`, `highlight.min.css`, and `/static/css/admin.css`.
+`highlight.min.js` and `highlight.min.css`.
 None of them previously existed on disk — the chat page would throw
 `ReferenceError: marked is not defined` on first message render. These
 tests pin the vendored files in place so a future "clean the static dir"
@@ -107,12 +107,6 @@ def test_vendor_licenses_documented():
     assert "BSD-3" in text  # highlight.js
 
 
-def test_admin_css_present():
-    p = _CSS / "admin.css"
-    assert p.exists(), "admin.css missing — chat + admin pages won't style"
-    assert p.stat().st_size > 200
-
-
 # ---------------------------------------------------------------------------
 # Template integration — references resolve to real files
 # ---------------------------------------------------------------------------
@@ -147,14 +141,14 @@ def test_chat_html_references_resolve(api_client: TestClient, logged_in_user):
         assert on_disk.exists(), f"{href} referenced but not on disk at {on_disk}"
 
 
-def test_library_facts_section_js_present():
-    """The collection page's Facts section is fetched by this script after
+def test_library_graph_section_js_present():
+    """The collection page's graph section is fetched by this script after
     paint (`GET /library/{slug}/facts`). If the file goes missing — a
     "clean the static dir" sweep, a renamed path in the template — nothing
     throws: the placeholder simply sits there saying "Loading facts…"
     forever, and the section looks broken rather than absent. Pin it."""
-    p = _JS / "library_facts_section.js"
-    assert p.exists(), "library_facts_section.js missing — the Facts section would never load"
+    p = _JS / "library_graph_section.js"
+    assert p.exists(), "library_graph_section.js missing — the Facts section would never load"
     body = p.read_text()
     assert "facts-lazy" in body, "script no longer targets the placeholder container"
     assert "data-facts-url" in body, "script no longer reads the fragment URL off the placeholder"

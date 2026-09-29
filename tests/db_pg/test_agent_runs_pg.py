@@ -21,6 +21,7 @@ from pathlib import Path
 import pytest
 
 from src.repositories import agent_runs_pg
+from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -29,13 +30,12 @@ _T0 = datetime(2026, 9, 10, 2, 0, tzinfo=UTC)
 
 @pytest.fixture
 def repo(pg_engine):
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
     from src.repositories.agent_runs_pg import AgentRunsPgRepository
 
@@ -125,6 +125,36 @@ class TestClosingARun:
         # Derived in SQL from the row's own started_at — the caller does not
         # reliably know when the run was opened.
         assert row["duration_ms"] == 252_000
+
+    @pytest.mark.parametrize(
+        "outcome",
+        ["hello", "true", "123", "null", '{"a": 1}', "", 7, 3.5, True, False, 0, ["a", 1], {"n": None}],
+    )
+    def test_any_validated_json_value_reads_back_unchanged(self, repo, outcome):
+        """A schema-validated answer is ANY JSON value. The JSON column comes back
+        already decoded, so a string outcome must not be parsed a second time
+        (`"true"` -> True, `"hello"` -> None)."""
+        _open(repo, "run_1")
+        assert repo.close_run("run_1", "succeeded", outcome=outcome) is True
+        read = repo.get("run_1")["outcome_json"]
+        assert read == outcome
+        assert type(read) is type(outcome)
+
+    def test_an_outcome_the_column_cannot_store_does_not_keep_the_run_open(self, repo):
+        from app.chat.agent_run_close import close_run_with_outcome_fallback
+
+        _open(repo, "run_1")
+        # The premise: Postgres refuses a NUL inside a JSON string, and the failed
+        # UPDATE takes the terminal status down with it.
+        with pytest.raises(Exception):
+            repo.close_run("run_1", "succeeded", outcome="a\u0000b")
+        assert repo.get("run_1")["status"] == "queued"
+        # The fallback closes the run WITHOUT the outcome instead of stranding it.
+        assert close_run_with_outcome_fallback(repo.close_run, "run_1", "succeeded", outcome="a\u0000b", summary="done")
+        row = repo.get("run_1")
+        assert row["status"] == "succeeded"
+        assert row["summary"] == "done"
+        assert row["outcome_json"] is None
 
     def test_a_second_close_cannot_overwrite_a_committed_outcome(self, repo):
         # Four worker paths reach a terminal agent_response outcome, and a

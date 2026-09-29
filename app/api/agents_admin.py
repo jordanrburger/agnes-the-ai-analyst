@@ -45,8 +45,8 @@ from src.repositories import (
     RequiresPostgresBackend,
     access_token_repo,
     agent_artifacts_repo,
-    agent_execution_profiles_repo,
     agent_credentials_repo,
+    agent_execution_profiles_repo,
     agent_memories_repo,
     agent_runs_repo,
     agent_schedules_repo,
@@ -943,6 +943,33 @@ def _unbind_agent_prompt(agent_id: str) -> None:
         logger.exception("agent %s: prompt-binding cleanup failed", agent_id)
 
 
+def _clear_artifact_chat_pins(agent_id: str) -> None:
+    """Unpin a deleted agent from every artifact whose ``chat_agent_id`` names
+    it (Ask Agnes, spec §5.2: "cleared automatically if the agent is
+    deleted"). ``artifacts.chat_agent_id`` carries no FK — agents are soft-
+    deleted — so nothing else ever clears it, and a stale pin would make the
+    companion refuse every session on that artifact for an agent nobody can
+    see any more.
+
+    Best-effort in BOTH directions, unlike the row cascades above: the
+    artifacts tables are Postgres-only (typed ``RequiresPostgresBackend`` on a
+    DuckDB instance, where nothing was ever pinned), and a real failure is
+    logged rather than raised — the pin is a display/behaviour preference,
+    not the agent's own data, and the delete above has already committed.
+    """
+    from src.repositories import artifacts_repo
+
+    try:
+        cleared = artifacts_repo().clear_chat_agent(agent_id)
+    except RequiresPostgresBackend:
+        return
+    except Exception:
+        logger.warning("agent.delete cascade: artifact chat-agent unpin failed for %s", agent_id, exc_info=True)
+        return
+    if cleared:
+        logger.info("agent.delete cascade: unpinned agent %s from %d artifact(s)", agent_id, cleared)
+
+
 def _cascade_delete_agent_resources(agent_id: str) -> None:
     """Delete standing resources owned by a just-deleted agent: outbound
     webhook registrations (C14, agent-api V1b Task 8), harvested sandbox
@@ -1026,6 +1053,8 @@ def _cascade_delete_agent_resources(agent_id: str) -> None:
         agent_triggers_repo().delete_for_agent(agent_id)
     except RequiresPostgresBackend:
         pass
+
+    _clear_artifact_chat_pins(agent_id)
 
     # The execution profile (0151_agent_execution_profiles) dies with the
     # agent too. Its FK cascades only on a HARD delete and agents are

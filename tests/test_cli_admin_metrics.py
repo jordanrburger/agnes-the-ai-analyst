@@ -1,6 +1,6 @@
 """Tests for `agnes admin metrics {import,export,validate}`."""
 
-from typer.testing import CliRunner
+from tests._cli import CliRunner
 
 # CI-safety: Typer/rich emits ANSI escapes in --help output. Strip before asserts.
 _ANSI_RE = __import__("re").compile(r"\x1b\[[0-9;]*m")

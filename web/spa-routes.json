@@ -7,7 +7,16 @@
       "chrome": "admin",
       "guard": "knowledge_digests",
       "admin": true,
-      "stylesheets": ["css/icon_btn.css"]
+      "stylesheets": ["css/icon_btn.css", "css/knowledge_digests.css"]
+    },
+    {
+      "path": "/admin/data-packages/{package_id}",
+      "spa": true,
+      "title": "Data package",
+      "chrome": "admin",
+      "admin": true,
+      "entity": "data_package",
+      "stylesheets": ["css/section_card.css", "css/admin_package_detail.css"]
     }
   ]
 }

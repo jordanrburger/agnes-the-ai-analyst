@@ -12,6 +12,8 @@ path is one case; the ways it can be wrong are the rest.
 
 from __future__ import annotations
 
+from typing import ClassVar
+
 import pytest
 
 from app.chat.sources import (
@@ -185,8 +187,13 @@ class TestTheManagerFeedsTheVerdictRealToolCalls:
         # into the buffer accumulation below it (`"tool_call"`), and the
         # comments in between are load-bearing prose that grows. Sized with
         # room rather than to the byte, so a paragraph added next to the
-        # stamp fails the invariant it breaks and not this slice.
-        return src[i : i + 6000]
+        # stamp fails the invariant it breaks and not this slice. Bumped from
+        # 6000 for the prior-session tool history fold (TEAG-216), which
+        # reads `self._repo.list_messages` before the verdict is computed.
+        # Bumped again to 11000 for the artifact sources + conversation strip
+        # stamp (#2983) and its co-session identity note, which sit between
+        # the verdict and the fan-out.
+        return src[i : i + 11000]
 
     def test_the_verdict_is_fed_from_the_turn_buffer(self):
         block = self._stamp_block()
@@ -243,6 +250,51 @@ class TestTheManagerFeedsTheVerdictRealToolCalls:
         src = self.SOURCE.read_text(encoding="utf-8")
         assert 'tool_calls=frame.get("tool_calls")' in src
         assert src.index('frame["tool_calls"] =') < src.index('tool_calls=frame.get("tool_calls")')
+
+    def test_an_earlier_turns_activity_is_folded_in_before_the_verdict_is_computed(self):
+        """TEAG-216: this turn's own buffer is not the whole record — a
+        follow-up answered from context, with no new tool call, must still
+        see what an EARLIER turn in this chat ran, read before
+        `append_message` persists this one further down, so none of it is
+        this turn — and it must be folded in before `sources_verdict` runs,
+        or the fold arrives too late to matter for this message.
+
+        `list_recent_messages`, NOT `list_messages`: Devin Review on this PR
+        caught that `list_messages`'s oldest-first slice returns the OLDEST
+        500 rows of a long chat, nowhere near this turn — the fold would
+        pull in ancient history and miss every turn that actually precedes
+        this one."""
+        block = self._stamp_block()
+        assert "self._repo.list_recent_messages(live.chat_id)" in block, (
+            "the live path must read this chat's RECENT prior messages before judging a citation, "
+            "not the oldest slice `list_messages` would give a long chat"
+        )
+        assert "extend_tool_history(" in block, "one fold function, shared with the reload path"
+        assert block.index("self._repo.list_recent_messages(live.chat_id)") < block.index('frame["sources"] ='), (
+            "prior activity must be gathered before the verdict is computed, not after"
+        )
+
+    def test_artifact_sources_and_roles_are_stamped_after_the_verdict_and_before_the_fan_out(self):
+        """#2983: the artifact chips and the conversation strip are derived
+        from the same `parts` the verdict is judged on, resolved for the
+        session owner, and stamped on the SAME frame before `_broadcast` —
+        so every sink, and a later reload, see one answer."""
+        src = self.SOURCE.read_text(encoding="utf-8")
+        i = src.index('frame["sources"] = sources_verdict(')
+        j = src.index("await self._broadcast(live, frame)", i)
+        block = src[i:j]
+        assert 'attach_artifact_sources(frame["sources"], turn_parts, identity, cache=cache)' in block
+        assert 'frame["artifacts"] = conversation_artifacts(' in block
+        assert "prior_parts" in block, "the strip is the whole conversation, not this turn alone"
+        assert "profile_subject_id" in block, "the session's own subject is listed as discussed"
+        # Review on PR E / Devin on #3017: one frame reaches every sink, so
+        # the artifacts resolve for the SESSION'S identity — the co-drive
+        # intersection, a scoped agent's authority — never the owner alone;
+        # `content_principal` answers the owner only for a plain solo
+        # session, and an unresolvable identity delivers nothing.
+        assert "content_principal(session_row, owner) if owner else None" in block
+        assert "is_co_session" not in block, "every narrowed session kind, not only co-sessions"
+        assert "if identity is not None:" in block
 
 
 class TestPushSinksDoNotShowTheRawFence:
@@ -514,8 +566,8 @@ class TestADocumentIsProvenanceNotAnAssumption:
     # could not build, and the feature shipped unable to verify a document
     # cited by name. See `TestADocumentIsNamedByTheToolOutputNotTheCall`.
     FACT_CALLS = [
-        {"tool": "Bash", "args": {"command": "agnes facts claims engagement:acme-rapid-roadmap"}},
-        {"tool": "Bash", "args": {"command": "agnes facts search engagement acme"}},
+        {"tool": "Bash", "args": {"command": "agnes graph claims engagement:acme-rapid-roadmap"}},
+        {"tool": "Bash", "args": {"command": "agnes graph search engagement acme"}},
     ]
     FACT_RESULTS = ["1. Acme_Rapid_Roadmap_Week_2_Deliverable.pdf — engagement:acme-rapid-roadmap"]
 
@@ -541,7 +593,7 @@ class TestADocumentIsProvenanceNotAnAssumption:
         assert [c.ref for c in v.unverified] == ["Never_Read_This.pdf"]
 
     def test_a_fact_graph_subject_id_verifies_as_a_document(self):
-        """`agnes facts claims` is addressed by subject id, so that id — not a
+        """`agnes graph claims` is addressed by subject id, so that id — not a
         filename — is often the most precise thing the answer can cite."""
         v = verdict(_answer("document: engagement:acme-rapid-roadmap"), self.FACT_CALLS)
         assert v.claims[0].verified is True
@@ -656,7 +708,7 @@ class TestADocumentIsNamedByTheToolOutputNotTheCall:
     the result (`app/chat/message_parts.py::parts_to_tool_calls`). That is
     the right record for a `table:` — a table name is an INPUT: it is in the
     SQL the agent wrote. A document's name is an OUTPUT: no fact tool takes a
-    filename argument (`fact_search` takes a query, `fact_claims` a subject
+    filename argument (`graph_search` takes a query, `graph_claims` a subject
     id), so the file is named for the first time in the tool's own result.
     Checked against arguments alone, a document cited by filename could not
     verify on any turn, at any peeling.
@@ -673,8 +725,8 @@ class TestADocumentIsNamedByTheToolOutputNotTheCall:
     # projection never puts one — so its happy path passed on a haystack the
     # live path could not build.
     CALLS = [
-        {"tool": "Bash", "args": {"command": "agnes facts search engagement acme"}},
-        {"tool": "Bash", "args": {"command": "agnes facts claims engagement:acme-rapid-roadmap"}},
+        {"tool": "Bash", "args": {"command": "agnes graph search engagement acme"}},
+        {"tool": "Bash", "args": {"command": "agnes graph claims engagement:acme-rapid-roadmap"}},
     ]
     RESULTS = [
         "1. Acme_Rapid_Roadmap_Week_2_Deliverable.pdf — engagement:acme-rapid-roadmap",
@@ -780,7 +832,7 @@ class TestTheVerdictReadsTheSameTurnTheReaderSees:
                 "type": "tool_call",
                 "tool_use_id": "c1",
                 "tool": "Bash",
-                "args": {"command": "agnes facts search engagement acme"},
+                "args": {"command": "agnes graph search engagement acme"},
                 "frame_seq": 2,
             },
             {
@@ -955,3 +1007,65 @@ class TestAGlossaryTermIsEvidenceNotAnAssumption:
             fence = section[section.index("```sources") :]
             fence = fence[: fence.index("```", 3)]
             assert "glossary:" in fence, f"{name}'s example does not show a glossary line"
+
+
+class TestAnArtifactIsAClaimKind:
+    """#2983: an answer built from an artifact cited it as an opaque id in
+    inline code and the row read "none declared". The derived claim
+    (``app/chat/artifact_sources.py``) is the fix; this is the vocabulary
+    side — a model that DOES write ``artifact: <ref>`` is parsed and checked
+    rather than ignored, and the kind stays out of ``VERIFIABLE_KINDS`` so
+    the citation panel and the next-actions memory keep their contract."""
+
+    READ_CALLS: ClassVar[list[dict]] = [
+        {"tool": "mcp__agnes__artifact_read", "args": {"artifact_id": "shr_1", "version": 2}},
+    ]
+    READ_RESULTS: ClassVar[list[str]] = [
+        '{"artifact_id": "art1", "version": 2, "title": "Infra cost, last 6 months", "content": "…"}'
+    ]
+
+    def test_an_artifact_line_parses(self):
+        (c,) = parse_claims("artifact: `shr_1`")
+        assert c == SourceClaim(kind="artifact", ref="shr_1")
+
+    def test_an_artifact_cited_by_the_ref_the_call_used_verifies(self):
+        v = verdict(_answer("artifact: shr_1"), self.READ_CALLS, self.READ_RESULTS)
+        assert [(c.kind, c.verified) for c in v.claims] == [("artifact", True)]
+
+    def test_an_artifact_cited_by_its_title_is_not_verified_by_a_result(self):
+        """Review on PR E: substring containment over every tool RESULT let
+        an `artifact_list` result verify any listed title (and `artifact:
+        a` verify against anything). A declared line is checked against
+        the ARGUMENTS of artifact tool calls only — the ids and share ids
+        the agent actually passed — with a floor on the ref's length."""
+        v = verdict(_answer("artifact: Infra cost, last 6 months"), self.READ_CALLS, self.READ_RESULTS)
+        assert v.claims[0].verified is False
+
+    def test_a_tiny_ref_never_verifies(self):
+        calls = [{"tool": "mcp__agnes__artifact_read", "args": {"artifact_id": "a"}}]
+        v = verdict(_answer("artifact: a"), calls, ['{"data": [{"title": "a"}]}'])
+        assert v.claims[0].verified is False
+
+    def test_a_listing_result_verifies_nothing(self):
+        calls = [{"tool": "mcp__agnes__artifact_list", "args": {"q": "shr_1"}}]
+        v = verdict(_answer("artifact: shr_1"), calls, ['{"data": [{"share_id": "shr_1"}]}'])
+        assert v.claims[0].verified is False
+
+    def test_a_cli_read_verifies_the_ref_it_was_given(self):
+        calls = [{"tool": "Bash", "args": {"command": "agnes artifact read shr_1 --version 2"}}]
+        v = verdict(_answer("artifact: shr_1"), calls, [])
+        assert v.claims[0].verified is True
+
+    def test_an_artifact_nothing_read_is_unverified(self):
+        v = verdict(_answer("artifact: shr_other"), self.READ_CALLS, self.READ_RESULTS)
+        assert v.claims[0].verified is False
+
+    def test_the_kind_is_derived_not_verifiable(self):
+        from app.chat.sources import CLAIM_KINDS, DERIVED_KINDS, VERIFIABLE_KINDS
+
+        assert "artifact" in DERIVED_KINDS and "artifact" not in VERIFIABLE_KINDS
+        assert CLAIM_KINDS == VERIFIABLE_KINDS | DERIVED_KINDS | {"assumption"}
+
+    def test_an_artifact_claim_keeps_the_three_key_wire_shape(self):
+        v = verdict(_answer("artifact: shr_1"), self.READ_CALLS, self.READ_RESULTS)
+        assert v.to_dict()["claims"] == [{"kind": "artifact", "ref": "shr_1", "verified": True}]

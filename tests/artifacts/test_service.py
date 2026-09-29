@@ -458,6 +458,55 @@ def test_html_without_a_markdown_source_stores_no_second_copy(svc, store):
 # -- settings, visibility, password, rotation ----------------------------
 
 
+@pytest.mark.parametrize("kind", ["agent", "co-session", "viewer"])
+def test_a_restricted_principal_never_chooses_the_reminder_agent_even_as_owner(svc, monkeypatch, kind):
+    """Devin 4113370452: the reminder agent later runs as the HUMAN owner, so
+    only that person (or an admin) may set or change it. A restricted
+    principal — even one at ``owner`` level on an artifact it published —
+    gets ``403 agent_owner_only``; re-sending the stored value stays open."""
+    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+    from src.artifacts.service import ArtifactsService
+
+    monkeypatch.setattr(ArtifactsService, "_resolve_reminder_agent", staticmethod(lambda owner, ref: f"agt-{ref}"))
+    pub = _create(svc)
+    principal = {
+        "agent": lambda: AgentPrincipal(
+            session_id="s1",
+            agent_id="a1",
+            owner_user_id="u1",
+            owner_email="u1@example.com",
+            intersection={},
+            caller_user_id="u1",
+            caller_email="u1@example.com",
+        ),
+        "co-session": lambda: SessionPrincipal(
+            session_id="s2", participant_user_ids=["u1"], participant_emails=["u1@example.com"], intersection={}
+        ),
+        "viewer": lambda: DataAppViewerPrincipal(
+            slug="app",
+            app_id="app-1",
+            owner_user_id="u1",
+            owner_email="u1@example.com",
+            viewer_user_id="u1",
+            viewer_email="u1@example.com",
+            intersection={},
+        ),
+    }[kind]()
+    actor = {"id": "u1", "agent_id": "a1", "principal": principal, "level": "owner"}
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=actor, artifact_id=pub["id"], expiry_reminder_agent_id="bot")
+    assert exc.value.code == "agent_owner_only" and exc.value.status == 403
+    # The human owner may; afterwards the principal may re-send, not clear.
+    assert (
+        svc.update_settings(actor=U1, artifact_id=pub["id"], expiry_reminder_agent_id="bot")["expiry_reminder_agent_id"]
+        == "agt-bot"
+    )
+    svc.update_settings(actor=actor, artifact_id=pub["id"], expiry_reminder_agent_id="bot")
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=actor, artifact_id=pub["id"], expiry_reminder_agent_id=None)
+    assert exc.value.code == "agent_owner_only"
+
+
 def test_update_settings_validates_and_refuses_unknown_fields(svc):
     pub = _create(svc)
     updated = svc.update_settings(
@@ -476,6 +525,248 @@ def test_update_settings_validates_and_refuses_unknown_fields(svc):
     with pytest.raises(ArtifactError) as exc:
         svc.update_settings(actor=U1, artifact_id=pub["id"], status="trashed")
     assert exc.value.code == "invalid_content"
+
+
+# -- reader-menu per-item deny-list (migration 0173) ----------------------
+
+
+def test_create_defaults_reader_menu_hidden_to_empty(svc):
+    pub = _create(svc)
+    assert pub["reader_menu_hidden"] == []
+
+
+def test_create_accepts_reader_menu_hidden(svc):
+    pub = _create(svc, reader_menu_hidden=["markdown", "versions"])
+    # Canonical order (``READER_MENU_ITEMS`` order), not input order.
+    assert pub["reader_menu_hidden"] == ["versions", "markdown"]
+
+
+def test_update_settings_round_trips_reader_menu_hidden_in_canonical_order(svc):
+    pub = _create(svc)
+    updated = svc.update_settings(actor=U1, artifact_id=pub["id"], reader_menu_hidden=["markdown", "versions"])
+    assert updated["reader_menu_hidden"] == ["versions", "markdown"]
+    fetched = svc.repo.get(pub["id"])
+    assert fetched["reader_menu_hidden"] == ["versions", "markdown"]
+    # Clearing back to the empty list (show everything) round-trips too.
+    cleared = svc.update_settings(actor=U1, artifact_id=pub["id"], reader_menu_hidden=[])
+    assert cleared["reader_menu_hidden"] == []
+
+
+def test_update_settings_refuses_an_unknown_reader_menu_item(svc):
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], reader_menu_hidden=["not_a_real_item"])
+    assert exc.value.code == "invalid_reader_menu_item"
+    assert exc.value.status == 422
+
+
+# -- "Ask Agnes" chat settings (migration 0170, spec §5.2) ----------------
+
+
+@pytest.fixture
+def agents(pg_engine, monkeypatch):
+    """Real agents on the test Postgres, reachable through the factory the
+    service resolves a ``chat_agent_id`` with."""
+    from src.repositories.agents_pg import AgentsPgRepository
+
+    repo = AgentsPgRepository(pg_engine)
+    monkeypatch.setattr("src.repositories.agents_repo", lambda: repo, raising=False)
+    repo.create(id="agt-u1", owner_user_id="u1", name="Mine", slug="mine")
+    repo.create(id="agt-u2", owner_user_id="u2", name="Theirs", slug="theirs")
+    return repo
+
+
+@pytest.fixture
+def chat_switch_on(monkeypatch):
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+
+
+U2_EDITOR = {"id": "u2", "level": "manage"}
+
+
+@pytest.mark.parametrize(
+    "fields",
+    [{"chat_enabled": True}, {"chat_enabled": False}, {"chat_agent_id": "mine"}, {"chat_agent_id": None}],
+)
+def test_chat_settings_are_refused_while_the_instance_switch_is_off(svc, monkeypatch, fields):
+    """``artifacts.chat.enabled`` gates the whole feature, read on every call:
+    with it off, neither chat setting can be written — not even "off"/"clear",
+    so the stored row never moves while the feature is dark."""
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], **fields)
+    assert exc.value.code == "artifact_chat_disabled" and exc.value.status == 409
+    row = svc.repo.get(pub["id"])
+    assert row["chat_enabled"] is False and row["chat_agent_id"] is None
+
+
+def test_an_editor_may_turn_chat_on_and_off(svc, chat_switch_on):
+    pub = _create(svc)
+    svc.update_settings(actor=U2_EDITOR, artifact_id=pub["id"], chat_enabled=True)
+    assert svc.repo.get(pub["id"])["chat_enabled"] is True
+    svc.update_settings(actor=U2_EDITOR, artifact_id=pub["id"], chat_enabled=0)
+    assert svc.repo.get(pub["id"])["chat_enabled"] is False
+
+
+def test_chat_agent_id_pins_an_agent_the_setting_user_owns_by_slug_or_id(svc, chat_switch_on, agents):
+    pub = _create(svc)
+    svc.update_settings(actor=U2_EDITOR, artifact_id=pub["id"], chat_agent_id="theirs")
+    assert svc.repo.get(pub["id"])["chat_agent_id"] == "agt-u2"
+    svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id="agt-u1")
+    assert svc.repo.get(pub["id"])["chat_agent_id"] == "agt-u1"
+    svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id=None)
+    assert svc.repo.get(pub["id"])["chat_agent_id"] is None
+
+
+def test_chat_agent_id_refuses_an_agent_the_setting_user_does_not_own(svc, chat_switch_on, agents):
+    """Ownership, not runnability: an agent granted to the setter (or owned
+    by the artifact's owner) does not qualify — ``403 chat_agent_not_owned``."""
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U2_EDITOR, artifact_id=pub["id"], chat_agent_id="agt-u1")
+    assert exc.value.code == "chat_agent_not_owned" and exc.value.status == 403
+    # The artifact's owner naming the Editor's agent by id is refused the same way.
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id="agt-u2")
+    assert exc.value.code == "chat_agent_not_owned" and exc.value.status == 403
+    assert svc.repo.get(pub["id"])["chat_agent_id"] is None
+
+
+@pytest.mark.parametrize("ref", ["no-such-agent", "", "   ", 42])
+def test_chat_agent_id_refuses_an_agent_that_does_not_resolve(svc, chat_switch_on, agents, ref):
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id=ref)
+    assert exc.value.code == "invalid_chat_agent" and exc.value.status == 422
+
+
+def test_chat_agent_id_refuses_a_soft_deleted_agent(svc, chat_switch_on, agents):
+    agents.soft_delete("agt-u1")
+    pub = _create(svc)
+    for ref in ("mine", "agt-u1"):
+        with pytest.raises(ArtifactError) as exc:
+            svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id=ref)
+        assert exc.value.code == "invalid_chat_agent" and exc.value.status == 422
+
+
+def test_chat_agent_id_refuses_the_scratch_preview_agent(svc, chat_switch_on, agents):
+    """The template builder's hidden ``status='scratch'`` agent is owned by the
+    person, but its instructions are rewritten on every preview — a pin to it
+    would silently change meaning, so it is not a pinnable agent."""
+    agents.create(id="agt-scratch", owner_user_id="u1", name="Preview", slug="preview", status="scratch")
+    pub = _create(svc)
+    for ref in ("preview", "agt-scratch"):
+        with pytest.raises(ArtifactError) as exc:
+            svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id=ref)
+        assert exc.value.code == "invalid_chat_agent" and exc.value.status == 422
+    assert svc.repo.get(pub["id"])["chat_agent_id"] is None
+
+
+def test_an_agent_deleted_while_the_pin_is_written_leaves_no_stale_pin(svc, chat_switch_on, agents):
+    """The pin is resolved, then written in a separate statement. An agent
+    delete (and its cascade unpin) that commits in between must not leave the
+    row naming a deleted agent: the service re-checks after its write."""
+    pub = _create(svc)
+    write = svc._write_settings
+
+    def delete_then_write(*args, **kwargs):
+        agents.soft_delete("agt-u1")
+        assert svc.repo.clear_chat_agent("agt-u1") == 0  # the cascade ran before our write
+        return write(*args, **kwargs)
+
+    svc._write_settings = delete_then_write
+    svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id="mine")
+    assert svc.repo.get(pub["id"])["chat_agent_id"] is None
+
+
+@pytest.mark.parametrize("kind", ["agent", "co-session", "viewer"])
+def test_a_restricted_principal_never_pins_the_chat_agent(svc, chat_switch_on, agents, kind):
+    """Same rule as the reminder agent: an agent / co-session / data-app
+    viewer principal is not a person who owns agents, so it may neither set
+    nor clear the pin — even at ``owner`` level. ``chat_enabled`` stays open
+    to it like every other plain toggle."""
+    from app.auth.session_principal import AgentPrincipal, DataAppViewerPrincipal, SessionPrincipal
+
+    pub = _create(svc)
+    principal = {
+        "agent": lambda: AgentPrincipal(
+            session_id="s1",
+            agent_id="agt-u1",
+            owner_user_id="u1",
+            owner_email="u1@example.com",
+            intersection={},
+            caller_user_id="u1",
+            caller_email="u1@example.com",
+        ),
+        "co-session": lambda: SessionPrincipal(
+            session_id="s2", participant_user_ids=["u1"], participant_emails=["u1@example.com"], intersection={}
+        ),
+        "viewer": lambda: DataAppViewerPrincipal(
+            slug="app",
+            app_id="app-1",
+            owner_user_id="u1",
+            owner_email="u1@example.com",
+            viewer_user_id="u1",
+            viewer_email="u1@example.com",
+            intersection={},
+        ),
+    }[kind]()
+    actor = {"id": "u1", "agent_id": "agt-u1", "principal": principal, "level": "owner"}
+    for ref in ("mine", None):
+        with pytest.raises(ArtifactError) as exc:
+            svc.update_settings(actor=actor, artifact_id=pub["id"], chat_agent_id=ref)
+        assert exc.value.code == "chat_agent_not_owned" and exc.value.status == 403
+    svc.update_settings(actor=actor, artifact_id=pub["id"], chat_enabled=True)
+    assert svc.repo.get(pub["id"])["chat_enabled"] is True
+
+
+def test_chat_settings_are_returned_with_availability_and_the_agent_name(svc, chat_switch_on, agents, monkeypatch):
+    """The surfaces release (spec §5.2): every returned artifact carries
+    ``chat_enabled`` and ``chat_agent_id`` as stored, ``chat_agent_name``
+    resolved server-side (an Editor who does not own the pinned agent
+    cannot look it up), and ``chat_available`` — the instance switch AND
+    the artifact's opt-in, so a reader-side surface needs one flag."""
+    pub = _create(svc)
+    fresh = svc._decorated(svc.repo.get(pub["id"]))
+    assert fresh["chat_enabled"] is False and fresh["chat_available"] is False
+    assert fresh["chat_agent_id"] is None and fresh["chat_agent_name"] is None
+
+    out = svc.update_settings(actor=U1, artifact_id=pub["id"], chat_enabled=True, chat_agent_id="mine")
+    assert out["chat_enabled"] is True and out["chat_available"] is True
+    assert out["chat_agent_id"] == "agt-u1" and out["chat_agent_name"] == "Mine"
+
+    # The switch is read per call: off, the row is unchanged but nothing is
+    # usable right now.
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    dark = svc._decorated(svc.repo.get(pub["id"]))
+    assert dark["chat_enabled"] is True and dark["chat_available"] is False
+
+
+def test_chat_agent_name_is_null_when_the_pinned_agent_is_gone(svc, chat_switch_on, agents):
+    """A stale pin (the agent was deleted and the cascade missed, or the
+    agents table is unreadable) shows no name rather than failing the
+    artifact read; the id stays so a manager can still clear it."""
+    pub = _create(svc)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], chat_agent_id="mine")
+    agents.soft_delete("agt-u1")
+    out = svc._decorated(svc.repo.get(pub["id"]))
+    assert out["chat_agent_id"] == "agt-u1" and out["chat_agent_name"] is None
+
+
+def test_clear_chat_agent_unpins_every_artifact_naming_that_agent(svc, chat_switch_on, agents):
+    """The repository half of the agent-delete cascade: the pin is FK-less,
+    so this is what clears it — only where it equals the id, and it says how
+    many rows moved."""
+    a, b, c = _create(svc), _create(svc), _create(svc)
+    svc.update_settings(actor=U1, artifact_id=a["id"], chat_agent_id="mine")
+    svc.update_settings(actor=U1, artifact_id=b["id"], chat_agent_id="mine")
+    svc.update_settings(actor=U2_EDITOR, artifact_id=c["id"], chat_agent_id="theirs")
+    assert svc.repo.clear_chat_agent("agt-u1") == 2
+    assert svc.repo.get(a["id"])["chat_agent_id"] is None
+    assert svc.repo.get(b["id"])["chat_agent_id"] is None
+    assert svc.repo.get(c["id"])["chat_agent_id"] == "agt-u2"
+    assert svc.repo.clear_chat_agent("agt-u1") == 0
 
 
 def test_final_can_be_reopened_and_then_accepts_versions_again(svc):
@@ -579,6 +870,106 @@ def test_trash_restore_round_trip(svc):
     with pytest.raises(ArtifactError) as exc:
         svc.restore(actor=U1, artifact_id=pub["id"])
     assert exc.value.code == "invalid_state"
+
+
+# -- expiry lifecycle (Task 10) ------------------------------------------
+
+
+def test_expiry_refused_on_draft(svc):
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], expires_at="2026-12-31")
+    assert exc.value.code == "expiry_requires_final" and exc.value.status == 422
+
+
+def test_final_and_expiry_in_one_request(svc):
+    from datetime import UTC
+
+    pub = _create(svc)
+    updated = svc.update_settings(actor=U1, artifact_id=pub["id"], status="final", expires_at="2026-12-31")
+    assert updated["status"] == "final"
+    assert updated["expires_at"].astimezone(UTC).isoformat() == "2027-01-01T00:00:00+00:00"
+
+
+def test_reopen_clears_expiry(svc):
+    pub = _create(svc)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], status="final", expires_at="2026-12-31")
+    reopened = svc.update_settings(actor=U1, artifact_id=pub["id"], status="draft")
+    assert reopened["status"] == "draft" and reopened["expires_at"] is None
+
+
+def test_trash_clears_expiry(svc):
+    pub = _create(svc)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], status="final", expires_at="2026-12-31")
+    trashed = svc.trash(actor=U1, artifact_id=pub["id"])
+    assert trashed["status"] == "trashed" and trashed["expires_at"] is None
+
+
+def test_restore_leaves_no_expiry(svc):
+    pub = _create(svc)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], status="final", expires_at="2026-12-31")
+    svc.trash(actor=U1, artifact_id=pub["id"])
+    restored = svc.restore(actor=U1, artifact_id=pub["id"])
+    assert restored["status"] == "draft" and restored["expires_at"] is None
+
+
+def test_parse_expiry_date_only_is_next_day_utc():
+    from src.artifacts.service import parse_expiry
+
+    assert parse_expiry("2026-12-31").isoformat() == "2027-01-01T00:00:00+00:00"
+
+
+def test_explicit_none_clears_omitted_keeps(svc):
+    pub = _create(svc)
+    svc.update_settings(actor=U1, artifact_id=pub["id"], status="final", expires_at="2026-12-31")
+    kept = svc.update_settings(actor=U1, artifact_id=pub["id"], title="Still final")
+    assert kept["expires_at"] is not None
+    cleared = svc.update_settings(actor=U1, artifact_id=pub["id"], expires_at=None)
+    assert cleared["expires_at"] is None
+    assert cleared["status"] == "final"
+
+
+# -- presentation mode (fix round 2) -------------------------------------
+
+
+def test_presentation_defaults_to_available(svc):
+    pub = _create(svc)
+    assert pub["presentation"] == "available"
+
+
+def test_an_author_deck_opens_as_a_presentation_by_default(svc):
+    deck = '<section class="slide"><h1>A</h1></section><section class="slide"><h1>B</h1></section>'
+    pub = _create(svc, content={"html": deck})
+    assert pub["presentation"] == "start"
+
+
+def test_a_later_version_never_changes_the_presentation_setting(svc):
+    pub = _create(svc)
+    deck = '<section class="slide">A</section><section class="slide">B</section>'
+    svc.submit_version(
+        actor=U1,
+        artifact_id=pub["id"],
+        content={"html": deck},
+        note=None,
+        base_version=1,
+        title=None,
+        design_system_ref=None,
+    )
+    assert svc.repo.get(pub["id"])["presentation"] == "available"
+
+
+@pytest.mark.parametrize("mode", ["off", "available", "start"])
+def test_presentation_set_each_value(svc, mode):
+    pub = _create(svc)
+    updated = svc.update_settings(actor=U1, artifact_id=pub["id"], presentation=mode)
+    assert updated["presentation"] == mode
+
+
+def test_presentation_invalid_value_is_422(svc):
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], presentation="weird")
+    assert exc.value.code == "invalid_presentation" and exc.value.status == 422
 
 
 def test_purge_deletes_the_rows_and_queues_every_blob_in_one_go(svc, store):
@@ -964,6 +1355,32 @@ def test_the_export_counter_is_charged_only_for_a_named_client(make_svc):
     assert exc.value.code == "quota_exceeded"
     svc.export_markdown(pub["id"], client_key="5.6.7.8")
     svc.export_markdown(pub["id"])  # unmetered without a client key
+
+
+def test_charge_export_shares_the_export_counter(make_svc):
+    """``charge_export`` is the counter ``export_markdown`` charges — one
+    budget per artifact per client, whichever surface spends it."""
+    svc = make_svc(limits=_limits(max_exports_per_hour=1))
+    pub = _create(svc, content={"markdown": "# Hello\n"})
+    svc.charge_export(pub["id"], "u-9")
+    with pytest.raises(ArtifactError) as exc:
+        svc.export_markdown(pub["id"], client_key="u-9")
+    assert exc.value.code == "quota_exceeded"
+
+
+def test_charge_export_once_per_key_charges_one_unit_per_key_per_hour(make_svc):
+    svc = make_svc(limits=_limits(max_exports_per_hour=2))
+    pub = _create(svc, content={"markdown": "# Hello\n"})
+    svc.charge_export(pub["id"], "u-9", once_per="v1:agent")
+    svc.charge_export(pub["id"], "u-9", once_per="v1:agent")  # a second page: free
+    svc.charge_export(pub["id"], "u-9", once_per="v2:agent")  # another version: charged
+    with pytest.raises(ArtifactError) as exc:
+        svc.charge_export(pub["id"], "u-9", once_per="v1:source")
+    assert exc.value.code == "quota_exceeded"
+    # A refused charge leaves no dedup mark behind: the same read is refused
+    # again, never served free on the retry.
+    with pytest.raises(ArtifactError):
+        svc.charge_export(pub["id"], "u-9", once_per="v1:source")
 
 
 # -- design-system provenance -------------------------------------------

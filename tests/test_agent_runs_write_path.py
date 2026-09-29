@@ -591,3 +591,170 @@ class TestABindingThatDidNotHappenIsNotPretendedAway:
         runtime._bind_run_to_job("run_1", "job_1")
         assert reconciled == ["job_1"]
         assert closed == []
+
+
+class TestTheValidatedAnswerReachesOutcomeJson:
+    """The point of `response_format` on a schedule (Part A) is a durable
+    outcome a LATER scheduled run can read back via `GET /api/v1/agents/
+    {slug}/runs/{run_id}`. `_run_agent_response` (app/worker/kinds.py)
+    already validates the final answer against `response_format` and folds
+    the parsed object into its own result as `result["parsed"]` on success —
+    this is the read-back half: `close_agent_run_for_job` must persist that
+    into `agent_runs.outcome_json`, and must never persist an unvalidated
+    or invalid shape."""
+
+    def _closed(self, monkeypatch):
+        import src.repositories as repositories
+
+        calls: list[dict] = []
+
+        class FakeRepo:
+            def close_by_job_id(self, job_id, status, **kw):
+                calls.append({"job_id": job_id, "status": status, **kw})
+                return True
+
+        monkeypatch.setattr(repositories, "agent_runs_repo", lambda: FakeRepo())
+        return calls
+
+    def test_a_validated_answer_is_persisted_as_the_outcome(self, monkeypatch):
+        from app.chat.agent_run_close import close_agent_run_for_job
+
+        calls = self._closed(monkeypatch)
+        close_agent_run_for_job(
+            {"id": "job_1", "kind": "agent_response"},
+            "completed",
+            result={
+                "answer": '{"summary": "ok"}',
+                "session_id": "sess_1",
+                "usage": {"input": 10, "output": 5},
+                "timed_out": False,
+                "parsed": {"summary": "ok"},
+            },
+        )
+        assert calls[0]["status"] == "succeeded"
+        assert calls[0]["outcome"] == {"summary": "ok"}
+
+    def test_a_run_flagged_needs_attention_keeps_its_validated_outcome(self, monkeypatch):
+        """`needs_attention` (an unattended turn auto-denied a tool call) flags a
+        run that COMPLETED with an answer for review — the validated answer is
+        real, so the demotion must not drop it."""
+        from app.chat.agent_run_close import close_agent_run_for_job
+
+        calls = self._closed(monkeypatch)
+        close_agent_run_for_job(
+            {"id": "job_1", "kind": "agent_response"},
+            "completed",
+            result={
+                "answer": '{"summary": "ok"}',
+                "session_id": "sess_1",
+                "usage": {},
+                "timed_out": False,
+                "parsed": {"summary": "ok"},
+                "unattended_denials": 1,
+                "unattended_denied_tool": "Bash",
+            },
+        )
+        assert calls[0]["status"] == "needs_attention"
+        assert calls[0]["attention_reason"]
+        assert calls[0]["outcome"] == {"summary": "ok"}
+
+    def test_an_outcome_the_store_refuses_costs_the_run_its_outcome_not_its_status(self, monkeypatch):
+        """The outcome is written from model output; a value the JSON column
+        cannot take must never keep a finished run non-terminal."""
+        import src.repositories as repositories
+        from app.chat.agent_run_close import close_agent_run_for_job
+
+        calls: list[dict] = []
+
+        class RefusingRepo:
+            def close_by_job_id(self, job_id, status, **kw):
+                calls.append({"job_id": job_id, "status": status, **kw})
+                if kw.get("outcome") is not None:
+                    raise RuntimeError("cannot store this value")
+                return True
+
+        monkeypatch.setattr(repositories, "agent_runs_repo", lambda: RefusingRepo())
+        close_agent_run_for_job(
+            {"id": "job_1", "kind": "agent_response"},
+            "completed",
+            result={
+                "answer": '{"a": 1}',
+                "session_id": "sess_1",
+                "usage": {},
+                "timed_out": False,
+                "parsed": {"a": 1},
+            },
+        )
+        assert [c["outcome"] for c in calls] == [{"a": 1}, None]
+        assert calls[-1]["status"] == "succeeded"
+
+    def test_no_response_format_means_no_outcome(self, monkeypatch):
+        """A run with no schema requested never sets result["parsed"] at
+        all — a bare text answer must not be manufactured into an outcome."""
+        from app.chat.agent_run_close import close_agent_run_for_job
+
+        calls = self._closed(monkeypatch)
+        close_agent_run_for_job(
+            {"id": "job_1", "kind": "agent_response"},
+            "completed",
+            result={"answer": "plain text answer", "session_id": "sess_1", "usage": {}},
+        )
+        assert calls[0]["status"] == "succeeded"
+        assert calls[0]["outcome"] is None
+
+    def test_a_schema_validation_failure_does_not_persist_an_invalid_shape(self, monkeypatch):
+        """A validation failure never reaches this branch with a `parsed`
+        result at all — `_run_agent_response` raised instead of returning
+        one — so the raw, unvalidated answer must never land in
+        outcome_json under the guise of a successful outcome."""
+        from app.chat.agent_run_close import close_agent_run_for_job
+
+        calls = self._closed(monkeypatch)
+        error_body = {
+            "code": "schema_validation_failed",
+            "message": "answer does not match schema",
+            "session_id": "sess_1",
+            "usage": {"input": 10, "output": 5},
+            "raw_answer": '{"summary": 123}',
+        }
+        close_agent_run_for_job(
+            {"id": "job_1", "kind": "agent_response"},
+            "failed",
+            error=f"{SCHEMA_VALIDATION_ERROR_PREFIX}{json.dumps(error_body)}",
+        )
+        assert calls[0]["status"] == "failed"
+        assert calls[0]["error_code"] == "schema_validation_failed"
+        assert calls[0]["outcome"] is None
+
+    def test_an_evaluator_outage_files_the_paid_turn_under_its_own_code(self, monkeypatch):
+        """The answer could not be CHECKED because the evaluator itself failed: the run failed for
+        that, and the finished, paid turn's session, usage and answer must not be lost with it."""
+        from app.chat.agent_run_close import close_agent_run_for_job
+        from app.worker.kinds import EVALUATOR_UNAVAILABLE_ERROR_PREFIX
+
+        calls = self._closed(monkeypatch)
+        error_body = {
+            "code": "evaluator_unavailable",
+            "message": "the answer could not be checked against the schema: the evaluator could not be started",
+            "session_id": "sess_1",
+            "usage": {"input": 10, "output": 5},
+            "raw_answer": '{"summary": "the quarter went well"}',
+        }
+        close_agent_run_for_job(
+            {"id": "job_1", "kind": "agent_response"},
+            "failed",
+            error=f"{EVALUATOR_UNAVAILABLE_ERROR_PREFIX}{json.dumps(error_body)}",
+        )
+        assert calls[0]["status"] == "failed"
+        assert calls[0]["error_code"] == "evaluator_unavailable"
+        assert calls[0]["session_id"] == "sess_1"
+        assert calls[0]["outcome"] is None
+        assert "the quarter went well" in (calls[0]["summary"] or "")
+
+    def test_an_ordinary_failure_has_no_outcome_either(self, monkeypatch):
+        from app.chat.agent_run_close import close_agent_run_for_job
+
+        calls = self._closed(monkeypatch)
+        close_agent_run_for_job({"id": "job_1", "kind": "agent_response"}, "failed", error="boom")
+        assert calls[0]["status"] == "failed"
+        assert calls[0]["outcome"] is None

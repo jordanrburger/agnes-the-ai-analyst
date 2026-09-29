@@ -85,6 +85,10 @@
 .fbar-filter__btn:disabled svg { color: var(--ds-text-muted); }
 .fbar-filter__btn:disabled:hover { border-color: var(--ds-border); }
 .fbar-filter__n { min-width: 18px; height: 18px; padding: 0 5px; display: inline-grid; place-items: center; font-size: 11px; font-weight: 700; color: var(--ds-text-inverse); background: var(--ds-primary); border-radius: var(--ds-radius-pill); }
+/* The badge is `hidden` at zero; the `display: inline-grid` above is an author
+   rule and beats the UA `[hidden]` one, so without this a "0" badge showed on
+   every unfiltered toolbar. */
+.fbar-filter__n[hidden] { display: none; }
 
 .fbar-menu { position: absolute; top: calc(100% + 6px); right: 0; z-index: 40; width: 264px; max-height: 60vh; overflow-y: auto; background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 12px; box-shadow: var(--ds-shadow-md); padding: 6px; }
 .fbar-menu[hidden] { display: none; }
@@ -1112,6 +1116,9 @@ button.fbar-card__access--fixed:hover svg { color: var(--ds-text-secondary); }
 .fbar-cat__none { padding: 8px 10px; font-size: 12.5px; color: var(--ds-text-muted); }
 .fbar-cat__none[hidden] { display: none; }
 .fbar-menu__opt[hidden] { display: none; }
+/* A category search miss (setupCatSearch) — its own mark, so it never fights
+   the page's `hidden` on an option that would return nothing. */
+.fbar-menu__opt.fbar-menu__opt--miss { display: none; }
 
 @media (max-width: 760px) {
   /* No room beside the menu on a phone — stack the options underneath. The

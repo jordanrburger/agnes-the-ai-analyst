@@ -321,10 +321,7 @@
     },
     "fonts": [
       {
-        "href": "https://fonts.googleapis.com/css2?family=Nunito:wght@400;600;700&display=swap"
-      },
-      {
-        "href": "https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400&display=swap"
+        "href": "/_static/fonts/fonts.css"
       }
     ]
   }

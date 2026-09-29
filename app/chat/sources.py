@@ -25,6 +25,14 @@ Two things follow from that being parseable rather than prose:
   reported to the reader as unverified. This is the part that separates
   "the prompt asks for it" from "the answer is accountable for it".
 
+  "The turn" is generous on purpose: a follow-up that answers from context
+  it already holds, without re-running the tool that named a document two
+  messages ago, is not lying about its source — it just did not need to ask
+  again. Both call sites (below) therefore hand :func:`verify` this chat's
+  EARLIER assistant turns too, not only the one being judged (TEAG-216); this
+  module stays agnostic to where the record came from and checks whatever it
+  is given.
+
 An ``assumption:`` is the one claim nothing can check, so it carries its own
 accountability instead (TCRD-289 — a reader looking at six ``assumes …``
 chips could not tell where any of them came from, or why). Each line names
@@ -94,7 +102,8 @@ _NEXT_ACTIONS_OPEN_RE = re.compile(r"```next_actions[ \t]*\r?\n", re.IGNORECASE)
 #: with real claims parsed as `declared=True, claims=[]` — on the wire and in
 #: the UI, indistinguishable from an answer that named nothing at all (#2495).
 _CLAIM_RE = re.compile(
-    r"^\s*(?:[-*+•]\s+|\d+[.)]\s+)?(table|metric|glossary|document|assumption)\s*:\s*(.+?)\s*$", re.IGNORECASE
+    r"^\s*(?:[-*+•]\s+|\d+[.)]\s+)?(table|metric|glossary|document|artifact|assumption)\s*:\s*(.+?)\s*$",
+    re.IGNORECASE,
 )
 
 #: Claim kinds that name something the agent should have touched, and can
@@ -130,6 +139,24 @@ _CLAIM_RE = re.compile(
 #: (a glossary chip opens the glossary tab, never the filtered metrics one;
 #: see ``_claimHref`` in ``chat.js``).
 VERIFIABLE_KINDS = frozenset({"table", "metric", "glossary", "document"})
+
+#: Claim kinds the SERVER derives from the turn's tool record rather than
+#: parses out of the model's block (#2983): an ``artifact`` claim is built by
+#: ``app/chat/artifact_sources.py`` from the turn's successful
+#: ``artifact_read`` / ``artifact_query`` calls, resolved for the caller, and
+#: carries a title, a reader link, the version read and — for live data — the
+#: query name and its "data as of" time. A model MAY also write
+#: ``artifact: <id or share id or title>``; that line is checked here like a
+#: ``document:`` (the title only ever appears in a tool's RESULT) and is then
+#: folded into the derived claim when one names the same artifact. Kept out
+#: of :data:`VERIFIABLE_KINDS` on purpose: that set is the vocabulary the
+#: citation panel answers for (``CITATION_KINDS``) and the next-actions
+#: memory keys on, and an artifact chip is a plain link to the document, not
+#: a panel. The client's label vocabulary is pinned to :data:`CLAIM_KINDS`.
+DERIVED_KINDS = frozenset({"artifact"})
+
+#: Every ``kind`` a serialized verdict can carry on the wire.
+CLAIM_KINDS = VERIFIABLE_KINDS | DERIVED_KINDS | frozenset({"assumption"})
 
 #: Floor on a needle this module DERIVES from a claim (a document's basename,
 #: its extensionless stem) rather than one the answer wrote. Peeling is meant
@@ -273,7 +300,7 @@ def _split_assumption(ref: str) -> tuple[str, str | None, str | None]:
 
 @dataclass(frozen=True)
 class SourceClaim:
-    kind: str  # "table" | "metric" | "glossary" | "document" | "assumption"
+    kind: str  # one of CLAIM_KINDS
     ref: str
     #: None for kinds that carry nothing to check (see VERIFIABLE_KINDS).
     verified: bool | None = None
@@ -477,7 +504,7 @@ def _document_needles(ref: str) -> list[str]:
     """Every spelling of ``ref`` we accept as naming the same document.
 
     A document is cited by whatever the agent saw it called, and the tools do
-    not agree with each other on that: `fact_claims` names the file, a
+    not agree with each other on that: `graph_claims` names the file, a
     collections listing carries a path in front of it, a distillate may drop
     the extension, and the model may append a description of its own. So a
     directory prefix, a trailing extension and a description tail are peeled
@@ -520,7 +547,7 @@ def verify(
     name off the back of one listing call.
 
     A `document:` names an OUTPUT. No document tool takes a filename argument
-    (`fact_search` takes a query, `fact_claims` a subject id, a collections
+    (`graph_search` takes a query, `graph_claims` a subject id, a collections
     listing nothing at all), so the file is named for the first time in the
     tool's own result. Checked against arguments alone — which is what
     shipped — a document cited by filename could not verify on any turn, at
@@ -534,9 +561,10 @@ def verify(
     # assistant message of every history read, and a turn with no document
     # claim never needs it.
     document_haystack: tuple[str, str] | None = None
+    artifact_refs: set[str] | None = None
     out: list[SourceClaim] = []
     for c in claims:
-        if c.kind not in VERIFIABLE_KINDS:
+        if c.kind not in VERIFIABLE_KINDS and c.kind not in DERIVED_KINDS:
             out.append(c)
             continue
         ref = c.ref.lower()
@@ -555,7 +583,19 @@ def verify(
         # needle the answer never wrote and verify the citation against a
         # turn that looked up something else.
         hay = haystack
-        if c.kind == "document":
+        if c.kind == "artifact":
+            # Against the ARGUMENTS of artifact tool calls only — the ids
+            # and share ids the agent actually passed — never a result: a
+            # listing's result names every artifact the caller can see, so
+            # substring containment over results would verify any listed
+            # title (review on PR E). Exact match with the same floor a
+            # derived needle gets: `artifact: a` is not a citation.
+            if artifact_refs is None:
+                from app.chat.artifact_sources import artifact_refs_in_calls
+
+                artifact_refs = artifact_refs_in_calls(tool_calls)
+            verified = len(ref) >= _MIN_DERIVED_NEEDLE and ref in artifact_refs
+        elif c.kind == "document":
             needles = _document_needles(ref)
             if document_haystack is None:
                 widened = "\n".join(p for p in (haystack, _tool_call_haystack(tool_results)) if p)

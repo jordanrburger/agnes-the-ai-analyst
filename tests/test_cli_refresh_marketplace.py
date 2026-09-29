@@ -10,10 +10,10 @@ from pathlib import Path
 from typing import Optional
 
 import pytest
-from typer.testing import CliRunner
 
 from cli.commands import refresh_marketplace as rm_module
 from cli.commands.refresh_marketplace import refresh_marketplace_app
+from tests._cli import CliRunner
 
 # CI-safety: Typer/rich emits ANSI escapes in --help output. Strip before asserts.
 _ANSI_RE = re.compile(r"\x1b\[[0-9;]*m")

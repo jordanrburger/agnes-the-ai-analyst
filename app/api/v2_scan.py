@@ -767,15 +767,15 @@ def _databricks_scan_timeout_s() -> float | None:
     return t if t > 0 else None
 
 
-def _run_bq_scan(bq: BqAccess, sql: str, *, user: dict | None = None) -> tuple[pa.Table, dict]:
+def _run_bq_scan(bq: BqAccess, sql: str, *, user: dict | None = None) -> tuple[pa.Table | pa.RecordBatchReader, dict]:
     """Run the billable BQ scan query via the google-cloud-bigquery client
     (not the DuckDB `bigquery_query()` extension) so the job carries cost-
     attribution labels (`job_labels_for(user, "scan")`) and its job metadata
     (job_id / bytes_processed / bytes_billed) can be surfaced in the scan
     audit log. Mirrors the labeled-job shape of `src.remote_query.register_bq`
-    (#751) — a scan result is fully materialized to Arrow anyway, so
-    `client.query(...).to_arrow()` is shape-equivalent to the extension call
-    it replaces.
+    (#751). The result comes back as a batch-by-batch reader, so
+    `api.scan.max_result_bytes` stops the download rather than trimming a
+    result already held whole in the app process.
 
     The fully-materialized remote-select path (`agnes query --remote
     --auto-snapshot` / `run_remote_select_to_arrow`) is labeled the same way,
@@ -784,14 +784,14 @@ def _run_bq_scan(bq: BqAccess, sql: str, *, user: dict | None = None) -> tuple[p
     the DuckDB `bigquery_query()` extension (small, bounded byte volume);
     labeling it is deferred — see docs/planning/752-bq-billable-labels.md.
 
-    Returns (arrow_table, job_info) where job_info has keys
+    Returns (arrow_table_or_reader, job_info) where job_info has keys
     bq_job_id/bytes_scanned/bytes_billed for the caller's audit log.
 
     SQL here is user-derived → BadRequest → 400 (`bad_request_status="client_error"`).
     """
-    from connectors.bigquery.access import run_bq_query_to_arrow
+    from connectors.bigquery.access import run_bq_query_to_arrow_stream
 
-    return run_bq_query_to_arrow(bq, sql, labels=job_labels_for(user, "scan"))
+    return run_bq_query_to_arrow_stream(bq, sql, labels=job_labels_for(user, "scan"))
 
 
 def run_scan(
@@ -841,7 +841,9 @@ def run_scan(
         )
         if job_info is not None and policy_info.get("policied_table_ids"):
             job_info["policied_table_ids"] = policy_info["policied_table_ids"]
-        ipc, truncated = arrow_to_ipc_bytes_capped(table, _max_result_bytes())
+        ipc, truncated, rows_written = arrow_to_ipc_bytes_capped(table, _max_result_bytes())
+        if job_info is not None:
+            job_info["rows_written"] = rows_written
         # Devin review, PR #2618, round 6 — same `job_info` side-channel
         # `policied_table_ids` above already uses to reach `scan_endpoint`'s
         # header assembly, so `run_scan`'s own return type (`bytes`) stays
@@ -1063,9 +1065,11 @@ def run_scan(
         # Enforce max_result_bytes guard (spec §3.4 step 8). Streams with the
         # cap applied, so a RecordBatchReader (duckdb>=1.5 `.arrow()`) is
         # never fully materialized on an over-cap result.
-        ipc, truncated = arrow_to_ipc_bytes_capped(table, _max_result_bytes())
-        if job_info is not None and truncated:
-            job_info["truncated"] = True
+        ipc, truncated, rows_written = arrow_to_ipc_bytes_capped(table, _max_result_bytes())
+        if job_info is not None:
+            job_info["rows_written"] = rows_written
+            if truncated:
+                job_info["truncated"] = True
 
         # Record bytes for daily quota
         quota.record_bytes(user=user_id, n=len(ipc))
@@ -1087,16 +1091,13 @@ def scan_endpoint(
     job_info: dict = {}
     try:
         ipc = run_scan(conn, user, raw, bq=bq, quota=quota, job_info=job_info)
-        # Decode row count from IPC without re-running the scan.
+        # Row count as counted while serializing -- never by decoding `ipc`
+        # again, which cost a second full copy of the result (up to
+        # `api.scan.max_result_bytes`) per snapshot.
         # bytes_scanned / bytes_billed / bq_job_id come from job_info,
         # populated by _run_bq_scan for BigQuery-source scans (#752); stay
         # None for local-table scans and the from_query streaming path.
-        try:
-            from app.api.v2_arrow import parse_ipc_bytes
-
-            rows_written = parse_ipc_bytes(ipc).num_rows
-        except Exception:
-            rows_written = None
+        rows_written = job_info.get("rows_written")
         try:
             audit_repo().log(
                 user_id=identity_for_audit(user)[0],

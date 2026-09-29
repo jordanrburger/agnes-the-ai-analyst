@@ -53,13 +53,34 @@
      a link somebody is about to paste into an email. */
   .pd-links { display: flex; flex-direction: column; gap: 8px; }
   .pd-link { display: flex; align-items: center; gap: 10px; min-width: 0; }
-  .pd-link__label { flex: 0 0 auto; width: 74px; font-size: 12px; font-weight: var(--font-semibold); color: var(--ds-text-muted); text-transform: uppercase; letter-spacing: .03em; }
+  .pd-link__label { flex: 0 0 auto; width: 104px; font-size: 12px; font-weight: var(--font-semibold); color: var(--ds-text-muted); text-transform: uppercase; letter-spacing: .03em; }
   .pd-link__url {
     flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
     font-family: var(--ds-font-mono); font-size: 12.5px;
     color: var(--ds-text-primary); background: var(--ds-surface-sunken);
     border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); padding: 6px 10px;
   }
+  /* Sticky title bar. The header scrolls away with the settings sections;
+     once it is out of view this bar keeps the name and the Open / Copy
+     link / Share actions pinned to the top. `height: 0` on the sticky
+     wrapper means showing it never shifts the page underneath. */
+  .pd-stickybar { position: sticky; top: 0; height: 0; z-index: 30; }
+  .pd-stickybar__inner {
+    display: flex; align-items: center; gap: 12px; min-width: 0;
+    padding: 10px 16px; background: var(--ds-surface);
+    border: 1px solid var(--ds-border); border-top: 0;
+    border-radius: 0 0 var(--ds-radius-btn) var(--ds-radius-btn);
+    box-shadow: var(--ds-shadow-md);
+    opacity: 0; transform: translateY(-8px); pointer-events: none;
+    transition: opacity var(--ds-motion-fast) var(--ds-ease-standard), transform var(--ds-motion-fast) var(--ds-ease-standard);
+  }
+  .pd-stickybar.is-visible .pd-stickybar__inner { opacity: 1; transform: none; pointer-events: auto; }
+  .pd-stickybar__title {
+    flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    font-weight: var(--font-semibold); color: var(--ds-text-primary);
+  }
+  .pd-stickybar__actions { flex: 0 0 auto; display: flex; gap: 8px; }
+  @media (max-width: 640px) { .pd-stickybar__actions .pd-copy { display: none; } }
   /* A settings strip: every control labelled above itself and the same
      width, so the row reads as one form rather than as loose widgets of
      assorted sizes. */
@@ -71,7 +92,30 @@
   .pd-form-row .ds-drawer__select > .fbar-select { display: flex; }
   .pd-form-row .ds-drawer__checkbox-field { flex: 0 0 auto; align-self: center; }
   .pd-form-row .btn { flex: 0 0 auto; }
+  /* A settings panel with more than one line of fields reuses the drawer's
+     two-column `.ds-drawer__row` grid (drawer.css) rather than the flex-wrap
+     strip above, so Lifecycle's Status/Valid-until and Remind/Send-to-agent
+     pairs line up. In a page card the select stacks its label above itself
+     like every text field beside it — the drawer's side-by-side
+     `.ds-drawer__select` flex layout would drop the control lower than its
+     neighbour. Same overrides as `.pd-form-row` above. */
+  .detail-section .ds-drawer__row .ds-drawer__select { display: block; }
+  .detail-section .ds-drawer__row .ds-drawer__select > label { display: block; margin-bottom: 5px; }
+  .detail-section .ds-drawer__row .ds-drawer__select > .fbar-select { display: flex; width: 100%; }
+  .pd-form-actions { display: flex; justify-content: flex-end; margin-top: 4px; }
   .pd-note { margin: 0 0 12px; font-size: 13px; line-height: 1.5; color: var(--ds-text-muted); }
+  /* Menu shortcuts (For readers → which of the document menu's rows an
+     author hides) — one bare fieldset, four small groups, native
+     `disabled` cascade for the master-off state (no per-checkbox JS). */
+  .pd-menu-items { border: 0; margin: 0 0 8px; padding: 0; }
+  .pd-menu-items legend { padding: 0; margin: 0 0 10px; font-size: 12px; font-weight: var(--font-semibold); color: var(--ds-text-muted); text-transform: uppercase; letter-spacing: .03em; }
+  .pd-menu-items[disabled] { opacity: .55; }
+  .pd-menu-items__group { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 18px; margin: 0 0 10px; }
+  .pd-menu-items__group:last-child { margin-bottom: 0; }
+  .pd-menu-items__group-label { flex: 0 0 76px; margin: 6px 0 0; font-size: 11.5px; font-weight: var(--font-semibold); color: var(--ds-text-muted); text-transform: uppercase; letter-spacing: .03em; }
+  .pd-menu-items__item { margin: 0; flex: 0 1 220px; min-width: 180px; }
+  .pd-menu-items__note { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .pd-menu-items__note .btn-link { padding: 0; }
   .pd-comments__scope { margin: 0 0 10px; padding: 8px 12px; font-size: 13px; line-height: 1.5; color: var(--ds-text-primary); background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); }
   .pd-comments__scope[hidden] { display: none; }
   .pd-sections-bar { display: flex; justify-content: flex-end; gap: 4px; margin: 0 0 -6px; }
@@ -184,6 +228,7 @@
   .pd-account-pick > .fbar-select { flex: 1 1 auto; min-width: 0; }
   .pd-account-pick > .btn { flex: 0 0 auto; }
   .pd-account-pick > .btn[hidden] { display: none; }
+  .pd-mode.is-locked .pd-mode__choice { cursor: not-allowed; opacity: .6; }
   .pd-mode__empty { margin: 0; padding: 8px 10px; font-size: 12.5px; line-height: 1.45; color: var(--ds-text-secondary); background: var(--ds-surface-dim); border: 1px dashed var(--ds-border); border-radius: var(--ds-radius-btn); }
   .pd-advanced { margin: 12px 0 0; }
   .pd-advanced > summary { cursor: pointer; font-size: 13px; color: var(--ds-text-secondary); }
@@ -357,7 +402,7 @@
 {% set _reach_choices = [
      {'value': 'public', 'title': 'Public link', 'desc': 'Anyone with the link can open it, signed in or not.'},
      {'value': 'everyone', 'title': 'Everyone signed in', 'desc': 'Everyone signed in to ' ~ config.INSTANCE_NAME ~ ' can open it.'},
-     {'value': 'groups', 'title': 'Only the groups above', 'desc': 'Only you and the groups listed above.'},
+     {'value': 'groups', 'title': 'Only the people and groups above', 'desc': 'Only you and the people and groups listed above.'},
    ] %}
 {% set _reach_label = {'public': 'Public link', 'everyone': 'Everyone signed in', 'groups': 'Only the shared groups'}[_reach_choice] %}
 {% set _role = {'read': 'Reader', 'contribute': 'Commenter', 'manage': 'Editor', 'owner': 'Owner', 'admin': 'Admin'} %}
@@ -413,8 +458,13 @@
   <a class="btn btn-primary" id="pd-open" href="{{ pub.url }}" target="_blank" rel="noopener">Open ↗</a>
   <button type="button" class="btn btn-secondary pd-copy" id="pd-copy-link" data-copy="{{ pub.url }}">Copy link</button>
   {% endif %}
+  {# "Ask Agnes" (spec §5.7): the companion page, the same link the reader
+     menu offers, under the same guard (router: `ask_url`). Same tab. #}
+  {% if ask_url %}
+  <a class="btn btn-secondary" id="pd-ask" href="{{ ask_url }}">Ask {{ instance_brand_short or 'Agnes' }}</a>
+  {% endif %}
   {% if can_manage and pub.status == 'trashed' %}
-  <button type="button" class="btn btn-primary" id="pd-restore">Restore from trash</button>
+  <button type="button" class="btn btn-primary" id="pd-restore" data-pd-restore>Restore from trash</button>
   {% endif %}
   {% if can_owner and pub.status != 'trashed' %}
   {# A shortcut, not a second editing path: sharing is edited in the People
@@ -422,6 +472,30 @@
   <a class="btn btn-secondary" href="#pd-access" data-access-jump>Share</a>
   {% endif %}
 {% endcall %}
+
+{# Compact copy of the header's name + actions, shown only while the header
+   itself is scrolled out of view (js/artifacts.js). `inert` keeps its
+   buttons out of the tab order while it is hidden. #}
+<div class="pd-stickybar" id="pd-stickybar" inert>
+  <div class="pd-stickybar__inner">
+    <span class="pd-stickybar__title">{{ pub.title }}</span>
+    <span class="pd-stickybar__actions">
+      {% if pub.url %}
+      <a class="btn btn-primary btn-sm" href="{{ pub.url }}" target="_blank" rel="noopener">Open ↗</a>
+      <button type="button" class="btn btn-secondary btn-sm pd-copy" data-copy="{{ pub.url }}">Copy link</button>
+      {% endif %}
+      {% if ask_url %}
+      <a class="btn btn-secondary btn-sm" href="{{ ask_url }}">Ask {{ instance_brand_short or 'Agnes' }}</a>
+      {% endif %}
+      {% if can_manage and pub.status == 'trashed' %}
+      <button type="button" class="btn btn-primary btn-sm" data-pd-restore>Restore from trash</button>
+      {% endif %}
+      {% if can_owner and pub.status != 'trashed' %}
+      <a class="btn btn-secondary btn-sm" href="#pd-access" data-access-jump>Share</a>
+      {% endif %}
+    </span>
+  </div>
+</div>
 
 <div class="artifact-detail-page" data-pub-id="{{ pub.id }}" data-pub-level="{{ level }}"
      data-reader-url="{{ pub.url or '' }}" data-head-version="{{ pub.head_version or '' }}">
@@ -434,19 +508,20 @@
   <button type="button" class="pd-sections-bar__btn" data-sections-all="closed">Collapse all</button>
 </div>
 
-{# ── People & access (PO, 2026-09-23) ────────────────────────────────────
+{# ── People & access (PO, 2026-09-23; reader menu moved out 2026-09-26) ───
    Sharing lives on the page, not only behind a small dialog: the owner,
-   the groups with access and their role, who can open the link, who may
-   comment and who sees the comments, and the reader menu. ONE place —
-   the Lifecycle panel keeps only Draft/Final.
+   the groups with access and their role, who can open the link, and who
+   may comment and who sees the comments. What a reader sees on the
+   document itself (presentation, the reader menu) is a different question
+   and lives in the For readers panel; the Lifecycle panel keeps only
+   Draft/Final.
 
    Every write goes through the existing APIs, which validate everything:
    groups + levels → `PUT /api/sharing/artifact/{id}` (owner/admin),
    the link → `PUT …/visibility` (owner) + `instance_audience` in
-   `PATCH /api/artifacts/{id}` (manage), the two comment toggles and the
-   reader menu → the same PATCH. So the owner edits all of it, an Editor
-   edits the toggles, and anybody else reads it — a control the API would
-   refuse is not drawn. #}
+   `PATCH /api/artifacts/{id}` (manage), the two comment toggles → the same
+   PATCH. So the owner edits all of it, an Editor edits the toggles, and
+   anybody else reads it — a control the API would refuse is not drawn. #}
 {% set _access_live = pub.status != 'trashed' %}
 {% set _edit_groups = can_owner and _access_live %}
 {% set _edit_rules = can_manage and _access_live %}
@@ -455,7 +530,6 @@
 <div class="pd-access" id="pd-access-panel"
      data-edit-groups="{{ 'true' if _edit_groups else 'false' }}"
      data-edit-rules="{{ 'true' if _edit_rules else 'false' }}"
-     data-reader-menu="{{ 'true' if pub.reader_menu else 'false' }}"
      data-reach="{{ _reach_choice }}">
   <div class="pd-access__block">
     <h3 class="pd-access__title">Groups with access</h3>
@@ -465,7 +539,7 @@
         <thead><tr><th>Group</th><th class="num pd-access__members">Members</th><th>Role</th>{% if _edit_groups %}<th aria-label="Actions"></th>{% endif %}</tr></thead>
         <tbody id="pd-access-tbody">
           {% for g in shared_with %}
-          <tr data-access-group="{{ g.id }}" data-access-name="{{ g.name }}"{% if g.is_everyone %} data-access-everyone{% endif %}>
+          <tr data-access-group="{{ g.id }}" data-access-name="{{ g.name }}"{% if g.is_everyone %} data-access-everyone{% endif %}{% if _edit_groups and g.foreign %} data-foreign="true"{% endif %}>
             <td>{{ g.name }}{% if g.is_everyone %}<span class="pd-sub">everyone signed in</span>{% endif %}</td>
             <td class="num pd-access__members">{{ g.members if (g.members is defined and g.members is not none) else '—' }}</td>
             <td>
@@ -501,6 +575,42 @@
     <p class="pd-note">You can add the groups you belong to. A new group starts as Reader.</p>
     {% endif %}
   </div>
+
+  {% if _edit_groups %}
+  {# People with access — direct, per-person grants (migration 0167).
+     Owner-only like the group edit controls above: naming individuals is a
+     step further than naming a group, so it is not shown read-only to
+     every viewer the way "Groups with access" is. #}
+  <div class="pd-access__block">
+    <h3 class="pd-access__title">People with access</h3>
+    <div class="data-table-wrap">
+      <table class="data-table pd-access__groups" id="pd-people-table">
+        <thead><tr><th>Person</th><th>Role</th><th aria-label="Actions"></th></tr></thead>
+        <tbody id="pd-people-list">
+          {% for u in shared_users %}
+          <tr data-people-user="{{ u.user_id }}" data-people-email="{{ u.email }}">
+            <td class="pd-people-name" data-name="{{ u.name or u.email }}" data-email="{{ u.email }}"></td>
+            <td>
+              <span class="fbar-select"><select data-people-level aria-label="Role for {{ u.name or u.email }}">
+                {% for lv in ('read', 'contribute', 'manage') %}<option value="{{ lv }}"{% if u.level == lv %} selected{% endif %}>{{ _role[lv] }}</option>{% endfor %}
+              </select></span>
+            </td>
+            <td class="pd-actions-cell"><button type="button" class="btn btn-secondary btn-sm" data-people-remove aria-label="Remove {{ u.name or u.email }}">Remove</button></td>
+          </tr>
+          {% endfor %}
+          <tr id="pd-people-empty"{% if shared_users %} hidden{% endif %}><td colspan="3">Not shared with any person directly yet.</td></tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="pd-access__add">
+      <input type="search" id="pd-people-add-input" list="pd-people-add-options"
+             placeholder="Search people by name or email…" aria-label="Person to add" autocomplete="off">
+      <datalist id="pd-people-add-options"></datalist>
+      {{ ds.button('Add person', variant='secondary', size='sm', id='pd-people-add') }}
+    </div>
+    <p class="pd-note">A person added here gets Reader access; change the role before saving.</p>
+  </div>
+  {% endif %}
 
   <div class="pd-access__block">
     <h3 class="pd-access__title">Who can open the link</h3>
@@ -542,15 +652,6 @@
       {% else %}
       <p class="pd-access__value">{{ 'Anyone who can open it may comment' if pub.comments_open else 'Only Commenters and Editors may comment' }}</p>
       <p class="pd-note">{{ 'Comments are visible to everyone who can open it.' if pub.comments_visible else 'Each person sees only their own comments; Editors see all.' }}</p>
-      {% endif %}
-    </div>
-    <div class="pd-access__block">
-      <h3 class="pd-access__title">What readers see</h3>
-      {% if _edit_rules %}
-      {{ ds.drawer_checkbox(id='pd-reader-menu', label='Reader menu', checked=pub.reader_menu,
-           hint='A small menu on the document with comment, versions and copy-link actions.') }}
-      {% else %}
-      <p class="pd-access__value">Reader menu {{ 'on' if pub.reader_menu else 'off' }}</p>
       {% endif %}
     </div>
   </div>
@@ -728,7 +829,7 @@
 {{ detail.section_close() }}
 
 {% if pub.url %}
-{{ detail.section_open('Other links', icon='link', id='pd-links', collapse='artifact-links', status='raw and review links', collapsed=True) }}
+{{ detail.section_open('Other links', icon='link', id='pd-links', collapse='artifact-links', status='raw, review and presentation links', collapsed=True) }}
   <div class="pd-links">
     <div class="pd-link">
       <span class="pd-link__label">Raw</span>
@@ -740,6 +841,15 @@
       <span class="pd-link__url">{{ pub.review_url }}</span>
       <button type="button" class="btn btn-secondary btn-sm pd-copy" data-copy="{{ pub.review_url }}">Copy</button>
     </div>
+    {# Opens straight into presentation mode (`#present`), whatever the
+       Presentation setting in For readers says — even `off` only hides the
+       reader-menu item, the fragment still enters. #}
+    <div class="pd-link">
+      <span class="pd-link__label">Presentation</span>
+      <span class="pd-link__url">{{ pub.url }}#present</span>
+      <a class="btn btn-secondary btn-sm" href="{{ pub.url }}#present" target="_blank" rel="noopener">Open ↗</a>
+      <button type="button" class="btn btn-secondary btn-sm pd-copy" data-copy="{{ pub.url }}#present">Copy</button>
+    </div>
   </div>
 {{ detail.section_close() }}
 {% endif %}
@@ -748,20 +858,150 @@
 {{ detail.section_open('Lifecycle', icon='edit', id='pd-settings', collapse='artifact-settings',
      status=('Final' if pub.status == 'final' else 'Draft'), collapsed=True) }}
   {# Draft/Final only. Who can open the link, comments and the reader menu
-     are in People & access — one place for everything about who may do
-     what. #}
+     are in People & access; presentation and the reader menu live in
+     For readers — one place for everything about what readers see. #}
   <p class="pd-note">Draft — work in progress; you can still change anything. Final — the finished, agreed version; readers see a Final badge.</p>
-  <div class="pd-form-row">
+  <div class="ds-drawer__row">
     {{ ds.drawer_select(id='pd-status', label='Status', selected=pub.status, options=[
          {'value': 'draft', 'label': 'Draft'}, {'value': 'final', 'label': 'Final'}]) }}
-    {{ ds.button('Save', variant='primary', size='sm', id='pd-save-settings') }}
+    {# Expiry (spec §2, status bar): only meaningful on a final artifact, so
+       it starts disabled and js/artifacts.js flips it live with the status
+       select. #}
+    {{ ds.drawer_field(id='pd-expires', label='Valid until', type='date',
+         value=(pub.expires_at | expiry_date_input),
+         attrs=('' if pub.status == 'final' else 'disabled')) }}
   </div>
+  {# Expiry-reminder settings (migration 0168, spec §1 Settings): the day
+     count is disabled with an explanation while an admin enforces one lead
+     time for every artifact; the editor checkbox and agent stay editable
+     either way. `#lifecycle` (js/detail_sections.js `openHashTarget`) opens
+     this panel and js/artifacts.js focuses `pd-expires` on it. #}
+  <div class="ds-drawer__row">
+    {{ ds.drawer_field(id='pd-remind-days', label='Remind before expiry (days)', type='number',
+         value=(pub.expiry_reminder_days if pub.expiry_reminder_days is not none else ''),
+         placeholder='Default (' ~ pub.effective_expiry_reminder_days ~ ')',
+         hint=('An admin enforces one reminder lead time for every artifact.'
+               if pub.expiry_reminder_enforced else
+               '0 turns reminders off; leave blank for the instance default.'),
+         attrs=('min="0" max="365" step="1"' ~ (' disabled' if pub.expiry_reminder_enforced else ''))) }}
+    {# The agent runs as the owner, so only the owner (or an admin) picks it
+       (`403 agent_owner_only` otherwise); an Editor sees it, disabled. #}
+    {{ ds.drawer_field(id='pd-remind-agent', label='Send to agent', type='text',
+         value=remind_agent_ref, placeholder='Agent slug (optional)',
+         hint=(none if can_owner else 'Only the owner can choose the agent — it runs as the owner.'),
+         attrs=('' if can_owner else 'disabled')) }}
+  </div>
+  {{ ds.drawer_checkbox(id='pd-remind-editors', label='Also remind editors',
+       checked=pub.expiry_remind_editors) }}
+  <p class="pd-note" id="lifecycle">Expiry marks the content as out of date; it does not remove
+    access or stop live data.</p>
   {# A teaser, not a feature: nothing here writes anything. The link opens the
      "Report a problem" dialog with a prefilled title when it exists on this
      instance (js/artifacts.js hides the link otherwise). #}
   <p class="pd-note pd-lifecycle__soon" id="pd-library-teaser">Coming soon: add a Final artifact to the Library as company
     knowledge, so agents and colleagues can find and reuse it.
     <a href="#" id="pd-library-teaser-link" hidden>Tell us what you would need →</a></p>
+  <div class="pd-form-actions">
+    {{ ds.button('Save', variant='primary', size='sm', id='pd-save-settings') }}
+  </div>
+{{ detail.section_close() }}
+{% endif %}
+
+{# ── For readers (PO, 2026-09-26) ─────────────────────────────────────────
+   Presentation used to sit inside Lifecycle and the reader menu inside
+   People & access; neither is a lifecycle or an access-control question —
+   both are about what a reader sees when they open the document, so they
+   share one panel. Manage-only, same gate as Lifecycle and as the reader
+   menu had in People & access (Editor and above). Written with its own
+   Save through the same `PATCH /api/artifacts/{id}` Lifecycle already
+   uses — `presentation` and `reader_menu` are just two more fields on it. #}
+{% if can_manage and pub.status != 'trashed' %}
+{% set _pres_label = {'off': 'Presentation off', 'available': 'Present from the menu',
+                      'start': 'Opens as a presentation'}[pub.presentation or 'available'] %}
+{# The status line's menu clause: "off" wins over a count (an off menu's
+   per-item state is moot), then how many of the configurable shortcuts are
+   currently hidden — 0 says nothing, same "only the exception is worth a
+   word" rule the rest of this rail's status lines follow. #}
+{% set _hidden_count = (reader_menu_items | rejectattr('checked') | list) | length %}
+{% set _menu_status =
+     ' · menu off' if not pub.reader_menu else
+     ((' · ' ~ _hidden_count ~ ' shortcut' ~ ('s' if _hidden_count != 1 else '') ~ ' hidden') if _hidden_count else '') %}
+{{ detail.section_open('For readers', icon='play', id='pd-readers', collapse='artifact-readers',
+     status=_pres_label ~ (" · author's slides" if author_slides else '') ~ _menu_status) }}
+  <p class="pd-note">What a reader sees when they open this document — whether it plays as a
+    slide presentation, whether the document menu shows, and which of its shortcuts you choose to show.</p>
+  {# Where the slides come from (router: `author_slides`, None = unknown). #}
+  {% if author_slides %}
+  <p class="pd-note" id="pd-slides-source"><strong>Slides by the author.</strong> This document marks
+    {{ author_slides }} slides of its own; presentation mode plays them exactly as written.
+    {%- if pub.presentation != 'start' %} Choose “Open as a presentation” so readers start in it.{% endif %}</p>
+  {% elif author_slides == 0 %}
+  <p class="pd-note" id="pd-slides-source"><strong>Not built as slides.</strong> Presentation mode cuts
+    this document into slides itself, at its horizontal rules or main headings. A deck published with
+    each slide marked (<code>&lt;section class="slide"&gt;</code>) plays as its author laid it out.</p>
+  {% endif %}
+  <div class="pd-form-row">
+    {# Presentation mode (fix round 2, spec §3 Entry): whether the reader
+       menu offers "Present" and whether the reader head opens straight into
+       it. Defaults to 'available' -- today's behaviour, unchanged. #}
+    {{ ds.drawer_select(id='pd-presentation', label='Presentation', selected=(pub.presentation or 'available'),
+         hint='Whether readers can turn this document into a slide presentation.', options=[
+         {'value': 'off', 'label': 'Off'},
+         {'value': 'available', 'label': 'Available from the menu'},
+         {'value': 'start', 'label': 'Open as a presentation'}]) }}
+    {{ ds.drawer_checkbox(id='pd-reader-menu', label='Show document menu', checked=pub.reader_menu,
+         hint='A small menu on the document: copy link, comment, versions, present and more.') }}
+    {{ ds.button('Save', variant='primary', size='sm', id='pd-save-readers') }}
+  </div>
+  {# Menu shortcuts (deny-list — `src/artifacts/reader_menu.py`): what to show
+     is discoverability only, never access control, hence the note below and
+     the "Show all" escape hatch — nothing here can make a hidden shortcut's
+     URL unreachable. Disabled as a WHOLE fieldset (not per checkbox) while
+     the master toggle is off: the browser cascades `disabled` to every
+     descendant control by itself, so a re-check of the master needs no JS
+     to restore each item's own disabled state. #}
+  <fieldset class="pd-menu-items" id="pd-menu-items"{{ ' disabled' if not pub.reader_menu else '' }}>
+    <legend>Menu shortcuts</legend>
+    {% for _group in ['primary', 'read', 'ai', 'footer'] %}
+    {% set _group_items = reader_menu_items | selectattr('group', 'equalto', _group) | list %}
+    {% if _group_items %}
+    <div class="pd-menu-items__group">
+      <p class="pd-menu-items__group-label">{{ _group_items[0].group_label }}</p>
+      {% for item in _group_items %}
+      {{ ds.drawer_checkbox(id=item.id, label=item.label, checked=item.checked, hint=item.hint,
+           klass='pd-menu-items__item', attrs='data-menu-item="' ~ item.key ~ '"') }}
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% endfor %}
+  </fieldset>
+  <p class="pd-note pd-menu-items__note">Hiding a shortcut does not restrict access through its URL.
+    {{ ds.button('Show all', variant='ghost', size='sm', klass='btn-link', id='pd-menu-items-show-all') }}</p>
+{{ detail.section_close() }}
+{% endif %}
+
+{# ── Ask Agnes (phase 2, spec §5.2) ───────────────────────────────────────
+   Manage-only, like For readers, and rendered ONLY while the instance
+   switch `artifacts.chat.enabled` is on (router: `artifact_chat_switch`) —
+   absent from the markup, never hidden with CSS, so a dark instance shows
+   no control that would only answer `artifact_chat_disabled`. The agent
+   picker lists the viewer's OWN agents (a pin must be one the setting user
+   owns) plus the current pin by name when it is another editor's. Saved
+   through the same `PATCH /api/artifacts/{id}`, each field only when it
+   changed (js/artifacts.js). #}
+{% if can_manage and pub.status != 'trashed' and artifact_chat_switch %}
+{{ detail.section_open('Ask ' ~ (instance_brand_short or 'Agnes'), icon='chat', id='pd-chat', collapse='artifact-chat',
+     status=('On' if pub.chat_enabled else 'Off')) }}
+  <p class="pd-note">A companion chat beside the document, grounded in what the reader sees. Turning it on
+    adds “Ask {{ instance_brand_short or 'Agnes' }}” to the reader menu and to this page.</p>
+  <div class="pd-form-row">
+    {{ ds.drawer_checkbox(id='pd-chat-enabled', label='Ask ' ~ (instance_brand_short or 'Agnes') ~ ' on this document',
+         checked=pub.chat_enabled,
+         hint='Readers can ask questions about the document, side by side with it.') }}
+    {{ ds.drawer_select(id='pd-chat-agent', label='Agent', selected=(pub.chat_agent_id or ''), options=chat_agent_options,
+         hint='Optional. A pinned agent lends only its instructions — each reader chats with their own access, never the agent owner’s. Only agents you own are listed.') }}
+    {{ ds.button('Save', variant='primary', size='sm', id='pd-save-chat') }}
+  </div>
 {{ detail.section_close() }}
 {% endif %}
 
@@ -835,14 +1075,35 @@
         {% endif %}
       </div>
     </div>
-    <div class="pd-mode{% if _mode == 'viewer' %} is-selected{% endif %}" data-mode-card="viewer">
+    {#- Who may switch this on (the service's `require_approved_author`):
+        the manager is told whether THEY qualify and which group grants it,
+        the same way the card above names what its technical account needs.
+        Not approved and not already on: the choice is disabled rather than
+        failing on save. Already on stays selectable, since keeping it needs
+        no approval. -#}
+    {% set _va = viewer_authors or {} %}
+    {% set _viewer_locked = viewer_authors and not _va.approved and _mode != 'viewer' %}
+    <div class="pd-mode{% if _mode == 'viewer' %} is-selected{% endif %}{% if _viewer_locked %} is-locked{% endif %}" data-mode-card="viewer">
       <label class="pd-mode__choice">
-        <input type="radio" name="pd-data-mode" value="viewer"{% if _mode == 'viewer' %} checked{% endif %}>
+        <input type="radio" name="pd-data-mode" value="viewer"{% if _mode == 'viewer' %} checked{% endif %}{% if _viewer_locked %} disabled{% endif %} aria-describedby="pd-data-viewer-authors">
         <span class="pd-mode__title">Each reader sees their own</span>
         <span class="pd-mode__desc">Runs as the person reading, with their own access. Two readers
           may see different numbers. Only authors an Admin approved may choose this, and each
           version's code is security-checked before readers' data appears.</span>
       </label>
+      {% if viewer_authors %}
+      <div class="pd-mode__extra">
+        <p class="pd-mode__empty" id="pd-data-viewer-authors">
+        {%- if is_page_admin %}
+          You're an Admin, so you can always choose this. Other authors need to be in the
+          “{{ _va.group }}” group.{% if _va.group_id %} <a href="/admin/access?group={{ _va.group_id | urlencode }}" target="_blank" rel="noopener">Manage group</a>{% endif %}
+        {%- elif _va.approved %}
+          You can choose this — you're in the “{{ _va.group }}” group.
+        {%- else %}
+          Only members of the “{{ _va.group }}” group and Admins can choose this. Ask an admin to add you.
+        {%- endif %}</p>
+      </div>
+      {% endif %}
     </div>
   </fieldset>
 
@@ -950,6 +1211,7 @@
      {'value': 'version', 'label': 'New version', 'desc': 'A new version was published.', 'on': True},
      {'value': 'comment', 'label': 'Comment', 'desc': 'Someone commented — on a passage or on the whole document.', 'on': True},
      {'value': 'read', 'label': 'Read', 'desc': 'Someone opened it.', 'on': False},
+     {'value': 'expiry', 'label': 'Expiry', 'desc': 'It is about to expire, or has expired — timed by the reminder under Lifecycle.', 'on': False},
    ] %}
 {# An Admin opening someone else's artifact is a reader who happens to hold
    god-mode: they get "Watch", not the owner's webhooks. #}

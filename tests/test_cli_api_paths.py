@@ -12,10 +12,9 @@ from __future__ import annotations
 from unittest.mock import patch
 from urllib.parse import unquote
 
-from typer.testing import CliRunner
-
 from cli.api_paths import encode_path_value, encode_segment
 from cli.main import app
+from tests._cli import CliRunner
 
 runner = CliRunner()
 

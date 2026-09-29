@@ -2,7 +2,7 @@
 
 > **For agentic workers:** REQUIRED SUB-SKILL: Use superpowers:subagent-driven-development (recommended) or superpowers:executing-plans to implement this plan task-by-task. Steps use checkbox (`- [ ]`) syntax for tracking.
 
-**Goal:** Serve the first Agnes admin page (`/admin/knowledge-digests`) from a React + TypeScript bundle behind a server-owned route list, so that current users notice nothing and every later page flip is a repeat of the same, gated recipe.
+**Goal:** Serve the first Agnes admin page (`/admin/knowledge-digests`) from a React + TypeScript bundle behind a server-owned route list, so that current users lose nothing and every later page flip is a repeat of the same, gated recipe.
 
 **Architecture:** FastAPI stays the only server. A new `app/web/spa.py` reads `web/spa-routes.json`, mounts one GET handler per `spa: true` route and renders a Jinja *shell* (`spa_shell_admin.html` / `spa_shell.html`) that keeps the existing chrome, embeds a JSON bootstrap (`user`, `csrf_token`, `instance` — name, brand, theme, nav style —, `features`, `route`, `routes`) and loads the Vite-built bundle from `/static/spa/`. The bundle (TanStack Router file routes + TanStack Query + `openapi-fetch` typed against the committed OpenAPI snapshot) renders the page body 1:1 with the legacy Jinja markup. The legacy Jinja page keeps serving at `/_legacy<path>` forever, which is what Plan B's parity gates compare against.
 
@@ -20,7 +20,7 @@
 - **Ordering.** Plan A and Plan B are merged first. This plan imports `app.branding` (Plan A) and extends the `web/` workspace Plan B created (`package.json`, `tsconfig.json`, `gates/`).
 - **Toolchain.** TypeScript `^5.9.0`; pnpm `11.9.0` via corepack; Node `>= 22` for development, CI and the Docker *build* stage only. **No Node in the runtime image.**
 - **Vendor-agnostic.** No customer names, brand colours, hostnames or private repo references. Use `example.com`, `<install-dir>`, `#<team-channel>`. Tracker IDs (`TCRD-…`) are fine.
-- **Users notice nothing.** The React page reproduces the legacy markup 1:1 — same element ids, classes, copy, focus order, toast timings, empty states. The parity gates (Plan B) are the judge; a visual or a11y diff is a defect in the SPA, not a reason to relax the gate.
+- **Users lose nothing.** Every feature, action, record, permission, URL and keyboard path of the legacy page survives the flip. The goal of the rewrite is not a pixel-identical copy: pages of one kind converge on a shared archetype (ADR-FE-6), so a visual difference that comes from the archetype is the product becoming consistent. *This pilot* is the exception by design — it reproduces the legacy markup 1:1 (same element ids, classes, copy, focus order, toast timings, empty states) because it is the reference `IndexPage` is extracted from next; for it, a visual or a11y diff against the twin is a defect in the SPA, not a reason to relax the gate.
 - **Design system.** The compiled `@keboola/design` stylesheet is imported only to prove it does not bleed into the legacy chrome; `.tailwindcss-preflight` goes **only** on the Radix portal div; no `ThemeProvider` is mounted. Brand tokens reach the SPA through `brand_spa_tokens_css(get_brand())` scoped to `#agnes-spa, [data-agnes-spa-portal]` — emitted only when an operator brand is active or the instance theme is `paper`; the bundled default is generated from paper and must not repaint an explicit `blue`/`navy`/`dark`.
 - **Generated vs built.** The Vite bundle (`app/web/static/spa/`) is never committed (built in CI and in the image). The generated TypeScript files `web/src/api/schema.d.ts` and `web/src/routeTree.gen.ts` **are** committed and guarded by a CI drift check.
 - **`/_legacy<path>` is permanent.** Every flipped page keeps its Jinja twin reachable there for the parity gates and for rollback (`spa: false` in the route list restores the old page without a deploy of the bundle).
@@ -73,7 +73,7 @@ Every change below alters how other team members develop. Post a short update to
 > If you touch `web/`: install Node ≥ 22, `corepack enable`, `pnpm --dir web install`, and run `pnpm --dir web check` (lint + format + typecheck + unit tests + build) before pushing. New blocking CI job `web`. `web/src/api/schema.d.ts` and `web/src/routeTree.gen.ts` are generated **and committed**; CI fails if they drift — regenerate with `pnpm --dir web gen:api` / `pnpm --dir web build`. Prettier + ESLint apply to `web/` only.
 
 **6. After Task 6 (pilot flipped)**
-> `/admin/knowledge-digests` is now React. Same look, same behaviour; parity + a11y gates pass. Legacy page: `/_legacy/admin/knowledge-digests`. Dev loop: `pnpm --dir web dev` in one terminal and `AGNES_SPA_DEV_SERVER=http://localhost:5173 uvicorn app.main:app --reload` in another — the shell then loads from Vite with HMR. Docker builds the bundle in a `node:22-alpine` stage; the runtime image has no Node.
+> `/admin/knowledge-digests` is now React. Same look, same behaviour; parity + a11y gates pass. Legacy page: `/_legacy/admin/knowledge-digests`. Dev loop: `pnpm --dir web dev` in one terminal and `LOCAL_DEV_MODE=1 AGNES_SPA_DEV_SERVER=http://localhost:5173 uvicorn app.main:app --reload` in another — the shell then loads from Vite with HMR. Docker builds the bundle in a `node:22-alpine` stage; the runtime image has no Node.
 
 **7. After Task 7 (hook + docs + guidelines)**
 > The post-edit hook now runs `eslint --fix`, `prettier --write` and `tsc --noEmit` when you edit `web/**/*.ts(x)` (skips with a hint if `web/node_modules` is missing). New: `docs/frontend-spa.md` (how to flip a page), three sync-map rows in `CONTRIBUTING.md`, a `### Frontend toolchain (web/)` subsection, and SPA paragraphs in `CLAUDE.md` + the `agnes-conventions` web-page / design-system references.
@@ -96,6 +96,22 @@ Two evaluations, not one:
 - **After the pilot** (Task 6 flipped, Task 7 merged): #1, #3 and #4 are known. A fail on #3 or #4 stops here. The pilot route stays live only if #3 is at least a draw; otherwise `web/spa-routes.json` drops the entry (the `/_legacy` twin was the canonical page all along) and the shell stays in the tree for a later attempt. Plan A, Plan B and Tasks 1–2 keep their value either way.
 - **After the second page**: #2 is known. Only then do the broad waves in *What comes after Plan C* item 1 open. A fail on #2 means the pipeline is not cheap enough yet — fix the pipeline (client generation, gate recording, the route recipe), do not push more pages through it.
 
+**Measured on the pilot (2026-09-25),** before Task 6's flip landed, on a local merge of the Task 3–5 branches with the route flipped, both twins served by one `web/gates/serve.sh` instance with six seeded digests:
+
+| | React `/admin/knowledge-digests` | Legacy `/_legacy/admin/knowledge-digests` |
+|---|---|---|
+| axe, WCAG 2.1 AA tag set | 20 (`color-contrast` 19, `link-in-text-block` 1) | the same 20 — inherited from the shared chrome and tokens |
+| Console errors | 0 | 0 |
+| DOM nodes | 830 | 831 |
+| Table visible, localhost | 164 ms | 158 ms |
+| Table visible, throttled (150 ms RTT, 1.6 Mbps, 4× CPU), cold cache | 4 009 ms | 1 981 ms |
+| Same, warm cache | 513 ms | 483 ms |
+| Extra transfer | +128 KB gzip JS, +40 KB gzip CSS (immutable-cached) | — |
+
+`@keboola/validate-ui` scored both twins 0 on runtime health for the same false positive — the phrase `something went wrong` in inline JS shared by every page (`app/web/templates/_app_scripts.html`) reads as an error overlay — so #3's `validate-ui` column is not usable until the tool is fixed; the axe column is. Reading: a draw on quality, a draw once cached, and a cold-load cost that is the price of the bundle rather than of the page. The team read that as go (ADR-FE-6). Proposed in place of a one-off number, two guards carried into every later flip: **initial JS ≤ 150 KB gzip** for the SPA entry, and **warm load within 100 ms of the legacy twin** on the throttled profile. The cold-load gap is tracked, not gated, until route-level code splitting exists.
+
+Since ADR-FE-6, #3 is read against the structural-parity gate (spec §11), not the pixel one: a migrated page may look different from its twin when the difference comes from its archetype.
+
 The named alternative when the gate says no is not "Jinja as-is". It is the same Vite + TypeScript + Vitest toolchain from Task 4 without React, driving the existing templates: typed, tested, linted vanilla modules. Everything Plan C builds outside the React components — shell, route list, typed client, CI job, immutable assets — carries over to that path unchanged.
 
 ---
@@ -104,14 +120,15 @@ The named alternative when the gate says no is not "Jinja as-is". It is the same
 
 Ordered by value; each item is a wave under the same gates. Nothing here touches the desktop client.
 
-1. **More admin pages in generous, gated waves.** Pick by churn and complaints (TCRD issues), not alphabetically. Each flip = file route + JSON entry + posture + page test + parity baseline + **mirror entry** (recipe in `docs/frontend-spa.md`). Task 8 is a precondition for this wave, not a parallel nicety: the registry and the new-feature rule exist so that a dozen flips do not have to be reconstructed afterwards, and so that ordinary product work during the wave has a stated home (spec §7.2).
+0. **Archetypes first (spec ADR-FE-6, §7.3).** Extract `IndexPage` from the pilot into `web/src/patterns/`, add the archetype guard and `.claude/rules/frontend-patterns.md`, and re-record the pilot's baseline. Then the **second page is a detail page** — `/admin/data-packages/{package_id}`: medium size, already backed by `GET /api/admin/data-packages/{id}`, and its index sibling `/admin/data-packages` is the natural third page. It builds `DetailPage` and is where decision-gate #2 is measured. Its slice first closes the hole `docs/frontend-gates.md` → *Parameter-free routes only* describes: a path with `{package_id}` never enters `web/gates/pages.json`, and the `legacy` mode requires a manifest entry for every flipped route, so without one neither parity nor axe can run on it. The fix is the per-route shape that section names — an entry carrying the route template, a `seed` module that creates one package, and the concrete path that seed makes reachable — and it lands before the page flips, in the same slice. The waves below open only once both archetypes exist. Page-by-kind mapping for choosing waves: [`../specs/2026-09-25-web-page-archetype-inventory.md`](../specs/2026-09-25-web-page-archetype-inventory.md).
+1. **More admin pages in generous, gated waves.** Pick by churn and complaints (TCRD issues), not alphabetically. Each flip = file route composed from an archetype + JSON entry + posture + page test + structural parity + the page's own baseline + **mirror entry** (recipe in `docs/frontend-spa.md`). Task 8 is a precondition for this wave, not a parallel nicety: the registry and the new-feature rule exist so that a dozen flips do not have to be reconstructed afterwards, and so that ordinary product work during the wave has a stated home (spec §7.2).
 2. **Gated / feature-flagged pages last** — they have the fewest users and the least parity evidence.
 3. **~22 suspicious API routes + stale fetch literals** → deprecate-or-wire follow-ups per census §3 (not re-listed here).
 4. **Telemetry for behavioural deadness** (`usage_turns`, `llm_calls`, `audit_log`, proxy log) before pruning anything the census marked *live but unused*.
 5. **`@keboola/brand-registry`** the day a design-system *component* (not just the stylesheet) mounts in the SPA.
 6. **`validate-ui` advisory job on every route in `web/gates/pages.json`, Jinja and SPA alike** (handed over from Plan B). One job, one served instance (`web/gates/serve.sh`), one score per route per run. The legacy scores are the baseline the decision gate's #3 reads, and the per-route history shows whether a migrated page moved. Advisory (`continue-on-error: true`) until the SPA scores are stable, then blocking for SPA routes only, as the spec says.
 7. **Response models for `/api/collections` and the other `{}`-typed routes** the SPA consumes; each removes a client-side cast.
-8. **Fix the `<slug>` subtitle quirk** (the hero subtitle's `<slug>` is swallowed as a tag) in the legacy page and the SPA together, under the parity gate.
+8. **Fix the `<slug>` subtitle quirk** (the hero subtitle's `<slug>` is swallowed as a tag) in the legacy page and the SPA together, under the parity gate — or in `PageHeader` once, for every archetype page.
 
 ---
 
@@ -1933,7 +1950,7 @@ source .venv/bin/activate
 .venv/bin/pytest tests/test_html_cache_control.py tests/test_design_system_contract.py tests/test_web_asset_reachability.py -q --tb=short
 ```
 
-Expected: `check` green; `app/web/static/spa/.vite/manifest.json` exists and is ignored by git; the reachability guard from Task 1 skips `spa/` (its `SKIP_PARTS`). Smoke the shell: `AGNES_SPA_DEV_SERVER=http://localhost:5173 uvicorn app.main:app --reload` plus `pnpm --dir web dev` — with the pilot still `spa: false` no page uses it yet; Task 6 flips.
+Expected: `check` green; `app/web/static/spa/.vite/manifest.json` exists and is ignored by git; the reachability guard from Task 1 skips `spa/` (its `SKIP_PARTS`). Smoke the shell: `LOCAL_DEV_MODE=1 AGNES_SPA_DEV_SERVER=http://localhost:5173 uvicorn app.main:app --reload` plus `pnpm --dir web dev` — with the pilot still `spa: false` no page uses it yet; Task 6 flips.
 
 - [ ] **Step 12: Commit**
 
@@ -2732,7 +2749,7 @@ source .venv/bin/activate
 
 Expected: `check` green (lint, format, typecheck, 9 + 3 vitest files, build writes `app/web/static/spa/`); pytest green — `test_real_route_list_is_valid` accepts the second stylesheet, the reachability guard sees `knowledge_digests.css` linked from the template.
 
-To eyeball the React page before the flip: temporarily set `"spa": true` in `web/spa-routes.json` (do NOT commit), run `pnpm --dir web dev` (or the `agnes-web-dev` launch entry) and `AGNES_SPA_DEV_SERVER=http://localhost:5173 uvicorn app.main:app --reload`, open `/admin/knowledge-digests`, compare with `/_legacy/admin/knowledge-digests`. Revert the flag before committing — Task 6 flips it under the gates.
+To eyeball the React page before the flip: temporarily set `"spa": true` in `web/spa-routes.json` (do NOT commit), run `pnpm --dir web dev` (or the `agnes-web-dev` launch entry) and `LOCAL_DEV_MODE=1 AGNES_SPA_DEV_SERVER=http://localhost:5173 uvicorn app.main:app --reload`, open `/admin/knowledge-digests`, compare with `/_legacy/admin/knowledge-digests`. Revert the flag before committing — Task 6 flips it under the gates.
 
 - [ ] **Step 10: Commit**
 
@@ -3090,11 +3107,14 @@ able to tell which one they got.
 ```bash
 pnpm --dir web install          # once
 pnpm --dir web dev              # Vite on :5173 (or the agnes-web-dev launch entry)
-AGNES_SPA_DEV_SERVER=http://localhost:5173 uvicorn app.main:app --reload
+LOCAL_DEV_MODE=1 AGNES_SPA_DEV_SERVER=http://localhost:5173 uvicorn app.main:app --reload
 pnpm --dir web check            # lint + format + typecheck + test + build — what CI runs
 ```
 
 With `AGNES_SPA_DEV_SERVER` set the shell loads the bundle from Vite (HMR) instead of the manifest. Unset, it serves the last `pnpm build`.
+`LOCAL_DEV_MODE=1` is not optional company for it: `dev_server_from_env` returns `None` outside local dev mode
+(`app/web/spa.py`), so the variable alone is read and discarded and the shell quietly serves the built bundle —
+the one failure that looks like HMR simply not working.
 
 ## Gotchas
 

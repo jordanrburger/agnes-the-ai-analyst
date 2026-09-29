@@ -197,6 +197,95 @@ def test_model_unknown_holds_for_an_admin_never_approves(env, monkeypatch):
     assert cr.viewer_hold(pub, 1, repo=svc.repo)["error"] == "code_review_needs_admin"
 
 
+# -- the model's reasoning ----------------------------------------------------------
+
+
+def test_the_schema_is_valid_for_strict_structured_output():
+    # OpenAI-compatible strict mode rejects a schema whose properties are not
+    # all required, so `assessment` is required in the SCHEMA (the parser
+    # still tolerates its absence — see the fallback tests below).
+    assert set(cr.REVIEW_SCHEMA["required"]) == set(cr.REVIEW_SCHEMA["properties"])
+    item = cr.REVIEW_SCHEMA["properties"]["findings"]["items"]
+    assert set(item["required"]) == set(item["properties"])
+    assert "assessment" in cr.SYSTEM_PROMPT
+
+
+def test_a_flagged_version_shows_the_rejecting_chunks_reason_not_an_approvals(env, monkeypatch):
+    svc, _jobs, _notes = env
+    answers = iter(
+        [
+            {"verdict": "approve", "assessment": "a" * 300, "findings": []},
+            {"verdict": "approve", "assessment": "b" * 300, "findings": []},
+            {"verdict": "reject", "assessment": "Rows are joined into location.href.", "findings": []},
+        ]
+    )
+
+    class _PerChunk(_FakeModel):
+        def extract_json(self, *args, **kwargs):
+            super().extract_json(*args, **kwargs)
+            return next(answers)
+
+    monkeypatch.setattr(cr, "_chunks", lambda html, scan, cfg: ("code", ["one", "two", "three"]))
+    monkeypatch.setattr(cr, "_parser_differential", lambda *a, **k: False)
+    _model(monkeypatch, _PerChunk())
+    pub = _viewer_artifact(svc, SAFE)
+    assert cr.run_code_review_job(_pending_run(svc, pub))["state"] == "flagged"
+    assert svc.repo.get_version(pub["id"], 1)["code_review_note"] == "Rows are joined into location.href."
+
+
+def test_an_approval_shows_the_models_reasoning(env, monkeypatch):
+    svc, _jobs, _notes = env
+    why = "The rows are written into a table with textContent and nothing sends them anywhere."
+    _model(monkeypatch, _FakeModel({"verdict": "approve", "assessment": why, "findings": []}))
+    pub = _viewer_artifact(svc, SAFE)
+    assert cr.run_code_review_job(_pending_run(svc, pub))["state"] == "approved"
+    assert svc.repo.get_version(pub["id"], 1)["code_review_note"] == why
+    assert cr.status(pub, 1, repo=svc.repo)["note"] == why
+
+
+def test_a_rejection_shows_the_models_reasoning_instead_of_the_fixed_phrase(env, monkeypatch):
+    svc, _jobs, _notes = env
+    why = "The rows are joined into a URL and assigned to location.href."
+    _model(monkeypatch, _FakeModel({"verdict": "reject", "assessment": why, "findings": []}))
+    pub = _viewer_artifact(svc, SAFE)
+    assert cr.run_code_review_job(_pending_run(svc, pub))["state"] == "flagged"
+    assert svc.repo.get_version(pub["id"], 1)["code_review_note"] == why
+
+
+@pytest.mark.parametrize(
+    ("verdict", "state", "fallback"),
+    [
+        ("approve", "approved", None),
+        ("reject", "flagged", "the model found a way for reader data to leave the page"),
+        ("unknown", "needs_admin", "the model could not decide; an admin reviews this version"),
+    ],
+)
+def test_without_an_assessment_the_note_is_what_it_was_before(env, monkeypatch, verdict, state, fallback):
+    svc, _jobs, _notes = env
+    _model(monkeypatch, _FakeModel({"verdict": verdict, "findings": []}))
+    pub = _viewer_artifact(svc, SAFE)
+    assert cr.run_code_review_job(_pending_run(svc, pub))["state"] == state
+    assert svc.repo.get_version(pub["id"], 1)["code_review_note"] == fallback
+
+
+@pytest.mark.parametrize("bad", [None, 42, ["a"], {"x": 1}])
+def test_a_malformed_assessment_is_ignored_not_a_failed_check(env, monkeypatch, bad):
+    svc, _jobs, _notes = env
+    _model(monkeypatch, _FakeModel({"verdict": "approve", "assessment": bad, "findings": []}))
+    pub = _viewer_artifact(svc, SAFE)
+    assert cr.run_code_review_job(_pending_run(svc, pub))["state"] == "approved"
+    assert svc.repo.get_version(pub["id"], 1)["code_review_note"] is None
+
+
+def test_a_long_assessment_is_clipped(env, monkeypatch):
+    svc, _jobs, _notes = env
+    _model(monkeypatch, _FakeModel({"verdict": "approve", "assessment": "x" * 5000, "findings": []}))
+    pub = _viewer_artifact(svc, SAFE)
+    cr.run_code_review_job(_pending_run(svc, pub))
+    note = svc.repo.get_version(pub["id"], 1)["code_review_note"]
+    assert len(note) <= cr._MAX_FIELD and note.endswith("…")
+
+
 @pytest.mark.parametrize("answer", [None, "approve", {"verdict": "yes", "findings": []}, {"verdict": "approve"}])
 def test_garbage_from_the_model_is_an_error_not_an_approval(env, monkeypatch, answer):
     svc, _jobs, _notes = env
@@ -446,6 +535,10 @@ U2 = {"id": "u2", "level": "manage"}
 def test_an_unapproved_caller_cannot_switch_to_viewer(env, groups):
     svc, _jobs, _ = env
     pub = _create(svc, content={"html": SAFE})
+    # A real Editor grant: the data-settings write re-derives the caller's
+    # level under the reach lock rather than trusting the actor's "manage".
+    with svc.repo.engine.begin() as conn:
+        svc.repo.replace_user_grants(conn, pub["id"], {"u2": "manage"}, actor_id="u1")
     with pytest.raises(ArtifactError) as exc:
         svc.set_data_settings(actor=U2, artifact_id=pub["id"], data_mode="viewer")
     assert exc.value.code == "viewer_data_author_not_approved" and exc.value.status == 403
@@ -599,3 +692,54 @@ def test_the_owner_cannot_re_run_a_version_of_an_unapproved_author(env, monkeypa
     assert svc.repo.get_version(pub["id"], v2)["code_review_state"] is None
     # an admin may still ask for the review (the route audits it as before)
     assert cr.rerun(pub, number=v2, is_admin=True, repo=svc.repo)["state"] == "pending"
+
+
+# -- the configured model reaches the extractor -------------------------------------
+
+
+def test_the_review_model_overrides_an_ai_block(monkeypatch):
+    monkeypatch.setattr(
+        "app.instance_config.load_instance_config",
+        lambda: {"ai": {"provider": "anthropic", "api_key": "sk-test", "model": "claude-sonnet-5"}},
+    )
+    assert cr._extractor({"model": "claude-opus-5-5"})._model == "claude-opus-5-5"
+
+
+def test_the_review_model_applies_with_env_only_credentials(monkeypatch):
+    # No `ai:` block: the factory falls back to env credentials, and the
+    # override must still win over the factory's default model.
+    monkeypatch.setattr("app.instance_config.load_instance_config", dict)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    assert cr._extractor({"model": "claude-opus-5-5"})._model == "claude-opus-5-5"
+
+
+def test_no_review_model_keeps_the_default(monkeypatch):
+    from connectors.llm.factory import DEFAULT_MODEL
+
+    monkeypatch.setattr("app.instance_config.load_instance_config", dict)
+    monkeypatch.setenv("ANTHROPIC_API_KEY", "sk-test")
+    assert cr._extractor({"model": None})._model == DEFAULT_MODEL
+
+
+def test_the_read_only_gate_never_requests_a_review(env):
+    """``schedule=False`` (PR review round 4): a document GET renders the
+    hold for the status bar but must not mutate review state, so it answers
+    the same hold without queueing a never-reviewed version."""
+    svc, jobs, _ = env
+    pub = _create(svc, content={"html": SAFE})
+    svc.repo.set_data_settings(pub["id"], data_mode="viewer")  # bypasses the service hook
+    pub = svc.repo.get(pub["id"])
+    hold = cr.viewer_hold(pub, 1, repo=svc.repo, schedule=False)
+    assert hold["error"] == "code_review_pending"
+    assert not [k for k, _p, _key in jobs.enqueued if k == cr.JOB_KIND]
+    assert svc.repo.get_version(pub["id"], 1).get("code_review_state") is None
+
+
+def test_the_read_only_gate_does_not_re_request_a_stale_approval(env, monkeypatch):
+    svc, _jobs, _notes = env
+    _model(monkeypatch, _FakeModel({"verdict": "approve", "findings": []}))
+    pub = _viewer_artifact(svc, SAFE)
+    cr.run_code_review_job(_pending_run(svc, pub))
+    monkeypatch.setattr(cr, "POLICY_VERSION", "2099-01-01.1")
+    monkeypatch.setattr(cr, "request_review", lambda *a, **k: pytest.fail("a read-only gate queued a review"))
+    assert cr.viewer_hold(pub, 1, repo=svc.repo, schedule=False)["error"] == "code_review_pending"
