@@ -59,7 +59,7 @@ def _row_to_session(row) -> ChatSession:
         relay_protocol_version=(
             int(row["relay_protocol_version"]) if row["relay_protocol_version"] is not None else None
         ),
-        # Migration 0170 — same `.get` as chat_sessions_pg._row_to_session.
+        # Delegation-depth migration — same `.get` as chat_sessions_pg._row_to_session.
         delegation_depth=row.get("delegation_depth"),
     )
 

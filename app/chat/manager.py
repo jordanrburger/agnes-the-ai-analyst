@@ -3605,7 +3605,7 @@ class ChatManager:
         unknown depth is safely 0. An agent-API session of unknown depth (a
         Postgres row that predates the column, or a DuckDB row this process
         did not create) fails CLOSED: it is treated as already at the limit
-        and may not delegate. The 0170 backfill applies the same rule.
+        and may not delegate. The delegation-depth migration's backfill applies the same rule.
         """
         if session.delegation_depth is not None:
             return session.delegation_depth
