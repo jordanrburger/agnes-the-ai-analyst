@@ -767,7 +767,10 @@ def _pinned_public_origin() -> str:
     from app.auth.public_url import pinned_public_base_url
 
     pinned = (pinned_public_base_url() or "").strip().rstrip("/")
-    parts = urlsplit(pinned)
+    try:
+        parts = urlsplit(pinned)
+    except ValueError:
+        return ""
     if parts.scheme in ("http", "https") and parts.netloc:
         return pinned
     return ""

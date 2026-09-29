@@ -70,6 +70,15 @@ def test_schemeless_server_url_is_not_used(fresh_env, monkeypatch):
     assert get_public_url() == ""
 
 
+def test_malformed_pinned_url_is_not_used(fresh_env, monkeypatch):
+    """``urlsplit`` raises on an unclosed IPv6 bracket; that must read as
+    unset, not escape as a 500 from every surface that builds a link."""
+    monkeypatch.setenv("AGNES_BASE_URL", "http://[::1")
+    from app.instance_config import get_public_url
+
+    assert get_public_url() == ""
+
+
 def test_http_server_url_keeps_its_scheme(fresh_env, monkeypatch):
     monkeypatch.setenv("SERVER_URL", "http://localhost:8000")
     from app.instance_config import get_public_url
