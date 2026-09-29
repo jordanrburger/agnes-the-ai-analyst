@@ -74,6 +74,9 @@ let _uploadStatus = 200;
 let _uploadDetail = "nope";
 let _uploadDeliveryWarning = null;
 let _overlayOpen = false;
+// The sliced IIFE reads this module-level variable (TEAG-213) to decide
+// whether to send chat_id — null here is the "brand-new chat" case.
+let currentChatId = null;
 
 // Stand-ins for chat_errors.js's real requestErrorCopy/requestErrorTone
 // (covered on their own in tests/test_chat_upstream_rate_limit_copy.py).
@@ -422,8 +425,14 @@ def test_clipboard_carrying_text_too_keeps_the_text():
     """Copying an image WITH its caption must not eat the caption — the files
     attach and the default paste still runs."""
     out = _run("""
-      const prevented = paste([png], "the caption");
-      console.log(JSON.stringify({ prevented, calls: calls.length }));
+      (async () => {
+        const prevented = paste([png], "the caption");
+        // `_upload` now resolves the chat_id (TEAG-212) before it uploads —
+        // an extra microtask hop the synchronous read below would otherwise
+        // beat, seeing `calls` still empty (#2869, round 4).
+        await ChatAttachments.settle(ChatAttachments.take());
+        console.log(JSON.stringify({ prevented, calls: calls.length }));
+      })();
     """)
     assert out["prevented"] is False
     assert out["calls"] == 1
@@ -656,16 +665,22 @@ def test_a_co_drive_session_refuses_the_paste_instead_of_half_doing_it():
     workspace (SR-6). The upload would succeed and the path would then be
     unopenable — so the paste is refused with a reason, not accepted."""
     out = _run("""
-      ChatAttachments.setCoDrive(true);
-      paste([png]);
-      const during = calls.length;
-      ChatAttachments.setCoDrive(false);
-      paste([png]);
-      console.log(JSON.stringify({
-        during,
-        after: calls.length,
-        said: toasts.map((t) => t[0]).join(" "),
-      }));
+      (async () => {
+        ChatAttachments.setCoDrive(true);
+        paste([png]);
+        const during = calls.length;
+        ChatAttachments.setCoDrive(false);
+        paste([png]);
+        // `_upload` now resolves the chat_id (TEAG-212) before it uploads —
+        // an extra microtask hop the synchronous read below would otherwise
+        // beat, seeing `calls` still empty (#2869, round 4).
+        await ChatAttachments.settle(ChatAttachments.take());
+        console.log(JSON.stringify({
+          during,
+          after: calls.length,
+          said: toasts.map((t) => t[0]).join(" "),
+        }));
+      })();
     """)
     assert out["during"] == 0
     assert out["after"] == 1, "leaving co-drive must restore the paste path"
@@ -961,16 +976,22 @@ def test_a_web_image_that_does_deliver_bytes_is_attached():
 
 def test_drop_in_a_co_drive_session_is_refused_with_the_same_reason_as_paste():
     out = _run("""
-      ChatAttachments.setCoDrive(true);
-      drag("drop", [png]);
-      const during = calls.length;
-      ChatAttachments.setCoDrive(false);
-      drag("drop", [png]);
-      console.log(JSON.stringify({
-        during,
-        after: calls.length,
-        said: toasts.map((t) => t[0]).join(" "),
-      }));
+      (async () => {
+        ChatAttachments.setCoDrive(true);
+        drag("drop", [png]);
+        const during = calls.length;
+        ChatAttachments.setCoDrive(false);
+        drag("drop", [png]);
+        // `_upload` now resolves the chat_id (TEAG-212) before it uploads —
+        // an extra microtask hop the synchronous read below would otherwise
+        // beat, seeing `calls` still empty (#2869, round 4).
+        await ChatAttachments.settle(ChatAttachments.take());
+        console.log(JSON.stringify({
+          during,
+          after: calls.length,
+          said: toasts.map((t) => t[0]).join(" "),
+        }));
+      })();
     """)
     assert out["during"] == 0
     assert out["after"] == 1
@@ -980,3 +1001,73 @@ def test_drop_in_a_co_drive_session_is_refused_with_the_same_reason_as_paste():
 def test_the_composer_shows_a_drop_target():
     css = _read(CHAT_CSS)
     assert ".cloud-chat-form.is-dragover .cloud-chat-composer {" in css
+
+
+def test_switching_to_a_different_live_chat_drops_the_strip():
+    """A chip parked in chat A is scoped, server-side, to A's chat_id — if it
+    is still in the shared composer strip after switching to a DIFFERENT
+    live chat B, sending it there names a path B's sandbox can never open
+    (#2869, round 2)."""
+    out = _run("""
+      ChatAttachments.setChatId("chat-a");
+      drag("drop", [png]);
+      const before = ChatAttachments.count();
+      ChatAttachments.setChatId("chat-b");
+      console.log(JSON.stringify({
+        before,
+        after: ChatAttachments.count(),
+        said: toasts.map((t) => t[0]).join(" "),
+      }));
+    """)
+    assert out["before"] == 1
+    assert out["after"] == 0
+    assert "left behind" in out["said"]
+
+
+def test_the_first_ever_chat_id_assignment_keeps_the_strip():
+    """`_ensureUploadChatId` creates the FIRST session out of the very
+    upload already sitting in the strip — `_chatId` going from null to a
+    real id is that assignment, not a switch, and must never clear the item
+    that triggered it."""
+    out = _run("""
+      drag("drop", [png]);
+      const before = ChatAttachments.count();
+      ChatAttachments.setChatId("chat-new");
+      console.log(JSON.stringify({ before, after: ChatAttachments.count() }));
+    """)
+    assert out["before"] == 1
+    assert out["after"] == 1
+
+
+def test_clearing_the_chat_drops_the_strip_too():
+    """A delete or a failed chat creation calls `setChatId(null)` — the next
+    chat then goes from `null` to a real id, which the first-ever-assignment
+    exemption would otherwise treat as exempt and let the old chip survive
+    into a conversation it was never scoped to (#2869, round 4)."""
+    out = _run("""
+      ChatAttachments.setChatId("chat-a");
+      drag("drop", [png]);
+      const before = ChatAttachments.count();
+      ChatAttachments.setChatId(null);
+      const afterClear = ChatAttachments.count();
+      ChatAttachments.setChatId("chat-b");
+      console.log(JSON.stringify({ before, afterClear, after: ChatAttachments.count() }));
+    """)
+    assert out["before"] == 1
+    assert out["afterClear"] == 0
+    assert out["after"] == 0
+
+
+def test_reconnecting_to_the_same_chat_keeps_the_strip():
+    """`openSession` re-enters on every socket reconnect for the CURRENT
+    chat, not only on an actual switch — `setChatId` called again with the
+    SAME id must be a no-op."""
+    out = _run("""
+      ChatAttachments.setChatId("chat-a");
+      drag("drop", [png]);
+      const before = ChatAttachments.count();
+      ChatAttachments.setChatId("chat-a");
+      console.log(JSON.stringify({ before, after: ChatAttachments.count() }));
+    """)
+    assert out["before"] == 1
+    assert out["after"] == 1

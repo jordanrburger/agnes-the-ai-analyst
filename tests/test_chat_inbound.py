@@ -21,7 +21,6 @@ import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
-import duckdb
 import pytest
 
 import app.chat.routing as routing_mod
@@ -33,7 +32,7 @@ from app.chat.types import Surface
 from app.chat.workdir import WorkdirManager
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination, reset_coordination_for_tests
-from src.db import _ensure_schema
+from tests._system_db import migrated_system_db
 from tests.chat_fakes import FakeHandle, _wait_until
 
 
@@ -121,8 +120,7 @@ def two_gateways(tmp_path: Path) -> tuple[ChatManager, ChatManager]:
     manager's ``_live`` dict is shared (each is a fresh instance), matching
     two separate gateway PROCESSES that happen to share both the
     coordination backend and the underlying session storage."""
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     mgr_a = _make_manager(tmp_path / "gw-a", repo)
     mgr_b = _make_manager(tmp_path / "gw-b", repo)

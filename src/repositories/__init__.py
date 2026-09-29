@@ -159,11 +159,11 @@ __all__ = [
     "corpus_chunks_repo",
     "corpus_file_sources_repo",
     "corpus_file_events_repo",
-    # Fact graph over Collections
-    "facts_repo",
+    # Node graph over Collections
+    "graph_repo",
     "ontology_drafts_repo",
     "share_requests_repo",
-    "facts_ingest_runs_repo",
+    "graph_ingest_runs_repo",
     "facts_prompt_repo",
     # Built-in extraction run observability (2026-08-31 design §7.1)
     "extraction_runs_repo",
@@ -206,13 +206,15 @@ __all__ = [
     "semantic_feedback_repo",
     # Muted semantic-layer health checks (F4.3) — Postgres-only
     "semantic_health_mutes_repo",
+    # Per-chat upload visibility (TEAG-212) — Postgres-only
+    "chat_uploads_repo",
     # Corporate-memory detection run logs (issue #1971 Part 3) — Postgres-only
     "memory_detection_runs_repo",
     # SharePoint crawl/facts per-connection state — Postgres-only
     "sharepoint_state_repo",
     # SharePoint crawl per-file state (ctag/failed_items/empty_items) — Postgres-only
     "sharepoint_crawl_items_repo",
-    # Fact-extraction LLM response cache (cost-levers spec 2026-09-02, lever B) — Postgres-only
+    # Node-extraction LLM response cache (cost-levers spec 2026-09-02, lever B) — Postgres-only
     "facts_llm_cache_repo",
     # SharePoint collection consolidation — Postgres-only
     "sharepoint_collection_consolidation_repo",
@@ -223,8 +225,13 @@ __all__ = [
     # LLM observability ledger + chat feedback (design 2026-09-08) — Postgres-only
     "llm_calls_repo",
     "chat_message_feedback_repo",
+    "web_journeys_repo",
+    # Admin-triggered process restarts (spec 2026-09-29) — Postgres-only
+    "process_restart_requests_repo",
     # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) — Postgres-only
     "export_watermarks_repo",
+    # Per-user Google Workspace group sync clock — Postgres-only
+    "google_group_sync_state_repo",
     # App-owned tables for hosted data apps (write-back declarations) —
     # Postgres-only
     "data_app_tables_repo",
@@ -618,10 +625,10 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "corpus_file_events": {
         PG: ("src.repositories.corpus_file_events_pg", "CorpusFileEventsPgRepository"),
     },
-    # Fact graph over Collections (design doc §2 consequences) — PG-only,
+    # Node graph over Collections (design doc §2 consequences) — PG-only,
     # A3 ratchet: no DuckDB backend.
-    "facts": {
-        PG: ("src.repositories.facts_pg", "FactsPgRepository"),
+    "graph": {
+        PG: ("src.repositories.graph_pg", "GraphPgRepository"),
     },
     # Ontology builder draft state (fact-graph-over-Collections §13.2) —
     # PG-only, A3 ratchet: no DuckDB backend.
@@ -629,11 +636,11 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         PG: ("src.repositories.ontology_drafts_pg", "OntologyDraftsPgRepository"),
     },
     # Persisted ingest run reports (design doc §7.2/§13.2) — PG-only, A3
-    # ratchet: no DuckDB backend. Separate repo/table from "facts" above so
+    # ratchet: no DuckDB backend. Separate repo/table from "graph" above so
     # a report-write failure is structurally never part of the ingest
     # transaction.
-    "facts_ingest_runs": {
-        PG: ("src.repositories.facts_ingest_runs_pg", "FactsIngestRunsPgRepository"),
+    "graph_ingest_runs": {
+        PG: ("src.repositories.graph_ingest_runs_pg", "GraphIngestRunsPgRepository"),
     },
     # The admin override for the fact-extraction prompt — PG-only, A3
     # ratchet: no DuckDB backend. Storage is a row in the SHARED
@@ -773,6 +780,12 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "semantic_health_mutes": {
         PG: ("src.repositories.semantic_health_mutes_pg", "SemanticHealthMutesPgRepository"),
     },
+    # Per-chat upload visibility (TEAG-212) — POSTGRES-ONLY. Scopes which
+    # chat(s) an uploaded file is delivered into; see
+    # src/repositories/chat_uploads_pg.py.
+    "chat_uploads": {
+        PG: ("src.repositories.chat_uploads_pg", "ChatUploadsPgRepository"),
+    },
     # Per-assistant-turn token usage — POSTGRES-ONLY, same reasoning. Note
     # the neighbour: "usage" above is the frozen session-grain pair; this is
     # a separate, finer-grained table, not a second backend for it.
@@ -792,6 +805,20 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # reasoning as the entry above.
     "chat_message_feedback": {
         PG: ("src.repositories.chat_message_feedback_pg", "ChatMessageFeedbackPgRepository"),
+    },
+    # Client-side web-chat journey timings (#2951 phase 1) — POSTGRES-ONLY,
+    # same reasoning as llm_calls above. The ingest route's PG gate
+    # (app/api/web_telemetry.py) raises the typed 501 before ever resolving
+    # this key on a DuckDB-backed instance.
+    "web_journeys": {
+        PG: ("src.repositories.web_journeys_pg", "WebJourneysPgRepository"),
+    },
+    # Admin-triggered restarts of Agnes's own processes (spec 2026-09-29) —
+    # POSTGRES-ONLY. The admin routes (app/api/admin_processes.py) let the
+    # typed RequiresPostgresBackend become a 501; the per-process restart
+    # watcher (app/process_restart_watch.py) never starts on DuckDB.
+    "process_restart_requests": {
+        PG: ("src.repositories.process_restart_requests_pg", "ProcessRestartRequestsPgRepository"),
     },
     # Corporate-memory detection run logs (issue #1971 Part 3) — POSTGRES-ONLY,
     # A3 ratchet: no DuckDB backend. Resolving this key on a DuckDB-backed
@@ -828,7 +855,7 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # collections into one) — POSTGRES-ONLY, A3 ratchet: the tables it
     # touches beyond the frozen file_corpora/corpus_files/corpus_chunks
     # pair (corpus_file_sources, corpus_file_events, claims,
-    # fact_alias_sources) are themselves PG-only, so the whole operation
+    # node_alias_sources) are themselves PG-only, so the whole operation
     # can never run on a DuckDB-backed instance.
     "sharepoint_collection_consolidation": {
         PG: (
@@ -857,6 +884,13 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     # DuckDB-backed instance never resolves this key at all.
     "export_watermarks": {
         PG: ("src.repositories.export_watermarks_pg", "ExportWatermarksPgRepository"),
+    },
+    # Per-user Google Workspace group sync clock (migration
+    # 0175_google_group_sync_state) — POSTGRES-ONLY, A3 ratchet. The only
+    # caller, ``app/auth/group_resync.py``, swallows RequiresPostgresBackend:
+    # on DuckDB the background resync is a no-op.
+    "google_group_sync_state": {
+        PG: ("src.repositories.google_group_sync_state_pg", "GoogleGroupSyncStatePgRepository"),
     },
     # App-owned tables for hosted data apps (write-back declarations,
     # migration 0120_data_app_tables) — POSTGRES-ONLY, A3 ratchet: brand-new
@@ -1273,11 +1307,11 @@ def corpus_file_events_repo() -> Any:
     return _build("corpus_file_events")
 
 
-def facts_repo() -> Any:
-    """Fact graph over Collections (facts/fact_aliases/edges/claims/
+def graph_repo() -> Any:
+    """Node graph over Collections (facts/node_aliases/edges/claims/
     corrections — design doc §2 consequences). PG-only — raises
     ``RequiresPostgresBackend`` on a DuckDB-backed instance."""
-    return _build("facts")
+    return _build("graph")
 
 
 def ontology_drafts_repo() -> Any:
@@ -1287,11 +1321,11 @@ def ontology_drafts_repo() -> Any:
     return _build("ontology_drafts")
 
 
-def facts_ingest_runs_repo() -> Any:
-    """Persisted run reports for ``POST /api/facts/ingest`` (design doc
+def graph_ingest_runs_repo() -> Any:
+    """Persisted run reports for ``POST /api/graph/ingest`` (design doc
     §7.2/§13.2 source card). PG-only — raises ``RequiresPostgresBackend``
     on a DuckDB-backed instance."""
-    return _build("facts_ingest_runs")
+    return _build("graph_ingest_runs")
 
 
 def facts_prompt_repo() -> Any:
@@ -1438,6 +1472,14 @@ def semantic_health_mutes_repo() -> Any:
     return _build("semantic_health_mutes")
 
 
+# Per-chat upload visibility (TEAG-212) — POSTGRES-ONLY. Raises
+# RequiresPostgresBackend on a DuckDB-backed instance; callers that must not
+# 500 on that backend (the upload endpoint's delivery-scoping reads) catch it
+# and degrade rather than letting it propagate.
+def chat_uploads_repo() -> Any:
+    return _build("chat_uploads")
+
+
 # Corporate-memory detection run logs (issue #1971 Part 3) — POSTGRES-ONLY.
 # Raises RequiresPostgresBackend on a DuckDB-backed instance; callers write
 # through src.memory_detection_logging.record_detection_run, which catches
@@ -1464,7 +1506,7 @@ def sharepoint_crawl_items_repo() -> Any:
     return _build("sharepoint_crawl_items")
 
 
-# Fact-extraction LLM response cache (cost-levers spec 2026-09-02, lever B)
+# Node-extraction LLM response cache (cost-levers spec 2026-09-02, lever B)
 # — POSTGRES-ONLY. Raises RequiresPostgresBackend on a DuckDB-backed
 # instance; the sole caller, connectors.sharepoint.facts_extraction
 # ._resolve_llm_cache, catches that and runs the pass with caching off
@@ -1507,6 +1549,17 @@ def chat_message_feedback_repo() -> Any:
     return _build("chat_message_feedback")
 
 
+# Client-side web-chat journey timings (#2951 phase 1) — POSTGRES-ONLY, same
+# posture as llm_calls_repo above.
+def web_journeys_repo() -> Any:
+    return _build("web_journeys")
+
+
+# Admin-triggered process restarts (spec 2026-09-29) — POSTGRES-ONLY.
+def process_restart_requests_repo() -> Any:
+    return _build("process_restart_requests")
+
+
 # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) — POSTGRES-ONLY,
 # same posture as llm_calls_repo above. The ``conversation-export`` worker
 # job never reaches this factory on a DuckDB-backed instance: it resolves
@@ -1514,6 +1567,13 @@ def chat_message_feedback_repo() -> Any:
 # RequiresPostgresBackend before ever asking for a watermark.
 def export_watermarks_repo() -> Any:
     return _build("export_watermarks")
+
+
+# Per-user Google Workspace group sync clock — POSTGRES-ONLY. Raises
+# RequiresPostgresBackend on a DuckDB-backed instance; the only caller
+# (app/auth/group_resync.py) treats that as "feature off".
+def google_group_sync_state_repo() -> Any:
+    return _build("google_group_sync_state")
 
 
 # App-owned tables for hosted data apps (write-back declarations) —

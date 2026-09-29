@@ -54,6 +54,7 @@
   var note = document.createElement("button");
   note.type = "button";
   note.className = "pubnotice";
+  note.setAttribute("data-agnes-chrome", "");
   note.textContent = "Reads are recorded";
   note.title = "Opening this document is recorded for its owner. Click to hide this notice.";
   note.addEventListener("click", function () { note.hidden = true; });

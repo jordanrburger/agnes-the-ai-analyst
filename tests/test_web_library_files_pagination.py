@@ -179,7 +179,7 @@ def test_default_files_order_is_newest_first(seeded_app):
 
 
 class _FakeFactsRepo:
-    """Enough of `facts_repo()`'s surface for the /library/{slug} route:
+    """Enough of `graph_repo()`'s surface for the /library/{slug} route:
     a fixed `total` and empty per-page rows (the pager math and the query
     string it builds don't depend on row content)."""
 
@@ -187,7 +187,7 @@ class _FakeFactsRepo:
         self.total = total
         self.calls: list[tuple[int, int]] = []
 
-    def collection_facts_summary(self, user, corpus_id, *, limit, offset):
+    def collection_graph_summary(self, user, corpus_id, *, limit, offset):
         self.calls.append((limit, offset))
         return {"total": self.total, "facts": [], "type_counts": {}}
 

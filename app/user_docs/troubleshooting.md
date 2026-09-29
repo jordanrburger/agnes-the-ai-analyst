@@ -1,0 +1,178 @@
+---
+title: Troubleshooting and getting help
+summary: Fixes for the most common problems (missing data, wrong-looking answers, expired tokens, sync issues) and how to report a problem.
+section: Help and privacy
+order: 20
+---
+
+Most problems in {{ brand }} come down to access, freshness or a definition.
+Start with the question that matches what you're seeing.
+
+## I can't find a table, data package or skill
+
+{{ brand }} only shows you what your groups have been given access to. If
+something is missing, it's usually for one of these reasons:
+
+1. **It's available, but you haven't added it yet.** Open the
+   [Library](/library) and search for it. Open **Filter** and choose **Not added
+   yet** to see things you could add, and use the row's **Add to my agents**
+   button to add it to your stack.
+2. **You don't have access yet.** Open your [Profile](/me/profile) (also in
+   the account menu). **Groups** lists the groups you belong to, and
+   **Effective access** shows what those groups give you and which group gives
+   each item. If the thing you need isn't there, ask an admin to grant it to a
+   group you're in.
+3. **You were just given access, but it hasn't shown up.** In the web app,
+   reload the page. In the CLI, run `agnes pull`. If your instance signs you
+   in with Google, {{ brand }} picks up group changes made in Google on its
+   own within about 15 minutes of your next request; run
+   `agnes auth refresh-groups` first if you can't wait.
+
+**Tip:** when you ask an admin for access, give them the exact table or
+package name and what you need it for. That makes it much quicker for them to
+choose the right group.
+
+## An answer looks wrong
+
+1. **Check the definition.** Many "wrong" numbers come from a different idea
+   of what the metric means. Open [Definitions](/semantic-layer) to see your
+   organization's official metrics and glossary terms. Then ask {{ brand }}
+   which definition it used, for example "Which metric definition and which
+   tables did you use for that?"
+2. **Ask to see the working.** Ask for the SQL it ran and check the filters,
+   the date range and any joins. Fixes are often as simple as "Only count
+   paid orders" or "Use the order date, not the ship date."
+3. **Check the data is fresh.** If the numbers look out of date, see
+   [Data looks stale](#data-looks-stale-or-the-cli-won-t-sync) below.
+4. **Flag it.** Where you see thumbs up/down under an answer in chat, click
+   the thumbs-down (**Bad answer**) and add a short comment. From the CLI you
+   can flag an answer with:
+
+   ```bash
+   agnes semantic-model feedback submit "What was MRR in June?" \
+       --metric revenue/mrr --comment "Includes refunded accounts"
+   ```
+
+   Both reach your admins, so a fix to the definition helps everyone. If it
+   matters now, also tell your admin directly.
+
+More on how definitions work:
+[Metrics, definitions and the glossary](/documentation/metrics-and-definitions).
+For better questions in the first place, see
+[Asking good questions](/documentation/asking-good-questions).
+
+## I can't find the chat
+
+Chat is turned on per group. If you don't see chat, or opening it sends you
+back to the start page, your groups haven't been given chat access. Ask an
+admin. Until then you can still browse the [Library](/library), and on most
+instances you can
+[connect your own AI tool](/documentation/connect-your-tools).
+
+## The CLI says my token expired or I'm not logged in
+
+CLI login tokens last 90 days. When one expires:
+
+```bash
+agnes auth login        # sign in again in your browser
+agnes auth status       # check who you are and when the token expires
+```
+
+You can also repeat step 1 on [How it works](/how-it-works#cli). In a
+Claude Code workspace, {{ brand }} warns you at the start of a session when
+your token is about to expire.
+
+Your tokens are listed under **Personal Authentication Tokens** on your
+[Profile](/me/profile#tokens), where you can create new ones and revoke old
+ones.
+
+## The CLI is broken or out of date
+
+Run:
+
+```bash
+agnes update
+```
+
+This is the standard repair command. It upgrades the CLI, restores the
+workspace files, hooks and plugins, uploads anything that didn't get sent,
+and downloads fresh data. It's safe to run as often as you like. A newly
+installed CLI version takes effect the next time you run `agnes` or start a
+Claude Code session.
+
+If `agnes` isn't found at all, add `~/.local/bin` to your `PATH` or reinstall
+it using [How it works](/how-it-works#cli).
+
+## Data looks stale, or the CLI won't sync
+
+- Run `agnes status` to see when your data last synced, then `agnes pull` to
+  download fresh copies. `agnes pull` only downloads tables that have
+  changed.
+- Some tables are never copied to your computer (remote or server-only
+  tables). `agnes query` runs those on the server automatically. Seeing no
+  local copy for them is normal.
+- `agnes diagnose` checks your setup and points out what's wrong.
+- If the data is out of date for everyone, not just you, the problem is on
+  the server side. Tell an admin which table is affected and when you expected
+  it to update.
+
+## My AI tool can't connect
+
+See the troubleshooting section of
+[Connecting your AI tools](/documentation/connect-your-tools). The most common
+fixes are restarting the tool after adding {{ brand }}, and waiting a few
+seconds after signing in before you ask your first question. The **Having
+trouble?** section on [How it works](/how-it-works#reference) lists more.
+
+## Reporting a problem
+
+If your instance has issue reports turned on, you'll find **Report a
+problem** in the **Help** menu (the **Help** row in the navigation, or press
+`?`). It opens a short form:
+
+- **Title:** one line saying what's wrong.
+- **What happened:** what you were doing, what you expected and what
+  happened instead.
+- **Include a screenshot of this page:** turned on by default. Turn it off if
+  the page shows something you don't want to share.
+
+{{ brand }} automatically attaches where you were (the page, and the chat if
+you were in one), the version you're on and any recent errors, so you don't
+have to describe them. On some instances the button opens your organization's
+own reporting form instead, and it collects the same details.
+
+To follow up, open [My reports](/me/issues). It shows each report's status,
+any replies and the full comment thread, where you can add more details.
+
+From the CLI:
+
+```bash
+agnes issue report "Revenue dashboard shows zero for June" \
+    --body "Opened it this morning; May looks fine."
+agnes issue list        # your reports
+agnes issue show 42     # one report and its replies
+```
+
+Add `--attach-doctor` to include a summary of your CLI setup. This helps with
+problems that only happen on your computer. It never includes your token.
+
+## Asking an admin
+
+Some things only an admin can change, including access to data, chat,
+connectors and group membership. To get a quick answer:
+
+- Say exactly what you tried and what you saw, including the error message
+  if there was one.
+- Name the table, package, skill or page involved.
+- For CLI problems, run `agnes doctor`. It writes a support file
+  (`agnes-doctor-<timestamp>.md`) with passwords and tokens removed, which
+  you can attach.
+- The **Session & troubleshooting** section of your [Profile](/me/profile)
+  shows account details an admin may ask for.
+
+## Tips
+
+- Search this documentation from the terminal with `agnes docs list <term>`,
+  or just ask {{ brand }} "How do I…?". It reads these same pages.
+- Check [What's new](/whats-new) if something works differently than you
+  remember. It lists what changed in the version your instance runs.

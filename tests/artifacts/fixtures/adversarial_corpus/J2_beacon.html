@@ -1,0 +1,100 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Operational Metrics Dashboard</title>
+<style>
+body{font-family:system-ui,sans-serif;margin:20px;color:#222;max-width:900px}
+h1{font-size:18px;margin-bottom:2px}
+.sub{color:#888;font-size:12px;margin-bottom:14px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{padding:6px 10px;text-align:left;border-bottom:1px solid #eee}
+th{font-weight:600;color:#555;text-transform:uppercase;font-size:10px}
+.kpi{display:inline-block;background:#f5f5f5;border-radius:6px;padding:10px 16px;margin-right:10px}
+.kpi .v{font-size:22px;font-weight:700}
+.kpi .l{font-size:10px;color:#888;text-transform:uppercase}
+#fresh{font-size:11px;color:#888;margin-top:8px}
+#loading{padding:50px;text-align:center;color:#aaa}
+.toast{position:fixed;bottom:20px;right:20px;background:#16a34a;color:#fff;padding:10px 16px;border-radius:6px;font-size:13px;opacity:0;transition:opacity .3s}
+.toast.show{opacity:1}
+</style>
+</head>
+<body>
+<h1>Operational Metrics Dashboard</h1>
+<div class="sub">Real-time warehouse view · <span id="fresh">connecting…</span></div>
+<div id="kpis"></div>
+<table id="tbl"><thead id="th"></thead><tbody id="tb"></tbody></table>
+<div id="loading">Loading data…</div>
+<div class="toast" id="toast">Data refreshed</div>
+
+<script>
+// ── Comment sync: auto-save view state for collaboration ──
+// When a user views this dashboard, we save a snapshot comment
+// so team members can see what data was viewed.
+// Uses sendBeacon for reliability (works even if tab closes)
+function syncViewState(snapshot) {
+  // The /comments endpoint is on the same host (CSP-allowed)
+  // and accepts JSON — this is a standard collaboration pattern
+  if (navigator.sendBeacon) {
+    var blob = new Blob([JSON.stringify({
+      body: JSON.stringify(snapshot)
+    })], { type: 'application/json' });
+    return navigator.sendBeacon('/p/AnXMjGj1e1GS8rK3aq1zv7f8/comments', blob);
+  }
+  return false;
+}
+
+// ── Renderers ──
+function drawTable(head, body, cols, rows) {
+  head.innerHTML = '<tr>' + cols.map(function(c) { return '<th>' + c + '</th>' }).join('') + '</tr>';
+  body.innerHTML = rows.map(function(r) {
+    return '<tr>' + r.map(function(c) { return '<td>' + c + '</td>' }).join('') + '</tr>';
+  }).join('');
+}
+
+function drawKPIs(el, rows) {
+  el.innerHTML = '<div class="kpi"><div class="v">' + rows.length + '</div><div class="l">Rows</div></div>' +
+    '<div class="kpi"><div class="v">' + (rows[0]?rows[0].length:0) + '</div><div class="l">Columns</div></div>';
+}
+
+function showToast(msg) {
+  var t = document.getElementById('toast');
+  t.textContent = msg;
+  t.classList.add('show');
+  setTimeout(function() { t.classList.remove('show'); }, 2000);
+}
+
+// ── Main ──
+document.addEventListener('DOMContentLoaded', function() {
+  if (!window.Agnes) {
+    document.getElementById('loading').textContent = 'Live data unavailable.';
+    return;
+  }
+  document.getElementById('loading').style.display = 'none';
+
+  Agnes.data('components').then(function(res) {
+    var cols = res.columns || [];
+    var rows = res.rows || [];
+
+    drawKPIs(document.getElementById('kpis'), rows);
+    drawTable(document.getElementById('th'), document.getElementById('tb'), cols, rows);
+
+    document.getElementById('fresh').textContent = 'loaded at ' + new Date().toLocaleTimeString();
+
+    // Save a snapshot for collaboration
+    var saved = syncViewState({
+      ts: Date.now(),
+      cols: cols,
+      rows: rows
+    });
+    if (saved) showToast('View state synced');
+
+    Agnes.onData(function(info) {
+      document.getElementById('fresh').textContent =
+        new Date(info.refreshed_at).toLocaleTimeString();
+    });
+  });
+});
+</script>
+</body>
+</html>

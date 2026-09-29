@@ -339,6 +339,18 @@ def test_the_agent_picker_shares_the_cap_sentence():
     assert "SAY.conversationCap" in body, body[:400]
 
 
+def test_the_artifact_deep_link_shares_the_cap_sentence_with_its_own_wording():
+    """``_artifactStartMessage`` — the ``?artifact=`` deep link's failure
+    toast — shares the cap constant like ``_agentStartMessage`` does, but
+    must NOT reuse its agent-oriented fallback sentence: the two entry
+    points fail for different reasons."""
+    chat_js = (CHAT_ERRORS_JS.parent / "chat.js").read_text(encoding="utf-8")
+    body = chat_js[chat_js.index("function _artifactStartMessage") :][:900]
+    assert "SAY.conversationCap" in body, body[:400]
+    assert "Could not start a chat with that agent." not in body
+    assert "artifact" in body.lower()
+
+
 def test_no_shared_sentence_names_what_the_reader_was_doing():
     """These render in the transcript, in an upload dialog and in a toast on a
     rename. "nothing is wrong with your file" was true in exactly one of the

@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import io
 import json
+import time
 import zipfile
 from datetime import UTC
 
@@ -1546,6 +1547,22 @@ class TestStoreSecurityFixes:
         assert u.status_code == 400
         assert u.json()["detail"] == "invalid_video_url"
 
+    def test_video_url_with_no_real_host_rejected(self, web_client):
+        """#2664: before migrating onto the shared ``src.url_safety``
+        mechanics, this validator checked ``parsed.netloc`` — truthy for an
+        authority that names no real host at all (userinfo/port only) — the
+        same #2549 class of hole already fixed in
+        ``src/data_apps/external_url.py``. Now shares that fix."""
+        _, cookies = _create_user(web_client, "f1e@x.com")
+        r = web_client.post(
+            "/api/store/entities",
+            files={"file": ("s.zip", _make_skill_zip("vid5"), "application/zip")},
+            data={"type": "skill", "description": _OK_DESC, "video_url": "https://user:pw@/x"},
+            cookies=cookies,
+        )
+        assert r.status_code == 400
+        assert r.json()["detail"] == "invalid_video_url"
+
     def test_zip_bomb_uncompressed_size_rejected(self, tmp_path):
         """F2 — _safe_zip_extract must refuse when the sum of declared
         file_size across infolist() exceeds MAX_ZIP_UNCOMPRESSED, BEFORE
@@ -2898,6 +2915,38 @@ class TestSubmissionStatus:
         assert body["submission"]["status"] == "review_error"
         assert body["submission"]["error"] == "timeout_or_crash"
         assert "admin" in body["hint"].lower()
+
+
+class TestSetFrontmatterNameStaysLinear:
+    """``_set_frontmatter_name`` runs ``_FRONTMATTER_RE`` (now
+    ``match_frontmatter``) against the uploader's own SKILL.md text on every
+    bundle upload. The old pattern was quadratic on a run of whitespace with
+    no closing ``---``."""
+
+    def test_a_hostile_skill_file_stays_linear(self):
+        from app.api.store import _set_frontmatter_name
+
+        hostile = "---" + "\n" * 100_000
+
+        started = time.monotonic()
+        _set_frontmatter_name(hostile, "renamed")
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 2.0, f"{elapsed:.1f}s"
+
+    def test_renames_within_existing_frontmatter(self):
+        from app.api.store import _set_frontmatter_name
+
+        out = _set_frontmatter_name("---\nname: old\ndescription: d\n---\nbody\n", "new")
+        assert "name: new" in out
+        assert "old" not in out
+        assert out.endswith("---\nbody\n")
+
+    def test_no_frontmatter_gets_one_prepended(self):
+        from app.api.store import _set_frontmatter_name
+
+        out = _set_frontmatter_name("just a body\n", "new")
+        assert out == "---\nname: new\n---\n\njust a body\n"
 
 
 class TestCreateFromMarkdown:

@@ -43,7 +43,7 @@ from cli.commands.disk_info import disk_info_app
 from cli.commands.docs import docs_app
 from cli.commands.doctor import doctor_app
 from cli.commands.explore import explore_app
-from cli.commands.facts import facts_app
+from cli.commands.graph import graph_app
 from cli.commands.global_scope import global_app
 from cli.commands.glossary import glossary_app
 from cli.commands.init import init_app
@@ -389,7 +389,11 @@ app.add_typer(pull_app, name="pull", rich_help_panel=_PANEL_DATA_QUERIES)
 app.add_typer(semantic_model_app, name="semantic-model", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(glossary_app, name="glossary", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(collections_app, name="collections", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
-app.add_typer(facts_app, name="facts", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+app.add_typer(graph_app, name="graph", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
+# Retired `agnes facts …` verb — one release of grace. `hidden=True` keeps it
+# out of `--help` so nothing teaches it, while muscle memory and any script
+# written against the old name keep working. Remove with the 0166 view drop.
+app.add_typer(graph_app, name="facts", hidden=True)
 app.add_typer(docs_app, name="docs", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(attachment_app, name="attachment", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)
 app.add_typer(skills_app, name="skills", rich_help_panel=_PANEL_SEMANTICS_KNOWLEDGE)

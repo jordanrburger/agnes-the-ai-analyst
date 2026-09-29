@@ -751,7 +751,7 @@ class TestPaginateTextResponse:
         assert wire_size(out) <= 2_000
 
 
-# ── fact-graph compaction (fact_edges, fact_neighbors) ────────────────────────
+# ── fact-graph compaction (graph_edges, graph_neighbors) ────────────────────────
 
 
 def _edge(i: int, quote_len: int = 0) -> dict:
@@ -775,13 +775,13 @@ def _graph_payload(n: int, *, quote_len: int = 0) -> dict:
 class TestCompactGraphResult:
     def test_small_graph_returned_untouched(self):
         payload = _graph_payload(1)
-        out = compact_graph_result(payload, "fact_edges", budget=20_000, next_step="n/a")
+        out = compact_graph_result(payload, "graph_edges", budget=20_000, next_step="n/a")
         assert out is payload
 
     def test_shortens_claim_quotes_before_dropping_edges(self):
         payload = _graph_payload(20, quote_len=1_500)
         assert wire_size(payload) > 20_000
-        out = compact_graph_result(payload, "fact_edges", budget=20_000, next_step="lower `limit`.")
+        out = compact_graph_result(payload, "graph_edges", budget=20_000, next_step="lower `limit`.")
         assert wire_size(out) <= 20_000
         assert len(out["edges"]) == 20  # kept every edge, only shortened the quotes
         assert any(e["claims"][0]["quote"].endswith("…") for e in out["edges"])
@@ -791,7 +791,7 @@ class TestCompactGraphResult:
 
     def test_drops_edges_from_the_tail_and_prunes_unreferenced_nodes(self):
         payload = _graph_payload(200)
-        out = compact_graph_result(payload, "fact_edges", budget=3_000, next_step="lower `limit`.")
+        out = compact_graph_result(payload, "graph_edges", budget=3_000, next_step="lower `limit`.")
         kept_edges = out["edges"]
         assert 0 < len(kept_edges) < 200
         # Ranked/discovery order preserved, cut from the tail.
@@ -804,29 +804,29 @@ class TestCompactGraphResult:
 
     def test_never_replaces_the_existing_truncated_dict_with_a_bare_bool(self):
         payload = _graph_payload(200)
-        out = compact_graph_result(payload, "fact_neighbors", budget=3_000, next_step="n/a")
+        out = compact_graph_result(payload, "graph_neighbors", budget=3_000, next_step="n/a")
         assert isinstance(out["truncated"], dict)
         assert out["truncated"]["result"] is False
         assert out["truncated"]["output"] is True
 
     def test_zero_budget_disables(self):
         payload = _graph_payload(50)
-        assert compact_graph_result(payload, "fact_edges", budget=0, next_step="n/a") is payload
+        assert compact_graph_result(payload, "graph_edges", budget=0, next_step="n/a") is payload
 
     def test_never_raises_even_when_nothing_fits(self):
         payload = _graph_payload(50)
-        out = compact_graph_result(payload, "fact_edges", budget=10, next_step="n/a")
+        out = compact_graph_result(payload, "graph_edges", budget=10, next_step="n/a")
         assert isinstance(out, dict)
         assert out["truncated"]["output"] is True
 
     def test_input_payload_is_never_mutated(self):
         payload = _graph_payload(20, quote_len=1_500)
         snapshot = json.dumps(payload, sort_keys=True)
-        compact_graph_result(payload, "fact_edges", budget=3_000, next_step="n/a")
+        compact_graph_result(payload, "graph_edges", budget=3_000, next_step="n/a")
         assert json.dumps(payload, sort_keys=True) == snapshot
 
     def test_required_root_with_no_edges_survives_compaction(self):
-        """`fact_neighbors` always seeds `nodes` with the queried root, even
+        """`graph_neighbors` always seeds `nodes` with the queried root, even
         when it has no visible edges. Deriving kept nodes purely from
         surviving edge endpoints drops it — the caller asked about that
         exact fact and gets back an empty graph. The root must be kept
@@ -842,7 +842,7 @@ class TestCompactGraphResult:
         payload = {"nodes": [root], "edges": [], "truncated": {"depth": False, "fanout": False, "result": False}}
         assert wire_size(payload) > 3_000
         out = compact_graph_result(
-            payload, "fact_neighbors", budget=3_000, next_step="n/a", required_node_ids={"root1"}
+            payload, "graph_neighbors", budget=3_000, next_step="n/a", required_node_ids={"root1"}
         )
         assert [n["id"] for n in out["nodes"]] == ["root1"]
 
@@ -852,7 +852,7 @@ class TestCompactGraphResult:
         payload = _graph_payload(20, quote_len=1_500)
         root_id = payload["edges"][0]["src"]
         out = compact_graph_result(
-            payload, "fact_neighbors", budget=20_000, next_step="n/a", required_node_ids={root_id}
+            payload, "graph_neighbors", budget=20_000, next_step="n/a", required_node_ids={root_id}
         )
         assert root_id in {n["id"] for n in out["nodes"]}
 
@@ -861,7 +861,7 @@ class TestCompactGraphResult:
         invent a node out of thin air."""
         payload = _graph_payload(20, quote_len=1_500)
         out = compact_graph_result(
-            payload, "fact_neighbors", budget=3_000, next_step="n/a", required_node_ids={"does-not-exist"}
+            payload, "graph_neighbors", budget=3_000, next_step="n/a", required_node_ids={"does-not-exist"}
         )
         assert "does-not-exist" not in {n["id"] for n in out["nodes"]}
         assert wire_size(out) <= 3_000

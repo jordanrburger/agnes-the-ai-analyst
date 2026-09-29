@@ -19,6 +19,7 @@
     "check": "pnpm lint && pnpm format && pnpm typecheck && pnpm test && pnpm build",
     "gates": "playwright test",
     "gates:parity": "playwright test parity",
+    "gates:structure": "playwright test structure",
     "gates:a11y": "playwright test a11y",
     "gates:record-a11y": "AGNES_A11Y_RECORD=1 playwright test a11y"
   },

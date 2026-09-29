@@ -271,7 +271,9 @@ class TestAgentSlugDeepLinkDoesNotRaceASessionDeepLink:
     def test_agent_slug_spawn_is_gated_on_a_pending_session_deep_link(self):
         js = self._js()
         assert "_hadInitialSession" in js
-        marker = "if (_agentSlug && !currentChatId && !_hadInitialSession)"
+        # The agent-slug and artifact deep links share one spawn (a combined
+        # link must create ONE session), gated on the same pre-open flag.
+        marker = "if ((_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession)"
         assert marker in js, "the agent-slug spawn no longer checks the captured pre-open flag"
 
     def test_the_flag_is_captured_before_the_deep_link_is_consumed(self):
@@ -854,7 +856,9 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         assert "export function fillComposer(text, opts)" in js, "no shared prefill helper"
         block = js[js.index("export function fillComposer(text, opts)") :]
         block = block[: block.index("\n}\n")]
-        assert "el.value = text;" in block and "el.focus()" in block
+        # Assigned through the one programmatic setter (it resyncs the
+        # fold-comment note and drops a stale chip seed), then focused.
+        assert "_setComposerText(el, text);" in block and "el.focus()" in block
         assert "submitUserMessage" not in block, "the prefill helper sends"
         # A caret at the end for an ordinary prefill; a SELECTION only when the
         # caller names the span of a placeholder.
@@ -981,6 +985,25 @@ class TestTheChatWindowSaysWhoYouAreTalkingTo:
         assert "newChat(_pendingAgentSlug || undefined)" in ready, (
             "the held choice never reaches the session the first message creates"
         )
+
+    def test_send_joins_an_in_flight_upload_chat_instead_of_racing_it(self):
+        """An upload on a fresh landing (TEAG-212, `_ensureUploadChatId`)
+        creates its own chat asynchronously, ahead of any send. Pressing Send
+        while that creation is still in flight must join THAT chat, not start
+        an independent `newChat()` — two concurrent creates each open their
+        own session, and whichever resolves last wins `currentChatId` while
+        the upload stays scoped to the one it made itself (#2869, round 5)."""
+        js = self._js()
+        ready = js[js.index("async function ensureWsReady(") :]
+        ready = ready[: ready.index("\n}\n")]
+        no_chat_branch = ready[ready.index("} else if (currentChatId)") :]
+        assert "_pendingUploadChatId" in no_chat_branch, (
+            "ensureWsReady's no-current-chat fallback must check for an "
+            "upload's own in-flight chat creation before starting a new one"
+        )
+        assert no_chat_branch.index("_pendingUploadChatId") < no_chat_branch.index(
+            "newChat(_pendingAgentSlug || undefined)"
+        ), "the shared in-flight creation must be checked before falling back to a fresh newChat()"
 
     def test_an_empty_agent_session_opens_with_the_authored_greeting(self):
         """``agents.greeting`` (v110) was authored in the builder and previewed

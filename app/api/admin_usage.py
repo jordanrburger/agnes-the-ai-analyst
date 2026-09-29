@@ -797,6 +797,58 @@ def llm_calls(
     return {"rows": rows, "next_before": next_before, "next_before_id": next_before_id, "notes": notes}
 
 
+def _web_journeys_repo() -> Any:
+    """Resolve the Postgres-only ``web_journey_samples`` repository AS A
+    DEPENDENCY — same reasoning as :func:`_llm_calls_repo` above."""
+    from src.repositories import web_journeys_repo
+
+    return web_journeys_repo()
+
+
+_WEB_JOURNEY_WINDOWS = ("1d", "7d", "30d")
+
+
+@router.get("/web-journeys")
+def web_journeys(
+    window: str = Query("7d", description="1d|7d|30d"),
+    admin: dict = Depends(require_admin),
+    repo: Any = Depends(_web_journeys_repo),
+):
+    """Aggregated p50/p75/p95 (plus mean long-task count, p95 long-task time,
+    and p75 layout shift) per client-measured web-chat journey — the server
+    side of #2951 phase 1. No per-caller row is ever readable here, only the
+    per-journey aggregate the repository computes. Postgres-backed instances
+    only (typed 501 otherwise, since the repo dependency above is resolved
+    before ``window`` is even validated).
+    """
+    if window not in _WEB_JOURNEY_WINDOWS:
+        raise HTTPException(status_code=400, detail=f"window must be one of {list(_WEB_JOURNEY_WINDOWS)}")
+    since = window_since(window)
+    raw = repo.summary(since)
+
+    low_sample = [row["journey"] for row in raw if row["low_sample"]]
+    journeys = [{k: v for k, v in row.items() if k != "low_sample"} for row in raw]
+
+    notes = []
+    if low_sample:
+        notes.append(
+            f"{', '.join(sorted(low_sample))}: fewer than 5 samples in this window, so percentiles are "
+            "withheld rather than shown on a handful of points."
+        )
+    if not journeys:
+        notes.append("No web-journey samples recorded in this window.")
+
+    log_safe(
+        user_id=admin.get("id"),
+        action="usage.web_journeys",
+        params={"window": window, "journey_count": len(journeys)},
+        result="success",
+        client_kind="web",
+    )
+
+    return {"window": window, "journeys": journeys, "notes": notes}
+
+
 @router.get("/feedback")
 def feedback(
     window: str = Query("7d", description="1d|7d|30d|all"),

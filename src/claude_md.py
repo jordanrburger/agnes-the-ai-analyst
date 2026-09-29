@@ -15,7 +15,7 @@ for every model the user can read — the one-line catalog; `instructions`
 is the author's own `ai_context.instructions`, truncated),
 semantic_layer.cache_ttl_hours (the TTL `agnes pull` stamps into every
 rendered `semantic/<slug>/…` cache file's header,
-src/semantic/cache_render.py), facts.enabled (True iff the `facts` feature
+src/semantic/cache_render.py), graph.enabled (True iff the `graph` feature
 switch is on for this instance), collections.{entries,total} (the document
 collections the caller can reach — `entries` is RBAC-filtered
 {id,slug,name,description,source,files} capped at PROMPT_COLLECTIONS_LIMIT,
@@ -240,19 +240,19 @@ def _semantic_layer_models(conn: duckdb.DuckDBPyConnection | None, *, user: dict
         return []
 
 
-def _facts_enabled() -> bool:
-    """True iff this instance has the `facts` feature switched on.
+def _graph_enabled() -> bool:
+    """True iff this instance has the `graph` feature switched on.
 
     Gates the "Facts — entity and relationship questions" CLAUDE.md section:
     an instance with the feature off must not steer its agent toward tools
-    that would all 404 (``app.auth.access.require_facts_enabled``). No RBAC
+    that would all 404 (``app.auth.access.require_graph_enabled``). No RBAC
     narrowing here — the section only teaches WHEN to reach for the fact
-    tools; the tools themselves (`facts_repo()`) enforce per-caller
+    tools; the tools themselves (`graph_repo()`) enforce per-caller
     visibility on every call regardless of what this file says.
     """
-    from app.instance_config import feature_enabled
+    from app.instance_config import feature_enabled_with_legacy
 
-    return feature_enabled("facts", "enabled", env_var="AGNES_FACTS_ENABLED", default=False)
+    return feature_enabled_with_legacy("graph", "enabled", env_var="AGNES_GRAPH_ENABLED", default=False)
 
 
 def _marketplaces_for_user(conn: duckdb.DuckDBPyConnection | None, user: dict[str, Any]) -> list[dict[str, Any]]:
@@ -448,7 +448,7 @@ def build_claude_md_context(
             # prose here can never drift from what the CLI actually writes.
             "cache_ttl_hours": DEFAULT_TTL_SECONDS // 3600,
         },
-        "facts": {"enabled": _facts_enabled()},
+        "graph": {"enabled": _graph_enabled()},
         "collections": _collections_for_user(conn, user=user),
         "marketplaces": _marketplaces_for_user(conn, user),
         "user": {

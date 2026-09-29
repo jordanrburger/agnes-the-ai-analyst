@@ -19,6 +19,7 @@ from __future__ import annotations
 import duckdb
 import pytest
 
+from tests._system_db import migrated_system_db
 from tests.databricks_fake_warehouse import Route, start_fake_warehouse
 
 pa = pytest.importorskip("pyarrow")
@@ -174,13 +175,11 @@ class TestFullMaterializedLoop:
 
     def test_row_becomes_a_queryable_master_view(self, warehouse, e2e_env, monkeypatch):
         from app.api.sync import _run_materialized_pass
-        from src.db import _ensure_schema
         from src.orchestrator import SyncOrchestrator
         from src.repositories.sync_state import SyncStateRepository
         from src.repositories.table_registry import TableRegistryRepository
 
-        system_db = duckdb.connect(str(e2e_env["data_dir"] / "state" / "system.duckdb"))
-        _ensure_schema(system_db)
+        system_db = migrated_system_db(str(e2e_env["data_dir"] / "state" / "system.duckdb"))
         monkeypatch.setattr("app.api.sync.table_registry_repo", lambda: TableRegistryRepository(system_db))
         monkeypatch.setattr("app.api.sync.sync_state_repo", lambda: SyncStateRepository(system_db))
         monkeypatch.setattr(

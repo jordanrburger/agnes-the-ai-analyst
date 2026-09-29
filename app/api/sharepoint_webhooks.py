@@ -42,7 +42,7 @@ Two request shapes, both ``POST`` to the same route (Graph's own contract):
 
 Feature-gated by the single ``sharepoint`` switch (default OFF) via
 :func:`app.auth.access.require_sharepoint_enabled` — the whole router 404s
-when off, same "surface doesn't exist" posture as ``app/api/facts.py``. This
+when off, same "surface doesn't exist" posture as ``app/api/graph.py``. This
 is deliberately the ONLY gate: Graph is the caller, so there is no
 session/PAT to require, and admission control is the per-notification
 ``clientState`` check above, not a ``Depends`` chain.

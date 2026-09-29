@@ -19,7 +19,7 @@ decorate. That is a control-flow question between two functions, and a
 substring assertion cannot answer it.
 
 So run the shipped source through node, the way
-tests/test_chat_facts_rendering_ui.py already does for chat.js. Skipped when
+tests/test_chat_graph_rendering_ui.py already does for chat.js. Skipped when
 node is absent rather than silently passing.
 """
 

@@ -142,6 +142,9 @@ CATALOG: dict[str, AuditEvent] = {
         "usage.next_actions", "read", "An admin read the suggested-actions acceptance telemetry across users."
     ),
     "usage.summary": AuditEvent("usage.summary", "read", "A usage summary was read."),
+    "usage.web_journeys": AuditEvent(
+        "usage.web_journeys", "read", "An admin read the aggregated web-chat journey timing telemetry."
+    ),
     # -- system: scheduler ticks, startup, broker guardrails, review internals
     "admin_elevation_paused": AuditEvent(
         "admin_elevation_paused", "system", "A sensitive admin action was paused pending elevation."
@@ -266,6 +269,29 @@ CATALOG: dict[str, AuditEvent] = {
     "chat.session_killed": AuditEvent("chat.session_killed", "mutation", "A chat session was force-killed."),
     "chat.tool_call": AuditEvent("chat.tool_call", "mutation", "A chat sandbox tool call ran."),
     "co_session_fork": AuditEvent("co_session_fork", "mutation", "A co-presence chat session was forked."),
+    # --- node graph (2026-09-22 vocabulary alignment) --------------------
+    # The retired `facts.*` keys further down stay in this CATALOG,
+    # unrenamed and unremoved, so historical audit_log rows written under
+    # them remain a KNOWN action; LEGACY_ALIASES resolves them to these
+    # names for read-side classification. Writers emit only `graph.*`.
+    "graph.correction.delete": AuditEvent(
+        "graph.correction.delete", "mutation", "A node-graph correction was deleted."
+    ),
+    "graph.correction.upsert": AuditEvent(
+        "graph.correction.upsert", "mutation", "A node-graph correction was created/updated."
+    ),
+    "graph.merge": AuditEvent("graph.merge", "mutation", "Two graph nodes were merged."),
+    "graph.split": AuditEvent("graph.split", "mutation", "A graph node was split."),
+    "graph.stats.rebuild": AuditEvent(
+        "graph.stats.rebuild", "mutation", "The node-graph collection-stats summary was rebuilt."
+    ),
+    "graph.search": AuditEvent("graph.search", "read", "The node graph was searched by type/attribute filters."),
+    "graph.neighbors": AuditEvent("graph.neighbors", "read", "The node graph was traversed from one subject."),
+    "graph.claims": AuditEvent("graph.claims", "read", "A node/edge subject's readable evidence was read."),
+    "graph.edges": AuditEvent(
+        "graph.edges", "read", "The node graph's edges of one relationship type were listed with both endpoints."
+    ),
+    "graph.ingest": AuditEvent("graph.ingest", "mutation", "A node-graph producer batch was ingested."),
     "facts.correction.delete": AuditEvent(
         "facts.correction.delete", "mutation", "A fact-graph correction was deleted."
     ),
@@ -538,6 +564,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "slack.command": AuditEvent("slack.command", "mutation", "A Slack slash command was dispatched."),
     "chat.session.create": AuditEvent("chat.session.create", "mutation", "A chat session was created."),
+    "chat.session.open_in_full_chat": AuditEvent(
+        "chat.session.open_in_full_chat",
+        "mutation",
+        "An artifact companion conversation was copied, whole, into a new full-policy chat session.",
+    ),
     "chat.session.delete": AuditEvent("chat.session.delete", "mutation", "A chat session was permanently deleted."),
     "chat.session.archive": AuditEvent("chat.session.archive", "mutation", "A chat session was archived or restored."),
     "chat.session.prepare": AuditEvent(
@@ -656,6 +687,25 @@ CATALOG: dict[str, AuditEvent] = {
         "chat.delegation_denied",
         "system",
         "A delegation request was refused (scope or availability).",
+    ),
+    "chat.companion_denied": AuditEvent(
+        "chat.companion_denied",
+        "system",
+        "An artifact companion conversation was refused a turn, spawn, resume, "
+        "workspace or continuation (access, switch, chat_enabled, version, pin, sender).",
+    ),
+    "chat.companion_selection": AuditEvent(
+        "chat.companion_selection",
+        "mutation",
+        "A reader's highlighted passage was grounded against the artifact version an "
+        "artifact companion conversation is bound to and sent with their question "
+        "(verdict and lengths only — never the quote).",
+    ),
+    "chat.artifact_attached": AuditEvent(
+        "chat.artifact_attached",
+        "mutation",
+        "Artifacts the sender may read were attached to a chat message from the composer's "
+        '"+ → Artifact" picker (artifact ids and a count only — never a title or content).',
     ),
     "upgrade_freeze.set": AuditEvent(
         "upgrade_freeze.set",
@@ -1015,6 +1065,11 @@ CATALOG: dict[str, AuditEvent] = {
     ),
     "chat.upload": AuditEvent(
         "chat.upload", "mutation", "A file was uploaded to chat and registered as a workspace table."
+    ),
+    "chat.upload.attach": AuditEvent(
+        "chat.upload.attach",
+        "mutation",
+        "An existing chat upload was made visible in another one of the caller's own chats.",
     ),
     "workspace_prompt_template.reset": AuditEvent(
         "workspace_prompt_template.reset",
@@ -1563,6 +1618,19 @@ CATALOG: dict[str, AuditEvent] = {
         "An admin force-cancelled a running (or stalled) SharePoint extraction run — the job was "
         "finalized failed and the run row closed interrupted, whether or not the crawl itself ever noticed.",
     ),
+    # -- Admin-triggered process restarts (spec 2026-09-29) ------------------
+    "process.restart.request": AuditEvent(
+        "process.restart.request",
+        "mutation",
+        "An admin asked Agnes's own processes of one kind (scheduler, worker, api or gateway) to restart "
+        "themselves; each addressed process restarts gracefully through its container's restart policy.",
+    ),
+    "process.restart.ack": AuditEvent(
+        "process.restart.ack",
+        "mutation",
+        "The scheduler answered a restart request — restarting, or declining because nothing would start "
+        "it again.",
+    ),
     # -- Per-connection retry-policy override (cost-levers task, lever A) ----
     "extraction.facts_retry_mode_set": AuditEvent(
         "extraction.facts_retry_mode_set",
@@ -1907,7 +1975,8 @@ CATALOG: dict[str, AuditEvent] = {
     "artifact.share.update": AuditEvent(
         "artifact.share.update",
         "mutation",
-        "An artifact's group grants and/or contribute/manage levels were changed.",
+        "An artifact's group grants, contribute/manage levels and/or direct per-person grants were changed "
+        "(params: group_ids, removed, levels, user_ids, removed_user_ids — ids only, never emails).",
     ),
     "artifact.ownership.transfer": AuditEvent(
         "artifact.ownership.transfer", "mutation", "An artifact's ownership was transferred to another user."
@@ -1958,6 +2027,13 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "An admin approved a version's viewer-mode live data despite the security review ('approve anyway'), "
         "or revoked an approval; the reason is stored on the version.",
+    ),
+    "artifact.code_review.model_probe": AuditEvent(
+        "artifact.code_review.model_probe",
+        "mutation",
+        "An admin's test call to the model the artifact security check would use (the 'Test model' button, "
+        "or the check a save of a new model runs first); records the model, provider, outcome and reason, "
+        "and a failed check on save means the model was not saved.",
     ),
     "artifact.unlock": AuditEvent(
         "artifact.unlock",
@@ -2072,6 +2148,34 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A comment's status changed — addressed in a version, dismissed, withdrawn by its author, or reopened.",
     ),
+    # Workspace usage telemetry (design 2026-09-26 §2, Task 4): the OTLP
+    # collector's auth headers (a vault secret), the admin "Send test", and
+    # the delivery-health status read.
+    "artifact.usage_telemetry.headers.set": AuditEvent(
+        "artifact.usage_telemetry.headers.set",
+        "mutation",
+        "The workspace usage-telemetry OTLP auth headers were set/rotated in the vault.",
+    ),
+    "artifact.usage_telemetry.headers.clear": AuditEvent(
+        "artifact.usage_telemetry.headers.clear",
+        "mutation",
+        "The workspace usage-telemetry OTLP auth headers were cleared from the vault.",
+    ),
+    "artifact.usage_telemetry.headers.read": AuditEvent(
+        "artifact.usage_telemetry.headers.read",
+        "read",
+        "The workspace usage-telemetry OTLP auth headers' presence was read (never a value).",
+    ),
+    "artifact.usage_telemetry.test": AuditEvent(
+        "artifact.usage_telemetry.test",
+        "mutation",
+        "An admin sent one synthetic usage-telemetry record to the configured OTLP endpoint (an outbound request).",
+    ),
+    "artifact.usage_telemetry.status.read": AuditEvent(
+        "artifact.usage_telemetry.status.read",
+        "read",
+        "An admin read the workspace usage-telemetry delivery status (backlog, last success/error, paused).",
+    ),
 }
 
 
@@ -2088,6 +2192,16 @@ CATALOG: dict[str, AuditEvent] = {
 # ---------------------------------------------------------------------------
 LEGACY_ALIASES: dict[str, str] = {
     "co_session_fork": "chat.copresence.invite",
+    "facts.correction.delete": "graph.correction.delete",
+    "facts.correction.upsert": "graph.correction.upsert",
+    "facts.merge": "graph.merge",
+    "facts.split": "graph.split",
+    "facts.stats.rebuild": "graph.stats.rebuild",
+    "facts.search": "graph.search",
+    "facts.neighbors": "graph.neighbors",
+    "facts.claims": "graph.claims",
+    "facts.edges": "graph.edges",
+    "facts.ingest": "graph.ingest",
 }
 
 

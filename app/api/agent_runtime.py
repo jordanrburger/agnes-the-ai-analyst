@@ -41,6 +41,7 @@ rules governing a reservation whose owning request crashed.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import contextlib
 import hashlib
@@ -65,7 +66,7 @@ from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_c
 from app.chat.agent_usage import agent_config_hash, usage_for_session
 from app.chat.headless import run_one_shot
 from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
-from app.chat.structured_output import schema_directive, validate
+from app.chat.structured_output import EvaluatorUnavailable, schema_directive, validate_async
 from app.logging_config import request_id_var
 from app.resource_types import ResourceType
 from src.agent_runs import RUN_STATUSES, TRIGGER_KINDS, needs_attention, summarize_answer, unattended_denial_outcome
@@ -110,6 +111,18 @@ _SCHEMA_VALIDATION_ERROR_PREFIX = "schema_validation_failed: "
 #: Duplicated from `app/worker/kinds.py::TURN_FAILED_ERROR_PREFIX`, same JSON
 #: body contract as the schema-validation prefix above.
 _TURN_FAILED_ERROR_PREFIX = "turn_failed: "
+#: Duplicated from `app/worker/kinds.py::EVALUATOR_UNAVAILABLE_ERROR_PREFIX`, same JSON
+#: body contract again (`code` is `evaluator_unavailable`).
+_EVALUATOR_UNAVAILABLE_ERROR_PREFIX = "evaluator_unavailable: "
+
+#: `Retry-After` on a `503 evaluator_unavailable`, and how long that 503 is replayed under an
+#: `Idempotency-Key`. A service fault is not a terminal answer to the request the way a schema
+#: verdict is, so it must not be kept for the day a real response is. The replay only exists so an
+#: impatient client cannot re-run the paid turn several times a second, which is why it has to
+#: stay SHORTER than `Retry-After`: a client that waits as told must reach a working evaluator,
+#: not read the failure back.
+_EVALUATOR_RETRY_AFTER_S = 5
+_SERVICE_FAULT_REPLAY_TTL_S = 3
 
 _DEFAULT_TIMEOUT_S = 120
 _MIN_TIMEOUT_S = 1
@@ -287,7 +300,7 @@ def _serialize_error(raw_error: str | None) -> Any:
     falls back to the raw string rather than raising."""
     if raw_error is not None and raw_error.startswith(_CONCURRENCY_CAP_ERROR_PREFIX):
         return {"code": "concurrency_cap", "message": raw_error[len(_CONCURRENCY_CAP_ERROR_PREFIX) :]}
-    for prefix in (_SCHEMA_VALIDATION_ERROR_PREFIX, _TURN_FAILED_ERROR_PREFIX):
+    for prefix in (_SCHEMA_VALIDATION_ERROR_PREFIX, _TURN_FAILED_ERROR_PREFIX, _EVALUATOR_UNAVAILABLE_ERROR_PREFIX):
         if raw_error is not None and raw_error.startswith(prefix):
             try:
                 return json.loads(raw_error[len(prefix) :])
@@ -491,8 +504,12 @@ def _close_sync_run(
     status_code: int,
     result_body: dict[str, Any],
     outcome: Any = None,
+    terminal_status: str | None = None,
 ) -> None:
     """Close the run for a synchronous turn that completed in-request.
+
+    ``terminal_status`` files that status instead of the one ``status_code`` implies: a request
+    the client cancelled is ``cancelled``, as in :func:`_abandon_run`, not a failure of the agent.
 
     Cost comes from ``src.llm_pricing.cost_usd`` — the one model- and
     cache-aware price table in the codebase — never a second multiplication
@@ -514,6 +531,8 @@ def _close_sync_run(
     # `succeeded`: a request that failed (`ok is False`) already has the
     # owner's attention through that status.
     status, attention_reason = unattended_denial_outcome(run_result, "succeeded" if ok else "failed")
+    if terminal_status is not None:
+        status, attention_reason = terminal_status, None
     _run_repo_best_effort(
         "close_run",
         close_run_with_outcome_fallback,
@@ -566,6 +585,9 @@ async def _create_agent_response_impl(
         if existing is not None:
             _raise_for_existing_idempotency_row(existing, request_hash)
             response.status_code = existing["status_code"]
+            if existing["status_code"] == 503:
+                # A stored 503 is the evaluator outage (below); its replay says when to try again too.
+                response.headers["Retry-After"] = str(_EVALUATOR_RETRY_AFTER_S)
             # The replayed body deliberately keeps the ORIGINAL call's
             # `request_id` (byte-identical replay contract) — it will differ
             # from the current call's `x-request-id` header, which the
@@ -730,7 +752,39 @@ async def _create_agent_response_impl(
                 # path below as every other terminal response: a retry under the
                 # same Idempotency-Key replays this 422 verbatim instead of
                 # re-running `run_one_shot`.
-                ok, parsed, validation_error = validate(run_result["answer"], response_format)
+                # The caller's schema is evaluated in a child process and the wait for it
+                # is bounded, but it IS a wait: `validate_async` keeps it off this event loop
+                # and off the executor the rest of the API shares (`app.chat.structured_output`).
+                evaluator_fault: EvaluatorUnavailable | None = None
+                try:
+                    ok, parsed, validation_error = await validate_async(run_result["answer"], response_format)
+                except EvaluatorUnavailable as exc:
+                    # The evaluator itself failed: NOT a verdict on the caller's schema (see
+                    # `EvaluatorUnavailable`), so it must not become a 422 that is cached for a
+                    # day. The answer and its usage are kept; below it is a retryable 503.
+                    ok, parsed, validation_error, evaluator_fault = False, None, None, exc
+                except asyncio.CancelledError:
+                    # The client stopped waiting AFTER the turn was paid for. Record the run with
+                    # the session and usage in hand before the cancellation goes on: the dispatch
+                    # guard files a cancelled request without either, and the first terminal write
+                    # is the one a run keeps.
+                    if run_id:
+                        _close_sync_run(
+                            run_id,
+                            agent,
+                            run_result,
+                            usage,
+                            499,
+                            {
+                                "code": "cancelled_during_validation",
+                                "message": (
+                                    "the request was cancelled after the turn finished, "
+                                    "while its answer was being validated"
+                                ),
+                            },
+                            terminal_status="cancelled",
+                        )
+                    raise
                 turn_error = run_result.get("error")
                 if isinstance(turn_error, dict) and not run_result["answer"]:
                     # The turn ended on an `error` frame with nothing answered
@@ -745,6 +799,19 @@ async def _create_agent_response_impl(
                         "session_id": run_result["chat_id"],
                         "usage": usage,
                     }
+                elif evaluator_fault is not None:
+                    # 503: the service could not check the answer just now, so nothing is wrong
+                    # with the request. The paid answer comes back with the failure, as it does
+                    # with a 422, and the caller may retry.
+                    status_code = 503
+                    result_body = {
+                        "code": "evaluator_unavailable",
+                        "message": f"the answer could not be checked against the schema: {evaluator_fault}",
+                        "session_id": run_result["chat_id"],
+                        "usage": usage,
+                        "raw_answer": run_result["answer"],
+                    }
+                    response.headers["Retry-After"] = str(_EVALUATOR_RETRY_AFTER_S)
                 elif response_format is not None and not ok:
                     status_code = 422
                     result_body = {
@@ -808,7 +875,8 @@ async def _create_agent_response_impl(
             request_hash,
             json.dumps(result_body),
             status_code,
-            ttl_s=_idempotency_ttl_s(),
+            # A 503 is a service fault, not the request's answer: replayed briefly, not for the day.
+            ttl_s=_SERVICE_FAULT_REPLAY_TTL_S if status_code == 503 else _idempotency_ttl_s(),
         )
 
     return result_body

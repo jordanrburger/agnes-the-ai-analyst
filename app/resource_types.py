@@ -1393,6 +1393,11 @@ RESOURCE_TYPES: dict[ResourceType, ResourceTypeSpec] = {
         ),
         id_format="<artifact id>",
         list_blocks=_artifact_blocks,
+        # Artifacts are shared through the sharing API only (it takes the
+        # reach lock, checks the live-data audience and bumps the share
+        # generation); `POST /api/admin/grants` refuses the type, so the
+        # picker does not offer it. Existing rows still render and revoke.
+        offered_on_access=False,
     ),
     ResourceType.DESIGN_SYSTEM: ResourceTypeSpec(
         key=ResourceType.DESIGN_SYSTEM,

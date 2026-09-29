@@ -58,10 +58,10 @@ def _report(client, token: str, title: str = "The chart axis is inverted") -> di
     return r.json()
 
 
-def _comment(client, token: str, issue_id: str, *, expect: int = 1) -> dict:
+def _comment(client, token: str, issue_id: str, *, expect: int = 1, body: str = "here is what I see") -> dict:
     r = client.post(
         f"/api/issues/{issue_id}/comments",
-        json={"body": "here is what I see", "attachment_count": expect},
+        json={"body": body, "attachment_count": expect},
         headers=_auth(token),
     )
     assert r.status_code == 201, r.text
@@ -239,6 +239,71 @@ class TestTheLimits:
             headers=_auth(tok),
         )
         assert too_many.status_code == 422, too_many.text
+
+
+class TestACommentThatIsOnlyFiles:
+    """A reporter answering with nothing but a PDF: the file is the message.
+
+    What announces the file is ``attachment_count``, the same field the send
+    queue already reads, because the files arrive on later requests and this
+    route never sees them."""
+
+    def test_no_text_is_accepted_when_a_file_is_announced(self, state_backend, seeded_app_both):
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _report(c, tok)
+        for body in ("", "   \n\t"):
+            # Stored empty, not as the whitespace that arrived.
+            assert _comment(c, tok, row["id"], body=body)["body"] == ""
+
+    def test_no_text_and_no_file_is_still_refused(self, state_backend, seeded_app_both):
+        """The CLI and MCP callers send ``{body}`` alone; for them nothing
+        changes."""
+        _pg_only(state_backend)
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _report(c, tok)
+        for payload in ({"body": ""}, {"body": "  "}, {"body": "", "attachment_count": 0}):
+            r = c.post(f"/api/issues/{row['id']}/comments", json=payload, headers=_auth(tok))
+            assert r.status_code == 400, (payload, r.text)
+            assert r.json()["detail"]["error"] == "missing_body"
+
+    def test_a_stranger_gets_404_whatever_the_body(self, state_backend, seeded_app_both):
+        """The ownership check runs before the relaxed body check, so a blank
+        body cannot be used to tell a report that exists from one that does
+        not."""
+        _pg_only(state_backend)
+        c = seeded_app_both["client"]
+        from src.repositories import issue_reports_repo
+
+        theirs = issue_reports_repo().create(
+            title="somebody else's report",
+            body=None,
+            kind="bug",
+            created_by="other-user",
+            created_by_email=None,
+            source_surface="web",
+            page_url=None,
+            context=None,
+        )
+        for payload in ({"body": ""}, {"body": "", "attachment_count": 1}, {"body": "hi"}):
+            r = c.post(
+                f"/api/issues/{theirs['id']}/comments",
+                json=payload,
+                headers=_auth(seeded_app_both["analyst_token"]),
+            )
+            assert r.status_code == 404, (payload, r.text)
+
+    def test_the_thread_carries_it_with_its_file(self, state_backend, seeded_app_both, tmp_path, monkeypatch):
+        _pg_only(state_backend)
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        c, tok = seeded_app_both["client"], seeded_app_both["analyst_token"]
+        row = _report(c, tok)
+        comment = _comment(c, tok, row["id"], body="")
+        assert _upload(c, tok, row["id"], comment["id"], name="invoice.pdf", media="application/pdf").status_code == 201
+
+        (only,) = c.get(f"/api/issues/{row['id']}", headers=_auth(tok)).json()["comments"]
+        assert only["body"] == ""
+        assert [u["filename"] for u in only["uploads"]] == ["invoice.pdf"]
 
 
 class TestWhoMayAttach:

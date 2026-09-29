@@ -20,7 +20,6 @@ import json
 from pathlib import Path
 from unittest.mock import AsyncMock, MagicMock
 
-import duckdb
 import pytest
 
 from app.chat.config import ChatConfig
@@ -28,7 +27,6 @@ from app.chat.manager import ChatManager, LiveSession, SinkEntry
 from app.chat.persistence import ChatRepository
 from app.chat.types import SessionState, Surface
 from app.coordination.factory import reset_coordination_for_tests
-from src.db import _ensure_schema
 from tests.chat_fakes import _wait_until
 from tests.test_chat_manager import (
     _approval_decisions_written,
@@ -40,6 +38,7 @@ from tests.test_chat_manager import (
 _APPROVED_TOOL = "mcp__agnes__github.create_pr"
 
 from app.chat import tool_approvals as _ta
+from tests._system_db import migrated_system_db
 
 #: The unpatched lookup, for the one test that drives the real factory.
 _REAL_APPROVED_KEYS = _ta._approved_keys
@@ -54,8 +53,7 @@ def _reset_coordination():
 
 @pytest.fixture
 def manager(tmp_path: Path) -> ChatManager:
-    conn = duckdb.connect(":memory:")
-    _ensure_schema(conn)
+    conn = migrated_system_db()
     repo = ChatRepository(conn)
     provider = MagicMock()
     provider.spawn = AsyncMock()

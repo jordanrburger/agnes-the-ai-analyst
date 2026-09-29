@@ -8,7 +8,7 @@ from unittest.mock import patch, MagicMock
 
 from click.testing import CliRunner as ClickCliRunner
 from typer.main import get_command
-from typer.testing import CliRunner
+from tests._cli import CliRunner
 from cli.main import app
 
 runner = CliRunner()

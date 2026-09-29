@@ -60,24 +60,33 @@ _SKIP_SUBSTR = (
 #
 # First PG-only route (Track C): the fact graph over Collections
 # (docs/superpowers/specs/2026-08-27-fact-graph-over-collections-design.md).
-# `POST /api/facts/search` reaches ``facts_repo()`` with an empty (all-fields-
+# `POST /api/graph/search` reaches ``graph_repo()`` with an empty (all-fields-
 # optional) body, so it genuinely diverges: DuckDB -> typed 501, Postgres ->
-# 200 (empty result set, nothing seeded). `POST /api/facts/neighbors` is
+# 200 (empty result set, nothing seeded). `POST /api/graph/neighbors` is
 # deliberately NOT listed — its required `subject_id` field 422s identically
 # on both backends BEFORE the repo is ever reached (Pydantic validation runs
 # ahead of the handler body), so it never diverges and needs no exemption.
-# `GET /api/facts/{subject_id}/claims` is a path-param route, out of scope
+# `GET /api/graph/{subject_id}/claims` is a path-param route, out of scope
 # for both sweeps by construction (`collect_statuses` skips any path
 # containing "{") — same treatment as every other path-param endpoint here.
 #
-# Build order step 4 (write path): `POST /api/facts/ingest` is also
-# genuinely parameter-free (every field on FactsIngestRequest defaults to an
-# empty list) and reaches `facts_repo().ingest_batch(...)` before any of
+# Build order step 4 (write path): `POST /api/graph/ingest` is also
+# genuinely parameter-free (every field on GraphIngestRequest defaults to an
+# empty list) and reaches `graph_repo().ingest_batch(...)` before any of
 # ingest's OWN validation — DuckDB -> typed 501, Postgres -> 200 (an empty
 # batch's run report, nothing seeded). `PUT`/`DELETE
-# /api/facts/corrections/{subject_kind}/{subject_id}` are path-param routes,
+# /api/graph/corrections/{subject_kind}/{subject_id}` are path-param routes,
 # out of scope for the same construction reason as `claims` above.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "POST /api/admin/processes/restart": (
+        "a restart request writes `process_restart_requests`, a PG-only table "
+        "(0174_process_restart_requests, spec 2026-09-29, A3 ratchet); the gate resolves before "
+        "body validation"
+    ),
+    "POST /api/telemetry/web-journeys": (
+        "storing a journey sample writes `web_journey_samples`, a PG-only table "
+        "(0172_web_journey_samples, #2951, A3 ratchet); the gate resolves before body validation"
+    ),
     "POST /api/admin/session-analysis/backfill/estimate": (
         "the estimate reports analyzed_count via session_facets_repo().count_rows(), a "
         "PG-only repo (0122_session_facets, A3 ratchet) -- DuckDB has no implementation to "
@@ -104,12 +113,18 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
         "RequiresPostgresBackend (see src/repositories/resource_grants.py)"
     ),
     "POST /api/facts/search": (
-        "facts_repo() is PG-only (A3 ratchet) -- DuckDB has no implementation "
-        "to resolve; see src/repositories/facts_pg.py"
+        "the retired `/api/facts/*` alias of the route above (app/api/graph.py::legacy_router, one release of grace) -- SAME handler, so it reaches the same PG-only graph_repo() and diverges identically. Remove with the legacy router."
+    ),
+    "POST /api/graph/search": (
+        "graph_repo() is PG-only (A3 ratchet) -- DuckDB has no implementation "
+        "to resolve; see src/repositories/graph_pg.py"
     ),
     "POST /api/facts/ingest": (
-        "facts_repo() is PG-only (A3 ratchet) -- DuckDB has no implementation "
-        "to resolve; see src/repositories/facts_pg.py"
+        "the retired `/api/facts/*` alias of the route above (app/api/graph.py::legacy_router, one release of grace) -- SAME handler, so it reaches the same PG-only graph_repo() and diverges identically. Remove with the legacy router."
+    ),
+    "POST /api/graph/ingest": (
+        "graph_repo() is PG-only (A3 ratchet) -- DuckDB has no implementation "
+        "to resolve; see src/repositories/graph_pg.py"
     ),
     # Service accounts (issue #1534): the router-level `_require_pg_backend`
     # dependency runs BEFORE FastAPI validates the request body, so an empty
@@ -117,7 +132,7 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     # Postgres the dependency passes and the (required name/slug) body then
     # 422s -- a real, unavoidable divergence given `name`/`slug` are
     # required fields, not the "genuinely reaches the repo on both" shape
-    # POST /api/facts/ingest is above.
+    # POST /api/graph/ingest is above.
     "POST /api/admin/service-accounts": (
         "the router-level PG-backend guard answers 501 before FastAPI "
         "validates the required name/slug body on DuckDB, while Postgres "
@@ -190,16 +205,23 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
     "POST /api/me/artifact-watch-channels": (
         "artifacts_repo() is PG-only (A3 ratchet); see src/repositories/artifacts_pg.py"
     ),
+    # Send test records its outcome (and its hourly rate-limit counter) in
+    # PG-only tables (0169_usage_telemetry_state); DuckDB answers the typed
+    # 501 before anything is sent. `PUT/DELETE .../headers` write the
+    # `system_secrets` vault row (a frozen pre-A3 pair) -- no entry.
+    "POST /api/admin/artifacts/usage-telemetry/test": (
+        "artifacts_repo() is PG-only (0169_usage_telemetry_state, A3 ratchet); see src/repositories/artifacts_pg.py"
+    ),
 }
 
 
 def test_mutation_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engine):
-    # facts.enabled defaults OFF (the router-level 404 gate would otherwise
+    # graph.enabled defaults OFF (the router-level 404 gate would otherwise
     # make BOTH backends answer 404 identically, hiding the PG-only
     # divergence the exemption above is supposed to prove) — force it on for
     # the duration of this sweep so `assert_pg_only_exemptions_fail_clean`
-    # genuinely exercises `facts_repo()` on DuckDB.
-    monkeypatch.setenv("AGNES_FACTS_ENABLED", "1")
+    # genuinely exercises `graph_repo()` on DuckDB.
+    monkeypatch.setenv("AGNES_GRAPH_ENABLED", "1")
 
     duck_client, duck_token = build_seeded_client("duckdb", tmp_path / "duck", monkeypatch, pg_engine)
     duck = collect_statuses(duck_client, duck_token, methods=_METHODS, skip_substr=_SKIP_SUBSTR)

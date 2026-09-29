@@ -1002,7 +1002,16 @@ docstring):
   tarball — the persona `CLAUDE.md` (data-access rails appended), the
   identity skill, and the active memories at `.claude/agent-memory.md` —
   exactly what the native workdir seam materializes
-  (`app/api/kai.py::_agent_workspace_members`). A scope-limited agent's tool
+  (`app/api/kai.py::_agent_workspace_members`). A **chat profile** (Discuss
+  in Agnes, the agent and data-package builders, the Studio authors) outranks
+  the agent persona on both providers: its `CLAUDE.md` (with the session's
+  own context appended) and its one skill replace the persona, the identity
+  skill, the Workspace Prompt and the workspace's bundled skills, while
+  memories and the caller's marketplace skills stay
+  (`app/api/kai.py::_profile_workspace_members`). Both paths resolve the
+  profile through one helper,
+  `app/chat/profile_context.py::resolve_session_profile`, from the session
+  row and the shared coordination KV. A scope-limited agent's tool
   calls resolve to the same live `AgentPrincipal` the native broker mints
   (`_mint_mcp_access_token` registers an `agent_session` token; owner-grants
   ∩ agent-scope is rebuilt per request), and its flattened marketplace
@@ -1350,7 +1359,7 @@ agent loop and the sandbox live.
 |---|---|---|
 | Agent loop | the embedded engine's own | native `claude-agent-sdk` runner in the sandbox |
 | Spawned per session | nothing — Agnes holds a connection | one container on the host daemon |
-| Workspace delivery | engine fetches a per-session tarball (`GET /api/kai/workspace`: rendered prompt + marketplace overlay + agent overlay) | user's own workspace bind-mounted, writes persist |
+| Workspace delivery | engine fetches a per-session tarball (`GET /api/kai/workspace`: rendered prompt + marketplace overlay + agent overlay, or the chat profile's persona and skill) | user's own workspace bind-mounted, writes persist |
 | Agent profiles / memories | persona, identity skill and memories ride the tarball; scoped tools enforced live; memory writes have no channel | fully supported (incl. memory writes) |
 | Co-drive workspaces | not materialized (fail closed — see limitations) | fully supported |
 | Token spend metering (`daily_anthropic_spend_usd`, `max_session_tokens`) | metered (broker-observed usage) | metered |
@@ -1495,10 +1504,14 @@ trace (#2691). Since contract `6` the image also carries `libreoffice-impress`
 and `poppler-utils`: the workspace `CLAUDE.md` teaches the agent to render a
 `.pptx` it authored to PNG (`soffice --headless --convert-to pdf` then
 `pdftoppm -png`) and look at it before delivering, and on an older image
-`soffice: command not found` silently skips that self-review step. After
-upgrading Agnes, rebuild the image —
+`soffice: command not found` silently skips that self-review step. Since
+contract `7` the image also carries `libreoffice-writer` and
+`libreoffice-calc`: the same `soffice` conversion now also has the components
+needed to convert a `.docx`/`.xlsx` the agent authored, where an older image
+only had the Impress component installed for `.pptx`. After upgrading Agnes,
+rebuild the image —
 `docker build -t agnes-chat-sandbox:latest app/initial_workspace_default/docker-sandbox`
-— and confirm the contract label reads `6`:
+— and confirm the contract label reads `7`:
 `docker inspect -f '{{ index .Config.Labels "agnes.chat-sandbox.contract" }}'`.
 
 ### Per-user workspace size
@@ -1509,8 +1522,9 @@ workspace is bind-mounted — no size cap and no per-spawn upload. Under
 kai-agent, per-user workspace FILES do not reach the engine: it materializes
 the tarball served by `GET /api/kai/workspace`, which is built from the
 instance workspace template plus the per-session overlays (rendered
-Workspace Prompt, RBAC-filtered marketplace components, and the agent
-persona/memories when the session is bound to an agent) — never from the
+Workspace Prompt, RBAC-filtered marketplace components, the agent
+persona/memories when the session is bound to an agent, and the chat
+profile's persona and skill when it has one) — never from the
 user's on-host workspace tree.
 
 ## Known limitations (v1)
