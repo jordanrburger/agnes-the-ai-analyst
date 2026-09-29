@@ -1539,6 +1539,14 @@ _EXEMPT: dict[str, str] = {
         "credential-provisioning writes' standing exemption (same reasoning "
         "as `/api/admin/support-secrets/{name}`)"
     ),
+    "/api/admin/observability/otlp-headers": (
+        "the OTLP trace collector's auth headers presence/set/clear (TEAG-230) — "
+        "write-only vault write; CLI-reachable via `agnes admin telemetry "
+        "otlp-headers set|clear|status`, deliberately never MCP-exposed. GET "
+        "(presence-only) is the 'operator security-posture diagnostics' standing "
+        "exemption in CONTRIBUTING.md, PUT/DELETE the 'admin credential-provisioning "
+        "writes' one — same reasoning as `/api/admin/artifacts/usage-telemetry/headers`"
+    ),
     "/api/admin/artifacts/usage-telemetry/test": (
         "one synthetic OTLP record sent to the admin-configured collector "
         "now (design 2026-09-26 §2) — CLI-reachable via `agnes admin "
@@ -1899,6 +1907,41 @@ _EXEMPT: dict[str, str] = {
         "admin-only chat feedback queue read, same reasoning as llm-cost "
         "above. CLI surface `agnes admin telemetry feedback`. No MCP tool: an "
         "agent has no business reading every user's feedback."
+    ),
+    "/api/admin/telemetry/web-journeys": (
+        "admin-only web-chat journey timing telemetry read (#2951 phase 1), "
+        "same reasoning as llm-cost/feedback above. CLI surface `agnes admin "
+        "telemetry web-journeys`. No MCP tool: an agent has no business "
+        "reading every caller's page-load/first-token timings."
+    ),
+    "/api/admin/processes/restart": (
+        "admin-only request to restart Agnes's own processes (spec 2026-09-29). "
+        "CLI surface `agnes admin process restart`. No MCP tool: an operator "
+        "recovery action that can take the instance offline briefly — never an "
+        "agent's to take."
+    ),
+    "/api/admin/processes/restarts": (
+        "admin-only restart history read behind the same card, CLI surface "
+        "`agnes admin process restarts`. No MCP tool, same reasoning as the "
+        "restart request above."
+    ),
+    "/api/admin/processes/restart-signal": (
+        "the scheduler's once-per-tick poll for a restart request (it has no "
+        "database of its own) — process plumbing, not a user- or agent-invoked "
+        "action; no CLI or MCP surface to script."
+    ),
+    "/api/admin/processes/restarts/{request_id}/ack": (
+        "the scheduler's answer to a restart request — process plumbing, same "
+        "as restart-signal above; no CLI or MCP surface."
+    ),
+    "/api/telemetry/web-journeys": (
+        "the client-side journey-timing beacon itself (#2951 phase 1) — an "
+        "automatic instrumentation POST the browser fires on page load/new "
+        "chat/session open/first token, never a user- or agent-invoked "
+        "action. No CLI surface (nothing to script: a terminal has no DOM to "
+        "measure long tasks or layout shift on) and no MCP tool for the same "
+        "reason an agent has no browser to instrument. The admin-facing "
+        "aggregate read is the triple-surface-classified sibling right above."
     ),
     "/api/admin/prompts/{kind}": _PROMPTS_REASON,
     "/api/admin/prompts/{kind}/source": _PROMPTS_REASON,

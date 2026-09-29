@@ -366,6 +366,7 @@
       var queries = (manifest && manifest.queries) || [];
       var newest = null;
       var stale = null;
+      var stalest = null;
       var error = null;
       var truncated = false;
       for (var i = 0; i < queries.length; i++) {
@@ -373,6 +374,7 @@
         if (q.refreshed_at && (newest === null || q.refreshed_at > newest)) { newest = q.refreshed_at; }
         if (typeof q.stale_seconds === "number" && (stale === null || q.stale_seconds > stale)) {
           stale = q.stale_seconds;
+          stalest = q.refreshed_at || null;
         }
         if (q.last_error && !error) { error = q.last_error; }
         if (q.truncated) { truncated = true; }
@@ -380,6 +382,10 @@
       return {
         refreshed_at: newest,
         stale_seconds: stale,
+        /* The refresh time of the query `stale_seconds` describes (the
+           stalest one): with several queries `refreshed_at` is the newest,
+           so the two must not be shown side by side as one reading. */
+        oldest_refreshed_at: stalest,
         mode: (manifest && manifest.mode) || "none",
         can_refresh: !disconnected && !!(manifest && manifest.can_refresh),
         next_allowed_at: (manifest && manifest.next_allowed_at) || null,
@@ -423,6 +429,30 @@
     /* The one query entry, for a document that wants a description or a row
        count without fetching the rows. */
     query: queryEntry,
+
+    /* Declare which live query fed an element — and, optionally, which row
+       of it — for the companion page's "Ask Agnes" pick and region modes
+       (spec §5.6): `data-agnes-query="<name>"` and `data-agnes-key="<key>"`
+       on `el`. The attributes are the whole contract; a document that
+       renders its own markup can set them directly. The helper only marks
+       the element: the companion server resolves the query's rows itself,
+       as the reader, from the name. Bounded like the messages that carry
+       them (64 / 200 characters); a blank name clears the binding. Returns
+       `el` so it chains with `document.getElementById(...)`. */
+    bind: function (el, name, key) {
+      if (!el || typeof el.setAttribute !== "function") { return el; }
+      var query = name === undefined || name === null ? "" : String(name).trim().slice(0, 64);
+      if (query) { el.setAttribute("data-agnes-query", query); } else { el.removeAttribute("data-agnes-query"); }
+      /* The key is the ROW the element shows: binding without one means
+         "no row" — a stale key from an earlier bind must not survive a
+         rebind to another query. */
+      if (key !== undefined && key !== null && String(key).trim()) {
+        el.setAttribute("data-agnes-key", String(key).trim().slice(0, 200));
+      } else {
+        el.removeAttribute("data-agnes-key");
+      }
+      return el;
+    },
 
     share: share
   };

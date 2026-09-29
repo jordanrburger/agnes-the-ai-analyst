@@ -34,7 +34,24 @@ wants to do before approving. Denying is always safe: {{ brand }} stops that
 action and tells you.
 
 If your connection drops while you send, the message is marked **Not sent**
-with a **Resend** button, so nothing you typed is lost.
+with a **Resend** button, so nothing you typed is lost. A message
+{{ brand }} refuses before it is sent — an attached artifact you cannot
+read, for example — is marked **Not sent** with a **Restore** button: press
+it to put the message, its attachments and its artifacts back into the box,
+edit it and send again, or **Discard** it. Nothing is moved into the box
+until you say so, so a message you are already typing is never mixed up
+with it; if the attachments would not fit beside the ones you have staged
+(five artifacts or eight files per message), remove some first and press
+Restore again. If {{ brand }} could not be reached before your message left
+at all, its artifacts come back to the box even when you had staged others
+meanwhile — nothing is dropped; the strip then says, for example, "6 of 5 —
+remove one to send", and Send waits until you are back under five. When you send into a
+conversation that is still reconnecting, your text stays in the message box,
+dimmed, until the connection is back; if it does not come back, or you open
+another conversation meanwhile, the text is still there to send again. What you
+are typing is also kept if you reload the page in the same browser tab, until
+the message has actually gone out; opening a link that starts the chat with a
+question puts that question in the box instead.
 
 ## The chats list
 
@@ -78,10 +95,24 @@ Click **+** next to the message box to add a file:
 | Image / Document | Screenshots, PDFs, Word, PowerPoint, text and Markdown files. | 20 MB |
 | Skill / Agent / Plugin | A packaged skill, agent or plugin (ZIP or `.skill`). It goes to your [Library](/library), private to you unless you choose to share it. | 50 MB |
 | Previous upload | Reuse a file you already uploaded in another conversation. | — |
+| Artifact | A published document you can read — a report, a dashboard, a write-up — for {{ brand }} to read with your next message. Only where your instance has Artifacts turned on; see [Artifacts](/documentation/artifacts). | 5 per message |
 
 You can also **paste** a file (a screenshot from your clipboard, for
 example) or **drag** one onto the conversation. It appears as a chip above
 the message box and is sent along with your next message.
+
+**Attaching an artifact.** Choose **Artifact** and pick from the list of
+artifacts you can open (the same ones as at [Artifacts](/artifacts)); the
+search box also finds by summary or keywords, and takes a pasted artifact
+link. Each pick becomes a chip above the message box — remove one with its
+×. When you send, {{ brand }} reads the attached documents before answering,
+and the conversation shows the chips with your question. A chip you cannot
+actually read (a link someone forwarded without sharing the artifact with
+you, for example) is refused: the message is marked **Not sent** with a
+**Restore** button, so you can put it back into the box, drop that chip and
+send again.
+This works in any web chat, including a conversation opened from an
+artifact.
 
 Good to know:
 
@@ -101,11 +132,19 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   the conversation. A diagram can be expanded, its source copied, or
   downloaded as an SVG image.
 - **As a file:** spreadsheets, CSV exports, Word documents, slide decks and
-  PDFs go to the conversation's **Files** panel. The panel opens by itself
-  when a new file arrives, and you can reopen it with the **Files** button
-  at the top of the conversation. From there you can **Preview** a file,
-  **Download** it, or **Save to Library** so you keep it after the
-  conversation.
+  PDFs appear as a file chip under the answer that made them, with
+  **Download** and **Save to Library** (so you keep it after the
+  conversation). When you come back to a conversation, the chips return on
+  the answers that name their files. Every file of the conversation, named or
+  not, is in the **Files** panel, opened with the **Files** button at the top
+  of the conversation, where you can **Preview** a file too.
+- **As slides:** a PowerPoint deck opens by itself in a pane next to the
+  conversation, showing the slides. Click a slide to enlarge it, use the
+  arrow keys to page, and **Present** for full screen; Esc steps back. If
+  you close the pane, that deck stays closed, but the next deck still opens.
+  Reopen a deck any time by clicking its name in the chip. When a
+  conversation has several decks, switch between them in the pane's title.
+  On a phone the pane opens only when you tap the deck.
 - **As a published page:** if your instance has Artifacts turned on, an
   HTML or Markdown file in the Files panel also has a **Publish** action that
   turns it into a page with its own link. See
@@ -113,6 +152,51 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
 
 Each message also has a copy button, and code blocks can be copied on their
 own.
+
+## Artifacts in a conversation
+
+If your instance has [Artifacts](/documentation/artifacts) turned on,
+{{ brand }} can read a published document in a chat, query its live data,
+comment on it or publish a new version of it. The conversation shows this
+in two places:
+
+- **In the Sources row of an answer.** When an answer was built from an
+  artifact, the artifact appears in the **Sources** row under the answer
+  (see [Check where an answer came from](/documentation/asking-good-questions#check-where-an-answer-came-from))
+  next to the tables and definitions it used. The chip shows the
+  artifact's **title** — never a bare id — with the **version** that was
+  read; a live-data query {{ brand }} ran gets its own chip with the
+  query's name and **data as of** the time its rows were last computed
+  (an answer that only queried the data, without reading the document,
+  shows only the query chip). Click a chip to open the artifact. When
+  {{ brand }} mentions an artifact by its id in the answer text, that id is
+  shown as a link with the title too, as long as it is one of the answer's
+  own sources. An artifact the answer names without having read it shows
+  as an **unverified** source (the same warning any unverified source
+  gets — see the page linked above); one you cannot open is not shown at
+  all, not even its id. If your instance has no reader host for
+  artifacts, {{ brand }} cites an artifact as plain text, `title (vN)`,
+  instead of a link.
+- **The "Artifacts in this conversation" strip.** At the head of the
+  conversation, above the messages (below the *Discussing:* line when the
+  chat was opened from an artifact), a strip lists every artifact this
+  conversation has touched — one
+  row per artifact, with its title as a link, the latest version involved,
+  and what happened: **new version vN** (the chat published it),
+  **commented** (click it to open the artifact's comments page, where the
+  comment is), **discussed** (the conversation was started from it) or
+  **read** (its text or its live data).
+  Writes come first. Past two artifacts the strip folds into an **N
+  artifacts** button; click it to see them all. The strip covers the most
+  recent 500 messages of the conversation and updates as each answer
+  completes, and it looks the same after you reload. It empties — and
+  disappears — once those recent messages no longer touch any artifact,
+  except in a conversation opened from an artifact, which always keeps
+  that artifact as **discussed**.
+
+Both only ever show an artifact you are allowed to open. In a shared
+(co-drive) conversation an artifact appears only if everyone in it can read
+it; otherwise nothing about it — not even its title — is shown.
 
 ## Sharing a conversation
 

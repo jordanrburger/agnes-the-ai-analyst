@@ -48,6 +48,8 @@ def _node(script: str) -> dict:
     harness = (
         "const events = [];\n"
         "const _chatMessages = { innerHTML: '' };\n"
+        # The redraw announces itself so the file chips can come back on it.
+        "const dispatched = [];\nconst document = { dispatchEvent: (e) => { dispatched.push(e.type); return true; } };\n"
         "const $ = (id) => (id === 'chat-messages' ? _chatMessages : null);\n"
         "const _endToolGroup = () => {};\n"
         "const clearThinkingPlaceholder = () => {};\n"
@@ -85,7 +87,11 @@ def _node(script: str) -> dict:
         "const pendingQuestionFrames = new Map();\n"
         "const renderApprovalRequest = () => {};\n"
         "const renderQuestionRequest = () => {};\n"
-        "const scrollToLatestMessage = () => events.push('scroll');\n" + _load_and_render_history_body()
+        "const scrollToLatestMessage = () => events.push('scroll');\n"
+        # The artifacts strip (#2983) is fed from the same payload; its
+        # rendering has its own harness in tests/test_chat_sources_ui.py.
+        "const _artifactsFromHistory = () => [];\n"
+        "const _syncArtifactsStrip = () => {};\n" + _load_and_render_history_body()
     )
     out = subprocess.run([node, "-e", harness + script], capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr

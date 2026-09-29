@@ -68,6 +68,7 @@ import mimetypes
 import os
 import time
 from collections import OrderedDict
+from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
@@ -304,12 +305,35 @@ _DECK_INFLIGHT_MAX = 4
 _DECK_RECENT: dict[str, tuple[float, deck_preview.DeckRender]] = {}
 _DECK_RECENT_MAX = 256
 _DECK_RECENT_TTL_S = 60.0
-_DECK_REASONS = {
-    "timeout": "The deck took too long to render.",
-    "missing_dependency": "Slide rendering is not available on this server.",
-    "memory_kill": "The deck is too large to render.",
-    "empty_deck": "The deck has no slides.",
+@dataclass(frozen=True)
+class _DeckFailure:
+    """What the pane tells the reader about a failed render, and what it offers.
+
+    ``can_retry`` only for a failure of the host rather than of the deck: those
+    are never cached, so asking again can succeed. ``text_preview`` only where
+    the text extractor, which does not use LibreOffice, can still read the file.
+    """
+
+    reason: str
+    can_retry: bool = False
+    text_preview: bool = False
+
+
+_DECK_FAILURES = {
+    "timeout": _DeckFailure("Rendering the slides took too long.", can_retry=True, text_preview=True),
+    "worker_crash": _DeckFailure("Rendering stopped before it finished.", can_retry=True, text_preview=True),
+    "memory_kill": _DeckFailure("This deck is too big to show as slides.", text_preview=True),
+    "missing_dependency": _DeckFailure("Slide previews aren't set up on this Agnes instance.", text_preview=True),
+    "empty_deck": _DeckFailure("This deck has no slides."),
+    # LibreOffice made a PDF and only turning its pages into images failed: the
+    # .pptx itself is usually fine, and the text preview reads it without
+    # LibreOffice (python-pptx).
+    "pdfium_error": _DeckFailure("Agnes couldn't turn these slides into images.", text_preview=True),
+    "render_failed": _DeckFailure("Agnes couldn't turn these slides into images.", text_preview=True),
 }
+#: Everything else is LibreOffice refusing the file itself, which the text
+#: extractor would most likely refuse too.
+_DECK_FAILURE_DAMAGED = _DeckFailure("Agnes couldn't read this file. It may be damaged.")
 
 
 def _remember_deck_result(key: str, result: deck_preview.DeckRender) -> None:
@@ -350,12 +374,15 @@ def _schedule_deck_render(key: str, data: bytes, name: str) -> None:
 
 def _deck_response(chat_id: str, rel: str, name: str, render: deck_preview.DeckRender) -> DeckPreviewResponse:
     if render.status == "failed":
+        failure = _DECK_FAILURES.get(render.error_class or "", _DECK_FAILURE_DAMAGED)
         return DeckPreviewResponse(
             status="failed",
             path=rel,
             name=name,
             key=render.key,
-            reason=_DECK_REASONS.get(render.error_class or "", "This deck could not be rendered."),
+            reason=failure.reason,
+            can_retry=failure.can_retry,
+            text_preview=failure.text_preview,
         )
     base = "/api/chat/sessions/" + quote(chat_id, safe="") + "/files/deck/slide?path=" + quote(rel, safe="")
     return DeckPreviewResponse(
@@ -558,8 +585,9 @@ class DeckPreviewResponse(BaseModel):
 
     ``rendering`` carries ``key`` and ``retry_after_ms``: poll again with
     ``key`` and the server answers from its cache without re-reading the
-    file. ``failed`` carries a human ``reason``; the client offers the text
-    preview (``…/files/preview``) instead.
+    file. ``failed`` and ``too_large`` carry a human ``reason``, plus whether
+    asking again with ``retry`` can succeed (``can_retry``) and whether the
+    text preview (``…/files/preview``) can read the file (``text_preview``).
     """
 
     status: Literal["rendering", "ready", "failed", "too_large"]
@@ -570,6 +598,8 @@ class DeckPreviewResponse(BaseModel):
     slide_total: int = 0
     truncated: bool = False
     reason: str | None = None
+    can_retry: bool = False
+    text_preview: bool = False
     retry_after_ms: int | None = None
 
 
@@ -1420,6 +1450,10 @@ async def deck_preview_manifest(
         pattern=r"^[0-9a-f]{64}$",
         description="The key a previous call returned; lets a poll skip re-reading the file while it renders.",
     ),
+    retry: bool = Query(
+        False,
+        description="Forget a recent failure of the host (can_retry) and render the deck again.",
+    ),
     user: dict = Depends(require_chat_access),
 ) -> DeckPreviewResponse:
     """Render a deck's slides to images, or report the render's progress.
@@ -1448,7 +1482,7 @@ async def deck_preview_manifest(
             status="too_large",
             path=rel,
             name=name,
-            reason="The deck is larger than the preview limit.",
+            reason="This file is bigger than the preview limit.",
         )
     except HTTPException as exc:
         if exc.status_code == 404:
@@ -1460,6 +1494,10 @@ async def deck_preview_manifest(
 
     new_key = deck_preview.deck_key(data)
     await asyncio.to_thread(deck_preview.write_ref, email, chat_id, rel, new_key)
+    if retry:
+        # Only unpublished (host) failures live here; a deck's own failure is
+        # cached on disk and a retry would answer it again, as it should.
+        _DECK_RECENT.pop(new_key, None)
     known = _deck_state(chat_id, rel, name, new_key)
     if known is not None:
         return known

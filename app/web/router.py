@@ -86,7 +86,7 @@ from app.services.activity_summary import (
 )
 from app.services.data_packages_overview import domain_description, package_description
 from app.services.package_overview import (
-    _mode_words,
+    _mode_words,  # noqa: F401 — re-exported; tests import it from this module
     build_package_overview,
     resolve_access_group_ctx,
     resolve_simulate_preview_ctx,
@@ -8395,6 +8395,11 @@ async def admin_package_builder_edit(
     return templates.TemplateResponse(request, "admin_package_builder.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/data-packages",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/data-packages", response_class=HTMLResponse)
 async def admin_data_packages(
     request: Request,
@@ -12848,7 +12853,34 @@ async def chat_page(
     from app.switches import switch_value
 
     ctx["chat_stream_block_sealing"] = bool(switch_value("chat_stream_block_sealing"))
+    # The web-journey-metrics client instrumentation (#2951 phase 1): gated by
+    # BOTH the kill switch and the app-state backend being Postgres, since
+    # the ingest route and its storage are PG-only (A3) — on a DuckDB
+    # instance the switch alone must not make chat.js send a request that
+    # can only 501. Resolved per request, same reasoning as the sealing flag
+    # above. Extracted into its own function (rather than inlined here) so a
+    # test can exercise the switch x backend combinations directly, without
+    # faking ``use_pg()`` for the WHOLE render — every other repo read in
+    # this function and in ``_build_context`` above also resolves its
+    # backend through the same global selector, so flipping it here would
+    # otherwise send them all after a real Postgres engine that does not
+    # exist in a test environment.
+    ctx["web_journey_metrics"] = _web_journey_metrics_enabled()
     return templates.TemplateResponse(request, "chat.html", ctx)
+
+
+def _web_journey_metrics_enabled() -> bool:
+    """Whether chat.js should post web-journey timing samples this request.
+
+    Both the kill switch and the Postgres app-state backend (the ingest
+    route and ``web_journey_samples`` are PG-only, A3) must hold — resolved
+    fresh per call, never cached, so an admin's switch flip or a backend
+    migration reaches the next page load.
+    """
+    from app.switches import switch_value
+    from src.repositories import use_pg
+
+    return bool(switch_value("web_journey_metrics")) and use_pg()
 
 
 def _chat_instance_org() -> str:
@@ -15200,6 +15232,79 @@ def _summary_ai_available() -> bool:
     return bool(model_info()["configured"])
 
 
+#: One place for the "Menu shortcuts" fieldset's labels and grouping (For
+#: readers panel). `READER_MENU_ITEMS` (`src/artifacts/reader_menu.py`) is
+#: the vocabulary the API/CLI/reader menu share; this maps each of its keys
+#: onto how the settings UI groups and names it. `test_reader_menu_item_meta_
+#: covers_every_item` in `tests/test_artifacts_reader_menu_settings_ui.py`
+#: fails the moment a key here and in `READER_MENU_ITEMS` disagree.
+_READER_MENU_GROUP_LABELS: dict[str, str] = {
+    "primary": "Primary",
+    "read": "Read",
+    "ai": "AI",
+    "footer": "Footer",
+}
+
+#: (group, plain label) per item key. The label for `chat` is brand-aware
+#: (`_reader_menu_item_label` substitutes the instance's short brand name)
+#: since the reader-menu row itself reads "Ask Agnes" / "Agnes chat" only on
+#: an unbranded instance.
+_READER_MENU_ITEM_META: dict[str, tuple[str, str]] = {
+    "copy_link": ("primary", "Copy link"),
+    "comment": ("primary", "Comment"),
+    "present": ("read", "Present as slides"),
+    "versions": ("read", "Version history"),
+    "markdown": ("read", "Download Markdown"),
+    "chat": ("ai", "Ask {brand} / {brand} chat"),
+    "copy_for_ai": ("ai", "Copy for an AI assistant"),
+    "about": ("footer", "About artifacts"),
+}
+
+
+def _reader_menu_item_label(key: str, brand: str) -> str:
+    _, label = _READER_MENU_ITEM_META[key]
+    return label.format(brand=brand)
+
+
+def _reader_menu_item_hint(key: str, *, pub: dict, brand: str) -> str | None:
+    """Availability hints link a shortcut to its own feature switch instead
+    of duplicating it — unchecking a shortcut here never flips the switch."""
+    if key == "present":
+        if (pub.get("presentation") or "available") == "off":
+            return "Unavailable: presentation is off"
+        return None
+    if key == "comment":
+        return "Shown to readers who may comment"
+    if key == "chat":
+        return f"Ask {brand} when it is on for this document, otherwise Open in {brand} chat"
+    return None
+
+
+def _reader_menu_items_context(pub: dict, brand: str) -> list[dict]:
+    """One row per `READER_MENU_ITEMS` key for the Menu shortcuts fieldset:
+    checked = not in the artifact's `reader_menu_hidden` deny-list. Missing
+    or ``None`` (a backend that has not landed the column yet, or an
+    artifact predating it) means nothing is hidden."""
+    from src.artifacts.reader_menu import READER_MENU_ITEMS
+
+    hidden = set(pub.get("reader_menu_hidden") or [])
+    items = []
+    for key in READER_MENU_ITEMS:
+        group, _ = _READER_MENU_ITEM_META[key]
+        items.append(
+            {
+                "key": key,
+                "id": f"pd-menu-item-{key}",
+                "group": group,
+                "group_label": _READER_MENU_GROUP_LABELS[group],
+                "label": _reader_menu_item_label(key, brand),
+                "hint": _reader_menu_item_hint(key, pub=pub, brand=brand),
+                "checked": key not in hidden,
+            }
+        )
+    return items
+
+
 @router.get("/artifacts/{artifact_id}", response_class=HTMLResponse)
 async def artifact_detail_page(artifact_id: str, request: Request, user: dict = Depends(get_current_user)):
     """`/artifacts/{id}` — link block, versions, people & access,
@@ -15323,6 +15428,22 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
     if chat_switch and pub.get("chat_enabled") and user_may_start_chat(request.app, user):
         # The same URL the reader menu's "Ask Agnes" opens, by share id.
         ask_url = artifact_pages.ask_page_path(str(pub["share_id"]))
+    # "Incorporate into a new version" on an open comment (#2983): the door
+    # into the full "Discuss in Agnes" conversation, `/chat?artifact=<share
+    # id>` — the comments panel appends `&comment=<thread id>` per row and
+    # the chat page builds the request from that id alone. Offered only to
+    # an Editor (publishing a version is theirs), only when they could start
+    # that chat (the reader menu's own guard), and only while the artifact
+    # can still take a version — a final or trashed one cannot. Stamped as
+    # ONE attribute; the per-row button is the panel's, never the template's.
+    fold_url = None
+    if (
+        at_least(level, "manage")
+        and pub.get("status") not in ("final", "trashed")
+        and pub.get("share_id")
+        and user_may_start_chat(request.app, user)
+    ):
+        fold_url = f"/chat?artifact={quote(str(pub['share_id']), safe='')}"
 
     owner_label = (owner or {}).get("name") or (owner or {}).get("email") or pub["owner_user_id"]
     shared_with = _artifact_shared_with(svc.repo, pub["id"])
@@ -15416,6 +15537,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             "artifact_chat_switch": chat_switch,
             "chat_agent_options": chat_agent_options,
             "ask_url": ask_url,
+            "fold_url": fold_url,
             "author_slides": author_slides,
             "level": level,
             "versions": versions,
@@ -15467,6 +15589,14 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             # The cadence select's fixed choices; a stored value outside them
             # is still offered (and selected) rather than silently replaced.
             "cadence_choices": _ARTIFACT_CADENCE_CHOICES,
+            # For readers → Menu shortcuts: one row per `READER_MENU_ITEMS`
+            # key, checked/hint/label/grouping precomputed here (single
+            # source, see `_reader_menu_items_context`) rather than in the
+            # template. `decorated` (not `pub`) so a Reader never receives a
+            # manager-only field through this list either — none of the
+            # current keys are manager-only, but the source is the same
+            # redacted dict the rest of the page reads.
+            "reader_menu_items": _reader_menu_items_context(decorated, get_instance_brand_short() or "Agnes"),
         },
     )
 

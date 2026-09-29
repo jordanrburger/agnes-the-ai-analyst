@@ -128,6 +128,38 @@ class TestSupportSecretsSmoke:
             _reset_ephemeral_key_for_tests()
 
 
+class TestOtlpHeadersSmoke:
+    """The OTLP trace collector's auth headers, a ``system_secrets`` vault row
+    (a frozen pre-A3 pair), so the round trip works on both backends.
+    Behaviour is in tests/test_admin_otlp_headers.py."""
+
+    COVERED_ROUTES = {
+        "GET /api/admin/observability/otlp-headers",
+        "PUT /api/admin/observability/otlp-headers",
+        "DELETE /api/admin/observability/otlp-headers",
+    }
+    _PATH = "/api/admin/observability/otlp-headers"
+
+    def test_headers_round_trip_never_echoes_the_value(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            assert c.get(self._PATH, headers=h).json() == {"has_value": False}
+            assert c.put(self._PATH, json={"value": "authorization=Bearer smoke-tok"}, headers=h).status_code == 204
+            r = c.get(self._PATH, headers=h)
+            assert r.status_code == 200 and r.json() == {"has_value": True}
+            assert "smoke-tok" not in r.text
+            assert c.delete(self._PATH, headers=h).status_code == 204
+            assert c.get(self._PATH, headers=h).json() == {"has_value": False}
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+
 class TestArtifactsUsageTelemetrySmoke:
     """Workspace usage telemetry admin surface. The auth-header vault row is
     ``system_secrets`` (a frozen pre-A3 pair), so its round trip works on both
@@ -3602,10 +3634,8 @@ KNOWN_UNTESTED = {
     # DB state (internal migration endpoint)
     "GET /api/admin/db-state",
     "POST /api/admin/db-state/migrate",
-    # Admin adoption / usage dashboards — DuckDB analytics, not business state
+    # Admin adoption / user-session dashboards — DuckDB analytics, not business state
     "GET /api/admin/adoption",
-    "GET /api/admin/usage",
-    "GET /api/admin/usage/summary",
     "GET /api/admin/user-sessions",
     # Cowork bundle — complex real-time feature, dedicated suite planned
     "GET /api/cowork/sessions",
@@ -4094,6 +4124,27 @@ KNOWN_UNTESTED = {
     # not the actual grouping/paging/filtering. Behaviourally covered in
     # tests/db_pg/test_admin_llm_cost_pg.py (grouping, paging, 400s) and
     # tests/test_admin_llm_cost_api.py (admin gate, typed 501).
+    # Web chat journey metrics (#2951 phase 1): the ingest takes a JSON body
+    # and the admin read a `window`, and both resolve the Postgres-only
+    # web_journeys repo (A3) before anything else, so this sweep's DuckDB
+    # instance would only see the typed 501. Behaviourally covered on Postgres
+    # in tests/db_pg/test_web_journeys_api_pg.py (round trip, the five-sample
+    # floor, a smuggled key refused) and on DuckDB in
+    # tests/test_web_telemetry_api.py (501 before validation, 422s, switch off,
+    # restricted principal).
+    "POST /api/telemetry/web-journeys",
+    "GET /api/admin/telemetry/web-journeys",
+    # Admin-triggered process restarts (spec 2026-09-29): all four resolve the
+    # Postgres-only process_restart_requests repo (A3) behind a gate that runs
+    # before any validation, so this sweep's DuckDB instance would only see
+    # the typed 501. Behaviourally covered on Postgres in
+    # tests/db_pg/test_process_restart_requests_pg.py (round trip, cooldown,
+    # acks, audit rows) and on DuckDB in tests/test_process_restart.py (admin
+    # gate, typed 501, validation, cooldown, the watcher and the scheduler).
+    "POST /api/admin/processes/restart",
+    "GET /api/admin/processes/restarts",
+    "GET /api/admin/processes/restart-signal",
+    "POST /api/admin/processes/restarts/{request_id}/ack",
     "GET /api/admin/telemetry/llm-cost",
     "GET /api/admin/telemetry/llm-calls",
     "GET /api/admin/telemetry/feedback",

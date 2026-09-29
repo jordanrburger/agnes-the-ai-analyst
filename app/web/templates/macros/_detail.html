@@ -1263,10 +1263,11 @@
      the standard design-system colours. Ask Agnes keeps its assistant-green
      fill, which already reads on a light surface. */
   .detail-hero--compact .detail-hero__actions .btn-primary {
-    background: var(--ds-primary); color: var(--ds-text-inverse); border-color: var(--ds-primary);
+    background: var(--ds-primary); color: var(--ds-primary-ink); border-color: var(--ds-primary);
   }
   .detail-hero--compact .detail-hero__actions .btn-primary:hover {
-    background: var(--ds-primary-dark); color: var(--ds-text-inverse); border-color: var(--ds-primary-dark);
+    background: var(--ds-primary-hover, var(--ds-primary-dark)); color: var(--ds-primary-ink);
+    border-color: var(--ds-primary-hover, var(--ds-primary-dark));
   }
   .detail-hero--compact .detail-hero__actions .btn-secondary,
   .detail-hero--compact .detail-hero__actions .btn-danger {

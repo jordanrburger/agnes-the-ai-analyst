@@ -62,6 +62,7 @@ from src.artifacts.diff import DiffError, VersionText, compute_diff
 from src.artifacts.errors import (
     AnchorNotFound,
     ArtifactError,
+    BaseNotHead,
     BuildFailed,
     DesignSystemInvalid,
     ExternalAccessDenied,
@@ -71,6 +72,7 @@ from src.artifacts.errors import (
     InvalidState,
     NotFound,
     PasswordRequiresPublicLink,
+    QueriesUnavailable,
     QuotaExceeded,
     RetentionFull,
     StorageFailed,
@@ -79,6 +81,7 @@ from src.artifacts.errors import (
 from src.artifacts.export_markdown import head_source
 from src.artifacts.ids import prefixed
 from src.artifacts.queries import Manifest, validate_manifest
+from src.artifacts.reader_menu import normalize_reader_menu_hidden
 from src.artifacts.secrets import hash_secret, new_signing_key, password_active
 from src.artifacts.selectors import (
     MAX_REPLIES_PER_THREAD,
@@ -169,6 +172,7 @@ _SETTINGS_FIELDS = frozenset(
         "title",
         "status",
         "reader_menu",
+        "reader_menu_hidden",
         "instance_audience",
         "comments_open",
         "comments_visible",
@@ -383,9 +387,14 @@ class ArtifactsService:
         summary: str | None = None,
         keywords: list[str] | None = None,
         rename_to: str | None = None,
+        require_head: bool = False,
     ) -> dict:
         """The two-phase publish, used by both :meth:`create` and
         :meth:`submit_version`. See the module docstring for the ordering.
+
+        ``require_head``: after the allocator has serialized this publish
+        against every concurrent one, refuse (rolling transaction A back)
+        if any live or in-flight version newer than ``base_version`` exists.
 
         ``rename_to`` (a live version's explicitly requested title) renames
         the artifact in transaction B, with the head move it belongs to —
@@ -420,6 +429,17 @@ class ArtifactsService:
                     hint="try again tomorrow, or raise artifacts.limits.max_versions_per_day",
                 )
             number = self.repo.allocate_version_number(conn, artifact_id)
+            if require_head and base_version is not None:
+                # Serialized by the allocator's row lock: a concurrent
+                # publish has either committed (its row is visible, live or
+                # still reserved) or waits behind this transaction.
+                newest = self.repo.newest_version_number(conn, artifact_id, states=("live", "reserved"))
+                if newest is not None and newest > int(base_version):
+                    raise BaseNotHead(
+                        f"base_version v{base_version} is no longer the latest: v{newest} was published meanwhile",
+                        hint="re-read the current head, re-apply your change on it and publish against that version",
+                        extra={"head_version": newest, "base_version": int(base_version)},
+                    )
             html_key = f"artifacts/{artifact_id}/v{number}/index.html"
             source_key = f"artifacts/{artifact_id}/v{number}/{source_name}" if source_name else None
             queries_key = f"artifacts/{artifact_id}/v{number}/queries.json" if queries else None
@@ -599,6 +619,7 @@ class ArtifactsService:
         keywords: list[str] | str | None = None,
         comments_open: bool = True,
         comments_visible: bool = True,
+        reader_menu_hidden: list[str] | str | None = None,
     ) -> dict:
         """Create an artifact and its first, ``live`` version."""
         self._check_visibility(visibility)
@@ -608,6 +629,7 @@ class ArtifactsService:
         if password is not None:
             self._require_public_for_password(visibility)
         summary, keywords = normalize_summary(summary), normalize_keywords(keywords)
+        hidden = normalize_reader_menu_hidden(reader_menu_hidden)
         built = self._build(content, title)
         # Validated BEFORE the artifact row exists: a bundle whose queries
         # do not validate must not leave a titled, empty artifact behind.
@@ -621,6 +643,7 @@ class ArtifactsService:
             comments_open=bool(comments_open),
             comments_visible=bool(comments_visible),
             reader_menu=bool(reader_menu),
+            reader_menu_hidden=hidden,
             created_by_agent_id=self._agent_id(actor),
             created_by_context=actor.get("context") if isinstance(actor, dict) else None,
             design_system_ref=design_system_ref,
@@ -670,9 +693,18 @@ class ArtifactsService:
         queries: list[dict] | None = None,
         summary: str | None = None,
         keywords: list[str] | str | None = None,
+        require_head: bool = False,
     ) -> dict:
         """Publish a new ``live`` version — Editors only (the owner, the
-        ``manage`` level, an admin). Everyone else contributes a comment."""
+        ``manage`` level, an admin). Everyone else contributes a comment.
+
+        ``require_head`` (opt-in) refuses the publish with ``base_not_head``
+        (409, naming the current head) when ``base_version`` is no longer the
+        latest version — checked inside the write transaction, after the
+        version-number allocation that serializes concurrent publishes, so a
+        publish that lands between the caller's read and this call cannot
+        be overwritten. Off by default: a non-head base is legitimate
+        elsewhere (republishing an older version)."""
         from app.artifacts.access import at_least
 
         artifact = self._require(artifact_id)
@@ -687,9 +719,14 @@ class ArtifactsService:
         self._check_title(title)
         self._check_note(note)
         summary, keywords = normalize_summary(summary), normalize_keywords(keywords)
+        # ONE read of the base row: the row that passed validation is the row
+        # whose bundle is inherited below. A second lookup could miss a
+        # non-head base deleted in between and take that for "no bundle".
         base = self._check_base_version(artifact_id, base_version)
         built = self._build(content, title)
         manifest = self._validate_queries(queries, remote_allowed=bool(artifact.get("remote_allowed")))
+        if manifest is None:
+            manifest = self._inherited_queries(base)
         # An explicit title renames the artifact too — the same Editor could
         # do it through settings, and an `update --title` that published the
         # version but left the old name was a silent no-op. A title derived
@@ -699,13 +736,14 @@ class ArtifactsService:
             actor=actor,
             built=built,
             note=note,
-            base_version=base,
+            base_version=base["number"],
             design_system_ref=design_system_ref,
             state="live",
             queries=manifest,
             summary=summary,
             keywords=keywords,
             rename_to=title.strip() if title is not None else None,
+            require_head=require_head,
         )
         self.notify_changed(artifact_id, "version")
         usage_telemetry.emit(
@@ -861,6 +899,8 @@ class ArtifactsService:
                 patch["title"] = str(value).strip()
             elif name == "reader_menu":
                 patch["reader_menu"] = bool(value)
+            elif name == "reader_menu_hidden":
+                patch["reader_menu_hidden"] = normalize_reader_menu_hidden(value)
             elif name == "instance_audience":
                 patch["instance_audience"] = _one_of("instance_audience", value, ARTIFACT_AUDIENCES)
             elif name in ("comments_open", "comments_visible"):
@@ -1318,13 +1358,69 @@ class ArtifactsService:
         """
         return sorted(self.repo.share_user_ids(artifact_id))
 
+    def _inherited_queries(self, base: dict) -> Manifest | None:
+        """The bundle a version published WITHOUT ``queries`` carries: its
+        base version's (``base`` is the row ``_check_base_version`` already
+        read — never looked up again here), unchanged — re-serialized
+        canonically, so a canonical original stores and hashes identically
+        — or ``None`` when that had none.
+
+        Omitting ``queries`` means "unchanged", not "none" — a text fix must
+        not erase the live data, and an Editor (or an agent folding in a
+        comment) cannot even see the bundle while ``data_mode`` is ``none``,
+        since the manifest hides it then. Removing the queries is explicit:
+        send ``[]``. Not re-validated here: the stored bytes were validated
+        when they were published, and the reader re-checks them against the
+        CURRENT catalog on every use (``live_data.manifest``) — a bundle that
+        turned invalid meanwhile is reported there, and does not block an
+        unrelated edit.
+
+        ``None`` ONLY for a base version whose ``queries_key`` is absent. A
+        key the object store cannot return (or raises on) is
+        ``queries_unavailable`` (503, retryable); a document that does not
+        parse, or parses to NOTHING (``null``, ``[]``, ``{}``, an empty
+        ``queries`` list — a version recorded as carrying queries has a
+        non-empty bundle by construction) is ``invalid_queries`` (422).
+        Both refuse the publish, because a version written without the
+        bundle would have lost it for good — send a bundle with the version
+        to replace it, or ``[]`` to drop the queries on purpose.
+        """
+        from src.artifacts.queries import parse_manifest
+
+        if not base.get("queries_key"):
+            return None
+        number = base["number"]
+        try:
+            text = self._queries_text(base)
+        except Exception as exc:  # the store itself failed — not an absence
+            raise QueriesUnavailable(
+                f"v{number}'s queries.json could not be read from the object store",
+                hint="retry, or send this version's queries bundle",
+            ) from exc
+        if text is None:
+            raise QueriesUnavailable(
+                f"v{number}'s queries.json is missing from the object store",
+                hint="retry, or send this version's queries bundle",
+            )
+        hint = "send this version's queries bundle to replace it, or [] to drop the queries"
+        try:
+            manifest = parse_manifest(json.loads(text))
+        except ValueError as exc:
+            raise ArtifactError("invalid_queries", 422, f"v{number}'s queries.json could not be read", hint=hint) from exc
+        if not manifest:
+            raise ArtifactError(
+                "invalid_queries", 422, f"v{number}'s queries.json is recorded but declares no queries", hint=hint
+            )
+        return manifest
+
     def _validate_queries(self, queries: Any, *, remote_allowed: bool) -> Manifest | None:
         """Validate a bundle's ``queries.json``, or ``None`` when it has none.
 
-        ``None`` and ``[]`` are different: no manifest at all leaves the
-        version's ``queries_key`` NULL, while an explicit empty list stores an
-        empty manifest — "this version deliberately has no queries", which is
-        how an author removes them.
+        ``None`` and ``[]`` are different: no manifest at all means "as the
+        base version" on a submit (``_inherited_queries``) and "none" on a
+        create, while an explicit empty list is an empty manifest — "this
+        version deliberately has no queries", which is how an author removes
+        them.
         """
         if queries is None:
             return None
@@ -2648,16 +2744,17 @@ class ArtifactsService:
         except ValueError as exc:
             raise InvalidContent(str(exc)) from exc
 
-    def _check_base_version(self, artifact_id: str, base_version: int | None) -> int:
+    def _check_base_version(self, artifact_id: str, base_version: int | None) -> dict:
         """``base_version`` is required on a submit and must name a real version.
 
         It records what the new version was edited against, which is what
-        a later reader of the history needs to follow the edits.
+        a later reader of the history needs to follow the edits. Returns the
+        version ROW, so the caller inherits its bundle from the same read
+        that validated it (``_inherited_queries``).
         """
         if base_version is None:
             raise InvalidContent("base_version is required", hint="send the version number you started from")
-        self._require_version(artifact_id, int(base_version), servable=True)
-        return int(base_version)
+        return self._require_version(artifact_id, int(base_version), servable=True)
 
     def _require_design_system(self, ref: str | None) -> None:
         """Validate design-system provenance at submit time, once.

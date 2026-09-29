@@ -77,6 +77,11 @@ _HEADER_NAME_RE = re.compile(r"^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$")
 #: error-message-echoes-the-secret shape this module guards against.
 _CONTROL_CHARS_RE = re.compile(r"[\x00-\x1f\x7f]")
 
+#: Printable ASCII with no leading or trailing space. An HTTP client that
+#: refuses a value quotes it in its own error (``requests`` does for a leading
+#: space, e.g. a pasted ``%20Bearer ...``), and the OTLP SDK logs that error.
+_HEADER_VALUE_RE = re.compile(r"(?:[\x21-\x7e](?:[\x20-\x7e]*[\x21-\x7e])?)?")
+
 
 class InvalidHeaders(ValueError):
     """A header name/value failed :func:`validate_headers`.
@@ -92,12 +97,12 @@ class InvalidHeaders(ValueError):
 
 def validate_headers(headers: dict[str, str]) -> None:
     """Raise :class:`InvalidHeaders` when any header name is not an HTTP
-    token or any name/value contains a control character. Never echoes the
-    checked key or value — see the module docstring."""
+    token or any value is not printable ASCII without leading or trailing
+    space. Never echoes the checked key or value — see the module docstring."""
     for key, value in headers.items():
         if not _HEADER_NAME_RE.match(key) or _CONTROL_CHARS_RE.search(key):
             raise InvalidHeaders()
-        if not isinstance(value, str) or _CONTROL_CHARS_RE.search(value):
+        if not isinstance(value, str) or not _HEADER_VALUE_RE.fullmatch(value):
             raise InvalidHeaders()
 
 

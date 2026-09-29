@@ -1,3 +1,4 @@
+import { Button, SearchInput } from '@keboola/design'
 import type { ReactNode } from 'react'
 import { IndexBody, type IndexBodyProps } from './IndexBody'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
@@ -22,6 +23,11 @@ export type PrimaryAction = { label: string } & ({ onClick: () => void } | { hre
 
 interface IndexPageBase {
   header: PageHeaderProps
+  /** The section's tab strip (`SectionTabs`), fed by `sectionTabsFor(bootstrap,
+      path)` — rendered directly after the header, exactly as `_admin_tabs.html`
+      sits under the Jinja twin's hero. Omitted (not merely empty) on a page
+      below its section's lenses, e.g. a detail page. */
+  tabs?: ReactNode
   intro?: ReactNode
   /** A page-level strip above the list(s) — e.g. a `Note` warning. */
   notice?: ReactNode
@@ -59,15 +65,15 @@ function deriveState<T>(query: QueryLike<T[]>, rows: T[], term: string): ViewSta
 function PrimaryActionButton({ action }: { action: PrimaryAction }) {
   if ('href' in action) {
     return (
-      <a className="btn btn-primary" href={action.href}>
-        {action.label}
-      </a>
+      <Button asChild variant="primary">
+        <a href={action.href}>{action.label}</a>
+      </Button>
     )
   }
   return (
-    <button type="button" className="btn btn-primary" onClick={action.onClick}>
+    <Button type="button" variant="primary" onClick={action.onClick}>
       {action.label}
-    </button>
+    </Button>
   )
 }
 
@@ -77,11 +83,12 @@ function PrimaryActionButton({ action }: { action: PrimaryAction }) {
     or the ready rows. Sections mode stacks titled `IndexSection`s under one
     header, for pages that inventory more than one kind of thing. */
 export function IndexPage<T>(props: IndexPageProps<T>) {
-  const { header, intro, notice, children } = props
+  const { header, tabs, intro, notice, children } = props
   return (
     <>
       <div className="index-page">
         <PageHeader {...header} />
+        {tabs}
         {intro}
         {notice}
         {/* The key, not its value: `sections={undefined}` (a page whose
@@ -104,14 +111,16 @@ function SingleList<T>({ query, search, primaryAction, body }: IndexPageSingle<T
       {(search || primaryAction) && (
         <div className="index-toolbar">
           {search && (
-            <input
+            <SearchInput
               type="search"
               className="index-toolbar__search"
               placeholder={search.placeholder}
               aria-label={search.label}
               autoComplete="off"
               value={search.value}
-              onChange={(e) => search.onChange(e.target.value)}
+              disableDebounce
+              allowClear
+              onValueChange={search.onChange}
             />
           )}
           {primaryAction && <PrimaryActionButton action={primaryAction} />}

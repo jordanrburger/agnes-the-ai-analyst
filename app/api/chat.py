@@ -7,19 +7,28 @@ import hashlib
 import json
 import logging
 import secrets
+import time
 from collections.abc import Callable
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import exc as sa_exc
+from starlette.websockets import WebSocketState
 
 from app.auth.access import require_resource_access
 from app.auth.dependencies import _get_db
 from app.chat import inbound
 from app.chat.artifact_companion import CompanionRefused
+from app.chat.artifact_sources import (
+    ARTIFACTS_WINDOW,
+    ArtifactResolver,
+    attach_artifact_sources,
+    conversation_artifacts,
+    derivation_guard,
+)
 from app.chat.audit import write_audit
 from app.chat.document_links import attach_document_urls
 from app.chat.frame_seq import stamp_frame
@@ -657,7 +666,7 @@ def _companion_refusal(s: Any, user: dict) -> str | None:
         validate_binding(user, CompanionBinding.from_stored(getattr(s, "profile_context", None)))
     except CompanionRefused as refused:
         return refused.reason
-    except Exception:  # noqa: BLE001 - a listing must not 500 on a validator blip; the turn gate decides
+    except Exception:
         logger.warning("companion: could not validate row %s for the listing", getattr(s, "id", "?"), exc_info=True)
         return "companion_validation_failed"
     return None
@@ -913,8 +922,8 @@ def _companion_turn_in_flight(mgr: Any, repo: ChatRepository, chat_id: str) -> b
     if at is None:
         return False
     if at.tzinfo is None:
-        at = at.replace(tzinfo=timezone.utc)
-    return (datetime.now(timezone.utc) - at).total_seconds() <= stale_after
+        at = at.replace(tzinfo=UTC)
+    return (datetime.now(UTC) - at).total_seconds() <= stale_after
 
 
 def _older_than(stamp: Any, seconds: int) -> bool:
@@ -927,8 +936,8 @@ def _older_than(stamp: Any, seconds: int) -> bool:
     except ValueError:
         return False
     if at.tzinfo is None:
-        at = at.replace(tzinfo=timezone.utc)
-    return (datetime.now(timezone.utc) - at).total_seconds() > seconds
+        at = at.replace(tzinfo=UTC)
+    return (datetime.now(UTC) - at).total_seconds() > seconds
 
 
 class OpenInFullChatResponse(BaseModel):
@@ -1016,8 +1025,9 @@ async def open_in_full_chat(
     # `create_session` makes for a "Discuss in Agnes" session.
     context_text = await asyncio.to_thread(render_profile_context, ARTIFACT_DISCUSS_SLUG, {"artifact_id": ref}, user)
     mgr = _get_manager(request)
-    try:
-        s = await mgr.create_session(
+
+    async def _create_discuss():
+        return await mgr.create_session(
             user_email=user["email"],
             surface=Surface.WEB,
             title=source.title,
@@ -1025,9 +1035,41 @@ async def open_in_full_chat(
             profile_subject_id=ref,
             agent_id=_default_agent_id(user["id"]),
             profile_context=context_text,
+            # The source stays out of the create's empty-session sweep: an
+            # EMPTY companion whose runner the retry below released would
+            # otherwise be archived by the create that copies it.
+            keep_session_ids={chat_id},
         )
+
+    try:
+        s = await _create_discuss()
     except ConcurrencyCapHit as exc:
-        raise _concurrency_cap_http(exc) from exc
+        # The reader is LEAVING the companion, and its live runner may be
+        # the very slot the new conversation needs (found live: a reader
+        # with several conversations open was refused the copy for the
+        # conversation they were closing). When the cap counted the
+        # companion — or could not say which sessions it counted (the
+        # producer-side path names none) — and THIS gateway holds its
+        # runner, the runner is released (the ROW stays: never archived,
+        # so the page can resume it; the reader's data-app preview tokens
+        # stay too — leaving a companion is not a session end) and the
+        # create is retried once. A cap held by OTHER conversations, or a
+        # companion live on another gateway, leaves it as it was: the
+        # general kill path would archive the row on the cross-gateway
+        # branch, and releasing from here would free nothing.
+        if exc.session_ids and chat_id not in exc.session_ids:
+            raise _concurrency_cap_http(exc) from exc
+        if not mgr.is_live_here(chat_id):
+            raise _concurrency_cap_http(exc) from exc
+        try:
+            await mgr.kill(chat_id, reason="open_in_full_chat", revoke_preview_tokens=False)
+        except Exception:
+            logger.exception("open-in-full-chat: releasing the companion runner %s failed", chat_id)
+            raise _concurrency_cap_http(exc) from exc
+        try:
+            s = await _create_discuss()
+        except ConcurrencyCapHit as again:
+            raise _concurrency_cap_http(again) from again
 
     def _copy() -> int:
         rows = _all_messages(repo, chat_id)
@@ -2223,6 +2265,7 @@ def _message_sources(
     user: dict,
     prior_tool_calls: list[Any] | None = None,
     prior_tool_results: list[Any] | None = None,
+    artifact_cache: ArtifactResolver | None = None,
 ) -> dict:
     """The verdict for one assistant message, with a `document:` claim's
     ``url`` resolved for THIS reader (see app/chat/document_links.py) — the
@@ -2241,9 +2284,19 @@ def _message_sources(
         m.content or "",
         (prior_tool_calls or []) + (m.tool_calls or []),
         (prior_tool_results or []) + (parts_to_tool_results(m.parts) or []),
+        chat_id=getattr(m, "session_id", None),
     ).to_dict()
     if any(c.get("kind") == "document" for c in sources.get("claims", [])):
         attach_document_urls(sources, user)
+    # The artifacts this answer was built from (#2983) — from the row's own
+    # tool record, resolved for THIS reader under the agent read rule; a
+    # no-op (no lookup) for a turn that read no artifact. `artifact_cache`
+    # is the request's one resolver, so a conversation that reads the same
+    # artifact on every turn resolves it once. Fail-soft: a failure costs
+    # this row its artifact chips (and drops the model's own `artifact:`
+    # claims, never delivered raw), not the transcript.
+    with derivation_guard(getattr(m, "session_id", None), "history row", sources=sources):
+        attach_artifact_sources(sources, getattr(m, "parts", None), user, cache=artifact_cache)
     return sources
 
 
@@ -2276,6 +2329,7 @@ def _message_row(
     user: dict,
     prior_tool_calls: list[Any] | None = None,
     prior_tool_results: list[Any] | None = None,
+    artifact_cache: ArtifactResolver | None = None,
 ) -> dict:
     return {
         "id": m.id,
@@ -2316,7 +2370,7 @@ def _message_row(
         # migration step and no DuckDB/Postgres parity surface — and a
         # better matcher improves history instead of only new answers.
         **(
-            {"sources": _message_sources(m, user, prior_tool_calls, prior_tool_results)}
+            {"sources": _message_sources(m, user, prior_tool_calls, prior_tool_results, artifact_cache)}
             if m.role == "assistant"
             else {}
         ),
@@ -2328,6 +2382,10 @@ def _message_rows(
     user: dict,
     seed_tool_calls: list[Any] | None = None,
     seed_tool_results: list[Any] | None = None,
+    *,
+    history_rows: list[Any] | None = None,
+    subject_ref: str | None = None,
+    stamp_artifacts: bool = True,
 ) -> list[dict]:
     """One row per message, oldest first, each assistant row's `sources`
     verdict checked against every EARLIER assistant message's tool activity
@@ -2340,14 +2398,79 @@ def _message_rows(
     ``seed_tool_calls``/``seed_tool_results`` start the accumulator instead
     of an empty one — for the ``after_id`` branch below, whose ``rows`` is
     only the tail of the conversation and would otherwise re-open TEAG-216
-    for exactly the messages it returns."""
+    for exactly the messages it returns.
+
+    ``history_rows`` (oldest first; ``rows`` itself when omitted) is the
+    window the "Artifacts in this conversation" strip is aggregated over
+    (#2983, ``conversation_artifacts``) — the newest
+    :data:`ARTIFACTS_WINDOW` messages, the same slice the live path folds
+    (see ``_artifact_history``): the aggregate is stamped as ``artifacts``
+    on the LAST assistant row of ``rows``, which is where the live path
+    puts it too (the `assistant_message` frame), so a reload and a live
+    turn draw the same strip. ``subject_ref`` is the session's own artifact
+    subject, listed as ``discussed``. ``stamp_artifacts=False`` skips the
+    aggregate — the paged transcript branch, whose page is not the
+    conversation and whose callers (the companion page, `agnes chat
+    transcript`) draw no strip.
+
+    Synchronous and repository-bound (a verdict pass plus artifact
+    lookups per assistant row): the route runs it through
+    ``asyncio.to_thread``. One :class:`ArtifactResolver` serves every row
+    AND the aggregate, so each distinct artifact is resolved once per
+    request."""
     prior_tool_calls: list[Any] = list(seed_tool_calls or [])
     prior_tool_results: list[Any] = list(seed_tool_results or [])
+    artifact_cache = ArtifactResolver(user)
     out: list[dict] = []
     for m in rows:
-        out.append(_message_row(m, user, prior_tool_calls, prior_tool_results))
+        out.append(_message_row(m, user, prior_tool_calls, prior_tool_results, artifact_cache))
         extend_tool_history(m, prior_tool_calls, prior_tool_results)
+    last_assistant = next((row for row in reversed(out) if row.get("role") == "assistant"), None)
+    if stamp_artifacts and last_assistant is not None:
+        history = rows if history_rows is None else history_rows
+        # Always stamped, an empty list included — the client clears the
+        # strip on `[]`; a failure stamps `[]` too (fail-soft, one warning).
+        last_assistant["artifacts"] = []
+        with derivation_guard(getattr(rows[0], "session_id", None) if rows else None, "conversation strip"):
+            last_assistant["artifacts"] = conversation_artifacts(
+                [getattr(m, "parts", None) for m in history if getattr(m, "role", None) == "assistant"],
+                user,
+                subject_ref=subject_ref,
+                cache=artifact_cache,
+            )
     return out
+
+
+#: ``ARTIFACTS_WINDOW`` — the window the artifact strip is aggregated over —
+#: is defined next to the derivation (``app/chat/artifact_sources.py``) and
+#: imported above, so the reload here and the live path
+#: (``app/chat/manager.py``, ``strip_prior_parts``) are pinned to ONE number:
+#: the reload folds the newest ``ARTIFACTS_WINDOW`` rows including the turn
+#: just answered, the live path the newest ``ARTIFACTS_WINDOW - 1`` prior
+#: rows plus the frame (review on #3017).
+
+
+def _artifact_history(repo: Any, chat_id: str, rows: list[Any]) -> list[Any]:
+    """The rows the strip aggregates over, oldest first: ``rows`` itself
+    while the conversation fits inside :data:`ARTIFACTS_WINDOW` (it IS the
+    whole conversation, no second read), else the NEWEST window — the
+    slice the live path uses — rather than the oldest slice the bounded
+    transcript reload happens to show (review on PR E)."""
+    if len(rows) < ARTIFACTS_WINDOW:
+        return rows
+    return list(reversed(repo.list_recent_messages(chat_id, limit=ARTIFACTS_WINDOW)))
+
+
+def _artifact_subject_ref(session: Any) -> str | None:
+    """The artifact an ``artifact-discuss`` / ``artifact-companion`` session
+    is about (its ``profile_subject_id``), or ``None`` for any other
+    session — the same two profiles ``profile_subject_summary`` draws the
+    "Discussing" line for."""
+    from app.chat.profiles import ARTIFACT_DISCUSS_SLUG
+
+    if getattr(session, "profile", None) in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG):
+        return getattr(session, "profile_subject_id", None) or None
+    return None
 
 
 @router.get("/sessions/{chat_id}/messages")
@@ -2408,8 +2531,29 @@ async def list_messages(
             # cursor (see `tool_history_at_or_before`); `_message_rows`
             # below folds each returned row's own activity into the next
             # one's context, in order, same as the plain and live paths.
-            seed_tool_calls, seed_tool_results = tool_history_at_or_before(after_id, repo.list_recent_messages(chat_id))
-        return _message_rows(repo.list_messages(chat_id, after_id=after_id), user, seed_tool_calls, seed_tool_results)
+            recent = repo.list_recent_messages(chat_id)
+            seed_tool_calls, seed_tool_results = tool_history_at_or_before(after_id, recent)
+            # The artifact strip is aggregated over the newest
+            # ARTIFACTS_WINDOW messages (the live path's window), not the
+            # delta — `recent` is newest-first, the aggregate wants
+            # oldest-first. Off the event loop: see _message_rows.
+            return await asyncio.to_thread(
+                _message_rows,
+                repo.list_messages(chat_id, after_id=after_id),
+                user,
+                seed_tool_calls,
+                seed_tool_results,
+                history_rows=list(reversed(recent)),
+                subject_ref=_artifact_subject_ref(s),
+            )
+        rows = repo.list_messages(chat_id)
+        return await asyncio.to_thread(
+            _message_rows,
+            rows,
+            user,
+            history_rows=_artifact_history(repo, chat_id, rows),
+            subject_ref=_artifact_subject_ref(s),
+        )
     try:
         # KEYSET, not offset (Devin Review on #2529, round 3): the cursor
         # names the LAST message of the previous page, so each request reads
@@ -2446,7 +2590,7 @@ async def list_messages(
     # can still show unverified here; the unpaged branch above (the web
     # reload's own payload) sees the whole bounded history in one call and
     # does not have this gap.
-    page = _message_rows(rows, user)
+    page = await asyncio.to_thread(_message_rows, rows, user, stamp_artifacts=False)
     return {
         "messages": page,
         "next_cursor": encode_id_cursor(rows[-1].id, scope=chat_id) if more and rows else None,
@@ -2569,7 +2713,7 @@ async def _send_companion_refusal(ws: WebSocket, chat_id: str, refused: Companio
 async def _close_companion_refused(ws: WebSocket, chat_id: str, refused: CompanionRefused) -> None:
     try:
         await _send_companion_refusal(ws, chat_id, refused)
-    except Exception:  # noqa: BLE001 - the close is what matters; a dead socket cannot take the frame
+    except Exception:
         logger.debug("companion refusal frame not delivered before close for %s", chat_id, exc_info=True)
     await ws.close(code=WS_CLOSE_COMPANION_REFUSED, reason="companion_access_revoked")
 
@@ -2614,6 +2758,55 @@ async def _answer_delivery_failed(
     await _send_answer_frame(ws, chat_id, frame)
 
 
+#: The sentence the `error` frame carries for a refused `artifacts` field —
+#: authored copy the chat renders verbatim. Names no artifact: whether a ref
+#: the sender may not read exists is exactly what must not leak.
+_ARTIFACT_ATTACH_MESSAGES: dict[str, str] = {
+    "artifact_not_found": (
+        "One of the attached artifacts could not be found, or you cannot read it. Your message was not sent — "
+        "remove that attachment and send again."
+    ),
+    "artifacts_invalid": (
+        "The attached artifacts could not be read as sent — at most five per message, each by its id or link. "
+        "Your message was not sent."
+    ),
+}
+
+
+class _RefusalBudget:
+    """A per-socket cap on refused ``user_msg`` frames. Attachment refs are
+    resolved BEFORE the sender limits run, so a refused frame used to be
+    free: after ``limit`` consecutive refusals inside ``window_s`` the next
+    frame is nacked ``rate_limit`` instead of being resolved at all; an
+    accepted frame resets the count. Memory-only, one per socket."""
+
+    def __init__(self, *, limit: int = 8, window_s: float = 60.0, clock: Any = None) -> None:
+        self.limit = limit
+        self.window_s = window_s
+        self._clock = clock or time.monotonic
+        self._refusals: list[float] = []
+
+    def _prune(self) -> None:
+        cutoff = self._clock() - self.window_s
+        self._refusals = [t for t in self._refusals if t > cutoff]
+
+    def note_refused(self) -> bool:
+        """Record one refusal; True once the budget is spent."""
+        self._prune()
+        self._refusals.append(self._clock())
+        return len(self._refusals) >= self.limit
+
+    def note_accepted(self) -> None:
+        self._refusals = []
+
+    def exhausted(self) -> bool:
+        self._prune()
+        return len(self._refusals) >= self.limit
+
+
+_REFUSAL_BUDGET_MESSAGE = "Too many refused messages in a row. Wait a minute before sending again."
+
+
 async def _compose_user_msg(
     ws: WebSocket,
     repo: Any,
@@ -2623,44 +2816,102 @@ async def _compose_user_msg(
     raw_selection: Any,
     *,
     client_msg_id: str | None,
+    raw_artifacts: Any = None,
+    budget: _RefusalBudget | None = None,
 ) -> str | None:
     """The text ONE ``user_msg`` frame persists — ``text`` itself, or, for a
     frame carrying a ``selection`` on an ``artifact-companion`` session, the
     server-grounded block ahead of it (``app.chat.artifact_selection``:
     caps re-applied, the quote verified against the BOUND version as the
-    reader, rendered inside the untrusted-content fence). ``None`` when the
-    frame was refused instead, in which case the refusal is already on the
-    socket: a ``user_message_nack`` naming ``selection_unsupported`` (not a
-    companion — the field is refused, never silently stripped) or
-    ``selection_invalid`` (shape or caps), or the companion's own
-    ``companion_access`` error + nack when the reader may no longer read
-    the artifact by the stored reference. Nothing is persisted on a refusal.
+    reader, rendered inside the untrusted-content fence; a ``pick`` or
+    ``region`` kind — ``app.chat.artifact_selection_rich`` — also resolves
+    its bound queries as the reader), or, for a frame
+    carrying ``artifacts`` (the composer's "+ → Artifact" chips, on ANY
+    web session), the attached-artifacts block ahead of that
+    (``app.chat.artifact_attachments``: every ref resolved as the sender
+    under the Discuss rule, identifiers in the instruction, titles fenced).
+    ``None`` when the frame was refused instead, in which case the refusal
+    is already on the socket: a ``user_message_nack`` naming
+    ``selection_unsupported`` (not a companion — the field is refused,
+    never silently stripped) or ``selection_invalid`` (shape or caps), the
+    companion's own ``companion_access`` error + nack when the reader may
+    no longer read the artifact by the stored reference, or an ``error``
+    frame naming the submit + nack for ``artifact_not_found`` (one ref the
+    sender may not read — nothing about it is named) / ``artifacts_invalid``
+    (shape or the cap of five) / ``requires_postgres_backend`` (the frozen
+    DuckDB app-state backend has no artifacts), and ``rate_limit`` once the
+    socket's ``budget`` of consecutive refusals is spent. Nothing is
+    persisted on a refusal.
 
     Off the event loop: grounding reads the artifact row and the version's
-    HTML from the object store. The audit row records the verdict and
-    lengths only — the quote is content and never enters ``params``.
+    HTML from the object store; attaching reads the artifact rows. The
+    audit rows record the verdict and lengths, or the artifact ids and a
+    count — a quote or a title is content and never enters ``params``.
     """
-    if raw_selection is None:
+    if raw_selection is None and raw_artifacts is None:
+        # An accepted frame all the same: it clears the socket's run of
+        # refusals (Devin on #3021 — without this, eight refused attachments
+        # locked the next valid one out for the whole window, however many
+        # plain messages went through in between).
+        if budget is not None:
+            budget.note_accepted()
         return text
+    from app.chat.artifact_attachments import AttachmentRefused, compose_attached
     from app.chat.artifact_selection import SelectionRefused, compose_user_text
+    from src.repositories import RequiresPostgresBackend
 
-    def _compose() -> tuple[str, Any]:
+    async def _refuse(kind: str, message: str | None) -> None:
+        """An ``error`` frame naming the submit (``persisted: false`` puts
+        the text back in the sender's composer) when there is a sentence
+        to show, then the nack that ends the submit's tracking."""
+        if message is not None:
+            err: dict[str, Any] = {"type": "error", "kind": kind, "persisted": False, "message": message}
+            if client_msg_id:
+                err["client_msg_id"] = client_msg_id
+            await _send_answer_frame(ws, chat_id, err)
+        nack: dict[str, Any] = {"type": "user_message_nack", "reason": kind}
+        if client_msg_id:
+            nack["client_msg_id"] = client_msg_id
+        await _send_answer_frame(ws, chat_id, nack)
+
+    if budget is not None and budget.exhausted():
+        await _refuse("rate_limit", _REFUSAL_BUDGET_MESSAGE)
+        return None
+
+    def _compose() -> tuple[str, Any, list[Any]]:
         from src.repositories import users_repo
 
         session = repo.get_session(chat_id)
         # The reader is the socket's ticket holder — the session's owner
-        # (a companion is never co-driven). A row for them must exist for
-        # the read to be theirs; without one the composer refuses below.
+        # for a selection (a companion is never co-driven), the sender for
+        # an attachment. A row for them must exist for the read to be
+        # theirs; without one the composers refuse below.
         user = users_repo().get_by_email(user_email) if session is not None else None
-        return compose_user_text(session, user, raw_selection, text)
+        composed, grounded = compose_user_text(session, user, raw_selection, text)
+        composed, attached = compose_attached(user, raw_artifacts, composed)
+        return composed, grounded, attached
 
     try:
-        composed, grounded = await asyncio.to_thread(_compose)
+        composed, grounded, attached = await asyncio.to_thread(_compose)
     except SelectionRefused as exc:
-        nack: dict[str, Any] = {"type": "user_message_nack", "reason": exc.reason}
-        if client_msg_id:
-            nack["client_msg_id"] = client_msg_id
-        await _send_answer_frame(ws, chat_id, nack)
+        if budget is not None:
+            budget.note_refused()
+        await _refuse(exc.reason, None)
+        return None
+    except AttachmentRefused as exc:
+        # The sentence names no artifact: a ref the sender may not read must
+        # not learn whether it exists.
+        if budget is not None:
+            budget.note_refused()
+        await _refuse(exc.reason, _ARTIFACT_ATTACH_MESSAGES[exc.reason])
+        return None
+    except RequiresPostgresBackend as exc:
+        # The frozen DuckDB app-state backend has no artifacts: the typed
+        # refusal every PG-only surface answers, on the socket rather than
+        # as an exception that would close the conversation.
+        if budget is not None:
+            budget.note_refused()
+        await _refuse("requires_postgres_backend", f"{exc} — this needs the Postgres app-state backend.")
         return None
     except CompanionRefused as refused:
         await _send_companion_refusal(ws, chat_id, refused)
@@ -2671,18 +2922,25 @@ async def _compose_user_msg(
                 {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "companion_access"},
             )
         return None
+    if budget is not None:
+        budget.note_accepted()
     if grounded is not None:
-        sel = grounded.selection
+        # Verdict, lengths and counts only — a text selection's quote, a
+        # pick's keys and rows are content and never enter ``params`` (each
+        # kind's ``audit_params`` keeps to that).
         log_safe(
             action="chat.companion_selection",
             resource=f"session:{chat_id}",
+            params=grounded.audit_params(chat_id),
+        )
+    if attached:
+        log_safe(
+            action="chat.artifact_attached",
+            resource=f"session:{chat_id}",
             params={
                 "session_id": chat_id,
-                "version": grounded.version,
-                "verified": grounded.verified,
-                "occurrences": grounded.occurrences,
-                "exact_chars": len(sel.exact),
-                "context_chars": len(sel.prefix) + len(sel.suffix),
+                "artifact_ids": [item.artifact_id for item in attached],
+                "count": len(attached),
             },
         )
     return composed
@@ -2887,6 +3145,8 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
     # for why the seat must happen first.
     gate = GapReplayGate(ws)
 
+    refusal_budget = _RefusalBudget()
+
     async def reader_loop() -> None:
         try:
             while True:
@@ -2912,8 +3172,11 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                     client_msg_id = raw_cmid[:128] if isinstance(raw_cmid, str) and raw_cmid else None
                     # Ask Agnes (C3): a companion page's staged quote rides
                     # as `selection`; grounded server-side or the frame is
-                    # refused (`_compose_user_msg`). Absent on every other
-                    # client — the text goes through untouched.
+                    # refused (`_compose_user_msg`). The composer's
+                    # "+ → Artifact" chips ride as `artifacts` (PR D),
+                    # resolved as the sender or the frame is refused the
+                    # same way. Absent on every other client — the text
+                    # goes through untouched.
                     composed = await _compose_user_msg(
                         ws,
                         ws.app.state.chat_repo,
@@ -2922,6 +3185,8 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                         text,
                         frame.get("selection"),
                         client_msg_id=client_msg_id,
+                        raw_artifacts=frame.get("artifacts"),
+                        budget=refusal_budget,
                     )
                     if composed is None:
                         continue
@@ -2959,6 +3224,16 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                             pass
         except WebSocketDisconnect:
             return
+        except RuntimeError:
+            # A sink send failed first (the client closed right after a
+            # frame, e.g. `cancel` then close on a preview Restart), which
+            # flips Starlette's state to DISCONNECTED; the next receive then
+            # raises RuntimeError("WebSocket is not connected") instead of
+            # WebSocketDisconnect. Same disconnect, so the same exit — any
+            # other RuntimeError is a real fault and propagates.
+            if WebSocketState.DISCONNECTED in (ws.application_state, ws.client_state):
+                return
+            raise
 
     try:
         await mgr.attach(chat_id_v, gate)
@@ -3039,6 +3314,8 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
     # (consumed[0] already checked == session_id above).
     gate = GapReplayGate(ws)
 
+    refusal_budget = _RefusalBudget()
+
     async def joiner_reader_loop() -> None:
         try:
             while True:
@@ -3061,8 +3338,26 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                             nack["client_msg_id"] = client_msg_id
                         await _send_answer_frame(ws, session_id, nack)
                         continue
+                    # A co-driver's "+ → Artifact" chips are resolved as
+                    # the CO-DRIVER (their own grants, never the owner's):
+                    # the block only names identifiers, and the owner's
+                    # sandbox reads each artifact under the owner's own
+                    # access when the agent gets to it.
+                    composed = await _compose_user_msg(
+                        ws,
+                        ws.app.state.chat_repo,
+                        session_id,
+                        participant_email,
+                        text,
+                        None,
+                        client_msg_id=client_msg_id,
+                        raw_artifacts=frame.get("artifacts"),
+                        budget=refusal_budget,
+                    )
+                    if composed is None:
+                        continue
                     await _deliver_user_msg(
-                        ws, mgr, session_id, text, sender_email=participant_email, client_msg_id=client_msg_id
+                        ws, mgr, session_id, composed, sender_email=participant_email, client_msg_id=client_msg_id
                     )
                 elif kind == "cancel":
                     await mgr.cancel(session_id)

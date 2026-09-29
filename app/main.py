@@ -661,6 +661,7 @@ from app.api.query import router as query_router
 from app.api.users import router as users_router
 from app.api.memory import router as memory_router
 from app.api.upload import router as upload_router
+from app.api.web_telemetry import router as web_telemetry_router
 from app.api.scripts import router as scripts_router
 from app.api.settings import router as settings_router
 from app.api.catalog import router as catalog_router
@@ -686,6 +687,7 @@ from app.api.artifact_comments import router as artifact_comments_router
 from app.api.artifact_watches import router as artifact_watches_router
 from app.api.artifacts_admin import router as artifacts_admin_router
 from app.api.artifacts_gc import router as artifacts_gc_router
+from app.api.admin_otlp_headers import router as admin_otlp_headers_router
 from app.api.artifacts_usage_telemetry_admin import router as artifacts_usage_telemetry_admin_router
 from app.api.design_systems import router as design_systems_router, admin_router as design_systems_admin_router
 from app.api.cli_artifacts import router as cli_artifacts_router
@@ -719,6 +721,7 @@ from app.api.admin_datasource_secrets import router as admin_datasource_secrets_
 from app.api.admin_sharepoint import router as admin_sharepoint_router
 from app.api.sharepoint_webhooks import router as sharepoint_webhooks_router
 from app.api.admin_extraction import router as admin_extraction_router
+from app.api.admin_processes import router as admin_processes_router
 from app.api.admin_graph import legacy_router as admin_graph_legacy_router
 from app.api.admin_graph import router as admin_graph_router
 from app.api.admin_slack_secrets import router as admin_slack_secrets_router
@@ -1181,9 +1184,8 @@ async def lifespan(app):
 
     validate_artifacts()
 
-    # Opt-in OTLP trace export (docs/observability.md → "OpenTelemetry
-    # export"). Idempotent: setup_logging already tried at import; this
-    # repeat catches an endpoint that only reached the environment later.
+    # OTLP trace export (docs/observability.md → "OpenTelemetry export").
+    # Idempotent: setup_logging already installed the provider at import.
     from src.observability.otel import configure_otel
 
     configure_otel(role=os.environ.get("AGNES_ROLE") or "app")
@@ -2357,6 +2359,13 @@ async def lifespan(app):
 
     _canary_task = asyncio.create_task(canary_loop(), name="readiness-canary")
 
+    # Admin-triggered restart watcher (spec 2026-09-29) — every process, any
+    # role, like the canary: a restart request addresses processes by role, so
+    # each one decides for itself. Returns at once on the DuckDB backend.
+    from app.process_restart_watch import restart_watch_loop
+
+    _restart_watch_task = asyncio.create_task(restart_watch_loop(), name="process-restart-watch")
+
     # Worker runtime loop (wave-2B job queue, spec §3.3) — claims and runs
     # jobs off the `jobs` table (src/repositories/jobs.py) via heavy/light
     # lanes (app/worker/runtime.py). Role-gated like the seeds/rebuild-on-boot
@@ -2409,6 +2418,9 @@ async def lifespan(app):
         _canary_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await _canary_task
+        _restart_watch_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await _restart_watch_task
         # Drain cloud-chat sessions (#2480): pause them (on_detach='pause')
         # so they survive the restart with memory + running processes
         # intact, or kill them with a user-facing "server restarting" notice
@@ -3317,6 +3329,7 @@ def create_app() -> FastAPI:
     app.include_router(users_router)
     app.include_router(memory_router)
     app.include_router(upload_router)
+    app.include_router(web_telemetry_router)
     app.include_router(scripts_router)
     app.include_router(settings_router)
     app.include_router(catalog_router)
@@ -3374,6 +3387,7 @@ def create_app() -> FastAPI:
     app.include_router(admin_sharepoint_router)
     app.include_router(sharepoint_webhooks_router)
     app.include_router(admin_extraction_router)
+    app.include_router(admin_processes_router)
     app.include_router(admin_graph_router)
     app.include_router(admin_graph_legacy_router)  # retired /api/admin/facts/* — one release
     app.include_router(source_discovery_admin_router)
@@ -3504,6 +3518,7 @@ def create_app() -> FastAPI:
     app.include_router(design_systems_admin_router)
     app.include_router(artifacts_admin_router)
     app.include_router(artifacts_usage_telemetry_admin_router)
+    app.include_router(admin_otlp_headers_router)
     # Inbound receiver for the external support tracker. Sits beside
     # `issues_router` because it writes the same two tables; gated by the
     # push secret in its own handler, never by a session or PAT.

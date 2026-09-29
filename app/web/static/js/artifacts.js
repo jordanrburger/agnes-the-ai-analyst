@@ -869,8 +869,28 @@
     }
 
     // For readers — what a reader sees on the document itself: presentation
-    // mode and the reader menu. Same PATCH endpoint as Lifecycle, its own
-    // Save (fix round: moved out of Lifecycle and People & access, 2026-09-26).
+    // mode, the document menu, and which of the menu's shortcuts show. Same
+    // PATCH endpoint as Lifecycle, its own Save (fix round: moved out of
+    // Lifecycle and People & access, 2026-09-26; Menu shortcuts fieldset
+    // added 2026-09-28).
+    const menuItemsFieldset = $("pd-menu-items");
+    const readerMenuBox = $("pd-reader-menu");
+    // The master checkbox toggles the fieldset's own `disabled` rather than
+    // each checkbox's: the browser cascades that to every control inside it
+    // and remembers each one's checked state on its own, so re-enabling
+    // never needs JS to restore anything.
+    if (readerMenuBox && menuItemsFieldset) {
+      readerMenuBox.addEventListener("change", function () {
+        menuItemsFieldset.disabled = !readerMenuBox.checked;
+      });
+    }
+    const showAllBtn = $("pd-menu-items-show-all");
+    if (showAllBtn && menuItemsFieldset) {
+      // Client-side only — nothing is saved until the Save click below.
+      showAllBtn.addEventListener("click", function () {
+        menuItemsFieldset.querySelectorAll("[data-menu-item]").forEach(function (box) { box.checked = true; });
+      });
+    }
     const saveReadersBtn = $("pd-save-readers");
     if (saveReadersBtn) saveReadersBtn.addEventListener("click", async function () {
       setBusy(saveReadersBtn, true, "Saving…");
@@ -878,8 +898,16 @@
         const body = {};
         const presentationSelect = $("pd-presentation");
         if (presentationSelect) body.presentation = presentationSelect.value;
-        const readerMenuBox = $("pd-reader-menu");
         if (readerMenuBox) body.reader_menu = readerMenuBox.checked;
+        // The deny-list (`reader_menu_hidden`): every declared shortcut
+        // whose checkbox is unchecked, in the fieldset's own (canonical)
+        // order — always sent alongside `reader_menu` so unchecking a
+        // shortcut without touching the master still saves.
+        if (menuItemsFieldset) {
+          body.reader_menu_hidden = Array.from(menuItemsFieldset.querySelectorAll("[data-menu-item]"))
+            .filter(function (box) { return !box.checked; })
+            .map(function (box) { return box.getAttribute("data-menu-item"); });
+        }
         const res = await patchJSON(base, body);
         if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not save")); return; }
         toast("success", "Saved");
@@ -1908,6 +1936,11 @@
       const submitBtn = $("pd-comments-submit");
       const canManage = wrap.dataset.canManage === "true";
       const reviewUrl = wrap.dataset.reviewUrl || "";
+      // "Incorporate into a new version": the "Discuss in Agnes" address
+      // (`/chat?artifact=<share id>`), stamped by the router only for an
+      // Editor who may start a chat on an artifact that still takes a
+      // version. Empty → no such button on any row.
+      const foldUrl = wrap.dataset.foldUrl || "";
       const liveVersions = (wrap.dataset.liveVersions || "").split(",").filter(Boolean)
         .map(function (n) { return parseInt(n, 10); }).sort(function (a, b) { return b - a; });
 
@@ -1941,6 +1974,17 @@
       function actionsFor(row) {
         const bar = el("div", "pd-comments__actions");
         if (canManage && row.status === "open") {
+          if (foldUrl) {
+            // Same tab, and the link carries ONLY the comment id: the chat
+            // page fetches the comment as the signed-in user and builds the
+            // request from a fixed template, so nothing an author wrote —
+            // and nothing a crafted link says — becomes the message. The
+            // request is pre-filled there, never sent; the new version and
+            // the status change still go through the chat's approval cards.
+            const foldLink = el("a", "btn btn-secondary btn-sm", "Incorporate into a new version");
+            foldLink.href = foldUrl + "&comment=" + encodeURIComponent(row.id);
+            bar.appendChild(foldLink);
+          }
           if (liveVersions.length) {
             const sel = document.createElement("select");
             sel.setAttribute("aria-label", "Version that addressed it");

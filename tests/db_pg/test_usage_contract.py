@@ -767,6 +767,70 @@ def test_delete_older_than_removes_only_events_before_cutoff(usage_repo):
     assert repo.delete_older_than(30) == 0
 
 
+def _event_ids(repo) -> set[str]:
+    cols, rows = repo.export_events({})
+    return {row[cols.index("id")] for row in rows}
+
+
+def _seed_aged_events(repo, *ages_in_days: tuple[str, int]) -> None:
+    now = datetime.now(UTC)
+    for event_id, days_old in ages_in_days:
+        _seed_event(
+            repo,
+            event_id=event_id,
+            username="alice",
+            session_file=f"retention/{event_id}.jsonl",
+            occurred_at=now - timedelta(days=days_old),
+        )
+
+
+def test_delete_older_than_limit_takes_the_oldest_expired_rows_first(usage_repo):
+    """``limit`` bounds one prune call and the OLDEST expired rows go first, so a later call carries on where this
+    one stopped. Breaks if the cap is ignored, takes an arbitrary subset (a newer expired row leaving before an
+    older one) or reaches an unexpired row."""
+    repo, _, _ = usage_repo
+    # Inserted in scrambled age order, so only an explicit ORDER BY takes the two OLDEST.
+    _seed_aged_events(repo, ("d38", 38), ("d40", 40), ("d5", 5), ("d37", 37), ("d39", 39))
+
+    assert repo.delete_older_than(30, limit=2) == 2
+    assert _event_ids(repo) == {"d38", "d37", "d5"}
+    assert repo.delete_older_than(30, limit=2) == 2
+    assert _event_ids(repo) == {"d5"}
+    assert repo.delete_older_than(30, limit=2) == 0
+    assert _event_ids(repo) == {"d5"}
+
+
+def test_delete_older_than_limit_above_the_backlog_deletes_all_of_it(usage_repo):
+    """A limit larger than the expired backlog is not a cap: every expired row goes and the count is exact."""
+    repo, _, _ = usage_repo
+    _seed_aged_events(repo, ("d40", 40), ("d39", 39), ("d5", 5))
+
+    assert repo.delete_older_than(30, limit=1000) == 2
+    assert _event_ids(repo) == {"d5"}
+
+
+def test_delete_older_than_limit_breaks_timestamp_ties_by_id(usage_repo):
+    """Rows with the same timestamp go in ``id`` order, bytewise on both backends, so the same rows are taken
+    whichever backend runs the prune. Breaks if a backend falls back to its locale collation ("a1" before "B2")."""
+    repo, _, _ = usage_repo
+    at = datetime.now(UTC) - timedelta(days=40)
+    for event_id in ("a1", "B2", "c3"):
+        _seed_event(
+            repo, event_id=event_id, username="alice", session_file=f"retention/{event_id}.jsonl", occurred_at=at
+        )
+
+    assert repo.delete_older_than(30, limit=1) == 1
+    assert _event_ids(repo) == {"a1", "c3"}  # "B2" sorts first bytewise; a locale collation would take "a1"
+
+
+@pytest.mark.parametrize("bad_limit", [0, -1])
+def test_delete_older_than_rejects_a_limit_below_one(usage_repo, bad_limit):
+    """``limit=0`` would silently make a prune do nothing forever, so it is an error, on both backends."""
+    repo, _, _ = usage_repo
+    with pytest.raises(ValueError):
+        repo.delete_older_than(30, limit=bad_limit)
+
+
 # ---------------------------------------------------------------------------
 # rebuild_rollups (#728 — dual-backend marketplace usage rollup producer)
 # ---------------------------------------------------------------------------

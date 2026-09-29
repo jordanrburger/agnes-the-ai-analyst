@@ -847,6 +847,85 @@ def _shard_children_still_live(connection_id: str) -> bool:
     return any(job.get("kind") == _SHARD_JOB_KIND for job in jobs)
 
 
+def _parent_run_closed(parent_run_id: str) -> bool:
+    """Whether a parent run row has left ``running`` — an admin cancel is
+    the case that matters. Unknown (a lookup failure) reads as open: the
+    fence must never abandon a healthy plan on a transient read error."""
+    try:
+        from src.repositories import extraction_runs_repo
+
+        row = extraction_runs_repo().get(parent_run_id)
+    except Exception:  # noqa: BLE001
+        return False
+    return row is not None and str(row.get("status") or "") != "running"
+
+
+def cancel_shard_children(connection_id: str, parent_run_id: str) -> Dict[str, int]:
+    """Force-finalize every queued/running ``corpus-extraction-shard`` job
+    whose payload names ``parent_run_id``, and close each of that parent's
+    still-``running`` child run rows as cancelled (#2954).
+
+    The admin "Cancel run" on a sharded parent used to close only the
+    parent row and its planner job. A shard stuck inside one file keeps
+    heartbeating, so its job stayed ``running`` indefinitely — and
+    :func:`_shard_children_still_live` then refused every later trigger for
+    the connection, webhook-driven ones included, until an operator
+    restarted the worker or edited the jobs table by hand.
+
+    Scoped to THIS parent through the job payload, so a different run's
+    children on the same connection are never touched. A zombie thread
+    that later wakes up finds its lease gone (``cancel`` clears it) and its
+    ``complete``/``fail`` is a no-op, the same guard every stale worker
+    call already respects. Never raises: returns the counts it managed.
+    ``jobs_failed`` counts shard jobs it could not cancel (or a failed
+    lookup): the caller keeps the parent open when it is non-zero, so a
+    repeated cancel can finish the job instead of meeting a closed parent.
+    """
+    from src.repositories import extraction_runs_repo, jobs_repo
+
+    counts = {"jobs_cancelled": 0, "jobs_failed": 0, "child_runs_closed": 0}
+    try:
+        jobs = jobs_repo()
+        live = jobs.list_by_idempotency_prefix(f"{_SHARD_JOB_KIND}:{connection_id}:", statuses=("queued", "running"))
+    except Exception:  # noqa: BLE001 — reported as a failure, so the caller keeps the parent open
+        logger.warning("sharepoint crawl: could not list shard jobs of run %s", parent_run_id, exc_info=True)
+        counts["jobs_failed"] += 1
+        live = []
+    for job in live:
+        payload = job.get("payload_json") or {}
+        if job.get("kind") != _SHARD_JOB_KIND or not isinstance(payload, dict):
+            continue
+        if str(payload.get("parent_run_id") or "") != str(parent_run_id):
+            continue
+        # One job at a time: a failed cancel must not skip its siblings.
+        try:
+            if jobs.cancel(str(job["id"]), error="cancelled_by_admin"):
+                counts["jobs_cancelled"] += 1
+        except Exception:  # noqa: BLE001
+            logger.warning("sharepoint crawl: could not cancel shard job %s", job.get("id"), exc_info=True)
+            counts["jobs_failed"] += 1
+    try:
+        runs = extraction_runs_repo()
+        for child in runs.children_for([parent_run_id]).get(parent_run_id, []):
+            if str(child.get("status") or "") != "running":
+                continue
+            report = dict(child.get("report") or {})
+            report["interrupted"] = True
+            report["interrupted_reason"] = "cancelled"
+            runs.finish(
+                str(child["id"]),
+                status="interrupted",
+                report=report,
+                usage=child.get("usage"),
+                skips=child.get("skips"),
+                error="cancelled by admin (parent run cancelled)",
+            )
+            counts["child_runs_closed"] += 1
+    except Exception:  # noqa: BLE001
+        logger.warning("sharepoint crawl: could not close child runs of run %s", parent_run_id, exc_info=True)
+    return counts
+
+
 class _PreviousRunStillDraining(CrawlError):
     """Raised by :func:`_clear_stale_stop_for_trigger` to refuse an ENTIRE
     trigger — never merely skip the clear — while a previous sharded run's
@@ -1599,6 +1678,10 @@ class _RunRecorder:
                 files_seen=stats.items_seen,
                 files_done=stats.items_done,
                 error=error,
+                # Never over an admin cancel: a handler thread the worker
+                # could not kill keeps running after its row was closed as
+                # cancelled, and its late outcome must not rewrite it (#2954).
+                expected_status="running",
             )
         except Exception as exc:  # noqa: BLE001
             logger.debug("sharepoint crawl: run finalize failed (%s) — continuing", type(exc).__name__)
@@ -8339,7 +8422,14 @@ def _enqueue_shard_plan(
     save_state(connection_id, state)
 
     max_attempts = job_max_attempts(_SHARD_JOB_KIND)
+    cancelled_mid_enqueue = False
     for index, shard in enumerate(shard_defs, start=1):
+        # Fence against an admin cancel landing while this loop runs: the
+        # cancel cascades to the shard jobs that exist at that moment, so
+        # stop creating more once the parent is no longer running (#2954).
+        if _parent_run_closed(parent_run_id):
+            cancelled_mid_enqueue = True
+            break
         child_payload = {
             "connection_id": connection_id,
             "parent_run_id": parent_run_id,
@@ -8359,6 +8449,17 @@ def _enqueue_shard_plan(
             max_attempts=max_attempts,
             idempotency_key=f"{_SHARD_JOB_KIND}:{connection_id}:{_parse_run_generation(run_generation)}:{index}",
         )
+
+    if cancelled_mid_enqueue or _parent_run_closed(parent_run_id):
+        # The cancel may have landed between a fence check and an insert: sweep
+        # whatever this loop created after the cancel's own cascade ran.
+        cancel_shard_children(connection_id, parent_run_id)
+        logger.info(
+            "sharepoint crawl: connection %s — parent run %s was cancelled while its shards were being enqueued",
+            connection_id,
+            parent_run_id,
+        )
+        raise CrawlStopped(f"parent run {parent_run_id} was cancelled while its shard plan was being enqueued")
 
     logger.info(
         "sharepoint crawl: connection %s — planned %d shard(s), parent run %s",

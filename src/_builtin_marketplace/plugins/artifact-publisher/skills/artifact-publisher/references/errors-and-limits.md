@@ -41,7 +41,9 @@ way, so existence never leaks. Handle both codes.
 | `audience_exceeded` | 409 | `shared` live data: the backing service account may not serve everyone the artifact is shared with | Narrow the sharing, pick another account, or ask an admin to widen its audience. |
 | `viewer_data_author_not_approved` | 403 | Switching to `viewer` live data without being an approved live-data author | Ask an admin to add the user to "Artifact live-data authors". |
 | `refresh_too_soon` | 429 | Inside the refresh cadence; `next_allowed_at` says when | Wait; show the existing snapshot. |
+| `base_not_head` | 409 | `artifact_update(..., require_head=True)`: `base_version` is no longer the latest version; `head_version` names the current head | Re-read that head, re-apply your change on it, publish against it. Never re-send the same call. |
 | `storage_failed` | 503 | The object store refused the upload; nothing was published | Retry once. |
+| `queries_unavailable` | 503 | `artifact_update` without `queries` inherits the base version's bundle, and the object store could not return it; nothing was published | Retry once, or send the version's `queries` bundle. |
 | `requires_postgres_backend` | 501 | Artifacts is not available on this instance | Tell the user; do not retry. |
 
 ## Limits (instance defaults; admins can change them)

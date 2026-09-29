@@ -621,6 +621,8 @@ function spLoadTree() {
         // report, 2026-09-01: the red banner trained an operator to
         // ignore it and buried the one working affordance below it).
         spTreeGuidance(e.detail.message);
+      } else if (e.detail && e.detail.error === "sharepoint_site_not_granted") {
+        spTreeErr(e.detail.message);
       } else if (e.detail && e.detail.error === "sharepoint_graph_error") {
         spTreeErr("SharePoint did not answer: " + e.detail.message);
       } else {

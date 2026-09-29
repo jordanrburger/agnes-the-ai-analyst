@@ -12,7 +12,7 @@ from fastapi import APIRouter, FastAPI
 from fastapi.templating import Jinja2Templates
 from fastapi.testclient import TestClient
 
-from app.branding import DEFAULT_BRAND_PATH
+from app.branding import DEFAULT_BRAND_PATH, _load_cached, brand_spa_tokens_css
 from app.web import spa
 from app.web.spa import (
     ENTITIES,
@@ -74,6 +74,7 @@ def test_load_spa_routes_parses_and_defaults(tmp_path: Path) -> None:
         ({"path": "/x", "spa": True, "guard": 7}, "guard must be str or null"),
         ({"path": "/x", "spa": True, "stylesheets": "a.css"}, "stylesheets must be list"),
         ({"path": "/x", "spa": True, "stylesheets": [7]}, "stylesheets must be a list of str"),
+        ({"path": "/x", "spa": True, "section_tabs": "yes"}, "section_tabs must be bool"),
         ({"path": "/x", "spa": True, "stylesheet": "a.css"}, r"unknown field\(s\) \['stylesheet'\]"),
         # The field the frontend plan discusses but nothing implements: a React page that keeps
         # no Jinja twin at /_legacy<path>. Accepting the key silently would leave the twin
@@ -174,10 +175,50 @@ def test_existing_id_renders_the_shell(shell_app: TestClient, monkeypatch: pytes
 # ---------------------------------------------------------------- brand tokens
 
 
-def test_brand_tokens_css_is_empty_without_an_operator_brand(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_brand_tokens_css_emits_tokens_for_the_bundled_default_brand(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Unlike the Jinja `--ds-*` overrides, the SPA has no palette of its own to
+    protect, so the bundled default drives it exactly as an operator brand
+    would — never "" just because no operator configured a brand file."""
     monkeypatch.setattr(spa, "get_brand", lambda: _brand(DEFAULT_BRAND_PATH))
+    monkeypatch.setattr(spa, "get_instance_theme", lambda: "paper")
+    assert spa.brand_tokens_css() == brand_spa_tokens_css(_load_cached(DEFAULT_BRAND_PATH))
+
+
+@pytest.mark.parametrize(
+    ("instance_theme", "light_file", "dark_file"),
+    [
+        ("paper", "agnes-paper.json", "agnes-paper.json"),
+        ("blue", "agnes-blue.json", "agnes-blue.json"),
+        ("navy", "agnes-navy.json", "agnes-navy.json"),
+        # `auto` in light mode is the bare `:root` cascade — the navy look.
+        ("auto", "agnes-navy.json", "agnes-navy.json"),
+        # A `dark` instance flipped to light renders blue; its dark mode is the
+        # plain dark palette, which is navy's (no variant is stamped).
+        ("dark", "agnes-blue.json", "agnes-navy.json"),
+    ],
+)
+def test_brand_tokens_css_follows_the_instance_theme_without_an_operator_brand(
+    monkeypatch: pytest.MonkeyPatch, instance_theme: str, light_file: str, dark_file: str
+) -> None:
+    """A legacy-theme instance's SPA paints that theme, not paper's palette."""
+    assets = DEFAULT_BRAND_PATH.parent
+    monkeypatch.setattr(spa, "get_brand", lambda: _brand(DEFAULT_BRAND_PATH))
+    monkeypatch.setattr(spa, "get_instance_theme", lambda: instance_theme)
+    light = json.loads((assets / light_file).read_text())["theme"]
+    dark = json.loads((assets / dark_file).read_text())["theme"]["colorsDark"]
+    css = spa.brand_tokens_css()
+    light_block, dark_block = css.split("\n")
+    assert f"--primary: {light['colors']['primary']};" in light_block
+    assert f"--background: {light['colors']['background']};" in light_block
+    assert f"--primary: {dark['primary']};" in dark_block
+    assert f"--background: {dark['background']};" in dark_block
+
+
+def test_an_operator_brand_wins_over_the_instance_theme(monkeypatch: pytest.MonkeyPatch) -> None:
+    monkeypatch.setattr(spa, "get_brand", lambda: _brand(Path("/operator/brand.json")))
+    monkeypatch.setattr(spa, "get_instance_theme", lambda: "navy")
     monkeypatch.setattr(spa, "brand_spa_tokens_css", lambda brand, selector=None: "#agnes-spa{--x:1}")
-    assert spa.brand_tokens_css() == ""
+    assert spa.brand_tokens_css() == "#agnes-spa{--x:1}"
 
 
 def test_brand_tokens_css_emits_tokens_for_an_operator_brand(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -187,20 +228,21 @@ def test_brand_tokens_css_emits_tokens_for_an_operator_brand(monkeypatch: pytest
 
 
 def test_brand_tokens_css_resolves_the_brand_exactly_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The gate and the values must come from ONE resolution.
+    """One resolution per render — an operator can rewrite the brand file while
+    the server runs, and re-reading it a second time within the same render
+    could hand back a different brand than the first read saw."""
+    calls = 0
 
-    An operator can rewrite the brand file while the server runs, so two
-    resolutions can disagree: the gate sees the operator brand, the values see
-    the bundled fallback, and the shell emits the fallback's paper colours at
-    `#agnes-spa` specificity as if an operator had chosen them — painting the
-    React body paper inside chrome rendering blue, navy or dark.
-    """
-    resolved = [_brand(Path("/operator/brand.json")), _brand(DEFAULT_BRAND_PATH)]
-    monkeypatch.setattr(spa, "get_brand", lambda: resolved.pop(0))
+    def _get_brand() -> SimpleNamespace:
+        nonlocal calls
+        calls += 1
+        return _brand(Path("/operator/brand.json"))
+
+    monkeypatch.setattr(spa, "get_brand", _get_brand)
     monkeypatch.setattr(spa, "brand_spa_tokens_css", lambda brand, selector=None: f"#agnes-spa{{--from:{brand.path}}}")
 
     assert spa.brand_tokens_css() == "#agnes-spa{--from:/operator/brand.json}"
-    assert resolved == [_brand(DEFAULT_BRAND_PATH)], "the second resolution must never be reached"
+    assert calls == 1
 
 
 def test_read_manifest_missing_file_is_no_bundle(tmp_path: Path) -> None:
@@ -232,6 +274,68 @@ def test_asset_tags_from_manifest() -> None:
     )
 
 
+def test_asset_tags_collects_css_from_transitively_imported_chunks() -> None:
+    """A stylesheet shared by more than one entry point (main.tsx and the
+    deck-preview island both `import './styles.css'`) is hoisted onto its OWN
+    shared chunk by Vite rather than listed under either entry's own `css` —
+    reachable only by walking that chunk's `imports`. Before this, `main.tsx`
+    had no `css` of its own and no SPA page linked the design system's
+    compiled Tailwind bundle at all."""
+    manifest = {
+        "src/main.tsx": {
+            "file": "assets/main-abc.js",
+            "imports": ["_styles-shared.js"],
+        },
+        "_styles-shared.js": {
+            "file": "assets/styles-shared.js",
+            "css": ["assets/styles-shared.css"],
+        },
+    }
+    html = str(spa.asset_tags(manifest))
+    assert html == (
+        '<link rel="stylesheet" href="/static/spa/assets/styles-shared.css">'
+        '<script type="module" src="/static/spa/assets/main-abc.js"></script>'
+    )
+
+
+def test_asset_tags_dedupes_css_shared_by_more_than_one_import() -> None:
+    manifest = {
+        "src/main.tsx": {
+            "file": "assets/main-abc.js",
+            "imports": ["_a.js", "_b.js"],
+        },
+        "_a.js": {"file": "assets/a.js", "css": ["assets/shared.css"]},
+        "_b.js": {"file": "assets/b.js", "css": ["assets/shared.css", "assets/b-only.css"]},
+    }
+    html = str(spa.asset_tags(manifest))
+    assert html == (
+        '<link rel="stylesheet" href="/static/spa/assets/shared.css">'
+        '<link rel="stylesheet" href="/static/spa/assets/b-only.css">'
+        '<script type="module" src="/static/spa/assets/main-abc.js"></script>'
+    )
+
+
+def test_asset_tags_survives_an_import_chain_deeper_than_the_recursion_limit() -> None:
+    """A corrupted manifest with a long acyclic `imports` chain must not raise
+    RecursionError — every SPA page renders its tags from this walk."""
+    depth = 5000
+    manifest: dict[str, dict[str, object]] = {
+        "src/main.tsx": {"file": "assets/main-abc.js", "imports": ["_0.js"]},
+    }
+    for i in range(depth):
+        chunk: dict[str, object] = {"file": f"assets/{i}.js"}
+        if i + 1 < depth:
+            chunk["imports"] = [f"_{i + 1}.js"]
+        else:
+            chunk["css"] = ["assets/deepest.css"]
+        manifest[f"_{i}.js"] = chunk
+    html = str(spa.asset_tags(manifest))
+    assert html == (
+        '<link rel="stylesheet" href="/static/spa/assets/deepest.css">'
+        '<script type="module" src="/static/spa/assets/main-abc.js"></script>'
+    )
+
+
 @pytest.mark.parametrize(
     "entry",
     [
@@ -241,6 +345,9 @@ def test_asset_tags_from_manifest() -> None:
         pytest.param("assets/main-abc.js", id="entry-not-an-object"),
         pytest.param({"file": "assets/main-abc.js", "css": "assets/main-def.css"}, id="css-not-a-list"),
         pytest.param({"file": "assets/main-abc.js", "css": [None]}, id="css-entry-not-a-string"),
+        pytest.param({"file": "assets/main-abc.js", "css": [], "imports": "not-a-list"}, id="imports-not-a-list"),
+        pytest.param({"file": "assets/main-abc.js", "css": [], "imports": [None]}, id="import-entry-not-a-string"),
+        pytest.param({"file": "assets/main-abc.js", "css": [], "imports": ["missing"]}, id="import-not-in-manifest"),
     ],
 )
 def test_asset_tags_malformed_entry_is_visible_alert(entry: object, caplog: pytest.LogCaptureFixture) -> None:
@@ -364,6 +471,19 @@ def test_build_bootstrap_carries_literal_siblings_for_a_param_route(monkeypatch:
     assert "literal_siblings" not in by_path["/me"]
 
 
+def test_route_entry_carries_section_tabs_only_when_opted_in() -> None:
+    index = spa.SpaRoute(path="/admin/data-packages", spa=True, section_tabs=True)
+    detail = spa.SpaRoute(path="/admin/data-packages/{package_id}", spa=True, entity="data_package")
+    boot = spa.build_bootstrap(PLAIN_USER, "tok", index, [index, detail])
+    by_path = {r["path"]: r for r in boot["routes"]}
+    tabs = by_path["/admin/data-packages"]["section_tabs"]
+    assert [t["label"] for t in tabs] == ["Sources", "Tables", "Data packages", "Semantic sources"]
+    assert [t["active"] for t in tabs] == [False, False, True, False]
+    assert [bool(t.get("chain")) for t in tabs] == [True, True, True, False]
+    # The detail page leaves the strip out on purpose (admin_package_detail.html).
+    assert "section_tabs" not in by_path["/admin/data-packages/{package_id}"]
+
+
 # ---------------------------------------------------------------- shell rendering
 
 
@@ -405,14 +525,16 @@ def test_spa_true_route_renders_admin_shell(shell_app: TestClient) -> None:
     assert "web_csrf=" in r.headers.get("set-cookie", "")
 
 
-def test_shell_omits_brand_tokens_without_an_operator_brand(
+def test_shell_emits_brand_tokens_for_the_bundled_default_too(
     shell_app: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No operator brand => no `#agnes-spa` override, so the instance theme wins."""
+    """The bundled default brand drives the SPA the same as an operator's would —
+    `#agnes-spa`'s override is never gated on a configured brand file."""
     monkeypatch.setattr(spa, "get_brand", lambda: _brand(DEFAULT_BRAND_PATH))
+    monkeypatch.setattr(spa, "spa_theme_tokens_css", lambda theme, selector=None: "#agnes-spa{--bundled:1}")
     body = shell_app.get("/admin/widgets").text
     assert body.startswith("ADMIN|Widgets|")
-    assert "#agnes-spa{--x:1}" not in body
+    assert "#agnes-spa{--bundled:1}" in body
 
 
 def test_app_chrome_uses_plain_shell_and_plain_user(shell_app: TestClient) -> None:
