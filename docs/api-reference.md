@@ -2653,7 +2653,12 @@ loop on its own, the next `heartbeat()` call re-checks `status = 'running'`,
 finds it false, and stops extending, no separate worker-side mechanism
 required; (3) closes the `extraction_runs` row immediately as `interrupted`
 with `interrupted_reason: "cancelled"` — never waiting on the crawl to
-notice. A zombie handler thread may keep running a while longer (Python
+notice; (4) for a sharded parent, also force-finalizes every queued/running
+`corpus-extraction-shard` job whose payload names this run and closes its
+still-running child rows the same way. Without this, one shard stuck in a
+single file kept heartbeating, and the next trigger for the connection
+(webhook-driven ones included) was refused as "previous run still draining"
+until the worker was restarted. A zombie handler thread may keep running a while longer (Python
 cannot force-kill a thread): its eventual `complete()`/`fail()` call carries
 the now-stale lease token and is a guaranteed no-op, so it can never
 resurrect the state this call just wrote — and its *crawl-side* side effects
@@ -2670,7 +2675,8 @@ run_not_found` for an unknown run id; `409 run_not_active` when the run's
 stored status is not `running` (already finished, or already cancelled).
 Audited as `sharepoint_extraction_run.cancel` — the handler writes its own
 row (the connection id, the job id, whether a job was actually
-force-finalized). CLI: `agnes admin sharepoint runs cancel <run_id> [--json]`.
+force-finalized, and how many shard jobs and child runs were cancelled with
+it). CLI: `agnes admin sharepoint runs cancel <run_id> [--json]`.
 Web: a "Cancel run" button on `/admin/extraction`'s fleet table for every
 `running`/`stalled` row, and on the SharePoint source card's Run row once a
 run reads `stalled` (a merely `running` one offers Stop first) — both behind

@@ -847,6 +847,62 @@ def _shard_children_still_live(connection_id: str) -> bool:
     return any(job.get("kind") == _SHARD_JOB_KIND for job in jobs)
 
 
+def cancel_shard_children(connection_id: str, parent_run_id: str) -> Dict[str, int]:
+    """Force-finalize every queued/running ``corpus-extraction-shard`` job
+    whose payload names ``parent_run_id``, and close each of that parent's
+    still-``running`` child run rows as cancelled (#2954).
+
+    The admin "Cancel run" on a sharded parent used to close only the
+    parent row and its planner job. A shard stuck inside one file keeps
+    heartbeating, so its job stayed ``running`` indefinitely — and
+    :func:`_shard_children_still_live` then refused every later trigger for
+    the connection, webhook-driven ones included, until an operator
+    restarted the worker or edited the jobs table by hand.
+
+    Scoped to THIS parent through the job payload, so a different run's
+    children on the same connection are never touched. A zombie thread
+    that later wakes up finds its lease gone (``cancel`` clears it) and its
+    ``complete``/``fail`` is a no-op, the same guard every stale worker
+    call already respects. Never raises: returns the counts it managed.
+    """
+    from src.repositories import extraction_runs_repo, jobs_repo
+
+    counts = {"jobs_cancelled": 0, "child_runs_closed": 0}
+    try:
+        jobs = jobs_repo()
+        live = jobs.list_by_idempotency_prefix(f"{_SHARD_JOB_KIND}:{connection_id}:", statuses=("queued", "running"))
+        for job in live:
+            payload = job.get("payload_json") or {}
+            if job.get("kind") != _SHARD_JOB_KIND or not isinstance(payload, dict):
+                continue
+            if str(payload.get("parent_run_id") or "") != str(parent_run_id):
+                continue
+            if jobs.cancel(str(job["id"]), error="cancelled_by_admin"):
+                counts["jobs_cancelled"] += 1
+    except Exception:  # noqa: BLE001 — a cancel must still close what it can
+        logger.warning("sharepoint crawl: could not cancel shard jobs of run %s", parent_run_id, exc_info=True)
+    try:
+        runs = extraction_runs_repo()
+        for child in runs.children_for([parent_run_id]).get(parent_run_id, []):
+            if str(child.get("status") or "") != "running":
+                continue
+            report = dict(child.get("report") or {})
+            report["interrupted"] = True
+            report["interrupted_reason"] = "cancelled"
+            runs.finish(
+                str(child["id"]),
+                status="interrupted",
+                report=report,
+                usage=child.get("usage"),
+                skips=child.get("skips"),
+                error="cancelled by admin (parent run cancelled)",
+            )
+            counts["child_runs_closed"] += 1
+    except Exception:  # noqa: BLE001
+        logger.warning("sharepoint crawl: could not close child runs of run %s", parent_run_id, exc_info=True)
+    return counts
+
+
 class _PreviousRunStillDraining(CrawlError):
     """Raised by :func:`_clear_stale_stop_for_trigger` to refuse an ENTIRE
     trigger — never merely skip the clear — while a previous sharded run's

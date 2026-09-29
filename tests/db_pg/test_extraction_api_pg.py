@@ -2169,3 +2169,49 @@ def test_breakdown_needs_review_is_its_own_column_and_counts_as_accounted_for(tm
     assert row["needs_review"] == {"count": 1, "bytes": 500}
     assert body["reconciliation"]["accounted_for"] >= 1
     assert body["reconciliation"]["unexplained"] == 0
+
+
+def test_cancelling_a_sharded_parent_cancels_its_live_shard_jobs(tmp_path, monkeypatch, pg_engine):
+    """A shard hung on one file keeps heartbeating, so its job stays
+    `running` forever — and while any shard job is live the next trigger is
+    refused (`_PreviousRunStillDraining`). Cancelling the parent run must
+    therefore also cancel ITS shard jobs (queued and running) and close their
+    open run rows, without touching another run's shards (#2954)."""
+    from connectors.sharepoint.crawler import _shard_children_still_live
+    from src.repositories import jobs_repo
+
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    conn_id = _connection(client, token, name="sp-cancel-sharded")
+    jobs, repo = jobs_repo(), _repo()
+
+    planner = jobs.enqueue("corpus-extraction", {"connection_id": conn_id})
+    parent_id = repo.start(connection_id=conn_id, job_id=planner["id"], phase="plan", shards_total=2)
+
+    def _shard_job(index, parent):
+        return jobs.enqueue(
+            "corpus-extraction-shard",
+            {"connection_id": conn_id, "parent_run_id": parent, "shard_index": index},
+            idempotency_key=f"corpus-extraction-shard:{conn_id}:7:{index}",
+        )
+
+    hung = _shard_job(1, parent_id)
+    claimed = jobs.claim_next(kinds=["corpus-extraction-shard"], worker_id="w1", lease_seconds=600)
+    assert claimed["id"] == hung["id"]
+    hung_run = repo.start(connection_id=conn_id, job_id=hung["id"], parent_run_id=parent_id, shard_key="d:1")
+    queued = _shard_job(2, parent_id)
+    other_parent = repo.start(connection_id=conn_id, phase="plan", shards_total=1)
+    other = jobs.enqueue(
+        "corpus-extraction-shard",
+        {"connection_id": conn_id, "parent_run_id": other_parent, "shard_index": 1},
+        idempotency_key=f"corpus-extraction-shard:{conn_id}:8:1",
+    )
+
+    r = client.post(f"{CANCEL_URL}/{parent_id}/cancel", headers=_auth(token))
+
+    assert r.status_code == 200, r.text
+    assert jobs.get(hung["id"])["status"] == "failed"
+    assert jobs.get(queued["id"])["status"] == "failed"
+    assert jobs.get(other["id"])["status"] == "queued"  # another run's shard is untouched
+    assert repo.get(hung_run)["status"] == "interrupted"
+    jobs.cancel(other["id"])
+    assert _shard_children_still_live(conn_id) is False

@@ -1587,6 +1587,15 @@ def cancel_extraction_run(
 
         job_cancelled = jobs_repo().cancel(str(job_id), error="cancelled_by_admin")
 
+    # A sharded parent's children are separate jobs: one stuck in a file
+    # keeps heartbeating and would block every later trigger for this
+    # connection (`_PreviousRunStillDraining`) unless cancelled with it.
+    shard_counts: Dict[str, int] = {"jobs_cancelled": 0, "child_runs_closed": 0}
+    if connection_id and run.get("shards_total") is not None:
+        from connectors.sharepoint.crawler import cancel_shard_children
+
+        shard_counts = cancel_shard_children(connection_id, run_id)
+
     existing_report = dict(run.get("report") or {})
     existing_report["interrupted"] = True
     existing_report["interrupted_reason"] = "cancelled"
@@ -1608,6 +1617,8 @@ def cancel_extraction_run(
             "job_id": job_id,
             "job_cancelled": job_cancelled,
             "stop_requested_at": stop_requested_at,
+            "shard_jobs_cancelled": shard_counts["jobs_cancelled"],
+            "shard_runs_closed": shard_counts["child_runs_closed"],
         },
     )
 
