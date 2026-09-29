@@ -586,6 +586,50 @@ measurement must never cost the call it observes.
 `retention.llm_calls_days` (default `0` = forever), pruned by the same
 daily `retention-prune` job as the other trails above.
 
+## Web journey metrics — client-measured, no content, no user id
+
+Phase 1 of #2951: the browser measures four web-chat journeys and posts
+timings; the server stores them (Postgres-only, A3 ratchet) and an admin
+reads aggregated p50/p75/p95 next to the other telemetry endpoints above.
+
+The four journeys: `chat_load` (page load to interactive), `chat_new` (New
+chat click to ready), `chat_open` (opening a past session to ready) and
+`chat_first_token` (send to first streamed token). Each sample carries
+`duration_ms`, `long_tasks` (count of >50ms tasks observed in the window),
+`long_task_ms` (their summed duration) and `layout_shift` (summed
+layout-shift value of entries without recent input) — a timing and a label,
+nothing else. No message content, no user id, no session id.
+
+`POST /api/telemetry/web-journeys` accepts 1-20 samples per call, same auth
+as the chat API (a restricted/agent principal is refused), rate limited
+60/minute, `extra="forbid"` so an unknown key is a `422` rather than a
+silently-accepted smuggling channel. It returns `204` and stores nothing
+when `features.web_journey_metrics` is off, and a typed `501
+requires_postgres_backend` on the frozen DuckDB app-state backend — resolved
+as a dependency, before the body is even validated, same pattern as the
+next-actions/LLM-ledger routes above.
+
+The `/chat` page stamps `data-web-journey-metrics="1"` on `<body>` only when
+BOTH the switch is on AND the app-state backend is Postgres; the JS sends
+nothing otherwise, so a DuckDB-backed instance never fires a request that
+could only 501.
+
+`GET /api/admin/telemetry/web-journeys?window=1d|7d|30d` (default `7d`)
+reads the aggregate: `{window, journeys: [{journey, n, p50_ms, p75_ms,
+p95_ms, long_tasks_mean, long_task_ms_p95, layout_shift_p75}], notes}`. A
+journey with fewer than 5 samples in the window is still listed (its `n`)
+but its percentiles come back `null` rather than being computed on a
+handful of points, called out in `notes`. Admin-only, Postgres-backed only
+(typed `501` otherwise), mirrored by `agnes admin telemetry web-journeys`.
+
+### Retention
+
+`retention.web_journeys_days` (default **90** — unlike the opt-in-only
+knobs elsewhere in this document, these rows carry no content and no user
+id, so a bounded default window is the safer default without needing an
+admin to opt in first), pruned by the same daily `retention-prune` job as
+the other trails above.
+
 ## Knowledge packaging — worker job, single-run, checkpointed
 
 ```bash

@@ -46,6 +46,7 @@ def _validate_color(value: Optional[str]) -> Optional[str]:
 
 from app.auth.access import require_admin
 from app.auth.dependencies import _get_db
+from app.services.data_packages_overview import DataPackagesOverview, build_data_packages_overview
 from app.services.package_overview import PackageOverview, build_package_overview
 from src.repositories import (
     audit_repo,
@@ -475,6 +476,21 @@ async def create_data_package(
         {"slug": payload.slug, "name": payload.name},
     )
     return {"id": pkg_id}
+
+
+@router.get("/overview", response_model=DataPackagesOverview)
+def get_data_packages_overview(
+    user: dict = Depends(require_admin),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Typed read model for the admin index — every Data Package and Memory
+    Domain with its sharing, plus the distributable tables no package carries.
+    The exact computation /admin/data-packages renders, as JSON.
+
+    Declared ahead of ``GET /{pkg_id}`` so the literal segment is never read
+    as a package id.
+    """
+    return build_data_packages_overview(conn, user)
 
 
 @router.get("/{pkg_id}/overview", response_model=PackageOverview)
