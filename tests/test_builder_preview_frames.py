@@ -1126,6 +1126,49 @@ const agentsResolve = RESOLVE;
     assert out["sockets"] == 1, "a failed save opens nothing fresh"
 
 
+def test_a_failing_save_on_a_dropped_socket_opens_nothing():
+    """Devin Review on #3070: the session is kept when its socket drops, so
+    a failed save used to pass the live-session check — and a failed
+    reticket then fell through to a FRESH session on the previous
+    configuration. With no open socket a failed save now refuses before any
+    request, and the message comes back."""
+    out = _run(
+        r"""
+const CALLS = [];
+global.fetch = async (url, init) => {
+  CALLS.push(((init && init.method) || 'GET') + ' ' + url);
+  if (/\/ticket$/.test(url)) return { ok: false, status: 404, json: async () => ({}) };
+  return { ok: true, status: 201, json: async () => ({ id: 's1', ws_url: '/s1' }) };
+};
+let saveOk = true, pendingConfigKey = null, preview;
+const a = { id: 'agent-1', slug: 'sales', name: 'Sales' };
+const current = () => a;
+const deepCopy = (v) => JSON.parse(JSON.stringify(v));
+const runtimeFingerprint = (x) => JSON.stringify(x);
+const saveAgent = () => Promise.resolve(saveOk ? { slug: a.slug } : null);
+const agentsResolve = RESOLVE;
+(async () => {
+  const handed = [];
+  preview = P({ resolveSlug: agentsResolve, sessionKey: () => a.id, onHandBack: (t) => handed.push(t) });
+  const s1 = preview.send('one'); await tick(); await tick(); await tick(); SOCKETS[0].open(); await s1;
+  SOCKETS[0].frame({ type: 'done' });
+  SOCKETS[0].onclose();                    // the socket drops; the session is kept
+  const kept = !!preview.state.session;
+  CALLS.length = 0;
+  saveOk = false;
+  let refused = null;
+  const s2 = preview.send('two').catch((e) => { refused = e.message; });
+  await tick(); await tick(); await tick(); await s2;
+  console.log(JSON.stringify({ kept, refused, calls: CALLS, sockets: SOCKETS.length, handed }));
+})();
+""".replace("RESOLVE", _agents_resolve_slug())
+    )
+    assert out["kept"] is True
+    assert out["refused"] and "could not be saved" in out["refused"]
+    assert out["calls"] == [], "no reticket and no fresh session"
+    assert out["sockets"] == 1 and out["handed"] == ["two"]
+
+
 def test_reset_never_archives():
     """The builder conversation resets on an agent switch and re-adopts its
     session later — archiving there would throw away a conversation."""

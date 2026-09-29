@@ -362,7 +362,7 @@ class TestTheSnapshotIsWhatTheServerRuns:
         no banner; the open now fails and the message comes back."""
         body = self._preview_block(markup)
         assert "return saveAgent().then(function (saved) {" in body
-        assert "if (!saved && !preview.state.session) throw new Error(" in body
+        assert "if (!saved && !(preview.state.session && preview.state.socket)) {" in body
 
     def test_an_edit_during_the_save_stays_unsaved(self, markup):
         """`saveAgent` re-snapshotted the LIVE object on success, so a field

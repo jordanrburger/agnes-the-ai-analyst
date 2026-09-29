@@ -213,7 +213,11 @@ announced — streamed text is never hidden to make room for a label.
 - The fingerprint is of the configuration the preview's save SENT, copied
   before the request goes out, with the slug the save returned. An edit made
   while the save is in flight therefore reads as a change. A failed save
-  opens no preview: the open fails and the message comes back.
+  opens no preview: the open fails and the message comes back. A session
+  already running on an OPEN socket keeps taking messages when a save
+  fails, since the banner covers the edits; a dropped socket plus a failed
+  save is refused and the message handed back, because the reticket can
+  404 and fall through to a fresh open on the previous configuration.
 - The preview session is keyed by the agent's id, not its slug. A draft
   rename re-derives the slug; the server binds the session to the id, so the
   next send keeps the session it was built with and the banner stays up
