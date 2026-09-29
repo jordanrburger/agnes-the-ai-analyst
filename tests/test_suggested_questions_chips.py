@@ -414,6 +414,47 @@ def test_reopening_an_empty_discuss_session_redraws_the_chips_from_the_sidebar_c
 
 
 # ---------------------------------------------------------------------------
+# the user guide shipped with the instance (app/user_docs, served at
+# /documentation) — the feature is described in the same change
+# ---------------------------------------------------------------------------
+
+USER_DOCS_ARTIFACTS = Path("app/user_docs/artifacts.md")
+USER_DOCS_CHATS = Path("app/user_docs/chats.md")
+
+
+def _flat(text: str) -> str:
+    """Prose wrapped at 80 columns, compared as one line."""
+    return " ".join(text.split())
+
+
+def test_the_user_guide_describes_suggested_questions_as_implemented():
+    from src.artifacts.service import CHAT_QUESTION_MAX_CHARS, CHAT_QUESTIONS_MAX
+
+    assert (CHAT_QUESTIONS_MAX, CHAT_QUESTION_MAX_CHARS) == (5, 200), "update the guide's limits with the code"
+    artifacts = USER_DOCS_ARTIFACTS.read_text(encoding="utf-8")
+    section = _flat(_slice(artifacts, "## Suggested questions", "## Best practices"))
+    assert "up to **five suggested questions**" in section
+    assert "at most **200 characters**" in section
+    assert "one question per line" in section
+    # The two reader surfaces, and the one rule about a click.
+    assert "**Ask {{ brand }}** page" in section and "**Discuss in {{ brand }}** conversation" in section
+    assert "nothing is sent until the reader presses Send" in section
+    assert "disappear once the conversation has its first message" in section
+    # The Editor's surfaces: the detail page's field and the CLI.
+    assert "**Suggested questions** field in its **Ask {{ brand }}** section" in section
+    cli = _slice(artifacts, "## For technical users: CLI", "Wherever a command takes")
+    assert "agnes artifact settings <id> --chat-question" in cli
+    assert "agnes artifact settings <id> --no-chat-questions" in cli
+
+    chats = USER_DOCS_CHATS.read_text(encoding="utf-8")
+    bullet = _flat(_slice(chats, "- **Discussing an artifact.**", "- **Choosing an agent.**"))
+    assert "fills the question into the message box" in bullet
+    assert "nothing is sent on its own" in bullet
+    assert "go away once the conversation has its first message" in bullet
+    assert "(/documentation/artifacts#suggested-questions)" in bullet
+
+
+# ---------------------------------------------------------------------------
 # design system
 # ---------------------------------------------------------------------------
 
