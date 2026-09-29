@@ -236,6 +236,9 @@ def _run_fns(fns: tuple[str, ...], expr: str, **inputs):
         "const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');\n"
         + _page_const("FIELD_LABEL")
         + _page_const("STOCK_GREETING")
+        + "var KNOWLEDGE = [{id: 'pkg:sales', name: 'Sales data'}, {id: 'pkg:hr', name: 'HR handbook'}];\n"
+        + "var plugins = null;\n"
+        + _page_fn("itemName")
         + "".join(_page_fn(f) for f in fns)
     )
     decls = "".join(f"const {k} = {json.dumps(v)};\n" for k, v in inputs.items())
@@ -303,10 +306,18 @@ class TestTheCardReportsOnlyWhatHappened:
         assert "if (turnFile && sameValue(a[k], patch[k])) return;" in block
         assert block.index("sameValue(a[k], patch[k])) return;") < block.index("before[k] = deepCopy(a[k]);")
 
-    def test_a_new_message_clears_the_previous_turns_receipt(self):
-        # The old file's "Wrote … / Undo" sat above the next file's proposal.
-        block = _page_fn("sendBuilderTurn")
-        assert "convUndo = null;" in block
+    def test_an_answered_turn_retires_the_previous_receipt_a_failed_one_does_not(self):
+        # The old file's "Wrote … / Undo" sat above the next file's proposal —
+        # but clearing it at SEND lost the only way back when that turn failed.
+        assert "convUndo = null;" not in _page_fn("sendBuilderTurn")
+        assert "retirePreviousUndo();" in _page_fn("sendOneShotTurn")
+        assert "retirePreviousUndo();" in _page_fn("engineReplyText")
+        assert (
+            "retirePreviousUndo"
+            not in PAGE[PAGE.index(".catch(function (err) {\n      console.error('agents: builder turn failed'") :][
+                :900
+            ]
+        )
 
     def test_the_proposal_shows_every_field_it_would_change(self):
         # "would rewrite the instructions and the tone" previewed only the
@@ -547,3 +558,43 @@ class TestDevinReviewFindings:
         block = PAGE[PAGE.index("var builderEngine = BuilderPreview({") :][:4000]
         assert "onRefused: function () {" in block
         assert "if (back.file && !convFile) convFile = back.file;" in block
+
+
+def test_a_knowledge_swap_names_what_goes_and_what_comes():
+    html = _run_fns(
+        ("shortValue", "offerChangesHtml"),
+        "offerChangesHtml(o)",
+        o={"names": ["knowledge"], "fields": {"knowledge": ["pkg:hr"]}, "base": {"knowledge": ["pkg:sales"]}},
+    ).replace("\u2192", "->")
+    assert "Sales data -> HR handbook" in html
+
+
+def test_two_proposals_in_one_turn_keep_the_original_before_state():
+    """Devin claimed the second engine proposal's touch() drops the first's
+    Undo. Run with the REAL settle-on-touch: the receipt keeps the value from
+    before the turn, so Undo returns the owner to where they started."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    harness = (
+        "const document = { querySelector: () => null, activeElement: null };\n"
+        "function deepCopy(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }\n"
+        "function renderCfgPane() {} function syncPreview() {} function renderConvPane() {}\n"
+        "var touched = {}, convKept = [], handKept = {}, undoDiffOpen = false, offerPeekOpen = false, convTurnNote = null;\n"
+        "var convOffer = null, convUndo = null, turnSeq = 1, turnFile = 'o.md';\n"
+        + _page_const("EDITABLE")
+        + _page_const("OFFERABLE")
+        + _page_const("FIELD_WORDS")
+        + _page_const("STOCK_GREETING")
+        + "".join(_page_fn(f) for f in _MERGE_FNS)
+        + "function touch() { if ((convOffer || convUndo) && settleTurnCard()) {} }\n"
+    )
+    run = (
+        f"var a = {json.dumps(BLANK)}; var current = () => a; var turnOrigin = deepCopy(a); var sent = deepCopy(a);\n"
+        "mergePatch(a, {instructions: 'P1'}, sent); mergePatch(a, {instructions: 'P2'}, sent);\n"
+        "console.log(JSON.stringify(convUndo));"
+    )
+    out = subprocess.run([node, "-e", harness + run], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    undo = json.loads(out.stdout)
+    assert undo["fields"]["instructions"] == "" and undo["after"]["instructions"] == "P2"

@@ -1788,6 +1788,7 @@
          new transcript) nor its patch (into the old agent's object). */
       if (current() !== a) return null;
       convEngine = body.engine || null;
+      retirePreviousUndo();
       var shown = BuilderShell.clipMsg(body.reply || '');
       conv.push({ role: 'assistant', text: shown });
       conv = BuilderShell.trimHistory(conv);
@@ -2342,6 +2343,13 @@
      fields it would have overwritten become a proposal. Both accumulate over
      ONE turn — an engine turn can propose more than once — and a new turn's
      replace an older turn's. */
+  /* A turn answered: the previous turn's receipt is no longer "what this
+     turn did". A failed or stopped turn never gets here, so its predecessor
+     keeps its Undo. */
+  function retirePreviousUndo() {
+    if (convUndo && convUndo.seq !== turnSeq) { convUndo = null; undoDiffOpen = false; }
+  }
+
   function recordFileTurn(a, before, offered) {
     if (!turnFile) return;
     var wrote = Object.keys(before), asked = Object.keys(offered);
@@ -2459,15 +2467,27 @@
     name: 'Name', role: 'Role', greeting: 'Greeting', tone: 'Tone',
     knowledge: 'Data & resources', plugins: 'Capabilities',
   };
-  function shortValue(v) {
-    if (Array.isArray(v)) return v.length + (v.length === 1 ? ' item' : ' items');
+  /* A knowledge source or capability by its NAME. "1 item → 1 item" hid a
+     swap entirely: Replace would remove one selection and add another with
+     nothing on the card saying which. */
+  function itemName(k, id) {
+    var pool = k === 'knowledge' ? (KNOWLEDGE || []) : (plugins || []);
+    for (var i = 0; i < pool.length; i++) if (String(pool[i].id) === String(id)) return pool[i].name || String(id);
+    return String(id);
+  }
+  function shortValue(v, k) {
+    if (Array.isArray(v)) {
+      if (!v.length) return '(none)';
+      var names = v.slice(0, 3).map(function (id) { return itemName(k, id); });
+      return names.join(', ') + (v.length > 3 ? ' +' + (v.length - 3) + ' more' : '');
+    }
     var t = String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
     return t.length > 120 ? t.slice(0, 119) + '\u2026' : (t || '(empty)');
   }
   function offerChangesHtml(o) {
     var rows = o.names.filter(function (k) { return k !== 'instructions'; }).map(function (k) {
       return '<li><span class="ag-turn-src">' + esc(FIELD_LABEL[k] || k) + '</span>: ' +
-        esc(shortValue(o.base[k])) + ' \u2192 ' + esc(shortValue(o.fields[k])) + '</li>';
+        esc(shortValue(o.base[k], k)) + ' \u2192 ' + esc(shortValue(o.fields[k], k)) + '</li>';
     });
     return rows.length ? '<ul class="ag-turn-sub ag-offer-changes">' + rows.join('') + '</ul>' : '';
   }
@@ -2671,12 +2691,13 @@
     turnFile = file ? file.name : null;
     turnOrigin = deepCopy(agentPayload(current()));
     convTurnNote = null;
-    /* The receipt belongs to the turn that wrote it. Left up, it sat above
-       the NEXT file's proposal as "Wrote … from churn-watcher.md" with an
-       Undo that would quietly revert the older file's work — two turns read
-       as one card. An open proposal stays: it is a decision still owed, and
-       settleTurnCard withdraws it if its fields move. */
-    convUndo = null; undoDiffOpen = false;
+    /* The receipt belongs to the turn that wrote it, and is retired when the
+       NEXT turn answers (`retirePreviousUndo`) — not here. Left up past an
+       answer it sat beside the next file's proposal as "Wrote … from
+       churn-watcher.md" with an Undo that would revert the older file's work;
+       cleared at send, a turn that then FAILED took the only way back with
+       it. The card is hidden while a turn runs, so keeping it costs nothing
+       on screen. */
     if (engineTransport) return sendEngineTurn(text, file);
     return sendOneShotTurn(text, file);
   }
@@ -2946,6 +2967,7 @@
       conv.push({ role: 'assistant', text: BuilderShell.clipMsg(body.reply || '') });
       conv = BuilderShell.trimHistory(conv);
       convEngine = body.engine || null;
+      retirePreviousUndo();
       mergePatch(a, body.patch || {}, sent);
     }).catch(function (err) {
       console.error('agents: builder turn failed', err);
