@@ -291,6 +291,27 @@ class TestSanitizeBannerHtmlIsLinear:
         assert elapsed < 2.0, f"{elapsed:.1f}s"
         assert result == "tail"
 
+    def test_a_long_run_of_whitespace_with_no_on_event_anywhere_stays_linear(self):
+        # `\s+on\w+...`'s OWN leading `\s+`, not just the `\w+` after "on":
+        # a long run of whitespace that never leads to "on" makes `.search()`
+        # retry the backtrack at every starting position within the run
+        # before giving up on each one -- quadratic, independent of `\w+`.
+        started = time.monotonic()
+        result = _sanitize_banner_html(" " * _N)
+        elapsed = time.monotonic() - started
+        assert elapsed < 2.0, f"{elapsed:.1f}s"
+        assert result == " " * _N
+
+    def test_a_real_event_handler_after_a_long_run_of_whitespace_is_still_caught_and_stays_linear(self):
+        # The N leading spaces and the pattern's own leading space are ONE
+        # continuous run, so `\s+` (greedy) consumes all of it in a single
+        # match together with "onclick=x" -- confirmed at small scale.
+        started = time.monotonic()
+        result = _sanitize_banner_html(" " * _N + " onclick=x tail")
+        elapsed = time.monotonic() - started
+        assert elapsed < 2.0, f"{elapsed:.1f}s"
+        assert result == " tail"
+
 
 # ---------------------------------------------------------------------------
 # The replacement sanitizes exactly as the old regexes did
