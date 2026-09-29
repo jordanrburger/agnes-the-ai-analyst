@@ -3026,6 +3026,12 @@ def create_app() -> FastAPI:
 
     app.add_middleware(ViewAsReadOnlyMiddleware)
 
+    # Refuse an oversized Artifacts write body before it is buffered (the
+    # `max_html_bytes` check only runs after the JSON is parsed).
+    from app.middleware.artifacts_body_limit import ArtifactsBodyLimitMiddleware
+
+    app.add_middleware(ArtifactsBodyLimitMiddleware)
+
     # Baseline security response headers (non-breaking CSP subset,
     # X-Frame-Options, nosniff, Referrer-Policy, HSTS on https) — set at the app
     # layer so protection is independent of which TLS terminator is deployed,

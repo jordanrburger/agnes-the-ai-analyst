@@ -30,6 +30,12 @@ from app.artifacts.reader_auth import CSRF_COOKIE, HANDOFF_NONCE_COOKIE, VIEWER_
 from src.artifacts.secrets import hash_secret, mint_viewer_cookie, read_viewer_claims
 from tests.artifacts import reader_fixtures as _fx
 
+# The reader host is served over https in these tests, where every reader-host
+# cookie travels under its `__Host-` name (see reader_auth.cookie_name).
+CSRF_COOKIE = "__Host-" + CSRF_COOKIE
+HANDOFF_NONCE_COOKIE = "__Host-" + HANDOFF_NONCE_COOKIE
+VIEWER_COOKIE = "__Host-" + VIEWER_COOKIE
+
 HOST = _fx.HOST
 BASE_URL = _fx.BASE_URL
 MAIN_URL = _fx.MAIN_URL

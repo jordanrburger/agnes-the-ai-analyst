@@ -1,0 +1,100 @@
+"""Cap the request body of Artifacts write routes before it is buffered.
+
+``max_html_bytes`` is otherwise checked only after the whole JSON body was
+parsed, so a multi-GB POST would exhaust memory first. The cap is
+``2 * max_html_bytes + 1 MiB`` (html + optional markdown_source + JSON
+overhead), read from ``artifacts_limits()`` on every request so an admin
+change applies without a restart.
+
+Pure ASGI: rejects on ``Content-Length`` up front, and counts streamed bytes
+for a chunked body with no (or a lying) ``Content-Length``.
+"""
+
+from __future__ import annotations
+
+import json
+
+from starlette.types import ASGIApp, Message, Receive, Scope, Send
+
+_METHODS = {"POST", "PUT", "PATCH"}
+_PREFIX = "/api/artifacts"
+_OVERHEAD = 1024 * 1024
+
+
+def _body_cap() -> int:
+    from app.instance_config import artifacts_limits
+
+    return 2 * int(artifacts_limits()["max_html_bytes"]) + _OVERHEAD
+
+
+class ArtifactsBodyLimitMiddleware:
+    def __init__(self, app: ASGIApp) -> None:
+        self.app = app
+
+    async def __call__(self, scope: Scope, receive: Receive, send: Send) -> None:
+        path = scope.get("path", "")
+        if (
+            scope["type"] != "http"
+            or scope.get("method") not in _METHODS
+            or not (path == _PREFIX or path.startswith(_PREFIX + "/"))
+        ):
+            await self.app(scope, receive, send)
+            return
+
+        cap = _body_cap()
+        for k, v in scope.get("headers", []):
+            if k == b"content-length":
+                try:
+                    declared = int(v)
+                except ValueError:
+                    declared = 0
+                if declared > cap:
+                    await self._refuse(send, cap)
+                    return
+                break
+
+        seen = 0
+        refused = False
+
+        async def counting_receive() -> Message:
+            nonlocal seen, refused
+            if refused:
+                return {"type": "http.disconnect"}
+            message = await receive()
+            # Only a body message carries ``body``; a disconnect adds 0.
+            seen += len(message.get("body", b""))
+            if seen > cap:
+                # Answer 413 ourselves (a handler that reads the body
+                # swallows any exception raised here), then present the
+                # app with a disconnect; whatever it sends afterwards is
+                # dropped by `guarded_send`.
+                refused = True
+                await self._refuse(send, cap)
+                return {"type": "http.disconnect"}
+            return message
+
+        async def guarded_send(message: Message) -> None:
+            if not refused:
+                await send(message)
+
+        await self.app(scope, counting_receive, guarded_send)
+
+    @staticmethod
+    async def _refuse(send: Send, cap: int) -> None:
+        body = json.dumps(
+            {
+                "detail": {
+                    "error": "too_large",
+                    "message": f"request body is over the {cap} byte limit",
+                    "hint": "split the document, or raise artifacts.limits.max_html_bytes in /admin/server-config",
+                }
+            }
+        ).encode()
+        await send(
+            {
+                "type": "http.response.start",
+                "status": 413,
+                "headers": [(b"content-type", b"application/json"), (b"content-length", str(len(body)).encode())],
+            }
+        )
+        await send({"type": "http.response.body", "body": body})

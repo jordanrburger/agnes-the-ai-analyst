@@ -2810,7 +2810,11 @@ single-use code (60 seconds, coordination-backend TTL, bound to
 `{user_id, share_id, nonce_hash, host}`, never logged) and redirects back to
 `/_handoff?c=<code>` on the reader host. Redemption verifies the nonce,
 mints a host-only viewer cookie (`pub_session`, signed JWT, 12 hours) and
-clears the nonce cookie (`pub_hs`). Every subsequent request re-checks the
+clears the nonce cookie (`pub_hs`). Over HTTPS every reader-host cookie
+(`pub_session`, `pub_hs`, `pub_hs_next`, `pub_unlock_*`, `pub_csrf`) is `__Host-`
+prefixed (`reader_auth.cookie_name`), so a sibling subdomain, such as a hosted
+data app, cannot plant one with `Domain=<parent>`; the bare, unprefixed names
+are not read on HTTPS. Every subsequent request re-checks the
 caller's CURRENT access against grants — the cookie only proves identity,
 revocation takes effect immediately, and a 12-hour ceiling bounds exposure
 even though logging out on the main origin doesn't itself reach the host.
@@ -2836,7 +2840,7 @@ public artifact.
 
 **Password unlock.** `POST /unlock` checks `password_hash` and sets
 `pub_unlock_<share_id>` (signed JWT, `epoch=
-password_epoch`, 12 hours, `Path=/p/<share_id>`) — the epoch is checked on
+password_epoch`, 12 hours, `Path=/`, one cookie per share) — the epoch is checked on
 every request, so a password change or link rotation invalidates every
 existing unlock cookie by construction, not by a revocation list.
 `X-Artifact-Password` is the machine equivalent for CLI/agents. Every
@@ -3042,7 +3046,8 @@ object-store bucket, which must not be changed from a live panel. Edit
 
 | Limit | Default |
 |---|---|
-| built HTML per version | 30 MiB (`max_html_bytes`) |
+| built HTML per version (and a stored Markdown source) | 30 MiB (`max_html_bytes`) |
+| request body of a write to `/api/artifacts` | `2 × max_html_bytes + 1 MiB`, refused with `413 too_large` before it is read |
 | versions per artifact per actor per day | 200 |
 | comments + replies per artifact per actor per hour | 100 |
 | versions per artifact | 50 |
@@ -3082,7 +3087,10 @@ recording counts in its job row:
   are never touched.
 - **`artifacts-reconcile`** — the belt-and-braces sweep: lists every
   object actually in the bucket and diffs it against what the metadata
-  database says should exist. An orphaned key is deleted; a key the
+  database says should exist. An orphaned key is deleted once its
+  last-modified time is readable and older than the grace period; a key
+  whose age cannot be read (a failed HEAD) is kept for the next pass, since
+  it may belong to a publish that committed after the sweep started. A key the
   database references but the bucket is missing surfaces as
   `artifact.blob_missing`, which this job cannot fix on its own.
 

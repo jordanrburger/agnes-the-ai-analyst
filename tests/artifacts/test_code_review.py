@@ -575,6 +575,24 @@ def test_a_version_published_by_an_unapproved_editor_is_held(env, monkeypatch, g
     assert status["data_released"] is False
 
 
+def test_an_approved_older_page_is_held_while_the_head_is_not_cleared(env, monkeypatch, groups):
+    """The data routes run the HEAD's queries. An approved v1 page must not
+    receive rows from a v2 an unapproved Editor published: v2's queries and
+    author were never checked."""
+    svc, _jobs, _ = env
+    _model(monkeypatch, _FakeModel({"verdict": "approve", "findings": []}))
+    pub = _viewer_artifact(svc, SAFE)
+    cr.run_code_review_job(_pending_run(svc, pub))
+    assert cr.viewer_hold(pub, 1, repo=svc.repo) is None
+    _publish_as(svc, pub, "u2")
+    pub = svc.repo.get(pub["id"])
+    assert cr.viewer_hold(pub, 1, repo=svc.repo)["error"] == "viewer_data_author_not_approved"
+    # Once the head's author is approved and its check passes, v1 flows again.
+    groups["members"].add_member("u2", groups["authors"], source="admin")
+    cr.run_code_review_job(_pending_run(svc, pub, 2))
+    assert cr.viewer_hold(pub, 1, repo=svc.repo) is None
+
+
 def test_removing_the_author_from_the_group_holds_their_versions_at_once(env, monkeypatch, groups):
     svc, _jobs, _ = env
     _model(monkeypatch, _FakeModel({"verdict": "approve", "findings": []}))

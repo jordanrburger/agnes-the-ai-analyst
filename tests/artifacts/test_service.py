@@ -415,6 +415,14 @@ def test_oversized_html_is_refused_before_anything_is_stored(make_svc, store):
     assert store.objects == {}
 
 
+def test_oversized_markdown_source_is_refused_before_anything_is_stored(make_svc, store):
+    svc = make_svc(limits=_limits(max_html_bytes=200))
+    with pytest.raises(ArtifactError) as exc:
+        _create(svc, content={"html": "<p>hi</p>", "markdown_source": "x" * 500})
+    assert exc.value.code == "too_large" and exc.value.status == 413
+    assert store.objects == {}
+
+
 def test_the_hourly_comment_counter_is_enforced(make_svc):
     svc = make_svc(limits=_limits(max_comments_per_hour=1))
     pub = _create(svc, content={"html": "<p>Revenue grew 12%</p>"})

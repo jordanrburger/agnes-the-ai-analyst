@@ -948,3 +948,64 @@ def test_reply_length_limit_is_the_services_own():
     ReplyCreate(body="x" * MAX_BODY_CHARS)
     with pytest.raises(ValueError):
         ReplyCreate(body="x" * (MAX_BODY_CHARS + 1))
+
+
+# -- request-body cap (ArtifactsBodyLimitMiddleware) -------------------------
+
+_BODY_CAP_HTML = 200_000
+_BODY_CAP = 2 * _BODY_CAP_HTML + 1024 * 1024
+
+
+@pytest.fixture
+def _small_limits(monkeypatch):
+    import app.instance_config as ic
+
+    real = ic.artifacts_limits
+
+    def limited():
+        out = real()
+        out["max_html_bytes"] = _BODY_CAP_HTML
+        return out
+
+    monkeypatch.setattr(ic, "artifacts_limits", limited)
+
+
+def _assert_too_large(r):
+    assert r.status_code == 413, r.text
+    assert r.json()["detail"]["error"] == "too_large"
+
+
+def test_content_length_over_cap_is_413(_small_limits, client: TestClient, auth_headers):
+    r = client.post(
+        "/api/artifacts",
+        content=b"x" * (_BODY_CAP + 1),
+        headers={**auth_headers, "Content-Type": "application/json"},
+    )
+    _assert_too_large(r)
+
+
+def test_streamed_body_over_cap_is_413(_small_limits, client: TestClient, auth_headers):
+    def chunks():
+        for _ in range(4):
+            yield b"x" * (_BODY_CAP // 2)
+
+    r = client.post(
+        "/api/artifacts",
+        content=chunks(),  # generator -> chunked, no Content-Length
+        headers={**auth_headers, "Content-Type": "application/json"},
+    )
+    _assert_too_large(r)
+
+
+def test_under_cap_publish_still_works(_small_limits, client: TestClient, auth_headers):
+    r = client.post("/api/artifacts", json={"markdown": "# ok"}, headers=auth_headers)
+    assert r.status_code == 201, r.text
+
+
+def test_other_paths_are_not_limited(_small_limits, client: TestClient, auth_headers):
+    r = client.post(
+        "/api/not-artifacts",
+        content=b"x" * (_BODY_CAP + 1),
+        headers={**auth_headers, "Content-Type": "application/json"},
+    )
+    assert r.status_code != 413
