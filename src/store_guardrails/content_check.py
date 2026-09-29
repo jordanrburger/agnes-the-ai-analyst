@@ -137,6 +137,11 @@ def _has_placeholder_token(raw: str) -> bool:
         while j < n and raw[j].isspace():
             j += 1
         if j < n and (raw[j] == "_" or "A" <= raw[j] <= "Z" or "a" <= raw[j] <= "z"):
+            # `next_close[j + 1]`, not `next_close[j]`: the two are always
+            # equal here (`raw[j]` was just checked to be a letter/`_`, never
+            # `}`, and the array's own recurrence gives `next_close[j] ==
+            # next_close[j + 1]` whenever `raw[j] != "}"`) — mutation-tested,
+            # kept as the version that doesn't rely on that argument holding.
             close = next_close[j + 1]
             if close + 1 < n and raw[close] == "}" and raw[close + 1] == "}":
                 return True
