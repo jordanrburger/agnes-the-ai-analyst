@@ -1127,11 +1127,10 @@ const agentsResolve = RESOLVE;
 
 
 def test_a_failing_save_on_a_dropped_socket_opens_nothing():
-    """Devin Review on #3070: the session is kept when its socket drops, so
-    a failed save used to pass the live-session check — and a failed
-    reticket then fell through to a FRESH session on the previous
-    configuration. With no open socket a failed save now refuses before any
-    request, and the message comes back."""
+    """The session is kept when its socket drops, so a failed save used to
+    pass the live-session check — and a failed reticket then fell through to
+    a FRESH session on the previous configuration. With no open socket a
+    failed save now refuses before any request, and the message comes back."""
     out = _run(
         r"""
 const CALLS = [];

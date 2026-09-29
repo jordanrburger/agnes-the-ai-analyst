@@ -347,8 +347,9 @@ console.log(JSON.stringify({
 
 
 class TestTheSnapshotIsWhatTheServerRuns:
-    """Devin Review on e8e19b9c7: the snapshot the banner compares against
-    must be the configuration the session actually runs."""
+    """The snapshot the banner compares against must be the configuration
+    the session actually runs: not an unsaved one, not one edited while the
+    save was in flight, and not a different session's after a rename."""
 
     @staticmethod
     def _preview_block(markup):
