@@ -718,7 +718,12 @@ def test_submit_takes_settles_and_restores_attachments():
     body = js[js.index("async function submitUserMessage(") : js.index("/** Resize the composer textarea")]
     assert "ChatAttachments.take()" in body
     assert "ChatAttachments.settle(pendingAttachments)" in body
-    assert "ChatAttachments.restore(pendingAttachments)" in body
+    # Handed back to the reader NOT into the strip (the next message's) but on
+    # the not-sent row the failed submit becomes, whose Resend hands them in
+    # again (#3028).
+    assert "ChatAttachments.restore(pendingAttachments)" not in body
+    assert "attachments: pendingAttachments" in body
+    assert "_resendAttachments.get(submitId)" in body
     # The composed text is what renders and what is sent — not a hidden
     # instruction the reader cannot see.
     assert body.index("ChatAttachments.settle") < body.index('renderMessage({ role: "user"')

@@ -315,8 +315,8 @@ def test_a_cap_refusal_names_the_cap_on_screen() -> None:
     # for.
     assert "delete" in msg.lower(), msg
     assert "sidebar" in msg.lower(), msg
-    # The typed question is not lost, and the reader is told so.
-    assert "back in the box" in msg.lower(), msg
+    # The typed question is not lost, and the reader is told where it is.
+    assert "kept above as not sent" in msg.lower(), msg
     # The three things it must NOT say. The first is the bug: an outage
     # sentence for a server that answered immediately and correctly.
     assert "couldn't be reached" not in msg, msg
@@ -387,7 +387,7 @@ def test_a_failure_nobody_explained_keeps_the_outage_sentence() -> None:
     opened, or a fetch that threw, really is Agnes being unreachable — and
     that sentence, with the retry, is right for exactly those."""
     notice = _notice({"message": "WebSocket did not open within 6 s"})
-    assert notice["message"] == "Agnes couldn't be reached just now. Your question is back in the box."
+    assert notice["message"] == "Agnes couldn't be reached just now. It is kept above as Not sent — Resend sends it again."
     assert notice["tone"] == "error"
     assert notice["items"] == []
 
@@ -397,7 +397,7 @@ def test_a_branded_instance_names_itself_in_the_outage_sentence() -> None:
     instance it has to name THEIRS — same rule as every other sentence that
     names Agnes on screen (`TestWhoseNameIsInTheCopy`)."""
     notice = _notice({"message": "WebSocket did not open within 6 s"}, brand="Example Analytics")
-    assert notice["message"] == "Example Analytics couldn't be reached just now. Your question is back in the box."
+    assert notice["message"] == "Example Analytics couldn't be reached just now. It is kept above as Not sent — Resend sends it again."
     assert notice["tone"] == "error"
 
 
@@ -429,7 +429,7 @@ def test_the_send_catch_routes_through_the_notice() -> None:
     catch = _submit_catch(CHAT_JS.read_text(encoding="utf-8"))
     code = re.sub(r"(?m)^[ \t]*//.*$", "", catch)
     assert "_submitFailureNotice(err)" in code, code
-    assert "showSuggestionFailure(notice.message" in code, code
+    assert "renderSystemNote(_noticeSentence(notice), notice.tone);" in code, code
     # No hardcoded copy: every sentence this block can show is chosen in
     # `_submitFailureNotice`, which is the one place that knows what failed.
     assert "couldn't be reached" not in code, code

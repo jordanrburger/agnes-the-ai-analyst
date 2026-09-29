@@ -650,7 +650,7 @@ def test_submit_arms_local_submit_pending_right_before_the_bubble_it_protects():
     assert "_localSubmitPending = true;" in head
     arm_pos = head.index("_localSubmitPending = true;")
     # After the socket is confirmed ready and any attachments are settled —
-    render_pos = head.index('if (echo) renderMessage({ role: "user", content: text });')
+    render_pos = head.index('if (drawEcho) renderMessage({ role: "user", content: text });')
     assert head.index("await ensureWsReady(") < arm_pos
     if "await ChatAttachments.settle(pendingAttachments);" in head:
         assert head.index("await ChatAttachments.settle(pendingAttachments);") < arm_pos
@@ -1321,10 +1321,12 @@ def test_resend_keeps_the_original_submit_id_and_leaves_the_composer_alone():
     )
     assert 'if (ta && !keepComposer) {\n    ta.value = "";' in submit
     assert (
-        "const pendingAttachments = !keepComposer && ChatAttachments.count() ? ChatAttachments.take() : [];" in submit
+        "const pendingAttachments = _resendAttachments.get(submitId) || (!keepComposer && ChatAttachments.count() ? ChatAttachments.take() : []);" in submit
     )
     assert "const nextActionSeed = keepComposer ? null : _takeComposerSeed();" in submit
-    assert 'if (taFailed && !keepComposer && !taFailed.value && returned !== "filed") {' in submit
+    # A submit that never started files its snapshot as a not-sent row and
+    # leaves the composer alone — a resend's row is the same row (#3028).
+    assert "_fileNeverStartedSubmit(snapshot, { resend: keepComposer });" in submit
     assert 'querySelectorAll(".msg.msg-user")].pop() || null : givenEl;' in submit
 
 
@@ -1818,7 +1820,7 @@ def test_submit_tracks_in_flight_only_after_the_send_and_marks_earlier_exits_not
     # is read with the conversation, and the draw is refused for another
     # one: the submit is kept for its own conversation, waiting on the reader.
     assert "afterMessageId = _lastPersistedMessageId();" in submit[settled : settled + 400]
-    draw = submit.index('if (echo) renderMessage({ role: "user", content: text });')
+    draw = submit.index('if (drawEcho) renderMessage({ role: "user", content: text });')
     recheck = submit[submit.index("await _historyRecheckInFlight.promise;") : draw]
     assert "if (currentChatId !== submitChatId) {" in recheck
     assert "{ chatId: submitChatId, text, el: null, afterMessageId, unsent: true }" in recheck
