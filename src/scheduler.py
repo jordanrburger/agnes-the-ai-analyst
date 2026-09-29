@@ -594,6 +594,9 @@ def next_due_at(
       after ``now``, rolling to tomorrow when every listed time today has
       already passed.
 
+    A daily or cron slot the dispatcher would take on its next sweep (never
+    run, or missed since the last run) is ``now``.
+
     - ``"cron <5-field expr>"`` — the first occurrence strictly after ``now``
       (:func:`_next_cron_occurrence`), walked from the same field sets
       :func:`is_table_due` matches against, so an estimate can never name a
@@ -619,8 +622,17 @@ def next_due_at(
             last_sync = last_sync.replace(tzinfo=UTC)
         return last_sync + timedelta(minutes=interval_minutes)
 
+    # A slot the dispatcher would take on its next sweep — never run, or one
+    # missed since the last run (`is_table_due` catches those up) — is due
+    # NOW. Estimating the next FUTURE slot instead told a reader "in 20h"
+    # about a run that fires within the minute.
+    def _pending() -> bool:
+        return not last_sync_iso or is_table_due(schedule, last_sync_iso, now=now)
+
     match = DAILY_PATTERN.match(schedule)
     if match:
+        if _pending():
+            return now
         target_times = _parse_daily_times(match.group(1))
         candidates = []
         for hour, minute in target_times:
@@ -635,6 +647,8 @@ def next_due_at(
         fields = _parse_cron_fields(cron_match.group(1))
         if fields is None:
             return None
+        if _pending():
+            return now
         return _next_cron_occurrence(now, fields)
 
     return None

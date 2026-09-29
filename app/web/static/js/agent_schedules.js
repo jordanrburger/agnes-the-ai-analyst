@@ -461,21 +461,23 @@
     });
     if (left.length === before.length) return; // not one this row was counting
     row.dataset.attentionRunIds = left.join(",");
-    row.dataset.attentionCount = String(left.length);
+    // The COUNT is the server's, not the length of the id list: the page is
+    // handed at most a page of asking runs per owner, so a schedule with more
+    // unseen runs than that still asks after every listed one is dismissed.
+    var remaining = Math.max(0, (parseInt(row.dataset.attentionCount, 10) || before.length) - 1);
+    row.dataset.attentionCount = String(remaining);
     // The Last run cell's "· N earlier need you" counts the unseen runs OTHER
     // than the newest one, which the badge beside it already describes.
     var note = row.querySelector("[data-attn-note]");
     if (note) {
-      var older = left.filter(function (id) {
-        return id !== row.dataset.lastRunId;
-      }).length;
+      var older = remaining - (left.indexOf(row.dataset.lastRunId) >= 0 ? 1 : 0);
       if (older > 0) {
         note.textContent = "· " + older + " earlier need" + (older === 1 ? "s" : "") + " you";
       } else {
         note.remove();
       }
     }
-    if (!left.length) {
+    if (!remaining) {
       row.classList.remove("act-row--attn");
       row.removeAttribute("data-needs-attention");
       // The FILTER reads the row too: "Needs you" matched this row through
@@ -561,7 +563,15 @@
           return okAll && ok;
         });
       });
-    }, Promise.resolve(true));
+    }, Promise.resolve(true)).then(function (okAll) {
+      // Every listed run is dismissed but the schedule still has unseen runs
+      // the page was not handed: load the page again, which lists the next
+      // ones, rather than show a row that asks with nothing left to dismiss.
+      if (okAll && (parseInt(row.dataset.attentionCount, 10) || 0) > 0 && !askingIds(row).length) {
+        window.location.reload();
+      }
+      return okAll;
+    });
   }
 
   function menuFor(row) {

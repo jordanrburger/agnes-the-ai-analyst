@@ -628,10 +628,11 @@ function _resyncOpenSessionMeta() {
   if (!meta) return;
   // The early deep-link restore had no row to read the subject from either.
   _syncSubjectLine(meta.subject);
-  if (meta.agent_id && !_currentAgentId) {
-    _currentAgentId = meta.agent_id;
-    _syncAgentIdentity();
-  }
+  if (meta.agent_id && !_currentAgentId) _currentAgentId = meta.agent_id;
+  // Always: the header's agent badge reads this row, which an early deep-link
+  // restore did not have yet — so a plain-chat conversation, or one whose
+  // agent id was already known, kept an empty badge until the next open.
+  _syncAgentIdentity();
   if (meta.title && _sessionHasTurns) setThreadTitle(meta.title);
 }
 
