@@ -29115,10 +29115,16 @@ export interface components {
          *
          *     ``rendering`` carries ``key`` and ``retry_after_ms``: poll again with
          *     ``key`` and the server answers from its cache without re-reading the
-         *     file. ``failed`` carries a human ``reason``; the client offers the text
-         *     preview (``…/files/preview``) instead.
+         *     file. ``failed`` and ``too_large`` carry a human ``reason``, plus whether
+         *     asking again with ``retry`` can succeed (``can_retry``) and whether the
+         *     text preview (``…/files/preview``) can read the file (``text_preview``).
          */
         DeckPreviewResponse: {
+            /**
+             * Can Retry
+             * @default false
+             */
+            can_retry: boolean;
             /** Key */
             key?: string | null;
             /** Name */
@@ -29144,6 +29150,11 @@ export interface components {
              * @enum {string}
              */
             status: "rendering" | "ready" | "failed" | "too_large";
+            /**
+             * Text Preview
+             * @default false
+             */
+            text_preview: boolean;
             /**
              * Truncated
              * @default false
@@ -59682,6 +59693,8 @@ export interface operations {
                 path: string;
                 /** @description The key a previous call returned; lets a poll skip re-reading the file while it renders. */
                 key?: string | null;
+                /** @description Forget a recent failure of the host (can_retry) and render the deck again. */
+                retry?: boolean;
             };
             header?: {
                 authorization?: string | null;
