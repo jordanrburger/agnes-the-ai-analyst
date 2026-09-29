@@ -205,7 +205,7 @@ def endpoint_refusal(url: str) -> str | None:
         return "must be an https URL with a host"
     if parts.username is not None or parts.password is not None:
         return "must not carry credentials; the auth headers are a vault secret"
-    if parts.query or parts.fragment:
+    if "?" in url or "#" in url:
         return "must not carry a query or a fragment; /v1/traces is appended to its path"
     return None
 

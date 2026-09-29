@@ -251,6 +251,8 @@ def test_clearing_the_instance_endpoint_falls_back_to_the_environment(runtime_ot
         "https://user:pass@collector.example",
         "https://collector.example/base?key=v",
         "https://collector.example/base#frag",
+        "https://collector.example/base?",
+        "https://collector.example/base#",
         "https://[invalid",
         "https://collector.example:99999",
     ],
