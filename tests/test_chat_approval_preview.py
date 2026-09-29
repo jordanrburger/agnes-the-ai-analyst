@@ -359,22 +359,33 @@ def test_other_artifact_writes_keep_the_plain_card(readable):
 
 
 def test_text_fields_are_bounded(readable):
-    long_body = "x" * (ap.PREVIEW_TEXT_MAX_CHARS + 10)
+    """The caps are the SERVER'S OWN input limits (``preview_limits``): a
+    comment body is shown whole up to what the route accepts — every
+    accepted comment is fully inspectable — and the title / quote caps are
+    the route's, so nothing a run would accept is ever cut silently, and a
+    cut is reported (Devin #4, round 5)."""
+    limits = ap.preview_limits("comment")
+    long_body = "x" * (limits["body"] + 10)
     preview = ap.build_artifact_preview(
         "mcp__agnes__artifact_comment",
         {"artifact_id": ARTIFACT["id"], "body": long_body, "title": "t" * 600, "quote": "q" * 5000},
         USER,
     )
-    assert len(preview["body"]) == ap.PREVIEW_TEXT_MAX_CHARS and preview["body_truncated"] is True
-    # The caps are the INPUT limits (VersionSubmit title 500, selector quote
-    # 2 000): anything longer is refused by the route, so nothing a run
-    # would accept is ever cut silently (Devin #4).
-    assert len(preview["title"]) == 500 and preview["title_truncated"] is True
-    assert len(preview["quote"]) == 2000 and preview["quote_truncated"] is True
+    assert len(preview["body"]) == limits["body"] and preview["body_truncated"] is True
+    assert len(preview["title"]) == limits["title"] == 200 and preview["title_truncated"] is True
+    assert len(preview["quote"]) == limits["quote"] == 2000 and preview["quote_truncated"] is True
     ok = ap.build_artifact_preview(
-        "mcp__agnes__artifact_comment", {"artifact_id": ARTIFACT["id"], "title": "t" * 500, "quote": "q" * 2000}, USER
+        "mcp__agnes__artifact_comment",
+        {"artifact_id": ARTIFACT["id"], "body": "x" * limits["body"], "title": "t" * 200, "quote": "q" * 2000},
+        USER,
     )
-    assert ok["title_truncated"] is False and ok["quote_truncated"] is False
+    assert ok["title_truncated"] is False and ok["quote_truncated"] is False and ok["body_truncated"] is False
+    reply = ap.build_artifact_preview(
+        "mcp__agnes__artifact_comment_reply",
+        {"artifact_id": ARTIFACT["id"], "thread_id": "t", "body": "r" * ap.preview_limits("reply")["body"]},
+        USER,
+    )
+    assert reply["body_truncated"] is False and len(reply["body"]) == ap.preview_limits("reply")["body"]
 
 
 def test_non_string_arguments_are_ignored_not_crashed(readable):
@@ -673,12 +684,12 @@ def test_resolve_artifact_returns_nothing_on_denial(unreadable):
 
 
 def test_a_truncated_body_reports_its_full_length(readable):
-    long_body = "x" * (ap.PREVIEW_TEXT_MAX_CHARS + 10)
+    long_body = "x" * (ap.preview_limits("comment")["body"] + 10)
     preview = ap.build_artifact_preview(
         "mcp__agnes__artifact_comment", {"artifact_id": ARTIFACT["id"], "body": long_body}, USER
     )
     assert preview["body_truncated"] is True
-    assert preview["body_total_chars"] == ap.PREVIEW_TEXT_MAX_CHARS + 10
+    assert preview["body_total_chars"] == ap.preview_limits("comment")["body"] + 10
     short = ap.build_artifact_preview(
         "mcp__agnes__artifact_comment", {"artifact_id": ARTIFACT["id"], "body": "hi"}, USER
     )
@@ -1330,13 +1341,13 @@ def test_summary_and_keywords_are_on_the_card_bounded_and_said_when_cut(readable
         {
             "artifact_id": ARTIFACT["id"],
             "markdown": "x" * 3000,
-            "summary": "s" * (ap.SUMMARY_MAX_CHARS + 5),
-            "keywords": [f"k{i}" for i in range(ap.KEYWORDS_MAX + 3)] + [7, "", "  padded  "],
+            "summary": "s" * (ap.preview_limits("version")["summary"] + 5),
+            "keywords": [f"k{i}" for i in range(ap.preview_limits("version")["keywords"] + 3)] + [7, "", "  padded  "],
         },
         USER,
     )
-    assert len(preview["summary"]) == ap.SUMMARY_MAX_CHARS and preview["summary_truncated"] is True
-    assert preview["keywords"] == [f"k{i}" for i in range(ap.KEYWORDS_MAX)]
+    assert len(preview["summary"]) == ap.preview_limits("version")["summary"] and preview["summary_truncated"] is True
+    assert preview["keywords"] == [f"k{i}" for i in range(ap.preview_limits("version")["keywords"])]
     assert preview["keywords_omitted"] == 4, (
         "the three past the cap and 'padded'; a non-string and an empty one are dropped"
     )
@@ -1369,3 +1380,107 @@ def test_a_passage_comments_context_and_an_unknown_argument_are_shown(readable):
     )
     assert preview["quote_prefix"] == "before " and preview["quote_suffix"] == " after"
     assert preview["extra"] == [{"name": "mystery", "value": "x" * ap.EXTRA_VALUE_MAX_CHARS, "truncated": True}]
+    assert preview["ignored"] == []
+
+
+# ---------------------------------------------------------------------------
+# Devin round 5: the EFFECTIVE payload, the server's own limits
+# ---------------------------------------------------------------------------
+
+
+def test_preview_limits_are_the_servers_own_validation_limits():
+    """No preview bound is a number of its own: each is the constant (or
+    the pydantic ``max_length``) the write route validates with, so the card
+    can never cut what the run accepts nor promise what it refuses."""
+    from app.api.artifact_comments import _MAX_BODY_CHARS, CommentCreate, ReplyCreate
+    from app.api.artifacts import VersionSubmit
+    from src.artifacts.queries import MAX_SQL_CHARS
+    from src.artifacts.selectors import MAX_BODY_CHARS, MAX_CONTEXT_CHARS, MAX_QUOTE_CHARS
+    from src.artifacts.summaries import MAX_KEYWORD_CHARS, MAX_KEYWORDS, MAX_SUMMARY_CHARS
+
+    def max_len(model, field):
+        return next(m.max_length for m in model.model_fields[field].metadata if hasattr(m, "max_length"))
+
+    assert ap.preview_limits("comment") == {
+        "body": _MAX_BODY_CHARS,
+        "title": max_len(CommentCreate, "title"),
+        "quote": MAX_QUOTE_CHARS,
+        "context": MAX_CONTEXT_CHARS,
+    }
+    assert ap.preview_limits("reply") == {"body": max_len(ReplyCreate, "body")}
+    assert ap.preview_limits("reply")["body"] == MAX_BODY_CHARS
+    assert ap.preview_limits("version") == {
+        "body": ap.PREVIEW_TEXT_MAX_CHARS,
+        "markdown_source": ap.PREVIEW_TEXT_MAX_CHARS,
+        "title": max_len(VersionSubmit, "title"),
+        "note": max_len(VersionSubmit, "note"),
+        "summary": MAX_SUMMARY_CHARS,
+        "keywords": MAX_KEYWORDS,
+        "keyword": MAX_KEYWORD_CHARS,
+        "sql": MAX_SQL_CHARS,
+    }
+    assert ap.QUERY_SQL_MAX_CHARS == MAX_SQL_CHARS
+
+
+def test_passage_context_is_shown_whole_up_to_the_selectors_own_limit(readable):
+    from src.artifacts.selectors import MAX_CONTEXT_CHARS
+
+    assert MAX_CONTEXT_CHARS == 512
+    preview = ap.build_artifact_preview(
+        "mcp__agnes__artifact_comment",
+        {"artifact_id": ARTIFACT["id"], "body": "b", "quote": "q", "prefix": "p" * 512, "suffix": "s" * 513},
+        USER,
+    )
+    assert preview["quote_prefix"] == "p" * 512, "all 512 the selector accepts, not 500"
+    assert preview["quote_suffix"] == "s" * 512 and preview["quote_suffix_truncated"] is True
+    assert preview["quote_prefix_truncated"] is False
+
+
+def test_the_card_previews_the_effective_payload_not_the_raw_arguments(readable, monkeypatch):
+    """The MCP tool transforms its arguments before the write — the payload
+    builder drops `markdown_source` for a Markdown update — so a card built
+    from the raw arguments promised an export that never publishes (Devin
+    round 5). The preview is built from the very function the tool uses,
+    and a dropped argument is said as ignored, never shown as published."""
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: MagicMock(get_version=lambda *a: None))
+    dropped = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update",
+        {"artifact_id": ARTIFACT["id"], "markdown": "# Public", "markdown_source": "# Private", "base_version": 1},
+        USER,
+    )
+    assert dropped["body"] == "# Public" and dropped["body_format"] == "markdown"
+    assert dropped["markdown_source"] is None and dropped["markdown_source_provided"] is False
+    assert dropped["ignored"] == [{"name": "markdown_source", "reason": "not used for a Markdown version"}]
+    kept = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update",
+        {"artifact_id": ARTIFACT["id"], "html": "<p>x</p>", "markdown_source": "# Private", "base_version": 1},
+        USER,
+    )
+    assert kept["markdown_source"] == "# Private" and kept["ignored"] == []
+    # The comment tool sends prefix/suffix only inside a selector: without a
+    # quote they never reach the server, and the card says so.
+    orphan = ap.build_artifact_preview(
+        "mcp__agnes__artifact_comment",
+        {"artifact_id": ARTIFACT["id"], "body": "b", "prefix": "before", "suffix": ""},
+        USER,
+    )
+    assert orphan["quote_prefix"] is None and orphan["quote_suffix"] is None
+    assert orphan["ignored"] == [{"name": "prefix", "reason": "no quote to anchor to"}]
+
+
+def test_the_preview_uses_the_tools_own_payload_builders(monkeypatch, readable):
+    """Pinned to the functions, not re-implemented: the builders in
+    `app/api/mcp/foundation_tools.py` are what the tools call."""
+    from app.api.mcp import foundation_tools as ft
+
+    calls: list = []
+    real = ft._artifact_content_payload
+    monkeypatch.setattr(ft, "_artifact_content_payload", lambda *a: calls.append(("content", a)) or real(*a))
+    real_c = ft._artifact_comment_payload
+    monkeypatch.setattr(ft, "_artifact_comment_payload", lambda **k: calls.append(("comment", k)) or real_c(**k))
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: MagicMock(get_version=lambda *a: None))
+    ap.build_artifact_preview("mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "markdown": "m"}, USER)
+    ap.build_artifact_preview("mcp__agnes__artifact_comment", {"artifact_id": ARTIFACT["id"], "body": "b"}, USER)
+    assert [c[0] for c in calls] == ["content", "comment"]
+    assert calls[0][1] == (None, "m", None)
+    assert calls[1][1] == {"body": "b", "quote": None, "version": None, "title": None, "prefix": "", "suffix": ""}

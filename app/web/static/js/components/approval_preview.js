@@ -253,13 +253,20 @@
 
   function markdownSourceNote(preview) {
     if (!markdownSource(preview) || preview.markdown_source_truncated !== true) { return null; }
-    var shown = preview.markdown_source.length;
     var total = isInt(preview.markdown_source_total_chars) ? preview.markdown_source_total_chars : null;
-    if (total === null || total <= shown) {
-      return "The Markdown export is longer than shown here; the rest cannot be previewed.";
-    }
-    return "The Markdown export is longer than shown here; the remaining " +
-      (total - shown).toLocaleString("en-US") + " characters cannot be previewed.";
+    return cutNotice("The Markdown export", preview.markdown_source.length, total);
+  }
+
+  /** Arguments the TOOL drops before the write (the server previews the
+   *  effective payload): said, so nothing is silent and nothing false is
+   *  promised. */
+  function ignored(preview) {
+    var list = Array.isArray(preview.ignored) ? preview.ignored : [];
+    return list.filter(function (e) { return e && typeof e === "object" && typeof e.name === "string"; })
+      .map(function (e) {
+        var reason = typeof e.reason === "string" && e.reason ? " (" + e.reason + ")" : "";
+        return "Ignored: " + e.name + reason + ".";
+      });
   }
 
   /** A version's listing metadata — the summary the artifacts list shows
@@ -315,17 +322,25 @@
   /** What a body over the server's bound says about the rest. Honest on
    *  purpose: `command` is cut at 2 000 chars by both providers and the
    *  manager strips `arguments`, so the remainder is inspectable NOWHERE on
-   *  the card — the notice must not point at a disclosure that lacks it. */
+   *  the card — the notice says exactly how many characters are not shown
+   *  and that they cannot be inspected here, and must not point at a
+   *  disclosure that lacks them. (A comment or reply is bounded at the
+   *  server's own limit, so one the route accepts is always whole; a
+   *  version body is the one excerpt.) */
+  function cutNotice(what, shown, total) {
+    if (total === null || total <= shown) {
+      return what + " is longer than shown here; the rest is not shown and cannot be inspected on this card.";
+    }
+    var remaining = (total - shown).toLocaleString("en-US");
+    return what + " is longer than shown here; the remaining " + remaining +
+      " characters are not shown and cannot be inspected on this card.";
+  }
+
   function truncatedNotice(preview) {
     if (!preview || preview.body_truncated !== true) { return null; }
     var shown = typeof preview.body === "string" ? preview.body.length : 0;
     var total = isInt(preview.body_total_chars) ? preview.body_total_chars : null;
-    var what = preview.kind === "version" ? "The new version" : "The comment";
-    if (total === null || total <= shown) {
-      return what + " is longer than shown here; the rest cannot be previewed.";
-    }
-    var remaining = (total - shown).toLocaleString("en-US");
-    return what + " is longer than shown here; the remaining " + remaining + " characters cannot be previewed.";
+    return cutNotice(preview.kind === "version" ? "The new version" : "The comment", shown, total);
   }
 
   /** A title or quoted passage over the server's cap (the routes' own input
@@ -387,6 +402,7 @@
       listing: listing(preview),
       listingNote: listingNote(preview),
       extras: extras(preview),
+      ignored: ignored(preview),
       link: preview.readable && preview.artifact_url ? String(preview.artifact_url) : null,
       linkLabel: preview.kind === "version" ? "Open current version" : "Open the artifact",
     };
@@ -520,6 +536,7 @@
     // Arguments the card has no rendering of its own for — one plain line
     // each (text nodes), so a newer server's argument is never silent.
     d.extras.forEach(function (line) { root.appendChild(el(doc, "p", prefix + "-meta", line)); });
+    d.ignored.forEach(function (line) { root.appendChild(el(doc, "p", prefix + "-truncated", line)); });
 
     if (d.link) {
       var link = el(doc, "a", prefix + "-link", d.linkLabel);

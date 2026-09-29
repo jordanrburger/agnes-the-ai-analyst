@@ -1928,12 +1928,30 @@ write the run then refuses); never taken from the model's arguments, which can
 say anything. An artifact the session cannot
 open is named "an artifact you cannot open", gets no link, and contributes
 nothing else from the registry (no head version, no size of the current
-version, no title comparison). A body longer than the preview bound is cut,
-and the card says how many characters cannot be previewed — the raw
-`command` is itself truncated, so it does not hold the rest. The title and
-quoted-passage caps are the routes' own input limits (500 and 2 000), so a
-run would refuse anything the preview cuts — and a cut is still said
-(`title_truncated` / `quote_truncated`), never shown as if whole. A version
+version, no title comparison). Every bound the card cuts text at is the
+SERVER'S OWN validation limit, imported — `preview_limits(kind)`: a
+comment body up to `CommentCreate.body`'s 200 KiB, a reply up to the
+selector module's `MAX_BODY_CHARS`, a comment title / a version title and
+note at the pydantic `max_length`, a quote at `MAX_QUOTE_CHARS`, its
+context at `MAX_CONTEXT_CHARS` (512), a summary and keywords at
+`src/artifacts/summaries.py`'s, a query's SQL at `MAX_SQL_CHARS` — never a
+number of the card's own (`test_preview_limits_are_the_servers_own_
+validation_limits` pins each), so every comment or reply the route accepts
+is shown WHOLE and a cut always means the run would refuse the input; a
+cut is still said (`title_truncated` / `quote_truncated` / …), never shown
+as if whole. The one excerpt is a version body (and the Markdown source
+beside an HTML one), which can be far larger than a card:
+`PREVIEW_TEXT_MAX_CHARS` (20 000), and the notice says exactly how many
+characters are not shown and that they cannot be inspected on the card —
+the raw `command` is itself truncated, so it does not hold the rest. The
+card previews the EFFECTIVE payload, built by the very functions the MCP
+tools send (`_artifact_content_payload`, `_artifact_comment_payload` in
+`app/api/mcp/foundation_tools.py`), not the raw arguments: a
+`markdown_source` sent with `markdown` is dropped by the tool (the
+retained source is the body itself) and the card says "Ignored:
+markdown_source (not used for a Markdown version)" instead of promising an
+export that never publishes; `prefix`/`suffix` without a `quote` are never
+sent and are said as ignored the same way. A version
 also says what it does to **live data** and the **design system**, because
 both are published with it and the truncated raw `command` hides them after
 a long body: the submitted `queries` are compared BY NAME with the head's

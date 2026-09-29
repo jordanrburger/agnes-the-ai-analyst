@@ -1259,6 +1259,24 @@ def _artifact_content_payload(html: str | None, markdown: str | None, markdown_s
     return payload
 
 
+def _artifact_comment_payload(
+    *, body: str, quote: str | None, version: int | None, title: str | None, prefix: str, suffix: str
+) -> dict:
+    """The ``POST …/comments`` body ``artifact_comment`` sends. A quote makes
+    a passage comment (``selector`` = exact + context); without one the
+    ``prefix``/``suffix`` context has nothing to anchor and is NOT sent.
+    Shared with the approval card (``app/chat/approval_preview.py``), which
+    previews this EFFECTIVE payload rather than the raw arguments."""
+    payload: dict[str, Any] = {"body": body}
+    if quote is not None:
+        payload["selector"] = {"exact": quote, "prefix": prefix, "suffix": suffix}
+    if version is not None:
+        payload["version"] = version
+    if title is not None:
+        payload["title"] = title
+    return payload
+
+
 def _artifact_summary_payload(payload: dict, summary: str | None, keywords: list[str] | None) -> None:
     """Add a version's ``summary``/``keywords`` to a publish body — only the
     ones given, so an omitted field stays "not sent" rather than ``null``."""
@@ -7445,13 +7463,9 @@ def register_foundation_tools(
         /api/artifacts/{id}/comments`` and ``agnes artifact comment``.
         """
         artifact_id = await _artifact_id(artifact_id)
-        payload: dict[str, Any] = {"body": body}
-        if quote is not None:
-            payload["selector"] = {"exact": quote, "prefix": prefix, "suffix": suffix}
-        if version is not None:
-            payload["version"] = version
-        if title is not None:
-            payload["title"] = title
+        payload = _artifact_comment_payload(
+            body=body, quote=quote, version=version, title=title, prefix=prefix, suffix=suffix
+        )
         async with httpx.AsyncClient() as c:
             r = await c.post(
                 f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/comments",

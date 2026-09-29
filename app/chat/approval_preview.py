@@ -59,6 +59,8 @@ import json
 import logging
 from typing import Any
 
+from src.artifacts.queries import MAX_SQL_CHARS
+
 logger = logging.getLogger(__name__)
 
 #: Header copy for a previewed write, replacing the engine's "This tool is
@@ -66,33 +68,74 @@ logger = logging.getLogger(__name__)
 #: meaningless to the person the card is for.
 ARTIFACT_APPROVAL_REASON = "Nothing is posted until you allow it."
 
-#: Bound on the comment / version text carried by the preview. The full
-#: arguments still run; the card says how much it does not show.
+#: The ONE bound the card owns: a version body (and the Markdown source
+#: kept beside an HTML one) can be far larger than a card, so it is an
+#: EXCERPT and the notice says exactly how many characters are not shown
+#: and that they cannot be inspected on the card. Every other bound is the
+#: server's own (:func:`preview_limits`), so a comment or reply the route
+#: accepts is always shown whole.
 PREVIEW_TEXT_MAX_CHARS = 20_000
-#: The INPUT limits of the routes being previewed (``VersionSubmit.title``
-#: 500, ``CommentCreate.title`` 200, a selector's ``exact`` 2 000, a version
-#: ``note`` 500): anything longer is refused by the run, so nothing a run
-#: would accept is cut here — and a cut is reported, never silent.
-_TITLE_MAX_CHARS = 500
-_QUOTE_MAX_CHARS = 2_000
-_NOTE_MAX_CHARS = 500
 #: A reply card names the thread it answers: its title, else the first
 #: words of its body, cut with an ellipsis.
 THREAD_LABEL_MAX_CHARS = 80
 #: A version's live-data bundle on the card: at most this many queries are
-#: listed (the rest counted), each SQL cut here and said to be cut. The raw
-#: ``command`` is truncated at 2 000 chars by both providers, so after a long
-#: document body it holds none of this — the card must carry it itself.
+#: listed (the rest counted), each SQL bounded at the bundle validator's own
+#: limit. The raw ``command`` is truncated at 2 000 chars by both providers,
+#: so after a long document body it holds none of this — the card must
+#: carry it itself.
 LIVE_DATA_MAX_QUERIES = 20
-QUERY_SQL_MAX_CHARS = 2_000
-#: A version's listing metadata (``summary`` 2 000 / at most 20 keywords of
-#: 40 chars are the route's own limits, ``src/artifacts/summaries.py``).
-SUMMARY_MAX_CHARS = 2_000
-KEYWORDS_MAX = 20
-#: A selector's ``prefix`` / ``suffix`` context, and the bound on the value
-#: of an argument the card has no rendering for (shown generically).
-_CONTEXT_MAX_CHARS = 500
+QUERY_SQL_MAX_CHARS = MAX_SQL_CHARS
+#: The bound on the value of an argument the card has no rendering for
+#: (shown generically) — the card's own, there is no route limit to mirror.
 EXTRA_VALUE_MAX_CHARS = 500
+
+_limits_cache: dict[str, dict[str, int]] = {}
+
+
+def _field_max_length(model: Any, field: str) -> int:
+    """A pydantic model field's ``max_length`` — the route's own bound."""
+    for meta in model.model_fields[field].metadata:
+        if hasattr(meta, "max_length"):
+            return int(meta.max_length)
+    raise LookupError(f"{model.__name__}.{field} has no max_length")
+
+
+def preview_limits(kind: str) -> dict[str, int]:
+    """The bounds the card cuts text at, per kind — each the SERVER'S OWN
+    validation limit (imported, never a number of its own), so the card can
+    neither cut what the run accepts nor promise what it refuses: a comment
+    or reply is shown whole up to what its route accepts; a version body is
+    the one excerpt (``PREVIEW_TEXT_MAX_CHARS``). Pinned to the constants
+    by ``tests/test_chat_approval_preview.py``."""
+    if kind not in _limits_cache:
+        from app.api.artifact_comments import _MAX_BODY_CHARS, CommentCreate, ReplyCreate
+        from app.api.artifacts import VersionSubmit
+        from src.artifacts.selectors import MAX_CONTEXT_CHARS, MAX_QUOTE_CHARS
+        from src.artifacts.summaries import MAX_KEYWORD_CHARS, MAX_KEYWORDS, MAX_SUMMARY_CHARS
+
+        _limits_cache.update(
+            {
+                "comment": {
+                    "body": _MAX_BODY_CHARS,
+                    "title": _field_max_length(CommentCreate, "title"),
+                    "quote": MAX_QUOTE_CHARS,
+                    "context": MAX_CONTEXT_CHARS,
+                },
+                "reply": {"body": _field_max_length(ReplyCreate, "body")},
+                "version": {
+                    "body": PREVIEW_TEXT_MAX_CHARS,
+                    "markdown_source": PREVIEW_TEXT_MAX_CHARS,
+                    "title": _field_max_length(VersionSubmit, "title"),
+                    "note": _field_max_length(VersionSubmit, "note"),
+                    "summary": MAX_SUMMARY_CHARS,
+                    "keywords": MAX_KEYWORDS,
+                    "keyword": MAX_KEYWORD_CHARS,
+                    "sql": MAX_SQL_CHARS,
+                },
+            }
+        )
+    return dict(_limits_cache[kind])
+
 
 #: THE RULE that ends "field X is not on the card": for each previewed tool
 #: the preview represents EVERY argument the tool accepts. These are the
@@ -426,13 +469,14 @@ def _live_data(args: dict, head_row: dict | None, readable: bool) -> dict | None
     return out
 
 
-def _keywords(value: Any) -> tuple[list[str], int]:
+def _keywords(value: Any, limit: int) -> tuple[list[str], int]:
     """The keyword list as the route would normalise it — strings, stripped,
-    non-empty — capped for the card; the rest counted."""
+    non-empty — capped at the route's own count for the card; the rest
+    counted."""
     if not isinstance(value, list):
         return [], 0
     words = [w.strip() for w in value if isinstance(w, str) and w.strip()]
-    return words[:KEYWORDS_MAX], max(0, len(words) - KEYWORDS_MAX)
+    return words[:limit], max(0, len(words) - limit)
 
 
 def _extra_arguments(args: dict, kind: str) -> list[dict]:
@@ -505,7 +549,9 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         "quote": None,
         "quote_truncated": False,
         "quote_prefix": None,
+        "quote_prefix_truncated": False,
         "quote_suffix": None,
+        "quote_suffix_truncated": False,
         "note": None,
         "markdown_source_provided": False,
         "markdown_source": None,
@@ -519,23 +565,49 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         "live_data": None,
         "design_system": None,
         "extra": _extra_arguments(args, kind),
+        # Arguments the TOOL drops before the write (the card previews the
+        # effective payload, built by the tool's own builder): said, never
+        # shown as published.
+        "ignored": [],
     }
+    limits = preview_limits(kind)
     if kind == "comment":
-        wanted = _int(args.get("version"))
+        # The EFFECTIVE payload, from the tool's own builder: without a
+        # quote the prefix/suffix context is not sent at all.
+        from app.api.mcp.foundation_tools import _artifact_comment_payload
+
+        def _str_arg(name: str, default: str = "") -> str:
+            value = args.get(name)
+            return value if isinstance(value, str) else default
+
+        payload = _artifact_comment_payload(
+            body=_str_arg("body"),
+            quote=args.get("quote") if isinstance(args.get("quote"), str) else None,
+            version=args.get("version"),
+            title=args.get("title"),
+            prefix=_str_arg("prefix"),
+            suffix=_str_arg("suffix"),
+        )
+        wanted = _int(payload.get("version"))
         preview["version"] = wanted if wanted is not None else head
-        preview["title"], preview["title_truncated"] = _text(args.get("title"), _TITLE_MAX_CHARS)
-        preview["body"], preview["body_truncated"] = _text(args.get("body"), PREVIEW_TEXT_MAX_CHARS)
-        preview["body_total_chars"] = len(args["body"]) if preview["body"] else None
+        preview["title"], preview["title_truncated"] = _text(payload.get("title"), limits["title"])
+        preview["body"], preview["body_truncated"] = _text(payload.get("body"), limits["body"])
+        preview["body_total_chars"] = len(payload["body"]) if preview["body"] else None
         preview["body_format"] = "markdown" if preview["body"] else None
-        preview["quote"], preview["quote_truncated"] = _text(args.get("quote"), _QUOTE_MAX_CHARS)
-        preview["quote_prefix"], _ = _text(args.get("prefix"), _CONTEXT_MAX_CHARS)
-        preview["quote_suffix"], _ = _text(args.get("suffix"), _CONTEXT_MAX_CHARS)
+        selector = payload.get("selector") or {}
+        preview["quote"], preview["quote_truncated"] = _text(selector.get("exact"), limits["quote"])
+        preview["quote_prefix"], preview["quote_prefix_truncated"] = _text(selector.get("prefix"), limits["context"])
+        preview["quote_suffix"], preview["quote_suffix_truncated"] = _text(selector.get("suffix"), limits["context"])
+        if not selector:
+            for name in ("prefix", "suffix"):
+                if isinstance(args.get(name), str) and args[name]:
+                    preview["ignored"].append({"name": name, "reason": "no quote to anchor to"})
     elif kind == "reply":
         preview["version"] = head
-        preview["thread_id"], _ = _text(args.get("thread_id"), _TITLE_MAX_CHARS)
+        preview["thread_id"], _ = _text(args.get("thread_id"), EXTRA_VALUE_MAX_CHARS)
         if artifact and preview["thread_id"]:
             preview["thread_label"] = _thread_label(_load_thread(artifact, user, level, preview["thread_id"]))
-        preview["body"], preview["body_truncated"] = _text(args.get("body"), PREVIEW_TEXT_MAX_CHARS)
+        preview["body"], preview["body_truncated"] = _text(args.get("body"), limits["body"])
         preview["body_total_chars"] = len(args["body"]) if preview["body"] else None
         preview["body_format"] = "markdown" if preview["body"] else None
     elif kind == "version":
@@ -548,34 +620,44 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         preview["base_version"] = _int(args.get("base_version"))
         if preview["base_version"] is not None and head is not None:
             preview["base_stale"] = preview["base_version"] != head
-        preview["note"], _ = _text(args.get("note"), _NOTE_MAX_CHARS)
-        preview["title"], preview["title_truncated"] = _text(args.get("title"), _TITLE_MAX_CHARS)
+        preview["note"], _ = _text(args.get("note"), limits["note"])
+        preview["title"], preview["title_truncated"] = _text(args.get("title"), limits["title"])
         # Compared only against a title the session may read AND only when a
         # new title is given; otherwise "unknown" (None), never a verdict
         # computed from a private title.
         if preview["title"] and artifact and artifact.get("title"):
             preview["title_changed"] = preview["title"] != str(artifact["title"])
-        # Preview what is PUBLISHED. `html` is the page readers get; its
-        # `markdown_source`, when sent, is kept alongside and is what the
-        # Markdown export returns verbatim — so it is shown as its own
-        # bounded block, never just "a source is kept" (a long HTML body
-        # pushes it out of the truncated `command`). `markdown` alone is
-        # rendered by the service. HTML is flagged so the client shows it
-        # as text, never rendered.
+        # Preview what is PUBLISHED — the EFFECTIVE payload from the tool's
+        # own builder, which sends `markdown_source` only beside `html`: for
+        # a Markdown update the retained source is the body itself and the
+        # argument is dropped, so the card says "ignored" rather than
+        # promising an export that never publishes. `html` is the page
+        # readers get; its `markdown_source` is what the Markdown export
+        # returns verbatim, shown as its own bounded block. HTML is flagged
+        # so the client shows it as text, never rendered.
+        from app.api.mcp.foundation_tools import _artifact_content_payload
+
+        def _str(name: str) -> str | None:
+            value = args.get(name)
+            return value if isinstance(value, str) else None
+
+        payload = _artifact_content_payload(_str("html"), _str("markdown"), _str("markdown_source"))
         content = None
         fmt = None
-        if isinstance(args.get("html"), str) and args["html"]:
-            content, fmt = args["html"], "html"
-        elif isinstance(args.get("markdown"), str) and args["markdown"]:
-            content, fmt = args["markdown"], "markdown"
-        source = args.get("markdown_source")
+        if payload.get("html"):
+            content, fmt = payload["html"], "html"
+        elif payload.get("markdown"):
+            content, fmt = payload["markdown"], "markdown"
+        source = payload.get("markdown_source")
         if isinstance(source, str) and source and source != content:
             preview["markdown_source_provided"] = True
-            preview["markdown_source"], preview["markdown_source_truncated"] = _text(source, PREVIEW_TEXT_MAX_CHARS)
+            preview["markdown_source"], preview["markdown_source_truncated"] = _text(source, limits["markdown_source"])
             preview["markdown_source_total_chars"] = len(source)
-        preview["summary"], preview["summary_truncated"] = _text(args.get("summary"), SUMMARY_MAX_CHARS)
-        preview["keywords"], preview["keywords_omitted"] = _keywords(args.get("keywords"))
-        preview["body"], preview["body_truncated"] = _text(content, PREVIEW_TEXT_MAX_CHARS)
+        if _str("markdown_source") is not None and "markdown_source" not in payload:
+            preview["ignored"].append({"name": "markdown_source", "reason": "not used for a Markdown version"})
+        preview["summary"], preview["summary_truncated"] = _text(args.get("summary"), limits["summary"])
+        preview["keywords"], preview["keywords_omitted"] = _keywords(args.get("keywords"), limits["keywords"])
+        preview["body"], preview["body_truncated"] = _text(content, limits["body"])
         preview["body_total_chars"] = len(content) if preview["body"] else None
         preview["body_format"] = fmt if preview["body"] else None
         head_row = _head_version_row(str(artifact["id"]), head) if artifact else None
@@ -658,16 +740,15 @@ __all__ = [
     "ENGINE_MCP_SERVER",
     "EXTRA_VALUE_MAX_CHARS",
     "GENERIC_ARGUMENTS",
-    "KEYWORDS_MAX",
     "LIVE_DATA_MAX_QUERIES",
     "PREVIEWED_ARGUMENTS",
     "PREVIEW_TEXT_MAX_CHARS",
     "QUERY_SQL_MAX_CHARS",
-    "SUMMARY_MAX_CHARS",
     "THREAD_LABEL_MAX_CHARS",
     "artifact_write_kind",
     "attach_artifact_preview",
     "bare_tool_name",
     "build_artifact_preview",
     "lookup_principal",
+    "preview_limits",
 ]

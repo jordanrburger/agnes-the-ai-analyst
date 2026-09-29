@@ -411,7 +411,8 @@ def test_truncated_body_says_how_much_cannot_be_previewed():
     )
     assert res["t"]["truncated"] is True
     assert res["t"]["truncatedNotice"] == (
-        "The comment is longer than shown here; the remaining 20,045 characters cannot be previewed."
+        "The comment is longer than shown here; the remaining 20,045 characters are not shown and cannot be "
+        "inspected on this card."
     )
     assert res["whole"]["truncatedNotice"] is None
     src = _read(COMPONENT)
@@ -955,7 +956,8 @@ def test_markdown_source_listing_context_and_generic_arguments_are_described():
     full = res["full"]
     assert full["markdownSource"] == "# Different budget"
     assert full["markdownSourceNote"] == (
-        "The Markdown export is longer than shown here; the remaining 24,982 characters cannot be previewed."
+        "The Markdown export is longer than shown here; the remaining 24,982 characters are not shown and cannot "
+        "be inspected on this card."
     )
     assert full["listing"] == "Listing: summary “Internal draft” · keywords budget, q3"
     assert full["listingNote"] is None
@@ -965,6 +967,14 @@ def test_markdown_source_listing_context_and_generic_arguments_are_described():
     assert cut["listingNote"] == "The summary is longer than shown here, and 3 more keywords are not shown."
     assert cut["extras"] == ["Also sets blob: xxxxxxxxxx… (cut)"]
     assert res["none"]["listing"] is None and res["none"]["extras"] == [] and res["none"]["markdownSource"] is None
+    ignored = _describe(
+        {
+            "one": _version(ignored=[{"name": "markdown_source", "reason": "not used for a Markdown version"}]),
+            "none": _version(ignored=[]),
+        }
+    )
+    assert ignored["one"]["ignored"] == ["Ignored: markdown_source (not used for a Markdown version)."]
+    assert ignored["none"]["ignored"] == []
     assert res["comment"]["quoteContext"] == "Found after “Note that ” and before “ is wrong”."
     assert res["full"]["quoteContext"] is None
 
@@ -980,6 +990,7 @@ def test_render_puts_the_markdown_source_listing_and_generic_lines_in_text_nodes
         summary="Sum " + hostile,
         keywords=[hostile],
         extra=[{"name": "flag " + hostile, "value": "val " + hostile, "truncated": False}],
+        ignored=[{"name": "prefix " + hostile, "reason": "no quote to anchor to"}],
     )
     script = (
         _DOM_STUB
@@ -999,5 +1010,6 @@ def test_render_puts_the_markdown_source_listing_and_generic_lines_in_text_nodes
     assert "Markdown export" in res["strings"]
     assert any(s.startswith("Listing: summary “Sum ") and hostile in s for s in res["strings"])
     assert any(s.startswith("Also sets flag ") and ("val " + hostile) in s for s in res["strings"])
+    assert ("Ignored: prefix " + hostile + " (no quote to anchor to).") in res["strings"]
     assert "cloud-chat-approval-preview-source" in res["classes"]
     assert ".cloud-chat-approval-preview-source" in _read(CHAT_CSS) and ".ask-preview-source" in _read(ASK_HTML)

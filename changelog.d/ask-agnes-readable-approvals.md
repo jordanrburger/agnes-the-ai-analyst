@@ -21,7 +21,13 @@
   listing summary and keywords, a passage comment's surrounding text, and
   any argument the card has no wording for as "Also sets <name>: <value>" —
   nothing is left to the truncated raw call. A guard test holds the card to
-  each tool's full parameter list. The header copy reads "Nothing is posted
+  each tool's full parameter list. The card previews what the tool actually
+  sends, not its raw arguments — a Markdown source sent with a Markdown body
+  is dropped by the tool and the card says so ("Ignored: …") instead of
+  promising it as the export — and it cuts text only at the server's own
+  limits, so every comment or reply the server accepts is shown whole; a
+  version body is an excerpt and the notice says exactly how many characters
+  are not shown. The header copy reads "Nothing is posted
   until you allow it."; other tools keep their card unchanged, and so do the
   buttons and "Allow for session". The artifact companion draws the same card.
   Only these three writes are previewed — a share, password, trash or purge
