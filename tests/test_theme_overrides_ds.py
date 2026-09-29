@@ -131,6 +131,38 @@ class TestThemeCssOverridesMapping:
         monkeypatch.setattr(ic, "_instance_config", {"theme": {"primary": primary}})
         assert get_theme_css_overrides()["--ds-primary-ink"] == ink
 
+    def test_light_operator_primary_gets_a_hover_its_dark_label_reads_on(self, monkeypatch):
+        """A dark label on a light primary would sit on the stock hover fill,
+        which is dark; without an operator `primary_dark` the hover becomes a
+        slightly darkened operator primary instead."""
+        import app.instance_config as ic
+
+        monkeypatch.setattr(ic, "_instance_config", {"theme": {"primary": "#ffd000"}})
+        overrides = get_theme_css_overrides()
+        assert overrides["--ds-primary-ink"] == "#0c1224"
+        derived = "color-mix(in srgb, #ffd000 90%, #000000)"
+        assert overrides["--ds-primary-dark"] == overrides["--primary-dark"] == derived
+
+    def test_white_label_leaves_the_stock_hover_alone(self, monkeypatch):
+        import app.instance_config as ic
+
+        monkeypatch.setattr(ic, "_instance_config", {"theme": {"primary": "#143366"}})
+        assert "--ds-primary-dark" not in get_theme_css_overrides()
+
+    def test_operator_primary_dark_counts_toward_the_label(self, monkeypatch):
+        """With both fills set, the label must read on the worse of the two,
+        and the operator's hover is kept as written."""
+        import app.instance_config as ic
+
+        monkeypatch.setattr(
+            ic, "_instance_config", {"theme": {"primary": "#ffd000", "primary_dark": "#1a1a1a"}}
+        )
+        overrides = get_theme_css_overrides()
+        assert overrides["--ds-primary-dark"] == "#1a1a1a"
+        # dark label on #1a1a1a is ~1.1:1, white on #ffd000 ~1.5:1: white's
+        # worst case wins, rather than a label unreadable on hover.
+        assert overrides["--ds-primary-ink"] == "#ffffff"
+
     def test_legacy_only_keys_have_no_ds_counterpart(self, monkeypatch):
         """`radius` and `font_primary` stay legacy-only — no single clean
         `--ds-*` token exists for either (see `THEME_CSS_VAR_MAP`)."""
