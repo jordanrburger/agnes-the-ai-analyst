@@ -43,10 +43,16 @@ action and tells you.
 If your connection drops while you send, the message is marked **Not sent**
 with a **Resend** button, so nothing you typed is lost. A message
 {{ brand }} refuses before it is sent — an attached artifact you cannot
-read, for example — comes straight back into the message box with its
-attachments; if you had already started typing the next one, it is marked
-**Not sent** with a **Restore** button instead, so you can put it back into
-the box when you are ready, or **Discard** it. When you send into a
+read, for example — is marked **Not sent** with a **Restore** button: press
+it to put the message, its attachments and its artifacts back into the box,
+edit it and send again, or **Discard** it. Nothing is moved into the box
+until you say so, so a message you are already typing is never mixed up
+with it; if the attachments would not fit beside the ones you have staged
+(five artifacts or eight files per message), remove some first and press
+Restore again. If {{ brand }} could not be reached before your message left
+at all, its artifacts come back to the box even when you had staged others
+meanwhile — nothing is dropped; the strip then says, for example, "6 of 5 —
+remove one to send", and Send waits until you are back under five. When you send into a
 conversation that is still reconnecting, your text stays in the message box,
 dimmed, until the connection is back; if it does not come back, or you open
 another conversation meanwhile, the text is still there to send again. What you
@@ -109,8 +115,9 @@ link. Each pick becomes a chip above the message box — remove one with its
 ×. When you send, {{ brand }} reads the attached documents before answering,
 and the conversation shows the chips with your question. A chip you cannot
 actually read (a link someone forwarded without sharing the artifact with
-you, for example) is refused: the message is not sent, and comes back into
-the message box with its chips so you can drop that one and send again.
+you, for example) is refused: the message is marked **Not sent** with a
+**Restore** button, so you can put it back into the box, drop that chip and
+send again.
 This works in any web chat, including a conversation opened from an
 artifact.
 
@@ -132,11 +139,19 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   the conversation. A diagram can be expanded, its source copied, or
   downloaded as an SVG image.
 - **As a file:** spreadsheets, CSV exports, Word documents, slide decks and
-  PDFs go to the conversation's **Files** panel. The panel opens by itself
-  when a new file arrives, and you can reopen it with the **Files** button
-  at the top of the conversation. From there you can **Preview** a file,
-  **Download** it, or **Save to Library** so you keep it after the
-  conversation.
+  PDFs appear as a file chip under the answer that made them, with
+  **Download** and **Save to Library** (so you keep it after the
+  conversation). When you come back to a conversation, the chips return on
+  the answers that name their files. Every file of the conversation, named or
+  not, is in the **Files** panel, opened with the **Files** button at the top
+  of the conversation, where you can **Preview** a file too.
+- **As slides:** a PowerPoint deck opens by itself in a pane next to the
+  conversation, showing the slides. Click a slide to enlarge it, use the
+  arrow keys to page, and **Present** for full screen; Esc steps back. If
+  you close the pane, that deck stays closed, but the next deck still opens.
+  Reopen a deck any time by clicking its name in the chip. When a
+  conversation has several decks, switch between them in the pane's title.
+  On a phone the pane opens only when you tap the deck.
 - **As a published page:** if your instance has Artifacts turned on, an
   HTML or Markdown file in the Files panel also has a **Publish** action that
   turns it into a page with its own link. See

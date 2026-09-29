@@ -22,6 +22,7 @@ from fastapi.testclient import TestClient
 from app.auth.jwt import create_access_token
 from app.chat import structured_output
 from app.chat.structured_output import response_format_error, schema_directive, validate
+from src import schema_evaluation
 
 # ---------------------------------------------------------------------------
 # structured_output.validate / schema_directive — pure unit tests
@@ -52,7 +53,7 @@ def test_validate_tolerates_fenced_json_block():
 
 def test_validate_tolerates_fenced_block_without_json_tag():
     answer = '```\n{"name": "Ada", "age": 30}\n```'
-    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    ok, parsed, _err = validate(answer, _RESPONSE_FORMAT)
     assert ok is True
     assert parsed == {"name": "Ada", "age": 30}
 
@@ -154,7 +155,7 @@ def _patch_run_one_shot(monkeypatch, *, chat_id="chat-1", answer="hi there", tim
             calls.append({"user_email": user_email, "agent_id": agent_id, "prompt": prompt, "timeout_s": timeout_s})
         return {"chat_id": chat_id, "answer": answer, "timed_out": timed_out}
 
-    import app.api.agent_runtime as agent_runtime
+    from app.api import agent_runtime
 
     monkeypatch.setattr(agent_runtime, "run_one_shot", _fake_run_one_shot)
     monkeypatch.setattr(agent_runtime, "get_current_chat_manager", lambda: object())
@@ -418,7 +419,7 @@ def test_422_schema_validation_failure_is_idempotency_replayed_without_rerun(env
 def test_background_job_schema_violation_fails_job_with_structured_error(env, monkeypatch):
     import asyncio
 
-    import app.chat.headless as headless
+    from app.chat import headless
 
     async def _fake_run_one_shot(manager, *, user_email, agent_id, prompt, timeout_s, **_kwargs):
         return {"chat_id": "chat-bg-bad", "answer": '{"name": "Ada"}', "timed_out": False}
@@ -476,7 +477,7 @@ def test_background_job_timed_out_answer_skips_schema_validation(env, monkeypatc
     the final (non-timed-out) leg is schema-validated."""
     import asyncio
 
-    import app.chat.headless as headless
+    from app.chat import headless
 
     async def _fake_run_one_shot(manager, *, user_email, agent_id, prompt, timeout_s, **_kwargs):
         return {"chat_id": "chat-bg-slow", "answer": "", "timed_out": True}
@@ -691,7 +692,7 @@ def test_validate_refuses_an_answer_nested_too_deeply_to_store(depth):
 
 
 def test_validate_accepts_an_answer_nested_up_to_the_limit():
-    ok, parsed, err = validate("[" * 100 + "]" * 100, {"type": "json_schema", "schema": {}})
+    ok, _parsed, err = validate("[" * 100 + "]" * 100, {"type": "json_schema", "schema": {}})
     assert ok and err is None
 
 
@@ -722,23 +723,25 @@ def test_validate_still_accepts_ordinary_floats():
 # per extra character (Python 3.12, measured): `^(a+)+$` against N 'a's and a '!'
 # takes ~6 s at N=28, ~25 s at 30, ~100 s at 32 and hours at 40. A worker thread
 # does not help, because `re` holds the GIL for the whole match, so `validate()`
-# evaluates the schema in a killable child process under a wall-clock bound.
+# evaluates the schema in a killable child process under a bound on its CPU time
+# (a wall-clock bound would move with the host's load; the wall clock is a backstop).
 
 _CATASTROPHIC_FORMAT = {
     "type": "json_schema",
     "schema": {"type": "string", "pattern": "^(a+)+$"},
 }
 _NEAR_MATCH = json.dumps("a" * 32 + "!")
-#: What the tests shrink the evaluator's bound to, and how long a bounded call may
-#: then take: the bound, plus starting and killing a child, plus a loaded runner.
-#: Unbounded, every call below runs for minutes.
+#: What the tests shrink the evaluator's CPU bound to, and how long a bounded call may
+#: then take in WALL time: two seconds of CPU are two seconds only on an idle host, so this
+#: allows for a runner that gives the child a fraction of a core. Unbounded, every call
+#: below runs for minutes.
 _TEST_BOUND_S = 2
-_TEST_BUDGET_S = 15
+_TEST_BUDGET_S = 40
 
 
 @pytest.fixture
 def short_evaluation_bound(monkeypatch):
-    monkeypatch.setattr(structured_output, "_EVALUATION_TIMEOUT_S", _TEST_BOUND_S)
+    monkeypatch.setattr(schema_evaluation, "EVALUATION_CPU_S", _TEST_BOUND_S)
 
 
 def _fan_out_format(depth: int) -> dict:
@@ -897,7 +900,7 @@ def test_validate_never_fetches_a_reference_to_a_url():
 
 @pytest.fixture
 def no_retry_pause(monkeypatch):
-    monkeypatch.setattr(structured_output, "_EVALUATION_RETRY_PAUSE_S", 0)
+    monkeypatch.setattr(schema_evaluation, "_EVALUATION_RETRY_PAUSE_S", 0)
 
 
 def test_validate_raises_evaluator_unavailable_when_the_child_keeps_failing(monkeypatch, no_retry_pause):
@@ -914,10 +917,10 @@ def test_validate_raises_evaluator_unavailable_when_the_child_keeps_failing(monk
         attempts.append(1)
         raise SubprocessJobError("subprocess exited 1", exit_code=1)
 
-    monkeypatch.setattr(structured_output, "run_subprocess_job", _boom)
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", _boom)
     with pytest.raises(structured_output.EvaluatorUnavailable):
         validate('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT)
-    assert len(attempts) == structured_output._EVALUATION_ATTEMPTS
+    assert len(attempts) == schema_evaluation._EVALUATION_ATTEMPTS
 
 
 def test_validate_retries_an_evaluator_that_fails_once(monkeypatch, no_retry_pause):
@@ -931,7 +934,7 @@ def test_validate_retries_an_evaluator_that_fails_once(monkeypatch, no_retry_pau
             raise OSError(11, "Resource temporarily unavailable")
         return {"verdict": "ok", "message": ""}
 
-    monkeypatch.setattr(structured_output, "run_subprocess_job", _flaky)
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", _flaky)
     ok, parsed, err = validate('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT)
     assert ok and err is None and parsed == {"name": "Ada", "age": 30}
     assert len(calls) == 2
@@ -947,7 +950,7 @@ def test_validate_does_not_retry_a_child_killed_by_a_signal(monkeypatch, no_retr
         attempts.append(1)
         raise SubprocessJobError("subprocess exited -9", exit_code=-9)
 
-    monkeypatch.setattr(structured_output, "run_subprocess_job", _killed)
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", _killed)
     with pytest.raises(structured_output.EvaluatorUnavailable):
         validate('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT)
     assert len(attempts) == 1
@@ -963,7 +966,7 @@ def test_validate_does_not_retry_a_timeout_and_it_stays_a_verdict(monkeypatch, n
         attempts.append(1)
         raise SubprocessJobError("subprocess timed out after 5s", exit_code=None)
 
-    monkeypatch.setattr(structured_output, "run_subprocess_job", _slow)
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", _slow)
     ok, parsed, err = validate('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT)
     assert ok is False and parsed is None and "did not finish within" in err
     assert len(attempts) == 1
@@ -1003,7 +1006,7 @@ def test_validate_raises_evaluator_unavailable_when_the_child_cannot_start(monke
     def _cannot_fork(*args, **kwargs):
         raise OSError(11, "Resource temporarily unavailable")
 
-    monkeypatch.setattr(structured_output, "run_subprocess_job", _cannot_fork)
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", _cannot_fork)
     with pytest.raises(structured_output.EvaluatorUnavailable) as raised:
         validate('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT)
     # The OS's own words can carry a server path; they stay in the log, not in what callers show.
@@ -1015,7 +1018,7 @@ def test_validate_raises_evaluator_unavailable_when_the_child_cannot_start(monke
 def test_validate_raises_evaluator_unavailable_on_a_reply_it_does_not_recognise(monkeypatch, reply):
     """Only an explicit `ok` lets an answer through, and a reply nobody wrote means the
     evaluator is broken: no verdict about the schema can be read out of it."""
-    monkeypatch.setattr(structured_output, "run_subprocess_job", lambda *args, **kwargs: reply)
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", lambda *args, **kwargs: reply)
     with pytest.raises(structured_output.EvaluatorUnavailable):
         validate('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT)
 
@@ -1207,7 +1210,7 @@ def test_validate_async_passes_a_request_without_a_schema_straight_through(monke
         def submit(self, *args, **kwargs):
             raise AssertionError("no schema was asked for, so nothing may be submitted")
 
-    monkeypatch.setattr(structured_output, "_evaluation_pool", _Poisoned())
+    monkeypatch.setattr(schema_evaluation, "_evaluation_pool", _Poisoned())
     assert asyncio.run(structured_output.validate_async("anything", response_format)) == (True, None, None)
 
 
@@ -1246,7 +1249,7 @@ def test_validate_async_never_runs_more_children_than_the_pool_allows(monkeypatc
             running -= 1
         return {"verdict": "ok", "message": ""}
 
-    monkeypatch.setattr(structured_output, "run_subprocess_job", _child)
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", _child)
 
     async def _drive():
         return await asyncio.gather(
@@ -1260,29 +1263,33 @@ def test_validate_async_never_runs_more_children_than_the_pool_allows(monkeypatc
     assert 2 <= peak <= 4
 
 
-def test_the_default_bound_is_a_few_seconds_and_is_what_the_runner_is_given(monkeypatch):
+def test_the_default_bounds_are_a_few_cpu_seconds_and_are_what_the_child_and_the_runner_are_given(monkeypatch):
     """Every other test shrinks the bound to 2 s, so none of them would notice the real one
-    growing to an hour, or no longer reaching the runner at all."""
+    growing to an hour, or no longer reaching the child at all. The CPU seconds go to the worker
+    in the payload (which is what holds the child to them); the runner gets the wall-clock backstop."""
     seen = {}
 
     def _runner(module, args, *, timeout_sec, **kwargs):
+        seen["cpu_seconds"] = args["cpu_seconds"]
         seen["timeout_sec"] = timeout_sec
         return {"verdict": "ok", "message": ""}
 
-    monkeypatch.setattr(structured_output, "run_subprocess_job", _runner)
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", _runner)
     ok, _, _ = validate('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT)
 
     assert ok
-    assert seen["timeout_sec"] == structured_output._EVALUATION_TIMEOUT_S
-    assert 1 <= structured_output._EVALUATION_TIMEOUT_S <= 10
+    assert seen["cpu_seconds"] == schema_evaluation.EVALUATION_CPU_S
+    assert seen["timeout_sec"] == schema_evaluation.EVALUATION_WALL_CLOCK_S
+    assert 1 <= schema_evaluation.EVALUATION_CPU_S <= 10
 
 
-def test_the_workers_cpu_backstop_outlasts_the_wall_clock_bound():
-    """`RLIMIT_CPU` is for a child whose parent died; it must never fire before the
-    parent's own bound would, or a slow but legitimate evaluation would be killed."""
+def test_the_workers_cpu_ceiling_admits_the_bound_the_parent_asks_for():
+    """`RLIMIT_CPU` is what stops the child now, and what the worker holds itself to is what the
+    parent asks for, up to a ceiling (which is also what an orphaned child is held to). A bound
+    above the ceiling would be silently cut to it."""
     from src import _schema_eval_worker
 
-    assert _schema_eval_worker._CPU_LIMIT_SECONDS >= 2 * structured_output._EVALUATION_TIMEOUT_S
+    assert _schema_eval_worker._CPU_LIMIT_SECONDS >= schema_evaluation.EVALUATION_CPU_S
 
 
 _DRAFT_3 = "http://json-schema.org/draft-03/schema#"
@@ -1374,14 +1381,14 @@ def test_validate_async_turns_a_burst_away_instead_of_queueing_without_bound(mon
     import asyncio
     import threading
 
-    monkeypatch.setattr(structured_output, "_EVALUATION_ADMISSION_LIMIT", 3)
+    monkeypatch.setattr(schema_evaluation, "_EVALUATION_ADMISSION_LIMIT", 3)
     release = threading.Event()
 
     def _child(*args, **kwargs):
         release.wait(10)
         return {"verdict": "ok", "message": ""}
 
-    monkeypatch.setattr(structured_output, "run_subprocess_job", _child)
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", _child)
     answer = '{"name": "Ada", "age": 30}'
 
     async def _drive():
@@ -1397,7 +1404,7 @@ def test_validate_async_turns_a_burst_away_instead_of_queueing_without_bound(mon
 
     results, after = asyncio.run(_drive())
     assert all(ok for ok, _, _ in results) and after[0]
-    assert structured_output._evaluations_held == 0
+    assert schema_evaluation._evaluations_held == 0
 
 
 def test_validate_async_frees_its_slot_when_the_awaiting_request_is_cancelled(monkeypatch):
@@ -1414,7 +1421,7 @@ def test_validate_async_frees_its_slot_when_the_awaiting_request_is_cancelled(mo
         release.wait(10)
         return {"verdict": "ok", "message": ""}
 
-    monkeypatch.setattr(structured_output, "run_subprocess_job", _child)
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", _child)
 
     async def _drive():
         task = asyncio.ensure_future(structured_output.validate_async('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT))
@@ -1423,14 +1430,14 @@ def test_validate_async_frees_its_slot_when_the_awaiting_request_is_cancelled(mo
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        held_while_running = structured_output._evaluations_held
+        held_while_running = schema_evaluation._evaluations_held
         release.set()
         await asyncio.sleep(0.3)
         return held_while_running
 
     held_while_running = asyncio.run(_drive())
     assert held_while_running == 1
-    assert structured_output._evaluations_held == 0
+    assert schema_evaluation._evaluations_held == 0
 
 
 def test_validate_async_drops_a_request_cancelled_before_its_evaluation_started(monkeypatch):
@@ -1447,31 +1454,31 @@ def test_validate_async_drops_a_request_cancelled_before_its_evaluation_started(
         release.wait(10)
         return {"verdict": "ok", "message": ""}
 
-    monkeypatch.setattr(structured_output, "run_subprocess_job", _child)
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", _child)
     answer = '{"name": "Ada", "age": 30}'
 
     async def _drive():
         running = [
             asyncio.ensure_future(structured_output.validate_async(answer, _RESPONSE_FORMAT))
-            for _ in range(structured_output._EVALUATION_WORKERS)
+            for _ in range(schema_evaluation._EVALUATION_WORKERS)
         ]
         await asyncio.sleep(0.2)
         queued = asyncio.ensure_future(structured_output.validate_async(answer, _RESPONSE_FORMAT))
         await asyncio.sleep(0.1)
-        held_before = structured_output._evaluations_held
+        held_before = schema_evaluation._evaluations_held
         queued.cancel()
         with pytest.raises(asyncio.CancelledError):
             await queued
-        held_after = structured_output._evaluations_held
+        held_after = schema_evaluation._evaluations_held
         release.set()
         await asyncio.gather(*running)
         return held_before, held_after
 
     held_before, held_after = asyncio.run(_drive())
-    assert held_before == structured_output._EVALUATION_WORKERS + 1
-    assert held_after == structured_output._EVALUATION_WORKERS  # the queued one gave its slot back at once
-    assert len(started) == structured_output._EVALUATION_WORKERS  # and never started a child
-    assert structured_output._evaluations_held == 0
+    assert held_before == schema_evaluation._EVALUATION_WORKERS + 1
+    assert held_after == schema_evaluation._EVALUATION_WORKERS  # the queued one gave its slot back at once
+    assert len(started) == schema_evaluation._EVALUATION_WORKERS  # and never started a child
+    assert schema_evaluation._evaluations_held == 0
 
 
 def test_responses_an_evaluator_that_fails_is_a_503_that_keeps_the_paid_answer(env, monkeypatch, no_retry_pause):
@@ -1489,7 +1496,7 @@ def test_responses_an_evaluator_that_fails_is_a_503_that_keeps_the_paid_answer(e
     def _down(*args, **kwargs):
         raise SubprocessJobError("subprocess exited 1", exit_code=1)
 
-    monkeypatch.setattr(structured_output, "run_subprocess_job", _down)
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", _down)
 
     headers = {**_auth(env["owner_token"]), "Idempotency-Key": "evaluator-down"}
     payload = {"input": "give me a person", "response_format": _RESPONSE_FORMAT}
@@ -1601,7 +1608,7 @@ def test_background_job_evaluator_outage_fails_the_job_under_its_own_code_and_ke
     def _down(*args, **kwargs):
         raise SubprocessJobError("subprocess exited 1", exit_code=1)
 
-    monkeypatch.setattr(structured_output, "run_subprocess_job", _down)
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", _down)
 
     from app.worker.kinds import _run_agent_response
 

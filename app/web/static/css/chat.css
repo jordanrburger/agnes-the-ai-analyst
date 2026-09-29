@@ -754,79 +754,21 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   font-size: 0.85em;
 }
 .msg-unsent__label { font-weight: 600; }
+/* A Restore that could not go through says why, on the row. */
+.msg-unsent__note { color: var(--ds-accent-warn-ink); }
+/* The artifact strip over its cap (a restore that dropped nothing): the sentence that says what to remove. */
+.cloud-chat-artifact-overcap { color: var(--ds-accent-warn-ink); font-size: 0.85em; align-self: center; }
 
-.msg-body :first-child { margin-top: 0; }
-.msg-body :last-child  { margin-bottom: 0; }
-/* 6px against a 23px line box read as one continuous slab — paragraph breaks
-   were nearly invisible, so a multi-paragraph answer had no place for the eye
-   to rest. */
-.msg-body p { margin: 8px 0; }
-
-/* Markdown lists. The global reset zeroes list padding; with the default
-   list-style-position: outside that renders the markers in the negative
-   margin, where the bubble's padding clips them — multi-digit ordered
-   markers ("10.", "11.") visibly overflow the left edge. Restore an indent
-   wide enough for two-digit markers so they sit inside the bubble. */
-.msg-body ol,
-.msg-body ul { margin: 8px 0; padding-left: 1.8em; }
-.msg-body li { margin: 3px 0; }
-.msg-body li > ul,
-.msg-body li > ol { margin: 3px 0; }
-
-/* ---- Markdown typography inside an answer ------------------------------
-   An answer that arrives as a DOCUMENT — headings, steps, code, a table —
-   had no rules of its own here, so it fell through to the browser's
-   defaults: `h1` at 2em (30px against a 15px body) and `h2` at 1.5em, both
-   with the app reset's margin zeroed. Big enough to shout, with no space to
-   group anything, which is the specific way it was hard to scan — size
-   signal and no structure signal.
-
-   Two corrections. The SCALE comes down to reading sizes: this is a reply in
-   a conversation, not a page, and it is never competing with a page title
-   for the top of the screen. And every heading now carries far more space
-   ABOVE it than below — that asymmetry is what makes a heading read as
-   belonging to the block it introduces rather than floating between two. */
-.msg-body h1,
-.msg-body h2,
-.msg-body h3,
-.msg-body h4,
-.msg-body h5,
-.msg-body h6 {
-  font-weight: var(--font-semibold);
-  line-height: 1.35;
-  color: var(--ds-text-primary);
-}
-.msg-body h1 { margin: 20px 0 8px; font-size: var(--text-lg); }
-.msg-body h2 { margin: 20px 0 6px; font-size: var(--text-md); }
-.msg-body h3,
-.msg-body h4,
-.msg-body h5,
-.msg-body h6 { margin: 16px 0 4px; font-size: inherit; }
-/* Back-to-back headings are one unit — a section title over its subtitle —
-   so the lower one drops the gap it would otherwise open. */
-.msg-body h1 + h2,
-.msg-body h2 + h3,
-.msg-body h3 + h4 { margin-top: 8px; }
+/* The generic markdown typography of an answer (.msg-body paragraphs, lists,
+   headings, table, hr, blockquote, inline code) lives in markdown.css, shared
+   with the builder previews. What follows here is chat-only. */
 
 /* Blocks that are not prose get more room than a paragraph: they are objects
    in the flow, and reading resumes after them. The code block's own margin
    lives with the shared `pre.code-block-wrap` rule further down (same
    specificity as anything written here, and later in the file, so it wins —
    changed there rather than out-specified here). */
-.msg-body .cloud-chat-table-wrap,
-.msg-body table { margin: var(--space-3) 0; }
-
-.msg-body hr {
-  margin: 20px 0;
-  border: 0;
-  border-top: 1px solid var(--ds-border);
-}
-.msg-body blockquote {
-  margin: 10px 0;
-  padding: 2px 0 2px var(--space-3);
-  border-left: 2px solid var(--ds-border);
-  color: var(--ds-text-secondary);
-}
+.msg-body .cloud-chat-table-wrap { margin: var(--space-3) 0; }
 
 /* Streaming caret — anchored at the cursor position of the body so it
    actually sits where new tokens land. */
@@ -1776,8 +1718,9 @@ pre.code-block-wrap code .hljs-deletion {
 }
 .msg-regenerate svg { width: 12px; height: 12px; }
 
-/* Inline code (single backticks) stays mint-chip per system.md. */
-.msg-body :not(pre) > code,
+/* Inline code (single backticks) stays mint-chip per system.md. The
+   `.msg-body` half of this rule lives in markdown.css; a tool card's
+   <details> is chat-only chrome, so its copy stays here. */
 .cloud-chat-messages details :not(pre) > code {
   background: var(--ds-primary-light);
   color: var(--ds-primary-dark);
@@ -4207,6 +4150,29 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   white-space: nowrap;
 }
 .cloud-chat-file-chip-action:hover { text-decoration: underline; }
+/* A deck's name opens its slides (chat.js buildFileChip): a button that
+   still reads as the chip's label, with the link cue on hover. */
+button.cloud-chat-file-chip-open {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-weight: var(--font-semibold);
+  text-align: start;
+  cursor: pointer;
+}
+button.cloud-chat-file-chip-open:hover { color: var(--ds-primary); text-decoration: underline; }
+button.cloud-chat-file-chip-open:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+/* The deck the pane is showing: the chip says so, so the reader can tell
+   which of several decks is open and where it came from. */
+.cloud-chat-file-chip.is-previewing {
+  border-color: var(--ds-primary);
+  background: var(--ds-surface-dim);
+  box-shadow: inset 0 0 0 1px var(--ds-primary);
+}
 .cloud-chat-file-chip-action:focus-visible {
   outline: var(--ds-focus-outline);
   outline-offset: var(--ds-focus-outline-offset);
@@ -5105,6 +5071,15 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after
 
 /* Deck preview island (ADR-FE-7): occupies the same track as the app preview pane. */
 .cloud-chat-shell > [data-agnes-island="deck-preview"] { min-width: 0; min-height: 0; overflow: hidden; }
+
+/* A side pane takes ~42% of the chat area, and the header's two labelled
+   actions no longer fit beside a long title: the legacy bare-`header` rule
+   wrapped Copy transcript onto a line of its own, where a scroll slid it over
+   the messages. With a pane open the actions keep their icons (and their
+   aria-labels and titles) and the title keeps the row. */
+.cloud-chat-shell.has-preview-pane .cloud-chat-thread-header { flex-wrap: nowrap; }
+.cloud-chat-shell.has-preview-pane .cloud-chat-thread-action > span:not(.cloud-chat-files-badge) { display: none; }
+html[data-ui-layout="rail"] .cloud-chat-shell.has-preview-pane .cloud-chat-thread-title { max-width: calc(100% - 96px); }
 
 .cloud-chat-preview-head {
   flex: 0 0 auto;
@@ -6019,6 +5994,11 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
 .ds-tip[hidden] {
   display: none;
 }
+
+/* The enlarged deck pane covers the page at z-index 1100 (deck-preview.css);
+   the shared tooltip (components.css, z-index 500) has to clear it, or the
+   pane's icon buttons lose their only labels there. */
+body:has([data-agnes-island="deck-preview"] .deck-pane--expanded) .ds-tip { z-index: 1101; }
 
 @keyframes ds-tip-in {
   from { opacity: 0; transform: translateY(2px); }

@@ -48,6 +48,8 @@ def _node(script: str) -> dict:
     harness = (
         "const events = [];\n"
         "const _chatMessages = { innerHTML: '' };\n"
+        # The redraw announces itself so the file chips can come back on it.
+        "const dispatched = [];\nconst document = { dispatchEvent: (e) => { dispatched.push(e.type); return true; } };\n"
         "const $ = (id) => (id === 'chat-messages' ? _chatMessages : null);\n"
         "const _endToolGroup = () => {};\n"
         "const clearThinkingPlaceholder = () => {};\n"

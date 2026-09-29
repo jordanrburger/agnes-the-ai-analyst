@@ -223,6 +223,13 @@ _BRAND_SWEEP_JS_FILES = (
 # that file now reads through, for a DOM/window state with nothing configured
 # at all.
 _SEAM_FALLBACK_RE = re.compile(r"""\|\|\s*['"]Agnes['"]""")
+# A namespaced JS global — `window.AgnesMarkdown`, `window.AgnesTime` — is a
+# technical identifier, never copy a reader sees: the product name runs
+# straight into an uppercase letter, which no rendered sentence does ("Agnes
+# has a question", "Agnes couldn't be reached"). Stripped before the sweep so
+# the shared modules can keep the one `Agnes*` namespace every other global
+# uses instead of each swept file inventing a brand-free alias.
+_NAMESPACED_IDENTIFIER_RE = re.compile(r"\bAgnes[A-Z][A-Za-z0-9_]*")
 
 
 def _strip_js_comments(src: str) -> str:
@@ -245,7 +252,7 @@ def test_no_hardcoded_product_name_outside_brand_seam(relpath):
     from pathlib import Path
 
     code = _strip_js_comments(Path(relpath).read_text())
-    without_seam_fallback = _SEAM_FALLBACK_RE.sub("", code)
+    without_seam_fallback = _NAMESPACED_IDENTIFIER_RE.sub("", _SEAM_FALLBACK_RE.sub("", code))
     assert "Agnes" not in without_seam_fallback, (
         f"{relpath} names the product directly in rendered copy outside the brand seam — "
         "a white-labelled instance's tour/rail/chat surface would introduce itself as Agnes (#2596, TEAG-217)"
