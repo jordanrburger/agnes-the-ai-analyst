@@ -91,7 +91,7 @@ class TestTheComponentExists:
 class TestThePackagesLensSendsYouToTheBuilder:
     def test_new_package_goes_to_the_builder_and_says_where_it_came_from(self, seeded_app) -> None:
         c = seeded_app["client"]
-        html = c.get("/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get("/_legacy/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
         assert "/admin/data-packages/new?from=admin" in html
         # The bug this replaced twice over: creating a package moved you to the
         # Tables lens, and then it opened a second chrome for the same form.
@@ -118,7 +118,7 @@ class TestThePackagesLensSendsYouToTheBuilder:
         c = seeded_app["client"]
         # A row to carry the control — the grid renders none on a bare instance.
         pkg_id = seeded_app_package_id(seeded_app)
-        html = c.get("/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get("/_legacy/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
         assert f"/admin/data-packages/{pkg_id}/edit?from=admin" in html
         assert "data-adp-edit-package" not in html
 
@@ -126,7 +126,7 @@ class TestThePackagesLensSendsYouToTheBuilder:
         """Not just the entry points: the component and its two sheets are ~50 kB
         this page has no use for once both verbs leave."""
         c = seeded_app["client"]
-        html = c.get("/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get("/_legacy/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
         assert "js/components/package_drawer.js" not in html
         assert "css/package_drawer.css" not in html
         assert "css/drawer.css" not in html
@@ -135,7 +135,7 @@ class TestThePackagesLensSendsYouToTheBuilder:
         """Not every cross-lens link was a slip: that flow reads the table
         registry and assigns rows, so the table list IS its subject."""
         c = seeded_app["client"]
-        html = c.get("/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get("/_legacy/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
         assert "/admin/tables?group_by_bucket=1" in html
 
 

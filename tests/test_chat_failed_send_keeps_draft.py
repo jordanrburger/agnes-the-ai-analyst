@@ -65,7 +65,9 @@ def test_failed_send_still_reports_the_failure_and_unsettles_the_agent():
 
 def test_a_401_mid_submit_stashes_the_draft_before_the_page_navigates():
     body = _submit_body()
-    stash_idx = body.index("_stashDraftForSignIn(currentChatId, { typed: text, attachments: readyFiles });")
+    stash_idx = body.index(
+        "_stashDraftForSignIn(currentChatId, { typed: text, attachments: readyFiles, artifacts: pendingArtifacts });"
+    )
     # Gated on the auth-redirect case specifically — an ordinary connection
     # failure already gets its retry via the composer refill alone, and
     # stashing for every failure would leak an old draft into a LATER,
@@ -81,6 +83,10 @@ def test_the_stashed_draft_is_recovered_once_at_boot_for_the_same_session():
     end = js.index("/** The in-flight deep-link restore,", start)
     boot = js[start:end]
     assert "const key = `agnes-chat-draft:${_initialSessionId}`;" in boot
+    # The staged artifact chips ride in the stash too (Devin on #3021): read
+    # back at boot and re-staged once the picker strip is bound.
+    assert "_recoveredDraftArtifacts = _draft.artifacts;" in boot
+    assert "window.ChatArtifactPicker.restore(_recoveredDraftArtifacts);" in js
     assert "sessionStorage.getItem(key);" in boot
     # Read-once: cleared right after reading, so a later boot on the same
     # deep link (a reload, not a recovery) does not keep replaying it.
@@ -104,7 +110,8 @@ def test_the_stash_carries_the_uploaded_attachments_and_boot_rebuilds_their_chip
     helper = js[js.index("function _stashDraftForSignIn(") :]
     helper = helper[: helper.index("\n}\n")]
     assert "const key = `agnes-chat-draft:${chatId}`;" in helper
-    assert "sessionStorage.setItem(key, JSON.stringify({ text, attachments:" in helper
+    assert "const stash = { text, attachments: [...prior.attachments, ...attachments] };" in helper
+    assert "sessionStorage.setItem(key, JSON.stringify(stash));" in helper
     assert 'a.status === "ready" && a.path' in stash
     boot = js[js.index("let _recoveredDraftAttachments = [];") : js.index("/** The in-flight deep-link restore")]
     assert "JSON.parse(_recoveredDraft)" in boot

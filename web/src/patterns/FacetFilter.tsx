@@ -301,7 +301,7 @@ export function FacetFilter<T>({
         >
           <path d="M4 5h16M7 12h10M10 19h4" />
         </svg>
-        Filter
+        Filter{' '}
         <span className="fbar-filter__n" hidden={n === 0}>
           {n}
         </span>

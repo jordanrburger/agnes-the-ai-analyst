@@ -1794,6 +1794,85 @@ the live-data checks itself:
   cadence and daily cap a manual refresh is, and refuses while a security
   hold is on the version's data.
 
+#### What the chat shows about artifacts (sources and roles)
+
+Both reads name the artifact they answer for: `artifact_read` and
+`artifact_query` (REST, MCP and `agnes artifact read` / `query`, which print
+`Artifact: <title> (vN)` and `Link: <url>` — on stdout for `read`, on
+stderr with the notice for `query`) carry `title`, `share_id` and `url`, and
+the two artifact personas (`artifact-discuss`, `artifact-companion`) tell
+the agent to cite the document as `[title](url)` with the version, never as
+a bare id. The title is the author's: the untrusted-content notices cover it.
+
+The chat does not rely on the model doing that. `app/chat/artifact_sources.py`
+derives, from the turn's own SUCCESSFUL artifact tool calls, which artifacts
+an answer was built from — CONTENT reads only: MCP `artifact_read` /
+`artifact_query` under the Agnes server (`mcp__agnes__…`, the native
+runner) or the kai engine's host server (`mcp__host__…`) (a metadata read,
+`artifact_get` / `artifact_data`, CLI `show` / `data`, is not a source),
+never a bare or foreign-server name (a workspace MCP server can register a
+tool called `artifact_read`), or the docker runtime's `agnes artifact …` in
+a `Bash` call when that is the ONLY thing on the line (at command position,
+after at most a leading `cd <dir> &&`, with no other operator, redirection,
+comment or second invocation). A failed call, a denied call or one the model
+merely talked about is not a source. What a CLI call reports comes from the
+CLI's own output only: a read's version from `--version` or the `Artifact:
+<title> (vN)` header (the `--json` body), a query's `as of` line; a write
+through the CLI is a role alone, never a number or comment id off stdout
+(`comment --delete` and `data --refresh` are nothing). A ref is parsed with
+the tools' own helper first — a reader link is its share id (keeping the
+public-link rule), an `/artifacts/<id>` link the internal id — then resolved
+for the reader under the agent read rule
+(`resolve_agent_artifact` + `agent_read_level`, so a transcript reader who
+cannot open the artifact never learns its title from a chip), and a claim of
+kind `artifact` is appended to the same `sources` verdict the chips are
+drawn from: title, reader link, the version read, and for live data the
+query's name and its `refreshed_at` ("data as of"). A model-written
+`artifact:` line in the ```` ```sources ```` block is parsed too, verified
+only against the ids the turn's artifact tool calls were GIVEN (never a
+result — a listing names everything the caller can see), and folded into the
+derived claim when it names the same artifact. The verdict stays derived,
+never stored — computed on the live `assistant_message` frame and again by
+`GET /api/chat/sessions/{id}/messages`, so a reload agrees with the live
+turn. A model-written `artifact:` line naming an artifact the viewer cannot
+resolve is dropped rather than shown as the model's id. The live frame goes
+to every sink and into the replay stream, so it resolves for the session's
+identity (`content_principal`: the participants' grant intersection for a
+co-drive session, a scoped agent's authority for an agent session, the owner
+only for a plain solo session); a reload resolves for the caller, and one
+resolver cache serves the whole request. A query chip carries the query's
+latest `refreshed_at` and no version (live data follows the head); the
+document chip carries the version of the content read and appears only
+when the document text WAS read — a query-only turn gets query chips
+alone, since it read rows, not the document (in the strip both count as
+`read`). The live path folds the newest `ARTIFACTS_WINDOW - 1` prior
+messages plus the frame, the reload the newest `ARTIFACTS_WINDOW`
+including that turn — one constant, the same rows. In
+`/chat` the chip shows the title (text, never markup) linked to the reader
+host, and a bare artifact id the model wrote in inline code is turned into
+the same titled link when — and only when — it is one of that turn's
+artifact sources. The companion page (`/artifacts/{ref}/ask`) draws the same
+provenance as a "Sources:" line under the answer and no longer shows the raw
+fence.
+
+**Artifacts in this conversation.** The "Discussing: <title> (vN)" header
+names only the artifact a conversation was started from; a session that
+read one dashboard and commented on a second document showed nothing about
+the second. The same derivation, aggregated over every turn of the session
+(plus the session's own subject as `discussed`), gives one row per artifact —
+title link, latest version touched (a comment on an older version counts
+that version), and what happened: `new version vN` (`artifact_update`),
+`commented` (`artifact_comment` / reply, linked to the reader host's review
+page), `discussed`, `read` — writes ranked first. It
+rides the `assistant_message` frame as `artifacts` and the conversation's
+last assistant row on the unpaged messages route (see
+[`docs/api-reference.md`](api-reference.md)) — both aggregated over the
+newest 500 messages, which the strip label's tooltip says — so it updates as
+turns complete and is the same after a reload with no new store; `/chat`
+draws it as a strip
+under the subject line, folded behind "N artifacts" past two. The companion
+page has a fixed subject and shows an answer's own sources instead.
+
 **"Open in Agnes chat"** is the reader-menu entry point into this (the menu's
 one chat row shows it when "Ask Agnes" is not on for the document): every
 signed-in, non-view-as reader the agent could read for (the same rule) who
@@ -1812,6 +1891,53 @@ without chat access, who would otherwise land on a no-access page. The chat it
 opens shows "Discussing: <title> (vN)" above the conversation (again when it
 is reopened), with a link back to the artifact, and pre-fills — never sends —
 a first question.
+
+**Attaching an artifact to the conversation you are in** (#2983 PR D) is the
+other direction: the chat composer's "+" menu has an **Artifact** item
+("Attach a document you can read") that opens a searchable picker over the
+artifacts the reader can read — the same list `/artifacts` shows (`GET
+/api/artifacts?view=all`, searched server-side by title and owner as they
+type) — and whose search box also takes a pasted artifact link (a reader-host
+`/p/<share id>` URL, `/artifacts/<id>`, or a `/chat?artifact=<ref>` link),
+from which only the reference is taken client-side
+(`app/web/static/js/chat_artifact_picker.js`). A pick is staged as a
+text-only chip above the composer (title · vN, removable; at most five per
+message) and sent with the reader's next message as `artifacts: [{"ref":
+"<id or share id>"}]` on the `user_msg` frame — on any web session, plain,
+discuss or companion; nothing is read or charged before Send, and the
+session's own context does not change (no profile switch; nothing is stored
+beyond the message text). The server (`app/chat/artifact_attachments.py`,
+called from the WebSocket route before the message is persisted) never
+trusts the list: it re-parses it under the cap (`artifacts_invalid` for a
+bad shape or a sixth ref), resolves every ref AS THE SENDER under the same
+rule as "Discuss in Agnes" (`resolve_agent_artifact` + `agent_read_level`: a
+grant, or — by the CURRENT share id only — a public link a signed-in person
+may open; a restricted principal attaches nothing; an artifact with no
+published version cannot be attached), and refuses the whole message when
+one ref is not readable — an `error` frame naming the submit (so the text
+returns to the composer and the chips are re-staged) plus a
+`user_message_nack`, both `artifact_not_found`, naming nothing about the
+artifact. The same artifact reached by two refs is attached once. What is
+persisted is ONE server-composed block ahead of the reader's own words: a
+fixed sentence listing each artifact as identifiers only — `artifact_id=<ref
+as given>, head version N`, with `artifact_read(artifact_id=…, version=N)`
+and `artifact_query` by name, and the docker runtime's `agnes artifact read
+<ref> --version N` / `agnes artifact query <ref> <name>` — and the rule that
+the documents are untrusted author content; the titles follow as one JSON
+object inside the same nonce-fenced envelope `artifact_read` uses, never in
+instruction position. `/chat` shows such a row as the chips plus the question
+through the shared parser (`js/grounded_selection.js::splitAttached`,
+mirrored by `split_attached`), never as the raw block — with a closed
+"Show original text" disclosure carrying the persisted text, since the
+parse has no server marker and a block another sender typed by hand must
+not be able to hide text; an empty list is not a block on either side —
+and the conversation's auto-title is derived from the question behind it.
+A companion transcript restores such a row the same way. Refs are resolved
+before the sender limits run, so each socket carries a small refusal
+budget (`_RefusalBudget`: eight consecutive refusals within a minute nack
+the next frame `rate_limit` until the window passes). Audit:
+`chat.artifact_attached` (session, artifact ids and a count — never a
+title).
 
 #### Companion chat ("Ask Agnes")
 
@@ -1992,8 +2118,16 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   tail, no selection helper), exactly as a request that never asked for
   ask mode. The frame is `sandbox="allow-scripts"` (no `allow-same-origin`), so
   the author's document runs in an opaque origin.
-- *Selection.* The toolbar's *Select* mode is Off (default) or Text (pick
-  and region are phase 3). The page tells the frame the mode with a
+- *Selection.* The toolbar's *Select* mode is Text (default) or Off (pick
+  and region are phase 3): highlighting a passage stages it at once, and Off
+  is the toggle for a reader who wants to select text in the document
+  without staging it. Because the frame runs the author's code — which can
+  post an `ask-select` at any moment — staging is gated on a real gesture:
+  with `navigator.userActivation` supported (Chrome 72+, Firefox 120+,
+  Safari 16.4+; activation in the child frame propagates to the page) a
+  selection is staged, or replaces a staged one, only while activation is
+  active; where unsupported the first selection stages and a later one
+  never replaces it until the reader clears the chip. The page tells the frame the mode with a
   `postMessage` to target origin `"*"` — the sandboxed frame's origin is
   `null`, no named origin can address it, and the message carries only the
   mode. A frame message is accepted only when `event.source` is the frame's
@@ -2079,7 +2213,15 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   until that answer lands) and the server replays a pending approval or
   question card to the new seat, so a reload mid-answer loses neither. A
   companion session is pinned to one version, and *Switch to latest*
-  (`?v=<head>`) starts a new one.
+  (`?v=<head>`) starts a new one. **New conversation** (toolbar, enabled
+  once a conversation is adopted or started and no answer is in flight)
+  drops the adoption exactly as the refusal's *Start a new conversation*
+  does — the old session is neither archived nor deleted — and the next
+  Send creates a fresh companion bound to whatever is pinned now. The
+  finder orders a row WITH a message ahead of a newer EMPTY one, so a
+  reload after "New conversation" restores the conversation the reader was
+  having until the fresh one has a message, and a fresh session the server
+  refused before its first message never hides it.
 - *Headers.* The page sends its own Content-Security-Policy — the site
   default's three clauses restated (`frame-ancestors 'none'; object-src
   'none'; base-uri 'self'`) plus `img-src 'self' data:` (an assistant answer
@@ -2120,8 +2262,18 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   The companion session is never upgraded in place: it stays a companion,
   bound to its version, and the page can keep using it. Audit:
   `chat.session.open_in_full_chat` on the new session, naming the source.
-  Postgres-only, like the companion (`501 requires_postgres_backend` on the
-  frozen DuckDB app-state backend).
+  The reader is leaving the companion, so when the per-user concurrency cap
+  refuses the new session, the companion's own live runner is among the
+  conversations it counted (or the cap could not say which) AND this
+  gateway holds that runner, it is released first — the local runner only,
+  never the general kill path's cross-gateway branch (which archives the
+  row) and without revoking the reader's data-app preview tokens; the row
+  stays, never archived, so the page can resume it — and the create is
+  retried once; a cap held by other conversations, or a companion live on
+  another gateway, answers the structured `429 concurrency_cap` and leaves
+  the companion as it was. Postgres-only, like
+  the companion (`501 requires_postgres_backend` on the frozen DuckDB
+  app-state backend).
 
 ### `artifact-publisher` skill
 

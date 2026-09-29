@@ -1364,6 +1364,29 @@
             "title": "Sha256",
             "type": "string"
           },
+          "share_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Id"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The artifact's title \u2014 author-written, untrusted text.",
+            "title": "Title"
+          },
           "total_chars": {
             "title": "Total Chars",
             "type": "integer"
@@ -1371,6 +1394,18 @@
           "truncated": {
             "title": "Truncated",
             "type": "boolean"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Reader link; null when no reader host is configured.",
+            "title": "Url"
           },
           "version": {
             "anyOf": [
@@ -4040,6 +4075,17 @@
       },
       "ArtifactQueryResult": {
         "properties": {
+          "artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Id"
+          },
           "columns": {
             "items": {},
             "title": "Columns",
@@ -4095,6 +4141,17 @@
             "title": "Rows",
             "type": "array"
           },
+          "share_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Id"
+          },
           "stale_seconds": {
             "anyOf": [
               {
@@ -4106,9 +4163,33 @@
             ],
             "title": "Stale Seconds"
           },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The artifact's title \u2014 author-written, untrusted text.",
+            "title": "Title"
+          },
           "truncated": {
             "title": "Truncated",
             "type": "boolean"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Reader link; null when no reader host is configured.",
+            "title": "Url"
           }
         },
         "required": [

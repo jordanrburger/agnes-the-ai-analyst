@@ -87,6 +87,7 @@
   var modeBox = $("ask-mode");
   var openFullSlot = $("ask-open-full");
   var openFullBtn = $("ask-open-full-btn");
+  var newConversationBtn = $("ask-new-conversation");
 
   /* The same caps the helper applies (ask-helper.js) and the server verifies
      against; a message over them is dropped, never trimmed — a forged
@@ -94,7 +95,10 @@
   var MAX_EXACT = 2000;
   var MAX_CONTEXT = 64;
 
-  var mode = "off";
+  /* Text by default: highlighting stages a chip at once (visible and
+     removable before Send, verified by the server); Off is the toggle, and
+     while it is on every selection the frame posts is ignored. */
+  var mode = "text";
   var staged = null;
   /* The selection each sent turn carried, by its index in the transcript —
      kept beside `preview.state` (which is the service's to write). */
@@ -206,6 +210,14 @@
     return { exact: exact, prefix: prefix, suffix: suffix };
   }
 
+  /* true / false when the browser reports user activation; null when it
+     cannot (no `navigator.userActivation`). */
+  function userActivationState() {
+    var nav = typeof navigator !== "undefined" ? navigator : null;
+    if (!nav || !nav.userActivation || typeof nav.userActivation.isActive !== "boolean") return null;
+    return nav.userActivation.isActive;
+  }
+
   function stage(selection) {
     staged = selection;
     if (!chip || !chipText) return;
@@ -241,6 +253,16 @@
          document that posts `ask-select` on its own must not stage anything
          while the reader's Select mode is Off. This page's mode decides. */
       if (mode !== "text") return;
+      /* And with Text the default, the frame could post one at any moment
+         and swap the chip right before Send. Staging is gated on a real
+         gesture: `navigator.userActivation.isActive` (Chrome 72+, Firefox
+         120+, Safari 16.4+ — a highlight is a gesture, and activation in
+         the child frame propagates to this page). Where unsupported, the
+         first selection stages and a later one never replaces it without
+         the reader clearing the chip first. */
+      var active = userActivationState();
+      if (active === false) return;
+      if (staged && active !== true) return;
       var selection = readSelection(data);
       if (selection) stage(selection);
     }
@@ -270,6 +292,17 @@
     },
     sessionKey: function () { return ref + "|" + version; },
     onUpdate: render,
+    /* A send the server refused BEFORE persisting it (a sender limit, a
+       refused attachment): the service has already taken the bubble back;
+       the question returns to the composer and the quote it carried is
+       staged again, exactly as a send that could not start a session
+       leaves them. Found live after a reload that adopted the session —
+       the composer was cleared with nothing to show for it. */
+    onRefused: function (text, extra) {
+      if (composer && !composer.value.trim()) composer.value = text || "";
+      var sel = extra && extra.selection;
+      if (sel && sel.exact && !staged) stage(sel);
+    },
   });
 
   function revealLinks(root) {
@@ -281,6 +314,115 @@
       var href = a.getAttribute("href") || "";
       if (!href || a.textContent.trim() === href) return;
       a.appendChild(document.createTextNode(" (" + href + ")"));
+    });
+  }
+
+  /* ---- provenance (#2983) ------------------------------------------ */
+
+  /* The answer without its wire-format trailers. The workspace prompt asks
+     the agent to end an answer with fenced ```sources / ```next_actions
+     blocks; /chat lifts both into chrome. This pane drew them as code
+     blocks. Same linear scan as chat.js's stripSourcesFence: the body is
+     found with indexOf, and an unterminated opener is not a block. */
+  var TRAILER_OPEN = /```(?:sources|next_actions)[ \t]*\r?\n/i;
+  function stripTrailers(markdown) {
+    var out = markdown || "";
+    for (;;) {
+      var open = TRAILER_OPEN.exec(out);
+      if (!open) break;
+      var bodyStart = open.index + open[0].length;
+      var close = out.indexOf("```", bodyStart);
+      if (close === -1) break;
+      out = out.slice(0, open.index) + out.slice(close + 3);
+    }
+    return out.trimEnd();
+  }
+
+  /* A reader-host link the server built, or "" — http(s) only. */
+  function artifactHref(url) {
+    return typeof url === "string" && /^https?:\/\//.test(url) ? url : "";
+  }
+
+  /* The artifact claims of one answer — SERVER-derived from the turn's own
+     artifact_read / artifact_query calls (app/chat/artifact_sources.py),
+     never from the model's text. */
+  function artifactClaims(sources) {
+    var claims = sources && Array.isArray(sources.claims) ? sources.claims : [];
+    return claims.filter(function (c) { return c && c.kind === "artifact"; });
+  }
+
+  function artifactName(c) {
+    var title = typeof c.title === "string" ? c.title.trim() : "";
+    return title || c.ref || "Untitled artifact";
+  }
+
+  function asOf(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return iso;
+    return d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  }
+
+  /* "Sources: <title> v2 · query · data as of …" under an answer. Titles are
+     author text: textContent only. */
+  function sourcesLine(claims) {
+    var line = document.createElement("div");
+    line.className = "ask-msg__sources";
+    var label = document.createElement("span");
+    label.className = "ask-msg__sources-label";
+    label.textContent = "Sources:";
+    line.appendChild(label);
+    claims.forEach(function (c) {
+      var chip = document.createElement("span");
+      chip.className = "ask-msg__source";
+      var href = artifactHref(c.url);
+      var name = document.createElement(href ? "a" : "span");
+      name.className = "ask-msg__source-title";
+      if (href) { name.href = href; name.target = "_blank"; name.rel = "noopener"; }
+      name.textContent = artifactName(c);
+      chip.appendChild(name);
+      var bits = [];
+      if (typeof c.version === "number") bits.push("v" + c.version);
+      if (typeof c.query === "string" && c.query) bits.push(c.query);
+      if (typeof c.refreshed_at === "string" && c.refreshed_at) bits.push("data as of " + asOf(c.refreshed_at));
+      if (bits.length) {
+        var meta = document.createElement("span");
+        meta.className = "ask-msg__source-meta";
+        meta.textContent = " " + bits.join(" · ");
+        chip.appendChild(meta);
+      }
+      line.appendChild(chip);
+    });
+    return line;
+  }
+
+  /* The safety net for the answer text: a bare artifact id in inline code
+     that IS one of this answer's artifact sources becomes a link carrying
+     the title. Only those ids — no guessing — and never inside a code
+     block. */
+  function linkArtifactIds(root, claims) {
+    if (!claims.length) return;
+    /* A Map, never a plain object: inline code reading `constructor` or
+       `__proto__` would otherwise resolve to a prototype member and turn
+       into an "Untitled artifact" link on every answer. */
+    var byId = new Map();
+    claims.forEach(function (c) {
+      if (!artifactHref(c.url)) return;
+      if (c.ref) byId.set(c.ref, c);
+      if (typeof c.share_id === "string" && c.share_id) byId.set(c.share_id, c);
+    });
+    if (!byId.size) return;
+    var codes = root.querySelectorAll("code");
+    Array.prototype.forEach.call(codes, function (code) {
+      if (code.closest && code.closest("pre, a")) return;
+      var claim = byId.get((code.textContent || "").trim());
+      if (!claim) return;
+      var a = document.createElement("a");
+      a.className = "ask-msg__artifact-ref";
+      a.href = artifactHref(claim.url);
+      a.target = "_blank";
+      a.rel = "noopener";
+      a.textContent = artifactName(claim);
+      if (code.replaceWith) code.replaceWith(a);
     });
   }
 
@@ -296,6 +438,19 @@
     var text = document.createElement("div");
     text.className = "ask-msg__text";
     if (m.role === "user") {
+      if (Array.isArray(m.artifacts) && m.artifacts.length) {
+        /* Text-only chips: the title is the author's. */
+        var chips = document.createElement("span");
+        chips.className = "ask-msg__artifacts";
+        m.artifacts.forEach(function (a) {
+          var chip = document.createElement("span");
+          chip.className = "ask-msg__artifact";
+          var title = (a.title || "").trim() || ("Artifact " + a.ref);
+          chip.textContent = Number.isInteger(a.version) ? title + " \u00b7 v" + a.version : title;
+          chips.appendChild(chip);
+        });
+        text.appendChild(chips);
+      }
       var quote = m.selection || quotes[index];
       if (quote && quote.exact) {
         var q = document.createElement("span");
@@ -307,8 +462,11 @@
     } else if (m.busy || m.note) {
       text.textContent = m.text || "";
     } else {
-      text.appendChild(window.AgnesIssueMarkdown.render(m.text || ""));
+      var claims = artifactClaims(m.sources);
+      text.appendChild(window.AgnesIssueMarkdown.render(stripTrailers(m.text || "")));
+      linkArtifactIds(text, claims);
       revealLinks(text);
+      if (claims.length) text.appendChild(sourcesLine(claims));
     }
     row.appendChild(text);
     return row;
@@ -418,6 +576,27 @@
 
   /* ---- open in full chat ------------------------------------------- */
 
+  /* A known refusal reads as a sentence the reader can act on; the raw
+     kind in parentheses is kept only for one nothing here recognises
+     (found live: "Could not open this conversation in full chat
+     (concurrency_cap)."). The server releases the companion's own runner
+     before creating the full chat, so the cap here is other conversations'. */
+  function openInFullChatCopy(code) {
+    if (code === "artifact_chat_disabled" || code === "artifact_not_found") {
+      return "This conversation is closed — you no longer have access, or chat was turned off.";
+    }
+    if (code === "concurrency_cap") {
+      return "You have too many conversations running at once. Close one (or wait a minute) and try again.";
+    }
+    if (code === "companion_busy") {
+      return "An answer is still being written — wait for it to finish, then try again.";
+    }
+    if (code === "copy_failed") {
+      return "The conversation could not be copied. Try again in a moment.";
+    }
+    return "Could not open this conversation in full chat (" + code + ").";
+  }
+
   function openInFullChat() {
     var session = preview.state.session;
     if (!session || !session.id || preview.state.busy) return;
@@ -433,9 +612,7 @@
           var detail = body && body.detail;
           var code = (detail && (detail.error || detail.kind)) || body.error || ("HTTP " + res.status);
           if (errorBox) {
-            errorBox.textContent = code === "artifact_chat_disabled" || code === "artifact_not_found"
-              ? "This conversation is closed — you no longer have access, or chat was turned off."
-              : "Could not open this conversation in full chat (" + code + ").";
+            errorBox.textContent = openInFullChatCopy(code);
             errorBox.hidden = false;
           }
           if (openFullBtn) openFullBtn.disabled = false;
@@ -450,6 +627,12 @@
   }
 
   if (openFullBtn) openFullBtn.addEventListener("click", openInFullChat);
+  if (newConversationBtn) {
+    newConversationBtn.addEventListener("click", function () {
+      if (preview.state.busy || !(preview.state.session && preview.state.session.id)) return;
+      startOver();
+    });
+  }
 
   /* The server's grounded selection block, as persisted ahead of the
      reader's question (app/chat/artifact_selection.py), parsed by the one
@@ -457,6 +640,21 @@
      restored row shows the way it was sent; a row not shaped like that is
      shown as it is. */
   var splitGrounded = window.GroundedSelection.split;
+  /* A companion row can also carry the "Attached artifacts" block (a
+     companion conversation is listed in /chat, where "+ → Artifact"
+     attaches to it): split first, then the grounded quote inside it, as
+     chat.js does — chips and the question, never the block. */
+  var splitAttached = window.GroundedSelection.splitAttached;
+
+  function restoredUserRow(text) {
+    var attached = splitAttached ? splitAttached(text) : null;
+    var rest = attached ? attached.question : text;
+    var grounded = splitGrounded(rest);
+    var row = { role: "user", text: grounded ? grounded.question : rest };
+    if (grounded) row.selection = { exact: grounded.quote };
+    if (attached) row.artifacts = attached.artifacts;
+    return row;
+  }
 
   /* ---- a conversation the server has closed --------------------------- */
 
@@ -471,11 +669,30 @@
     return !!st.err && /companion_access/.test(String(st.errKind || ""));
   }
 
+  /* Drop the adoption: the old session stays as it is server-side (neither
+     archived nor deleted — a reload finds it again until the new one has a
+     message), and the next Send creates a fresh companion bound to whatever
+     is pinned now. Shared by the refusal's "Start a new conversation" and
+     the toolbar's "New conversation". */
   function startOver() {
     preview.reset();
     restored = [];
     quotes = {};
     render();
+  }
+
+  /* One row that cannot be drawn must not blank the page: `render()`
+     empties the transcript before redrawing it, and a renderer throwing on
+     one row used to leave nothing on screen — no rows, no error box, the
+     controls never repainted, which reads exactly like "nothing happened".
+     The bad row falls back to its plain text. */
+  function safeBubble(m, i) {
+    try {
+      return bubble(m, i);
+    } catch (e) {
+      console.error("ask: could not render a message", e);
+      return bubble({ role: m.role, text: String(m.text || ""), note: true });
+    }
   }
 
   function render() {
@@ -486,12 +703,12 @@
     if (!restored.length && !st.msgs.length && !st.stream && !st.busy) {
       var empty = document.createElement("p");
       empty.className = "ask-empty";
-      empty.textContent = "Ask about what you see. Turn on Select: Text, highlight a passage in the document, and it rides along with your next question.";
+      empty.textContent = "Ask about what you see. Highlight a passage in the document and it rides along with your next question (Select: Off turns that off).";
       transcript.appendChild(empty);
     }
-    restored.concat(st.msgs).forEach(function (m, i) { transcript.appendChild(bubble(m, i)); });
+    restored.concat(st.msgs).forEach(function (m, i) { transcript.appendChild(safeBubble(m, i)); });
     if (st.busy && !st.question && !st.approval) {
-      transcript.appendChild(bubble({ role: "assistant", text: st.stream || "Thinking…", busy: true }));
+      transcript.appendChild(safeBubble({ role: "assistant", text: st.stream || "Thinking…", busy: true }));
     }
     if (st.question) transcript.appendChild(questionCard(st.question));
     if (st.approval) transcript.appendChild(approvalCard(st.approval));
@@ -509,6 +726,8 @@
     /* Offered once there is a conversation to carry over. */
     if (openFullSlot) openFullSlot.hidden = !(st.session && st.session.id);
     if (openFullBtn) openFullBtn.disabled = !!st.busy;
+    /* Starting over needs a conversation to leave and no answer in flight. */
+    if (newConversationBtn) newConversationBtn.disabled = !(st.session && st.session.id) || !!st.busy;
     if (atBottom) transcript.scrollTop = transcript.scrollHeight;
   }
 
@@ -601,12 +820,9 @@
           msgs.forEach(function (m) {
             var text = String((m && m.content) || "");
             if (!text || (m.role !== "user" && m.role !== "assistant")) return;
-            var grounded = m.role === "user" ? splitGrounded(text) : null;
-            if (grounded) {
-              rows_.push({ role: "user", text: grounded.question, selection: { exact: grounded.quote } });
-            } else {
-              rows_.push({ role: m.role, text: text });
-            }
+            /* An assistant row carries the server's provenance (`sources`),
+               the same field the live frame has. */
+            rows_.push(m.role === "user" ? restoredUserRow(text) : { role: m.role, text: text, sources: m.sources || null });
           });
           restored = rows_;
           preview.adopt({ id: row.id });

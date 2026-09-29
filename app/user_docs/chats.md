@@ -34,7 +34,12 @@ wants to do before approving. Denying is always safe: {{ brand }} stops that
 action and tells you.
 
 If your connection drops while you send, the message is marked **Not sent**
-with a **Resend** button, so nothing you typed is lost. When you send into a
+with a **Resend** button, so nothing you typed is lost. A message
+{{ brand }} refuses before it is sent — an attached artifact you cannot
+read, for example — comes straight back into the message box with its
+attachments; if you had already started typing the next one, it is marked
+**Not sent** with a **Restore** button instead, so you can put it back into
+the box when you are ready, or **Discard** it. When you send into a
 conversation that is still reconnecting, your text stays in the message box,
 dimmed, until the connection is back; if it does not come back, the text is
 still there to send again. What you are typing is also kept if you reload the
@@ -82,10 +87,23 @@ Click **+** next to the message box to add a file:
 | Image / Document | Screenshots, PDFs, Word, PowerPoint, text and Markdown files. | 20 MB |
 | Skill / Agent / Plugin | A packaged skill, agent or plugin (ZIP or `.skill`). It goes to your [Library](/library), private to you unless you choose to share it. | 50 MB |
 | Previous upload | Reuse a file you already uploaded in another conversation. | — |
+| Artifact | A published document you can read — a report, a dashboard, a write-up — for {{ brand }} to read with your next message. Only where your instance has Artifacts turned on; see [Artifacts](/documentation/artifacts). | 5 per message |
 
 You can also **paste** a file (a screenshot from your clipboard, for
 example) or **drag** one onto the conversation. It appears as a chip above
 the message box and is sent along with your next message.
+
+**Attaching an artifact.** Choose **Artifact** and pick from the list of
+artifacts you can open (the same ones as at [Artifacts](/artifacts)); the
+search box also finds by summary or keywords, and takes a pasted artifact
+link. Each pick becomes a chip above the message box — remove one with its
+×. When you send, {{ brand }} reads the attached documents before answering,
+and the conversation shows the chips with your question. A chip you cannot
+actually read (a link someone forwarded without sharing the artifact with
+you, for example) is refused: the message is not sent, and comes back into
+the message box with its chips so you can drop that one and send again.
+This works in any web chat, including a conversation opened from an
+artifact.
 
 Good to know:
 
@@ -117,6 +135,43 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
 
 Each message also has a copy button, and code blocks can be copied on their
 own.
+
+## Artifacts in a conversation
+
+If your instance has [Artifacts](/documentation/artifacts) turned on,
+{{ brand }} can read a published document in a chat, query its live data,
+comment on it or publish a new version of it. The conversation shows this
+in two places:
+
+- **In the Sources row of an answer.** When an answer was built from an
+  artifact, the artifact appears in the **Sources** row under the answer
+  (see [Check where an answer came from](/documentation/asking-good-questions#check-where-an-answer-came-from))
+  next to the tables and definitions it used. The chip shows the
+  artifact's **title** — never a bare id — with the **version** that was
+  read; a live-data query {{ brand }} ran gets its own chip with the
+  query's name and **data as of** the time its rows were last computed
+  (an answer that only queried the data, without reading the document,
+  shows only the query chip). Click a chip to open the artifact. When
+  {{ brand }} mentions an artifact by its id in the answer text, that id is
+  shown as a link with the title too, as long as it is one of the answer's
+  own sources.
+- **The "Artifacts in this conversation" strip.** At the head of the
+  conversation, above the messages (below the *Discussing:* line when the
+  chat was opened from an artifact), a strip lists every artifact this
+  conversation has touched — one
+  row per artifact, with its title as a link, the latest version involved,
+  and what happened: **new version vN** (the chat published it),
+  **commented** (click it to open the artifact's comments page, where the
+  comment is), **discussed** (the conversation was started from it) or
+  **read** (its text or its live data).
+  Writes come first. Past two artifacts the strip folds into an **N
+  artifacts** button; click it to see them all. The strip covers the most
+  recent 500 messages of the conversation and updates as each answer
+  completes, and it looks the same after you reload.
+
+Both only ever show an artifact you are allowed to open. In a shared
+(co-drive) conversation an artifact appears only if everyone in it can read
+it; otherwise nothing about it — not even its title — is shown.
 
 ## Sharing a conversation
 
