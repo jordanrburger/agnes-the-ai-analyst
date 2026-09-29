@@ -736,8 +736,10 @@ def get_public_url() -> str:
     """Absolute base URL of this instance (scheme + host, no trailing slash).
 
     Resolution order: ``PUBLIC_URL`` env var (Terraform-friendly, overrides
-    everything) > ``server.public_url`` in instance.yaml > ``""`` (unset).
-    The env-overrides-yaml shape mirrors :func:`get_home_route`.
+    everything) > ``server.public_url`` in instance.yaml > the pinned origin
+    of :func:`app.auth.public_url.pinned_public_base_url` (``AGNES_BASE_URL``,
+    then ``SERVER_URL``, which the instance module writes at boot) > ``""``
+    (unset). The env-overrides-yaml shape mirrors :func:`get_home_route`.
 
     Needed by surfaces that have no inbound HTTP request to derive the host
     from — notably the Slack bot, which runs over Socket Mode and must mint
@@ -745,7 +747,9 @@ def get_public_url() -> str:
     fall back to a root-relative path when this is empty, so an unset value
     degrades gracefully rather than crashing.
     """
-    raw = os.environ.get("PUBLIC_URL") or get_value("server", "public_url", default="")
+    from app.auth.public_url import pinned_public_base_url
+
+    raw = os.environ.get("PUBLIC_URL") or get_value("server", "public_url", default="") or pinned_public_base_url()
     return (raw or "").strip().rstrip("/")
 
 

@@ -277,6 +277,17 @@ def test_handoff_is_unavailable_without_a_public_url(hosts, monkeypatch):
     assert response.json()["error"] == "artifacts_handoff_unconfigured"
 
 
+def test_handoff_uses_server_url_when_public_url_is_unset(hosts, monkeypatch):
+    """A fleet instance gets SERVER_URL from its boot script and neither
+    PUBLIC_URL nor server.public_url; the reader host must still hand off."""
+    monkeypatch.delenv("PUBLIC_URL", raising=False)
+    monkeypatch.delenv("AGNES_BASE_URL", raising=False)
+    monkeypatch.setenv("SERVER_URL", MAIN_URL)
+    response = hosts["reader"].get(f"/p/{SHARE}", headers=_browser(), follow_redirects=False)
+    assert response.status_code == 401
+    assert _sign_in_url(response).startswith(f"{MAIN_URL}/artifacts/handoff?share=")
+
+
 # -- a code is bound to the credential, issue time and view-as it was minted under
 
 
