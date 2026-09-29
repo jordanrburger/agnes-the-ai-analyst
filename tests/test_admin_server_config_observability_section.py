@@ -83,7 +83,19 @@ def test_everything_but_the_endpoint_is_refused(seeded_app, patch):
     assert "observability" not in _overlay()
 
 
-@pytest.mark.parametrize("endpoint", ["collector.example.com", "ftp://collector.example.com", "https://", 42])
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "collector.example.com",
+        "ftp://collector.example.com",
+        "https://",
+        42,
+        "http://collector.example.com",
+        "https://user:pass@collector.example.com",
+        "https://collector.example.com/base?key=v",
+        "https://collector.example.com/base#frag",
+    ],
+)
 def test_an_endpoint_that_is_not_an_http_url_is_refused(seeded_app, endpoint):
     r = _post(seeded_app, {"otlp": {"endpoint": endpoint}})
     assert r.status_code == 422, r.text

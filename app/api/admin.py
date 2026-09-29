@@ -1189,10 +1189,12 @@ def _validate_observability_section(sections: dict[str, dict[str, Any]]) -> None
 
     ``observability.content_export`` is a recorded decision (mode, basis,
     approver) and ``conversation_export`` a push sink; neither is edited from
-    this panel. The endpoint must be an http(s) URL with a host, the only form
-    ``src.observability.otel.configured_endpoint`` exports to; an empty value
-    clears it (the deprecated ``OTEL_EXPORTER_OTLP_*`` fallback then applies). The collector's headers are a vault
-    secret (``/api/admin/observability/otlp-headers``), never a field here.
+    this panel. The endpoint must pass ``src.observability.otel.endpoint_refusal``
+    (https, a host, no credentials, query or fragment), the only form the
+    exporter sends to; an empty value clears it (the deprecated
+    ``OTEL_EXPORTER_OTLP_*`` fallback then applies). The collector's headers
+    are a vault secret (``/api/admin/observability/otlp-headers``), never a
+    field here.
     """
     patch = sections.get("observability")
     if patch is None:
@@ -1228,11 +1230,13 @@ def _validate_observability_section(sections: dict[str, dict[str, Any]]) -> None
         return
     if not isinstance(endpoint, str):
         raise HTTPException(status_code=422, detail="observability.otlp.endpoint must be a string (a URL)")
-    parts = _urlparse(endpoint.strip())
-    if parts.scheme not in ("http", "https") or not parts.hostname:
+    from src.observability.otel import endpoint_refusal
+
+    refusal = endpoint_refusal(endpoint.strip().rstrip("/"))
+    if refusal is not None:
         raise HTTPException(
             status_code=422,
-            detail="observability.otlp.endpoint must be an http(s) URL with a host, e.g. https://collector.example.com",
+            detail=f"observability.otlp.endpoint {refusal}, e.g. https://collector.example.com",
         )
 
 
@@ -2593,7 +2597,8 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "default": "",
                     "hint": (
                         "The collector's base URL, e.g. https://collector.example.com; /v1/traces is "
-                        "appended. Read per span and per batch, so a save takes effect without a "
+                        "appended. https to a public address only (the vault headers are sent there). "
+                        "Read per span and per batch, so a save takes effect without a "
                         "restart. Wins over the deprecated OTEL_EXPORTER_OTLP_* variables; empty = "
                         "those variables if the deployment sets them, else no trace export."
                     ),

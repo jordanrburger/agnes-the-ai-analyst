@@ -45,7 +45,8 @@ def test_set_reaches_the_collector_resolution_and_is_never_returned(seeded_app, 
 
     r = client.put(PATH, headers=admin, json={"value": "Authorization=Bearer%20tok"})
     assert r.status_code == 204, r.text
-    assert otel.collector() == ("https://collector.example", {"Authorization": "Bearer tok"})
+    target = otel.collector()
+    assert (target.endpoint, dict(target.headers)) == ("https://collector.example", {"Authorization": "Bearer tok"})
 
     r = client.get(PATH, headers=admin)
     assert r.json() == {"has_value": True}
@@ -59,7 +60,7 @@ def test_delete_clears(seeded_app, monkeypatch):
     client.put(PATH, headers=admin, json={"value": "k=v"})
     assert client.delete(PATH, headers=admin).status_code == 204
     assert client.get(PATH, headers=admin).json() == {"has_value": False}
-    assert otel.collector() == ("https://collector.example", {})
+    assert otel.collector() == otel.ExportTarget("instance", "https://collector.example")
 
 
 def test_an_empty_value_is_refused(seeded_app):
@@ -77,7 +78,7 @@ def test_a_crlf_value_is_refused_without_echo_and_stores_nothing(seeded_app):
     assert client.get(PATH, headers=admin).json() == {"has_value": False}
 
 
-@pytest.mark.parametrize("value", ["Authorization=%20Bearer%20tok", "Authorization=Bearer%C2%A0tok"])
+@pytest.mark.parametrize("value", ["Authorization=%20Bearer%20tok", "Authorization=Bearer%C2%A0tok", "Bearer tok"])
 def test_a_value_an_http_client_would_refuse_is_refused(seeded_app, value):
     admin = _auth(seeded_app["admin_token"])
     r = seeded_app["client"].put(PATH, headers=admin, json={"value": value})

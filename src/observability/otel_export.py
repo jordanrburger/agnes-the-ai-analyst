@@ -10,6 +10,9 @@ reaches a running process without a restart:
   span only.
 - :class:`ConfiguredSpanExporter` resolves the export target on every batch
   and rebuilds its inner OTLP exporter when the target changed.
+- :class:`GuardedOtlpSpanExporter` is that inner exporter for a collector set
+  in the instance: the vault headers go only where the SSRF-safe client
+  allows.
 """
 
 from __future__ import annotations
@@ -78,7 +81,7 @@ class ConfiguredSpanExporter(SpanExporter):
                 return SpanExportResult.FAILURE
             if target is None:
                 if self._retire():
-                    logger.info("otel: OTLP trace export is off; no collector is configured")
+                    logger.info("otel: OTLP trace export is off")
                 return SpanExportResult.SUCCESS
             if target != self._target:
                 previous, self._inner = self._inner, self._build(target)
@@ -101,6 +104,48 @@ class ConfiguredSpanExporter(SpanExporter):
         with self._lock:
             self._shut_down = True
             self._retire()
+
+
+class GuardedOtlpSpanExporter(SpanExporter):
+    """OTLP/HTTP protobuf to a collector an admin set, through the SSRF-safe
+    client: https only, public addresses only, the connection pinned to the
+    address it validated, no redirects. A failure is logged by exception
+    class or status code, never by message, so a header value the client
+    refuses is never quoted."""
+
+    def __init__(self, url: str, headers: dict[str, str], timeout_seconds: float) -> None:
+        from src.net.ssrf_safe_client import build_client
+
+        self._url = url
+        self._headers = {**headers, "Content-Type": "application/x-protobuf"}
+        self._client = build_client(timeout=timeout_seconds, https_only=True, follow_redirects=False)
+
+    def export(self, spans: Sequence[Any]) -> SpanExportResult:
+        from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans
+
+        from src.net.ssrf_safe_client import SSRFRejected
+
+        body = encode_spans(spans).SerializePartialToString()
+        try:
+            response = self._client.post(self._url, content=body, headers=self._headers)
+        except SSRFRejected as exc:
+            logger.warning(
+                "otel: the egress guard refused the collector (%s); dropped %d span(s)", exc.reason, len(spans)
+            )
+            return SpanExportResult.FAILURE
+        except Exception as exc:  # noqa: BLE001 - see the class docstring
+            logger.warning("otel: exporting %d span(s) failed: %s", len(spans), type(exc).__name__)
+            return SpanExportResult.FAILURE
+        if 200 <= response.status_code < 300:
+            return SpanExportResult.SUCCESS
+        logger.warning("otel: the collector answered %s for %d span(s)", response.status_code, len(spans))
+        return SpanExportResult.FAILURE
+
+    def force_flush(self, timeout_millis: int = 30000) -> bool:
+        return True
+
+    def shutdown(self) -> None:
+        self._client.close()
 
 
 def _shutdown_quietly(exporter: Any) -> None:

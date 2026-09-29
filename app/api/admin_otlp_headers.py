@@ -44,15 +44,19 @@ def get_otlp_headers(user: dict = Depends(require_admin)) -> dict:
 @router.put("/otlp-headers", status_code=204)
 def set_otlp_headers(body: OtlpHeadersBody, user: dict = Depends(require_admin)) -> None:
     """Store (or rotate) the vault row. Write-only: ``value`` is never echoed
-    back or logged. A key that is not an HTTP token, or a key or value with a
-    control character (a pasted ``%0D%0A`` decodes to a real CRLF), is refused
-    before anything is stored."""
+    back or logged. A value with no ``key=value`` pair, a key that is not an
+    HTTP token, or a value that is not printable ASCII without surrounding
+    space (a pasted ``%0D%0A`` decodes to a real CRLF) is refused before
+    anything is stored."""
     from src.artifacts.usage_telemetry import InvalidHeaders, validate_headers
 
     if not body.value or not body.value.strip():
         raise HTTPException(status_code=400, detail="headers value required")
+    headers = parse_otlp_headers(body.value)
     try:
-        validate_headers(parse_otlp_headers(body.value))
+        if not headers:
+            raise InvalidHeaders()
+        validate_headers(headers)
     except InvalidHeaders as exc:
         raise HTTPException(status_code=422, detail=str(exc)) from None
     try:

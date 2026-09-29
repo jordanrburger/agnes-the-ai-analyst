@@ -5117,9 +5117,10 @@ export interface paths {
         /**
          * Set Otlp Headers
          * @description Store (or rotate) the vault row. Write-only: ``value`` is never echoed
-         *     back or logged. A key that is not an HTTP token, or a key or value with a
-         *     control character (a pasted ``%0D%0A`` decodes to a real CRLF), is refused
-         *     before anything is stored.
+         *     back or logged. A value with no ``key=value`` pair, a key that is not an
+         *     HTTP token, or a value that is not printable ASCII without surrounding
+         *     space (a pasted ``%0D%0A`` decodes to a real CRLF) is refused before
+         *     anything is stored.
          */
         put: operations["set_otlp_headers_api_admin_observability_otlp_headers_put"];
         post?: never;

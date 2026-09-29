@@ -904,15 +904,23 @@ names the collector, and both halves live in the instance:
 
 - **Endpoint:** `observability.otlp.endpoint` in `instance.yaml`, editable in
   `/admin/server-config` → *Trace export (OTLP)*. The collector's base URL
-  (`https://<collector>/<base-path>`); `/v1/traces` is appended. Only an
-  http(s) URL with a host counts. A deployment can pin it with
+  (`https://<collector>/<base-path>`); `/v1/traces` is appended. It must be
+  https, with no credentials, query or fragment in the URL, and it is reached
+  only through the SSRF-safe client (`src/net/ssrf_safe_client.py`): public
+  addresses only, the connection pinned to the address it validated, no
+  redirects — the vault headers are sent there, and an admin chooses it. A
+  collector on a private address (a sidecar, a VPC collector) stays on the
+  environment fallback below for now. A deployment can pin it with
   `AGNES_CONFIG_ENDPOINT_LOCKS=observability.otlp.endpoint=<url>`, like the
   other endpoints a server-held credential is sent to.
 - **Headers:** the vault row `otlp/headers` (`k1=v1,k2=v2`, values
   percent-encoded, e.g. `Authorization=Bearer%20<token>`), set with
   `agnes admin telemetry otlp-headers set` (hidden prompt, or one line on
   stdin) or `PUT /api/admin/observability/otlp-headers`. Write-only: nothing
-  returns it.
+  returns it. Without a row the export is sent without headers; a row that
+  cannot be read or is not a valid header set pauses the export (and the
+  engine relay) with a one-time warning rather than sending it without the
+  credential.
 
 ```yaml
 observability:

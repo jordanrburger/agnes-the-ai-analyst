@@ -89,6 +89,8 @@ HEADERS_SECRET_NAME = "otlp/headers"
 ENDPOINT_VAR = "OTEL_EXPORTER_OTLP_ENDPOINT"
 TRACES_ENDPOINT_VAR = "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT"
 HEADERS_VAR = "OTEL_EXPORTER_OTLP_HEADERS"
+#: The OTLP SDK's own default export timeout (``OTEL_EXPORTER_OTLP_TIMEOUT``).
+EXPORT_TIMEOUT_SECONDS = 10.0
 CAPTURE_CONTENT_VAR = "AGNES_OTEL_CAPTURE_CONTENT"
 TRACER_NAME = "agnes"
 SERVICE_NAME = "agnes"
@@ -179,52 +181,70 @@ def _vault_headers() -> str:
     return system_secrets_repo().get(HEADERS_SECRET_NAME) or ""
 
 
+def endpoint_refusal(url: str) -> str | None:
+    """Why ``url`` cannot be the instance's collector, or ``None``. It must be
+    an https URL with a host and no credentials, query or fragment: the vault
+    headers are sent to it, and ``/v1/<signal>`` is appended to its path."""
+    parts = urlsplit(url)
+    if parts.scheme != "https" or not parts.hostname:
+        return "must be an https URL with a host"
+    if parts.username is not None or parts.password is not None:
+        return "must not carry credentials; the auth headers are a vault secret"
+    if parts.query or parts.fragment:
+        return "must not carry a query or a fragment; /v1/traces is appended to its path"
+    return None
+
+
 def configured_endpoint() -> str | None:
-    """The collector's BASE URL (``/v1/<signal>`` is appended per signal), or
-    ``None``. Only an http(s) URL with a host counts; anything else is off."""
+    """The instance's collector BASE URL (``/v1/<signal>`` is appended per
+    signal), or ``None`` when it is unset or refused by :func:`endpoint_refusal`."""
     raw = _config_endpoint().strip().rstrip("/")
     if not raw:
         return None
-    parts = urlsplit(raw)
-    if parts.scheme not in ("http", "https") or not parts.hostname:
-        _warn_once(
-            "endpoint_invalid", "otel: %s is not an http(s) URL; trace export is off", ".".join(ENDPOINT_CONFIG_PATH)
-        )
+    if endpoint_refusal(raw) is not None:
+        _warn_once("endpoint_invalid", "otel: %s is refused; trace export is off", ".".join(ENDPOINT_CONFIG_PATH))
         return None
     return raw
 
 
-def configured_headers() -> dict[str, str]:
-    """The collector's auth headers from the vault, or ``{}`` when the row is
-    absent, unreadable or not a safe header set. Never raises."""
+def configured_headers() -> dict[str, str] | None:
+    """The collector's auth headers from the vault: ``{}`` when there is no
+    row, ``None`` when a row exists but cannot be read or is not a safe
+    header set. ``None`` stops the export rather than sending it without the
+    credential the operator configured. Never raises."""
     try:
         raw = _vault_headers()
-    except Exception:  # noqa: BLE001 - an unreadable vault means no credential, never a failed call
+    except Exception:  # noqa: BLE001 - an unreadable vault stops the export, never a failed call
         _warn_once(
-            "headers_unreadable", "otel: could not read the %s vault row; exporting without it", HEADERS_SECRET_NAME
+            "headers_unreadable", "otel: could not read the %s vault row; trace export is paused", HEADERS_SECRET_NAME
         )
+        return None
+    if not raw.strip():
         return {}
     from src.artifacts.usage_telemetry import InvalidHeaders, validate_headers
 
     headers = parse_otlp_headers(raw)
     try:
+        if not headers:
+            raise InvalidHeaders()
         validate_headers(headers)
     except InvalidHeaders:
         _warn_once(
             "headers_invalid",
-            "otel: the %s vault row is not a safe header set; exporting without it",
+            "otel: the %s vault row is not a valid header set; trace export is paused",
             HEADERS_SECRET_NAME,
         )
-        return {}
+        return None
     return headers
 
 
 @dataclass(frozen=True)
 class ExportTarget:
-    """Where this process's exporter sends spans. ``source`` is ``instance``
-    (``observability.otlp.endpoint`` + the ``otlp/headers`` vault row) or
-    ``environment`` (the deprecated ``OTEL_EXPORTER_OTLP_*`` fallback, which
-    the SDK reads itself)."""
+    """Where spans go. ``source`` is ``instance`` (``observability.otlp.endpoint``
+    + the ``otlp/headers`` vault row, sent through the SSRF-safe client) or
+    ``environment`` (the deprecated ``OTEL_EXPORTER_OTLP_*`` fallback; the
+    exporter's SDK reads it itself, ``endpoint``/``headers`` fill in for the
+    relay)."""
 
     source: str
     endpoint: str = ""
@@ -251,12 +271,21 @@ def endpoint_configured() -> bool:
     return configured_endpoint() is not None or _environment_configured()
 
 
+def _instance_target() -> ExportTarget | None:
+    endpoint = configured_endpoint()
+    if endpoint is None:
+        return None
+    headers = configured_headers()
+    if headers is None:
+        return None
+    return ExportTarget("instance", endpoint, tuple(sorted(headers.items())))
+
+
 def export_target() -> ExportTarget | None:
     """This process's export target, read per batch. The instance endpoint
     wins over the environment, and its headers come from the vault only."""
-    endpoint = configured_endpoint()
-    if endpoint is not None:
-        return ExportTarget("instance", endpoint, tuple(sorted(configured_headers().items())))
+    if configured_endpoint() is not None:
+        return _instance_target()
     if _environment_configured():
         _warn_environment_fallback()
         return ExportTarget("environment")
@@ -277,9 +306,9 @@ def parse_otlp_headers(raw: str) -> dict[str, str]:
     return out
 
 
-def collector() -> tuple[str, dict[str, str]] | None:
-    """The collector a broker route can forward a sandbox's batches to: the
-    BASE endpoint (``/v1/<signal>`` appended per call) plus its headers, or
+def collector() -> ExportTarget | None:
+    """The collector a broker route can forward a sandbox's batches to: its
+    BASE endpoint (``/v1/<signal>`` appended per call) and headers, or
     ``None``. The same precedence as :func:`export_target`: the instance's
     endpoint with the vault headers, else the environment's base endpoint
     with the environment's headers. A per-signal
@@ -287,28 +316,26 @@ def collector() -> tuple[str, dict[str, str]] | None:
     ``/v1/metrics`` or ``/v1/logs``, so it is not a collector in this sense.
     Read per call, and the ``kai_otlp`` ticket is minted from it, so a
     ticket can never exist for a route that would answer 503."""
-    endpoint = configured_endpoint()
-    if endpoint is not None:
-        return endpoint, configured_headers()
+    if configured_endpoint() is not None:
+        return _instance_target()
     env_endpoint = os.environ.get(ENDPOINT_VAR, "").strip().rstrip("/")
     if not env_endpoint:
         return None
     _warn_environment_fallback()
-    return env_endpoint, parse_otlp_headers(os.environ.get(HEADERS_VAR, ""))
+    headers = parse_otlp_headers(os.environ.get(HEADERS_VAR, ""))
+    return ExportTarget("environment", env_endpoint, tuple(headers.items()))
 
 
 def _otlp_trace_exporter(target: ExportTarget) -> Any:
-    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
-
     if target.source == "environment":
+        from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+
         logger.info("otel: OTLP trace export follows the OTEL_EXPORTER_OTLP_* variables")
         return OTLPSpanExporter()
+    from src.observability.otel_export import GuardedOtlpSpanExporter
+
     logger.info("otel: OTLP trace export sends to %s", urlsplit(target.endpoint).hostname)
-    # Never an empty headers argument: the SDK falls back to OTEL_EXPORTER_OTLP_HEADERS for one.
-    return OTLPSpanExporter(
-        endpoint=f"{target.endpoint}/v1/traces",
-        headers={"Content-Type": "application/x-protobuf", **dict(target.headers)},
-    )
+    return GuardedOtlpSpanExporter(f"{target.endpoint}/v1/traces", dict(target.headers), EXPORT_TIMEOUT_SECONDS)
 
 
 def configure_otel(*, role: str | None = None, exporter: Any = None) -> bool:
@@ -1187,6 +1214,7 @@ __all__ = [
     "configure_otel",
     "configured_endpoint",
     "configured_headers",
+    "endpoint_refusal",
     "describe_completion",
     "emit_feedback_span",
     "end_completion_span",

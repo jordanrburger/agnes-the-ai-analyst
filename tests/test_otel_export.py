@@ -130,6 +130,10 @@ def _open_and_close(name="agnes.test"):
     return recording
 
 
+def _pair(target):
+    return None if target is None else (target.endpoint, dict(target.headers))
+
+
 def test_export_off_without_endpoint(runtime_otel):
     assert not otel.is_enabled()
     span = otel.start_completion_span(
@@ -195,7 +199,9 @@ def test_the_environment_is_a_fallback_while_the_instance_sets_nothing(runtime_o
     _, factory = runtime_otel
     monkeypatch.setenv(otel.ENDPOINT_VAR, "https://env-collector.example/")
     monkeypatch.setenv(otel.HEADERS_VAR, "Authorization=from-env")
-    assert otel.collector() == ("https://env-collector.example", {"Authorization": "from-env"})
+    assert otel.collector() == otel.ExportTarget(
+        "environment", "https://env-collector.example", (("Authorization", "from-env"),)
+    )
     assert otel.is_enabled()
     assert _open_and_close()
     _flush()
@@ -214,13 +220,13 @@ def test_the_instance_wins_over_the_environment_and_never_takes_its_credential(r
     monkeypatch.setenv(otel.ENDPOINT_VAR, "https://env-collector.example")
     monkeypatch.setenv(otel.HEADERS_VAR, "Authorization=from-env")
     settings["endpoint"] = "https://instance-collector.example"
-    assert otel.collector() == ("https://instance-collector.example", {})
+    assert _pair(otel.collector()) == ("https://instance-collector.example", {})
     assert _open_and_close()
     _flush()
     assert factory.built == [("instance", "https://instance-collector.example", {})]
 
     settings["headers"] = "Authorization=from-vault"
-    assert otel.collector() == ("https://instance-collector.example", {"Authorization": "from-vault"})
+    assert _pair(otel.collector()) == ("https://instance-collector.example", {"Authorization": "from-vault"})
 
 
 def test_clearing_the_instance_endpoint_falls_back_to_the_environment(runtime_otel, monkeypatch):
@@ -235,8 +241,19 @@ def test_clearing_the_instance_endpoint_falls_back_to_the_environment(runtime_ot
     assert [source for source, _, _ in factory.built] == ["instance", "environment"]
 
 
-@pytest.mark.parametrize("endpoint", ["collector.example", "ftp://collector.example", "https://"])
-def test_an_endpoint_that_is_not_an_http_url_is_off(runtime_otel, endpoint):
+@pytest.mark.parametrize(
+    "endpoint",
+    [
+        "collector.example",
+        "ftp://collector.example",
+        "https://",
+        "http://collector.example",
+        "https://user:pass@collector.example",
+        "https://collector.example/base?key=v",
+        "https://collector.example/base#frag",
+    ],
+)
+def test_an_endpoint_the_instance_cannot_send_to_is_off(runtime_otel, endpoint):
     runtime_otel[0]["endpoint"] = endpoint
     assert otel.collector() is None
     assert not otel.is_enabled()
@@ -246,38 +263,113 @@ def test_unsafe_vault_headers_are_never_sent(runtime_otel):
     settings, _ = runtime_otel
     settings["endpoint"] = "https://collector.example"
     settings["headers"] = "Authorization=secret%0D%0AX-Evil:%201"
-    assert otel.collector() == ("https://collector.example", {})
+    assert otel.collector() is None
+    assert otel.export_target() is None
 
 
-def test_an_unreadable_vault_exports_without_a_credential(runtime_otel, monkeypatch):
+def test_a_vault_row_with_no_header_pauses_export(runtime_otel):
+    settings, _ = runtime_otel
+    settings["endpoint"] = "https://collector.example"
+    settings["headers"] = "Bearer tok"
+    assert otel.collector() is None
+
+
+def test_no_vault_row_exports_without_a_credential(runtime_otel):
+    runtime_otel[0]["endpoint"] = "https://collector.example"
+    assert _pair(otel.collector()) == ("https://collector.example", {})
+
+
+def test_an_unreadable_vault_pauses_export_rather_than_sending_without_it(runtime_otel, monkeypatch):
     def _boom():
         raise RuntimeError("vault key missing")
 
     runtime_otel[0]["endpoint"] = "https://collector.example"
     monkeypatch.setattr(otel, "_vault_headers", _boom)
-    assert otel.collector() == ("https://collector.example", {})
+    assert otel.collector() is None
+    assert otel.export_target() is None
+    assert otel.is_enabled()
+    assert _open_and_close()
+    _flush()
+    assert runtime_otel[1].built == []
 
 
-def test_the_real_exporter_ignores_the_environment_headers(monkeypatch):
-    """The SDK reads ``OTEL_EXPORTER_OTLP_HEADERS`` whenever it is handed no
-    headers; with an empty vault row the environment must still not leak in."""
+def _mock_guarded_client(monkeypatch, handler):
+    import httpx
+
+    from src.net import ssrf_safe_client
+
+    built = []
+
+    def _build_client(**kwargs):
+        built.append(kwargs)
+        return httpx.Client(transport=httpx.MockTransport(handler))
+
+    monkeypatch.setattr(ssrf_safe_client, "build_client", _build_client)
+    return built
+
+
+def _one_span():
+    from opentelemetry.sdk.trace import TracerProvider
+
+    span = TracerProvider().get_tracer("t").start_span("agnes.test")
+    span.end()
+    return [span]
+
+
+def test_the_instance_exporter_posts_protobuf_with_the_vault_headers_through_the_guard(monkeypatch):
+    import httpx
+    from opentelemetry.sdk.trace.export import SpanExportResult
+
+    seen = []
+
+    def handler(request):
+        seen.append(request)
+        return httpx.Response(200)
+
     monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", "Authorization=from-env")
-    exporter = otel._otlp_trace_exporter(otel.ExportTarget("instance", "https://collector.example/base"))
+    built = _mock_guarded_client(monkeypatch, handler)
+    exporter = otel._otlp_trace_exporter(
+        otel.ExportTarget("instance", "https://collector.example/base", (("Authorization", "Bearer v"),))
+    )
     try:
-        assert exporter._endpoint == "https://collector.example/base/v1/traces"
-        assert "Authorization" not in exporter._session.headers
+        assert exporter.export(_one_span()) == SpanExportResult.SUCCESS
     finally:
         exporter.shutdown()
+    assert built == [{"timeout": otel.EXPORT_TIMEOUT_SECONDS, "https_only": True, "follow_redirects": False}]
+    assert str(seen[0].url) == "https://collector.example/base/v1/traces"
+    assert seen[0].headers["Authorization"] == "Bearer v"
+    assert seen[0].headers["Content-Type"] == "application/x-protobuf"
+    assert seen[0].content
 
 
-def test_the_real_exporter_sends_the_vault_headers():
+def test_the_instance_exporter_reports_a_refusal_by_status_only(monkeypatch, caplog):
+    import httpx
+    from opentelemetry.sdk.trace.export import SpanExportResult
+
+    _mock_guarded_client(monkeypatch, lambda request: httpx.Response(401, text="bad token Bearer v"))
     exporter = otel._otlp_trace_exporter(
         otel.ExportTarget("instance", "https://collector.example", (("Authorization", "Bearer v"),))
     )
     try:
-        assert exporter._session.headers["Authorization"] == "Bearer v"
+        assert exporter.export(_one_span()) == SpanExportResult.FAILURE
     finally:
         exporter.shutdown()
+    assert "401" in caplog.text
+    assert "Bearer v" not in caplog.text
+
+
+def test_the_egress_guard_refuses_a_private_collector_without_quoting_the_credential(caplog):
+    from opentelemetry.sdk.trace.export import SpanExportResult
+
+    exporter = otel._otlp_trace_exporter(
+        otel.ExportTarget("instance", "https://127.0.0.1:4318", (("Authorization", "Bearer secret-v"),))
+    )
+    try:
+        assert exporter.export(_one_span()) == SpanExportResult.FAILURE
+    finally:
+        exporter.shutdown()
+    assert "egress guard refused" in caplog.text
+    assert "secret-v" not in caplog.text
 
 
 def test_the_endpoint_and_headers_resolve_from_instance_yaml_and_the_vault(e2e_env, monkeypatch):
@@ -296,7 +388,7 @@ def test_the_endpoint_and_headers_resolve_from_instance_yaml_and_the_vault(e2e_e
         overlay.write_text("observability:\n  otlp:\n    endpoint: https://collector.example/base\n")
         reset_cache()
         system_secrets_repo().upsert(otel.HEADERS_SECRET_NAME, "Authorization=Bearer%20abc")
-        assert otel.collector() == ("https://collector.example/base", {"Authorization": "Bearer abc"})
+        assert _pair(otel.collector()) == ("https://collector.example/base", {"Authorization": "Bearer abc"})
     finally:
         reset_cache()
         _reset_ephemeral_key_for_tests()
@@ -1016,7 +1108,7 @@ def test_a_header_value_an_http_client_would_quote_is_never_used(runtime_otel, r
     settings, _ = runtime_otel
     settings["endpoint"] = "https://collector.example"
     settings["headers"] = raw
-    assert otel.collector() == ("https://collector.example", {})
+    assert otel.collector() is None
 
 
 def test_the_sampler_keeps_the_deployments_own_sampling(monkeypatch):

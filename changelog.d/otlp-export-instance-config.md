@@ -3,7 +3,9 @@
   collector is `observability.otlp.endpoint`, editable in `/admin/server-config`
   (*Trace export (OTLP)*), and its auth headers are the write-only vault secret
   `otlp/headers`, set with `agnes admin telemetry otlp-headers set` or
-  `PUT /api/admin/observability/otlp-headers`. Both are read at run time: setting,
+  `PUT /api/admin/observability/otlp-headers`. The endpoint must be https and is
+  reached only through the SSRF-safe client (public addresses, pinned connection, no
+  redirects), since the vault headers are sent there. Both are read at run time: setting,
   repointing or clearing the endpoint and rotating the headers take effect within one
   export batch in every process, and the embedded engine's telemetry relay follows the
   same collector. A deployment can pin the endpoint with `AGNES_CONFIG_ENDPOINT_LOCKS`.
