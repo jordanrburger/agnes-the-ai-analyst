@@ -19,6 +19,9 @@
 {% block body_attrs %}class="chat-page-body" data-user-email="{{ current_user.email }}" data-initial-session="{{ initial_session_id or '' }}" data-stream-block-sealing="{{ '0' if chat_stream_block_sealing is defined and not chat_stream_block_sealing else '1' }}" data-web-journey-metrics="{{ '1' if web_journey_metrics is defined and web_journey_metrics else '0' }}"{% endblock %}
 
 {% block head_extra %}
+  {# Shared markdown typography (.msg-body) — before chat.css, whose later
+     rules of equal specificity are meant to win. #}
+  <link rel="stylesheet" href="{{ static_url('css/markdown.css') }}" />
   <link rel="stylesheet" href="{{ static_url('css/chat.css') }}" />
   {# Pre-conversation dashboard styles (.rdb-* — greeting, activity panels,
      task starters). #}
@@ -29,6 +32,9 @@
      can be read without downloading it first. #}
   <link rel="stylesheet" href="{{ static_url('css/file_preview.css') }}" />
   <script src="{{ static_url('vendor/marked.min.js') }}"></script>
+  {# The one markdown sanitizer (AgnesMarkdown) — classic, after marked and
+     before chat.js, which is a module and so runs after every classic script. #}
+  <script src="{{ static_url('js/components/markdown_safe.js') }}"></script>
   <script src="{{ static_url('vendor/highlight.min.js') }}"></script>
   {# The anti-FOUC pre-paint for the chat sidebar's mini state was here. It
      stamped `data-chat-sidebar="mini"` on <html> before first render, and

@@ -1,0 +1,7 @@
+### Changed
+
+- **A schema someone else wrote is now bounded by CPU time, not by the wall clock.** The evaluator that checks a `response_format` schema and an MCP tool's `outputSchema` used to be killed after 5 seconds on the wall clock, so what it could check depended on how busy the host was: on Linux with 2 CPUs, 2.6 MB of JSON took 0.7 s idle and 4.1 s beside one busy process per CPU, and 5.2 MB was refused. It is now held to 5 seconds of CPU time (`RLIMIT_CPU`, set from the request so the kernel stops it, which a regex holding the interpreter lock cannot prevent), and the wall clock is only a backstop of 30 seconds for a starved process. A hostile schema still burns at most 5 seconds of one core; a legitimate value that needs 5 CPU seconds (roughly 20 MB of JSON on the machine measured, less on a slower CPU) is checked whatever the load. Measured on the same machine with a busy process on every CPU: 5.2, 7.9 and 11.5 MB now pass, where they were refused. The cost is time, not CPU: with every CPU busy a hostile schema now holds its worker for about 18 to 20 seconds (6 seconds idle) instead of 5, and never longer than the backstop. The refusal says `it did not finish within 5 seconds of CPU time` (`… within 30 seconds` for the backstop).
+
+### Internal
+
+- The evaluator process no longer leaves a core file behind the signal that ends a runaway evaluation, and the parent tells that signal (`SIGXCPU`) from an out-of-memory kill: the first is a verdict about the schema, the second is a fault of the evaluator.

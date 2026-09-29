@@ -83,9 +83,9 @@ def test_capping_memory_is_best_effort_wherever_it_cannot_be_done():
 
 @pytest.mark.skipif(sys.platform != "linux", reason="RLIMIT_AS is only enforced on Linux")
 def test_a_schema_that_outgrows_its_memory_allowance_is_a_verdict_not_a_crash():
-    """The wall-clock bound does not bound memory: this schema keeps every failed branch's
-    error alive and grew a child to hundreds of megabytes in a few seconds. With the cap the
-    allocation that crosses it fails and the worker answers, in well under a second."""
+    """Neither time bound — CPU or wall-clock — bounds memory: this schema keeps every failed
+    branch's error alive and grew a child to hundreds of megabytes in a few seconds. With the cap
+    the allocation that crosses it fails and the worker answers, in well under a second."""
     snippet = (
         "import json, sys\n"
         "from src import _schema_eval_worker as worker\n"
