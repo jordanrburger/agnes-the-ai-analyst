@@ -999,3 +999,85 @@ def test_span_open_failure_never_breaks_trace_generation(otel_exporter, monkeypa
     with trace_generation(provider="anthropic", model="m") as cap:
         cap.set_tokens(1, 1)
     assert otel_exporter.get_finished_spans() == ()
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        "Authorization=%20Bearer%20secret",
+        "Authorization=Bearer%20secret%20",
+        "Authorization=Bearer%C2%A0secret",
+        "Authorization=%C2%A0Bearer",
+    ],
+)
+def test_a_header_value_an_http_client_would_quote_is_never_used(runtime_otel, raw):
+    """``requests`` refuses a value with leading whitespace and quotes it in
+    its error, which the OTLP SDK logs; such a value must never reach it."""
+    settings, _ = runtime_otel
+    settings["endpoint"] = "https://collector.example"
+    settings["headers"] = raw
+    assert otel.collector() == ("https://collector.example", {})
+
+
+def test_the_sampler_keeps_the_deployments_own_sampling(monkeypatch):
+    from opentelemetry.sdk.trace.sampling import Decision
+
+    from src.observability.otel_export import ConfiguredEndpointSampler
+
+    monkeypatch.setenv("OTEL_TRACES_SAMPLER", "always_off")
+    sampler = ConfiguredEndpointSampler(lambda: True)
+    assert sampler.should_sample(None, 1, "agnes.test").decision == Decision.DROP
+
+    monkeypatch.delenv("OTEL_TRACES_SAMPLER")
+    sampler = ConfiguredEndpointSampler(lambda: True)
+    assert sampler.should_sample(None, 1, "agnes.test").decision == Decision.RECORD_AND_SAMPLE
+
+
+def test_nothing_is_exported_or_rebuilt_after_shutdown():
+    from opentelemetry.sdk.trace.export import SpanExportResult
+
+    from src.observability.otel_export import ConfiguredSpanExporter
+
+    factory = _RecordingExporterFactory()
+    exporter = ConfiguredSpanExporter(lambda: otel.ExportTarget("instance", "https://c.example"), factory)
+    assert exporter.export([]) == SpanExportResult.SUCCESS
+    exporter.shutdown()
+    assert exporter.export([]) == SpanExportResult.FAILURE
+    assert len(factory.built) == 1
+
+
+def test_a_batch_goes_to_the_target_resolved_for_it():
+    """A second export cannot resolve, rebuild or send while the first is
+    between resolving its target and sending, so a slow first batch can never
+    reinstall a target the second one already replaced."""
+    import threading
+
+    from src.observability.otel_export import ConfiguredSpanExporter
+
+    first_resolving = threading.Event()
+    release_first = threading.Event()
+    targets = iter(
+        [otel.ExportTarget("instance", "https://old.example"), otel.ExportTarget("instance", "https://new.example")]
+    )
+
+    def resolve():
+        target = next(targets)
+        if target.endpoint == "https://old.example":
+            first_resolving.set()
+            assert release_first.wait(5)
+        return target
+
+    factory = _RecordingExporterFactory()
+    exporter = ConfiguredSpanExporter(resolve, factory)
+    first = threading.Thread(target=exporter.export, args=([],))
+    first.start()
+    assert first_resolving.wait(5)
+    second = threading.Thread(target=exporter.export, args=([],))
+    second.start()
+    second.join(0.2)
+    assert second.is_alive()
+    release_first.set()
+    first.join(5)
+    second.join(5)
+    assert [endpoint for _, endpoint, _ in factory.built] == ["https://old.example", "https://new.example"]
+    assert exporter._target.endpoint == "https://new.example"

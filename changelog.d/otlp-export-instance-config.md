@@ -16,3 +16,9 @@
   it wins, and its headers come from the vault only, never from the environment. The
   fallback will be removed in a later release; `docs/observability.md` has the three
   steps to move an instance off it.
+
+### Fixed
+- **An OTLP auth header value an HTTP client would refuse is refused on save.** Both
+  `otlp/headers` and the usage-telemetry headers now accept printable ASCII only, with
+  no leading or trailing space: a pasted `%20Bearer …` used to be stored and then
+  quoted in full by the HTTP client's error, which the OTLP exporter logs.

@@ -77,6 +77,15 @@ def test_a_crlf_value_is_refused_without_echo_and_stores_nothing(seeded_app):
     assert client.get(PATH, headers=admin).json() == {"has_value": False}
 
 
+@pytest.mark.parametrize("value", ["Authorization=%20Bearer%20tok", "Authorization=Bearer%C2%A0tok"])
+def test_a_value_an_http_client_would_refuse_is_refused(seeded_app, value):
+    admin = _auth(seeded_app["admin_token"])
+    r = seeded_app["client"].put(PATH, headers=admin, json={"value": value})
+    assert r.status_code == 422, r.text
+    assert "tok" not in r.text
+    assert seeded_app["client"].get(PATH, headers=admin).json() == {"has_value": False}
+
+
 def test_a_non_token_key_is_refused(seeded_app):
     r = seeded_app["client"].put(PATH, headers=_auth(seeded_app["admin_token"]), json={"value": "bad key=v"})
     assert r.status_code == 422

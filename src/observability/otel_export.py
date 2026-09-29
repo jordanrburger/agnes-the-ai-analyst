@@ -19,16 +19,17 @@ import threading
 from collections.abc import Callable, Hashable, Sequence
 from typing import Any
 
+from opentelemetry.sdk.trace import sampling
 from opentelemetry.sdk.trace.export import SpanExporter, SpanExportResult
-from opentelemetry.sdk.trace.sampling import DEFAULT_ON, Decision, Sampler, SamplingResult
+from opentelemetry.sdk.trace.sampling import Decision, Sampler, SamplingResult
 
 logger = logging.getLogger(__name__)
 
 
 class ConfiguredEndpointSampler(Sampler):
-    def __init__(self, active: Callable[[], bool], delegate: Sampler = DEFAULT_ON) -> None:
+    def __init__(self, active: Callable[[], bool], delegate: Sampler | None = None) -> None:
         self._active = active
-        self._delegate = delegate
+        self._delegate = delegate if delegate is not None else sampling._get_from_env_or_default()
 
     def should_sample(
         self,
@@ -54,47 +55,52 @@ class ConfiguredEndpointSampler(Sampler):
 
 
 class ConfiguredSpanExporter(SpanExporter):
+    """Resolution, rebuild, send, flush and shutdown run under one lock, so a
+    batch always goes to the target resolved for it and nothing is exported
+    or rebuilt after shutdown."""
+
     def __init__(self, resolve: Callable[[], Hashable | None], build: Callable[[Any], Any]) -> None:
         self._resolve = resolve
         self._build = build
         self._lock = threading.Lock()
         self._target: Hashable | None = None
         self._inner: Any = None
+        self._shut_down = False
 
     def export(self, spans: Sequence[Any]) -> SpanExportResult:
-        try:
-            target = self._resolve()
-        except Exception:
-            logger.warning("otel: could not resolve the collector; dropping %d span(s)", len(spans), exc_info=True)
-            return SpanExportResult.FAILURE
-        if target is None:
-            if self._retire():
-                logger.info("otel: OTLP trace export is off; no collector is configured")
-            return SpanExportResult.SUCCESS
-        return self._exporter_for(target).export(spans)
-
-    def _exporter_for(self, target: Hashable) -> Any:
         with self._lock:
+            if self._shut_down:
+                return SpanExportResult.FAILURE
+            try:
+                target = self._resolve()
+            except Exception:
+                logger.warning("otel: could not resolve the collector; dropping %d span(s)", len(spans), exc_info=True)
+                return SpanExportResult.FAILURE
+            if target is None:
+                if self._retire():
+                    logger.info("otel: OTLP trace export is off; no collector is configured")
+                return SpanExportResult.SUCCESS
             if target != self._target:
                 previous, self._inner = self._inner, self._build(target)
                 self._target = target
                 _shutdown_quietly(previous)
-            return self._inner
+            return self._inner.export(spans)
 
     def _retire(self) -> bool:
-        with self._lock:
-            previous, self._inner, self._target = self._inner, None, None
+        previous, self._inner, self._target = self._inner, None, None
         _shutdown_quietly(previous)
         return previous is not None
 
     def force_flush(self, timeout_millis: int = 30000) -> bool:
-        inner = self._inner
-        if inner is None:
-            return True
-        return bool(inner.force_flush(timeout_millis))
+        with self._lock:
+            if self._inner is None:
+                return True
+            return bool(self._inner.force_flush(timeout_millis))
 
     def shutdown(self) -> None:
-        self._retire()
+        with self._lock:
+            self._shut_down = True
+            self._retire()
 
 
 def _shutdown_quietly(exporter: Any) -> None:
