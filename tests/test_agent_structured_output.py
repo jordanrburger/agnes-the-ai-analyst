@@ -947,6 +947,48 @@ def test_validate_is_not_thrown_by_a_trailing_array_or_scalar_that_looks_like_js
     assert parsed == _PERSON
 
 
+def test_validate_does_not_fall_back_to_an_earlier_example_when_the_candidate_budget_runs_out():
+    """The budget (`test_validate_gives_up_after_a_bounded_number_of_candidates`, above) stops
+    the SCAN, not a verdict on the answer: exhausting it before ever reaching the real, later
+    outcome must not read as "nothing found, try a fenced example" -- an early example is not
+    what the run produced, whatever is unread after the budget runs out. Devin round 12."""
+    from app.chat.structured_output import _MAX_TRAILING_JSON_ATTEMPTS
+
+    example = 'Example:\n```json\n{"name": "Old", "age": 1}\n```\n'
+    decoys = "[ ] x\n" * (_MAX_TRAILING_JSON_ATTEMPTS + 5)
+    answer = example + decoys + '{"name": "Ada", "age": 30}'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
+
+
+def test_validate_refuses_a_bare_value_followed_by_stray_backticks_with_no_real_fence():
+    """`{"name": "Ada", "age": 30} \\`\\`\\`` on one line: the backticks are inline text, not a
+    closing fence -- a fence has to open its OWN line (see `_fence_blocks`) -- so nothing closes
+    here and the bare value is followed by real text. Devin round 12."""
+    answer = 'Working.\n{"name": "Ada", "age": 30} ```'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
+
+
+def test_validate_refuses_stray_backticks_after_a_bare_value_even_after_an_example():
+    """The same shape, with an earlier real fenced example ahead of it -- the stray backticks
+    must not let this bare value short-circuit straight to a `return`, bypassing the "bare
+    OBJECT with real text after it is invalid" rule entirely."""
+    answer = 'Example:\n```json\n{"name": "Old", "age": 1}\n```\n{"name": "Ada", "age": 30} ```'
+    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    assert ok is False and parsed is None
+    assert "not valid JSON" in err
+
+
+def test_validate_still_takes_a_value_that_truly_ends_the_answer_with_nothing_after_it():
+    """Not a regression check on the two tests above: plain "nothing follows" still accepts."""
+    ok, parsed, err = validate('Working.\n{"name": "Ada", "age": 30}', _RESPONSE_FORMAT)
+    assert ok is True, err
+    assert parsed == _PERSON
+
+
 # ---------------------------------------------------------------------------
 # API wiring: POST /api/v1/agents/{slug}/responses
 # ---------------------------------------------------------------------------

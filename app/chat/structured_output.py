@@ -425,7 +425,13 @@ def _trailing_json(text: str, blocks: list[_Block]) -> Any:
             continue
         attempts += 1
         if attempts > _MAX_TRAILING_JSON_ATTEMPTS:
-            break
+            # The scan stopped WITHOUT reaching the rest of the text -- possibly the real
+            # outcome -- so this is unresolved, not "nothing found": falling through to
+            # `_fenced_json` from here would let an earlier quoted example stand in for
+            # whatever was never even looked at.
+            raise _EndsUnfinished(
+                f"the answer holds more candidate JSON values than can be read ({_MAX_TRAILING_JSON_ATTEMPTS})"
+            )
         if structures.holds(start):
             last_broken = (start, None)
             continue
@@ -450,7 +456,11 @@ def _trailing_json(text: str, blocks: list[_Block]) -> Any:
             last_broken = (start, exc)
             continue
         covered_until = max(covered_until, end)
-        if text[end:].strip() in ("", _FENCE):
+        tail = text[end:].strip()
+        # A trailing fence marker only closes something when the candidate actually sits inside
+        # a block `_fence_blocks` found -- a fence has to open its OWN line, so three backticks
+        # that never did (mid-line, or with no opener anywhere) are just more text, not a close.
+        if tail == "" or (block is not None and tail == _FENCE):
             if block is not None and text[block.outcome_start : start].strip():
                 raise _EndsUnfinished(_NOT_ONE_VALUE)
             return value
