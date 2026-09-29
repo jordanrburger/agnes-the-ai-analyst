@@ -24,6 +24,7 @@
       "title": "Data Packages",
       "chrome": "admin",
       "admin": true,
+      "section_tabs": true,
       "stylesheets": [
         "css/filter_toolbar.css",
         "css/catalog_card.css",

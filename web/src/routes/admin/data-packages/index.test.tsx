@@ -85,7 +85,16 @@ function mount(overrides: Record<string, Handler> = {}) {
     csrf_token: 'csrf-test',
     instance: { name: 'Agnes' },
     route: INDEX,
-    routes: [{ path: INDEX, spa: true }],
+    routes: [
+      {
+        path: INDEX,
+        spa: true,
+        section_tabs: [
+          { label: 'Sources', href: '/admin/data-sources', active: false, chain: true },
+          { label: 'Data packages', href: INDEX, active: true, chain: true },
+        ],
+      },
+    ],
   }
   const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [INDEX] }))
   return render(
@@ -206,5 +215,15 @@ describe('DataPackagesIndexRoute', () => {
     mount()
     await screen.findByText('Revenue')
     await settle()
+  })
+
+  it('renders the section tab strip from the bootstrap', async () => {
+    mount()
+    await screen.findByText('Revenue')
+    const tabs = document.querySelector('.admin-tabs')
+    expect(tabs).toBeTruthy()
+    expect(screen.getByRole('tab', { name: 'Data packages' }).getAttribute('aria-selected')).toBe(
+      'true',
+    )
   })
 })

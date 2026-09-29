@@ -1,7 +1,8 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useQuery } from '@tanstack/react-query'
 import { useMemo, useState } from 'react'
-import { IndexPage, IndexSection, Note, type FacetSelection } from '../../../patterns'
+import { sectionTabsFor } from '../../../bootstrap'
+import { IndexPage, IndexSection, Note, SectionTabs, type FacetSelection } from '../../../patterns'
 import { overviewApi } from '../../../features/data-packages-index/api'
 import {
   DOMAIN_COLUMNS,
@@ -30,7 +31,7 @@ function headCount(n: number, noun: string): string {
 // with the "tables outside a package" strip above both, exactly as the Jinja
 // page's `.apg-strip--warn`.
 function DataPackagesIndexRoute() {
-  const { api } = Route.useRouteContext()
+  const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => overviewApi(api), [api])
   const q = useQuery({ queryKey: ['data-packages-overview'], queryFn: () => client.get() })
   const [pkgTerm, setPkgTerm] = useState('')
@@ -77,7 +78,7 @@ function DataPackagesIndexRoute() {
           </Note>
         )
       }
-      // TODO(PR 1b): tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/data-packages')} />}
+      tabs={<SectionTabs items={sectionTabsFor(bootstrap, '/admin/data-packages')} />}
       sections={
         <>
           <IndexSection
