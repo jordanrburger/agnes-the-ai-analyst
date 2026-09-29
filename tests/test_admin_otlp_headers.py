@@ -137,3 +137,21 @@ def test_every_verb_is_audited_without_the_value(seeded_app, method, action):
     rows, _ = audit_repo().query(action=action, limit=20)
     assert rows
     assert "super-secret-value" not in str(rows[0])
+
+
+@pytest.mark.parametrize(
+    ("path", "action"),
+    [
+        (PATH, "observability.otlp_headers.read"),
+        ("/api/admin/artifacts/usage-telemetry/headers", "artifact.usage_telemetry.headers.read"),
+    ],
+)
+def test_one_presence_read_writes_one_audit_row(seeded_app, path, action):
+    """The handler audits itself from a worker thread; the fallback
+    middleware must see that write (the per-request counter is a shared box)
+    and not record the read a second time."""
+    from src.repositories import audit_repo
+
+    before = len(audit_repo().query(action=action, limit=100)[0])
+    assert seeded_app["client"].get(path, headers=_auth(seeded_app["admin_token"])).status_code == 200
+    assert len(audit_repo().query(action=action, limit=100)[0]) == before + 1
