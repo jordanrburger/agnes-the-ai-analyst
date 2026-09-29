@@ -132,8 +132,11 @@ def test_review_page_embeds_the_sandboxed_frame_and_nothing_else():
     # `allow-scripts` WITHOUT `allow-same-origin` is what makes the frame an
     # opaque origin (spec §8.4); adding the latter would hand author script
     # the review page's DOM and the reader's session with it.
-    assert 'sandbox="allow-scripts"' in body
+    # `allow-popups-to-escape-sandbox` makes a link the helper sends to a new
+    # tab an ordinary tab rather than a second opaque-origin sandbox.
+    assert 'sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"' in body
     assert "allow-same-origin" not in body
+    assert "allow-top-navigation" not in body
     assert 'src="/_static/review.js"' in body
     assert f'data-origin="{BASE_URL}"' in body
 
@@ -142,6 +145,8 @@ def test_visual_diff_embeds_frames_not_author_html():
     body = pages.visual_diff_page(SHARE, 1, 2)
     assert body.count(f'src="/p/{SHARE}/review/frame?v=') == 2
     assert "srcdoc" not in body
+    assert body.count('sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"') == 2
+    assert "allow-same-origin" not in body
 
 
 def test_pages_escape_author_controlled_text():
@@ -305,13 +310,11 @@ def test_menu_js_offers_open_in_agnes_chat_only_when_the_discuss_attribute_is_pr
 
 
 def test_menu_js_discuss_link_has_no_target_blank():
-    """Regression: a link opened with ``target="_blank"`` from a sandboxed
-    artifact document (CSP ``sandbox allow-scripts allow-popups`` without
-    ``allow-popups-to-escape-sandbox``) inherits the sandbox in the new tab —
-    origin null — so the Agnes chat it points at loads nothing. Same-tab
-    navigation (no ``target`` at all) gives the new document its own headers
-    and no inherited sandbox, so "Open in Agnes chat" must navigate the top
-    document instead of opening a new tab."""
+    """"Open in Agnes chat" navigates the top document rather than opening a
+    new tab (spec §5.7, PM decision). It was also the workaround for a tab
+    opened from the sandboxed document inheriting origin null, which
+    ``allow-popups-to-escape-sandbox`` has since fixed; the same-tab
+    behaviour stays as the product choice."""
     js = _code(STATIC / "reader-menu.js")
     discuss_section = js[js.index('"Open in " + brand + " chat"') :]
     end = discuss_section.index("groupRow(aiGroup, discussLink")
@@ -937,6 +940,24 @@ def test_review_helper_posts_only_to_its_data_origin():
     assert 'postMessage(message, "*")' not in js
     # No origin attribute means the script stays silent rather than broadcast.
     assert "if (!ORIGIN) { return; }" in js
+
+
+def test_review_helper_opens_document_links_in_a_new_tab():
+    """A link that navigated the review frame landed on a page that refuses
+    to be framed ("refused to connect"). The helper sends every http(s) link
+    that is not a same-document fragment to a new tab; fragments still
+    scroll in place."""
+    js = _code(STATIC / "review-helper.js")
+    assert 'link.setAttribute("target", "_blank")' in js
+    assert 'raw.charAt(0) === "#"' in js
+    assert 'url.indexOf("https:") !== 0 && url.indexOf("http:") !== 0' in js
+    # SVG anchors (lower-case nodeName, SVGAnimatedString `href`) count too.
+    assert "String(node.nodeName).toLowerCase()" in js
+    assert '"xlink:href"' in js
+    # A link inside a highlighted quote is rewritten BEFORE the highlight
+    # branch returns, or it would still navigate the frame.
+    click = js[js.index('document.addEventListener("click"') :]
+    assert click.index("linkOf(event.target)") < click.index('post({ type: "pub-open"')
 
 
 def test_review_helper_never_reads_a_credential():
@@ -1701,26 +1722,53 @@ def test_ask_helper_never_reads_a_credential_or_parses_markup():
         assert forbidden not in js, f"ask-helper.js must not touch {forbidden}"
 
 
-def test_ask_helper_sends_nothing_until_the_parent_turns_text_mode_on():
-    """Mode is ``"off"`` until the parent says otherwise, and only ``"text"``
-    is a mode this helper knows: a selection made in any other mode posts
-    nothing at all."""
-    js = _code(STATIC / "ask-helper.js")
-    assert 'var mode = "off";' in js
-    assert 'if (mode !== "text") { return; }' in js
-    assert 'data.type === "ask-mode"' in js
-    # The parent's mode message is shape-checked to the two known values.
-    assert 'next === "off" || next === "text"' in js
+# Mode gating (Off posts nothing; a click posts only in Pick, a drag only in
+# Region; an unknown mode is Off; the overlay exists only in Region) and the
+# blank/tainted image errors are behaviour tests under node —
+# tests/test_ask_helper_behaviour_js.py.
 
 
 def test_ask_helper_bounds_every_field_it_posts():
     js = _code(STATIC / "ask-helper.js")
     assert "var MAX_EXACT = 2000;" in js
     assert "var CTX = 64;" in js
+    assert "var MAX_PICK_TEXT = 2000;" in js
+    assert "var MAX_REGION_TEXT = 4000;" in js
+    assert "var MAX_QUERY = 64;" in js
+    assert "var MAX_KEYS = 20;" in js
+    assert "var MAX_KEY = 200;" in js
+    assert "var MAX_QUERIES = 10;" in js
+    assert "var MAX_SECTION = 200;" in js
     assert 'post({ type: "ask-select", exact: exact, prefix: prefix, suffix: suffix });' in js
-    # Nothing else goes out: ready + one selection kind.
-    assert js.count("post({") == 2
+    assert "post(pickMessage({" in js
+    assert "post(regionMessage({" in js
     assert 'post({ type: "ask-ready" });' in js
+    assert 'post({ type: "ask-capture-start", id: id });' in js
+    # Nothing else goes out: ready, the capture announcement, and the three
+    # selection kinds — every one of the latter through a capping builder.
+    assert js.count("post(") == 5 + 1  # the five sends + the function itself
+    assert "ask-error" not in js and "spike" not in js
+
+
+def test_ask_helper_makes_no_image_of_any_kind():
+    """Chart picks carry the chart's series, label and value and the bound
+    data — never a picture: no canvas read-back, no serialiser, no `data:`
+    image. The overlay is a fixed div in this frame; Escape abandons a
+    drag."""
+    js = _code(STATIC / "ask-helper.js")
+    for forbidden in (
+        "toDataURL",
+        "getImageData",
+        "XMLSerializer",
+        "data:image/",
+        "cloneNode(true)",
+        "new Image(",
+        "image_error",
+        "images",
+    ):
+        assert forbidden not in js, forbidden
+    assert "position:fixed;inset:0;z-index:2147483647;cursor:crosshair" in js
+    assert 'if (e.key === "Escape" && dragFrom) { cancelDrag(); }' in js
 
 
 def test_ask_helper_shares_the_flatten_logic_with_review_helper():
@@ -1750,7 +1798,7 @@ def test_reader_menu_tag_carries_the_instance_brand():
     assert "data-brand" not in pages.reader_menu_script_tag("sharE1")
     js = _code(STATIC / "reader-menu.js")
     assert 'script.getAttribute("data-brand")' in js
-    assert '" artifact. Read "' in js and "brand + \" artifact" in js
+    assert '" artifact. Read "' in js and 'brand + " artifact' in js
     assert '"Ask " + brand' in js
     assert '"Open in " + brand + " chat"' in js
 

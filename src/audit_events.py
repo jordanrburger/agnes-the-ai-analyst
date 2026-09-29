@@ -691,15 +691,18 @@ CATALOG: dict[str, AuditEvent] = {
     "chat.companion_denied": AuditEvent(
         "chat.companion_denied",
         "system",
-        "An artifact companion conversation was refused a turn, spawn, resume, "
-        "workspace or continuation (access, switch, chat_enabled, version, pin, sender).",
+        "An artifact companion conversation, or a Discuss conversation bound to an "
+        "artifact's chat settings, was refused a turn, spawn, resume, workspace or "
+        "continuation (access, switch, chat_enabled, version, pin, sender).",
     ),
     "chat.companion_selection": AuditEvent(
         "chat.companion_selection",
         "mutation",
         "A reader's highlighted passage was grounded against the artifact version an "
-        "artifact companion conversation is bound to and sent with their question "
-        "(verdict and lengths only — never the quote).",
+        "artifact companion conversation is bound to — or, in a Discuss conversation "
+        "bound to an artifact, the docked artifact version the selection names — and "
+        "sent with their question (verdict, lengths and the target's id only — never "
+        "the quote).",
     ),
     "chat.artifact_attached": AuditEvent(
         "chat.artifact_attached",
@@ -1618,6 +1621,19 @@ CATALOG: dict[str, AuditEvent] = {
         "An admin force-cancelled a running (or stalled) SharePoint extraction run — the job was "
         "finalized failed and the run row closed interrupted, whether or not the crawl itself ever noticed.",
     ),
+    # -- Admin-triggered process restarts (spec 2026-09-29) ------------------
+    "process.restart.request": AuditEvent(
+        "process.restart.request",
+        "mutation",
+        "An admin asked Agnes's own processes of one kind (scheduler, worker, api or gateway) to restart "
+        "themselves; each addressed process restarts gracefully through its container's restart policy.",
+    ),
+    "process.restart.ack": AuditEvent(
+        "process.restart.ack",
+        "mutation",
+        "The scheduler answered a restart request — restarting, or declining because nothing would start "
+        "it again.",
+    ),
     # -- Per-connection retry-policy override (cost-levers task, lever A) ----
     "extraction.facts_retry_mode_set": AuditEvent(
         "extraction.facts_retry_mode_set",
@@ -2162,6 +2178,21 @@ CATALOG: dict[str, AuditEvent] = {
         "artifact.usage_telemetry.status.read",
         "read",
         "An admin read the workspace usage-telemetry delivery status (backlog, last success/error, paused).",
+    ),
+    "observability.otlp_headers.set": AuditEvent(
+        "observability.otlp_headers.set",
+        "mutation",
+        "The OTLP trace collector's auth headers were set/rotated in the vault.",
+    ),
+    "observability.otlp_headers.clear": AuditEvent(
+        "observability.otlp_headers.clear",
+        "mutation",
+        "The OTLP trace collector's auth headers were cleared from the vault.",
+    ),
+    "observability.otlp_headers.read": AuditEvent(
+        "observability.otlp_headers.read",
+        "read",
+        "The OTLP trace collector's auth headers' presence was read (never a value).",
     ),
 }
 

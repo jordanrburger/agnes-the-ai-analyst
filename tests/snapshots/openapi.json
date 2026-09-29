@@ -1,6 +1,59 @@
 {
   "components": {
     "schemas": {
+      "AckBody": {
+        "properties": {
+          "lanes": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Lanes",
+            "type": "array"
+          },
+          "outcome": {
+            "enum": [
+              "restarting",
+              "skipped_unsupervised"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "process_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Process Id",
+            "type": "string"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Roles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "process_id",
+          "outcome"
+        ],
+        "title": "AckBody",
+        "type": "object"
+      },
+      "AckResult": {
+        "properties": {
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "AckResult",
+        "type": "object"
+      },
       "AclSiteGroupMapBody": {
         "description": "``PATCH \u2026/acl-site-group-map`` \u2014 the whole SharePoint SITE GROUP \u2192\nAgnes group(s) mapping for this connection (see\n:func:`set_acl_site_group_map`). Replaces\n``config.acl_site_group_map`` wholesale (not a merge) \u2014 the admin\ncontrol this backs (module docstring's \"Site group mapping\") always\nsubmits the complete map, same \"PUT the whole resource\" contract as\n``ConfirmScopeBody.group_ids``' per-collection sibling. Keys are the\nSharePoint site group's exact ``displayName`` (as classification sees\nit \u2014 ``connectors.sharepoint.acl_sync.classify_permissions``'\n``site_group_map`` parameter); values are one or more existing Agnes\n``user_groups.id``.",
         "properties": {
@@ -1030,6 +1083,17 @@
       },
       "ArtifactCommentReply": {
         "properties": {
+          "artifact_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Title"
+          },
           "author_name": {
             "anyOf": [
               {
@@ -1085,6 +1149,17 @@
               }
             ],
             "title": "Thread Id"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           }
         },
         "required": [
@@ -1117,6 +1192,17 @@
               }
             ],
             "title": "Artifact Id"
+          },
+          "artifact_title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Title"
           },
           "author_name": {
             "anyOf": [
@@ -1276,6 +1362,17 @@
               }
             ],
             "title": "Title"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Url"
           },
           "version_number": {
             "anyOf": [
@@ -1985,6 +2082,20 @@
             ],
             "title": "Chat Enabled"
           },
+          "chat_suggested_questions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Suggested Questions"
+          },
           "comments_open": {
             "anyOf": [
               {
@@ -2660,6 +2771,20 @@
               }
             ],
             "title": "Chat Enabled"
+          },
+          "chat_suggested_questions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Suggested Questions"
           },
           "comments_open": {
             "anyOf": [
@@ -3422,6 +3547,20 @@
               }
             ],
             "title": "Chat Enabled"
+          },
+          "chat_suggested_questions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Suggested Questions"
           },
           "comments_open": {
             "anyOf": [
@@ -6916,6 +7055,14 @@
             "title": "Apply",
             "type": "boolean"
           },
+          "attachments": {
+            "items": {
+              "$ref": "#/components/schemas/BuilderAttachment"
+            },
+            "maxItems": 1,
+            "title": "Attachments",
+            "type": "array"
+          },
           "config": {
             "anyOf": [
               {
@@ -10405,8 +10552,13 @@
         "type": "object"
       },
       "DeckPreviewResponse": {
-        "description": "A rendered deck, or where its render stands.\n\n``rendering`` carries ``key`` and ``retry_after_ms``: poll again with\n``key`` and the server answers from its cache without re-reading the\nfile. ``failed`` carries a human ``reason``; the client offers the text\npreview (``\u2026/files/preview``) instead.",
+        "description": "A rendered deck, or where its render stands.\n\n``rendering`` carries ``key`` and ``retry_after_ms``: poll again with\n``key`` and the server answers from its cache without re-reading the\nfile. ``failed`` and ``too_large`` carry a human ``reason``, plus whether\nasking again with ``retry`` can succeed (``can_retry``) and whether the\ntext preview (``\u2026/files/preview``) can read the file (``text_preview``).",
         "properties": {
+          "can_retry": {
+            "default": false,
+            "title": "Can Retry",
+            "type": "boolean"
+          },
           "key": {
             "anyOf": [
               {
@@ -10470,6 +10622,11 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "text_preview": {
+            "default": false,
+            "title": "Text Preview",
+            "type": "boolean"
           },
           "truncated": {
             "default": false,
@@ -16081,6 +16238,32 @@
         "title": "OpenInFullChatResponse",
         "type": "object"
       },
+      "OtlpHeadersBody": {
+        "properties": {
+          "value": {
+            "title": "Value",
+            "type": "string"
+          }
+        },
+        "required": [
+          "value"
+        ],
+        "title": "OtlpHeadersBody",
+        "type": "object"
+      },
+      "OtlpHeadersStatus": {
+        "properties": {
+          "has_value": {
+            "title": "Has Value",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "has_value"
+        ],
+        "title": "OtlpHeadersStatus",
+        "type": "object"
+      },
       "OverviewDelivery": {
         "properties": {
           "auto_people": {
@@ -18800,6 +18983,225 @@
         "title": "ResolveRequest",
         "type": "object"
       },
+      "RestartAck": {
+        "properties": {
+          "acknowledged_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acknowledged At"
+          },
+          "lanes": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Lanes",
+            "type": "array"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
+          "process_id": {
+            "title": "Process Id",
+            "type": "string"
+          },
+          "roles": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Roles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "process_id",
+          "outcome"
+        ],
+        "title": "RestartAck",
+        "type": "object"
+      },
+      "RestartBody": {
+        "properties": {
+          "lane": {
+            "anyOf": [
+              {
+                "enum": [
+                  "heavy",
+                  "light",
+                  "extraction"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with target=worker: restart only workers running it.",
+            "title": "Lane"
+          },
+          "target": {
+            "enum": [
+              "scheduler",
+              "worker",
+              "api",
+              "gateway"
+            ],
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "title": "RestartBody",
+        "type": "object"
+      },
+      "RestartCreated": {
+        "properties": {
+          "affects_serving_process": {
+            "description": "True when the process that answered this call is itself a target and will restart.",
+            "title": "Affects Serving Process",
+            "type": "boolean"
+          },
+          "request": {
+            "$ref": "#/components/schemas/RestartRequestOut"
+          }
+        },
+        "required": [
+          "request",
+          "affects_serving_process"
+        ],
+        "title": "RestartCreated",
+        "type": "object"
+      },
+      "RestartList": {
+        "properties": {
+          "cooldown_seconds": {
+            "title": "Cooldown Seconds",
+            "type": "integer"
+          },
+          "requests": {
+            "items": {
+              "$ref": "#/components/schemas/RestartRequestOut"
+            },
+            "title": "Requests",
+            "type": "array"
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
+          "this_process": {
+            "$ref": "#/components/schemas/ServingProcess"
+          },
+          "worker_lanes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Worker Lanes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "requests",
+          "this_process",
+          "targets",
+          "worker_lanes",
+          "cooldown_seconds"
+        ],
+        "title": "RestartList",
+        "type": "object"
+      },
+      "RestartRequestOut": {
+        "properties": {
+          "acks": {
+            "items": {
+              "$ref": "#/components/schemas/RestartAck"
+            },
+            "title": "Acks",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "lane": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lane"
+          },
+          "requested_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested At"
+          },
+          "requested_by": {
+            "title": "Requested By",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "target",
+          "lane",
+          "requested_by",
+          "requested_at",
+          "acks"
+        ],
+        "title": "RestartRequestOut",
+        "type": "object"
+      },
+      "RestartSignal": {
+        "properties": {
+          "latest_id": {
+            "title": "Latest Id",
+            "type": "integer"
+          },
+          "pending": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RestartRequestOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "latest_id",
+          "pending"
+        ],
+        "title": "RestartSignal",
+        "type": "object"
+      },
       "RotateSecretRequest": {
         "properties": {
           "secret": {
@@ -19739,6 +20141,45 @@
         "title": "ServiceAccountResponse",
         "type": "object"
       },
+      "ServingProcess": {
+        "properties": {
+          "all_in_one": {
+            "title": "All In One",
+            "type": "boolean"
+          },
+          "lanes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Lanes",
+            "type": "array"
+          },
+          "process_id": {
+            "title": "Process Id",
+            "type": "string"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Roles",
+            "type": "array"
+          },
+          "supervised": {
+            "title": "Supervised",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "process_id",
+          "roles",
+          "lanes",
+          "all_in_one",
+          "supervised"
+        ],
+        "title": "ServingProcess",
+        "type": "object"
+      },
       "SessionFileEntry": {
         "properties": {
           "modified_at": {
@@ -20088,6 +20529,20 @@
               }
             ],
             "title": "Chat Enabled"
+          },
+          "chat_suggested_questions": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Suggested Questions"
           },
           "comments_open": {
             "anyOf": [
@@ -24697,7 +25152,14 @@
                 "type": "null"
               }
             ],
+            "description": "Live-data bundle for this version. Omitted or null keeps the base version's bundle (carried forward unchanged); [] removes it; a list replaces it.",
             "title": "Queries"
+          },
+          "require_head": {
+            "default": false,
+            "description": "Refuse with 409 base_not_head (naming head_version) when base_version is no longer the latest version \u2014 for edits that must not overwrite a publish that landed meanwhile. Off by default: a non-head base is otherwise accepted.",
+            "title": "Require Head",
+            "type": "boolean"
           },
           "summary": {
             "anyOf": [
@@ -40827,6 +41289,165 @@
         ]
       }
     },
+    "/api/admin/observability/otlp-headers": {
+      "delete": {
+        "operationId": "delete_otlp_headers_api_admin_observability_otlp_headers_delete",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Delete Otlp Headers",
+        "tags": [
+          "admin-observability"
+        ]
+      },
+      "get": {
+        "description": "Presence only \u2014 never a value.",
+        "operationId": "get_otlp_headers_api_admin_observability_otlp_headers_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OtlpHeadersStatus"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Otlp Headers",
+        "tags": [
+          "admin-observability"
+        ]
+      },
+      "put": {
+        "description": "Store (or rotate) the vault row. Write-only: ``value`` is never echoed\nback or logged. A value with no ``key=value`` pair, a key that is not an\nHTTP token, or a value that is not printable ASCII without surrounding\nspace (a pasted ``%0D%0A`` decodes to a real CRLF) is refused before\nanything is stored.",
+        "operationId": "set_otlp_headers_api_admin_observability_otlp_headers_put",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OtlpHeadersBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Set Otlp Headers",
+        "tags": [
+          "admin-observability"
+        ]
+      }
+    },
     "/api/admin/observability/views": {
       "get": {
         "operationId": "list_views_api_admin_observability_views_get",
@@ -41499,6 +42120,297 @@
         "summary": "Ontology Dry Run",
         "tags": [
           "ontology"
+        ]
+      }
+    },
+    "/api/admin/processes/restart": {
+      "post": {
+        "description": "Ask every process serving ``target`` to restart itself.\n\nAnswers at once; each targeted process restarts within about ten\nseconds (the scheduler within one tick) through its normal graceful\nshutdown. ``429 restart_cooldown`` when the same target was requested in\nthe last two minutes.",
+        "operationId": "request_restart_api_admin_processes_restart_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestartBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestartCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Request Restart",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/processes/restart-signal": {
+      "get": {
+        "description": "The scheduler's poll: the newest request for ``target`` after\n``after`` (its baseline), plus the newest id overall for a first\nbaseline.",
+        "operationId": "restart_signal_api_admin_processes_restart_signal_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "enum": [
+                "scheduler",
+                "worker",
+                "api",
+                "gateway"
+              ],
+              "title": "Target",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "After",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestartSignal"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restart Signal",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/processes/restarts": {
+      "get": {
+        "description": "Recent restart requests with each process's answer, newest first.",
+        "operationId": "list_restarts_api_admin_processes_restarts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestartList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Restarts",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/processes/restarts/{request_id}/ack": {
+      "post": {
+        "description": "Record a process's answer to a request (used by the scheduler, which\nhas no database connection of its own).",
+        "operationId": "ack_restart_api_admin_processes_restarts__request_id__ack_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AckBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AckResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ack Restart",
+        "tags": [
+          "admin"
         ]
       }
     },
@@ -43936,7 +44848,7 @@
     },
     "/api/admin/run-retention-prune": {
       "post": {
-        "description": "Trigger the opt-in retention sweep for ``sync_history``,\n``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``, and\n``web_journeys``.\n\nWraps :func:`src.audit_retention.run_retention_sweep`. The scheduler\nservice hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as\n``run-audit-prune``); admins can also run it on demand.\n\nEvery trail's window comes from ``retention.<trail>_days`` in\n``instance.yaml``. It defaults to 0 (keep forever) \u2014 nothing is pruned\nuntil an admin explicitly sets a window \u2014 except ``web_journeys``, which\ndefaults to 90 days: its rows hold only timings, never content or a\nuser id, so a bounded default is the safer one. ``audit_log`` has its own\nstandalone job (``run-audit-prune`` above, unchanged); ``usage_events``\nkeeps its own standalone job (``POST /api/admin/usage/prune``) \u2014 see\n``src/audit_retention.py``'s module docstring for why those two aren't\nfolded into this sweep. ``llm_calls`` is Postgres-only (the LLM\nobservability ledger, design 2026-09-08); its pruner reports nothing\npruned on a DuckDB-backed instance rather than raising.",
+        "description": "Trigger the opt-in retention sweep for ``sync_history``,\n``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``, and\n``web_journeys``.\n\nWraps :func:`src.audit_retention.run_retention_sweep`. The scheduler\nservice hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as\n``run-audit-prune``); admins can also run it on demand.\n\nEvery trail's window comes from ``retention.<trail>_days`` in\n``instance.yaml``. It defaults to 0 (keep forever) \u2014 nothing is pruned\nuntil an admin explicitly sets a window \u2014 except ``web_journeys``, which\ndefaults to 90 days: its rows hold only timings, never content or a\nuser id, so a bounded default is the safer one. ``audit_log`` has its own\nstandalone job (``run-audit-prune`` above, unchanged); ``usage_events``\nkeeps its own standalone job (``POST /api/admin/telemetry/prune``) \u2014 see\n``src/audit_retention.py``'s module docstring for why those two aren't\nfolded into this sweep. ``llm_calls`` is Postgres-only (the LLM\nobservability ledger, design 2026-09-08); its pruner reports nothing\npruned on a DuckDB-backed instance rather than raising.",
         "operationId": "run_retention_prune_api_admin_run_retention_prune_post",
         "parameters": [
           {
@@ -52047,7 +52959,7 @@
     },
     "/api/admin/sharepoint/extraction/runs/{run_id}/cancel": {
       "post": {
-        "description": "Force-close a run the cooperative Stop cannot reach \u2014 a crawl whose\nloop is genuinely stuck (no I/O yielding, never reaching a checkpoint)\nnever observes ``config.extraction.stop_requested_at`` either, so the\nrun stays ``running`` with an ever-extending lease until an operator\nintervenes by hand (the 2026-09-02 incident this endpoint answers: two\nmanual SQL updates and a re-trigger to end one dead crawl).\n\nCancel = stop + force-close, reusing rather than duplicating the\ncooperative path:\n\n1. :func:`connectors.sharepoint.crawler.request_stop` \u2014 the SAME signal\n   the Stop button sets. If the crawl loop is merely slow (not truly\n   stuck), it notices at its next checkpoint and exits cleanly on its\n   own, exactly like a normal stop.\n2. The owning job (when known) is force-finalized to ``failed`` via\n   ``JobsRepository.cancel``/``JobsPgRepository.cancel`` \u2014 an\n   admin-initiated override that needs no lease token (the admin never\n   claimed the job). Clearing the lease is what stops the worker's\n   heartbeat loop on its own: the next ``heartbeat()`` call re-checks\n   ``status = 'running'``, finds it false, returns ``False``, and\n   ``app/worker/runtime.py``'s ``_heartbeat_loop`` stops extending \u2014\n   no separate mechanism needed on the worker side. A zombie handler\n   thread may keep running a while longer (Python cannot force-kill a\n   thread), but its eventual ``complete()``/``fail()`` call carries the\n   now-stale lease token and is a guaranteed no-op against the state\n   this call just wrote \u2014 the same reclaim-race guard every stale\n   worker call already respects.\nA zombie handler that keeps running past this call is bounded by the\nconnection's run generation, not by this call: the NEXT trigger claims\na new one and the zombie raises ``CrawlSuperseded`` at its next\ncheckpoint (``connectors.sharepoint.crawler.claim_run_generation`` \u2014\nissue #2333). Until such a trigger arrives it is the cooperative flag\nset in step 1 that stops it, exactly as for an ordinary stop.\n\n3. The ``extraction_runs`` row is closed HERE, immediately, as\n   ``interrupted`` with ``interrupted_reason: \"cancelled\"`` \u2014 never\n   waiting on the crawl to notice, because a genuinely stuck loop might\n   not. Whatever the last checkpoint recorded stays exactly what it\n   recorded; only the outcome and the finish timestamp change. Resumable\n   by the same rule every ``interrupted`` run is (:func:`_is_resumable`):\n   the per-item state on disk is durable as of the last checkpoint\n   regardless of how the run ended.\n\n``404 run_not_found`` for an unknown run id. ``409 run_not_active`` when\nthe run's STORED status is not ``running`` \u2014 a finished run (including\none already cancelled) is not cancellable again; the caller sees the\ncurrent state in the error body rather than a silent no-op. Returns\n``{connection_id, ...}`` where the rest is the run's new projection\n(:func:`_run_out`), the same shape every other run read in this module\nreturns, so the caller can repaint immediately without a second fetch.\n\nHandler writes its own audit row (more than the fallback middleware\ncould say: the connection id, the job id, and whether a job was\nactually force-finalized vs. there being none to touch) \u2014 see\n``sharepoint_extraction_run.cancel`` in ``src/audit_events.py``.",
+        "description": "Force-close a run the cooperative Stop cannot reach \u2014 a crawl whose\nloop is genuinely stuck (no I/O yielding, never reaching a checkpoint)\nnever observes ``config.extraction.stop_requested_at`` either, so the\nrun stays ``running`` with an ever-extending lease until an operator\nintervenes by hand (the 2026-09-02 incident this endpoint answers: two\nmanual SQL updates and a re-trigger to end one dead crawl).\n\nCancel = stop + force-close, reusing rather than duplicating the\ncooperative path:\n\n1. :func:`connectors.sharepoint.crawler.request_stop` \u2014 the SAME signal\n   the Stop button sets. If the crawl loop is merely slow (not truly\n   stuck), it notices at its next checkpoint and exits cleanly on its\n   own, exactly like a normal stop.\n2. The owning job (when known) is force-finalized to ``failed`` via\n   ``JobsRepository.cancel``/``JobsPgRepository.cancel`` \u2014 an\n   admin-initiated override that needs no lease token (the admin never\n   claimed the job). Clearing the lease is what stops the worker's\n   heartbeat loop on its own: the next ``heartbeat()`` call re-checks\n   ``status = 'running'``, finds it false, returns ``False``, and\n   ``app/worker/runtime.py``'s ``_heartbeat_loop`` stops extending \u2014\n   no separate mechanism needed on the worker side. A zombie handler\n   thread may keep running a while longer (Python cannot force-kill a\n   thread), but its eventual ``complete()``/``fail()`` call carries the\n   now-stale lease token and is a guaranteed no-op against the state\n   this call just wrote \u2014 the same reclaim-race guard every stale\n   worker call already respects.\nA zombie handler that keeps running past this call is bounded by the\nconnection's run generation, not by this call: the NEXT trigger claims\na new one and the zombie raises ``CrawlSuperseded`` at its next\ncheckpoint (``connectors.sharepoint.crawler.claim_run_generation`` \u2014\nissue #2333). Until such a trigger arrives it is the cooperative flag\nset in step 1 that stops it, exactly as for an ordinary stop.\n\n3. The ``extraction_runs`` row is closed HERE, immediately, as\n   ``interrupted`` with ``interrupted_reason: \"cancelled\"`` \u2014 never\n   waiting on the crawl to notice, because a genuinely stuck loop might\n   not. Whatever the last checkpoint recorded stays exactly what it\n   recorded; only the outcome and the finish timestamp change. Resumable\n   by the same rule every ``interrupted`` run is (:func:`_is_resumable`):\n   the per-item state on disk is durable as of the last checkpoint\n   regardless of how the run ended.\n\n4. Before step 3 closes the row \u2014 for a top-level run (sharded or still\n   planning) \u2014 every queued/running\n   ``corpus-extraction-shard`` job naming it is force-finalized too and its\n   still-running child rows closed\n   (:func:`connectors.sharepoint.crawler.cancel_shard_children`, #2954) \u2014 a\n   shard stuck in one file otherwise keeps every later trigger refused.\n\n``404 run_not_found`` for an unknown run id. ``503\nshard_cancel_incomplete`` when a shard job could not be cancelled: the\nparent is left ``running`` so a repeat can finish the job. A run whose\nSTORED status is no longer ``running`` but that still owns live shard\njobs (a repeat after that 503, once the planner closed the parent on the\nstop flag) has them swept and answers ``200`` (or ``503`` again).\n``409 run_not_active`` only when the run is closed AND nothing is left\nto sweep \u2014 a finished run (including one already cancelled) is not\ncancellable again; the caller sees the current state in the error body\nrather than a silent no-op. Returns\n``{connection_id, ...}`` where the rest is the run's new projection\n(:func:`_run_out`), the same shape every other run read in this module\nreturns, so the caller can repaint immediately without a second fetch.\n\nHandler writes its own audit row (more than the fallback middleware\ncould say: the connection id, the job id, and whether a job was\nactually force-finalized vs. there being none to touch) \u2014 see\n``sharepoint_extraction_run.cancel`` in ``src/audit_events.py``.",
         "operationId": "cancel_extraction_run_api_admin_sharepoint_extraction_runs__run_id__cancel_post",
         "parameters": [
           {
@@ -55459,7 +56371,7 @@
     },
     "/api/admin/telemetry/prune": {
       "post": {
-        "description": "Delete usage_events older than the configured retention window.\n\nWindow source: ``USAGE_EVENTS_RETENTION_DAYS`` env var (back-compat), or\n``retention.usage_events_days`` in instance.yaml (Track E3 Slice 1) \u2014\nsee ``app.instance_config.get_usage_events_retention_days``. Default\nretention: unset or ``0`` \u2192 no pruning (forever). Daily rollup tables\nuntouched \u2014 they're tiny and lossy-by-design.",
+        "description": "Delete usage_events older than the configured retention window.\n\nWindow source: ``USAGE_EVENTS_RETENTION_DAYS`` env var (back-compat), or\n``retention.usage_events_days`` in instance.yaml (Track E3 Slice 1) \u2014\nsee ``app.instance_config.get_usage_events_retention_days``. Default\nretention: unset or ``0`` \u2192 no pruning (forever). Daily rollup tables\nuntouched \u2014 they're tiny and lossy-by-design.\n\nOn the DuckDB app-state backend one call deletes at most a fixed number of\nexpired rows, oldest first; ``capped`` is true in the response when it\nstopped at that limit, and the daily job carries on with the rest on its\nnext runs. Postgres deletes every expired row in one call.",
         "operationId": "prune_usage_api_admin_telemetry_prune_post",
         "parameters": [
           {
@@ -59238,7 +60150,7 @@
     },
     "/api/artifacts/{artifact_id}/embed-codes": {
       "post": {
-        "description": "One-time codes that let this origin frame ``/v/{n}/embed``.\n\nThe compare modal and the companion page live on this origin and frame\nthe READER host. A browser does not send the reader host's\n``pub_session`` cookie into a frame whose top-level page is another\nsite, so without this an instance-only artifact could only ever show the\nembed gate there. Each code is:\n\n* single-use (the reader host redeems it with a get-and-delete),\n* alive for ``EMBED_CODE_TTL_SECONDS`` (120 s),\n* bound to this artifact, ONE version, the caller, the reader host and\n  its ``purpose``, and read-only (no menu, no write route; a data token\n  only in ask mode, and a read-only one);\n* stored hashed (``embed_code_key``) and never logged.\n\n``purpose`` is ``embed`` (the compare modal's read-only preview, the\ndefault) or ``ask``: the companion page's frame, which the reader host\nrenders with the reading page's live-data tail and the selection helper\n\u2014 see ``version_embed``. An ``ask`` code names exactly one version and\npasses ``_ask_embed_allowed`` (``409 artifact_chat_disabled`` otherwise).\n\nThe reader host re-checks the caller's CURRENT access and that the\nartifact is not trashed when the code is spent, so a code outlives\nneither a revoked grant nor the bin. Each code is also bound to the\ncredential that minted it, its issue time and the view-as mode\n(``origin_binding``): a logout, a deactivation or a view-as change before\nit is spent leaves it opening nothing. Only a live version is codeable;\nanything else answers ``404 version_not_found``, like an unknown number.\nA UI helper only: an agent or a script reads a version through\n``/versions/{n}`` or the reader host with its own credentials.\n\n``artifact_id`` is the internal id for ``embed``; for ``ask`` it may also\nbe the current share id (``_embed_read_ctx``).",
+        "description": "One-time codes that let this origin frame ``/v/{n}/embed``.\n\nThe compare modal and the companion page live on this origin and frame\nthe READER host. A browser does not send the reader host's\n``pub_session`` cookie into a frame whose top-level page is another\nsite, so without this an instance-only artifact could only ever show the\nembed gate there. Each code is:\n\n* single-use (the reader host redeems it with a get-and-delete),\n* alive for ``EMBED_CODE_TTL_SECONDS`` (120 s),\n* bound to this artifact, ONE version, the caller, the reader host and\n  its ``purpose``, and read-only (no menu, no write route; a data token\n  only in ask mode, and a read-only one);\n* stored hashed (``embed_code_key``) and never logged.\n\n``purpose`` is ``embed`` (the compare modal's read-only preview, the\ndefault) or ``ask``: the companion page's frame, which the reader host\nrenders with the reading page's live-data tail and the selection helper\n\u2014 see ``version_embed``. An ``ask`` code names exactly one version and\npasses ``_ask_embed_allowed`` \u2014 the instance switch, not the artifact's\nown chat opt-in (``409 artifact_chat_disabled`` otherwise).\n\nThe reader host re-checks the caller's CURRENT access and that the\nartifact is not trashed when the code is spent, so a code outlives\nneither a revoked grant nor the bin. Each code is also bound to the\ncredential that minted it, its issue time and the view-as mode\n(``origin_binding``): a logout, a deactivation or a view-as change before\nit is spent leaves it opening nothing. Only a live version is codeable;\nanything else answers ``404 version_not_found``, like an unknown number.\nA UI helper only: an agent or a script reads a version through\n``/versions/{n}`` or the reader host with its own credentials.\n\n``artifact_id`` is the internal id for ``embed``; for ``ask`` it may also\nbe the current share id (``_embed_read_ctx``).",
         "operationId": "mint_embed_codes_api_artifacts__artifact_id__embed_codes_post",
         "parameters": [
           {
@@ -61337,7 +62249,7 @@
     },
     "/api/broker/otlp/v1/{signal}": {
       "post": {
-        "description": "Forward one OTLP/HTTP export batch from the engine's sandbox to the\ninstance's collector, credential injected server-side.\n\nAccepts ONLY the ``kai_otlp`` scope \u2014 the ticket ``/api/kai/tickets`` mints\nfor the relay's ``otlp`` scope, and only while this instance exports OTLP\nitself (``OTEL_EXPORTER_OTLP_ENDPOINT``); an ``llm``/``main`` ticket is\nrefused with the usual scope-mismatch audit. Without a configured\ncollector the route answers ``503 otlp_export_not_configured`` so a\nmisordered rollout (engine env set before the export) fails loudly per\nbatch instead of silently swallowing telemetry \u2014 the turn itself is\nunaffected, the SDK's exporter just logs the refusal.\n\nThe body is the SDK's protobuf batch. It is forwarded under the\ninstance's content-export policy (``observability.content_export`` \u2014\n:mod:`src.observability.content_policy`), the same record the broker's\nown completion spans obey, because the sandbox's spans carry the prompt\nand the answer in their attributes:\n\n- ``full`` \u2014 forwarded byte-for-byte with its compression header.\n- ``pseudonymized`` \u2014 traces and log bodies rewritten through the\n  instance anonymizer; the batch is re-serialized uncompressed.\n- ``off`` (the default) \u2014 the content attributes are stripped from\n  traces (the structural turn/step/tool spans still flow) and a logs\n  batch is accepted and dropped, so the exporter sees a 2xx rather than\n  retrying a decision the operator made.\n\nMetrics carry counts, never content, and are always forwarded as sent.\n\n**The relay fails closed on content:** under ``off`` / ``pseudonymized``\na batch it cannot decode is refused with ``400 otlp_batch_undecodable``,\nnever forwarded unstripped \u2014 a relay that cannot read a batch cannot\nclaim the batch is free of content.\n\nThe collector's 2xx body comes back as-is (the OTLP success response),\nits error text never does \u2014 the status (and ``Retry-After``, which the\nexporter's retry honours) is enough.",
+        "description": "Forward one OTLP/HTTP export batch from the engine's sandbox to the\ninstance's collector, credential injected server-side.\n\nAccepts ONLY the ``kai_otlp`` scope \u2014 the ticket ``/api/kai/tickets`` mints\nfor the relay's ``otlp`` scope, and only while this instance exports OTLP\nitself (``observability.otlp.endpoint``, or the deprecated\n``OTEL_EXPORTER_OTLP_ENDPOINT``); an ``llm``/``main`` ticket is\nrefused with the usual scope-mismatch audit. Without a configured\ncollector the route answers ``503 otlp_export_not_configured`` so a\nmisordered rollout (engine env set before the export) fails loudly per\nbatch instead of silently swallowing telemetry \u2014 the turn itself is\nunaffected, the SDK's exporter just logs the refusal.\n\nThe body is the SDK's protobuf batch. It is forwarded under the\ninstance's content-export policy (``observability.content_export`` \u2014\n:mod:`src.observability.content_policy`), the same record the broker's\nown completion spans obey, because the sandbox's spans carry the prompt\nand the answer in their attributes:\n\n- ``full`` \u2014 forwarded byte-for-byte with its compression header.\n- ``pseudonymized`` \u2014 traces and log bodies rewritten through the\n  instance anonymizer; the batch is re-serialized uncompressed.\n- ``off`` (the default) \u2014 the content attributes are stripped from\n  traces (the structural turn/step/tool spans still flow) and a logs\n  batch is accepted and dropped, so the exporter sees a 2xx rather than\n  retrying a decision the operator made.\n\nMetrics carry counts, never content, and are always forwarded as sent.\n\n**The relay fails closed on content:** under ``off`` / ``pseudonymized``\na batch it cannot decode is refused with ``400 otlp_batch_undecodable``,\nnever forwarded unstripped \u2014 a relay that cannot read a batch cannot\nclaim the batch is free of content.\n\nThe collector's 2xx body comes back as-is (the OTLP success response),\nits error text never does \u2014 the status (and ``Retry-After``, which the\nexporter's retry honours) is enough.",
         "operationId": "otlp_proxy_api_broker_otlp_v1__signal__post",
         "parameters": [
           {
@@ -61901,7 +62813,7 @@
             }
           },
           {
-            "description": "What that builder is building (an agent id)",
+            "description": "What that builder is building (an agent id); for profile=artifact-discuss the artifact, by its id or share id \u2014 the newest conversation bound to it is returned",
             "in": "query",
             "name": "subject",
             "required": false,
@@ -61914,7 +62826,7 @@
                   "type": "null"
                 }
               ],
-              "description": "What that builder is building (an agent id)",
+              "description": "What that builder is building (an agent id); for profile=artifact-discuss the artifact, by its id or share id \u2014 the newest conversation bound to it is returned",
               "title": "Subject"
             }
           },
@@ -62430,6 +63342,18 @@
               ],
               "description": "The key a previous call returned; lets a poll skip re-reading the file while it renders.",
               "title": "Key"
+            }
+          },
+          {
+            "description": "Forget a recent failure of the host (can_retry) and render the deck again.",
+            "in": "query",
+            "name": "retry",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Forget a recent failure of the host (can_retry) and render the deck again.",
+              "title": "Retry",
+              "type": "boolean"
             }
           },
           {

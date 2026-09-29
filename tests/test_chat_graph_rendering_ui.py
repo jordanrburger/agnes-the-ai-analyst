@@ -177,7 +177,7 @@ def test_fact_claims_preview_source_link_gated_by_the_safe_scheme_regex():
     js = _read(CHAT_JS)
     fn = js[js.index("function _renderFactClaimsPreview") : js.index("/** Build the preview block for a tool result.")]
     assert "claim.document.source_url" in fn
-    assert "_SAFE_URL_SCHEME_RE.test(" in fn
+    assert "window.AgnesMarkdown.isSafeUrl(sourceUrl)" in fn, "the shared allowlist, not a local copy"
     assert 'link.rel = "noopener noreferrer"' in fn
     assert "Open in source" in fn
 

@@ -14,6 +14,7 @@ on DuckDB, exactly as `tests/test_artifacts_agent_routes.py` does).
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -33,6 +34,7 @@ from tests.test_artifacts_web import (  # noqa: F401 — pytest fixtures
 )
 
 PAGE_JS = Path("app/web/static/js/artifact_ask.js")
+PANEL_JS = Path("app/web/static/js/artifact_selection_panel.js")
 PREVIEW_JS = Path("app/web/static/js/components/builder_preview.js")
 RAIL = Path("app/web/templates/_app_rail.html")
 
@@ -216,11 +218,13 @@ def test_the_page_renders_the_frame_the_chat_panel_and_its_data(web_client, owne
     assert " src=" not in frame, "the page JS mints a code and sets the src; no code is baked into the HTML"
     assert 'id="ask-chat"' in text and 'id="ask-composer"' in text and 'id="ask-send"' in text
     assert 'id="ask-selection"' in text
-    # Select mode: Off / Text only — pick and region are phase 3. Text is
-    # the default; Off is the toggle.
+    # Select mode: Text (default) / Off / Pick / Region — phase 3.
     assert 'name="ask-mode" value="off"' in text and 'name="ask-mode" value="text" checked' in text
     assert 'value="off" checked' not in text
-    assert 'value="pick"' not in text and 'value="region"' not in text
+    assert 'name="ask-mode" value="pick"' in text and 'name="ask-mode" value="region"' in text
+    assert 'id="ask-selection-label"' in text
+    # The shared panel module loads before the page script.
+    assert text.index("js/artifact_selection_panel.js") < text.index("js/artifact_ask.js")
     # Version chip on head: no "switch to latest".
     assert ">v1<" in text
     assert "Switch to latest" not in text
@@ -291,13 +295,13 @@ def test_page_js_accepts_frame_messages_by_source_and_origin_only():
     assert 'event.origin !== "null" && event.origin !== readerOrigin' in js
 
 
-def test_page_js_caps_and_shape_checks_every_selection_field():
+def test_page_js_hands_every_frame_message_to_the_shared_panel():
+    """The caps, the shape checks and the mode gate live in the shared panel
+    module and are pinned as BEHAVIOUR (tests/test_artifact_selection_panel_js.py,
+    tests/test_artifact_ask_page_behaviour.py); the page only wires it."""
     js = _code(PAGE_JS)
-    assert "var MAX_EXACT = 2000;" in js
-    assert "var MAX_CONTEXT = 64;" in js
-    assert 'typeof data.exact !== "string"' in js
-    assert "exact.length > MAX_EXACT" in js
-    assert "prefix.length > MAX_CONTEXT" in js and "suffix.length > MAX_CONTEXT" in js
+    assert "window.ArtifactSelectionPanel.create({" in js
+    assert "if (panel.accept(data)) renderChip();" in js
 
 
 def test_page_js_renders_the_selection_chip_as_text_only():
@@ -309,15 +313,18 @@ def test_page_js_renders_the_selection_chip_as_text_only():
 
 def test_page_js_stages_a_selection_and_sends_it_only_with_the_readers_message():
     js = _code(PAGE_JS)
-    # A frame message only stages; the WS frame carries it on Send.
-    assert "staged = selection;" in js
-    assert "preview.send(text, staged ? { selection: staged } : undefined)" in js
+    # A frame message only stages; the WS frame carries it on Send, in the
+    # panel's payload shape (a text selection as {exact, prefix, suffix}, a
+    # pick/region with its kind and its in-memory image).
+    assert "panel.stage(selection);" in js
+    assert "var payload = panel.payload();" in js
+    assert "preview.send(text, payload ? { selection: payload } : undefined)" in js
 
 
 def test_page_js_talks_to_the_frame_with_a_wildcard_target_and_mints_ask_codes():
     js = _code(PAGE_JS)
     # The sandboxed frame's origin is null: "*" is the only target that reaches it.
-    assert 'postMessage({ type: "ask-mode", mode: mode }, "*")' in js
+    assert 'postMessage({ type: "ask-mode", mode: panel.mode() }, "*")' in js
     assert '"/embed-codes"' in js and 'purpose: "ask"' in js
     # Minted by the REF the page was opened with (a public link's share id
     # opens the mint as it opened the page), never the internal id.
@@ -464,3 +471,85 @@ def test_page_js_goes_back_to_the_pages_own_back_url():
     js = _code(PAGE_JS)
     assert "page.dataset.backUrl" in js
     assert 'back.href = "/artifacts/" + encodeURIComponent(artifactId)' not in js
+
+
+# ---------------------------------------------------------------------------
+# Suggested questions (issue #2983): the page carries the Editor's list as
+# JSON for js/artifact_ask.js, plus the chips container and the component
+# ---------------------------------------------------------------------------
+
+
+def test_the_ask_page_carries_the_suggested_questions_as_json(web_client, viewer_headers, fake_service, chat_on):
+    pub = _ask_pub(fake_service, "Questions doc")
+    fake_service.repo.update_settings(pub["id"], chat_suggested_questions=["Why <b>this</b>?", "How much?"])
+    r = web_client.get(f"/artifacts/{pub['id']}/ask", headers=viewer_headers)
+    assert r.status_code == 200, r.text
+    from bs4 import BeautifulSoup
+
+    page = BeautifulSoup(r.text, "html.parser").select_one("#ask-page")
+    assert json.loads(page["data-suggested-questions"]) == ["Why <b>this</b>?", "How much?"]
+    assert page.find("b", string="this") is None  # data, not markup (the empty-state note has its own <b>)
+    assert 'id="ask-suggested"' in r.text and "sq-chips" in r.text
+    assert "js/suggested_questions.js" in r.text and "css/suggested_questions.css" in r.text
+
+
+def test_the_ask_page_carries_an_empty_list_without_questions(web_client, viewer_headers, fake_service, chat_on):
+    pub = _ask_pub(fake_service, "Plain doc")
+    r = web_client.get(f"/artifacts/{pub['id']}/ask", headers=viewer_headers)
+    from bs4 import BeautifulSoup
+
+    page = BeautifulSoup(r.text, "html.parser").select_one("#ask-page")
+    assert page["data-suggested-questions"] == "[]"
+    # Attributes stay separated — a whitespace-stripping Jinja comment once
+    # glued this one onto `data-brand`.
+    assert 'data-brand="Agnes"\n' in r.text or 'data-brand="Agnes" ' in r.text
+
+
+HOSTILE_QUESTIONS = [
+    'He said "hi" onmouseover=alert(document.domain) x',
+    'x" onmouseover="alert(1)',
+    "</script><b>bold</b><img src=x onerror=alert(1)>",
+    "it's 'quoted' & <escaped>",
+    "'/><script>alert(1)</script>",
+]
+
+
+def test_hostile_questions_stay_data_and_never_become_markup(web_client, viewer_headers, fake_service, chat_on):
+    """Review round (XSS): the questions are author text carried in an
+    attribute. Parsed with an HTML parser — not substring checks — the
+    attribute must give back the EXACT list, and no element on the page may
+    carry an event handler or any attribute the markup did not write."""
+    from bs4 import BeautifulSoup
+
+    pub = _ask_pub(fake_service, "Hostile doc")
+    fake_service.repo.update_settings(pub["id"], chat_suggested_questions=list(HOSTILE_QUESTIONS))
+    r = web_client.get(f"/artifacts/{pub['id']}/ask", headers=viewer_headers)
+    assert r.status_code == 200, r.text
+    soup = BeautifulSoup(r.text, "html.parser")
+
+    pages = soup.select("#ask-page")
+    assert len(pages) == 1
+    page = pages[0]
+    assert json.loads(page["data-suggested-questions"]) == HOSTILE_QUESTIONS
+    # The attribute did not terminate early: every other data-* the markup
+    # writes is still there, and nothing else was added.
+    assert set(page.attrs) == {
+        "id",
+        "class",
+        "data-artifact-id",
+        "data-ref",
+        "data-share-id",
+        "data-back-url",
+        "data-version",
+        "data-head-version",
+        "data-reader-url",
+        "data-reader-origin",
+        "data-brand",
+        "data-suggested-questions",
+    }
+    handlers = [(el.name, a) for el in soup.find_all(True) for a in el.attrs if a.lower().startswith("on")]
+    assert handlers == []
+    # No script or image the questions could have smuggled in.
+    assert not [el for el in soup.find_all("script") if "alert" in (el.string or "")]
+    assert soup.find("img", src="x") is None
+    assert soup.find("b", string="bold") is None

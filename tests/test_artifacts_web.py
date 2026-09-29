@@ -1741,6 +1741,35 @@ def test_ask_button_follows_the_reader_menu_guard(
         assert text.count(f'href="/artifacts/{pub["share_id"]}/ask"') == 2
 
 
+def test_chat_block_carries_the_suggested_questions_one_per_line(web_client, owner_headers, fake_service, chat_on):
+    """Issue #2983: the Ask Agnes panel has a textarea with the stored
+    questions one per line (autoescaped — author text), its caps from the
+    service, and nothing of it while the switch is off (the whole block is
+    absent then, covered above)."""
+    from src.artifacts.service import CHAT_QUESTION_MAX_CHARS, CHAT_QUESTIONS_MAX
+
+    pub = _make_pub(fake_service, "Questions doc")
+    fake_service.repo.update_settings(
+        pub["id"], chat_enabled=True, chat_suggested_questions=["Why <b>this</b>?", "How much?"]
+    )
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    section = _chat_section(text)
+    textarea = section.split('id="pd-chat-questions"', 1)[1].split("</textarea>", 1)[0]
+    assert "Why &lt;b&gt;this&lt;/b&gt;?\nHow much?" in textarea
+    assert "<b>this</b>" not in textarea
+    assert f'data-max="{CHAT_QUESTIONS_MAX}"' in textarea and f'data-max-chars="{CHAT_QUESTION_MAX_CHARS}"' in textarea
+    assert f"up to {CHAT_QUESTIONS_MAX}" in section and f"{CHAT_QUESTION_MAX_CHARS} characters" in section
+    # The Save button is the panel's existing one: one PATCH for all three fields.
+    assert 'id="pd-save-chat"' in section
+
+
+def test_chat_block_textarea_is_empty_without_questions(web_client, owner_headers, fake_service, chat_on):
+    pub = _make_pub(fake_service, "No questions")
+    text = web_client.get(f"/artifacts/{pub['id']}", headers=owner_headers).text
+    textarea = _chat_section(text).split('id="pd-chat-questions"', 1)[1].split("</textarea>", 1)[0]
+    assert textarea.endswith(">"), textarea  # nothing between the tags
+
+
 def test_a_reader_gets_the_ask_button_but_no_chat_block(web_client, viewer_headers, fake_service, chat_on):
     pub = fake_service.create(
         actor={"id": "analyst1"},

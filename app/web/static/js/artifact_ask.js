@@ -19,13 +19,16 @@
  *     frame can legitimately report — the literal string "null" for the
  *     sandboxed frame (an opaque origin serialises as "null"), or the reader
  *     host's origin should a deployment ever frame it unsandboxed. Then the
- *     shape is checked and every field re-capped (the helper caps too; a
- *     forged message need not). A selection is only STAGED as a text-only
- *     chip (`textContent`, never markup); nothing is sent, run or charged
- *     until the reader presses Send in this trusted panel. Parent → frame
- *     messages (`ask-mode`) use targetOrigin "*": the sandboxed frame's
- *     origin is null, so no named origin can address it, and the message
- *     carries nothing secret.
+ *     shared panel module (`artifact_selection_panel.js` — the same object
+ *     the unified chat pane uses) gates it by THIS page's mode (Off / Text /
+ *     Pick / Region), checks the shape and re-caps every field (the helper
+ *     caps too; a forged message need not). A selection is only STAGED as
+ *     a text-only chip (`textContent`, never markup — an excerpt, the bound
+ *     query, the chart hit); nothing is sent, run or charged until the
+ *     reader presses Send in this trusted panel. Parent → frame messages
+ *     (`ask-mode`) use targetOrigin "*": the sandboxed frame's origin is
+ *     null, so no named origin can address it, and the message carries
+ *     nothing secret.
  *
  *  3. THE CHAT. A `BuilderPreview` session on the `artifact-companion`
  *     profile with `profile_context = {artifact_id: <ref as given>,
@@ -59,7 +62,7 @@
   "use strict";
 
   var page = document.getElementById("ask-page");
-  if (!page || !window.BuilderPreview || !window.AgnesIssueMarkdown || !window.GroundedSelection) return;
+  if (!page || !window.BuilderPreview || !window.AgnesIssueMarkdown || !window.GroundedSelection || !window.ArtifactSelectionPanel) return;
 
   function $(id) { return document.getElementById(id); }
 
@@ -79,7 +82,10 @@
   var transcript = $("ask-transcript");
   var errorBox = $("ask-error");
   var chip = $("ask-selection");
+  var chipLabel = $("ask-selection-label");
   var chipText = $("ask-selection-text");
+  var chipMore = $("ask-selection-more");
+  var chipFull = $("ask-selection-full");
   var chipClear = $("ask-selection-clear");
   var form = $("ask-form");
   var composer = $("ask-composer");
@@ -89,17 +95,37 @@
   var openFullBtn = $("ask-open-full-btn");
   var newConversationBtn = $("ask-new-conversation");
 
-  /* The same caps the helper applies (ask-helper.js) and the server verifies
-     against; a message over them is dropped, never trimmed — a forged
-     message that ignores the contract gets nothing staged. */
-  var MAX_EXACT = 2000;
-  var MAX_CONTEXT = 64;
+  /* Suggested questions (issue #2983): the Editor's chips, from the JSON
+     on #ask-page, shown above the composer only while the conversation is
+     empty (see render). A click PUTS the question into the composer and
+     focuses it, caret at the end — never sends: the reader sees and edits
+     it before it costs a turn, and presses Send themselves (the same rule
+     the web chat's `fillComposer` states). The chips stay until the
+     conversation has a message, so another one can be picked instead. */
+  var suggestedBox = $("ask-suggested");
+  var suggested = [];
+  try { suggested = JSON.parse(page.dataset.suggestedQuestions || "[]"); } catch (_) { suggested = []; }
+  if (!Array.isArray(suggested)) suggested = [];
+  function pickSuggested(text) {
+    if (!composer || preview.state.busy) return;
+    composer.value = text;
+    composer.focus();
+    try { composer.setSelectionRange(text.length, text.length); } catch (_) { /* focus is enough */ }
+  }
+  function syncSuggested(conversationEmpty) {
+    if (!suggestedBox || !window.suggestedQuestionChips) return;
+    if (conversationEmpty && suggested.length) window.suggestedQuestionChips.render(suggestedBox, suggested, pickSuggested);
+    else window.suggestedQuestionChips.clear(suggestedBox);
+  }
 
-  /* Text by default: highlighting stages a chip at once (visible and
-     removable before Send, verified by the server); Off is the toggle, and
-     while it is on every selection the frame posts is ignored. */
-  var mode = "text";
-  var staged = null;
+  /* Mode, validation, the staged selection and its chip description live
+     in the shared panel module (the caps it applies are the helper's and
+     the server's; a message over them is dropped, never trimmed). Text by
+     default: highlighting stages a chip at once (visible and removable
+     before Send, verified by the server); Off is the toggle, and while it
+     is on every selection the frame posts is ignored. Staging is gated on
+     a real gesture through `userActivationState` below. */
+  var panel = window.ArtifactSelectionPanel.create({ mode: "text", readerActing: function () { return userActivationState(); } });
   /* The selection each sent turn carried, by its index in the transcript —
      kept beside `preview.state` (which is the service's to write). */
   var quotes = {};
@@ -197,17 +223,39 @@
     if (!frame || !frame.contentWindow) return;
     /* "*" on purpose: the sandboxed frame's origin is null and nothing else
        can address it; the message carries only the mode. */
-    frame.contentWindow.postMessage({ type: "ask-mode", mode: mode }, "*");
+    frame.contentWindow.postMessage({ type: "ask-mode", mode: panel.mode() }, "*");
   }
 
-  function readSelection(data) {
-    if (typeof data.exact !== "string") return null;
-    var exact = data.exact;
-    if (!exact.replace(/\s+/g, "") || exact.length > MAX_EXACT) return null;
-    var prefix = typeof data.prefix === "string" ? data.prefix : "";
-    var suffix = typeof data.suffix === "string" ? data.suffix : "";
-    if (prefix.length > MAX_CONTEXT || suffix.length > MAX_CONTEXT) return null;
-    return { exact: exact, prefix: prefix, suffix: suffix };
+  /* The chip: the panel's description of what is staged, as `textContent`
+     only. What rides with the question is on screen before Send — the
+     bound query names, the chart hit, and the FULL text behind "Show all"
+     when the excerpt cut it. */
+  var chipExpanded = false;
+
+  function renderChip() {
+    var staged = panel.staged();
+    if (!chip || !chipText) return;
+    var d = panel.describe();
+    chipText.textContent = staged ? d.text : "";
+    if (chipLabel) chipLabel.textContent = staged ? d.label : "";
+    var cut = !!staged && d.full.length > 0 && d.text.indexOf(d.full) !== 0;
+    if (chipMore) {
+      chipMore.hidden = !cut;
+      chipMore.textContent = chipExpanded ? "Show less" : "Show all";
+      chipMore.setAttribute("aria-expanded", chipExpanded && cut ? "true" : "false");
+    }
+    if (chipFull) {
+      chipFull.textContent = cut ? d.full : "";
+      chipFull.hidden = !(cut && chipExpanded);
+    }
+    chip.hidden = !staged;
+  }
+
+  if (chipMore) {
+    chipMore.addEventListener("click", function () {
+      chipExpanded = !chipExpanded;
+      renderChip();
+    });
   }
 
   /* true / false when the browser reports user activation; null when it
@@ -219,16 +267,14 @@
   }
 
   function stage(selection) {
-    staged = selection;
-    if (!chip || !chipText) return;
-    chipText.textContent = selection.exact;
-    chip.hidden = false;
+    panel.stage(selection);
+    renderChip();
   }
 
   function clearStaged() {
-    staged = null;
-    if (chip) chip.hidden = true;
-    if (chipText) chipText.textContent = "";
+    panel.clear();
+    chipExpanded = false;
+    renderChip();
   }
 
   window.addEventListener("message", function (event) {
@@ -248,23 +294,18 @@
       sendMode();
       return;
     }
-    if (data.type === "ask-select") {
+    if (data.type === "ask-select" || data.type === "ask-pick" || data.type === "ask-region" || data.type === "ask-capture-start") {
       /* The mode check inside the frame runs in author-controlled code: a
-         document that posts `ask-select` on its own must not stage anything
-         while the reader's Select mode is Off. This page's mode decides. */
-      if (mode !== "text") return;
-      /* And with Text the default, the frame could post one at any moment
-         and swap the chip right before Send. Staging is gated on a real
-         gesture: `navigator.userActivation.isActive` (Chrome 72+, Firefox
-         120+, Safari 16.4+ — a highlight is a gesture, and activation in
-         the child frame propagates to this page). Where unsupported, the
-         first selection stages and a later one never replaces it without
-         the reader clearing the chip first. */
-      var active = userActivationState();
-      if (active === false) return;
-      if (staged && active !== true) return;
-      var selection = readSelection(data);
-      if (selection) stage(selection);
+         document that posts a selection on its own must not stage anything
+         while the reader's mode does not ask for that kind. The panel's
+         mode — this page's — decides, then validates the shape and caps,
+         and — with Text the default, the frame could post one at any
+         moment and swap the chip right before Send — stages only on a real
+         gesture (`userActivationState`: Chrome 72+, Firefox 120+, Safari
+         16.4+; activation in the child frame propagates to this page.
+         Where unsupported, the first selection stages and a later one
+         never replaces it without the reader clearing the chip first). */
+      if (panel.accept(data)) renderChip();
     }
   });
 
@@ -272,7 +313,7 @@
     modeBox.addEventListener("change", function (e) {
       var t = e.target;
       if (!t || t.name !== "ask-mode") return;
-      mode = t.value === "text" ? "text" : "off";
+      panel.setMode(t.value);
       sendMode();
     });
   }
@@ -284,6 +325,13 @@
     label: "ask",
     noun: "The companion",
     resolveSlug: function () { return ""; },
+    /* resolveSlug has nothing to do here; the label shows for a tick. */
+    resolveLabel: "Opening the conversation…",
+    /* The submit handler below keeps the draft and the staged chip in place
+       until the turn is on the socket and restores both itself when the send
+       rejects, so a message the service hands back is already where the
+       reader left it. */
+    onHandBack: function () {},
     sessionExtras: function () {
       return {
         profile: "artifact-companion",
@@ -301,7 +349,11 @@
     onRefused: function (text, extra) {
       if (composer && !composer.value.trim()) composer.value = text || "";
       var sel = extra && extra.selection;
-      if (sel && sel.exact && !staged) stage(sel);
+      /* The payload as it was sent: a text selection in the phase-2 shape,
+         a pick/region with its kind — back into the panel's staged shape. */
+      if (sel && !panel.staged()) {
+        stage(sel.kind ? sel : { kind: "text", exact: sel.exact, prefix: sel.prefix || "", suffix: sel.suffix || "" });
+      }
     },
   });
 
@@ -452,10 +504,13 @@
         text.appendChild(chips);
       }
       var quote = m.selection || quotes[index];
-      if (quote && quote.exact) {
+      /* A restored row carries `{exact}` (the block's quote); a row sent
+         from this page carries the staged selection of whichever kind. */
+      var quoteText = quote ? (quote.exact || window.ArtifactSelectionPanel.describe(quote).text) : "";
+      if (quoteText) {
         var q = document.createElement("span");
         q.className = "ask-msg__quote";
-        q.textContent = quote.exact;
+        q.textContent = quoteText;
         text.appendChild(q);
       }
       text.appendChild(document.createTextNode(m.text || ""));
@@ -553,13 +608,41 @@
     card.setAttribute("aria-label", "Approval needed");
     var head = document.createElement("div");
     head.className = "ask-card__head";
-    head.textContent = "Allow " + String(frame_.tool || "this tool") + "?";
+    /* An artifact write carries a server-resolved `preview` (#2983): the
+       same readable block /chat draws (components/approval_preview.js),
+       the body through the page's AST-based Markdown renderer, the raw
+       arguments behind a disclosure. Anything else keeps the plain card. */
+    var previewApi = window.ArtifactApprovalPreview;
+    /* `preview` (module scope) is the BuilderPreview controller the buttons
+       below decide through — the frame's payload gets its own name. */
+    var writePreview = previewApi && frame_.preview && typeof frame_.preview === "object" && frame_.preview.kind
+      ? frame_.preview : null;
+    head.textContent = writePreview
+      ? "Allow: " + previewApi.headline(writePreview) + "?"
+      : "Allow " + String(frame_.tool || "this tool") + "?";
     card.appendChild(head);
+    if (writePreview) {
+      card.appendChild(previewApi.render(writePreview, {
+        classPrefix: "ask-preview",
+        brand: window.AGNES_BRAND_SHORT,
+        renderMarkdownNode: window.AgnesIssueMarkdown ? window.AgnesIssueMarkdown.render : null,
+      }));
+    }
     if (frame_.command) {
       var cmd = document.createElement("pre");
       cmd.className = "ask-card__cmd";
       cmd.textContent = String(frame_.command);
-      card.appendChild(cmd);
+      if (writePreview) {
+        var details = document.createElement("details");
+        details.className = "ask-card__details";
+        var summary = document.createElement("summary");
+        summary.textContent = "Technical details";
+        details.appendChild(summary);
+        details.appendChild(cmd);
+        card.appendChild(details);
+      } else {
+        card.appendChild(cmd);
+      }
     }
     if (frame_.reason) {
       var why = document.createElement("div");
@@ -700,10 +783,12 @@
     if (!transcript) return;
     var atBottom = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 40;
     transcript.replaceChildren();
-    if (!restored.length && !st.msgs.length && !st.stream && !st.busy) {
+    var conversationEmpty = !restored.length && !st.msgs.length && !st.stream && !st.busy;
+    syncSuggested(conversationEmpty);
+    if (conversationEmpty) {
       var empty = document.createElement("p");
       empty.className = "ask-empty";
-      empty.textContent = "Ask about what you see. Highlight a passage in the document and it rides along with your next question (Select: Off turns that off).";
+      empty.textContent = "Ask about what you see. Highlight a passage in the document and it rides along with your next question; Select: Pick clicks an element or a chart, Region drags a box around part of the document, Off turns staging off.";
       transcript.appendChild(empty);
     }
     restored.concat(st.msgs).forEach(function (m, i) { transcript.appendChild(safeBubble(m, i)); });
@@ -736,11 +821,12 @@
       e.preventDefault();
       var text = composer ? composer.value.trim() : "";
       if (!text || preview.state.busy) return;
-      var sel = staged;
+      var sel = panel.staged();
+      var payload = panel.payload();
       /* The draft stays in the composer until the turn is on the socket:
          a session that fails to start (a refused creation, a ticket that
          could not be minted) must not eat the question or its chip. */
-      preview.send(text, staged ? { selection: staged } : undefined).then(function (ok) {
+      preview.send(text, payload ? { selection: payload } : undefined).then(function (ok) {
         if (!ok) return;
         quotes[restored.length + preview.state.msgs.length - 1] = sel;
         if (composer) composer.value = "";
@@ -750,7 +836,7 @@
         /* The pane state already says what happened; the draft and the
            staged chip are exactly where the reader left them. */
         if (composer && !composer.value) composer.value = text;
-        if (sel && !staged) stage(sel);
+        if (sel && !panel.staged()) stage(sel);
       });
     });
   }

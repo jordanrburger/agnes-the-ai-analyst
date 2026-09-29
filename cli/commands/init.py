@@ -47,7 +47,7 @@ from pathlib import Path
 import typer
 
 from cli.client import api_get
-from cli.config import _config_dir, save_config, save_token
+from cli.config import save_config, save_token, saved_token_for
 from cli.error_render import render_error
 from cli.lib.automode import (
     TrustResult,
@@ -859,14 +859,9 @@ def init(
     if token is None:
         # Fallback: PAT saved on a previous `agnes auth login` /
         # `agnes auth import-token` run. Lets `agnes init --server-url X`
-        # work without re-supplying the token every time.
-        _tok_path = _config_dir() / "token.json"
-        if _tok_path.exists():
-            try:
-                _tok_data = json.loads(_tok_path.read_text(encoding="utf-8"))
-                token = _tok_data.get("access_token") or None
-            except (OSError, ValueError):
-                pass
+        # work without re-supplying the token every time — but only a PAT
+        # issued for X: one saved for another instance must not be sent here.
+        token = saved_token_for(server_url)
     if not token:
         typer.echo(
             render_error(

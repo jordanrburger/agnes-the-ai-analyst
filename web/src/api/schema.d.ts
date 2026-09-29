@@ -5102,6 +5102,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/observability/otlp-headers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Otlp Headers
+         * @description Presence only — never a value.
+         */
+        get: operations["get_otlp_headers_api_admin_observability_otlp_headers_get"];
+        /**
+         * Set Otlp Headers
+         * @description Store (or rotate) the vault row. Write-only: ``value`` is never echoed
+         *     back or logged. A value with no ``key=value`` pair, a key that is not an
+         *     HTTP token, or a value that is not printable ASCII without surrounding
+         *     space (a pasted ``%0D%0A`` decodes to a real CRLF) is refused before
+         *     anything is stored.
+         */
+        put: operations["set_otlp_headers_api_admin_observability_otlp_headers_put"];
+        post?: never;
+        /** Delete Otlp Headers */
+        delete: operations["delete_otlp_headers_api_admin_observability_otlp_headers_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/observability/views": {
         parameters: {
             query?: never;
@@ -5243,6 +5272,94 @@ export interface paths {
          *     of authoring: what got captured, and what didn't.
          */
         post: operations["ontology_dry_run_api_admin_ontology_dry_run_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/processes/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Restart
+         * @description Ask every process serving ``target`` to restart itself.
+         *
+         *     Answers at once; each targeted process restarts within about ten
+         *     seconds (the scheduler within one tick) through its normal graceful
+         *     shutdown. ``429 restart_cooldown`` when the same target was requested in
+         *     the last two minutes.
+         */
+        post: operations["request_restart_api_admin_processes_restart_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/processes/restart-signal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Restart Signal
+         * @description The scheduler's poll: the newest request for ``target`` after
+         *     ``after`` (its baseline), plus the newest id overall for a first
+         *     baseline.
+         */
+        get: operations["restart_signal_api_admin_processes_restart_signal_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/processes/restarts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Restarts
+         * @description Recent restart requests with each process's answer, newest first.
+         */
+        get: operations["list_restarts_api_admin_processes_restarts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/processes/restarts/{request_id}/ack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ack Restart
+         * @description Record a process's answer to a request (used by the scheduler, which
+         *     has no database connection of its own).
+         */
+        post: operations["ack_restart_api_admin_processes_restarts__request_id__ack_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -6303,7 +6420,7 @@ export interface paths {
          *     defaults to 90 days: its rows hold only timings, never content or a
          *     user id, so a bounded default is the safer one. ``audit_log`` has its own
          *     standalone job (``run-audit-prune`` above, unchanged); ``usage_events``
-         *     keeps its own standalone job (``POST /api/admin/usage/prune``) — see
+         *     keeps its own standalone job (``POST /api/admin/telemetry/prune``) — see
          *     ``src/audit_retention.py``'s module docstring for why those two aren't
          *     folded into this sweep. ``llm_calls`` is Postgres-only (the LLM
          *     observability ledger, design 2026-09-08); its pruner reports nothing
@@ -10003,10 +10120,23 @@ export interface paths {
          *        the per-item state on disk is durable as of the last checkpoint
          *        regardless of how the run ended.
          *
-         *     ``404 run_not_found`` for an unknown run id. ``409 run_not_active`` when
-         *     the run's STORED status is not ``running`` — a finished run (including
-         *     one already cancelled) is not cancellable again; the caller sees the
-         *     current state in the error body rather than a silent no-op. Returns
+         *     4. Before step 3 closes the row — for a top-level run (sharded or still
+         *        planning) — every queued/running
+         *        ``corpus-extraction-shard`` job naming it is force-finalized too and its
+         *        still-running child rows closed
+         *        (:func:`connectors.sharepoint.crawler.cancel_shard_children`, #2954) — a
+         *        shard stuck in one file otherwise keeps every later trigger refused.
+         *
+         *     ``404 run_not_found`` for an unknown run id. ``503
+         *     shard_cancel_incomplete`` when a shard job could not be cancelled: the
+         *     parent is left ``running`` so a repeat can finish the job. A run whose
+         *     STORED status is no longer ``running`` but that still owns live shard
+         *     jobs (a repeat after that 503, once the planner closed the parent on the
+         *     stop flag) has them swept and answers ``200`` (or ``503`` again).
+         *     ``409 run_not_active`` only when the run is closed AND nothing is left
+         *     to sweep — a finished run (including one already cancelled) is not
+         *     cancellable again; the caller sees the current state in the error body
+         *     rather than a silent no-op. Returns
          *     ``{connection_id, ...}`` where the rest is the run's new projection
          *     (:func:`_run_out`), the same shape every other run read in this module
          *     returns, so the caller can repaint immediately without a second fetch.
@@ -11189,6 +11319,11 @@ export interface paths {
          *     see ``app.instance_config.get_usage_events_retention_days``. Default
          *     retention: unset or ``0`` → no pruning (forever). Daily rollup tables
          *     untouched — they're tiny and lossy-by-design.
+         *
+         *     On the DuckDB app-state backend one call deletes at most a fixed number of
+         *     expired rows, oldest first; ``capped`` is true in the response when it
+         *     stopped at that limit, and the daily job carries on with the rest on its
+         *     next runs. Postgres deletes every expired row in one call.
          */
         post: operations["prune_usage_api_admin_telemetry_prune_post"];
         delete?: never;
@@ -12239,7 +12374,8 @@ export interface paths {
          *     default) or ``ask``: the companion page's frame, which the reader host
          *     renders with the reading page's live-data tail and the selection helper
          *     — see ``version_embed``. An ``ask`` code names exactly one version and
-         *     passes ``_ask_embed_allowed`` (``409 artifact_chat_disabled`` otherwise).
+         *     passes ``_ask_embed_allowed`` — the instance switch, not the artifact's
+         *     own chat opt-in (``409 artifact_chat_disabled`` otherwise).
          *
          *     The reader host re-checks the caller's CURRENT access and that the
          *     artifact is not trashed when the code is spent, so a code outlives
@@ -13014,7 +13150,8 @@ export interface paths {
          *
          *     Accepts ONLY the ``kai_otlp`` scope — the ticket ``/api/kai/tickets`` mints
          *     for the relay's ``otlp`` scope, and only while this instance exports OTLP
-         *     itself (``OTEL_EXPORTER_OTLP_ENDPOINT``); an ``llm``/``main`` ticket is
+         *     itself (``observability.otlp.endpoint``, or the deprecated
+         *     ``OTEL_EXPORTER_OTLP_ENDPOINT``); an ``llm``/``main`` ticket is
          *     refused with the usual scope-mismatch audit. Without a configured
          *     collector the route answers ``503 otlp_export_not_configured`` so a
          *     misordered rollout (engine env set before the export) fails loudly per
@@ -25756,6 +25893,25 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AckBody */
+        AckBody: {
+            /** Lanes */
+            lanes?: string[];
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "restarting" | "skipped_unsupervised";
+            /** Process Id */
+            process_id: string;
+            /** Roles */
+            roles?: string[];
+        };
+        /** AckResult */
+        AckResult: {
+            /** Ok */
+            ok: boolean;
+        };
         /**
          * AclSiteGroupMapBody
          * @description ``PATCH …/acl-site-group-map`` — the whole SharePoint SITE GROUP →
@@ -26158,6 +26314,8 @@ export interface components {
         };
         /** ArtifactCommentReply */
         ArtifactCommentReply: {
+            /** Artifact Title */
+            artifact_title?: string | null;
             /** Author Name */
             author_name?: string | null;
             /** Author User Id */
@@ -26170,6 +26328,8 @@ export interface components {
             id: string;
             /** Thread Id */
             thread_id?: string | null;
+            /** Url */
+            url?: string | null;
         };
         /** ArtifactCommentThread */
         ArtifactCommentThread: {
@@ -26177,6 +26337,8 @@ export interface components {
             addressed_in_version?: number | null;
             /** Artifact Id */
             artifact_id?: string | null;
+            /** Artifact Title */
+            artifact_title?: string | null;
             /** Author Name */
             author_name?: string | null;
             /** Author User Id */
@@ -26207,6 +26369,8 @@ export interface components {
             status_note?: string | null;
             /** Title */
             title?: string | null;
+            /** Url */
+            url?: string | null;
             /** Version Number */
             version_number?: number | null;
         };
@@ -26385,6 +26549,8 @@ export interface components {
             chat_available?: boolean | null;
             /** Chat Enabled */
             chat_enabled?: boolean | null;
+            /** Chat Suggested Questions */
+            chat_suggested_questions?: string[] | null;
             /** Comments Open */
             comments_open?: boolean | null;
             /** Comments Visible */
@@ -26536,6 +26702,8 @@ export interface components {
             chat_available?: boolean | null;
             /** Chat Enabled */
             chat_enabled?: boolean | null;
+            /** Chat Suggested Questions */
+            chat_suggested_questions?: string[] | null;
             /** Comments Open */
             comments_open?: boolean | null;
             /** Comments Visible */
@@ -26688,6 +26856,8 @@ export interface components {
             chat_available?: boolean | null;
             /** Chat Enabled */
             chat_enabled?: boolean | null;
+            /** Chat Suggested Questions */
+            chat_suggested_questions?: string[] | null;
             /** Comments Open */
             comments_open?: boolean | null;
             /** Comments Visible */
@@ -27701,6 +27871,8 @@ export interface components {
              * @default true
              */
             apply: boolean;
+            /** Attachments */
+            attachments?: components["schemas"]["BuilderAttachment"][];
             /** Config */
             config?: {
                 [key: string]: unknown;
@@ -28993,10 +29165,16 @@ export interface components {
          *
          *     ``rendering`` carries ``key`` and ``retry_after_ms``: poll again with
          *     ``key`` and the server answers from its cache without re-reading the
-         *     file. ``failed`` carries a human ``reason``; the client offers the text
-         *     preview (``…/files/preview``) instead.
+         *     file. ``failed`` and ``too_large`` carry a human ``reason``, plus whether
+         *     asking again with ``retry`` can succeed (``can_retry``) and whether the
+         *     text preview (``…/files/preview``) can read the file (``text_preview``).
          */
         DeckPreviewResponse: {
+            /**
+             * Can Retry
+             * @default false
+             */
+            can_retry: boolean;
             /** Key */
             key?: string | null;
             /** Name */
@@ -29022,6 +29200,11 @@ export interface components {
              * @enum {string}
              */
             status: "rendering" | "ready" | "failed" | "too_large";
+            /**
+             * Text Preview
+             * @default false
+             */
+            text_preview: boolean;
             /**
              * Truncated
              * @default false
@@ -31227,6 +31410,16 @@ export interface components {
             /** Url */
             url: string;
         };
+        /** OtlpHeadersBody */
+        OtlpHeadersBody: {
+            /** Value */
+            value: string;
+        };
+        /** OtlpHeadersStatus */
+        OtlpHeadersStatus: {
+            /** Has Value */
+            has_value: boolean;
+        };
         /** OverviewDelivery */
         OverviewDelivery: {
             /** Auto People */
@@ -32323,6 +32516,80 @@ export interface components {
             /** Slug */
             slug?: string | null;
         };
+        /** RestartAck */
+        RestartAck: {
+            /** Acknowledged At */
+            acknowledged_at?: string | null;
+            /**
+             * Lanes
+             * @default []
+             */
+            lanes: string[];
+            /** Outcome */
+            outcome: string;
+            /** Process Id */
+            process_id: string;
+            /**
+             * Roles
+             * @default []
+             */
+            roles: string[];
+        };
+        /** RestartBody */
+        RestartBody: {
+            /**
+             * Lane
+             * @description Only with target=worker: restart only workers running it.
+             */
+            lane?: ("heavy" | "light" | "extraction") | null;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "scheduler" | "worker" | "api" | "gateway";
+        };
+        /** RestartCreated */
+        RestartCreated: {
+            /**
+             * Affects Serving Process
+             * @description True when the process that answered this call is itself a target and will restart.
+             */
+            affects_serving_process: boolean;
+            request: components["schemas"]["RestartRequestOut"];
+        };
+        /** RestartList */
+        RestartList: {
+            /** Cooldown Seconds */
+            cooldown_seconds: number;
+            /** Requests */
+            requests: components["schemas"]["RestartRequestOut"][];
+            /** Targets */
+            targets: string[];
+            this_process: components["schemas"]["ServingProcess"];
+            /** Worker Lanes */
+            worker_lanes: string[];
+        };
+        /** RestartRequestOut */
+        RestartRequestOut: {
+            /** Acks */
+            acks: components["schemas"]["RestartAck"][];
+            /** Id */
+            id: number;
+            /** Lane */
+            lane: string | null;
+            /** Requested At */
+            requested_at: string | null;
+            /** Requested By */
+            requested_by: string;
+            /** Target */
+            target: string;
+        };
+        /** RestartSignal */
+        RestartSignal: {
+            /** Latest Id */
+            latest_id: number;
+            pending: components["schemas"]["RestartRequestOut"] | null;
+        };
         /** RotateSecretRequest */
         RotateSecretRequest: {
             /** Secret */
@@ -32686,6 +32953,19 @@ export interface components {
              */
             token_count: number;
         };
+        /** ServingProcess */
+        ServingProcess: {
+            /** All In One */
+            all_in_one: boolean;
+            /** Lanes */
+            lanes: string[];
+            /** Process Id */
+            process_id: string;
+            /** Roles */
+            roles: string[];
+            /** Supervised */
+            supervised: boolean;
+        };
         /** SessionFileEntry */
         SessionFileEntry: {
             /** Modified At */
@@ -32819,6 +33099,8 @@ export interface components {
             chat_agent_id?: string | null;
             /** Chat Enabled */
             chat_enabled?: boolean | null;
+            /** Chat Suggested Questions */
+            chat_suggested_questions?: string[] | null;
             /** Comments Open */
             comments_open?: boolean | null;
             /** Comments Visible */
@@ -34265,10 +34547,19 @@ export interface components {
             markdown_source?: string | null;
             /** Note */
             note?: string | null;
-            /** Queries */
+            /**
+             * Queries
+             * @description Live-data bundle for this version. Omitted or null keeps the base version's bundle (carried forward unchanged); [] removes it; a list replaces it.
+             */
             queries?: {
                 [key: string]: unknown;
             }[] | null;
+            /**
+             * Require Head
+             * @description Refuse with 409 base_not_head (naming head_version) when base_version is no longer the latest version — for edits that must not overwrite a publish that landed meanwhile. Off by default: a non-head base is otherwise accepted.
+             * @default false
+             */
+            require_head: boolean;
             /** Summary */
             summary?: string | null;
             /** Title */
@@ -44559,6 +44850,141 @@ export interface operations {
             };
         };
     };
+    get_otlp_headers_api_admin_observability_otlp_headers_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OtlpHeadersStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_otlp_headers_api_admin_observability_otlp_headers_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["OtlpHeadersBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_otlp_headers_api_admin_observability_otlp_headers_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_views_api_admin_observability_views_get: {
         parameters: {
             query?: never;
@@ -45057,6 +45483,201 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    request_restart_api_admin_processes_restart_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestartBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestartCreated"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restart_signal_api_admin_processes_restart_signal_get: {
+        parameters: {
+            query: {
+                target: "scheduler" | "worker" | "api" | "gateway";
+                after?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestartSignal"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_restarts_api_admin_processes_restarts_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestartList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ack_restart_api_admin_processes_restarts__request_id__ack_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                request_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AckBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AckResult"];
                 };
             };
             /** @description Not authenticated */
@@ -58923,7 +59544,7 @@ export interface operations {
                 cursor?: string | null;
                 /** @description Find this builder's conversation instead of the history */
                 profile?: string | null;
-                /** @description What that builder is building (an agent id) */
+                /** @description What that builder is building (an agent id); for profile=artifact-discuss the artifact, by its id or share id — the newest conversation bound to it is returned */
                 subject?: string | null;
                 /** @description With profile=artifact-companion: the bound artifact version the conversation is about */
                 version?: number | null;
@@ -59269,6 +59890,8 @@ export interface operations {
                 path: string;
                 /** @description The key a previous call returned; lets a poll skip re-reading the file while it renders. */
                 key?: string | null;
+                /** @description Forget a recent failure of the host (can_retry) and render the deck again. */
+                retry?: boolean;
             };
             header?: {
                 authorization?: string | null;

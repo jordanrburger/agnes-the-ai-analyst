@@ -15,6 +15,13 @@ A few things on the new-chat page are worth knowing:
 
 - **Starter questions.** Under the message box you will often see suggested
   questions based on what you have access to. Click one to use it.
+- **Discussing an artifact.** A conversation opened from an artifact says
+  what it is about ("Discussing: …"), and if the artifact's Editor wrote
+  suggested questions they appear as chips there while the conversation is
+  empty. Clicking one fills the question into the message box for you to
+  edit and send — nothing is sent on its own — and the chips go away once
+  the conversation has its first message. See
+  [Artifacts](/documentation/artifacts#suggested-questions).
 - **Choosing an agent.** If your instance has agents turned on and you can
   use more than one, the name at the top of a new chat is a picker. Choose
   the agent *before* you send your first message: the conversation runs as
@@ -31,15 +38,57 @@ Some actions pause and ask you first. The request appears in the
 conversation with buttons such as **Allow once**, **Allow for session** and
 **Deny** (or **Approve plan** / **Deny** for a proposed plan). Read what it
 wants to do before approving. Denying is always safe: {{ brand }} stops that
-action and tells you.
+action and tells you. In a conversation about an artifact, every write asks
+for approval; there is no **Allow for session**.
+
+When {{ brand }} uses its built-in artifact tools to write to an
+[artifact](/documentation/artifacts) — posting a comment, replying to one,
+or publishing a new version — the card reads as one sentence naming the
+document: "{{ brand }} wants to **post a
+comment** on *Q3 review* (version 2)", with the title linked to the document
+and a reply naming the comment it answers. Below it you see the text it is
+about to post: a comment, or a new version — Markdown rendered, an HTML page
+shown as its source — with its title, the quoted passage, and for a version
+a short line on what changes (a version built on an older number, or a
+document pinned to an earlier version, is said too). A version that adds,
+removes or changes the document's live-data queries says so by query name
+(a changed row limit or description counts, and is named) and lists their
+SQL, description and row limit, and one that changes or clears the design system says
+that; when the current version's queries cannot be checked, the card asks
+you to review them before allowing. An HTML version's Markdown source, the
+version's listing summary and keywords, and anything else the write sets
+are shown too, so nothing is hidden in the raw call. A document you cannot
+open is named as such and gets no link. The raw call
+stays behind **Technical details**. If a write would be refused — a quote
+context that is too long, a comment over the size limit — the card says so
+at the top instead of letting it fail after you allow it. If {{ brand }}
+runs the `agnes artifact` command instead of using its built-in tools, you
+see and approve that command as shown, like any other command. Nothing is
+posted until you allow it.
+Once it is, the result carries a link to where the comment or version
+landed: in a conversation opened from the artifact, {{ brand }} answers
+with it; in any other chat you find it in the tool's result in the
+conversation.
 
 If your connection drops while you send, the message is marked **Not sent**
 with a **Resend** button, so nothing you typed is lost. A message
 {{ brand }} refuses before it is sent — an attached artifact you cannot
-read, for example — comes straight back into the message box with its
-attachments; if you had already started typing the next one, it is marked
-**Not sent** with a **Restore** button instead, so you can put it back into
-the box when you are ready, or **Discard** it.
+read, for example — is marked **Not sent** with a **Restore** button: press
+it to put the message, its attachments and its artifacts back into the box,
+edit it and send again, or **Discard** it. Nothing is moved into the box
+until you say so, so a message you are already typing is never mixed up
+with it; if the attachments would not fit beside the ones you have staged
+(five artifacts or eight files per message), remove some first and press
+Restore again. If {{ brand }} could not be reached before your message left
+at all, its artifacts come back to the box even when you had staged others
+meanwhile — nothing is dropped; the strip then says, for example, "6 of 5 —
+remove one to send", and Send waits until you are back under five. When you send into a
+conversation that is still reconnecting, your text stays in the message box,
+dimmed, until the connection is back; if it does not come back, or you open
+another conversation meanwhile, the text is still there to send again. What you
+are typing is also kept if you reload the page in the same browser tab, until
+the message has actually gone out; opening a link that starts the chat with a
+question puts that question in the box instead.
 
 ### If you hit your conversation limit
 
@@ -105,8 +154,9 @@ link. Each pick becomes a chip above the message box — remove one with its
 ×. When you send, {{ brand }} reads the attached documents before answering,
 and the conversation shows the chips with your question. A chip you cannot
 actually read (a link someone forwarded without sharing the artifact with
-you, for example) is refused: the message is not sent, and comes back into
-the message box with its chips so you can drop that one and send again.
+you, for example) is refused: the message is marked **Not sent** with a
+**Restore** button, so you can put it back into the box, drop that chip and
+send again.
 This works in any web chat, including a conversation opened from an
 artifact.
 
@@ -128,11 +178,19 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
   the conversation. A diagram can be expanded, its source copied, or
   downloaded as an SVG image.
 - **As a file:** spreadsheets, CSV exports, Word documents, slide decks and
-  PDFs go to the conversation's **Files** panel. The panel opens by itself
-  when a new file arrives, and you can reopen it with the **Files** button
-  at the top of the conversation. From there you can **Preview** a file,
-  **Download** it, or **Save to Library** so you keep it after the
-  conversation.
+  PDFs appear as a file chip under the answer that made them, with
+  **Download** and **Save to Library** (so you keep it after the
+  conversation). When you come back to a conversation, the chips return on
+  the answers that name their files. Every file of the conversation, named or
+  not, is in the **Files** panel, opened with the **Files** button at the top
+  of the conversation, where you can **Preview** a file too.
+- **As slides:** a PowerPoint deck opens by itself in a pane next to the
+  conversation, showing the slides. Click a slide to enlarge it, use the
+  arrow keys to page, and **Present** for full screen; Esc steps back. If
+  you close the pane, that deck stays closed, but the next deck still opens.
+  Reopen a deck any time by clicking its name in the chip. When a
+  conversation has several decks, switch between them in the pane's title.
+  On a phone the pane opens only when you tap the deck.
 - **As a published page:** if your instance has Artifacts turned on, an
   HTML or Markdown file in the Files panel also has a **Publish** action that
   turns it into a page with its own link. See
@@ -159,7 +217,12 @@ in two places:
   shows only the query chip). Click a chip to open the artifact. When
   {{ brand }} mentions an artifact by its id in the answer text, that id is
   shown as a link with the title too, as long as it is one of the answer's
-  own sources.
+  own sources. An artifact the answer names without having read it shows
+  as an **unverified** source (the same warning any unverified source
+  gets — see the page linked above); one you cannot open is not shown at
+  all, not even its id. If your instance has no reader host for
+  artifacts, {{ brand }} cites an artifact as plain text, `title (vN)`,
+  instead of a link.
 - **The "Artifacts in this conversation" strip.** At the head of the
   conversation, above the messages (below the *Discussing:* line when the
   chat was opened from an artifact), a strip lists every artifact this
@@ -172,7 +235,10 @@ in two places:
   Writes come first. Past two artifacts the strip folds into an **N
   artifacts** button; click it to see them all. The strip covers the most
   recent 500 messages of the conversation and updates as each answer
-  completes, and it looks the same after you reload.
+  completes, and it looks the same after you reload. It empties — and
+  disappears — once those recent messages no longer touch any artifact,
+  except in a conversation opened from an artifact, which always keeps
+  that artifact as **discussed**.
 
 Both only ever show an artifact you are allowed to open. In a shared
 (co-drive) conversation an artifact appears only if everyone in it can read

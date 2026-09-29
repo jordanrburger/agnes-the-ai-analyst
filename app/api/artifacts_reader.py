@@ -79,14 +79,17 @@ from app.artifacts.reader_auth import (
     OriginRefused,
     PasswordChallenge,
     ReaderContext,
+    cookie_name,
     csrf_ok,
     data_token_ttl,
+    delete_reader_cookie,
     mint_csrf,
     mint_data_token,
     renew_data_token,
     resolve_reader_context,
     safe_return_path,
     set_csrf_cookie,
+    set_reader_cookie,
     unlock_cookie_name,
     verify_data_token,
     verify_data_token_or_public_snapshot,
@@ -288,7 +291,9 @@ def reader_error_response(request: Request, status_code: int, message: str = "")
     error page links stylesheets and scripts this host does not serve.
     """
     response = HTMLResponse(
-        pages.error_page(status_code, message, signed_in=bool(request.cookies.get(VIEWER_COOKIE))),
+        pages.error_page(
+            status_code, message, signed_in=bool(request.cookies.get(cookie_name(request, VIEWER_COOKIE)))
+        ),
         status_code=status_code,
     )
     apply_chrome_headers(response)
@@ -439,14 +444,14 @@ def _handoff_response(request: Request, challenge: HandoffRequired, *, document:
         status_code=401,
     )
     response.headers["www-authenticate"] = _WWW_AUTHENTICATE
-    response.set_cookie(
+    set_reader_cookie(
+        response,
+        request,
         HANDOFF_NONCE_COOKIE,
         challenge.nonce,
         max_age=HANDOFF_NONCE_TTL_SECONDS,
         httponly=True,
-        secure=request.url.scheme == "https",
         samesite="lax",
-        path="/",
     )
     # Remember where the reader was going, so the handoff lands on the page
     # they opened (a review page, a version, its query) rather than the
@@ -459,19 +464,19 @@ def _handoff_response(request: Request, challenge: HandoffRequired, *, document:
         path = path[len(INTERNAL_PREFIX) :]
     target = path + (f"?{request.url.query}" if request.url.query else "")
     if safe_return_path(target, challenge.share_id):
-        response.set_cookie(
+        set_reader_cookie(
+            response,
+            request,
             HANDOFF_RETURN_COOKIE,
             # Percent-encoded so the value is a plain cookie token, never a
             # quoted string (`?`, `=`, `/` are not cookie-safe).
             quote(target, safe=""),
             max_age=HANDOFF_NONCE_TTL_SECONDS,
             httponly=True,
-            secure=request.url.scheme == "https",
             samesite="lax",
-            path="/",
         )
     else:
-        response.delete_cookie(HANDOFF_RETURN_COOKIE, path="/")
+        delete_reader_cookie(response, request, HANDOFF_RETURN_COOKIE)
     apply_chrome_headers(response)
     response.headers["content-security-policy"] = GATE_CSP
     return response
@@ -617,21 +622,74 @@ async def _bounded(iterator: Iterator[bytes]):
 #: cap only bounds the buffering for one that has none.
 _HEAD_SNIFF_BYTES = 16 * 1024
 
-#: Insertion points, most specific first. ``<head`` must be followed by
-#: whitespace, ``>`` or ``/`` so ``<header>`` never matches.
-_INSERT_AFTER = (
-    re.compile(rb"<head(?=[\s>/])[^>]*>", re.IGNORECASE),
-    re.compile(rb"<html(?=[\s>/])[^>]*>", re.IGNORECASE),
-    re.compile(rb"<!doctype[^>]*>", re.IGNORECASE),
-)
+#: Markers checked in this order, most specific first. ``<head``/``<html``
+#: must be followed by whitespace, ``>`` or ``/`` so ``<header>`` never
+#: matches -- see `_bounded_open_end`. Plain bytes, not compiled patterns:
+#: the three regexes this replaced (``<head(?=[\s>/])[^>]*>`` etc.) went
+#: quadratic on a buffer with no closing ``>`` (an unremarkable shape for the
+#: first `_HEAD_SNIFF_BYTES` of a document with none), because every
+#: occurrence of the opener triggered a fresh scan to the end of the buffer
+#: before the whole match attempt failed, and `.search()` retried at the
+#: next occurrence. `_with_head_snippet` runs this on every streamed
+#: document, including on GET /p/{share_id}, reachable by anonymous link
+#: holders. `re`'s bytes-pattern ``IGNORECASE`` only ever folds ASCII
+#: letters (bytes have no wider case-folding concept), so ``bytes.lower()``
+#: is exactly equivalent here -- unlike the ``str`` patterns elsewhere in
+#: this sweep, there is no Unicode look-alike to preserve.
+_HEAD_MARKER = b"<head"
+_HTML_MARKER = b"<html"
+_DOCTYPE_MARKER = b"<!doctype"
+_OPEN_BOUNDARY = b" \t\n\r\x0b\x0c>/"
+
+
+def _bounded_open_end(prefix: bytes, prefix_lower: bytes, marker_lower: bytes) -> int | None:
+    """Position right after the ``>`` of the first ``marker_lower``
+    occurrence in ``prefix_lower`` whose next byte is one of
+    :data:`_OPEN_BOUNDARY`, or ``None`` if there is no such occurrence.
+
+    An occurrence that fails the boundary check (``<header``) is not this
+    marker; the scan keeps looking for a LATER one instead of bailing out --
+    that failure says nothing about occurrences elsewhere. But once an
+    occurrence DOES pass the boundary check and still finds no ``>``
+    anywhere after it, no later occurrence can either (its own search window
+    for ``>`` is a subset), so this returns ``None`` immediately rather than
+    retrying -- this is the property that keeps the scan linear.
+    """
+    pos = 0
+    while True:
+        idx = prefix_lower.find(marker_lower, pos)
+        if idx == -1:
+            return None
+        after = idx + len(marker_lower)
+        if after < len(prefix) and prefix[after : after + 1] in _OPEN_BOUNDARY:
+            gt = prefix.find(b">", after)
+            return gt + 1 if gt != -1 else None
+        pos = idx + 1
+
+
+def _doctype_open_end(prefix: bytes, prefix_lower: bytes) -> int | None:
+    """Position right after the ``>`` of the doctype marker, or ``None``.
+
+    No boundary check on this one (the old pattern had none either), so the
+    first occurrence is the only one that can ever matter: found or not,
+    checking a later one would look at the very same, or a smaller, ``>``
+    search window.
+    """
+    idx = prefix_lower.find(_DOCTYPE_MARKER)
+    if idx == -1:
+        return None
+    gt = prefix.find(b">", idx + len(_DOCTYPE_MARKER))
+    return gt + 1 if gt != -1 else None
 
 
 def _insertion_point(prefix: bytes) -> int:
-    for pattern in _INSERT_AFTER:
-        match = pattern.search(prefix)
-        if match:
-            return match.end()
-    return 0
+    prefix_lower = prefix.lower()
+    open_end = _bounded_open_end(prefix, prefix_lower, _HEAD_MARKER)
+    if open_end is None:
+        open_end = _bounded_open_end(prefix, prefix_lower, _HTML_MARKER)
+    if open_end is None:
+        open_end = _doctype_open_end(prefix, prefix_lower)
+    return open_end if open_end is not None else 0
 
 
 def _with_head_snippet(iterator: Iterator[bytes], snippet: bytes) -> Iterator[bytes]:
@@ -972,7 +1030,7 @@ def agent() -> Response:
 
 
 @router.get("/context", dependencies=[Depends(_require_host_scope)])
-def context() -> Response:
+def context(request: Request) -> Response:
     """The machine-readable manifest: routes, auth and the LIVE limits.
 
     The limits are read at request time, not baked in, because an operator can
@@ -999,7 +1057,7 @@ def context() -> Response:
         "external_access": config.get("external_access"),
         "authentication": {
             "anonymous": "public artifacts only",
-            "viewer_cookie": VIEWER_COOKIE,
+            "viewer_cookie": cookie_name(request, VIEWER_COOKIE),
             "bearer": "Authorization: Bearer <personal access token>",
             "personal_access_token_page": f"{main}{pages.PAT_PAGE_PATH}" if main else pages.PAT_PAGE_PATH,
             "password_header": "X-Artifact-Password",
@@ -1331,7 +1389,7 @@ def redeem_handoff(request: Request, c: str = "") -> Response:
     except (TypeError, ValueError):
         return failure
 
-    nonce = request.cookies.get(HANDOFF_NONCE_COOKIE) or ""
+    nonce = request.cookies.get(cookie_name(request, HANDOFF_NONCE_COOKIE)) or ""
     if not nonce or nonce_hash(nonce) != ticket.get("nonce_hash"):
         return failure
     if str(ticket.get("host") or "") != _host():
@@ -1380,9 +1438,14 @@ def redeem_handoff(request: Request, c: str = "") -> Response:
     # Back to the page the reader opened, when it is still inside THIS
     # artifact (the cookie is host-writable, so it is checked against the
     # share id the redeemed code names, never taken on trust).
-    target = safe_return_path(unquote(request.cookies.get(HANDOFF_RETURN_COOKIE) or ""), share_id) or f"/p/{share_id}"
+    target = (
+        safe_return_path(unquote(request.cookies.get(cookie_name(request, HANDOFF_RETURN_COOKIE)) or ""), share_id)
+        or f"/p/{share_id}"
+    )
     response = RedirectResponse(target, status_code=302)
-    response.set_cookie(
+    set_reader_cookie(
+        response,
+        request,
         VIEWER_COOKIE,
         mint_viewer_cookie(
             user_id,
@@ -1395,12 +1458,10 @@ def redeem_handoff(request: Request, c: str = "") -> Response:
         ),
         max_age=ttl_s,
         httponly=True,
-        secure=request.url.scheme == "https",
         samesite="lax",
-        path="/",
     )
-    response.delete_cookie(HANDOFF_NONCE_COOKIE, path="/")
-    response.delete_cookie(HANDOFF_RETURN_COOKIE, path="/")
+    delete_reader_cookie(response, request, HANDOFF_NONCE_COOKIE)
+    delete_reader_cookie(response, request, HANDOFF_RETURN_COOKIE)
     apply_chrome_headers(response)
     log_safe(
         user_id=user_id,
@@ -1426,7 +1487,7 @@ def _sign_out_next(value: str) -> str:
 def _signed_in_here(request: Request) -> bool:
     from src.artifacts.secrets import read_viewer_claims
 
-    return read_viewer_claims(request.cookies.get(VIEWER_COOKIE) or "", _host()) is not None
+    return read_viewer_claims(request.cookies.get(cookie_name(request, VIEWER_COOKIE)) or "", _host()) is not None
 
 
 @router.get("/_signout", dependencies=[Depends(_require_host_scope)])
@@ -1473,7 +1534,7 @@ def sign_out(request: Request, csrf_token: str = Form(""), next: str = Form(""))
         return reader_error_response(request, 403, "This sign-out did not come from this site.")
     if not csrf_ok(request, csrf_token):
         return reader_error_response(request, 403, "This sign-out form expired. Open it again.")
-    session = read_viewer_claims(request.cookies.get(VIEWER_COOKIE) or "", _host())
+    session = read_viewer_claims(request.cookies.get(cookie_name(request, VIEWER_COOKIE)) or "", _host())
     if session is not None:
         from app.artifacts.reader_auth import end_reader_session
 
@@ -1481,8 +1542,8 @@ def sign_out(request: Request, csrf_token: str = Form(""), next: str = Form(""))
     response = HTMLResponse(
         pages.sign_out_page(csrf_token="", next_path=_sign_out_next(next), signed_in=False, done=True)
     )
-    response.delete_cookie(VIEWER_COOKIE, path="/", secure=request.url.scheme == "https", httponly=True)
-    response.delete_cookie(HANDOFF_NONCE_COOKIE, path="/")
+    delete_reader_cookie(response, request, VIEWER_COOKIE)
+    delete_reader_cookie(response, request, HANDOFF_NONCE_COOKIE)
     apply_chrome_headers(response)
     response.headers["content-security-policy"] = GATE_CSP
     if session is not None:
@@ -2150,15 +2211,16 @@ def _embed_code_context(
         return None
     if password_active(artifact) and not at_least(level, "manage") and not _password_satisfied(request, artifact):
         return None
-    # Ask mode needs BOTH gates to hold NOW, not only when the code was
-    # minted: a code lives 120 s, and chat turned off (the instance switch
-    # or the artifact's opt-in) in between renders the plain preview —
-    # no data tail, no selection helper — exactly as a non-ask request.
+    # Ask mode needs the gate to hold NOW, not only when the code was
+    # minted: a code lives 120 s, and the instance switch turned off in
+    # between renders the plain preview — no data tail, no selection helper
+    # — exactly as a non-ask request. The artifact's own chat opt-in is NOT
+    # a gate here (the mint's `_ask_embed_allowed`, #2983 PM decision 2): a
+    # reader who can read the artifact may dock it live beside a
+    # conversation; the level re-checked above is what bounds them.
     from app.instance_config import artifact_chat_enabled
 
-    ask_mode = (
-        bool(ask) and ticket.get("purpose") == "ask" and bool(artifact.get("chat_enabled")) and artifact_chat_enabled()
-    )
+    ask_mode = bool(ask) and ticket.get("purpose") == "ask" and artifact_chat_enabled()
     if not ask_mode:
         return ReaderContext(
             artifact=artifact, actor={"id": human_id(user), "level": level}, level=level, read_only=True
@@ -2416,7 +2478,23 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
         # Same visibility gate as the frame, the version page and the
         # exports: readership rows carry no version foreign key, so without
         # it a guessed or hidden ``v`` was counted (and webhooked) as a read.
-        _require_version_visibility(ctx, int(number))
+        try:
+            _require_version_visibility(ctx, int(number))
+        except NotFound:
+            if v is None:
+                raise
+            # A ``?v=N`` that is not live any more — a link saved while a
+            # comment's ``url`` still carried ``?v=<its version>`` (#2983;
+            # it now points at the head's page), or any hand-made one —
+            # and an Editor may have deleted that version since (only OPEN
+            # PASSAGE comments pin one). The thread is still listed on the
+            # head's review page, so send the reader there;
+            # browsers carry the fragment across a redirect whose Location
+            # has none, so the thread stays focused. Nothing is recorded
+            # for the number asked for.
+            redirect = RedirectResponse(f"/p/{ctx.share_id}/review", status_code=302)
+            apply_chrome_headers(redirect)
+            return redirect
         _record_read(ctx, int(number), source="review")
     token = mint_csrf(request)
     response = HTMLResponse(
@@ -2919,14 +2997,16 @@ def unlock(request: Request, share_id: str, password: str = Form(""), csrf_token
 
     epoch = int(artifact.get("password_epoch") or 0)
     response = RedirectResponse(f"/p/{share_id}", status_code=303)
-    response.set_cookie(
+    # Path=/ (a __Host- cookie may carry no other path); the name is per share,
+    # so several unlocked artifacts still coexist.
+    set_reader_cookie(
+        response,
+        request,
         unlock_cookie_name(share_id),
         mint_unlock_cookie(share_id, epoch),
         max_age=DEFAULT_COOKIE_TTL_SECONDS,
         httponly=True,
-        secure=request.url.scheme == "https",
         samesite="lax",
-        path=f"/p/{share_id}",
     )
     apply_chrome_headers(response)
     log_safe(

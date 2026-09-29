@@ -359,6 +359,36 @@ class TestSiteByUrl:
         self._mock_graph(monkeypatch, handler)
         c = seeded_app["client"]
         conn_id = _create_connection(c, seeded_app["admin_token"], name="drives-403")
+        r = c.get(
+            f"{BASE}/{conn_id}/tree",
+            params={"site_id": "s1", "drive_id": "d1"},
+            headers=_auth(seeded_app["admin_token"]),
+        )
+        assert r.status_code == 502, r.text
+        assert r.json()["detail"]["error"] == "sharepoint_graph_error"
+
+    def test_site_level_403_is_a_typed_not_granted_error(self, seeded_app, monkeypatch):
+        """Listing a NAMED site's drives and getting a 403 is that site's
+        missing grant — typed like the by-URL case, so "Test connection"
+        can tell a revoked grant from throttling or an outage (#2952)."""
+
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(403, json={"error": {"code": "accessDenied"}})
+
+        self._mock_graph(monkeypatch, handler)
+        c = seeded_app["client"]
+        conn_id = _create_connection(c, seeded_app["admin_token"], name="site-403")
+        r = c.get(f"{BASE}/{conn_id}/tree", params={"site_id": "s1"}, headers=_auth(seeded_app["admin_token"]))
+        assert r.status_code == 502, r.text
+        assert r.json()["detail"]["error"] == "sharepoint_site_not_granted"
+
+    def test_site_level_non_403_keeps_the_generic_graph_error(self, seeded_app, monkeypatch):
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(429, json={"error": {"code": "throttled"}})
+
+        self._mock_graph(monkeypatch, handler)
+        c = seeded_app["client"]
+        conn_id = _create_connection(c, seeded_app["admin_token"], name="site-429")
         r = c.get(f"{BASE}/{conn_id}/tree", params={"site_id": "s1"}, headers=_auth(seeded_app["admin_token"]))
         assert r.status_code == 502, r.text
         assert r.json()["detail"]["error"] == "sharepoint_graph_error"

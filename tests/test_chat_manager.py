@@ -5456,7 +5456,15 @@ def _approval_decisions_written(handle) -> list[dict]:
 
 
 async def _pump_one_approval_request(mgr: ChatManager, live, *, request_id: str = "appr-1"):
-    """Run the pump over a single approval_request frame and stop."""
+    """Run the pump over a single approval_request frame and stop.
+
+    ``pending_approvals`` going non-empty is not "the frame is handled": the
+    pump registers the card BEFORE the fan-out it awaits, and only after that
+    does ``_resolve_if_unattended`` write the ``unattended`` decision. Cancelling
+    on the first flag cut that tail off on a loaded CI runner and flaked
+    ``test_agent_api_one_shot_denies_approval_immediately`` with ``[] == [...]``.
+    Wait for ``pump_parked`` too — the pump back at the top of its loop.
+    """
     pump = asyncio.create_task(mgr._pump_subprocess_to_ws(live))
     live.handle.emit(
         {
@@ -5469,6 +5477,7 @@ async def _pump_one_approval_request(mgr: ChatManager, live, *, request_id: str 
         }
     )
     await _wait_until(lambda: bool(live.pending_approvals))
+    await _wait_until(lambda: pump.done() or live.handle.pump_parked)
     pump.cancel()
     try:
         await pump
@@ -7094,6 +7103,7 @@ def test_cancel_with_an_expected_turn_id_never_cancels_the_turn_that_replaced_it
         s = await manager.create_session(user_email="u@x", surface=Surface.WEB)
         live = _attach_fake_live_with_fake_handle(manager, s.id, "u@x", FakeWS())
         live.turn_id = "turn-a"
+        live.turns_undone.append("turn-a")  # delivered, its `done` not yet in
 
         # A replacement turn holds the stdin lock and installs its own id —
         # exactly what `_deliver_local_user_message` does — while the cancel
@@ -7104,7 +7114,10 @@ def test_cancel_with_an_expected_turn_id_never_cancels_the_turn_that_replaced_it
             if live._stdin_lock.locked() and not cancel_task.done():
                 break
             await asyncio.sleep(0.005)
+        # turn-a answered (its `done` popped it) and turn-b was delivered.
+        live.turns_undone.clear()
         live.turn_id = "turn-b"
+        live.turns_undone.append("turn-b")
         live._stdin_lock.release()
 
         assert await cancel_task == CANCEL_TURN_CHANGED

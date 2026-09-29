@@ -95,6 +95,7 @@ from app.auth.access import can_access, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, get_current_user
 from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_principal import PRINCIPAL_TYPES
+from app.chat.artifact_chat import is_artifact_bound
 from app.chat.manager import (
     APPROVAL_DECISIONS,
     CANCEL_TURN_CHANGED,
@@ -104,7 +105,6 @@ from app.chat.manager import (
     SessionNotFound,
     get_current_chat_manager,
 )
-from app.chat.profiles import ARTIFACT_COMPANION_SLUG
 from app.chat.streaming_sink import StreamingSink
 from app.chat.structured_output import schema_directive
 from app.chat.types import Surface
@@ -729,6 +729,15 @@ async def _event_stream(
                 )
                 break
             last_frame_at = loop.time()
+            frame_turn = frame.get("turn_id")
+            if turn_id is not None and frame_turn is not None and frame_turn != turn_id:
+                # Another turn's output: the runner is still finishing a turn
+                # that was sent before ours (its stream idle-timed out and
+                # released the lease; the turn itself runs on), and our
+                # message waits behind it. Its answer and `done` are not this
+                # request's to return. It still proves the runner is working
+                # towards our turn, so the idle clock above is reset.
+                continue
             event = frame_to_agui(frame)
             if event is None:
                 continue
@@ -802,12 +811,13 @@ async def _event_stream(
 
 
 def _refuse_companion(principal: SessionRuntimePrincipal) -> None:
-    """An `artifact-companion` conversation lives on the interactive web
-    surface only (Ask Agnes phase 2, B4): a turn or an affirmative
-    continuation driven through this API by a token would bypass the
-    companion's human-in-the-loop posture. The route's own non-leak 404,
-    so a caller learns nothing about what kind of session they named."""
-    if getattr(principal.session, "profile", None) == ARTIFACT_COMPANION_SLUG:
+    """An artifact-bound conversation — an `artifact-companion`, or an
+    `artifact-discuss` one bound to the artifact's chat settings (#2983) —
+    lives on the interactive web surface only (Ask Agnes phase 2, B4): a
+    turn or an affirmative continuation driven through this API by a token
+    would bypass its human-in-the-loop posture. The route's own non-leak
+    404, so a caller learns nothing about what kind of session they named."""
+    if is_artifact_bound(principal.session):
         raise HTTPException(status_code=404, detail={"code": "session_not_found"})
 
 
@@ -869,6 +879,16 @@ async def post_session_message(
     if body.response_format is not None:
         effective_input = f"{body.input}\n\n{schema_directive(body.response_format)}"
 
+    if lease_lost.is_set():
+        # The renewer already proved the lease lost while attach() ran (a
+        # sandbox spawn can outlast a lapsed lease): a competitor may hold the
+        # session by now, so this request must not put a turn on its runner.
+        try:
+            await manager.detach_sink(session_id, sink)
+        finally:
+            await _release_lease()
+        raise HTTPException(status_code=409, detail={"code": "turn_in_flight"})
+
     try:
         await manager.send_user_message(session_id, effective_input, sender_email=principal.user["email"])
     except ConcurrencyCapHit as exc:
@@ -901,8 +921,10 @@ async def post_session_message(
     )
 
     request_id = request_id_var.get() or uuid.uuid4().hex
-    # Captured now, while this turn is the one the runner is executing: the
-    # lease-loss path compares against it before cancelling anything.
+    # Captured now, with no await since the send, so it is THIS request's
+    # turn (the last delivered) — which may still be queued behind a turn the
+    # runner has not finished. The stream uses it to skip other turns' frames,
+    # and the lease-loss path names it in its cancel.
     turn_id = manager.current_turn_id(session_id) if hasattr(manager, "current_turn_id") else None
 
     return StreamingResponse(

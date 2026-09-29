@@ -443,19 +443,26 @@ def _artifacts_nav_enabled() -> bool:
 
 def _issue_reporting_available() -> bool:
     """Whether the "Report a problem" rail/user-menu entry and dialog should
-    render. Issue reports (``issue_reports``/``issue_comments``) are a
-    Postgres-only table pair (A3 PG-first ratchet) — a DuckDB-backed instance
-    shows no button rather than one that 501s. Read live (never cached at
-    import time), same reasoning as ``_data_apps_nav_enabled`` above: an
-    instance's app-state backend does not flip mid-process today, but the
-    live read costs nothing and keeps this in step with the source of truth
-    rather than a snapshot of it."""
-    try:
-        from src.repositories import use_pg
+    render.
 
-        return bool(use_pg())
+    Off by default (TCRD-396): the feature shipped ahead of an agreed support
+    channel and was never finished, so it went out to every instance with no
+    way to withhold it. `issue_reports` (the switch, `app/switches.py`)
+    follows the same shape as `news` /
+    `store_moderation` / the other admin-cleanup switches: OFF everywhere
+    until an admin opts an instance in via `/admin/server-config`, live, no
+    restart. Issue reports (``issue_reports``/``issue_comments``, the TABLES)
+    remain a Postgres-only pair (A3 PG-first ratchet) underneath — both
+    conditions must hold, so a DuckDB-backed instance still shows no button
+    even if it opts in."""
+    from app.switches import switch_value
+    from src.repositories import use_pg
+
+    try:
+        pg = bool(use_pg())
     except Exception:
-        return False
+        pg = False
+    return bool(switch_value("issue_reports")) and pg
 
 
 def _support_tracker_categorizes() -> bool:
@@ -8182,7 +8189,9 @@ async def documentation_index(
         }
 
     query = (q or "").strip()[:200]
-    results = [_card(p, snip) for p, _score, snip in documentation.search(query, brand=brand, limit=50)] if query else []
+    results = (
+        [_card(p, snip) for p, _score, snip in documentation.search(query, brand=brand, limit=50)] if query else []
+    )
     sections = [
         (name, [_card(p) for p in pages]) for name, pages in documentation.sections(documentation.visible_pages())
     ]
@@ -8395,6 +8404,11 @@ async def admin_package_builder_edit(
     return templates.TemplateResponse(request, "admin_package_builder.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/data-packages",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/data-packages", response_class=HTMLResponse)
 async def admin_data_packages(
     request: Request,
@@ -15423,6 +15437,22 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
     if chat_switch and pub.get("chat_enabled") and user_may_start_chat(request.app, user):
         # The same URL the reader menu's "Ask Agnes" opens, by share id.
         ask_url = artifact_pages.ask_page_path(str(pub["share_id"]))
+    # "Incorporate into a new version" on an open comment (#2983): the door
+    # into the full "Discuss in Agnes" conversation, `/chat?artifact=<share
+    # id>` — the comments panel appends `&comment=<thread id>` per row and
+    # the chat page builds the request from that id alone. Offered only to
+    # an Editor (publishing a version is theirs), only when they could start
+    # that chat (the reader menu's own guard), and only while the artifact
+    # can still take a version — a final or trashed one cannot. Stamped as
+    # ONE attribute; the per-row button is the panel's, never the template's.
+    fold_url = None
+    if (
+        at_least(level, "manage")
+        and pub.get("status") not in ("final", "trashed")
+        and pub.get("share_id")
+        and user_may_start_chat(request.app, user)
+    ):
+        fold_url = f"/chat?artifact={quote(str(pub['share_id']), safe='')}"
 
     owner_label = (owner or {}).get("name") or (owner or {}).get("email") or pub["owner_user_id"]
     shared_with = _artifact_shared_with(svc.repo, pub["id"])
@@ -15515,7 +15545,9 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             "pub": decorated,
             "artifact_chat_switch": chat_switch,
             "chat_agent_options": chat_agent_options,
+            "chat_questions_limits": _chat_questions_limits(),
             "ask_url": ask_url,
+            "fold_url": fold_url,
             "author_slides": author_slides,
             "level": level,
             "versions": versions,
@@ -15595,6 +15627,14 @@ _ASK_PAGE_CSP_BASE = "frame-ancestors 'none'; object-src 'none'; base-uri 'self'
 def _ask_page_csp(reader_origin: str) -> str:
     frame_src = reader_origin or "'none'"
     return f"{_ASK_PAGE_CSP_BASE}; frame-src {frame_src}"
+
+
+def _chat_questions_limits() -> dict[str, int]:
+    """The suggested-questions caps the Ask Agnes panel states in its hint
+    (issue #2983) — read from the service so the words and the 422 agree."""
+    from src.artifacts.service import CHAT_QUESTION_MAX_CHARS, CHAT_QUESTIONS_MAX
+
+    return {"max": CHAT_QUESTIONS_MAX, "max_chars": CHAT_QUESTION_MAX_CHARS}
 
 
 @router.get("/artifacts/{artifact_id}/ask", response_class=HTMLResponse)

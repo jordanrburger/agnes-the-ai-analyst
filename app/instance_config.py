@@ -4,7 +4,7 @@ import logging
 import math
 import os
 import re
-from typing import Any
+from typing import Any, Final
 
 from src.scheduler import parse_duration_minutes
 
@@ -736,8 +736,10 @@ def get_public_url() -> str:
     """Absolute base URL of this instance (scheme + host, no trailing slash).
 
     Resolution order: ``PUBLIC_URL`` env var (Terraform-friendly, overrides
-    everything) > ``server.public_url`` in instance.yaml > ``""`` (unset).
-    The env-overrides-yaml shape mirrors :func:`get_home_route`.
+    everything) > ``server.public_url`` in instance.yaml > the pinned origin
+    of :func:`app.auth.public_url.pinned_public_base_url` (``AGNES_BASE_URL``,
+    then ``SERVER_URL``, which the instance module writes at boot) > ``""``
+    (unset). The env-overrides-yaml shape mirrors :func:`get_home_route`.
 
     Needed by surfaces that have no inbound HTTP request to derive the host
     from — notably the Slack bot, which runs over Socket Mode and must mint
@@ -745,8 +747,33 @@ def get_public_url() -> str:
     fall back to a root-relative path when this is empty, so an unset value
     degrades gracefully rather than crashing.
     """
-    raw = os.environ.get("PUBLIC_URL") or get_value("server", "public_url", default="")
-    return (raw or "").strip().rstrip("/")
+    raw = (os.environ.get("PUBLIC_URL") or get_value("server", "public_url", default="") or "").strip()
+    if raw:
+        return raw.rstrip("/")
+    return _pinned_public_origin()
+
+
+def _pinned_public_origin() -> str:
+    """``AGNES_BASE_URL`` / ``SERVER_URL`` when it is an absolute http(s) URL, else ``""``.
+
+    Compose files carry ``SERVER_URL`` as a bare ``host:port`` too. That value
+    is not used: callers append a path to it and some trust it as an origin
+    (artifact ``frame-ancestors``, the OAuth ``redirect_uri``), so guessing its
+    scheme could hand them a transport the host does not serve. Unset is what
+    they already handle, loudly where it matters (``HandoffUnavailable``).
+    """
+    from urllib.parse import urlsplit
+
+    from app.auth.public_url import pinned_public_base_url
+
+    pinned = (pinned_public_base_url() or "").strip().rstrip("/")
+    try:
+        parts = urlsplit(pinned)
+    except ValueError:
+        return ""
+    if parts.scheme in ("http", "https") and parts.netloc:
+        return pinned
+    return ""
 
 
 def get_gws_oauth_credentials() -> dict:
@@ -2368,6 +2395,7 @@ def get_theme_css_overrides() -> dict[str, str]:
     theme = get_theme()
     if not isinstance(theme, dict):
         return overrides
+    operator_fills: dict[str, str] = {}
     for key, value in theme.items():
         if not value or key == "font_url":
             continue
@@ -2387,7 +2415,66 @@ def get_theme_css_overrides() -> dict[str, str]:
             continue
         for css_var in css_vars:
             overrides[css_var] = cleaned
+        operator_fills[key] = cleaned
+    if "primary" in operator_fills:
+        # The label on the fill follows the operator's fill in every theme:
+        # otherwise a dark theme's own label (dark, for its lightened green)
+        # would land on a dark operator primary.
+        primary, hover = operator_fills["primary"], operator_fills.get("primary_dark")
+        ink = _primary_ink_for(primary)
+        overrides["--ds-primary-ink"] = ink
+        button_hover = _primary_button_hover_for(primary, ink, hover)
+        if button_hover is not None:
+            overrides["--ds-primary-hover"] = button_hover
     return overrides
+
+
+# The two labels a primary fill can take: the light themes' white, and the
+# dark themes' canvas colour (`--ds-primary-ink` in design-tokens.css's
+# `:root[data-theme="dark"]` block).
+_PRIMARY_INKS: Final = ("#ffffff", "#0c1224")
+
+
+def _primary_ink_for(fill: str) -> str:
+    """The label for an operator ``theme.primary``: white, the label every
+    operator primary had before the dark themes set their own, unless white
+    misses AA (4.5:1) on the fill and the dark label reads better. A fill that
+    is not a plain hex colour (``rgb(...)``, a named colour) cannot be
+    measured, so it keeps white."""
+    from app.branding import contrast_ratio, hex_to_rgb_triplet
+
+    white = _PRIMARY_INKS[0]
+    try:
+        rgb = hex_to_rgb_triplet(fill)
+    except ValueError:
+        return white
+    if contrast_ratio(hex_to_rgb_triplet(white), rgb) >= 4.5:
+        return white
+    return max(_PRIMARY_INKS, key=lambda ink: contrast_ratio(hex_to_rgb_triplet(ink), rgb))
+
+
+def _primary_button_hover_for(primary: str, ink: str, hover: str | None) -> str | None:
+    """The primary button's hover fill (``--ds-primary-hover``), or ``None``
+    to keep ``theme.primary_dark`` as the hover. The button keeps ``ink`` on
+    hover, so an operator hover is kept only when ``ink`` reads on it (or it
+    cannot be measured); without one, the theme's stock hover (its own green
+    or blue) would sit under an operator's label, so the hover is always
+    derived.
+
+    The derived fill is the primary nudged away from the label (toward black
+    under white, toward white under the dark label), which only raises the
+    label's contrast. It is a button-only variable: ``--ds-primary-dark`` also
+    colours links and text on light surfaces, so it stays as configured."""
+    from app.branding import contrast_ratio, hex_to_rgb_triplet
+
+    if hover is not None:
+        try:
+            if contrast_ratio(hex_to_rgb_triplet(ink), hex_to_rgb_triplet(hover)) >= 4.5:
+                return None
+        except ValueError:
+            return None  # an unmeasurable hover is left as written
+    away = "#000000" if ink == _PRIMARY_INKS[0] else "#ffffff"
+    return f"color-mix(in srgb, {primary} 90%, {away})"
 
 
 def get_auth_config() -> dict:

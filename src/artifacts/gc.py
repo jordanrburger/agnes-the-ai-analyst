@@ -49,7 +49,7 @@ logger = logging.getLogger(__name__)
 #: prefixes is none of this module's business, even if it lives in the same
 #: bucket (``artifacts.object_store.prefix`` is dedicated, but a future
 #: shared bucket is not something this sweep should assume away).
-_SWEPT_PREFIXES = ("artifacts/", "design-systems/", "artifacts/")
+_SWEPT_PREFIXES = ("artifacts/", "design-systems/")
 
 #: A wave-2 live-data snapshot object:
 #: ``artifacts/{id}/data/g{gen}.{start}.{nonce}/...`` where ``start`` is the
@@ -270,13 +270,13 @@ def reconcile(
     Every key under ``artifacts/`` or ``design-systems/`` that nothing
     references (not a live/reserved version, not a design-system
     bundle version, not already queued on the deletion outbox) is an
-    orphan. When its real age is known (see :func:`_object_age_seconds`)
-    it is only deleted once it is older than ``grace_seconds`` — an object
-    that just landed could still be mid-upload. When the age is UNKNOWN
-    (the common case — see that function's docstring), it is deleted only
-    because it is *provably* unreferenced everywhere this pass can check;
-    there is no grace period to fall back on, so "unreferenced" has to mean
-    it, not "unreferenced so far". A key the database references but the
+    orphan. It is deleted only once its real age (see
+    :func:`_object_age_seconds`) is known and older than ``grace_seconds`` —
+    an object that just landed could still be mid-upload, or belong to a
+    publish that committed after the referenced set was read. When the age
+    is UNKNOWN (a failed HEAD, or a store with no timestamps) the object is
+    kept: "unreferenced so far" is not proof, and the next pass retries. A
+    key the database references but the
     bucket does not have is returned under ``"missing"`` and logged as
     ``artifact.blob_missing`` — that is a real integrity problem, not
     something a GC pass fixes.
@@ -358,7 +358,13 @@ def _reconcile_locked(
             if prefix == "artifacts/" and not data_key_sweepable(key, generations, grace_seconds=data_grace_seconds):
                 continue
             age = _object_age_seconds(store, key)
-            if age is None or age >= grace_seconds:
+            # An age that cannot be read (a transient HEAD failure, a store
+            # without timestamps) keeps the object: the referenced set above
+            # was read BEFORE this listing, so a version reserved since, a
+            # ``queries.json`` not yet committed or a design-system bundle
+            # uploaded ahead of its commit is legitimately unreferenced here.
+            # The next pass retries; deleting would orphan a live version.
+            if age is not None and age >= grace_seconds:
                 store.delete_object(key)
                 unknown_deleted += 1
 

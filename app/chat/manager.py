@@ -10,7 +10,7 @@ import logging
 import os
 import threading
 import time
-from collections import OrderedDict
+from collections import OrderedDict, deque
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime, timedelta
@@ -22,19 +22,22 @@ from uuid import uuid4
 # `runner` is imported for the stdin-protocol constants it defines (the
 # UNATTENDED approval decision) — it is stdlib-only at import time and does
 # not import back into this module.
-from app.chat import agent_profile, inbound, routing, runner
+from app.chat import agent_profile, approval_preview, inbound, routing, runner
 from app.chat.agent_run_chat import ChatRun, chat_run_outcome, close_chat_run, open_chat_run
+from app.chat.artifact_chat import is_artifact_bound, is_artifact_profile
+from app.chat.artifact_chat import validate_bound_session as validate_companion_session
 from app.chat.artifact_companion import (
     ARTIFACT_COMPANION_SLUG,
     CompanionRefused,
     CompanionResolution,
-    is_companion_session,
 )
-from app.chat.artifact_companion import validate_session as validate_companion_session
 from app.chat.artifact_sources import (
     ArtifactResolver,
     attach_artifact_sources,
     conversation_artifacts,
+    declares_artifacts,
+    derivation_guard,
+    drop_artifact_claims,
     has_artifact_uses,
     strip_prior_parts,
 )
@@ -63,6 +66,7 @@ from app.chat.workdir import WorkdirManager
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.coordination.leases import default_holder_id
+from app.services.journey import mark_journey_by_email
 from src.agent_runs import summarize_answer
 from src.audit_helpers import log_safe
 from src.llm_pricing import cost_usd
@@ -849,7 +853,21 @@ class LiveSession:
     #: ``usage_turns.turn_uuid``, and published under ``chat:turn:{id}`` so
     #: the broker can attribute the completions it forwards to this turn.
     #: Survives the turn's end: the next delivery replaces it.
+    #:
+    #: This is the LAST DELIVERED turn, not necessarily the one the runner is
+    #: executing: the runner runs user messages in order and holds back one
+    #: that arrives mid-turn, so a message delivered while another turn is
+    #: still running moves this id ahead of the runner. Anything that must
+    #: name the turn actually running reads ``turns_undone`` instead.
     turn_id: str | None = None
+    #: The turns delivered to the CURRENT runner whose ``done`` has not come
+    #: back yet, oldest first. Every runner (``runner.py``,
+    #: ``kai_engine_provider.py``) answers each ``user_msg`` with exactly one
+    #: ``done``, in delivery order, so the head is the turn the runner is
+    #: EXECUTING and the rest are queued behind it. Frame labels, a
+    #: turn-targeted cancel and the one-delegation-per-turn budget key on the
+    #: head; emptied whenever the runner is replaced (``_install_runner``).
+    turns_undone: deque[str] = field(default_factory=deque)
     #: The open ``agnes.chat.turn`` span, or ``None`` between turns (and
     #: whenever OTLP export is off — then it is a non-recording stub).
     turn_span: Any = None
@@ -907,10 +925,12 @@ class LiveSession:
     #: the per-turn bookkeeping when the next turn is delivered.
     last_turn_outcome: str | None = None
     #: Track C7 (@delegation MVP) — depth-1 guard. 0 for an ordinary,
-    #: user-driven session; set to 1 by ``ChatManager.handle_delegation``
-    #: (via ``_pending_child_delegation_depth`` / ``_spawn_live``) for a
-    #: session THIS process spawned as a delegate target, so that a
-    #: delegate-target session can never itself delegate further.
+    #: user-driven session; 1 for a session ``ChatManager.handle_delegation``
+    #: created as a delegate target, so that a delegate-target session can
+    #: never itself delegate further. Every construction site derives it
+    #: from the session row via ``ChatManager._delegation_depth_of`` — never
+    #: a spawn-time default — so a rebuild (restart, resume, takeover)
+    #: cannot reset a child to 0.
     delegation_depth: int = 0
     #: The agent profile this session runs as (``chat_sessions.agent_id``),
     #: or ``None`` for a session with no agent. Read by
@@ -932,9 +952,20 @@ class LiveSession:
     #: so a pinned session then respawns on its first turn rather than run
     #: a persona nobody can vouch for.
     companion_fingerprint: str | None = None
+    #: Whether this is an artifact-bound conversation — an
+    #: ``artifact-companion``, or an ``artifact-discuss`` row carrying a
+    #: stored binding (``app/chat/artifact_chat.py::is_artifact_bound``).
+    #: Set from the session ROW at every construction site; every per-turn
+    #: gate, the continuation gate, the delegation refusal and the pin
+    #: freshness check key on this, never on the slug alone. A companion is
+    #: bound by construction (``__post_init__``), so a live built with only
+    #: its slug is never mistaken for an unbound one.
+    artifact_bound: bool = False
     #: Track C7 — one delegation per turn. Set the moment a delegation
     #: request clears the depth guard (``handle_delegation``); reset when
-    #: the NEXT user turn starts (``_deliver_local_user_message``).
+    #: the next turn starts EXECUTING — a delivery onto an idle runner, or
+    #: the ``done`` that lets a queued turn run — never merely when a message
+    #: is delivered behind a turn that is still running.
     delegated_this_turn: bool = False
     #: Fingerprint of the agent execution profile's runner-env overrides as
     #: of the last turn boundary (see ``_native_agent_exec_fingerprint`` /
@@ -1035,6 +1066,10 @@ class LiveSession:
     # trades that for a narrow at-most-once window across an ownership
     # change — see _inbound_consumer_loop's seeding comment.
     inbound_last_seq: int = 0
+
+    def __post_init__(self) -> None:
+        if self.profile == ARTIFACT_COMPANION_SLUG:
+            self.artifact_bound = True
 
 
 #: ``approval_resolved`` decisions worth keeping on the tool row. ``cancelled``
@@ -1183,6 +1218,14 @@ CANCEL_DELIVERED = "delivered"
 CANCEL_TURN_CHANGED = "turn_changed"
 CANCEL_PUBLISHED = "published"
 CANCEL_NO_RUNNER = "no_runner"
+
+
+def _executing_turn_id(live: LiveSession) -> str | None:
+    """The turn ``live``'s runner is executing: the oldest delivered turn
+    whose ``done`` has not come back (``LiveSession.turns_undone``). With
+    nothing outstanding it is the last delivered turn, as before — the one
+    whose frames can still trickle in after its ``done``."""
+    return live.turns_undone[0] if live.turns_undone else live.turn_id
 
 
 def _approval_attended(live: LiveSession) -> bool:
@@ -1381,17 +1424,17 @@ class ChatManager:
         # while still making a genuine re-delivery of the same submit a no-op.
         # Process-local by design — see send_user_message's docstring.
         self._accepted_msg_ids: OrderedDict[tuple[str, str], None] = OrderedDict()
-        # Track C7 (@delegation MVP): chat_id -> delegation_depth for a
-        # child session `handle_delegation` has just created via
-        # `create_session` but not yet `attach()`ed. Consumed (popped) by
-        # `_spawn_live` when it constructs that child's LiveSession — see
-        # `handle_delegation`'s docstring for why the depth cannot simply be
-        # a `create_session` kwarg (attach()'s spawn happens on a SEPARATE
-        # call, after this dict is populated). In-memory / per-process only,
-        # matching `pending_approvals`/`turn_in_flight` — acceptable for an
-        # MVP where a delegation is resolved entirely within one gateway's
-        # process.
-        self._pending_child_delegation_depth: dict[str, int] = {}
+        # Track C7 (@delegation MVP): chat_id -> delegation_depth for the
+        # sessions this process created on a backend that does not persist
+        # `chat_sessions.delegation_depth` (the frozen DuckDB app-state
+        # backend, A3). The durable column is the source of truth; this is
+        # only its in-process stand-in there, so a session this process did
+        # not create has an UNKNOWN depth, which `_delegation_depth_of`
+        # resolves fail-closed for an agent-API session. Only an entry the
+        # fallback would get wrong is kept (an agent-API session at depth 0),
+        # one small entry each for the process's lifetime; DuckDB app-state
+        # is single-process.
+        self._unpersisted_delegation_depth: dict[str, int] = {}
         # #2268: in-flight turn-end artifact harvest per chat_id. One at a
         # time per session (a turn ending while the previous harvest still
         # runs is skipped, not queued — see _schedule_artifact_harvest), and
@@ -1565,8 +1608,10 @@ class ChatManager:
                         # written exactly once, so it is still the unique key
                         # it has always been; the fallback covers a frame
                         # arriving with no delivered turn behind it (a
-                        # post-restart replay).
-                        "turn_uuid": live.turn_id or str(uuid4()),
+                        # post-restart replay). The EXECUTING turn's id, like the
+                        # assistant row: with a message queued behind this
+                        # turn, the last delivered id belongs to that one.
+                        "turn_uuid": _executing_turn_id(live) or str(uuid4()),
                         "model": frame.get("model"),
                         "input_tokens": int(frame.get("tokens_in") or 0),
                         "output_tokens": int(frame.get("tokens_out") or 0),
@@ -2011,6 +2056,7 @@ class ChatManager:
         agent_id: str | None = None,
         preview_skill: dict | None = None,
         profile_context: str | None = None,
+        delegation_depth: int = 0,
         profile_context_json: dict | None = None,
         keep_session_ids: set[str] | None = None,
     ) -> ChatSession:
@@ -2121,8 +2167,16 @@ class ChatManager:
             # from the thing it builds, across a reload and a restart (0145).
             profile=profile,
             profile_subject_id=profile_subject_id,
+            # Track C7: the depth-1 delegation guard's input. Persisted so a
+            # rebuilt LiveSession reads it back (`_delegation_depth_of`).
+            delegation_depth=delegation_depth,
             profile_context=profile_context_json,
         )
+        # Record it in-process only where the backend cannot and the
+        # fail-closed fallback would get it wrong — in practice an agent-API
+        # session at depth 0 — so ordinary sessions add no entry.
+        if created.delegation_depth is None and self._delegation_depth_of(created) != delegation_depth:
+            self._unpersisted_delegation_depth[created.id] = delegation_depth
         if profile is not None:
             self._session_profiles[created.id] = profile
             if profile_context:
@@ -2756,7 +2810,7 @@ class ChatManager:
         """
         self._refuse_if_shutting_down("attach to a session")
         live = self._live.get(chat_id)
-        if live is not None and live.profile == ARTIFACT_COMPANION_SLUG and live.state != SessionState.DEAD:
+        if live is not None and _artifact_bound(live) and live.state != SessionState.DEAD:
             # A reconnect to a live companion re-checks the binding (B6):
             # revoked access, a moved pin or a flipped switch must not be
             # bridged by a socket that simply reattaches.
@@ -2931,10 +2985,10 @@ class ChatManager:
         :class:`CompanionRefused` (audited) — what every spawn and respawn
         materializes from. Synchronous repository reads, like the profile
         resolution beside it in ``_spawn_live``."""
-        from app.chat.artifact_companion import resolve_companion
+        from app.chat.artifact_chat import resolve_bound_session
 
         try:
-            return resolve_companion(session)
+            return resolve_bound_session(session)
         except CompanionRefused as refused:
             self._audit_companion_denied(session, refused.reason, stage=stage)
             raise
@@ -2944,7 +2998,7 @@ class ChatManager:
         ``None`` for any other session. Raises :class:`CompanionRefused`
         (audited): a reconnect/resume of a companion whose binding no longer
         holds is refused rather than handed a runner (B6)."""
-        if not is_companion_session(session):
+        if not is_artifact_bound(session):
             return None
         try:
             return await asyncio.to_thread(validate_companion_session, session)
@@ -2961,7 +3015,7 @@ class ChatManager:
         a non-companion session (nothing to do). Raises
         :class:`CompanionRefused` (audited) — the caller decides whether that
         ends recovery or propagates."""
-        if not is_companion_session(session):
+        if not is_artifact_bound(session):
             return None
         prof, resolution = await asyncio.to_thread(self._resolve_companion_or_refuse, session, stage=stage)
         session_dir = self._workdir_mgr.prepare_session_dir(session.user_email, live.chat_id, profile=prof)
@@ -2982,7 +3036,7 @@ class ChatManager:
         spawned, the runner is replaced first — same artifact, same version,
         same pin id, fresh persona — and THIS turn reaches the new one.
         """
-        if live.profile != ARTIFACT_COMPANION_SLUG:
+        if not _artifact_bound(live):
             return
         resolution = await self._companion_gate(live.chat_id, sender or live.user_email, live, stage="delivery")
         if live.companion_fingerprint is None:
@@ -3054,7 +3108,7 @@ class ChatManager:
         and leaves the live value at ``""``, must not read as an edit that
         refuses every pinned companion for good. The native providers keep
         their live-fingerprint respawn (``_enforce_companion_turn``)."""
-        if live.profile != ARTIFACT_COMPANION_SLUG:
+        if not _artifact_bound(live):
             return False
         if getattr(self._provider, "provides_own_credentials", False) is not True:
             return False
@@ -3124,7 +3178,7 @@ class ChatManager:
             # so the two delivery paths cannot disagree about the persona.
             from app.chat.profile_context import resolve_session_profile
 
-            if is_companion_session(session) or self._session_profiles.get(session.id) == ARTIFACT_COMPANION_SLUG:
+            if is_artifact_bound(session) or self._session_profiles.get(session.id) == ARTIFACT_COMPANION_SLUG:
                 # A companion is decided by its persisted binding (B6/B8):
                 # validated and rendered fresh here, refused — never
                 # spawned as a plain chat — when the binding no longer
@@ -3145,7 +3199,9 @@ class ChatManager:
                 # and builder session with that persona. A session that names
                 # no profile keeps the agent's persona exactly as before.
                 try:
-                    dynamic_prof = agent_profile.build_profile(agent_row, user_email=session.user_email)
+                    dynamic_prof = agent_profile.build_profile(
+                        agent_row, surface=session.surface, user_email=session.user_email
+                    )
                 except Exception:
                     logger.exception(
                         "agent profile build failed for agent_id=%s — falling back to static/default profile",
@@ -3226,11 +3282,11 @@ class ChatManager:
                 active_since=_t.monotonic(),
                 agent_id=session.agent_id,
                 profile=getattr(session, "profile", None),
+                artifact_bound=companion is not None,
                 companion_fingerprint=companion.pin_fingerprint if companion is not None else None,
-                # Track C7: consume this chat_id's pending delegation depth
-                # tag, if `handle_delegation` set one before calling
-                # attach() — 0 (an ordinary session) otherwise.
-                delegation_depth=self._pending_child_delegation_depth.pop(chat_id, 0),
+                # Track C7: from the row, never a default — see
+                # `_delegation_depth_of`.
+                delegation_depth=self._delegation_depth_of(session),
             )
             # TEAG-214 Devin finding: seed turn_id from persisted history so a
             # crash-respawn/post-restart spawn of an ALREADY-turned
@@ -3688,6 +3744,29 @@ class ChatManager:
             self._close_turn(live, {"type": "done"}, reason="session_paused")
         self._repo.set_sandbox_paused_at(live.chat_id, datetime.now(UTC))
 
+    def _delegation_depth_of(self, session: ChatSession) -> int:
+        """The depth-1 delegation guard's input for ``session``, derived from
+        durable state on every LiveSession construction (Track C7).
+
+        The row's ``delegation_depth`` when the backend persists it; else the
+        value this process recorded when it created the session (the frozen
+        DuckDB backend); else it is unknown. Only an agent-API session
+        (``Surface.API`` with an ``agent_id``) can be a delegate child —
+        ``handle_delegation`` creates nothing else — so any other session of
+        unknown depth is safely 0. An agent-API session of unknown depth (a
+        Postgres row that predates the column, or a DuckDB row this process
+        did not create) fails CLOSED: it is treated as already at the limit
+        and may not delegate. The delegation-depth migration's backfill applies the same rule.
+        """
+        if session.delegation_depth is not None:
+            return session.delegation_depth
+        known = self._unpersisted_delegation_depth.get(session.id)
+        if known is not None:
+            return known
+        if session.surface == Surface.API and session.agent_id is not None:
+            return _MAX_DELEGATION_DEPTH
+        return 0
+
     def _is_current_protocol(self, session: ChatSession) -> bool:
         """True when ``session``'s runner is safe to reconnect via
         ``provider.resume()`` rather than force-respawned (AC-G-resume-legacy).
@@ -3843,7 +3922,7 @@ class ChatManager:
         # companion CLAUDE.md/skill, and a later exec-profile respawn would
         # boot a plain runner from that directory.
         companion_prof = None
-        if is_companion_session(session):
+        if is_artifact_bound(session):
             companion_prof, _ = await asyncio.to_thread(self._resolve_companion_or_refuse, session, stage="resume")
         if not self._is_current_protocol(session):
             # Force a fresh spawn rather than resume a possibly-legacy runner.
@@ -3901,7 +3980,9 @@ class ChatManager:
             # Unknown: this process never spawned the runner it just
             # reconnected, so a pinned companion respawns on its first turn
             # (see LiveSession.companion_fingerprint).
-            companion_fingerprint="" if is_companion_session(session) else None,
+            artifact_bound=is_artifact_bound(session),
+            companion_fingerprint="" if is_artifact_bound(session) else None,
+            delegation_depth=self._delegation_depth_of(session),
         )
         # TEAG-214 Devin finding: see _spawn_live's identical line.
         live.turn_id = self._last_turn_marker(session.id)
@@ -4119,6 +4200,10 @@ class ChatManager:
             session_dir=session_dir,
             agent_id=session.agent_id,
             profile=getattr(session, "profile", None),
+            # From the row, like every other construction site: a taken-over
+            # bound conversation keeps every per-turn gate.
+            artifact_bound=is_artifact_bound(session),
+            delegation_depth=self._delegation_depth_of(session),
         )
         # TEAG-214 Devin finding: see _spawn_live's identical line — a
         # takeover is by construction a session another gateway already had
@@ -4483,7 +4568,7 @@ class ChatManager:
             # exactly this dict (the host's is not merged in), so dropping the
             # entry would have left the switch unsettable anywhere while the
             # docs still advertised it (Devin Review on #1157).
-            "AGNES_APPROVALS": "on" if self._config.approvals_enabled else "off",
+            "AGNES_APPROVALS": self._approvals_env(session),
             # Both surviving providers own their workspace delivery
             # (syncs_workspace=True: docker bind-mounts it, the kai engine
             # fetches the tarball itself), so there is never an upload to
@@ -4635,6 +4720,37 @@ class ChatManager:
                 session.id,
             )
 
+    def _approvals_env(self, session: ChatSession) -> str:
+        """``AGNES_APPROVALS`` for this session's runner: the operator
+        kill-switch ``chat.approvals_enabled``, for every session alike.
+
+        A conversation about an artifact honours it too (#2983): with the
+        switch off the runner's gate DENIES every gated tool instantly — it
+        never runs one unasked — so forcing cards back on there would turn
+        an operator's block into a prompt. What such a conversation adds is
+        stricter still, and lives elsewhere: no "Allow for session"
+        (``deliver_approval_decision``) and no standing unattended approval
+        (``_auto_allow_if_approved``). ``session`` stays in the signature
+        for that reason: the answer is per session, even though today it is
+        the same for all."""
+        del session
+        return "on" if self._config.approvals_enabled else "off"
+
+    def _is_artifact_conversation(self, chat_id: str) -> bool:
+        """Whether ``chat_id`` runs under an artifact profile — from the live
+        entry when this process hosts it, else from the row. ``True`` on a
+        lookup failure: the only caller downgrades ``allow_session`` to
+        ``allow``, which is always safe."""
+        live = self._live.get(chat_id)
+        if live is not None:
+            return is_artifact_profile(live.profile)
+        try:
+            row = self._repo.get_session(chat_id)
+        except Exception:
+            logger.warning("approval decision for %s: session lookup failed; not remembering", chat_id, exc_info=True)
+            return True
+        return is_artifact_profile(getattr(row, "profile", None))
+
     def _provider_resume_env(self, session: ChatSession) -> dict:
         """The env a provider's ``resume()`` receives: session identity plus
         the operator knobs a rebuilt handle must not lose.
@@ -4665,7 +4781,7 @@ class ChatManager:
             # runner has no host-side access to instance.yaml, so the brand
             # is resolved here and forwarded.
             "AGNES_INSTANCE_BRAND_SHORT": get_instance_brand_short(),
-            "AGNES_APPROVALS": "on" if self._config.approvals_enabled else "off",
+            "AGNES_APPROVALS": self._approvals_env(session),
             "AGNES_CO_SESSION": "1" if session.is_co_session else "",
         }
 
@@ -4776,6 +4892,53 @@ class ChatManager:
                 # kind of interactive web card, so a sink that can draw one
                 # can draw the other.
                 frame["attended"] = _approval_attended(live)
+            if frame.get("type") == "approval_request" and is_artifact_profile(live.profile):
+                # No "Allow for session" in a conversation about an artifact
+                # (#2983): `deliver_approval_decision` honours it as a
+                # one-off allow there, so the card must not offer it. Said
+                # ON THE FRAME — the one thing every client that draws the
+                # card holds, however it opened the session (a /chat deep
+                # link to a companion has no listing row to read) — and
+                # before the fan-out, so the pending registry a reconnect
+                # replays carries it too.
+                frame["allow_session"] = False
+            if frame.get("type") == "approval_request":
+                # A readable card for an artifact write (#2983): the ONE seam
+                # both providers pass through, so the native runner and the
+                # kai engine draw the same card. Resolved for the session's
+                # EFFECTIVE identity (a co-session's or scoped agent's
+                # intersection, not the owner's whole authority) — the title
+                # and link on the card are what the server vouches for,
+                # never what the model put in its arguments —
+                # and BEFORE the fan-out, so the live card, the pending
+                # registry a reconnect replays and every other sink carry one
+                # envelope (the AG-UI stream forwards a fixed field set and
+                # carries no preview). Off the event loop: it reads the
+                # registry. A failing preview is a plain card, never a lost
+                # approval.
+                # The engine names the host server `host`, the native
+                # runner `agnes` — told apart the way `_maybe_auto_allow`
+                # tells them apart for session grants.
+                engine = getattr(self._provider, "provides_own_credentials", False) is True
+                if approval_preview.artifact_write_kind(frame.get("tool"), engine=engine) is None:
+                    # Not a previewed write: no identity lookups at all (two
+                    # thread hops before the card is even registered — pure
+                    # cost on every Bash approval, and enough under CI load
+                    # to stall a waiting test). Just drop the raw arguments.
+                    frame.pop("arguments", None)
+                else:
+                    try:
+                        principal = await asyncio.to_thread(
+                            lambda: approval_preview.lookup_principal(
+                                self._repo.get_session(live.chat_id), live.user_email
+                            )
+                        )
+                        await asyncio.to_thread(
+                            approval_preview.attach_artifact_preview, frame, principal, engine=engine
+                        )
+                    except Exception:
+                        logger.warning("approval preview failed for session %s", live.chat_id, exc_info=True)
+                        frame.pop("arguments", None)
             if frame.get("type") == "confirmation_required":
                 # Same "is a human actually watching" question as the
                 # approval/question gate above: the runner's tool-budget note
@@ -4870,7 +5033,7 @@ class ChatManager:
                 # than the verdict fold: the strip's window is
                 # ARTIFACTS_WINDOW rows INCLUDING this frame, which is how a
                 # reload counts it (`_artifact_history`), so the live path
-                # takes the newest window-1 prior rows (Devin on #3017).
+                # takes the newest window-1 prior rows (review on #3017).
                 recent_messages = self._repo.list_recent_messages(live.chat_id)
                 prior_parts: list[Any] = strip_prior_parts(recent_messages)
                 for earlier_message in reversed(recent_messages):
@@ -4879,6 +5042,7 @@ class ChatManager:
                     frame.get("content", "") or "",
                     prior_tool_calls + (frame.get("tool_calls") or []),
                     prior_tool_results + (parts_to_tool_results(frame.get("parts")) or []),
+                    chat_id=live.chat_id,
                 ).to_dict()
                 # A `document:` claim's ref is a filename, not a stable id
                 # (see app/chat/document_links.py) — resolving it to a real
@@ -4904,7 +5068,7 @@ class ChatManager:
                 # draws the identical strip.
                 #
                 # Resolved for the SESSION'S IDENTITY, not for the owner
-                # (review on PR E, Devin on #3017): one stamped frame goes
+                # (review on PR E and #3017): one stamped frame goes
                 # to every sink and into the replay stream, so the
                 # artifacts resolve for whatever authority this session's
                 # content is delivered under — the participants' grant
@@ -4915,27 +5079,50 @@ class ChatManager:
                 # returns the owner only for a plain solo session. A
                 # participant (or an agent) that cannot read artifact X
                 # never learns its title from the owner's frame. An
-                # unresolvable identity is the fail-closed `None`: nothing
-                # is stamped, and each reader's own reload (per caller)
-                # fills the chips in.
+                # unresolvable identity is the fail-closed `None`: the
+                # model's own `artifact:` claims are dropped, `[]` is
+                # stamped, and each reader's own reload (per caller) fills
+                # the chips in.
+                #
+                # Two rules hold whether or not the turn ran an artifact
+                # tool. The model's declared `artifact:` claims NEVER leave
+                # raw: a reader sees one only after the reader-scoped
+                # resolution in `attach_artifact_sources` (which also drops
+                # what the reader cannot open) — so a turn with declared
+                # claims and no tool use is resolved too, and a failure
+                # drops them. And the strip is ALWAYS stamped, an empty
+                # list included: the client clears it on `[]`, so an
+                # artifact whose last use left the window disappears live
+                # exactly as it does on reload. The derivation is fail-soft
+                # (`derivation_guard`): a parsing bug costs this frame its
+                # chips, never the answer.
                 turn_parts = frame.get("parts")
                 subject_ref = None
                 session_row = None
-                if live.profile in (ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG):
-                    session_row = self._repo.get_session(live.chat_id)
-                    subject_ref = getattr(session_row, "profile_subject_id", None)
-                if subject_ref or has_artifact_uses(turn_parts) or any(has_artifact_uses(p) for p in prior_parts):
-                    if owner is None:
-                        owner = users_repo().get_by_email(live.user_email)
-                    if session_row is None:
+                frame["artifacts"] = []
+                with derivation_guard(live.chat_id, "live frame", sources=frame["sources"]):
+                    if live.profile in (ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG):
                         session_row = self._repo.get_session(live.chat_id)
-                    identity: Any = content_principal(session_row, owner) if owner else None
-                    if identity is not None:
-                        cache = ArtifactResolver(identity)
-                        attach_artifact_sources(frame["sources"], turn_parts, identity, cache=cache)
-                        frame["artifacts"] = conversation_artifacts(
-                            [*prior_parts, turn_parts], identity, subject_ref=subject_ref, cache=cache
-                        )
+                        subject_ref = getattr(session_row, "profile_subject_id", None)
+                    if (
+                        subject_ref
+                        or declares_artifacts(frame["sources"])
+                        or has_artifact_uses(turn_parts)
+                        or any(has_artifact_uses(p) for p in prior_parts)
+                    ):
+                        if owner is None:
+                            owner = users_repo().get_by_email(live.user_email)
+                        if session_row is None:
+                            session_row = self._repo.get_session(live.chat_id)
+                        identity: Any = content_principal(session_row, owner) if owner else None
+                        if identity is not None:
+                            cache = ArtifactResolver(identity)
+                            attach_artifact_sources(frame["sources"], turn_parts, identity, cache=cache)
+                            frame["artifacts"] = conversation_artifacts(
+                                [*prior_parts, turn_parts], identity, subject_ref=subject_ref, cache=cache
+                            )
+                        else:
+                            drop_artifact_claims(frame["sources"])
             # REGISTER BEFORE PUBLISH (Devin review round 3). A card becomes
             # answerable the instant the fan-out below hands it to a sink, and
             # the answer routes refuse an id this registry does not hold — so
@@ -5106,7 +5293,9 @@ class ChatManager:
                         llm_duration_ms=frame.get("llm_duration_ms"),
                         llm_ttfb_ms=frame.get("llm_ttfb_ms"),
                         model=frame.get("model"),
-                        turn_id=live.turn_id,
+                        # The turn that produced the answer, which is not the
+                        # last delivered one when a message waits behind it.
+                        turn_id=_executing_turn_id(live),
                     )
                 # Feed the turn's token delta into the shared daily-spend
                 # counters _daily_token_totals checks in send_user_message.
@@ -5141,6 +5330,11 @@ class ChatManager:
                 if not live.auto_title_started:
                     self._retry_auto_title_if_untitled(live)
             elif ftype == "done":
+                # The executing turn is over; the next queued one (if any)
+                # starts now, with its own delegation budget.
+                if live.turns_undone:
+                    live.turns_undone.popleft()
+                    live.delegated_this_turn = False
                 self._flush_pending_tool_audits(live)
                 # Closes a turn that ended without an assistant frame (a
                 # cancelled or errored turn); a no-op after one.
@@ -5610,8 +5804,15 @@ class ChatManager:
             # giving feedback about. `setdefault`: a frame that already
             # carries an id (a replay of a buffered frame from an earlier
             # turn) keeps its own.
-            if live.turn_id and frame.get("type") in _TURN_FRAME_TYPES:
-                frame.setdefault("turn_id", live.turn_id)
+            #
+            # The EXECUTING turn's id, not the last delivered one: a message
+            # delivered mid-turn waits behind the running turn, and labelling
+            # the running turn's answer with the waiting turn's id handed it
+            # to the wrong request (an agent-session POST ended with the
+            # previous turn's answer).
+            executing = _executing_turn_id(live)
+            if executing and frame.get("type") in _TURN_FRAME_TYPES:
+                frame.setdefault("turn_id", executing)
             stamp_frame(live.chat_id, frame)
             for entry in list(live.sinks):
                 try:
@@ -6104,7 +6305,7 @@ class ChatManager:
         # runner (a pin edit, B7) — likewise outside `_stdin_lock` below.
         await self._enforce_companion_turn(live, sender_email)
         await self._refresh_native_exec_profile(live)
-        payload = json.dumps({"type": "user_msg", "text": text}) + "\n"
+        queued_turn_id: str | None = None
         try:
             async with live._stdin_lock:
                 # Turn bookkeeping runs INSIDE the lock, immediately before
@@ -6144,6 +6345,24 @@ class ChatManager:
                 # status this one ends on.
                 live.last_turn_outcome = None
                 self._open_turn(live, message_id=message_id, prompt=text, sender_email=sender_email)
+                # The turn id rides the frame so a turn-targeted cancel can
+                # name a turn the runner has queued rather than started.
+                payload = json.dumps({"type": "user_msg", "text": text, "turn_id": live.turn_id}) + "\n"
+                # Queued BEFORE the write, still under the lock (so the queue
+                # order is the stdin order): `drain()` can yield under write
+                # back-pressure, and a runner that already started this turn
+                # must find it here — its `done` would otherwise pop nothing
+                # and leave this turn as a stale head, and its delegation
+                # would be followed by this call resetting the budget.
+                # Track C7: a turn gets its own one-delegation budget when it
+                # starts EXECUTING. Delivered behind a running turn, it is
+                # only queued — the running turn keeps the budget it already
+                # spent, and the ``done`` that lets this one run resets it
+                # (``_pump_frames``).
+                queued_turn_id = live.turn_id
+                if not live.turns_undone:
+                    live.delegated_this_turn = False
+                live.turns_undone.append(queued_turn_id)
                 live.handle.stdin.write(payload.encode("utf-8"))
                 await live.handle.stdin.drain()
                 # A pending tool-call-budget stall is what this message most
@@ -6177,6 +6396,9 @@ class ChatManager:
             # same way an ordinary answer-less turn end does (a "done" with
             # no assistant frame) so it is never left dangling and
             # unexported, then let the caller see the original failure.
+            # The runner never got it, so it owes no `done` for it either.
+            if queued_turn_id is not None and queued_turn_id in live.turns_undone:
+                live.turns_undone.remove(queued_turn_id)
             live.turn_error_kind = "delivery_failed"
             self._close_turn(live, {"type": "done"})
             raise
@@ -6191,8 +6413,6 @@ class ChatManager:
         # call here is what tells a rail row anywhere that this conversation
         # started working, no matter which surface sent the message.
         self._publish_status(live)
-        # Track C7: a fresh turn gets its own one-delegation budget.
-        live.delegated_this_turn = False
         # Auto-title: the FIRST user message is the trigger (TCRD-290). Every
         # path that delivers one funnels through here with the row already
         # persisted — send_user_message and produce_inbound_user_message both
@@ -6279,6 +6499,15 @@ class ChatManager:
         """
         if decision not in APPROVAL_DECISIONS:
             decision = "deny"
+        if decision == "allow_session" and self._is_artifact_conversation(chat_id):
+            # No standing approval inside a conversation about an artifact
+            # (#2983, PM decision 4): "Allow for session" is honoured as a
+            # one-off "allow" — BEFORE the audit and before any publish, so
+            # the record, the owning gateway and either provider all see
+            # the decision that actually applies. Every caller (the
+            # WebSocket, the agent API, a forwarded decision) comes through
+            # here; `_deliver_local_approval` repeats it for the consumer.
+            decision = "allow"
         write_audit(
             user_email=sender_email or "",
             action="chat.approval_decision",
@@ -6358,6 +6587,9 @@ class ChatManager:
         to learn to suppress it (review finding on #1145).
         """
         live.handle = handle
+        # A new (or no) runner has no turns in flight: whatever the old one
+        # held is gone with it, and a redelivery re-queues it.
+        live.turns_undone.clear()
         retired = list(live.pending_approvals)
         live.pending_approvals.clear()
         for request_id in retired:
@@ -6400,7 +6632,7 @@ class ChatManager:
     async def _companion_continuation_allowed(self, live: LiveSession, sender_email: str | None) -> bool:
         """Whether an affirmative approval / question answer may continue a
         companion turn (B5c) — always True for any other session."""
-        if live.profile != ARTIFACT_COMPANION_SLUG:
+        if not _artifact_bound(live):
             return True
         try:
             await self._companion_gate(live.chat_id, sender_email or live.user_email, live, stage="continuation")
@@ -6479,8 +6711,10 @@ class ChatManager:
         """
         if not live.agent_id or frame.get("plan"):
             return False
-        if live.profile == ARTIFACT_COMPANION_SLUG:
-            # B4: a companion's writes always show a card. The standing
+        if is_artifact_profile(live.profile):
+            # B4: a companion's writes always show a card — and so do an
+            # artifact Discuss conversation's, bound or not (#2983, PM
+            # decision 4). The standing
             # approvals consulted here belong to the session's agent — the
             # reader's default agent — and a reader who pre-approved a tool
             # for their own unattended runs did not pre-approve it for a
@@ -6528,6 +6762,10 @@ class ChatManager:
         outcome is propagated and the callers decide what to do with it
         (spec Decision 3).
         """
+        if decision == "allow_session" and is_artifact_profile(live.profile):
+            # Defence in depth for the forwarded path (the publisher already
+            # downgraded it — see `deliver_approval_decision`).
+            decision = "allow"
         payload = json.dumps({"type": "approval_decision", "request_id": request_id, "decision": decision}) + "\n"
 
         async def _write() -> None:
@@ -6766,17 +7004,20 @@ class ChatManager:
         has. See ``tests/test_agent_delegation.py`` for the guard test
         (both backends).
 
-        Depth-1: a child session spawned by THIS method is tagged
-        ``delegation_depth = live.delegation_depth + 1`` before it is ever
-        attached (``_pending_child_delegation_depth`` / ``_spawn_live``) —
-        a delegation request against THAT session is refused before any
-        RBAC/budget work runs, so B can never itself delegate to a C.
+        Depth-1: a child session spawned by THIS method is created with
+        ``delegation_depth = live.delegation_depth + 1`` stored on its row
+        (``chat_sessions.delegation_depth``), before it is ever attached;
+        every LiveSession built for it — first spawn, resume, restart,
+        takeover — reads it back (``_delegation_depth_of``). A delegation
+        request against THAT session is refused before any RBAC/budget work
+        runs, so B can never itself delegate to a C.
 
         One-delegate-per-turn: ``live.delegated_this_turn`` is set the
         moment a request clears the depth guard (regardless of whether the
         RBAC/budget checks that follow allow or deny it) and is reset only
-        when the delegating session's NEXT user turn starts
-        (``_deliver_local_user_message``).
+        when the delegating session's next turn starts EXECUTING — not when a
+        message is merely delivered behind the running turn
+        (``LiveSession.delegated_this_turn``).
 
         Returns a JSON-serializable result dict — ``{"status": "ok"|
         "denied"|"degraded", "reason": str | None, "agent_slug": str,
@@ -6796,7 +7037,7 @@ class ChatManager:
                 "message": "The delegating session is no longer live.",
             }
 
-        if live.profile == ARTIFACT_COMPANION_SLUG:
+        if _artifact_bound(live):
             # B2: a delegated child runs the TARGET agent's owner-derived
             # authority, budget and memories (see the docstring) — an
             # identity escape from a conversation that must stay the
@@ -6811,7 +7052,7 @@ class ChatManager:
                 "reason": "companion_session",
                 "agent_slug": target_slug,
                 "answer": None,
-                "message": "Delegation is not available from an artifact companion conversation.",
+                "message": "Delegation is not available from a conversation bound to an artifact.",
             }
         if live.delegation_depth >= _MAX_DELEGATION_DEPTH:
             return {
@@ -6868,7 +7109,15 @@ class ChatManager:
             }
 
         try:
-            child = await self.create_session(user_email=caller_email, surface=Surface.API, agent_id=target["id"])
+            # The child's depth is written on its row at creation, before it
+            # is ever attached, so every later rebuild of it — this process
+            # or another, after a restart or a takeover — reads it back.
+            child = await self.create_session(
+                user_email=caller_email,
+                surface=Surface.API,
+                agent_id=target["id"],
+                delegation_depth=live.delegation_depth + 1,
+            )
         except ConcurrencyCapHit:
             return {
                 "status": "degraded",
@@ -6878,29 +7127,19 @@ class ChatManager:
                 "message": f"Agent '{target_slug}' could not be started right now (too many active sessions).",
             }
 
-        # Tag the CHILD's depth before it is ever attached/spawned — read
-        # (and consumed) by _spawn_live when it constructs the LiveSession.
-        # Popped in `finally` too, defensively: if attach() never reaches
-        # _spawn_live (e.g. it fails earlier in its lock/decision tree),
-        # nothing must be left behind for a later, unrelated chat_id reuse.
-        self._pending_child_delegation_depth[child.id] = live.delegation_depth + 1
-
         from app.chat.headless import HeadlessSink, _wait_for_sink
 
         sink = HeadlessSink()
-        try:
-            await self.attach(child.id, sink, is_primary=True)
-            await self.send_user_message(child.id, message, sender_email=caller_email)
-            timed_out = await _wait_for_sink(
-                self,
-                child.id,
-                sink,
-                _DELEGATION_TIMEOUT_S,
-                agent_id=target["id"],
-                owner_user_id=caller_user_id,
-            )
-        finally:
-            self._pending_child_delegation_depth.pop(child.id, None)
+        await self.attach(child.id, sink, is_primary=True)
+        await self.send_user_message(child.id, message, sender_email=caller_email)
+        timed_out = await _wait_for_sink(
+            self,
+            child.id,
+            sink,
+            _DELEGATION_TIMEOUT_S,
+            agent_id=target["id"],
+            owner_user_id=caller_user_id,
+        )
 
         answer = sink.answer
         write_audit(
@@ -7502,7 +7741,7 @@ class ChatManager:
         # for (Devin review follow-up: "Concurrent resumes exceed
         # conversation cap" — see _enforce_concurrency_cap_on_resume).
         try:
-            if live.profile == ARTIFACT_COMPANION_SLUG:
+            if _artifact_bound(live):
                 # B5a: a companion turn is refused BEFORE it is persisted when
                 # the reader may no longer hold it (access, switch, chat_enabled,
                 # pin, version) or the sender is not the session's owner.
@@ -7544,6 +7783,18 @@ class ChatManager:
                     turn_id=turn_id,
                     client_msg_id=client_msg_id,
                 )
+                # "A question was asked" — recorded HERE, at the persist, because
+                # this is where it is true regardless of who asked or from what.
+                # It used to be written only by the browser
+                # (chat_onboarding.js's onUserMessage), which made it the one
+                # milestone in the journey that was NOT surface-agnostic: a
+                # question asked from Slack, the CLI, MCP or the agent API left
+                # the checklist saying "Ask your first question" forever, and so
+                # did any page where the onboarding module was not loaded. The
+                # module's own contract says milestones belong on the endpoint
+                # that carries out the action; this one had drifted off it.
+                # Best-effort by construction — `mark_journey_by_email` swallows.
+                mark_journey_by_email(sender_email or live.user_email, first_asked=True)
             except DuplicateClientMessage:
                 # The row's own unique index (migration 0133) says this submit
                 # was persisted already — the claim above had forgotten it (its
@@ -7720,14 +7971,16 @@ class ChatManager:
         live.tasks.append(new_wait)
 
     def current_turn_id(self, chat_id: str) -> str | None:
-        """The id of the turn this process's runner is executing for
-        ``chat_id``, or ``None`` when no live session/turn is held here.
+        """The id of the turn most recently DELIVERED for ``chat_id``, or
+        ``None`` when no live session/turn is held here.
 
-        Exists so a caller that started a turn can ask, later, whether the
-        runner is STILL running that same turn before acting on it — the
-        runner is per session, not per request, so "cancel the turn I started"
-        is only safe while this is unchanged (`app/api/agent_sessions.py`'s
-        lease-loss path, Devin review round 4).
+        Read synchronously right after ``send_user_message`` it is the id of
+        the turn the caller just sent — which is what
+        `app/api/agent_sessions.py` captures, to recognise its own turn's
+        frames and to name it in a lease-loss ``cancel(expected_turn_id=...)``.
+        It is NOT necessarily the turn the runner is executing: a message
+        delivered while another turn runs waits behind it
+        (``LiveSession.turns_undone``).
         """
         live = self._live.get(chat_id)
         return live.turn_id if live is not None else None
@@ -7738,12 +7991,20 @@ class ChatManager:
         :data:`CANCEL_PUBLISHED` or :data:`CANCEL_NO_RUNNER`.
 
         ``expected_turn_id`` makes this "cancel THAT turn, or nothing": the id
-        is compared against ``live.turn_id`` while holding ``_stdin_lock``,
+        is checked against the turns the runner still owes a ``done``
+        (``live.turns_undone``) while holding ``_stdin_lock``,
         the same lock a new turn holds while installing its own id
         (``_deliver_local_user_message``). A caller that checked the id itself
         and then called this would be checking outside the lock — a
         replacement turn can take the lock in between and be cancelled in
-        place of the one the caller meant (Devin review round 5). Omitted, the
+        place of the one the caller meant (Devin review round 5). A turn that
+        is still outstanding gets a cancel frame naming it: the runner
+        interrupts it if it is the one executing, or drops it unstarted if it
+        is still queued behind another turn — never the other turn (an
+        untargeted cancel interrupted whatever ran, so a turn that lost its
+        lease while queued stopped the turn ahead of it and then ran anyway).
+        A turn that already finished (its ``done`` is in) is
+        ``CANCEL_TURN_CHANGED``, never a cancel announced after its answer. Omitted, the
         behaviour is exactly as before: cancel whatever is running.
 
         Multi-replica gate lift: a REST/webhook cancel (e.g. the Slack
@@ -7767,17 +8028,23 @@ class ChatManager:
                     await inbound.publish_control(chat_id, "cancel")
                     return CANCEL_PUBLISHED
             return CANCEL_NO_RUNNER
-        payload = json.dumps({"type": "cancel"}) + "\n"
+        frame: dict = {"type": "cancel"}
+        if expected_turn_id is not None:
+            frame["turn_id"] = expected_turn_id
+        payload = json.dumps(frame) + "\n"
         async with live._stdin_lock:
             # Inside the lock, never before it: this is the only point at
-            # which "the turn I mean is the turn that is running" is still
-            # true when the cancel frame goes out.
-            if expected_turn_id is not None and live.turn_id != expected_turn_id:
+            # which "the turn I mean is still outstanding" is still true when
+            # the cancel frame goes out.
+            # Only a turn the runner still owes a `done` can be cancelled: once
+            # its `done` is in, it answered, and a late caller (a delayed
+            # lease-loss check) must not announce a cancellation after the fact.
+            if expected_turn_id is not None and expected_turn_id not in live.turns_undone:
                 logger.info(
-                    "cancel for %s skipped — turn %s is no longer the one running (%s)",
+                    "cancel for %s skipped — turn %s is no longer running or queued (executing: %s)",
                     chat_id,
                     expected_turn_id,
-                    live.turn_id,
+                    _executing_turn_id(live),
                 )
                 return CANCEL_TURN_CHANGED
             live.handle.stdin.write(payload.encode("utf-8"))
@@ -7792,6 +8059,10 @@ class ChatManager:
             "tool": "_cancel",
             "result": {"cancelled": True},
         }
+        # Labelled with the turn being cancelled, which is not the executing
+        # one when the target is still queued.
+        if expected_turn_id is not None:
+            synthetic["turn_id"] = expected_turn_id
         await self._broadcast(live, synthetic)
         self._repo.append_message(
             session_id=chat_id,
@@ -7799,12 +8070,18 @@ class ChatManager:
             content="",
             tool_calls=[{"cancelled": True}],
         )
-        await self._broadcast(live, {"type": "cancelled"})
+        cancelled_frame: dict = {"type": "cancelled"}
+        if expected_turn_id is not None:
+            cancelled_frame["turn_id"] = expected_turn_id
+        await self._broadcast(live, cancelled_frame)
         # The turn is still in flight here — the runner has the cancel on its
         # stdin and answers with its own ``done``. Record WHY it will end so
         # that ``done`` publishes idle/cancelled rather than idle/completed;
-        # the publish itself is a no-op until the state actually moves.
-        self._note_turn_outcome(live, "cancelled")
+        # the publish itself is a no-op until the state actually moves. The
+        # outcome slot belongs to the last delivered turn, so a cancel aimed at
+        # an earlier one that is still running leaves it alone.
+        if expected_turn_id is None or expected_turn_id == live.turn_id:
+            self._note_turn_outcome(live, "cancelled")
         self._publish_status(live)
         return CANCEL_DELIVERED
 
@@ -9007,6 +9284,13 @@ def companion_refusal_message(reason: str) -> str:
     return _COMPANION_REFUSAL_COPY.get(reason, "This conversation is closed. Open Ask Agnes again to continue.")
 
 
+def _artifact_bound(live: Any) -> bool:
+    """``live.artifact_bound``, strictly: only a real ``True`` binds, so a
+    duck-typed live (a test double, a partially built stub) is never
+    mistaken for an artifact-bound one."""
+    return getattr(live, "artifact_bound", False) is True
+
+
 def _user_id_or_email(user_email: str | None) -> str | None:
     """``users.id`` for an audit row, the email when unresolvable — the
     same fallback ``app.chat.audit.write_audit`` applies."""
@@ -9048,7 +9332,7 @@ async def enforce_profile_access(
     # `produce_inbound_user_message` reads it two lines before calling here.
     # Only the validation (artifact, version, agent reads) goes off-loop.
     session = repo.get_session(chat_id)
-    if not is_companion_session(session):
+    if not is_artifact_bound(session):
         return None
     if sender != session.user_email:
         reason = "companion_sender_mismatch"
@@ -9483,6 +9767,11 @@ async def produce_inbound_user_message(
             turn_id=turn_id,
             client_msg_id=client_msg_id,
         )
+        # Same milestone, the forwarded half of the same ingress — see the note
+        # on the direct-owner path above. Both persists, or a role-split
+        # deployment records the step only when the session happens to be
+        # hosted in the process the message arrived at.
+        mark_journey_by_email(sender, first_asked=True)
     except DuplicateClientMessage:
         # Same as the local path: the row exists (the claim had forgotten
         # it), so nothing is published and the caller acknowledges a

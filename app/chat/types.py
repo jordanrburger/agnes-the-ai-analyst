@@ -81,6 +81,13 @@ class ChatSession:
     #: which degrades to the pre-0145 behaviour rather than failing.
     profile: Optional[str] = None
     profile_subject_id: Optional[str] = None
+    #: Track C7 delegation depth: 0 for an ordinary session, 1 for a session
+    #: created as a delegate target (which may not delegate further). None
+    #: means unknown — every row on the frozen DuckDB app-state backend (A3,
+    #: no column) and a Postgres row that predates the column and could be a
+    #: delegate child. ``ChatManager._delegation_depth_of`` treats unknown as
+    #: "may not delegate" for an agent-API session, and as 0 otherwise.
+    delegation_depth: Optional[int] = None
     #: The server-owned binding of an `artifact-companion` conversation
     #: (0171): `{"artifact_id": <ref as given>, "version": int, "agent_id":
     #: <pin or None>}` — what every turn, spawn and resume of that session is

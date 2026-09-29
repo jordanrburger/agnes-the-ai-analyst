@@ -207,7 +207,7 @@ class TestParityWithTheJinjaPage:
         _mk_pkg(name="Parity Pkg")
         _register_table("parity_loose")
         body = _overview(seeded_app)
-        html = seeded_app["client"].get("/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
+        html = seeded_app["client"].get("/_legacy/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
         for p in body["packages"]:
             assert f'data-pkg-id="{p["id"]}"' in html
             assert f'href="{p["drilldown_url"]}"' in html
