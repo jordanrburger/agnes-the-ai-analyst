@@ -156,3 +156,25 @@ def test_rebuild_profile_context_uses_the_artifact_subject(manager: ChatManager,
     assert text == "rendered"
     assert captured["profile"] == "artifact-discuss"
     assert captured["context"] == {"artifact_id": "art-42"}
+
+
+def test_artifact_companion_never_calls_release_profile_subject(manager: ChatManager, monkeypatch):
+    """Same rule as artifact-discuss (B10): many readers each hold their own
+    companion conversation about one artifact — none may archive another's."""
+    from app.chat.profile_context import profile_subject_is_exclusive
+    from app.chat.profiles import ARTIFACT_COMPANION_SLUG
+
+    assert profile_subject_is_exclusive(ARTIFACT_COMPANION_SLUG) is False
+    calls = []
+    monkeypatch.setattr(manager._repo, "release_profile_subject", lambda subject: calls.append(subject) or 0)
+
+    async def _run():
+        await manager.create_session(
+            user_email="a@x", surface=Surface.WEB, profile=ARTIFACT_COMPANION_SLUG, profile_subject_id="shr_1"
+        )
+        await manager.create_session(
+            user_email="b@x", surface=Surface.WEB, profile=ARTIFACT_COMPANION_SLUG, profile_subject_id="shr_1"
+        )
+
+    asyncio.run(_run())
+    assert calls == []

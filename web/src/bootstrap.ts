@@ -1,4 +1,13 @@
 import { z } from 'zod'
+import type { SectionTab } from './patterns/SectionTabs'
+import { matchesTemplate } from './routePattern'
+
+const SectionTabSchema = z.object({
+  label: z.string(),
+  href: z.string(),
+  active: z.boolean(),
+  chain: z.boolean().optional(),
+})
 
 export const BootstrapSchema = z.object({
   user: z.object({
@@ -10,10 +19,36 @@ export const BootstrapSchema = z.object({
   csrf_token: z.string(),
   instance: z.object({ name: z.string() }),
   route: z.string(),
-  routes: z.array(z.object({ path: z.string(), spa: z.boolean() })),
+  routes: z.array(
+    z.object({
+      path: z.string(),
+      spa: z.boolean(),
+      // On a parameterized entry only: the literal paths the server answers ahead of it.
+      literal_siblings: z.array(z.string()).optional(),
+      // Only on an entry that opted in (`"section_tabs": true` in
+      // web/spa-routes.json) — resolved server-side for that entry's own path.
+      section_tabs: z.array(SectionTabSchema).optional(),
+    }),
+  ),
 })
 
 export type Bootstrap = z.infer<typeof BootstrapSchema>
+
+/** The section tab strip for *path*, or `[]` when the route entry did not opt
+    in (or is absent) — the same "nothing to render" answer `SectionTabs`
+    gives an empty list. Read fresh per path so a client-side navigation
+    between SPA routes still gets the right strip. *path* may be a concrete
+    pathname: an exact entry wins, then a parameterized template that matches
+    it, skipping the literal siblings the server answers first — the same
+    precedence as `servedAsSpa`. */
+export function sectionTabsFor(bootstrap: Bootstrap, path: string): SectionTab[] {
+  const entry =
+    bootstrap.routes.find((r) => r.path === path) ??
+    bootstrap.routes.find(
+      (r) => matchesTemplate(r.path, path) && !(r.literal_siblings ?? []).includes(path),
+    )
+  return entry?.section_tabs ?? []
+}
 
 export class BootstrapMissingError extends Error {
   constructor() {

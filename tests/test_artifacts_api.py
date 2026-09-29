@@ -82,6 +82,7 @@ class FakeArtifactsRepo:
         visibility,
         instance_audience,
         reader_menu,
+        reader_menu_hidden=None,
         comments_open=True,
         comments_visible=True,
         created_by_agent_id=None,
@@ -104,12 +105,15 @@ class FakeArtifactsRepo:
             "trashed_at": None,
             "expires_at": None,
             "presentation": "available",
+            "chat_enabled": False,
+            "chat_agent_id": None,
             "head_mode": "latest",
             "head_version": None,
             "next_version": 1,
             "comments_open": comments_open,
             "comments_visible": comments_visible,
             "reader_menu": reader_menu,
+            "reader_menu_hidden": list(reader_menu_hidden or []),
             "design_system_ref": design_system_ref,
             "created_at": _now(),
             "updated_at": _now(),
@@ -578,6 +582,82 @@ def test_create_and_read_roundtrip(client: TestClient, fake_service, auth_header
     assert "password_hash" not in body and body["has_password"] is False
     r2 = client.get(f"/api/artifacts/{body['id']}", headers=auth_headers)
     assert r2.status_code == 200 and r2.json()["title"] == "Q3"
+
+
+def test_reader_menu_hidden_create_and_patch_round_trip(client: TestClient, auth_headers):
+    r = client.post(
+        "/api/artifacts",
+        json={"markdown": "# Q3", "reader_menu_hidden": ["markdown", "versions"]},
+        headers=auth_headers,
+    )
+    assert r.status_code == 201, r.text
+    # Canonical order (``READER_MENU_ITEMS`` order), not input order.
+    assert r.json()["reader_menu_hidden"] == ["versions", "markdown"]
+    artifact_id = r.json()["id"]
+
+    r2 = client.patch(f"/api/artifacts/{artifact_id}", json={"reader_menu_hidden": ["chat"]}, headers=auth_headers)
+    assert r2.status_code == 200, r2.text
+    assert r2.json()["reader_menu_hidden"] == ["chat"]
+
+    r3 = client.get(f"/api/artifacts/{artifact_id}", headers=auth_headers)
+    assert r3.status_code == 200 and r3.json()["reader_menu_hidden"] == ["chat"]
+
+    # Clearing back to the empty list (show everything) round-trips too.
+    r4 = client.patch(f"/api/artifacts/{artifact_id}", json={"reader_menu_hidden": []}, headers=auth_headers)
+    assert r4.status_code == 200, r4.text
+    assert r4.json()["reader_menu_hidden"] == []
+
+
+def test_reader_menu_hidden_unknown_item_is_422(client: TestClient, auth_headers, created_pub):
+    r = client.patch(
+        f"/api/artifacts/{created_pub['id']}", json={"reader_menu_hidden": ["bogus"]}, headers=auth_headers
+    )
+    assert r.status_code == 422, r.text
+    assert r.json()["detail"]["error"] == "invalid_reader_menu_item"
+
+
+def test_chat_settings_round_trip_over_the_api(client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch):
+    """Ask Agnes phase 2 (spec §5.2): ``PATCH`` accepts ``chat_enabled`` and
+    ``chat_agent_id`` (explicit ``null`` clears the pin, like the reminder
+    agent), and every artifact response carries ``chat_enabled`` plus the
+    computed ``chat_available`` (switch AND opt-in) for its readers, and the
+    pin (`chat_agent_id` / `chat_agent_name`) for its managers."""
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    assert created_pub["chat_enabled"] is False and created_pub["chat_available"] is False
+    assert created_pub["chat_agent_id"] is None and created_pub["chat_agent_name"] is None
+
+    fake_repo._pubs[created_pub["id"]]["chat_agent_id"] = "agt-1"
+    r = client.patch(f"/api/artifacts/{created_pub['id']}", json={"chat_enabled": True}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["chat_enabled"] is True and r.json()["chat_available"] is True
+    assert r.json()["chat_agent_id"] == "agt-1"  # untouched: the key was not sent
+
+    r = client.patch(f"/api/artifacts/{created_pub['id']}", json={"chat_agent_id": None}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert r.json()["chat_agent_id"] is None and r.json()["chat_agent_name"] is None
+    assert fake_repo._pubs[created_pub["id"]]["chat_agent_id"] is None
+    for body in (
+        client.get(f"/api/artifacts/{created_pub['id']}", headers=auth_headers).json(),
+        *client.get("/api/artifacts", headers=auth_headers).json()["data"],
+    ):
+        assert body["chat_enabled"] is True and body["chat_available"] is True
+
+
+def test_chat_settings_are_refused_over_the_api_while_the_switch_is_off(
+    client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch
+):
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    r = client.patch(
+        f"/api/artifacts/{created_pub['id']}", json={"title": "Renamed", "chat_enabled": True}, headers=auth_headers
+    )
+    assert r.status_code == 409, r.text
+    assert r.json()["detail"]["error"] == "artifact_chat_disabled"
+    row = fake_repo._pubs[created_pub["id"]]
+    assert row["chat_enabled"] is False and row["title"] != "Renamed"
+    # Stored on, the switch still decides what is usable right now.
+    row["chat_enabled"] = True
+    body = client.get(f"/api/artifacts/{created_pub['id']}", headers=auth_headers).json()
+    assert body["chat_enabled"] is True and body["chat_available"] is False
 
 
 def test_non_visible_artifact_is_404_not_403(client: TestClient, other_user_headers, created_pub):

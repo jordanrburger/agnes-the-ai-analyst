@@ -76,6 +76,8 @@ change the role. `level`: `reader`/`read` (default), `commenter`/`contribute`,
 | `expiry_reminder_days` | `--remind-days` | 0-365, `off`, `default` | Reminder lead time; refused (409) while an admin enforces one for all. |
 | `expiry_remind_editors` | `--remind-editors` / `--no-remind-editors` | bool | Remind Editors too, not only the owner. |
 | `expiry_reminder_agent_id` | `--remind-agent` | agent slug or id, or `none` | An agent that receives the reminder digest; owner or admin only (it runs as the owner). |
+| `chat_enabled` | `--chat` / `--no-chat` | bool, default off | "Ask Agnes" on this artifact: the reader menu's Ask Agnes item and the companion page. Needs the instance switch `artifacts.chat.enabled` (`409 artifact_chat_disabled` otherwise). |
+| `chat_agent` | `--chat-agent` | agent slug or id, or `none` | An agent YOU own whose instructions the companion adopts (`chat_agent_id` in the row); it lends only its instructions, the reader's own access applies. `403 chat_agent_not_owned` for someone else's, `422 invalid_chat_agent` for none of yours. |
 
 ## Comments
 

@@ -39,5 +39,10 @@ export default defineConfig({
     // tolerant — do not trade it for a diff allowance.
     launchOptions: { args: ['--disable-partial-raster'] },
   },
-  projects: [{ name: 'chromium' }],
+  // `instance-state` seeds what more than one page lists (see gates/instance.setup.ts), so no
+  // page's render depends on which spec the runner scheduled first.
+  projects: [
+    { name: 'instance-state', testMatch: /instance\.setup\.ts/ },
+    { name: 'chromium', dependencies: ['instance-state'] },
+  ],
 })

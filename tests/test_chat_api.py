@@ -737,7 +737,10 @@ def test_ws_stream_nacks_a_refused_submit_by_its_client_msg_id(fake_provider_cli
     created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
     chat_id = created["id"]
     ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
-    reason = min(SENDER_LIMIT_REASONS)
+    # A BUDGET reason, picked by name: the set also carries the companion
+    # refusal, which the route names differently (see the next test).
+    reason = "daily_budget_exhausted"
+    assert reason in SENDER_LIMIT_REASONS
 
     async def _refused(*args, **kwargs):
         raise RuntimeError(reason)
@@ -752,6 +755,318 @@ def test_ws_stream_nacks_a_refused_submit_by_its_client_msg_id(fake_provider_cli
             frame = ws.receive_json()
         assert frame["client_msg_id"] == "submit-abc"
         assert frame["reason"] == "sender_limit"
+
+
+def test_ws_stream_nacks_a_companion_refusal_as_companion_access(fake_provider_client: TestClient, monkeypatch):
+    """An `artifact-companion` refusal (Ask Agnes phase 2, B5a) rides the
+    sender-limit path — the socket stays attached, the submit is nacked —
+    but is named for what it is, so a companion page can say "closed" rather
+    than "try again tomorrow"."""
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+
+    async def _refused(*args, **kwargs):
+        from app.chat.manager import CompanionTurnRefused
+
+        raise CompanionTurnRefused("artifact_chat_disabled")
+
+    monkeypatch.setattr(mgr, "send_user_message", _refused)
+
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": "submit-cmp"})
+        frame = ws.receive_json()
+        while frame["type"] != "user_message_nack":
+            frame = ws.receive_json()
+        assert frame["client_msg_id"] == "submit-cmp"
+        assert frame["reason"] == "companion_access"
+
+
+def test_ws_stream_refuses_a_selection_on_a_plain_session(fake_provider_client: TestClient, monkeypatch):
+    """Ask Agnes phase 2 (C3): the `selection` field of a `user_msg` frame is
+    honoured only on an `artifact-companion` session. Anywhere else the
+    whole frame is refused — a nack naming `selection_unsupported`, nothing
+    persisted, the manager never asked — rather than the quote being
+    silently dropped from the question."""
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+    calls: list = []
+
+    async def _record(*args, **kwargs):
+        calls.append((args, kwargs))
+        return "msg-row-1"
+
+    monkeypatch.setattr(mgr, "send_user_message", _record)
+
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json(
+            {"type": "user_msg", "text": "why?", "client_msg_id": "submit-sel", "selection": {"exact": "grew 12 %"}}
+        )
+        frame = ws.receive_json()
+        while frame["type"] != "user_message_nack":
+            frame = ws.receive_json()
+        assert frame["client_msg_id"] == "submit-sel"
+        assert frame["reason"] == "selection_unsupported"
+        # A frame WITHOUT the field on the same socket still goes through.
+        ws.send_json({"type": "user_msg", "text": "why?", "client_msg_id": "submit-plain"})
+        frame = ws.receive_json()
+        while frame["type"] != "user_message_ack":
+            frame = ws.receive_json()
+        assert frame["client_msg_id"] == "submit-plain"
+    assert len(calls) == 1 and calls[0][0][1] == "why?"
+
+
+def _attachable_world(monkeypatch, readable: bool):
+    """One artifact, `art_ok`/`shr_ok`, readable by grant or not at all."""
+    from tests.test_artifacts_companion_context import USER, _pub
+
+    pub = _pub(id="art_ok", share_id="shr_ok", head_version=2, title="Quarterly report")
+
+    class _Artifacts:
+        def get(self, ref):
+            return dict(pub) if ref == "art_ok" else None
+
+        def get_by_share_id(self, ref):
+            return dict(pub) if ref == "shr_ok" else None
+
+    class _Users:
+        def get_by_email(self, email):
+            return dict(USER, email=email)
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _Artifacts())
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _Users())
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read" if readable else None)
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"external_access": "allow"})
+
+
+def test_ws_stream_attaches_artifacts_on_a_plain_session(fake_provider_client: TestClient, monkeypatch):
+    """ "+ → Artifact" (#2983 PR D): the `artifacts` field of a `user_msg`
+    frame is honoured on a plain session — the manager receives the
+    server-composed block ahead of the question, never the bare text or the
+    client's list."""
+    from app.chat.artifact_attachments import split_attached
+
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+    _attachable_world(monkeypatch, readable=True)
+    calls: list = []
+
+    async def _record(*args, **kwargs):
+        calls.append((args, kwargs))
+        return "msg-row-1"
+
+    monkeypatch.setattr(mgr, "send_user_message", _record)
+
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json(
+            {"type": "user_msg", "text": "summarize", "client_msg_id": "submit-art", "artifacts": [{"ref": "shr_ok"}]}
+        )
+        frame = ws.receive_json()
+        while frame["type"] != "user_message_ack":
+            assert frame["type"] != "user_message_nack", frame
+            frame = ws.receive_json()
+        assert frame["client_msg_id"] == "submit-art"
+    assert len(calls) == 1
+    parsed = split_attached(calls[0][0][1])
+    assert parsed is not None
+    assert parsed[0] == [{"ref": "shr_ok", "version": 2, "title": "Quarterly report"}] and parsed[1] == "summarize"
+
+
+def test_ws_stream_refuses_an_unreadable_artifact_without_persisting(fake_provider_client: TestClient, monkeypatch):
+    """A ref the sender may not read refuses the WHOLE message: an `error`
+    frame naming the submit (so the text goes back to the composer) that
+    names no artifact, a nack, and the manager never asked."""
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+    _attachable_world(monkeypatch, readable=False)
+    calls: list = []
+
+    async def _record(*args, **kwargs):
+        calls.append((args, kwargs))
+        return "msg-row-1"
+
+    monkeypatch.setattr(mgr, "send_user_message", _record)
+
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json(
+            {"type": "user_msg", "text": "summarize", "client_msg_id": "submit-bad", "artifacts": [{"ref": "art_ok"}]}
+        )
+        frames = []
+        frame = ws.receive_json()
+        while frame["type"] != "user_message_nack":
+            frames.append(frame)
+            frame = ws.receive_json()
+        assert frame == {"type": "user_message_nack", "client_msg_id": "submit-bad", "reason": "artifact_not_found"}
+        errors = [f for f in frames if f["type"] == "error"]
+        assert len(errors) == 1
+        assert errors[0]["kind"] == "artifact_not_found" and errors[0]["client_msg_id"] == "submit-bad"
+        assert errors[0]["persisted"] is False
+        assert "art_ok" not in errors[0]["message"] and "Quarterly" not in errors[0]["message"]
+        # A frame WITHOUT the field on the same socket still goes through.
+        ws.send_json({"type": "user_msg", "text": "plain", "client_msg_id": "submit-plain"})
+        frame = ws.receive_json()
+        while frame["type"] != "user_message_ack":
+            frame = ws.receive_json()
+    assert len(calls) == 1 and calls[0][0][1] == "plain"
+
+
+def test_ws_stream_answers_a_typed_501_frame_for_artifacts_on_the_duckdb_backend(
+    fake_provider_client: TestClient, monkeypatch
+):
+    """Review P2: on the frozen DuckDB app-state backend `artifacts_repo()`
+    raises `RequiresPostgresBackend`; uncaught on an accepted socket it
+    closed the conversation. Answered instead as an `error` naming the
+    submit (`requires_postgres_backend`, `persisted: false`) plus a nack;
+    the socket stays, a plain frame still goes through."""
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+    calls: list = []
+
+    async def _record(*args, **kwargs):
+        calls.append((args, kwargs))
+        return "msg-row-1"
+
+    mgr.send_user_message = _record  # type: ignore[method-assign]
+
+    # The sender has a user row (the resolver reads as them); the artifacts
+    # repo is the REAL factory, PG-only, which is what raises here.
+    class _Users:
+        def get_by_email(self, email):
+            return {"id": "u-alice", "email": email, "is_admin": False}
+
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _Users())
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json({"type": "user_msg", "text": "x", "client_msg_id": "s-pg", "artifacts": [{"ref": "art_1"}]})
+        frames = []
+        frame = ws.receive_json()
+        while frame["type"] != "user_message_nack":
+            frames.append(frame)
+            frame = ws.receive_json()
+        assert frame == {"type": "user_message_nack", "client_msg_id": "s-pg", "reason": "requires_postgres_backend"}
+        err = [f for f in frames if f["type"] == "error"]
+        assert len(err) == 1 and err[0]["kind"] == "requires_postgres_backend" and err[0]["persisted"] is False
+        assert "Postgres" in err[0]["message"]
+        ws.send_json({"type": "user_msg", "text": "plain", "client_msg_id": "s-plain"})
+        frame = ws.receive_json()
+        while frame["type"] != "user_message_ack":
+            frame = ws.receive_json()
+    assert len(calls) == 1 and calls[0][0][1] == "plain"
+
+
+def test_compose_user_msg_grounds_a_companion_selection_and_audits_lengths_only(monkeypatch):
+    """The WS route's composer over a companion row: the persisted text is
+    the grounded block ahead of the question (`app/chat/artifact_selection`),
+    and the audit row carries the verdict and lengths, never the quote."""
+    import asyncio
+
+    from app.api import chat as chat_mod
+    from tests.test_artifact_selection_grounding import BINDING, _Service, _session
+    from tests.test_artifacts_companion_context import USER, _agent, _AgentsRepo, _ArtifactsRepo, _pub
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _ArtifactsRepo(_pub()))
+    monkeypatch.setattr("src.repositories.agents_repo", lambda: _AgentsRepo([_agent()]))
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read")
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    monkeypatch.setattr("src.artifacts.service.service", lambda: _Service())
+
+    class _Users:
+        def get_by_email(self, email):
+            return dict(USER) if email == USER["email"] else None
+
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _Users())
+    audits: list[dict] = []
+    monkeypatch.setattr(chat_mod, "log_safe", lambda **kw: audits.append(kw))
+
+    class _Repo:
+        def get_session(self, chat_id):
+            return _session() if chat_id == "chat-1" else None
+
+    ws = _RecordingWs()
+    selection = {"exact": "grew 12 %", "prefix": "the US ", "suffix": " year"}
+    text = asyncio.run(
+        chat_mod._compose_user_msg(ws, _Repo(), "chat-1", USER["email"], "Why?", selection, client_msg_id="s1")
+    )
+    assert text is not None and text.startswith("Selection from the document") and text.rstrip().endswith("Why?")
+    assert "grew 12 %" in text
+    assert ws.sent == []
+    assert len(audits) == 1
+    row = audits[0]
+    assert row["action"] == "chat.companion_selection"
+    assert row["resource"] == "session:chat-1"
+    assert row["params"] == {
+        "session_id": "chat-1",
+        "version": BINDING.version,
+        "verified": True,
+        "occurrences": 1,
+        "exact_chars": len("grew 12 %"),
+        "context_chars": len("the US ") + len(" year"),
+    }
+    assert "grew 12" not in repr(row)
+
+    # A bad shape on the companion row: nacked as `selection_invalid`, no
+    # audit row, nothing composed.
+    ws2 = _RecordingWs()
+    out = asyncio.run(
+        chat_mod._compose_user_msg(ws2, _Repo(), "chat-1", USER["email"], "Why?", {"exact": ""}, client_msg_id="s2")
+    )
+    assert out is None
+    assert ws2.sent == [{"type": "user_message_nack", "client_msg_id": "s2", "reason": "selection_invalid"}]
+    assert len(audits) == 1
+
+
+def test_compose_user_msg_answers_a_lost_reader_as_a_companion_refusal(monkeypatch):
+    """Grounding reads as the reader; a reader who can no longer see the
+    artifact gets the same `companion_access` frame + nack the per-turn
+    gate would answer, and the message is not persisted."""
+    import asyncio
+
+    from app.api import chat as chat_mod
+    from tests.test_artifact_selection_grounding import _Service, _session
+    from tests.test_artifacts_companion_context import USER, _agent, _AgentsRepo, _ArtifactsRepo, _pub
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _ArtifactsRepo(_pub()))
+    monkeypatch.setattr("src.repositories.agents_repo", lambda: _AgentsRepo([_agent()]))
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: None)
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    monkeypatch.setattr("src.artifacts.service.service", lambda: _Service())
+
+    class _Users:
+        def get_by_email(self, email):
+            return dict(USER)
+
+    monkeypatch.setattr("src.repositories.users_repo", lambda: _Users())
+
+    class _Repo:
+        def get_session(self, chat_id):
+            return _session()
+
+    ws = _RecordingWs()
+    out = asyncio.run(
+        chat_mod._compose_user_msg(ws, _Repo(), "chat-1", USER["email"], "Why?", {"exact": "grew"}, client_msg_id="s3")
+    )
+    assert out is None
+    assert [f["type"] for f in ws.sent] == ["error", "user_message_nack"]
+    assert ws.sent[0]["kind"] == "companion_access"
+    assert ws.sent[1] == {"type": "user_message_nack", "client_msg_id": "s3", "reason": "companion_access"}
 
 
 def test_ws_stream_treats_a_marked_publish_failure_as_persisted(fake_provider_client: TestClient, monkeypatch):
@@ -2014,3 +2329,275 @@ def test_a_restored_builder_turn_shows_what_the_owner_typed():
     # ...and a message that merely mentions the words is left alone.
     plain = "Jak Builder: funguje, a co Edited by hand since your last reply?"
     assert own_words(plain) == plain
+
+
+def test_ws_stream_closes_4409_when_a_companion_cannot_be_made_live(fake_provider_client: TestClient, monkeypatch):
+    """A companion whose binding no longer holds is refused at attach (spawn,
+    resume, takeover). A dedicated close code — chat.js lists 4409 in
+    WS_CLOSE_REJECTED — rather than uvicorn's generic 1011, which the client
+    would answer with three silent reconnects into the same refusal."""
+    from starlette.websockets import WebSocketDisconnect
+
+    from app.chat.artifact_companion import CompanionRefused
+
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+
+    async def _refused(*args, **kwargs):
+        raise CompanionRefused("artifact_chat_disabled", 409)
+
+    monkeypatch.setattr(mgr, "attach", _refused)
+
+    with pytest.raises(WebSocketDisconnect) as excinfo, fake_provider_client.websocket_connect(ws_url) as ws:
+        frame = ws.receive_json()
+        assert frame["type"] == "error" and frame["kind"] == "companion_access"
+        assert frame["message"]
+        ws.receive_json()
+    assert excinfo.value.code == 4409
+    assert excinfo.value.reason == "companion_access_revoked"
+
+
+def test_ws_stream_nacks_a_companion_refusal_raised_by_the_send_path_spawn(
+    fake_provider_client: TestClient, monkeypatch
+):
+    """``send_user_message`` can spawn/resume before its own gate runs, and
+    that lifecycle refusal is a ``CompanionRefused``, not a RuntimeError:
+    named the same way (``companion_access`` frame + nack), never a generic
+    ``delivery_failed`` the client would retry."""
+    from app.chat.artifact_companion import CompanionRefused
+
+    app = fake_provider_client.app
+    mgr = app.state.chat_manager
+    created = fake_provider_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    chat_id = created["id"]
+    ws_url = fake_provider_client.post(f"/api/chat/sessions/{chat_id}/ticket").json()["ws_url"]
+
+    async def _refused(*args, **kwargs):
+        raise CompanionRefused("companion_pin_changed", 409)
+
+    monkeypatch.setattr(mgr, "send_user_message", _refused)
+
+    with fake_provider_client.websocket_connect(ws_url) as ws:
+        assert ws.receive_json()["type"] == "ready"
+        ws.send_json({"type": "user_msg", "text": "hello", "client_msg_id": "submit-life"})
+        frames = [ws.receive_json(), ws.receive_json()]
+        kinds = {(f.get("type"), f.get("kind"), f.get("reason")) for f in frames}
+        assert ("error", "companion_access", None) in kinds
+        assert ("user_message_nack", None, "companion_access") in kinds
+        assert not any(f.get("kind") == "delivery_failed" for f in frames)
+        nack = next(f for f in frames if f["type"] == "user_message_nack")
+        assert nack["client_msg_id"] == "submit-life"
+
+
+# ---------------------------------------------------------------------------
+# Artifact sources and "Artifacts in this conversation" on reload (#2983)
+# ---------------------------------------------------------------------------
+
+_ARTIFACTS = {
+    "art1": {
+        "artifact_id": "art1",
+        "share_id": "shr_1",
+        "title": "Infra cost",
+        "url": "https://a.example.com/p/shr_1",
+        "review_url": "https://a.example.com/p/shr_1/review",
+        "head_version": 2,
+    },
+    "art2": {
+        "artifact_id": "art2",
+        "share_id": "shr_2",
+        "title": "<b>Proposal</b>",
+        "url": "https://a.example.com/p/shr_2",
+        "review_url": "https://a.example.com/p/shr_2/review",
+        "head_version": 5,
+    },
+}
+
+
+def _fake_resolve(ref, user):
+    for row in _ARTIFACTS.values():
+        if ref in (row["artifact_id"], row["share_id"]):
+            return dict(row)
+    return None
+
+
+def _read_part(ref: str, version: int) -> dict:
+    return {
+        "type": "tool",
+        "tool_use_id": f"r-{ref}",
+        "tool": "mcp__agnes__artifact_read",
+        "args": {"artifact_id": ref, "version": version},
+        "state": "output-available",
+        "result": f'{{"artifact_id": "{ref}", "version": {version}, "content": "x"}}',
+        "is_error": False,
+    }
+
+
+def test_a_reload_lists_the_artifacts_an_answer_read_and_what_the_conversation_did(
+    api_client: TestClient, logged_in_user, monkeypatch
+):
+    """The live frame and the reload must agree (same rule as the verdict):
+    the artifact chip comes from the row's OWN tool record, resolved for the
+    reader; the conversation strip rides the LAST assistant row only."""
+    monkeypatch.setattr("app.chat.artifact_sources.resolve_artifact", _fake_resolve)
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    repo = api_client.app.state.chat_repo
+    repo.append_message(
+        session_id=c["id"],
+        role="assistant",
+        content="Read the dashboard (`shr_1`, version 2).",
+        tool_calls=[{"tool": "mcp__agnes__artifact_read", "args": {"artifact_id": "shr_1", "version": 2}}],
+        parts=[_read_part("shr_1", 2)],
+    )
+    repo.append_message(session_id=c["id"], role="user", content="Comment on the proposal.")
+    repo.append_message(
+        session_id=c["id"],
+        role="assistant",
+        content="Done.",
+        parts=[
+            {
+                "type": "tool",
+                "tool_use_id": "cm1",
+                "tool": "mcp__agnes__artifact_comment",
+                "args": {"artifact_id": "art2", "body": "LGTM"},
+                "state": "output-available",
+                "result": '{"id": "pct_1"}',
+                "is_error": False,
+            }
+        ],
+    )
+
+    rows = api_client.get(f"/api/chat/sessions/{c['id']}/messages").json()
+
+    first = rows[0]["sources"]
+    assert first["declared"] is False
+    assert first["claims"] == [
+        {
+            "kind": "artifact",
+            "ref": "art1",
+            "verified": True,
+            "title": "Infra cost",
+            "url": "https://a.example.com/p/shr_1",
+            "share_id": "shr_1",
+            "version": 2,
+            "query": None,
+            "refreshed_at": None,
+        }
+    ]
+    assert "artifacts" not in rows[0] and "artifacts" not in rows[1]
+    assert rows[2]["sources"]["claims"] == [], "a comment is not a source"
+    assert [(a["artifact_id"], a["roles"], a["version"], a["comment_url"]) for a in rows[2]["artifacts"]] == [
+        ("art2", ["commented"], 5, "https://a.example.com/p/shr_2/review"),
+        ("art1", ["read"], 2, None),
+    ]
+    assert rows[2]["artifacts"][0]["title"] == "<b>Proposal</b>", "the title is data; the client renders it as text"
+
+
+def test_an_artifact_the_reader_cannot_open_is_not_surfaced_on_reload(
+    api_client: TestClient, logged_in_user, monkeypatch
+):
+    monkeypatch.setattr("app.chat.artifact_sources.resolve_artifact", lambda ref, user: None)
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    api_client.app.state.chat_repo.append_message(
+        session_id=c["id"], role="assistant", content="Read it.", parts=[_read_part("shr_1", 2)]
+    )
+    rows = api_client.get(f"/api/chat/sessions/{c['id']}/messages").json()
+    assert rows[0]["sources"]["claims"] == []
+    assert rows[0]["artifacts"] == []
+
+
+def test_the_paged_transcript_carries_artifact_sources_but_no_conversation_strip(
+    api_client: TestClient, logged_in_user, monkeypatch
+):
+    """A page is not the conversation; the aggregate is stamped only where
+    the whole history is in hand."""
+    monkeypatch.setattr("app.chat.artifact_sources.resolve_artifact", _fake_resolve)
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    api_client.app.state.chat_repo.append_message(
+        session_id=c["id"], role="assistant", content="Read it.", parts=[_read_part("art1", 2)]
+    )
+    body = api_client.get(f"/api/chat/sessions/{c['id']}/messages?limit=10").json()
+    (row,) = body["messages"]
+    assert [cl["kind"] for cl in row["sources"]["claims"]] == ["artifact"]
+    assert "artifacts" not in row
+
+
+def test_the_sessions_own_subject_is_listed_as_discussed(monkeypatch):
+    from types import SimpleNamespace
+
+    from app.api.chat import _artifact_subject_ref, _message_rows
+
+    monkeypatch.setattr("app.chat.artifact_sources.resolve_artifact", _fake_resolve)
+    session = SimpleNamespace(profile="artifact-discuss", profile_subject_id="shr_1")
+    assert _artifact_subject_ref(session) == "shr_1"
+    assert _artifact_subject_ref(SimpleNamespace(profile=None, profile_subject_id="shr_1")) is None
+
+    m = SimpleNamespace(
+        id="m1", role="assistant", content="hi", tool_calls=None, parts=None, sender_email=None, created_at=None
+    )
+    (row,) = _message_rows([m], TEST_USER, subject_ref="shr_1")
+    assert [(a["artifact_id"], a["roles"], a["version"]) for a in row["artifacts"]] == [("art1", ["discussed"], 2)]
+
+
+def test_a_reload_resolves_each_artifact_once_per_request(api_client: TestClient, logged_in_user, monkeypatch):
+    """Review on PR E (perf): a fresh resolver cache per row was ~one lookup
+    per assistant row per artifact on the event loop. One cache per request."""
+    calls: list[str] = []
+
+    def counting(ref, user):
+        calls.append(ref)
+        return _fake_resolve(ref, user)
+
+    monkeypatch.setattr("app.chat.artifact_sources.resolve_artifact", counting)
+    c = api_client.post("/api/chat/sessions", json={"surface": "web"}).json()
+    repo = api_client.app.state.chat_repo
+    for i in range(4):
+        repo.append_message(session_id=c["id"], role="assistant", content=f"Read {i}.", parts=[_read_part("shr_1", 2)])
+    repo.append_message(session_id=c["id"], role="assistant", content="By id.", parts=[_read_part("art1", 2)])
+
+    rows = api_client.get(f"/api/chat/sessions/{c['id']}/messages").json()
+
+    assert all(row["sources"]["claims"][0]["title"] == "Infra cost" for row in rows)
+    assert sorted(calls) == ["art1", "shr_1"], "each distinct ref resolved once for the whole request"
+
+
+def test_the_reload_projection_runs_off_the_event_loop():
+    """`_message_rows` runs a verdict pass plus repository lookups per row."""
+    import pathlib
+
+    src = (pathlib.Path(__file__).resolve().parents[1] / "app" / "api" / "chat.py").read_text(encoding="utf-8")
+    body = src[src.index("async def list_messages(") : src.index("async def archive_session(")]
+    assert body.count("await asyncio.to_thread(") >= 3 and "_message_rows(" not in body.replace(
+        "asyncio.to_thread(\n            _message_rows,", ""
+    ).replace("asyncio.to_thread(_message_rows,", ""), "every _message_rows call in the route goes through to_thread"
+
+
+def test_the_strip_window_is_the_newest_slice_like_the_live_path():
+    """Review on PR E: the reload aggregated the OLDEST 500 rows while the
+    live path folds the NEWEST 500. Both use the newest window now; a
+    conversation inside the bound needs no second read."""
+    from types import SimpleNamespace
+
+    from app.api.chat import ARTIFACTS_WINDOW, _artifact_history
+
+    class Repo:
+        def __init__(self, newest_first):
+            self.calls = 0
+            self._newest = newest_first
+
+        def list_recent_messages(self, chat_id, *, limit=500):
+            self.calls += 1
+            return list(self._newest)
+
+    short = [SimpleNamespace(id=str(i)) for i in range(3)]
+    repo = Repo([])
+    assert _artifact_history(repo, "c", short) is short and repo.calls == 0
+
+    full = [SimpleNamespace(id=str(i)) for i in range(ARTIFACTS_WINDOW)]
+    newest = [SimpleNamespace(id=str(i)) for i in range(900, 900 - ARTIFACTS_WINDOW, -1)]
+    repo = Repo(newest)
+    history = _artifact_history(repo, "c", full)
+    assert repo.calls == 1
+    assert [m.id for m in history] == [m.id for m in reversed(newest)], "oldest-first, newest window"

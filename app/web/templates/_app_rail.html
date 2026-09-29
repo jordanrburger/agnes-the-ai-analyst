@@ -1317,7 +1317,10 @@
             <button type="button" class="app-user-menu-trigger rail-user" id="userMenuTrigger"
                    
                     aria-haspopup="menu" aria-expanded="false" aria-controls="userMenuPanel">
-                {% if session.user.picture %}
+                {# `avatar_initials_only`: a page whose own CSP is `img-src 'self'
+                   data:` (the artifact companion page) would show the OAuth
+                   picture as a broken image; it asks for the initials instead. #}
+                {% if session.user.picture and not avatar_initials_only %}
                 <img src="{{ session.user.picture }}" alt="" class="app-avatar-img">
                 {% else %}
                 <span class="app-avatar" aria-hidden="true">{{ (session.user.name or session.user.email)[:2] | upper }}</span>
@@ -1416,6 +1419,13 @@
                 <div class="app-user-menu-sep" role="separator"></div>
                 <a class="app-user-menu-item {% if _path == '/how-it-works' %}is-active{% endif %}"
                    role="menuitem" href="/how-it-works">How {{ instance_brand_short }} works</a>
+                {# The user guide shipped with the instance (app/user_docs/,
+                   /documentation). Same group, same job — getting your
+                   bearings — and the same no-gate rule: every signed-in
+                   caller can read it, and a page whose feature is off here
+                   is simply not listed. #}
+                <a class="app-user-menu-item {% if _path.startswith('/documentation') and not _path.startswith('/documentation/api') %}is-active{% endif %}"
+                   role="menuitem" href="/documentation">Documentation</a>
                 {# Same door as the rail-foot button (#rail-report-issue), for
                    the ≤1024px bar where the foot's own copy collapses to a
                    glyph strip and for anyone who reaches for the account menu

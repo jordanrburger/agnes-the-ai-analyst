@@ -25,7 +25,7 @@
 // only has to call window.railChatSections.sync() after it re-renders. See the
 // section block below and the markup notes in _app_rail.html.
 //
-// Row actions (Pin/Unpin · Rename · Delete) live behind one "⋮" menu owned by
+// Row actions (Pin/Unpin · Rename · Archive) live behind one "⋮" menu owned by
 // js/components/chat_row_menu.js, shared with chat.js so both renderers offer
 // the identical set. Rename goes through PUT /api/chat/sessions/{id}/title.
 //
@@ -311,7 +311,7 @@
       li.appendChild(flag);
     }
 
-    // One "⋮" for all three row actions (Pin/Unpin · Rename · Delete). Inline
+    // One "⋮" for all three row actions (Pin/Unpin · Rename · Archive). Inline
     // icon buttons don't scale in a ~250px rail, and the shared component keeps
     // the menu identical to chat.js's copy. Absent if the component failed to
     // load — the row still opens the conversation, which is its main job.
@@ -321,7 +321,7 @@
           session: s,
           onPin: (pinned) => setPinned(s.id, pinned),
           onRename: () => renameSession(s),
-          onDelete: () => deleteSession(s, { confirm: true }),
+          onArchive: () => archiveSession(s, { confirm: true }),
         }),
       );
     }
@@ -396,17 +396,20 @@
     await load();
   }
 
-  async function deleteSession(s, opts) {
+  // Archive — the soft delete `DELETE /api/chat/sessions/{id}`, restorable from
+  // /chats → Archived. Permanent delete is offered only on /chats (see
+  // chat_row_menu.js's header); the copy must not promise one here.
+  async function archiveSession(s, opts) {
     // `s` may be a bare id (internal callers) or a session object (the menu,
     // which needs the title for the confirmation copy).
     const id = typeof s === "string" ? s : s.id;
     const name = typeof s === "string" ? "this conversation" : s.title || "this conversation";
     if (opts && opts.confirm && typeof window.confirmModal === "function") {
       const ok = await window.confirmModal({
-        title: "Delete conversation?",
-        message: `"${name}" will be permanently deleted.`,
-        confirmText: "Delete",
-        danger: true,
+        title: "Archive conversation?",
+        message: `"${name}" moves out of your conversation list. You can restore it from Chats → Archived.`,
+        confirmText: "Archive",
+        danger: false, // reversible — confirmModal is destructive by default
       });
       if (!ok) return;
     }

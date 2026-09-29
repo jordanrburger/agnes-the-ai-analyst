@@ -79,6 +79,7 @@ from src.artifacts.errors import (
 from src.artifacts.export_markdown import head_source
 from src.artifacts.ids import prefixed
 from src.artifacts.queries import Manifest, validate_manifest
+from src.artifacts.reader_menu import normalize_reader_menu_hidden
 from src.artifacts.secrets import hash_secret, new_signing_key, password_active
 from src.artifacts.selectors import (
     MAX_REPLIES_PER_THREAD,
@@ -169,6 +170,7 @@ _SETTINGS_FIELDS = frozenset(
         "title",
         "status",
         "reader_menu",
+        "reader_menu_hidden",
         "instance_audience",
         "comments_open",
         "comments_visible",
@@ -179,6 +181,10 @@ _SETTINGS_FIELDS = frozenset(
         "expiry_reminder_days",
         "expiry_remind_editors",
         "expiry_reminder_agent_id",
+        # "Ask Agnes" chat settings (migration 0170, spec §5.2): the
+        # per-artifact opt-in and the optional pinned agent.
+        "chat_enabled",
+        "chat_agent_id",
     }
 )
 
@@ -595,6 +601,7 @@ class ArtifactsService:
         keywords: list[str] | str | None = None,
         comments_open: bool = True,
         comments_visible: bool = True,
+        reader_menu_hidden: list[str] | str | None = None,
     ) -> dict:
         """Create an artifact and its first, ``live`` version."""
         self._check_visibility(visibility)
@@ -604,6 +611,7 @@ class ArtifactsService:
         if password is not None:
             self._require_public_for_password(visibility)
         summary, keywords = normalize_summary(summary), normalize_keywords(keywords)
+        hidden = normalize_reader_menu_hidden(reader_menu_hidden)
         built = self._build(content, title)
         # Validated BEFORE the artifact row exists: a bundle whose queries
         # do not validate must not leave a titled, empty artifact behind.
@@ -617,6 +625,7 @@ class ArtifactsService:
             comments_open=bool(comments_open),
             comments_visible=bool(comments_visible),
             reader_menu=bool(reader_menu),
+            reader_menu_hidden=hidden,
             created_by_agent_id=self._agent_id(actor),
             created_by_context=actor.get("context") if isinstance(actor, dict) else None,
             design_system_ref=design_system_ref,
@@ -857,6 +866,8 @@ class ArtifactsService:
                 patch["title"] = str(value).strip()
             elif name == "reader_menu":
                 patch["reader_menu"] = bool(value)
+            elif name == "reader_menu_hidden":
+                patch["reader_menu_hidden"] = normalize_reader_menu_hidden(value)
             elif name == "instance_audience":
                 patch["instance_audience"] = _one_of("instance_audience", value, ARTIFACT_AUDIENCES)
             elif name in ("comments_open", "comments_visible"):
@@ -939,16 +950,44 @@ class ArtifactsService:
                         hint="ask the owner to set it; the agent runs under the owner's identity",
                     )
                 patch["expiry_reminder_agent_id"] = agent_id
+            elif name in ("chat_enabled", "chat_agent_id"):
+                # "Ask Agnes" (spec §5.2). The instance switch gates the
+                # whole feature and is read on every call: while it is off
+                # neither setting moves — not even to "off"/"clear" — so the
+                # stored row stays exactly as it was while the feature is
+                # dark. Editor level is what the settings route requires,
+                # and that is the level both settings take.
+                self._require_chat_switch()
+                if name == "chat_enabled":
+                    patch["chat_enabled"] = bool(value)
+                    continue
+                # The pinned agent lends its INSTRUCTIONS to a companion that
+                # runs as the reader, so the rule is ownership by the person
+                # making this call — not the artifact owner's agents, not one
+                # merely granted to the setter. A restricted principal
+                # (agent / co-session / data-app viewer) is not a person who
+                # owns agents and may neither set nor clear the pin.
+                if self._restricted(actor):
+                    raise ArtifactError(
+                        "chat_agent_not_owned",
+                        403,
+                        "only a signed-in person can choose the artifact's chat agent",
+                        hint="ask an Editor to set it; the agent must be one they own",
+                    )
+                patch["chat_agent_id"] = None if value is None else self._resolve_chat_agent(actor, value)
         if "instance_audience" not in patch:
-            return self._decorated(self._write_settings(artifact_id, patch, bump=False, actor=actor))
-        # A change of reach: same per-artifact lock as sharing and the data
-        # settings, re-reading the row the rule is checked against.
-        with self.repo.reach_lock(artifact_id):
-            artifact = self._require(artifact_id)
-            self._reauthorize(actor, artifact, "manage")
-            self._require_reach_covered(artifact, actor=actor, instance_audience=patch["instance_audience"])
-            widened = patch["instance_audience"] != artifact.get("instance_audience")
-            written = self._write_settings(artifact_id, patch, bump=widened, actor=actor)
+            written = self._write_settings(artifact_id, patch, bump=False, actor=actor)
+        else:
+            # A change of reach: same per-artifact lock as sharing and the data
+            # settings, re-reading the row the rule is checked against.
+            with self.repo.reach_lock(artifact_id):
+                artifact = self._require(artifact_id)
+                self._reauthorize(actor, artifact, "manage")
+                self._require_reach_covered(artifact, actor=actor, instance_audience=patch["instance_audience"])
+                widened = patch["instance_audience"] != artifact.get("instance_audience")
+                written = self._write_settings(artifact_id, patch, bump=widened, actor=actor)
+        if patch.get("chat_agent_id"):
+            written = self._drop_stale_chat_pin(artifact_id, patch["chat_agent_id"], written)
         return self._decorated(written)
 
     def _reauthorize(self, actor: Any, artifact: dict, required: str) -> None:
@@ -975,9 +1014,7 @@ class ArtifactsService:
         """
         from app.artifacts.access import at_least
 
-        fresh = (
-            {k: v for k, v in actor.items() if k not in ("level", "is_admin")} if isinstance(actor, dict) else actor
-        )
+        fresh = {k: v for k, v in actor.items() if k not in ("level", "is_admin")} if isinstance(actor, dict) else actor
         level = self._level(fresh, artifact)
         if at_least(level, required):
             return
@@ -2420,18 +2457,55 @@ class ArtifactsService:
     def _public(self, artifact: dict) -> dict:
         """The artifact row without its password hash, plus the two
         expiry-reminder fields computed from it (spec §1 Settings):
-        ``effective_expiry_reminder_days`` and ``expiry_reminder_enforced``.
+        ``effective_expiry_reminder_days`` and ``expiry_reminder_enforced``,
+        and the two "Ask Agnes" fields computed from it (spec §5.2):
+        ``chat_available`` and ``chat_agent_name``.
 
         Every method that returns an artifact goes through here: the row
         travels straight into a JSON response on four surfaces, and a hash
         that leaves the process once is a hash an offline cracker has.
         """
+        from app.instance_config import artifact_chat_enabled
+
         row = dict(artifact)
         row["password_active"] = password_active(row)
         row["has_password"] = bool(row.pop("password_hash", None))
         row["effective_expiry_reminder_days"] = self.effective_reminder_days(row)
         row["expiry_reminder_enforced"] = bool(self.config.get("expiry_reminders_enforce"))
+        # "Ask Agnes" is usable on this artifact right now: the instance
+        # switch (read per call, never cached) AND the artifact's own opt-in.
+        # One flag, so a reader-side surface (the reader menu, the detail
+        # page's Ask button) never has to know about the switch.
+        row["chat_enabled"] = bool(row.get("chat_enabled"))
+        row["chat_available"] = row["chat_enabled"] and artifact_chat_enabled()
+        # The pin is a manager-only field: the list route drops it from a
+        # Reader's row BEFORE decorating, and a dropped pin must stay
+        # dropped — never re-added as ``None``, which would read as "unset".
+        if "chat_agent_id" in row:
+            row["chat_agent_id"] = row["chat_agent_id"] or None
+            row["chat_agent_name"] = self._chat_agent_name(row["chat_agent_id"])
         return row
+
+    @staticmethod
+    def _chat_agent_name(agent_id: str | None) -> str | None:
+        """The pinned agent's display name, for the managers' settings
+        panel: an Editor who did not pin it cannot look up an agent they do
+        not own, so the name travels with the artifact. ``None`` when
+        nothing is pinned, the agent is gone (soft-deleted, or the pin is
+        stale) or the agents table is unreadable — the read must never fail
+        on a display detail, and the id stays so the pin can still be
+        cleared."""
+        if not agent_id:
+            return None
+        try:
+            from src.repositories import agents_repo
+
+            agent = agents_repo().get_by_id(agent_id)
+        except Exception:  # noqa: BLE001 — display only
+            return None
+        if agent is None or agent.get("deleted_at") is not None:
+            return None
+        return str(agent.get("name") or "") or None
 
     def effective_reminder_days(self, artifact: dict) -> int:
         """The reminder lead time that actually applies (spec §1 Settings):
@@ -2464,6 +2538,80 @@ class ArtifactsService:
                 hint="list the owner's agents with `agnes agent list`; a shared agent is named by its id",
             )
         return str(agent["id"])
+
+    @staticmethod
+    def _require_chat_switch() -> None:
+        """``409 artifact_chat_disabled`` unless ``artifacts.chat.enabled`` is
+        on — read here, per call, never cached on the service (spec §5.2:
+        "read on every call")."""
+        from app.instance_config import artifact_chat_enabled
+
+        if not artifact_chat_enabled():
+            raise ArtifactError(
+                "artifact_chat_disabled",
+                409,
+                "Ask Agnes is off for this instance",
+                hint="an admin turns it on with artifacts.chat.enabled in /admin/server-config",
+            )
+
+    def _resolve_chat_agent(self, actor: Any, ref: Any) -> str:
+        """The stored ``agent_id`` for a ``chat_agent_id`` write — an agent
+        the SETTING user owns, by slug or id (spec §5.2: "an agent the
+        setting user owns"). Deliberately not
+        :meth:`_resolve_reminder_agent`: that one keys on the artifact's
+        owner and accepts granted agents, because the reminder later runs
+        AS the owner. ``422 invalid_chat_agent`` when nothing live resolves,
+        ``403 chat_agent_not_owned`` when it resolves to someone else's."""
+        from src.repositories import agents_repo
+
+        user_id = self._user_id(actor)
+        if not isinstance(ref, str) or not ref.strip():
+            raise ArtifactError("invalid_chat_agent", 422, "chat_agent_id needs an agent slug or id")
+        ref = ref.strip()
+        repo = agents_repo()
+        agent = repo.get_by_slug(user_id, ref)
+        if agent is None:
+            agent = repo.get_by_id(ref)
+            if agent is not None and agent.get("deleted_at") is not None:
+                agent = None
+        # The template builder's hidden preview identity (``status='scratch'``)
+        # has its instructions rewritten on every preview, so a pin to it
+        # would silently change meaning: it is not a pinnable agent.
+        if agent is not None and agent.get("status") == "scratch":
+            agent = None
+        if agent is None:
+            raise ArtifactError(
+                "invalid_chat_agent",
+                422,
+                f"no agent '{ref}' among yours",
+                hint="list your agents with `agnes agent list`; name one by its slug or id",
+            )
+        if str(agent.get("owner_user_id") or "") != str(user_id):
+            raise ArtifactError(
+                "chat_agent_not_owned",
+                403,
+                f"agent '{ref}' is not yours",
+                hint="the artifact's chat agent must be one the person setting it owns",
+            )
+        return str(agent["id"])
+
+    def _drop_stale_chat_pin(self, artifact_id: str, agent_id: str, written: dict) -> dict:
+        """Re-check a just-written pin and unpin a deleted agent.
+
+        The pin is resolved, then written in a separate statement, and the
+        agent-delete cascade (``clear_chat_agent``) runs in its own
+        transaction after the soft delete commits. Re-reading the agent AFTER
+        our write closes the window: either the delete committed before this
+        read (we see it and unpin), or it commits after, and its cascade then
+        runs after our write and unpins. No row is left naming a deleted agent.
+        """
+        from src.repositories import agents_repo
+
+        agent = agents_repo().get_by_id(agent_id)
+        if agent is not None and agent.get("deleted_at") is None:
+            return written
+        self.repo.clear_chat_agent(agent_id)
+        return self._require(artifact_id)
 
     def _password_hash(self, password: str | None) -> str | None:
         if password is None:

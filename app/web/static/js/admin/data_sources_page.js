@@ -2522,6 +2522,10 @@ async function testSpConn(id) {
     }
     const treeResp = await fetch(`${base}/tree`, { credentials: "include" });
     const tree = await treeResp.json().catch(() => ({}));
+    if (!treeResp.ok && tree.detail && tree.detail.error === "sharepoint_discovery_forbidden") {
+      await _testSpSitesSelected(id, base, resultEl);
+      return;
+    }
     if (!treeResp.ok) {
       const detail = tree.detail;
       resultEl.className = "ds-conn-test-result show fail";
@@ -2535,6 +2539,77 @@ async function testSpConn(id) {
     resultEl.className = "ds-conn-test-result show fail";
     resultEl.textContent = "✗ Request failed";
   }
+}
+
+/* `testSpConn`'s branch for a `Sites.Selected` app registration (#2952).
+   Graph forbids that permission every site enumeration, so the unscoped
+   tree call 403s (`sharepoint_discovery_forbidden`) — but only AFTER the
+   token exchange succeeded, which is what the test set out to prove (a bad
+   certificate or tenant fails at token acquisition, a different error).
+   Reachability is then measured on every site the connection knows by id:
+   the sites added by URL (`config.manual_sites`, the same `_connections`
+   cache the wizard seeds from) plus the saved SITE scopes (a Graph site id
+   is the only scope id containing commas — `spSeedManualSitesFromScopes`),
+   deduplicated by id. Listing a site's drives proves its grant; only a
+   typed `sharepoint_site_not_granted` counts as a missing grant, and any
+   other error (throttling, an outage, a token failure) fails the test. */
+async function _testSpSitesSelected(id, base, resultEl) {
+  const sites = new Map();
+  const conn = (_connections || []).find((c) => c.id === id);
+  ((conn && conn.config && conn.config.manual_sites) || []).forEach((s) => {
+    if (s && s.id) sites.set(s.id, s.name || s.web_url || s.id);
+  });
+  const scopesResp = await fetch(`${base}/scopes`, { credentials: "include" });
+  const scopes = await scopesResp.json().catch(() => ({}));
+  if (!scopesResp.ok) {
+    const detail = scopes.detail;
+    resultEl.className = "ds-conn-test-result show fail";
+    resultEl.textContent = "✗ Could not read saved scopes: "
+      + ((detail && (detail.message || detail.error)) || `HTTP ${scopesResp.status}`);
+    return;
+  }
+  let unchecked = 0;
+  (scopes.items || []).forEach((s) => {
+    const sid = String(s.source_scope_id || "");
+    if (sid.indexOf(",") === -1) { unchecked++; return; }
+    if (!sites.has(sid)) sites.set(sid, s.display_path || sid);
+  });
+  const uncheckedNote = unchecked
+    ? ` ${unchecked} folder/library scope${unchecked === 1 ? "" : "s"} not checked.`
+    : "";
+  if (!sites.size) {
+    resultEl.className = "ds-conn-test-result show ok";
+    resultEl.textContent =
+      "✓ Connected — token authenticated. Site discovery is restricted (Sites.Selected); "
+      + "add a granted site by its URL in Manage scopes…." + uncheckedNote;
+    return;
+  }
+  const denied = [];
+  for (const [sid, name] of sites) {
+    const r = await fetch(`${base}/tree?site_id=${encodeURIComponent(sid)}`, { credentials: "include" });
+    if (r.ok) continue;
+    const body = await r.json().catch(() => ({}));
+    const detail = body.detail;
+    if (detail && detail.error === "sharepoint_site_not_granted") {
+      denied.push(name);
+      continue;
+    }
+    resultEl.className = "ds-conn-test-result show fail";
+    resultEl.textContent = `✗ Checking ${name} failed: `
+      + ((detail && (detail.message || detail.error)) || `HTTP ${r.status}`);
+    return;
+  }
+  const reachable = sites.size - denied.length;
+  const summary = `${reachable} of ${sites.size} saved site${sites.size === 1 ? "" : "s"} reachable`;
+  if (!denied.length) {
+    resultEl.className = "ds-conn-test-result show ok";
+    resultEl.textContent =
+      `✓ Connected — ${summary} (Sites.Selected: site discovery restricted).` + uncheckedNote;
+    return;
+  }
+  resultEl.className = "ds-conn-test-result show warn";
+  resultEl.textContent =
+    `⚠ Token authenticated, but ${summary}. No grant on: ${denied.join(", ")}.` + uncheckedNote;
 }
 
 function _spRunOption(id, prefix, min, max) {

@@ -225,6 +225,7 @@ __all__ = [
     # LLM observability ledger + chat feedback (design 2026-09-08) — Postgres-only
     "llm_calls_repo",
     "chat_message_feedback_repo",
+    "web_journeys_repo",
     # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) — Postgres-only
     "export_watermarks_repo",
     # Per-user Google Workspace group sync clock — Postgres-only
@@ -803,6 +804,13 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
     "chat_message_feedback": {
         PG: ("src.repositories.chat_message_feedback_pg", "ChatMessageFeedbackPgRepository"),
     },
+    # Client-side web-chat journey timings (#2951 phase 1) — POSTGRES-ONLY,
+    # same reasoning as llm_calls above. The ingest route's PG gate
+    # (app/api/web_telemetry.py) raises the typed 501 before ever resolving
+    # this key on a DuckDB-backed instance.
+    "web_journeys": {
+        PG: ("src.repositories.web_journeys_pg", "WebJourneysPgRepository"),
+    },
     # Corporate-memory detection run logs (issue #1971 Part 3) — POSTGRES-ONLY,
     # A3 ratchet: no DuckDB backend. Resolving this key on a DuckDB-backed
     # instance raises RequiresPostgresBackend (translated to a typed 501 by
@@ -869,7 +877,7 @@ _REGISTRY: dict[str, dict[str, tuple[str, str]]] = {
         PG: ("src.repositories.export_watermarks_pg", "ExportWatermarksPgRepository"),
     },
     # Per-user Google Workspace group sync clock (migration
-    # 0170_google_group_sync_state) — POSTGRES-ONLY, A3 ratchet. The only
+    # 0174_google_group_sync_state) — POSTGRES-ONLY, A3 ratchet. The only
     # caller, ``app/auth/group_resync.py``, swallows RequiresPostgresBackend:
     # on DuckDB the background resync is a no-op.
     "google_group_sync_state": {
@@ -1530,6 +1538,12 @@ def llm_calls_repo() -> Any:
 # posture as llm_calls_repo above.
 def chat_message_feedback_repo() -> Any:
     return _build("chat_message_feedback")
+
+
+# Client-side web-chat journey timings (#2951 phase 1) — POSTGRES-ONLY, same
+# posture as llm_calls_repo above.
+def web_journeys_repo() -> Any:
+    return _build("web_journeys")
 
 
 # Export-sink watermarks (design 2026-09-08 §3.12, Task 11) — POSTGRES-ONLY,

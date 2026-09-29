@@ -9,22 +9,25 @@ user sees there, and when to send them.
   dashboard: greeting, composer, task-starter suggestions.
 - `/chats` — every conversation the user has had: search, filter, sort,
   rename, pin, bulk cleanup. "Where did our conversation from last week go?"
-  → here.
+  → here. *Archive* (also the only removal the "⋮" menu offers in the rail
+  and on `/chat`) takes a conversation out of the list but keeps it:
+  *Filter → Archived* shows it and *Restore* brings it back. *Delete*, offered
+  only on this page, removes it and every message in it for good.
 - `/library` — the browse surface for everything the user can have or
   already has. What it holds depends on the instance's
   `named_browse_destinations` switch. **Switch off (default):** one page for
   uploaded files & artifacts, data packages, corporate-memory domains,
   marketplace plugins, recipes, skills, agent templates and items shared with
   them; the navigation's **Marketplace**, **Data Packages** and **Memory**
-  entries (when shown) open this page — Marketplace with the *Not in stack
+  entries (when shown) open this page — Marketplace with the *Not added
   yet* filter applied (and the heading says so), the other two scrolled to
   their band. **Switch on:** the Library holds only the user's files,
   generated outputs, collections and hosted data apps; the other kinds live
   on the three named pages below, and an old `/library?section=…` link
-  forwards to the right one. Either way: an *In stack only* toggle narrows
-  the list to what they subscribed to, the *Not in stack yet* filter (in the
-  Filter menu) shows what they could add, and each row's *Add* pill
-  subscribes it. The *+ Add*
+  forwards to the right one. Either way: an *Agents use it* toggle narrows
+  the list to what they subscribed to, the *Not added yet* filter (in the
+  Filter menu) shows what they could add, and each row's *Add to my agents*
+  button subscribes it. The *+ Add*
   menu is for creating things — build a skill/plugin/agent template, new
   data package (admin), upload a file. Rows open detail pages:
   a collection at `/library/{slug}`, a single file at
@@ -71,6 +74,13 @@ user sees there, and when to send them.
   default (`artifacts.enabled`); the rail entry is hidden and these pages
   redirect home when the feature is off. A `.html` or `.md` chat file or
   Library file also has its own *Publish* action that lands here.
+- `/artifacts/{id}/ask` — "Ask Agnes" for one artifact: the document
+  framed on the left, a companion chat grounded in it on the right. Opened
+  from the artifact's *Ask* button or the reader menu's *Ask Agnes*; only
+  offered when the instance switch `artifacts.chat.enabled` is on and an
+  Editor turned chat on for that artifact. *Select: Text* stages a
+  highlighted passage as a chip that rides along with the next question;
+  `?v=N` asks about an older version (a new conversation per version).
 - `/me/artifact-watches` — the artifacts the user watches and the delivery
   channels (their URL or their agent) change digests go to: test, pause or
   remove a channel, add a new one, and stop watching an artifact.
@@ -152,5 +162,12 @@ user sees there, and when to send them.
 - `/news` — in-app news and announcements. **Hidden by default**
   (`features.news_enabled`) — it redirects home, and the account menu shows no
   News item, unless the instance turned it back on.
+- `/documentation` — the product's user documentation (account menu →
+  *Documentation*): getting started, asking good questions, finding data,
+  metrics, connecting tools, the CLI, agents, skills, privacy,
+  troubleshooting and an admin guide, with a search box. Each page lives at
+  `/documentation/<slug>`; pages for a feature this instance has switched off
+  are not listed. Read a page yourself with `documentation_get` (or `agnes
+  docs show <slug>`) before answering from it, and link the page.
 - `/documentation/api` — the REST API guide; interactive Swagger lives at
   `/docs` and the reference at `/redoc`.

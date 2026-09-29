@@ -339,6 +339,11 @@
       "seed": "library-connected"
     },
     {
+      "path": "/documentation",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
       "path": "/documentation/api",
       "maxDiffRatio": 0.001,
       "masks": [],
@@ -550,6 +555,12 @@
       "path": "/whats-new",
       "maxDiffRatio": 0.001,
       "masks": []
+    },
+    {
+      "path": "/admin/data-packages/{package_id}",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "seed": "data-package"
     }
   ]
 }

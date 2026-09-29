@@ -16,8 +16,8 @@ PG-ONLY (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend discipline"):
 no ``src/db.py`` step, no DuckDB repository sibling. On the DuckDB backend the
 background resync is a no-op and the self-heal keeps its in-process cooldown.
 
-Revision ID: 0170_google_group_sync_state
-Revises: 0169_usage_telemetry_state
+Revision ID: 0174_google_group_sync_state
+Revises: 0173_artifact_reader_menu_hidden
 Create Date: 2026-09-25
 """
 
@@ -28,8 +28,8 @@ from collections.abc import Sequence
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0170_google_group_sync_state"
-down_revision: str | Sequence[str] | None = "0169_usage_telemetry_state"
+revision: str = "0174_google_group_sync_state"
+down_revision: str | Sequence[str] | None = "0173_artifact_reader_menu_hidden"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

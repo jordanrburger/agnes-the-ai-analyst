@@ -104,6 +104,18 @@
   .detail-section .ds-drawer__row .ds-drawer__select > .fbar-select { display: flex; width: 100%; }
   .pd-form-actions { display: flex; justify-content: flex-end; margin-top: 4px; }
   .pd-note { margin: 0 0 12px; font-size: 13px; line-height: 1.5; color: var(--ds-text-muted); }
+  /* Menu shortcuts (For readers → which of the document menu's rows an
+     author hides) — one bare fieldset, four small groups, native
+     `disabled` cascade for the master-off state (no per-checkbox JS). */
+  .pd-menu-items { border: 0; margin: 0 0 8px; padding: 0; }
+  .pd-menu-items legend { padding: 0; margin: 0 0 10px; font-size: 12px; font-weight: var(--font-semibold); color: var(--ds-text-muted); text-transform: uppercase; letter-spacing: .03em; }
+  .pd-menu-items[disabled] { opacity: .55; }
+  .pd-menu-items__group { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 4px 18px; margin: 0 0 10px; }
+  .pd-menu-items__group:last-child { margin-bottom: 0; }
+  .pd-menu-items__group-label { flex: 0 0 76px; margin: 6px 0 0; font-size: 11.5px; font-weight: var(--font-semibold); color: var(--ds-text-muted); text-transform: uppercase; letter-spacing: .03em; }
+  .pd-menu-items__item { margin: 0; flex: 0 1 220px; min-width: 180px; }
+  .pd-menu-items__note { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
+  .pd-menu-items__note .btn-link { padding: 0; }
   .pd-comments__scope { margin: 0 0 10px; padding: 8px 12px; font-size: 13px; line-height: 1.5; color: var(--ds-text-primary); background: var(--ds-surface-sunken); border: 1px solid var(--ds-border); border-radius: var(--ds-radius-btn); }
   .pd-comments__scope[hidden] { display: none; }
   .pd-sections-bar { display: flex; justify-content: flex-end; gap: 4px; margin: 0 0 -6px; }
@@ -446,6 +458,11 @@
   <a class="btn btn-primary" id="pd-open" href="{{ pub.url }}" target="_blank" rel="noopener">Open ↗</a>
   <button type="button" class="btn btn-secondary pd-copy" id="pd-copy-link" data-copy="{{ pub.url }}">Copy link</button>
   {% endif %}
+  {# "Ask Agnes" (spec §5.7): the companion page, the same link the reader
+     menu offers, under the same guard (router: `ask_url`). Same tab. #}
+  {% if ask_url %}
+  <a class="btn btn-secondary" id="pd-ask" href="{{ ask_url }}">Ask {{ instance_brand_short or 'Agnes' }}</a>
+  {% endif %}
   {% if can_manage and pub.status == 'trashed' %}
   <button type="button" class="btn btn-primary" id="pd-restore" data-pd-restore>Restore from trash</button>
   {% endif %}
@@ -466,6 +483,9 @@
       {% if pub.url %}
       <a class="btn btn-primary btn-sm" href="{{ pub.url }}" target="_blank" rel="noopener">Open ↗</a>
       <button type="button" class="btn btn-secondary btn-sm pd-copy" data-copy="{{ pub.url }}">Copy link</button>
+      {% endif %}
+      {% if ask_url %}
+      <a class="btn btn-secondary btn-sm" href="{{ ask_url }}">Ask {{ instance_brand_short or 'Agnes' }}</a>
       {% endif %}
       {% if can_manage and pub.status == 'trashed' %}
       <button type="button" class="btn btn-primary btn-sm" data-pd-restore>Restore from trash</button>
@@ -898,10 +918,18 @@
 {% if can_manage and pub.status != 'trashed' %}
 {% set _pres_label = {'off': 'Presentation off', 'available': 'Present from the menu',
                       'start': 'Opens as a presentation'}[pub.presentation or 'available'] %}
+{# The status line's menu clause: "off" wins over a count (an off menu's
+   per-item state is moot), then how many of the configurable shortcuts are
+   currently hidden — 0 says nothing, same "only the exception is worth a
+   word" rule the rest of this rail's status lines follow. #}
+{% set _hidden_count = (reader_menu_items | rejectattr('checked') | list) | length %}
+{% set _menu_status =
+     ' · menu off' if not pub.reader_menu else
+     ((' · ' ~ _hidden_count ~ ' shortcut' ~ ('s' if _hidden_count != 1 else '') ~ ' hidden') if _hidden_count else '') %}
 {{ detail.section_open('For readers', icon='play', id='pd-readers', collapse='artifact-readers',
-     status=_pres_label ~ (" · author's slides" if author_slides else '')) }}
+     status=_pres_label ~ (" · author's slides" if author_slides else '') ~ _menu_status) }}
   <p class="pd-note">What a reader sees when they open this document — whether it plays as a
-    slide presentation, and whether the small reader menu (comment, versions, copy-link) shows.</p>
+    slide presentation, whether the document menu shows, and which of its shortcuts you choose to show.</p>
   {# Where the slides come from (router: `author_slides`, None = unknown). #}
   {% if author_slides %}
   <p class="pd-note" id="pd-slides-source"><strong>Slides by the author.</strong> This document marks
@@ -921,9 +949,58 @@
          {'value': 'off', 'label': 'Off'},
          {'value': 'available', 'label': 'Available from the menu'},
          {'value': 'start', 'label': 'Open as a presentation'}]) }}
-    {{ ds.drawer_checkbox(id='pd-reader-menu', label='Reader menu', checked=pub.reader_menu,
-         hint='A small menu on the document with comment, versions and copy-link actions.') }}
+    {{ ds.drawer_checkbox(id='pd-reader-menu', label='Show document menu', checked=pub.reader_menu,
+         hint='A small menu on the document: copy link, comment, versions, present and more.') }}
     {{ ds.button('Save', variant='primary', size='sm', id='pd-save-readers') }}
+  </div>
+  {# Menu shortcuts (deny-list — `src/artifacts/reader_menu.py`): what to show
+     is discoverability only, never access control, hence the note below and
+     the "Show all" escape hatch — nothing here can make a hidden shortcut's
+     URL unreachable. Disabled as a WHOLE fieldset (not per checkbox) while
+     the master toggle is off: the browser cascades `disabled` to every
+     descendant control by itself, so a re-check of the master needs no JS
+     to restore each item's own disabled state. #}
+  <fieldset class="pd-menu-items" id="pd-menu-items"{{ ' disabled' if not pub.reader_menu else '' }}>
+    <legend>Menu shortcuts</legend>
+    {% for _group in ['primary', 'read', 'ai', 'footer'] %}
+    {% set _group_items = reader_menu_items | selectattr('group', 'equalto', _group) | list %}
+    {% if _group_items %}
+    <div class="pd-menu-items__group">
+      <p class="pd-menu-items__group-label">{{ _group_items[0].group_label }}</p>
+      {% for item in _group_items %}
+      {{ ds.drawer_checkbox(id=item.id, label=item.label, checked=item.checked, hint=item.hint,
+           klass='pd-menu-items__item', attrs='data-menu-item="' ~ item.key ~ '"') }}
+      {% endfor %}
+    </div>
+    {% endif %}
+    {% endfor %}
+  </fieldset>
+  <p class="pd-note pd-menu-items__note">Hiding a shortcut does not restrict access through its URL.
+    {{ ds.button('Show all', variant='ghost', size='sm', klass='btn-link', id='pd-menu-items-show-all') }}</p>
+{{ detail.section_close() }}
+{% endif %}
+
+{# ── Ask Agnes (phase 2, spec §5.2) ───────────────────────────────────────
+   Manage-only, like For readers, and rendered ONLY while the instance
+   switch `artifacts.chat.enabled` is on (router: `artifact_chat_switch`) —
+   absent from the markup, never hidden with CSS, so a dark instance shows
+   no control that would only answer `artifact_chat_disabled`. The agent
+   picker lists the viewer's OWN agents (a pin must be one the setting user
+   owns) plus the current pin by name when it is another editor's. Saved
+   through the same `PATCH /api/artifacts/{id}`, each field only when it
+   changed (js/artifacts.js). #}
+{% if can_manage and pub.status != 'trashed' and artifact_chat_switch %}
+{{ detail.section_open('Ask ' ~ (instance_brand_short or 'Agnes'), icon='chat', id='pd-chat', collapse='artifact-chat',
+     status=('On' if pub.chat_enabled else 'Off')) }}
+  <p class="pd-note">A companion chat beside the document, grounded in what the reader sees. Turning it on
+    adds “Ask {{ instance_brand_short or 'Agnes' }}” to the reader menu and to this page.</p>
+  <div class="pd-form-row">
+    {{ ds.drawer_checkbox(id='pd-chat-enabled', label='Ask ' ~ (instance_brand_short or 'Agnes') ~ ' on this document',
+         checked=pub.chat_enabled,
+         hint='Readers can ask questions about the document, side by side with it.') }}
+    {{ ds.drawer_select(id='pd-chat-agent', label='Agent', selected=(pub.chat_agent_id or ''), options=chat_agent_options,
+         hint='Optional. A pinned agent lends only its instructions — each reader chats with their own access, never the agent owner’s. Only agents you own are listed.') }}
+    {{ ds.button('Save', variant='primary', size='sm', id='pd-save-chat') }}
   </div>
 {{ detail.section_close() }}
 {% endif %}

@@ -161,6 +161,7 @@ from src.models.telemetry import (
 )
 from src.models.user_journey import UserJourneyState
 from src.models.vault import SystemSecret
+from src.models.web_journeys import WebJourneySample
 
 __all__ = [
     "AccessPolicyRevision",
@@ -325,4 +326,5 @@ __all__ = [
     "UserWorkdir",
     "VerificationEvidence",
     "ViewOwnership",
+    "WebJourneySample",
 ]

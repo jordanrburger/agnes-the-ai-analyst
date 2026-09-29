@@ -959,9 +959,16 @@ _ARTIFACTS_EDITABLE_USAGE_TELEMETRY_KEYS: frozenset[str] = frozenset(
     {"enabled", "endpoint", "scope", "include_identity", "events"}
 )
 
+#: "Ask Agnes" in artifacts (spec 2026-09-27 §5.2): the instance switch that
+#: gates the whole feature. Read per call in
+#: `app/instance_config.py::artifact_chat_enabled()` — no restart needed.
+#: Not a `Switch` row: the `artifacts` section is locked, so its on/off knobs
+#: are plain sub-keys here, like `usage_telemetry.enabled`.
+_ARTIFACTS_EDITABLE_CHAT_KEYS: frozenset[str] = frozenset({"enabled"})
+
 #: The top-level keys `_validate_artifacts_section` allows under `artifacts`.
 _ARTIFACTS_EDITABLE_TOP_KEYS: frozenset[str] = frozenset(
-    {"code_review", "status_bars", "expiry_reminders", "usage_telemetry"}
+    {"code_review", "status_bars", "expiry_reminders", "usage_telemetry", "chat"}
 )
 
 
@@ -990,8 +997,9 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             status_code=422,
             detail=(
                 f"artifacts.{unknown[0]} cannot be changed here; only artifacts.code_review.model, "
-                "artifacts.status_bars.*, artifacts.expiry_reminders.* and artifacts.usage_telemetry.* are "
-                "editable at runtime. The rest of artifacts is set in instance.yaml or by the deployment."
+                "artifacts.status_bars.*, artifacts.expiry_reminders.*, artifacts.usage_telemetry.* and "
+                "artifacts.chat.enabled are editable at runtime. The rest of artifacts is set in "
+                "instance.yaml or by the deployment."
             ),
         )
     if "code_review" in patch:
@@ -1104,6 +1112,19 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             raise HTTPException(status_code=422, detail="artifacts.usage_telemetry.include_identity must be a boolean")
         if "events" in telemetry and not isinstance(telemetry["events"], bool):
             raise HTTPException(status_code=422, detail="artifacts.usage_telemetry.events must be a boolean")
+    if "chat" in patch:
+        chat = patch["chat"]
+        # Same null-replaces-the-subtree hazard as code_review/status_bars above.
+        if not isinstance(chat, dict):
+            raise HTTPException(status_code=422, detail="artifacts.chat must be an object")
+        extra = sorted(k for k in chat if k not in _ARTIFACTS_EDITABLE_CHAT_KEYS)
+        if extra:
+            raise HTTPException(
+                status_code=422,
+                detail=f"artifacts.chat.{extra[0]} cannot be changed here; only artifacts.chat.enabled is.",
+            )
+        if "enabled" in chat and not isinstance(chat["enabled"], bool):
+            raise HTTPException(status_code=422, detail="artifacts.chat.enabled must be a boolean")
 
 
 def _probe_artifacts_code_review_model(sections: dict[str, dict[str, Any]], user: dict) -> None:
@@ -1840,6 +1861,13 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # secrets are never written here: `_validate_support_section` refuses
     # them and they live in the vault (`/api/admin/support-secrets`).
     "support",
+    # `retention` carries the opt-in retention-sweep windows
+    # (`retention.<trail>_days`, `src/audit_retention.py`). Only
+    # `web_journeys_days` is declared in `_KNOWN_FIELDS` (so the panel
+    # renders that one field); the sweep's other trails stay
+    # instance.yaml/env-only, unrendered here, same as before this section
+    # existed — declaring one field does not require declaring its siblings.
+    "retention",
     # `artifacts` is editable for `code_review.model` and `status_bars.*` —
     # see `_PARTIALLY_EDITABLE_LOCKED_SECTIONS` below for why its locked
     # switch stays locked.
@@ -1859,7 +1887,8 @@ _PARTIALLY_EDITABLE_LOCKED_SECTIONS: dict[str, str] = {
         "artifacts.status_bars.* (the reader-host status bars), "
         "artifacts.expiry_reminders.* (the expiry-reminder default and enforcement) and "
         "artifacts.usage_telemetry.* (workspace usage telemetry config; its auth "
-        "headers are a separate vault secret); the artifacts switch "
+        "headers are a separate vault secret) and artifacts.chat.enabled (the "
+        "Ask Agnes instance switch); the artifacts switch "
         "stays locked and _validate_artifacts_section refuses everything else"
     ),
 }
@@ -1881,6 +1910,7 @@ _PARTIAL_SECTION_LEAVES: dict[str, tuple[tuple[str, ...], ...]] = {
         ("usage_telemetry", "scope"),
         ("usage_telemetry", "include_identity"),
         ("usage_telemetry", "events"),
+        ("chat", "enabled"),
     ),
 }
 
@@ -2044,7 +2074,8 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "sharepoint": "live",  # matches its switch — no other known key under this section
     "acl_sync": "live",  # matches both switches under it (guarantee_mode/max_stale_hours)
     "extraction": "live",  # schedule/timeout_s (and the crawler/anonymization keys) are read per call; the on/off state lives on the `sharepoint` switch
-    "artifacts": "live",  # its editable leaves, code_review.model (read per review job via review_config() -> artifacts_config() -> get_value()), status_bars.* (read per reader-host request in _status_tail), expiry_reminders.* (read per call via artifacts_config() in ArtifactsService.effective_reminder_days) and usage_telemetry.* (read per send in src/artifacts/usage_telemetry.py's _resolve_send_target()), apply without a restart; _validate_artifacts_section refuses every restart-bound key (enabled/host/object_store)
+    "artifacts": "live",  # its editable leaves, code_review.model (read per review job via review_config() -> artifacts_config() -> get_value()), status_bars.* (read per reader-host request in _status_tail), expiry_reminders.* (read per call via artifacts_config() in ArtifactsService.effective_reminder_days) and usage_telemetry.* (read per send in src/artifacts/usage_telemetry.py's _resolve_send_target()) and chat.enabled (read per call via app/instance_config.py's artifact_chat_enabled()), apply without a restart; _validate_artifacts_section refuses every restart-bound key (enabled/host/object_store)
+    "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     # --- restart: something under the section is built once at boot and
     # never rebuilt from a later save.
     "session_analysis": "restart",  # the scheduler calls build_jobs() ONCE before its loop (services/scheduler/__main__.py::run), so a save that flips `enabled` or changes `interval_minutes` registers no job row until the scheduler restarts. The drivers themselves DO read the config per invocation, which is why "Run now" on /admin/session-analysis works immediately after a save
@@ -2344,6 +2375,17 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         # per-SECTION statement and stays as it is — conservative, never
         # under-claiming — so the honest per-KEY answer lives in the hint the
         # operator reads next to the input.
+        "companion_copy_stale_after_seconds": {
+            "kind": "int",
+            "default": 1800,
+            "hint": (
+                "Ask Agnes in artifacts: when a companion conversation is copied into "
+                "a full chat and no session status was ever published for it, an "
+                "unanswered question younger than this many seconds counts as an "
+                "answer still being written (the copy is refused with companion_busy); "
+                "older, it is taken as abandoned and copied. Read per call."
+            ),
+        },
         "concurrency_per_user": {
             "kind": "int",
             "default": _chat_config_default("concurrency_per_user"),
@@ -2436,6 +2478,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "The retry job is registered when the scheduler starts, so a change here, or "
                 "turning the mirror on for the first time, is retried on the new footing only "
                 "after a scheduler restart. Overridden by AGNES_SUPPORT_RETRY_INTERVAL."
+            ),
+        },
+    },
+    # Only `web_journeys_days` is declared here; the other opt-in retention
+    # windows (sync_history_days, llm_usage_days, ...) predate this section
+    # and stay instance.yaml/env-only — undeclared, so the form does not
+    # render them, exactly as before "retention" became an editable section.
+    "retention": {
+        "web_journeys_days": {
+            "kind": "int",
+            "default": 90,
+            "hint": (
+                "How many days to keep web_journey_samples rows (client-measured "
+                "web-chat journey timings, #2951) before the daily retention-prune "
+                "sweep deletes them. 0 = keep forever. Read fresh by the sweep, so a "
+                "save applies at the next run without a restart."
             ),
         },
     },
@@ -2554,6 +2612,25 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "hint": (
                         "The live event stream (read/version/comment/sharing/lifecycle/refresh). "
                         "The daily summary is always sent while `enabled` is on, independent of this."
+                    ),
+                },
+            },
+        },
+        "chat": {
+            "kind": "object",
+            "hint": (
+                "Ask Agnes in artifacts: a companion chat a reader opens from the reader "
+                "menu, grounded in the artifact. The instance switch for the whole feature; "
+                "each artifact is then opted in by its Editors."
+            ),
+            "fields": {
+                "enabled": {
+                    "kind": "bool",
+                    "default": False,
+                    "hint": (
+                        "Off by default. Turning this on lets Editors enable the chat per "
+                        "artifact; with it off every per-artifact chat setting is refused. "
+                        "Read per call, so a save applies immediately."
                     ),
                 },
             },
@@ -3061,6 +3138,39 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "builder is the supported path. Both POST handlers carry the gate "
                 "too, so a stale external button gets a redirect home rather than "
                 "a silent publish."
+            ),
+        },
+        "chat_stream_block_sealing": {
+            "kind": "bool",
+            "default": _flag_default("features", "chat_stream_block_sealing", True),
+            "hint": (
+                "How the web chat paints a streaming answer. ON (default): a "
+                "closed markdown block is rendered once and kept; each tick "
+                "re-renders only the open tail, so a long answer costs linear "
+                "work and the finished part of the bubble is never rebuilt. OFF: "
+                "the pre-existing painter, which re-renders the whole answer on "
+                "every tick — a kill switch in case a streamed answer renders "
+                "wrongly under sealing. Same sanitizing renderer either way, and "
+                "the finished bubble is always repainted whole at the end of the "
+                "turn. Stamped on the page by the /chat route: a flip reaches "
+                "every chat opened after the save without a restart; an open tab "
+                "keeps the painter it loaded with until it reloads."
+            ),
+        },
+        "web_journey_metrics": {
+            "kind": "bool",
+            "default": _flag_default("features", "web_journey_metrics", True),
+            "hint": (
+                "Whether the web chat measures four client-side journeys "
+                "(chat_load, chat_new, chat_open, chat_first_token) and posts "
+                "their timings to POST /api/telemetry/web-journeys — no "
+                "content, no user id. ON by default. Stamped on the /chat "
+                "page gated by BOTH this switch and the app-state backend "
+                "being Postgres (the ingest route and its storage are "
+                "PG-only), so the JS sends nothing on a DuckDB instance even "
+                "with the switch on. Off hides the client-side measurement "
+                "only; the admin read (GET /api/admin/telemetry/web-journeys) "
+                "keeps serving whatever was already recorded."
             ),
         },
         "onboarding_enabled": {
@@ -14447,15 +14557,18 @@ async def run_retention_prune(
     user: dict = Depends(require_admin),
 ):
     """Trigger the opt-in retention sweep for ``sync_history``,
-    ``llm_usage``, ``agent_scope_snapshots``, and ``llm_calls``.
+    ``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``, and
+    ``web_journeys``.
 
     Wraps :func:`src.audit_retention.run_retention_sweep`. The scheduler
     service hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as
     ``run-audit-prune``); admins can also run it on demand.
 
     Every trail's window comes from ``retention.<trail>_days`` in
-    ``instance.yaml`` and defaults to 0 (keep forever) — nothing is pruned
-    until an admin explicitly sets a window. ``audit_log`` has its own
+    ``instance.yaml``. It defaults to 0 (keep forever) — nothing is pruned
+    until an admin explicitly sets a window — except ``web_journeys``, which
+    defaults to 90 days: its rows hold only timings, never content or a
+    user id, so a bounded default is the safer one. ``audit_log`` has its own
     standalone job (``run-audit-prune`` above, unchanged); ``usage_events``
     keeps its own standalone job (``POST /api/admin/usage/prune``) — see
     ``src/audit_retention.py``'s module docstring for why those two aren't
@@ -14469,6 +14582,7 @@ async def run_retention_prune(
         get_llm_calls_retention_days,
         get_llm_usage_retention_days,
         get_sync_history_retention_days,
+        get_web_journey_retention_days,
     )
     from src.audit_retention import run_retention_sweep
 
@@ -14478,6 +14592,7 @@ async def run_retention_prune(
         "agent_scope_snapshots": get_agent_scope_snapshots_retention_days(),
         "llm_calls": get_llm_calls_retention_days(),
         "chat_feedback": get_chat_feedback_retention_days(),
+        "web_journeys": get_web_journey_retention_days(),
     }
     result = run_retention_sweep(windows)
 

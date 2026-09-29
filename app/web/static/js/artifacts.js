@@ -869,8 +869,28 @@
     }
 
     // For readers — what a reader sees on the document itself: presentation
-    // mode and the reader menu. Same PATCH endpoint as Lifecycle, its own
-    // Save (fix round: moved out of Lifecycle and People & access, 2026-09-26).
+    // mode, the document menu, and which of the menu's shortcuts show. Same
+    // PATCH endpoint as Lifecycle, its own Save (fix round: moved out of
+    // Lifecycle and People & access, 2026-09-26; Menu shortcuts fieldset
+    // added 2026-09-28).
+    const menuItemsFieldset = $("pd-menu-items");
+    const readerMenuBox = $("pd-reader-menu");
+    // The master checkbox toggles the fieldset's own `disabled` rather than
+    // each checkbox's: the browser cascades that to every control inside it
+    // and remembers each one's checked state on its own, so re-enabling
+    // never needs JS to restore anything.
+    if (readerMenuBox && menuItemsFieldset) {
+      readerMenuBox.addEventListener("change", function () {
+        menuItemsFieldset.disabled = !readerMenuBox.checked;
+      });
+    }
+    const showAllBtn = $("pd-menu-items-show-all");
+    if (showAllBtn && menuItemsFieldset) {
+      // Client-side only — nothing is saved until the Save click below.
+      showAllBtn.addEventListener("click", function () {
+        menuItemsFieldset.querySelectorAll("[data-menu-item]").forEach(function (box) { box.checked = true; });
+      });
+    }
     const saveReadersBtn = $("pd-save-readers");
     if (saveReadersBtn) saveReadersBtn.addEventListener("click", async function () {
       setBusy(saveReadersBtn, true, "Saving…");
@@ -878,14 +898,51 @@
         const body = {};
         const presentationSelect = $("pd-presentation");
         if (presentationSelect) body.presentation = presentationSelect.value;
-        const readerMenuBox = $("pd-reader-menu");
         if (readerMenuBox) body.reader_menu = readerMenuBox.checked;
+        // The deny-list (`reader_menu_hidden`): every declared shortcut
+        // whose checkbox is unchecked, in the fieldset's own (canonical)
+        // order — always sent alongside `reader_menu` so unchecking a
+        // shortcut without touching the master still saves.
+        if (menuItemsFieldset) {
+          body.reader_menu_hidden = Array.from(menuItemsFieldset.querySelectorAll("[data-menu-item]"))
+            .filter(function (box) { return !box.checked; })
+            .map(function (box) { return box.getAttribute("data-menu-item"); });
+        }
         const res = await patchJSON(base, body);
         if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not save")); return; }
         toast("success", "Saved");
         await reload();
       } finally {
         setBusy(saveReadersBtn, false, "Save");
+      }
+    });
+
+    // Ask Agnes (spec §5.2) — the opt-in and the pinned agent, saved through
+    // the same PATCH, each ONLY when it changed: re-sending another editor's
+    // pin would be refused (403 chat_agent_not_owned), and the block is
+    // rendered only while the instance switch is on, so nothing here runs
+    // on a dark instance.
+    const saveChatBtn = $("pd-save-chat");
+    const chatEnabledBox = $("pd-chat-enabled");
+    const chatAgentSelect = $("pd-chat-agent");
+    const chatEnabledInitial = chatEnabledBox ? chatEnabledBox.checked : false;
+    const chatAgentInitial = chatAgentSelect ? chatAgentSelect.value : "";
+    if (saveChatBtn) saveChatBtn.addEventListener("click", async function () {
+      setBusy(saveChatBtn, true, "Saving…");
+      try {
+        const body = {};
+        if (chatEnabledBox && chatEnabledBox.checked !== chatEnabledInitial) body.chat_enabled = chatEnabledBox.checked;
+        if (chatAgentSelect && chatAgentSelect.value !== chatAgentInitial) {
+          // "" is the None option: an explicit null clears the pin.
+          body.chat_agent_id = chatAgentSelect.value === "" ? null : chatAgentSelect.value;
+        }
+        if (Object.keys(body).length === 0) { toast("success", "Nothing to save"); return; }
+        const res = await patchJSON(base, body);
+        if (!res.ok) { await window.alertModal(await errorMessage(res, "Could not save")); return; }
+        toast("success", "Saved");
+        await reload();
+      } finally {
+        setBusy(saveChatBtn, false, "Save");
       }
     });
 
