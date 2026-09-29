@@ -1575,6 +1575,20 @@
             ],
             "title": "Reader Menu"
           },
+          "reader_menu_hidden": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Menu Hidden"
+          },
           "summary": {
             "anyOf": [
               {
@@ -2348,6 +2362,20 @@
             ],
             "title": "Reader Menu"
           },
+          "reader_menu_hidden": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Menu Hidden"
+          },
           "readership_enabled": {
             "anyOf": [
               {
@@ -3101,6 +3129,20 @@
             ],
             "title": "Reader Menu"
           },
+          "reader_menu_hidden": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Menu Hidden"
+          },
           "readership_enabled": {
             "anyOf": [
               {
@@ -3721,6 +3763,20 @@
               }
             ],
             "title": "Reader Menu"
+          },
+          "reader_menu_hidden": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Menu Hidden"
           },
           "readership_enabled": {
             "anyOf": [
@@ -20098,6 +20154,20 @@
               }
             ],
             "title": "Reader Menu"
+          },
+          "reader_menu_hidden": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Menu Hidden"
           },
           "readership_enabled": {
             "anyOf": [

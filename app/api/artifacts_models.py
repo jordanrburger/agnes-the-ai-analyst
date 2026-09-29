@@ -127,6 +127,7 @@ class ArtifactOut(ArtifactReaderUrls):
     comments_open: bool | None = None
     comments_visible: bool | None = None
     reader_menu: bool | None = None
+    reader_menu_hidden: list[str] | None = None
     design_system_ref: str | None = None
     data_mode: str | None = None
     data_identity_user_id: str | None = None
