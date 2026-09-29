@@ -3944,12 +3944,24 @@ html[data-ui-layout="rail"] .rail-overflow {
        (see the note on `.rail-getstarted-panel` below); these two were simply
        never given it — the account menu because its column rule predates the
        bar, the `?` because it is new. */
-    html[data-ui-layout="rail"] .rail-help-panel,
+    /* The account menu hangs off its row's RIGHT edge: the account is the
+       last thing in the foot's row, so growing leftward keeps it on screen. */
     html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-panel {
         bottom: auto;
         top: calc(100% + 8px);
         left: auto;
         right: 0;
+    }
+    /* Help hangs off its row's LEFT edge. In this bar the foot's rows sit at
+       the start of their line — Help first, at x≈8 — so a panel anchored to
+       the row's right edge stood 130px off the left of the viewport (found by
+       walking the 1000px layout: the menu opened and nothing was there). */
+    html[data-ui-layout="rail"] .rail-help-panel {
+        bottom: auto;
+        top: calc(100% + 8px);
+        left: 0;
+        right: auto;
+        max-width: calc(100vw - 16px);
     }
 
     /* The onboarding card rides inside .rail-collapsible now (it closes the
@@ -3964,14 +3976,43 @@ html[data-ui-layout="rail"] .rail-overflow {
        launcher's RIGHT edge (opening leftward) since the compact icon button
        sits at the right end of the bar — a left-anchored 280px panel would run
        off the viewport. */
+    /* Left-anchored for the same reason as the Help menu above: the setup
+       and Getting started rows sit near the start of the foot's line, and a
+       right-anchored 280px panel fell off the viewport's left edge. */
     html[data-ui-layout="rail"] .rail-getstarted-panel {
         bottom: auto;
         top: calc(100% + 8px);
-        left: auto;
-        right: 0;
+        left: 0;
+        right: auto;
         width: 280px;
+        max-width: calc(100vw - 16px);
     }
 }
+
+/* ── Phones: the foot's panels become bottom sheets ─────────────────────
+   Below ~600px the bar wraps onto two lines and its rows land wherever the
+   wrap puts them, so a panel hung off a row's edge — left or right — runs
+   off the viewport on one side or the other (measured at 375px: the account
+   menu at x=-54, the setup panel 20px past the right edge). Pinning the
+   sheet to the viewport instead of the row is the one geometry that fits
+   every wrap. Fixed, full width less a gutter, sitting on the bottom edge;
+   tall content scrolls inside. */
+@media (max-width: 600px) {
+    html[data-ui-layout="rail"] .rail-help-panel,
+    html[data-ui-layout="rail"] .rail-getstarted-panel,
+    html[data-ui-layout="rail"] .rail-user-menu .app-user-menu-panel {
+        position: fixed;
+        top: auto;
+        bottom: 8px;
+        left: 8px;
+        right: 8px;
+        width: auto;
+        max-width: none;
+        max-height: 70vh;
+        overflow-y: auto;
+    }
+}
+
 
 
 
