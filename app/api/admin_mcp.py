@@ -1449,7 +1449,9 @@ def _oauth_redirect_uri() -> str:
     if not base:
         raise HTTPException(
             status_code=409,
-            detail="server.public_url is not configured — required to build the OAuth redirect_uri",
+            detail="no public URL is configured for this server — required to build the OAuth "
+            "redirect_uri. Set one at /admin/server-config (Server config, server.public_url), "
+            "then retry.",
         )
     return f"{base}/api/mcp/oauth-client/callback"
 

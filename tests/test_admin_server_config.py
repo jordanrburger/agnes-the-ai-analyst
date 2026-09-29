@@ -619,6 +619,120 @@ class TestPostServerConfigChatSection:
         assert resp.status_code == 422, resp.text
 
 
+class TestPostServerConfigServerSection:
+    """`server.public_url` — the field the outbound MCP OAuth connect flow's
+    own 409 names but an admin previously had no UI path to set. `server` is
+    an existing danger section (it also carries `hostname`/`host`, which can
+    break the inbound OAuth login callback), so every save here needs
+    `confirm_danger` — this field rides that existing gate rather than
+    carving out an exception, which is arguably correct on its own merits:
+    a wrong value here also affects an OAuth redirect target."""
+
+    def test_post_server_section_without_confirmation_rejected(self, seeded_app):
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"server": {"public_url": "https://data.acme.com"}}},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 400
+        assert "confirm_danger" in resp.json()["detail"]
+
+    def test_admin_can_set_public_url(self, seeded_app, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+
+        resp = c.post(
+            "/api/admin/server-config",
+            json={
+                "sections": {"server": {"public_url": "https://data.acme.com"}},
+                "confirm_danger": True,
+            },
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+
+        saved = yaml.safe_load((tmp_path / "state" / "instance.yaml").read_text())
+        assert saved["server"]["public_url"] == "https://data.acme.com"
+
+        # And the runtime resolves it fresh, no restart needed to READ it —
+        # the "restart" classification on this section is about the ONE
+        # snapshotted consumer (the Slack dispatcher), not this one.
+        import app.instance_config as ic
+
+        ic.reset_cache()
+        try:
+            assert ic.get_public_url() == "https://data.acme.com"
+        finally:
+            ic.reset_cache()
+
+    def test_clearing_public_url_is_accepted(self, seeded_app, tmp_path, monkeypatch):
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        state = tmp_path / "state"
+        state.mkdir(parents=True, exist_ok=True)
+        (state / "instance.yaml").write_text(yaml.dump({"server": {"public_url": "https://old.example.com"}}))
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"server": {"public_url": ""}}, "confirm_danger": True},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+        saved = yaml.safe_load((state / "instance.yaml").read_text())
+        assert saved["server"]["public_url"] == ""
+
+    @pytest.mark.parametrize(
+        "bad_url",
+        [
+            "not-a-url",
+            "data.acme.com",  # no scheme
+            "ftp://data.acme.com",  # wrong scheme
+            "javascript:alert(1)",
+        ],
+    )
+    def test_a_malformed_public_url_is_refused_rather_than_stored(self, seeded_app, tmp_path, monkeypatch, bad_url):
+        """Deliberately NOT the SSRF gate (`_validate_url_not_private`) —
+        nothing server-side dials this URL, it is only ever embedded in a
+        redirect target or a link shown to a user. This is a plain format
+        check so a typo fails loudly at save time instead of silently
+        breaking the OAuth connect flow's redirect_uri later."""
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"server": {"public_url": bad_url}}, "confirm_danger": True},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 422, resp.text
+        assert "server.public_url" in resp.json()["detail"]
+        assert not (tmp_path / "state" / "instance.yaml").exists()
+
+    def test_a_private_host_public_url_is_accepted(self, seeded_app, tmp_path, monkeypatch):
+        """The opposite of the SSRF-guarded fields' test above — confirms
+        this field is deliberately NOT in that gate. An internal reverse
+        proxy address is a legitimate public_url (the instance may only be
+        reachable on a private network), and nothing here ever dials it."""
+        monkeypatch.setenv("DATA_DIR", str(tmp_path))
+        (tmp_path / "state").mkdir(parents=True, exist_ok=True)
+        c = seeded_app["client"]
+        token = seeded_app["admin_token"]
+
+        resp = c.post(
+            "/api/admin/server-config",
+            json={"sections": {"server": {"public_url": "http://10.0.0.5:8000"}}, "confirm_danger": True},
+            headers=_auth(token),
+        )
+        assert resp.status_code == 200, resp.text
+
+
 class TestPostServerConfigAuditLog:
     def test_save_writes_audit_entry_with_sanitized_diff(self, seeded_app, tmp_path, monkeypatch):
         """Each save = one audit_log row tagged instance_config.update with

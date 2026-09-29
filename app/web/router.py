@@ -11313,6 +11313,11 @@ async def admin_mcp_source_detail_page(
         # (mirrors me_connections_page's own admin-viewer special-case for
         # this one code, minus the cross-page link since we're already here).
         connect_error = "no OAuth client is registered for this source yet — register one below, then reconnect"
+    elif error_code == "public_url_unset":
+        # Same reasoning, for the other admin-fixable code: server.public_url
+        # is now a real field in /admin/server-config (server section) rather
+        # than a YAML key only server file access could reach.
+        connect_error = "no public URL is configured for this server — set one at /admin/server-config, then reconnect"
     else:
         connect_error = CONNECT_ERROR_MESSAGES.get(error_code, CONNECT_ERROR_FALLBACK) if error_code else ""
     ctx = _build_context(

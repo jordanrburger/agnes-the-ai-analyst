@@ -423,6 +423,38 @@ def _validate_ai_section(sections: dict[str, dict[str, Any]]) -> None:
     )
 
 
+def _validate_server_section(sections: dict[str, dict[str, Any]]) -> None:
+    """Refuse a ``server.public_url`` that isn't an absolute http(s) URL.
+
+    Deliberately NOT run through ``_validate_urls_in_patch``/
+    ``_validate_url_not_private``: that gate is for a URL the SERVER later
+    dials out to (Keboola's stack_url, a Databricks host) — the real SSRF
+    shape. Nothing here ever fetches ``public_url``; it is only ever embedded
+    in a redirect target sent to a third-party OAuth authorization server, or
+    a link shown to a signed-in user, so a private/internal host is not the
+    risk. A malformed one is: it silently breaks the outbound MCP OAuth
+    connect flow's redirect_uri (``_oauth_redirect_uri()``) with no signal at
+    save time otherwise, and the operator who set it may have no server file
+    access to notice from the resulting 409.
+
+    Clearing the field is always allowed — an empty value degrades to the
+    documented root-relative fallback (``get_public_url()``), same as unset.
+    """
+    server = sections.get("server")
+    if not isinstance(server, dict) or "public_url" not in server:
+        return
+    value = server.get("public_url")
+    if not isinstance(value, str) or not value.strip():
+        return
+    parsed = _urlparse(value)
+    if parsed.scheme not in ("http", "https") or not parsed.netloc:
+        raise HTTPException(
+            status_code=422,
+            detail="server.public_url must be an absolute URL with an http:// or https:// scheme "
+            "(e.g. https://data.acme.com), or empty to unset",
+        )
+
+
 def _pinned_endpoint(path: tuple[str, ...]) -> str | None:
     """The value the deployment pins ``path`` to, or ``None`` when it is not
     pinned (#2515).
@@ -3709,7 +3741,22 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
         # Cosmetic only; rarely missing.
     },
     "server": {
-        # TLS / hostname knobs are mostly env-side; nothing to surface here.
+        # TLS / hostname knobs are mostly env-side. public_url is the one
+        # exception with nothing else to derive it from: Terraform never sets
+        # PUBLIC_URL, and it isn't part of the guided setup chain either, so
+        # an admin without server file access previously had no way to supply
+        # it — the exact requirement the outbound MCP OAuth connect flow's
+        # own 409 (`_oauth_redirect_uri()`) names but can't be acted on.
+        "public_url": {
+            "kind": "string",
+            "hint": (
+                "Absolute base URL of this instance (e.g. https://data.acme.com). "
+                "Needed for the MCP catalog's OAuth 'Connect' flow to build a "
+                "redirect_uri, Slack deep links, and artifact/data-app links where "
+                "there is no inbound request to derive the host from. Empty → those "
+                "degrade to a root-relative path or fail with a named 409, per surface."
+            ),
+        },
     },
     "auth": {
         "allowed_domain": {
@@ -5469,6 +5516,10 @@ async def update_server_config(
     # skipping for a field this request cannot write anyway.
     _validate_endpoint_locks_in_patch(request.sections)
     _validate_ai_section(request.sections)
+
+    # server.public_url: format only, not the SSRF gate below — see the
+    # function docstring for why this field isn't URL-bearing in that sense.
+    _validate_server_section(request.sections)
 
     # SSRF protection — same gate the /configure wizard applies to
     # keboola_url, but here it covers any URL-bearing field reachable via
