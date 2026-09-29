@@ -398,10 +398,63 @@ function _sanitizeFragment(root) {
   return root;
 }
 
-function renderMarkdownSafe(text) {
+// ---------- SVG chart fences ----------------------------------------------
+// A chart reaches the reader as raw inline <svg> in the answer (see the
+// containment rule in chat.css). A model that has just written the SVG by
+// hand reads it as code, though, and fences it — ```svg — and a fence renders
+// as a code block: the reader got the chart's markup where the chart should
+// be. Observed on a live instance on both charts of one answer, with the
+// prompt's Charts section in force.
+//
+// So in an ANSWER (renderAnswerMarkdown — plans, tool results and quotes keep
+// the plain renderer) a fence whose body is one SVG document renders as that
+// document. marked emits it verbatim, exactly as it emits a raw inline <svg>,
+// and renderMarkdownSafe's sanitizer walks it afterwards: a fenced chart gets
+// no trust an unfenced one does not already have. `xml` and `html` count too
+// when the body is nothing but the document — matplotlib's file opens with an
+// XML prolog, which is what makes a model call it xml. Anything else — a
+// document still streaming in, markup with prose or wrappers around it,
+// another language — stays a code block.
+// ── svg fence helpers ──
+// tests/test_chat_answer_provenance_and_charts.py runs this block under node
+// with the vendored marked, so it may reach for `marked` but not the DOM.
+const _SVG_FENCE_LANGS = new Set(["svg", "xml", "html"]);
+// An optional XML prolog, doctype and leading comments (matplotlib writes all
+// three), then one <svg>…</svg> with nothing after it.
+const _SVG_FENCE_DOC_RE =
+  /^\s*(?:<\?xml[^>]*\?>\s*)?(?:<!DOCTYPE[^>]*>\s*)?(?:<!--[\s\S]*?-->\s*)*(<svg\b[\s\S]*<\/svg>)\s*$/i;
+
+/** The SVG document a fenced code block holds, or null when it holds anything
+ *  else. `infostring` is the fence's info string (`svg`, `xml title=…`). */
+function svgFenceDocument(infostring, body) {
+  const lang = String(infostring || "").trim().split(/\s+/)[0].toLowerCase();
+  if (!_SVG_FENCE_LANGS.has(lang)) return null;
+  const m = _SVG_FENCE_DOC_RE.exec(String(body || ""));
+  return m ? m[1] : null;
+}
+
+let _answerParseOptions = null;
+/** `marked.parse` options that render an SVG fence as its picture. Per call,
+ *  not `marked.use`: every other renderMarkdownSafe caller keeps showing a
+ *  fence as code. Built on first use rather than at module evaluation, so it
+ *  never depends on when the vendored marked script ran. */
+function answerParseOptions() {
+  if (_answerParseOptions) return _answerParseOptions;
+  const renderer = new marked.Renderer();
+  const renderCode = renderer.code.bind(renderer);
+  renderer.code = (body, infostring, escaped) => {
+    const svg = svgFenceDocument(infostring, body);
+    return svg === null ? renderCode(body, infostring, escaped) : svg + "\n";
+  };
+  _answerParseOptions = { renderer };
+  return _answerParseOptions;
+}
+// ── end svg fence helpers ──
+
+function renderMarkdownSafe(text, parseOptions) {
   const tpl = document.createElement("template");
   // Parsing into a <template> is inert: no network fetches, no handler firing.
-  tpl.innerHTML = marked.parse(text || "");
+  tpl.innerHTML = marked.parse(text || "", parseOptions);
   _sanitizeFragment(tpl.content);
   // AFTER the sanitizer on purpose: the icon pass builds its <svg><use>
   // nodes itself from allowlisted names (see chat_icons.js), so it can add
@@ -2869,10 +2922,11 @@ function _clearNextActions() {
 }
 
 /** The one way answer markdown reaches the DOM: both wire-format trailers
- *  removed, then sanitized. Streaming and both final render paths go through
- *  here so a fence can never reach the screen from one path and not another. */
+ *  removed, SVG fences drawn as charts, then sanitized. Streaming and both
+ *  final render paths go through here so a fence can never reach the screen
+ *  from one path and not another. */
 function renderAnswerMarkdown(content) {
-  return renderMarkdownSafe(stripNextActionsFence(stripSourcesFence(content)));
+  return renderMarkdownSafe(stripNextActionsFence(stripSourcesFence(content)), answerParseOptions());
 }
 
 /** The answer text `renderAnswerMarkdown` actually paints: the same two

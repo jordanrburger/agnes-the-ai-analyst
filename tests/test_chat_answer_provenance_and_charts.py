@@ -911,6 +911,119 @@ def test_the_scheme_allowlist_rejects_a_data_uri_image():
     assert https_ok is True and relative_ok is True, "ordinary image sources must still work"
 
 
+# A hand-written chart the way a live answer carried it: fenced as ```svg, so
+# the reader saw its markup instead of the chart. The asterisks matter — as a
+# markdown paragraph, "zář*" … "* září" would turn into emphasis.
+_FENCED_CHART = (
+    '<svg viewBox="0 0 960 300" width="960" height="300" xmlns="http://www.w3.org/2000/svg">\n'
+    '<text x="20" y="24" font-weight="bold">Revenue per open day</text>\n'
+    '<polyline points="70,179 172,106 275,104" fill="none" stroke="#8a5a2b"/>\n'
+    '<text x="890" y="260">zář*</text>\n'
+    '<text x="60" y="285" fill="#777">* září jen do 26. 9.</text>\n'
+    "</svg>"
+)
+
+
+def _svg_fence_helpers() -> str:
+    block = re.search(r"// ── svg fence helpers ──.*?// ── end svg fence helpers ──", _read(CHAT_JS), re.DOTALL)
+    assert block, "the svg fence helper block moved — re-point this guard"
+    return block.group(0)
+
+
+def _render_answer(md: str, *, answer: bool = True) -> str:
+    """Parse ``md`` the way ``renderAnswerMarkdown`` hands it to marked (or,
+    with ``answer=False``, the way every other ``renderMarkdownSafe`` caller
+    does), running the shipped helper block — not a copy of it."""
+    node = _node()
+    opts = "answerParseOptions()" if answer else "undefined"
+    script = (
+        f"const marked = require({json.dumps(str(MARKED_JS.resolve()))});\n"
+        + _svg_fence_helpers()
+        + f"\nprocess.stdout.write(marked.parse({json.dumps(md)}, {opts}));\n"
+    )
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, f"node failed:\n{out.stderr}"
+    return out.stdout
+
+
+def test_a_fenced_svg_chart_renders_as_the_chart():
+    """The chart channel is raw inline ``<svg>``, but a model that wrote the SVG
+    by hand reads it as code and fences it. The fence must not cost the reader
+    the chart: the document comes out verbatim, top-level (which is what the
+    ``.msg-body > svg`` containment rule targets), and the rest of the answer
+    still renders as markdown."""
+    html = _render_answer(f"```svg\n{_FENCED_CHART}\n```\n\n## Závěr\n\nSíť roste.\n")
+    assert "<pre>" not in html and "language-svg" not in html, "the chart still renders as a code block"
+    assert html.startswith('<svg viewBox="0 0 960 300"'), "the chart must be a top-level block"
+    assert '<text x="60" y="285" fill="#777">* září jen do 26. 9.</text>' in html, (
+        "the chart's text must come through untouched — no markdown emphasis inside it"
+    )
+    assert "<h2>Závěr</h2>" in html, "the answer after the chart must still render"
+
+
+def test_a_matplotlib_file_fenced_as_xml_renders_without_its_prolog():
+    """matplotlib's file opens with an XML prolog, a doctype and a comment —
+    which is what makes a model fence it as ``xml``. Only the ``<svg>`` goes
+    into the page."""
+    svg_file = (
+        '<?xml version="1.0" encoding="utf-8" standalone="no"?>\n'
+        '<!DOCTYPE svg PUBLIC "-//W3C//DTD SVG 1.1//EN"\n'
+        '  "http://www.w3.org/Graphics/SVG/1.1/DTD/svg11.dtd">\n'
+        "<!-- Created with matplotlib -->\n"
+        '<svg xmlns="http://www.w3.org/2000/svg" width="460pt" height="200pt" viewBox="0 0 460 200">\n'
+        ' <g id="figure_1"><text x="20" y="30">Q1</text></g>\n'
+        "</svg>\n"
+    )
+    html = _render_answer(f"```xml\n{svg_file}```\n")
+    assert "<pre>" not in html
+    assert html.startswith('<svg xmlns="http://www.w3.org/2000/svg"'), "the prolog must not reach the page"
+    assert '<text x="20" y="30">Q1</text>' in html
+
+
+@pytest.mark.parametrize(
+    "fence",
+    [
+        pytest.param("```python\nprint('<svg></svg>')\n```\n", id="another-language"),
+        pytest.param('```svg\n<svg viewBox="0 0 10 10">\n<text>half</text>\n', id="still-streaming"),
+        pytest.param('```svg\n<svg viewBox="0 0 10 10"></svg>\nand a note\n```\n', id="prose-after-the-document"),
+        pytest.param('```html\n<div><svg viewBox="0 0 10 10"></svg></div>\n```\n', id="markup-around-it"),
+    ],
+)
+def test_a_fence_that_is_not_one_svg_document_stays_code(fence):
+    """Only a body that IS one SVG document renders. A half-streamed one stays
+    code until its ``</svg>`` arrives; anything else is code the author meant
+    to show."""
+    html = _render_answer(fence)
+    assert html.startswith("<pre><code"), f"expected a code block, got:\n{html}"
+
+
+def test_only_answers_render_svg_fences():
+    """Plans, tool results and quotes go through ``renderMarkdownSafe`` with no
+    parse options, and keep showing a fence as code — the chart rule is about
+    what an answer means, not a global change to marked."""
+    html = _render_answer(f"```svg\n{_FENCED_CHART}\n```\n", answer=False)
+    assert 'class="language-svg"' in html
+    chat = _read(CHAT_JS)
+    assert "marked.use(" not in chat and "marked.setOptions(" not in chat, (
+        "the svg fence renderer must be per call — a global one reaches every renderMarkdownSafe caller"
+    )
+
+
+def test_a_fenced_chart_goes_through_the_same_sanitizer_as_an_unfenced_one():
+    """The document leaves marked as raw markup, so it must land in
+    ``renderMarkdownSafe``'s inert template BEFORE the sanitizer walks it —
+    a fenced chart gets no trust an unfenced one does not have."""
+    chat = _read(CHAT_JS)
+    fn = re.search(r"function renderMarkdownSafe\(text, parseOptions\) \{.*?\n\}\n", chat, re.DOTALL)
+    assert fn, "renderMarkdownSafe no longer takes parse options — re-point this guard"
+    body = fn.group(0)
+    parse_at = body.find('tpl.innerHTML = marked.parse(text || "", parseOptions);')
+    sanitize_at = body.find("_sanitizeFragment(tpl.content);")
+    assert 0 <= parse_at < sanitize_at, "the parsed answer must be sanitized after marked emits it"
+    answer = re.search(r"function renderAnswerMarkdown\(content\) \{.*?\n\}\n", chat, re.DOTALL)
+    assert answer and "answerParseOptions()" in answer.group(0), "answers must render svg fences"
+
+
 def test_a_tool_call_row_with_no_tool_name_is_skipped_not_rendered_as_undefined():
     """The only `tool_calls` a persisted message ever actually carries on the
     live agent path are manager.py's cancelled/interrupted markers

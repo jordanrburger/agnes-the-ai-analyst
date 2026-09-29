@@ -590,6 +590,27 @@ SCENARIOS: dict[str, list[dict]] = {
         _text("All 22 steps ran. Final answer: the number you were looking for is 42."),
         {"type": "finish"},
     ],
+    # A hand-drawn chart fenced as ```svg — what a model does after its
+    # matplotlib import fails and it writes the SVG itself. The chart channel
+    # is raw inline <svg>, but the fence must still come out as the chart, not
+    # its markup; streamed in pieces so the half-written fence is on screen
+    # for a while (it stays code until its </svg> arrives).
+    "svgchart": [
+        _text("Revenue per open day held up until August:\n\n```svg\n"),
+        _text('<svg viewBox="0 0 960 300" width="960" height="300" xmlns="http://www.w3.org/2000/svg">\n'),
+        _text('<text x="20" y="24" font-family="sans-serif" font-size="17" font-weight="bold">'),
+        _text("Revenue per open day (thousand CZK)</text>\n"),
+        _text('<line x1="60" y1="240" x2="920" y2="240" stroke="#999"/>\n'),
+        _text('<polyline points="70,179 172,106 275,104 377,113 480,120 582,166 685,72 787,200 890,150" '),
+        _text('fill="none" stroke="#8a5a2b" stroke-width="3"/>\n'),
+        _text('<g font-family="sans-serif" font-size="12" fill="#555" text-anchor="middle">'),
+        _text('<text x="70" y="260">Jan</text><text x="685" y="260">Jul</text>'),
+        _text('<text x="787" y="260">Aug</text><text x="890" y="260">Sep*</text></g>\n'),
+        _text('<text x="60" y="285" font-family="sans-serif" font-size="11" fill="#777">'),
+        _text("* September up to the 26th</text>\n</svg>\n```\n\n"),
+        _text("## Conclusion\n\nAugust was the weakest month; September is recovering.\n"),
+        {"type": "finish"},
+    ],
     # An AskUserQuestion round-trip. The engine parks the question on the
     # approval channel (`tool-approval-request` on a call named
     # AskUserQuestion) and the provider turns it into Agnes's own question
