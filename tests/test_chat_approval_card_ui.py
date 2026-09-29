@@ -726,11 +726,11 @@ def test_live_data_changes_are_said_by_query_name_and_the_sql_is_listed():
         "comparable": True,
         "added": ["new_one"],
         "removed": ["gone"],
-        "changed": ["churn"],
+        "changed": [{"name": "churn", "sql": True, "description": False, "max_rows": None}],
         "queries": [
-            {"name": "revenue", "sql": "SELECT 1", "sql_truncated": False},
-            {"name": "churn", "sql": "SELECT 2", "sql_truncated": True},
-            {"name": "new_one", "sql": "SELECT 9", "sql_truncated": False},
+            {"name": "revenue", "sql": "SELECT 1", "sql_truncated": False, "max_rows": 10, "description": "Revenue"},
+            {"name": "churn", "sql": "SELECT 2", "sql_truncated": True, "max_rows": 5000, "description": None},
+            {"name": "new_one", "sql": "SELECT 9", "sql_truncated": False, "max_rows": 50000, "description": None},
         ],
         "queries_omitted": 0,
     }
@@ -772,7 +772,8 @@ def test_live_data_changes_are_said_by_query_name_and_the_sql_is_listed():
     )
     assert res["none"]["liveDataNote"] is None and res["none"]["queries"] == []
     assert res["diff"]["liveDataNote"] == (
-        "Changes live data: adds the query new_one; removes gone; changes churn. The version carries 3 queries; the current one has 3."
+        "Changes live data: adds the query new_one; removes gone; changes churn (SQL changed). "
+        "The version carries 3 queries; the current one has 3."
     )
     assert res["same"]["liveDataNote"] == "Live data is unchanged: the same 3 queries as the current version."
     assert res["adds"]["liveDataNote"] == "Adds live data: 2 queries (a, b); the current version has none."
@@ -788,10 +789,53 @@ def test_live_data_changes_are_said_by_query_name_and_the_sql_is_listed():
         "May change live data: this version carries no queries and the current version's could not be checked — review before allowing."
     )
     assert res["diff"]["queries"] == [
-        {"name": "revenue", "sql": "SELECT 1", "truncated": False},
-        {"name": "churn", "sql": "SELECT 2", "truncated": True},
-        {"name": "new_one", "sql": "SELECT 9", "truncated": False},
+        {"name": "revenue", "sql": "SELECT 1", "truncated": False, "limit": "Up to 10 rows", "description": "Revenue"},
+        {"name": "churn", "sql": "SELECT 2", "truncated": True, "limit": "Up to 5,000 rows", "description": None},
+        {"name": "new_one", "sql": "SELECT 9", "truncated": False, "limit": "Up to 50,000 rows", "description": None},
     ]
+
+
+def test_a_changed_row_limit_or_description_is_said_per_query():
+    """A query whose SQL is the same but whose row limit or description
+    changed is a change (Devin round 3): the sentence says which field,
+    with the limit's old and new value."""
+    base = {
+        "submitted": 2,
+        "current": 2,
+        "comparable": True,
+        "added": [],
+        "removed": [],
+        "queries": [],
+        "queries_omitted": 0,
+    }
+    res = _describe(
+        {
+            "limit": _version(
+                live_data={
+                    **base,
+                    "changed": [
+                        {"name": "revenue", "sql": False, "description": False, "max_rows": {"from": 10, "to": 50000}}
+                    ],
+                }
+            ),
+            "all": _version(
+                live_data={
+                    **base,
+                    "changed": [
+                        {"name": "churn", "sql": True, "description": True, "max_rows": {"from": 5000, "to": 50}},
+                        {"name": "revenue", "sql": False, "description": True, "max_rows": None},
+                    ],
+                }
+            ),
+        }
+    )
+    assert res["limit"]["liveDataNote"] == (
+        "Changes live data: changes revenue (row limit 10 → 50,000). The version carries 2 queries; the current one has 2."
+    )
+    assert res["all"]["liveDataNote"] == (
+        "Changes live data: changes churn (SQL changed, description changed, row limit 5,000 → 50) and revenue "
+        "(description changed). The version carries 2 queries; the current one has 2."
+    )
 
 
 def test_the_design_system_reference_is_said_with_what_it_replaces_or_clears():
@@ -823,7 +867,15 @@ def test_render_puts_query_names_and_sql_in_text_nodes():
             "added": [hostile],
             "removed": [],
             "changed": [],
-            "queries": [{"name": hostile, "sql": "SELECT '" + hostile + "'", "sql_truncated": True}],
+            "queries": [
+                {
+                    "name": hostile,
+                    "sql": "SELECT '" + hostile + "'",
+                    "sql_truncated": True,
+                    "max_rows": 500,
+                    "description": "About " + hostile,
+                }
+            ],
             "queries_omitted": 2,
         },
         design_system={"new": hostile, "current": None, "changed": True},
@@ -847,6 +899,7 @@ def test_render_puts_query_names_and_sql_in_text_nodes():
     assert any(s.startswith("Adds live data: 1 query (") for s in res["strings"])
     assert any(s.startswith("Design system: ") and hostile in s for s in res["strings"])
     assert "2 more queries are not shown here." in res["strings"]
+    assert "Up to 500 rows" in res["strings"] and ("About " + hostile) in res["strings"]
     assert "The query is longer than shown here; the rest cannot be previewed." in res["strings"]
     for cls in (
         "cloud-chat-approval-preview-queries",

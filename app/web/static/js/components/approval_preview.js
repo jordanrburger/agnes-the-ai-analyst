@@ -140,6 +140,32 @@
     return shown.join(", ") + (list.length > MAX_NAMES ? ", …" : "");
   }
 
+  function formatRows(n) {
+    return isInt(n) && n > 0 ? n.toLocaleString("en-US") : null;
+  }
+
+  /** One changed query, with WHAT changed: the server compares every
+   *  published field (SQL, description, row limit), so a version that only
+   *  raises a limit is a change and is said as one. */
+  function changedQuery(entry) {
+    if (typeof entry === "string") { return entry; }
+    if (!entry || typeof entry !== "object" || typeof entry.name !== "string") { return null; }
+    var what = [];
+    if (entry.sql === true) { what.push("SQL changed"); }
+    if (entry.description === true) { what.push("description changed"); }
+    var limit = entry.max_rows && typeof entry.max_rows === "object" ? entry.max_rows : null;
+    if (limit && (formatRows(limit.from) || formatRows(limit.to))) {
+      what.push("row limit " + (formatRows(limit.from) || "?") + " \u2192 " + (formatRows(limit.to) || "?"));
+    }
+    return entry.name + (what.length ? " (" + what.join(", ") + ")" : "");
+  }
+
+  function changedNames(list) {
+    if (!Array.isArray(list)) { return ""; }
+    var shown = list.slice(0, MAX_NAMES).map(changedQuery).filter(Boolean);
+    return shown.join(" and ") + (list.length > MAX_NAMES ? " and \u2026" : "");
+  }
+
   /** What the version does to live data, in one sentence, from the
    *  server's by-name comparison with the head's bundle. When that
    *  comparison could not be made the card says so and asks for a look —
@@ -174,7 +200,7 @@
     var parts = [];
     if (added.length) { parts.push("adds " + (added.length === 1 ? "the query " : "the queries ") + names(added)); }
     if (removed.length) { parts.push("removes " + names(removed)); }
-    if (changed.length) { parts.push("changes " + names(changed)); }
+    if (changed.length) { parts.push("changes " + changedNames(changed)); }
     return "Changes live data: " + parts.join("; ") + ". The version carries " +
       formatCount(submitted, "query", "queries") + "; the current one has " + current + ".";
   }
@@ -192,7 +218,14 @@
     var list = ld && Array.isArray(ld.queries) ? ld.queries : [];
     return list.filter(function (q) { return q && typeof q === "object" && typeof q.name === "string"; })
       .map(function (q) {
-        return { name: q.name, sql: typeof q.sql === "string" ? q.sql : "", truncated: q.sql_truncated === true };
+        var rows = formatRows(q.max_rows);
+        return {
+          name: q.name,
+          sql: typeof q.sql === "string" ? q.sql : "",
+          truncated: q.sql_truncated === true,
+          limit: rows ? "Up to " + rows + " rows" : null,
+          description: typeof q.description === "string" && q.description ? q.description : null,
+        };
       });
   }
 
@@ -385,6 +418,8 @@
       d.queries.forEach(function (q) {
         var block = el(doc, "div", prefix + "-query");
         block.appendChild(el(doc, "h5", prefix + "-query-name", q.name));
+        if (q.description) { block.appendChild(el(doc, "p", prefix + "-meta", q.description)); }
+        if (q.limit) { block.appendChild(el(doc, "p", prefix + "-meta", q.limit)); }
         var sql = el(doc, "pre", prefix + "-plain");
         sql.appendChild(el(doc, "code", null, q.sql));
         block.appendChild(sql);

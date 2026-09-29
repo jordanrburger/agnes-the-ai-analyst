@@ -9,8 +9,10 @@
   source — with its title, quoted passage, note and a compact what-changes
   line for a version, and keeps the raw arguments behind a "Technical
   details" disclosure. A version also says what it does to live data (queries
-  added, removed or changed by name against the current version, with each
-  submitted query's SQL listed; "review before allowing" when the current
+  added, removed or changed by name against the current version — a changed
+  SQL, description or row limit each said as such, with the limit's old and
+  new value — and each submitted query's SQL, description and row limit
+  listed; "review before allowing" when the current
   bundle cannot be checked) and to the design system (a reference replaced,
   added, or cleared by omitting it), and a Markdown update over an HTML-only
   version is sized against its HTML page rather than reported as 0 B. The header copy reads "Nothing is posted
@@ -32,12 +34,13 @@
 - **A written comment says where it landed.** `POST /api/artifacts/{id}/comments`
   and `.../replies` (and the `artifact_comment` / `artifact_comment_reply`
   tools, `agnes artifact comment`) return `artifact_title` and `url` — the
-  review page opened on the new thread (`/p/<share>/review?v=N#rv-thread-<id>`,
-  which the review page now honours) — so the agent confirms "Your comment is
-  on [<title>](<url>) (version 1)" instead of a bare thread id. A saved link to
-  a version an Editor has since deleted no longer answers 404: the review page
-  sends the reader to the current version's page with the thread still
-  focused.
+  review page opened on the new thread (`/p/<share>/review#rv-thread-<id>`,
+  which the review page now honours; the current version's page, never an
+  older one — the page's composer posts to the current version whatever it
+  shows) — so the agent confirms "Your comment is on [<title>](<url>)
+  (version 1)" instead of a bare thread id. A review link naming a version an
+  Editor has since deleted no longer answers 404: the review page sends the
+  reader to the current version's page with the thread still focused.
 - **The `artifact-discuss` persona writes for the document's readers**: short
   title, conclusion first, numbers with unit and period, sources in words with
   a link by title, no ids, tool names, query names, "Drafted with Agnes"

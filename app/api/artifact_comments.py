@@ -165,7 +165,7 @@ def create_comment(body: CommentCreate, ctx: Any = Depends(_require_read), svc: 
     return {
         **_with_mine(thread, human_id(user)),
         "artifact_title": pub.get("title"),
-        "url": svc.comment_url(pub, thread["id"], thread.get("version_number")),
+        "url": svc.comment_url(pub, thread["id"]),
     }
 
 
@@ -198,19 +198,13 @@ def reply_to_thread(
     log_safe(
         user_id=human_id(user), action="artifact.comment.reply", resource=pub["id"], params={"thread_id": thread_id}
     )
-    # The thread's version, so the link opens the review page on the version
-    # the thread is about (a passage comment is anchored to one). The reply
-    # already proved the thread visible to this caller.
-    try:
-        version = svc.get_comment(actor=_actor(user, level=level), artifact_id=pub["id"], thread_id=thread_id).get(
-            "version_number"
-        )
-    except ArtifactError:
-        version = None
+    # Where it landed: the head's review page focused on the thread (the
+    # composer there posts to the head, so the link never opens an older
+    # version). The reply already proved the thread visible to this caller.
     return {
         **reply,
         "artifact_title": pub.get("title"),
-        "url": svc.comment_url(pub, thread_id, version),
+        "url": svc.comment_url(pub, thread_id),
     }
 
 

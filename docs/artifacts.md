@@ -1225,17 +1225,20 @@ everyone else comments. Two kinds of comment, one object:
   sends, e.g. its complete suggested text or a long structured reply.
 
 The created thread (and a created reply) also carries `artifact_title` and
-`url` — the review page opened on that thread,
-`https://<reader host>/p/<share_id>/review?v=N#rv-thread-<id>`, a fragment
-the review page focuses once the threads have loaded — so whoever posted it
+`url` — the HEAD's review page opened on that thread,
+`https://<reader host>/p/<share_id>/review#rv-thread-<id>`, a fragment the
+review page focuses once the threads have loaded (every thread is listed
+there; an older version's is badged with its number) — so whoever posted it
 (the CLI, an MCP tool, the chat agent) can say WHICH document it landed on,
-by title and link, rather than by a thread id (#2983). The link outlives its
-version: only OPEN PASSAGE comments pin a version against deletion, so an
-Editor may delete the version a document comment names; `/review?v=N` for a
-version that is no longer live then redirects (302) to the head's review
-page, and browsers carry the `#rv-thread-<id>` fragment across a redirect
-whose Location has none, so the thread — still listed there, badged with
-its version — stays focused.
+by title and link, rather than by a thread id (#2983). Deliberately not
+`?v=<the thread's version>`: the review page's composer posts to the head
+whatever version its frame shows, so a link opening an older version would
+have readers comment on a version they were not looking at. A stale
+`/review?v=N` (a hand-made link, or one saved while the link still carried
+the version) for a version that is no longer live — only OPEN PASSAGE
+comments pin a version against deletion — redirects (302) to the head's
+review page, and browsers carry the `#rv-thread-<id>` fragment across a
+redirect whose Location has none, so the thread stays focused.
 
 The loop:
 
@@ -1855,12 +1858,18 @@ run would refuse anything the preview cuts — and a cut is still said
 also says what it does to **live data** and the **design system**, because
 both are published with it and the truncated raw `command` hides them after
 a long body: the submitted `queries` are compared BY NAME with the head's
-`queries.json` (read through the service's store as the same principal) —
-"adds the query x; removes y; changes z", "Removes live data: …" when
+`queries.json` (read through the service's store as the same principal), a
+same-named query over every field `_shape` publishes — SQL, description,
+`max_rows` (normalised as stored: SQL stripped, the limit defaulted) — with
+what changed said per query ("changes revenue (row limit 10 → 50,000)",
+"SQL changed", "description changed"), so a version that only raises a limit
+never reads as unchanged — "adds the query x; removes y; changes z (SQL
+changed)", "Removes live data: …" when
 `queries` is omitted over a head that has some (an omitted bundle publishes a
 version without one), and each submitted query's SQL is listed under the
 card, bounded (`QUERY_SQL_MAX_CHARS`, at most `LIVE_DATA_MAX_QUERIES` listed,
-the rest counted). When the head's bundle cannot be read the card does not
+the rest counted, each with its description and "Up to N rows"). When the
+head's bundle cannot be read the card does not
 guess: "could not be compared — review before allowing". `design_system` is
 compared with the artifact's `design_system_ref` and an omitted reference
 over a branded artifact is said as clearing it. A Markdown update over an

@@ -241,23 +241,28 @@ def reader_urls_for(artifact: dict, config: dict) -> dict:
     }
 
 
-def comment_url_for(artifact: dict, config: dict, thread_id: str, version: int | None) -> str | None:
+def comment_url_for(artifact: dict, config: dict, thread_id: str) -> str | None:
     """The most direct link to one comment thread that actually resolves:
-    the review page of the version it is about, focused on the thread
-    (``review.js`` honours the ``#rv-thread-<id>`` fragment once the threads
-    have loaded). Empty for the same reason :func:`reader_urls_for` is.
+    the HEAD's review page, focused on the thread (``review.js`` honours the
+    ``#rv-thread-<id>`` fragment once the threads have loaded; every thread
+    is listed there, an older version's badged with its number). Empty for
+    the same reason :func:`reader_urls_for` is.
+
+    Deliberately NOT ``?v=<the thread's version>``: the review page's
+    composer posts to the head whatever version its frame shows, so a link
+    that opened an older version would have readers comment on a version
+    they were not looking at. And the head's page is the one that outlives
+    a deletion — a version the thread names may be deleted later (only open
+    passage comments pin one); a stale ``?v=N`` link is redirected there.
 
     A write's result carries it so the chat agent can say WHERE the comment
     landed — "thread pct_…, status open" sent a reader looking on the wrong
-    document (#2983). The version may be deleted later (only open passage
-    comments pin one): the review page then redirects ``?v=N`` to the head's
-    page, keeping the fragment, so a saved link still finds the thread.
+    document (#2983).
     """
     base = reader_urls_for(artifact, config).get("url")
     if not base or not thread_id:
         return None
-    query = f"?v={int(version)}" if version is not None else ""
-    return f"{base}/review{query}#rv-thread-{thread_id}"
+    return f"{base}/review#rv-thread-{thread_id}"
 
 
 def _md5(data: bytes) -> str:
@@ -1886,10 +1891,10 @@ class ArtifactsService:
         :func:`reader_urls_for`."""
         return reader_urls_for(artifact, self.config)
 
-    def comment_url(self, artifact: dict, thread_id: str, version: int | None) -> str | None:
+    def comment_url(self, artifact: dict, thread_id: str) -> str | None:
         """The review-page link focused on one thread — see
         :func:`comment_url_for`."""
-        return comment_url_for(artifact, self.config, thread_id, version)
+        return comment_url_for(artifact, self.config, thread_id)
 
     # ------------------------------------------------------------------
     # readership (wave 2 Task 5, spec §3)

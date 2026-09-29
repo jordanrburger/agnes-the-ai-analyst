@@ -2421,11 +2421,12 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
         except NotFound:
             if v is None:
                 raise
-            # A ``?v=N`` that is not live any more: a comment's saved link
-            # (``/review?v=N#rv-thread-<id>``, #2983) names the version it
-            # was made on, and an Editor may delete that version later —
-            # only OPEN PASSAGE comments pin one. The thread is still
-            # listed on the head's review page, so send the reader there;
+            # A ``?v=N`` that is not live any more — a link saved while a
+            # comment's ``url`` still carried ``?v=<its version>`` (#2983;
+            # it now points at the head's page), or any hand-made one —
+            # and an Editor may have deleted that version since (only OPEN
+            # PASSAGE comments pin one). The thread is still listed on the
+            # head's review page, so send the reader there;
             # browsers carry the fragment across a redirect whose Location
             # has none, so the thread stays focused. Nothing is recorded
             # for the number asked for.

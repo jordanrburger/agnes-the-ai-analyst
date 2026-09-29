@@ -83,13 +83,14 @@ def test_the_review_page_does_not_record_a_hidden_proposal(reader_client, reader
 
 
 def test_a_comment_link_to_a_deleted_version_lands_on_the_head_review_page(reader_client, reader_state, reads):
-    """A document comment's link is ``/review?v=N#rv-thread-<id>`` (the
-    version it was made on); an Editor may later delete that version — only
-    OPEN PASSAGE comments pin one — and the saved link used to 404 although
-    the thread is still listed. The reader host now redirects to the head's
-    review page (no ``v``); browsers carry the ``#rv-thread-…`` fragment
-    across a redirect whose Location has none, so the thread is still
-    focused. A live version keeps its own page."""
+    """A comment's link used to be ``/review?v=N#rv-thread-<id>`` (the
+    version it was made on; it is now the head's page); an Editor may later
+    delete that version — only OPEN PASSAGE comments pin one — and such a
+    saved link used to 404 although the thread is still listed. The reader
+    host now redirects a stale ``?v=N`` to the head's review page (no ``v``);
+    browsers carry the ``#rv-thread-…`` fragment across a redirect whose
+    Location has none, so the thread is still focused. A live version keeps
+    its own page."""
     from tests.artifacts.reader_fixtures import make_version
 
     reader_state["repo"].versions.append(make_version(2))

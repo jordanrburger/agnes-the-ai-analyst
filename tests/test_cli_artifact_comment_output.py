@@ -40,13 +40,13 @@ def test_comment_prints_the_artifact_title_and_link(monkeypatch):
         "kind": "document",
         "version_number": 1,
         "artifact_title": "Infra cost review",
-        "url": "https://hub.example.com/p/S1/review?v=1#rv-thread-pct_1",
+        "url": "https://hub.example.com/p/S1/review#rv-thread-pct_1",
     }
     monkeypatch.setattr("cli.commands.artifact.api_post", lambda path, json: _fake_resp(201, created))
     result = CliRunner().invoke(app, ["artifact", "comment", "A1", "--body", "Looks right."])
     assert result.exit_code == 0, result.output
     assert "document comment pct_1 on v1 on 'Infra cost review' — open" in result.output
-    assert "https://hub.example.com/p/S1/review?v=1#rv-thread-pct_1" in result.output
+    assert "https://hub.example.com/p/S1/review#rv-thread-pct_1" in result.output
 
 
 def test_reply_prints_the_artifact_title_and_link(monkeypatch):

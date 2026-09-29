@@ -524,10 +524,12 @@
 
   /* ------------------------------------------------------------ start */
 
-  /* A link straight to one thread: `/review?v=N#rv-thread-<id>` is what a
-     comment's creation result (`url`) and the chat agent's confirmation
-     hand a reader. The threads load after the page, so the browser's own
-     fragment jump finds nothing — focus it here, once, when they are in. */
+  /* A link straight to one thread: `/review#rv-thread-<id>` (the head's
+     page — the composer posts to the head, so the link must not open an
+     older version) is what a comment's creation result (`url`) and the chat
+     agent's confirmation hand a reader. The threads load after the page, so
+     the browser's own fragment jump finds nothing — focus it here, once,
+     when they are in. */
   function focusThreadFromHash() {
     var match = /^#rv-thread-([A-Za-z0-9_-]+)$/.exec(location.hash || "");
     if (!match) { return; }

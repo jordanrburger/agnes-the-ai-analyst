@@ -43,7 +43,8 @@ shown as its source — with its title, the quoted passage, and for a version
 a short line on what changes (a version built on an older number, or a
 document pinned to an earlier version, is said too). A version that adds,
 removes or changes the document's live-data queries says so by query name
-and lists their SQL, and one that changes or clears the design system says
+(a changed row limit or description counts, and is named) and lists their
+SQL, description and row limit, and one that changes or clears the design system says
 that; when the current version's queries cannot be checked, the card asks
 you to review them before allowing. A document you cannot open is named as
 such and gets no link. The raw call

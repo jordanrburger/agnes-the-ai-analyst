@@ -929,7 +929,10 @@ def test_a_new_comment_names_its_artifact_and_links_to_the_thread(client: TestCl
     """The chat agent confirmed "Posted as one document comment on version 1
     — thread pct_…" and the reader looked for it on the wrong document. The
     created thread now carries the artifact's title (author data) and the
-    most direct link that resolves: the review page, focused on the thread."""
+    most direct link that resolves: the review page — the HEAD's, never
+    `?v=<older>`: the page's composer posts to the head whatever version its
+    frame shows, so a link opening an older version would have readers
+    comment on a version they were not looking at — focused on the thread."""
     pid = created_pub["id"]
     made = client.post(
         f"/api/artifacts/{pid}/comments",
@@ -939,7 +942,7 @@ def test_a_new_comment_names_its_artifact_and_links_to_the_thread(client: TestCl
     assert made.status_code == 201, made.text
     thread = made.json()
     assert thread["artifact_title"] == created_pub["title"]
-    assert thread["url"] == f"{created_pub['url']}/review?v=1#rv-thread-{thread['id']}"
+    assert thread["url"] == f"{created_pub['url']}/review#rv-thread-{thread['id']}"
 
     reply = client.post(
         f"/api/artifacts/{pid}/comments/{thread['id']}/replies", json={"body": "here"}, headers=auth_headers
@@ -968,11 +971,9 @@ def test_comment_url_for_needs_a_reader_host():
     from src.artifacts.service import comment_url_for
 
     artifact = {"share_id": "ShareTok_1"}
-    assert comment_url_for(artifact, {"host": "hub.example.com"}, "pct_1", 2) == (
-        "https://hub.example.com/p/ShareTok_1/review?v=2#rv-thread-pct_1"
-    )
-    assert comment_url_for(artifact, {"host": "hub.example.com"}, "pct_1", None) == (
+    assert comment_url_for(artifact, {"host": "hub.example.com"}, "pct_1") == (
         "https://hub.example.com/p/ShareTok_1/review#rv-thread-pct_1"
     )
-    assert comment_url_for(artifact, {}, "pct_1", 2) is None
-    assert comment_url_for({"share_id": ""}, {"host": "h"}, "pct_1", 2) is None
+    assert comment_url_for(artifact, {}, "pct_1") is None
+    assert comment_url_for({"share_id": ""}, {"host": "h"}, "pct_1") is None
+    assert comment_url_for(artifact, {"host": "hub.example.com"}, "") is None

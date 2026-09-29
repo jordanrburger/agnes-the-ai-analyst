@@ -18,6 +18,7 @@ import pytest
 
 from app.artifacts import access
 from app.chat import approval_preview as ap
+from src.artifacts.queries import DEFAULT_MAX_ROWS
 
 ARTIFACT = {
     "id": "B2--MjhbConxTUNw5JPlEF1e",
@@ -1043,9 +1044,16 @@ def test_a_version_that_changes_live_data_says_which_queries_and_shows_their_sql
     svc.store.get_bytes.assert_called_once_with("artifacts/x/v5/queries.json")
     ld = preview["live_data"]
     assert ld["comparable"] is True and ld["submitted"] == 3 and ld["current"] == 3
-    assert ld["added"] == ["new_one"] and ld["removed"] == ["gone"] and ld["changed"] == ["churn"]
+    assert ld["added"] == ["new_one"] and ld["removed"] == ["gone"]
+    assert ld["changed"] == [{"name": "churn", "sql": True, "description": False, "max_rows": None}]
     assert [q["name"] for q in ld["queries"]] == ["revenue", "churn", "new_one"]
-    assert ld["queries"][0] == {"name": "revenue", "sql": "SELECT 1", "sql_truncated": False}
+    assert ld["queries"][0] == {
+        "name": "revenue",
+        "sql": "SELECT 1",
+        "sql_truncated": False,
+        "max_rows": 10,
+        "description": None,
+    }
     assert len(ld["queries"][1]["sql"]) == ap.QUERY_SQL_MAX_CHARS and ld["queries"][1]["sql_truncated"] is True
     assert ld["queries_omitted"] == 0
 
@@ -1083,7 +1091,9 @@ def test_live_data_that_cannot_be_compared_is_flagged_for_review(readable, monke
     ld = submitted["live_data"]
     assert ld["comparable"] is False and ld["current"] is None and ld["submitted"] == 1
     assert ld["added"] == [] and ld["removed"] == [] and ld["changed"] == []
-    assert ld["queries"] == [{"name": "a", "sql": "SELECT 1", "sql_truncated": False}]
+    assert ld["queries"] == [
+        {"name": "a", "sql": "SELECT 1", "sql_truncated": False, "max_rows": DEFAULT_MAX_ROWS, "description": None}
+    ]
     # A head that HAS a bundle we cannot read, and a submission without one:
     # that may be a removal, and must be said as unverifiable.
     omitted = ap.build_artifact_preview(
@@ -1165,3 +1175,45 @@ def test_the_design_system_reference_is_compared_with_the_artifacts_current_one(
     monkeypatch.setattr(access, "effective_level", lambda user, artifact: None)
     assert _preview({"design_system": "acme@1"}) == {"new": "acme@1", "current": None, "changed": None}
     assert _preview({}) is None
+
+
+def test_a_changed_row_limit_or_description_is_a_change_and_is_said_per_query(readable, monkeypatch):
+    """`max_rows` caps what the live-data reader returns and `description`
+    is published with the query: a version that changes only those must
+    not read as "unchanged" (Devin round 3). The comparison is over every
+    field `_shape` keeps — name, sql (stripped, as it is stored), description,
+    max_rows (defaulted, as it is stored) — and the card is told WHAT
+    changed per query."""
+    repo = MagicMock()
+    repo.get_version.return_value = _head_row(queries_key="artifacts/x/v5/queries.json")
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
+    head_bundle = {
+        "schema": 1,
+        "queries": [
+            {"name": "revenue", "sql": "SELECT 1", "description": "Revenue by month", "max_rows": 10},
+            {"name": "churn", "sql": "SELECT 2", "description": None, "max_rows": DEFAULT_MAX_ROWS},
+            {"name": "same", "sql": "SELECT 3", "description": "d", "max_rows": 50},
+        ],
+    }
+    monkeypatch.setattr("src.artifacts.service.service", lambda: MagicMock(store=_store_with(head_bundle)))
+    preview = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update",
+        {
+            "artifact_id": ARTIFACT["id"],
+            "markdown": "x",
+            "queries": [
+                {"name": "revenue", "sql": "SELECT 1", "description": "Revenue by month", "max_rows": 1000},
+                {"name": "churn", "sql": "  SELECT 2\n", "description": "Now described"},
+                {"name": "same", "sql": "SELECT 3", "description": "d", "max_rows": 50},
+            ],
+        },
+        USER,
+    )
+    ld = preview["live_data"]
+    assert ld["added"] == [] and ld["removed"] == []
+    assert ld["changed"] == [
+        {"name": "churn", "sql": False, "description": True, "max_rows": None},
+        {"name": "revenue", "sql": False, "description": False, "max_rows": {"from": 10, "to": 1000}},
+    ], "surrounding whitespace in sql and an omitted max_rows (the default) are not changes; a limit or text is"
+    assert ld["queries"][1]["max_rows"] == DEFAULT_MAX_ROWS and ld["queries"][1]["description"] == "Now described"
+    assert ld["queries"][1]["sql"] == "SELECT 2", "shown as it will be stored"

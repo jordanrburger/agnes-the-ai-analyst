@@ -268,10 +268,22 @@ def _version_bytes(row: dict | None, fmt: str | None) -> tuple[int | None, str |
     return (html, "html") if isinstance(html, int) else (None, None)
 
 
+#: The fields of a query that are published with it — every one
+#: ``src.artifacts.queries._shape`` keeps. All of them are compared: a
+#: version that changes only a row limit or a description changes what the
+#: live-data reader serves, and must never read as "unchanged".
+_QUERY_FIELDS = ("sql", "description", "max_rows")
+
+
 def _bundle_queries(doc: Any) -> list[dict] | None:
-    """``[{name, sql}]`` from a ``queries.json`` document or a submitted
-    ``queries`` list — entries that are not a named query are skipped;
-    anything that is not a list at all is ``None``."""
+    """``[{name, sql, description, max_rows}]`` from a ``queries.json``
+    document or a submitted ``queries`` list, normalised the way ``_shape``
+    stores them (``sql`` stripped, ``max_rows`` defaulted, ``description``
+    ``None`` when absent) so a stored bundle and a submission compare like
+    for like. Entries that are not a named query are skipped; anything that
+    is not a list at all is ``None``."""
+    from src.artifacts.queries import DEFAULT_MAX_ROWS
+
     items = doc.get("queries") if isinstance(doc, dict) else doc
     if not isinstance(items, list):
         return None
@@ -279,8 +291,31 @@ def _bundle_queries(doc: Any) -> list[dict] | None:
     for item in items:
         if isinstance(item, dict) and isinstance(item.get("name"), str) and item["name"]:
             sql = item.get("sql")
-            out.append({"name": item["name"], "sql": sql if isinstance(sql, str) else ""})
+            description = item.get("description")
+            max_rows = item.get("max_rows", DEFAULT_MAX_ROWS)
+            out.append(
+                {
+                    "name": item["name"],
+                    "sql": sql.strip() if isinstance(sql, str) else "",
+                    "description": description if isinstance(description, str) and description else None,
+                    "max_rows": max_rows if isinstance(max_rows, int) and not isinstance(max_rows, bool) else None,
+                }
+            )
     return out
+
+
+def _query_change(before: dict, after: dict) -> dict | None:
+    """What differs between the head's and the submitted query of one name,
+    per field, or ``None`` when nothing does."""
+    diff = {
+        "name": after["name"],
+        "sql": before["sql"] != after["sql"],
+        "description": before["description"] != after["description"],
+        "max_rows": (
+            {"from": before["max_rows"], "to": after["max_rows"]} if before["max_rows"] != after["max_rows"] else None
+        ),
+    }
+    return diff if diff["sql"] or diff["description"] or diff["max_rows"] else None
 
 
 def _head_queries(row: dict | None) -> list[dict] | None:
@@ -308,7 +343,9 @@ def _live_data(args: dict, head_row: dict | None, readable: bool) -> dict | None
     """What the version does to live data. A submitted ``queries`` list
     REPLACES the version's bundle and an omitted one publishes a version
     with none — so over a head that has queries, omitting them is a removal.
-    Compared by name against the head's bundle when it can be read;
+    Compared by name against the head's bundle when it can be read, and a
+    query of the same name over every published field (``_QUERY_FIELDS``),
+    with what changed said per query;
     otherwise ``comparable`` is false and the client asks for a look rather
     than guessing. ``None`` when there is nothing to say: no queries either
     side, or an unreadable artifact and no queries submitted (the registry
@@ -320,7 +357,7 @@ def _live_data(args: dict, head_row: dict | None, readable: bool) -> dict | None
     if new is None and not readable:
         return None
     comparable = current is not None
-    new_map = {q["name"]: q["sql"] for q in (new or [])}
+    new_map = {q["name"]: q for q in (new or [])}
     out: dict[str, Any] = {
         "submitted": len(new or []),
         "current": len(current) if current is not None else None,
@@ -332,13 +369,22 @@ def _live_data(args: dict, head_row: dict | None, readable: bool) -> dict | None
         "queries_omitted": max(0, len(new or []) - LIVE_DATA_MAX_QUERIES),
     }
     if comparable:
-        cur_map = {q["name"]: q["sql"] for q in current or []}
+        cur_map = {q["name"]: q for q in current or []}
         out["added"] = sorted(n for n in new_map if n not in cur_map)
         out["removed"] = sorted(n for n in cur_map if n not in new_map)
-        out["changed"] = sorted(n for n in new_map if n in cur_map and new_map[n] != cur_map[n])
+        changes = (_query_change(cur_map[n], new_map[n]) for n in sorted(new_map) if n in cur_map)
+        out["changed"] = [c for c in changes if c is not None]
     for q in (new or [])[:LIVE_DATA_MAX_QUERIES]:
         sql, cut = _text(q["sql"], QUERY_SQL_MAX_CHARS)
-        out["queries"].append({"name": q["name"], "sql": sql or "", "sql_truncated": cut})
+        out["queries"].append(
+            {
+                "name": q["name"],
+                "sql": sql or "",
+                "sql_truncated": cut,
+                "max_rows": q["max_rows"],
+                "description": q["description"],
+            }
+        )
     return out
 
 
