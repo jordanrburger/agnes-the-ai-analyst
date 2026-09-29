@@ -52,6 +52,14 @@
     chartField: 200, chartValue: 64, regionImages: 3, imageChars: 2100000, rect: 65535
   };
   var IMAGE_PREFIX = "data:image/png;base64,";
+  /* How long a capture announced by `ask-capture-start` stays acceptable:
+     the helper's SVG rasterisation timeout (5 s) plus a margin. The
+     gesture check happens when the capture STARTS — synchronously inside
+     the click / pointer-up — because a slow capture outlives the
+     activation window and would otherwise be dropped as if the reader had
+     not acted. */
+  var CAPTURE_WINDOW_MS = 6000;
+  var MAX_PENDING_CAPTURES = 8;
   var IMAGE_ERRORS = ["blank", "tainted", "too_large", "failed", "external_refs"];
   var CHART_KINDS = ["chartjs", "echarts", "svg", "canvas"];
   var EXCERPT = 160;
@@ -138,6 +146,7 @@
   }
 
   function readPick(data) {
+    if (data.capture_id !== undefined && typeof data.capture_id !== "string") return null;
     var text = data.text === undefined || data.text === null ? "" : data.text;
     if (!isText(text, CAPS.pickText, true)) return null;
     var query = data.query === undefined ? null : data.query;
@@ -163,6 +172,7 @@
   }
 
   function readRegion(data) {
+    if (data.capture_id !== undefined && typeof data.capture_id !== "string") return null;
     var rect = readRect(data.rect);
     if (!rect) return null;
     var text = data.text === undefined || data.text === null ? "" : data.text;
@@ -253,11 +263,30 @@
        `userActivationState`: true / false / null for unknown); the module's
        default reads `navigator.userActivation` the same way. */
     var probe = typeof opts.readerActing === "function" ? opts.readerActing : null;
+    var now = typeof opts.now === "function" ? opts.now : function () { return Date.now(); };
+    /* Captures the frame announced during a gesture: id -> start time. */
+    var pending = [];
     function acting(replacing) {
       if (!probe) return readerActing(replacing);
       var state = probe();
       if (state === true || state === false) return state;
       return !replacing;
+    }
+    function rememberCapture(id) {
+      var t = now();
+      pending = pending.filter(function (c) { return t - c.at <= CAPTURE_WINDOW_MS && c.id !== id; });
+      pending.push({ id: id, at: t });
+      if (pending.length > MAX_PENDING_CAPTURES) pending.shift();
+    }
+    /* -> true when `id` was announced within the window; consumed either way. */
+    function takeCapture(id) {
+      var t = now();
+      var found = false;
+      pending = pending.filter(function (c) {
+        if (c.id === id) { found = t - c.at <= CAPTURE_WINDOW_MS; return false; }
+        return t - c.at <= CAPTURE_WINDOW_MS;
+      });
+      return found;
     }
     var staged = null;
     var onChange = typeof opts.onChange === "function" ? opts.onChange : function () {};
@@ -277,11 +306,28 @@
          mode, bad shape, over a cap). Staging replaces what was staged. */
       accept: function (data) {
         if (!data || typeof data !== "object") return null;
+        if (data.type === "ask-capture-start") {
+          /* The gesture check for a pick/region happens HERE, at gesture
+             time; the capture's result may arrive seconds later. Only a
+             mode that captures, only while the reader is acting, and —
+             replacing a staged chip — only then too. */
+          if ((mode !== "pick" && mode !== "region") || typeof data.id !== "string" || !data.id || data.id.length > 64) return null;
+          if (!acting(!!staged)) return null;
+          rememberCapture(data.id);
+          return null;
+        }
         var need = KIND_MODE[data.type];
         if (!need || need !== mode) return null;
-        /* Consent: only while the reader is acting; never a swap of a
-           staged chip behind their back. */
-        if (!acting(!!staged)) return null;
+        if (data.type === "ask-select") {
+          /* Consent: only while the reader is acting; never a swap of a
+             staged chip behind their back. */
+          if (!acting(!!staged)) return null;
+        } else if (typeof data.capture_id !== "string" || !takeCapture(data.capture_id)) {
+          /* A pick/region is accepted only with the id of a capture the
+             reader started (announced during their gesture, within the
+             window, not yet used). */
+          return null;
+        }
         var sel = READERS[data.type](data);
         if (!sel) return null;
         staged = sel;
@@ -303,6 +349,7 @@
     payloadOf: payloadOf,
     MODES: MODES.slice(),
     CAPS: CAPS,
-    IMAGE_ERRORS: IMAGE_ERRORS.slice()
+    IMAGE_ERRORS: IMAGE_ERRORS.slice(),
+    CAPTURE_WINDOW_MS: CAPTURE_WINDOW_MS
   };
 })(window);

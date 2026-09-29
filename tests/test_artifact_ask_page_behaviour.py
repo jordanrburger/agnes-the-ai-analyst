@@ -96,6 +96,14 @@ function message(data, over) {
   const ev = Object.assign({ source: frame.contentWindow, origin: 'null', data }, over || {});
   (LISTENERS.message || []).forEach((f) => f(ev));
 }
+/* A pick/region as the frame sends it: `ask-capture-start` during the
+   gesture, then the result with the same capture_id. */
+let CAP = 0;
+function capture(data, over) {
+  const id = 'cap' + (++CAP);
+  message({ type: 'ask-capture-start', id }, over);
+  message(Object.assign({ capture_id: id }, data), over);
+}
 function setMode(v) { IDS['ask-mode'].listeners.change.forEach((f) => f({ target: { name: 'ask-mode', value: v } })); }
 /* The fetch surface the page uses, routed by URL; tests override ROUTES. */
 const ROUTES = { sessions: [], messages: [], openFull: { status: 201, body: { id: 'new1', url: '/chat?session=new1' } },
@@ -261,17 +269,17 @@ def test_a_pick_or_region_is_staged_only_in_its_own_mode_as_a_text_only_chip():
   const region = { type: 'ask-region', rect: { x: 1, y: 2, width: 300, height: 200 }, text: 'Costs stayed flat.',
     queries: ['kpis'], keys: [], images: [png], image_errors: ['blank'] };
   setMode('text');
-  message(pick); message(region);
+  capture(pick); capture(region);
   const whileText = IDS['ask-selection-text'].textContent;
   setMode('pick');
-  message(region);
+  capture(region);
   const regionWhilePick = IDS['ask-selection-text'].textContent;
-  message(pick);
+  capture(pick);
   const picked = { hidden: IDS['ask-selection'].hidden, label: IDS['ask-selection-label'].textContent, text: IDS['ask-selection-text'].textContent };
-  message(Object.assign({}, pick, { text: 'x'.repeat(2001) }));
+  capture(Object.assign({}, pick, { text: 'x'.repeat(2001) }));
   const overCap = IDS['ask-selection-text'].textContent;
   setMode('region');
-  message(region);
+  capture(region);
   const regioned = { label: IDS['ask-selection-label'].textContent, text: IDS['ask-selection-text'].textContent };
   IDS['ask-selection-clear'].click();
   console.log(JSON.stringify({ whileText, regionWhilePick, picked, overCap, regioned, cleared: IDS['ask-selection'].hidden,
@@ -307,7 +315,7 @@ def test_the_chip_shows_the_staged_image_as_a_thumbnail_and_the_full_text_behind
 (async () => {
   await settle(); setMode('pick');
   const png = 'data:image/png;base64,' + 'A'.repeat(40);
-  message({ type: 'ask-pick', text: 'T'.repeat(500), query: null, keys: [], chart: null, image: png, image_error: null, section: '' });
+  capture({ type: 'ask-pick', text: 'T'.repeat(500), query: null, keys: [], chart: null, image: png, image_error: null, section: '' });
   const imgs = IDS['ask-selection-images'].children.map((c) => ({ tag: c.tagName, src: c.src, alt: c.attrs.alt }));
   const more = { hidden: IDS['ask-selection-more'].hidden, label: IDS['ask-selection-more'].textContent };
   const fullHidden = IDS['ask-selection-full'].hidden;
@@ -316,13 +324,16 @@ def test_the_chip_shows_the_staged_image_as_a_thumbnail_and_the_full_text_behind
   IDS['ask-selection-more'].click();
   const collapsed = IDS['ask-selection-full'].hidden;
   navigator.userActivation.isActive = false;
-  message({ type: 'ask-pick', text: 'swapped', query: null, keys: [], chart: null, image: null, image_error: null, section: '' });
+  capture({ type: 'ask-pick', text: 'swapped', query: null, keys: [], chart: null, image: null, image_error: null, section: '' });
   const idleSwap = IDS['ask-selection-text'].textContent.slice(0, 5);
   navigator.userActivation.isActive = true;
-  message({ type: 'ask-pick', text: 'short', query: null, keys: [], chart: null, image: null, image_error: null, section: '' });
+  /* A result without a capture the reader started is refused outright. */
+  message({ type: 'ask-pick', text: 'unannounced', query: null, keys: [], chart: null, image: null, image_error: null, section: '' });
+  const unannounced = IDS['ask-selection-text'].textContent.slice(0, 5);
+  capture({ type: 'ask-pick', text: 'short', query: null, keys: [], chart: null, image: null, image_error: null, section: '' });
   const shortMore = IDS['ask-selection-more'].hidden;
   const shortImgs = IDS['ask-selection-images'].children.length;
-  console.log(JSON.stringify({ imgs, more, fullHidden, expanded, collapsed, idleSwap, shortMore, shortImgs }));
+  console.log(JSON.stringify({ imgs, more, fullHidden, expanded, collapsed, idleSwap, unannounced, shortMore, shortImgs }));
 })();
 """
     )
@@ -330,7 +341,7 @@ def test_the_chip_shows_the_staged_image_as_a_thumbnail_and_the_full_text_behind
     assert out["more"] == {"hidden": False, "label": "Show all"} and out["fullHidden"] is True
     assert out["expanded"] == {"fullHidden": False, "full": 500, "label": "Show less"}
     assert out["collapsed"] is True
-    assert out["idleSwap"] == "TTTTT"
+    assert out["idleSwap"] == "TTTTT" and out["unannounced"] == "TTTTT"
     assert out["shortMore"] is True and out["shortImgs"] == 0
 
 
@@ -340,7 +351,7 @@ def test_a_staged_pick_rides_on_send_with_its_kind_and_image_then_shows_as_a_quo
 (async () => {
   await settle(); setMode('pick');
   const png = 'data:image/png;base64,' + 'A'.repeat(40);
-  message({ type: 'ask-pick', text: 'Plain card', query: null, keys: [], chart: null, image: png, image_error: null, section: '' });
+  capture({ type: 'ask-pick', text: 'Plain card', query: null, keys: [], chart: null, image: png, image_error: null, section: '' });
   IDS['ask-composer'].value = 'What is this?';
   IDS['ask-form'].listeners.submit[0]({ preventDefault() {} });
   await settle();

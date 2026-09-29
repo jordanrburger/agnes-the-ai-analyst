@@ -602,19 +602,31 @@ def test_a_pg_only_uploads_repo_on_duckdb_is_decided_up_front(world, monkeypatch
     assert not world["uploads_dir"].exists()
 
 
-def test_staged_images_can_be_discarded_after_an_undelivered_submit(world):
+def test_staged_images_can_be_discarded_after_an_undelivered_submit_on_both_providers(world):
+    """A discard removes the workspace file, its scoping row AND the hard
+    link a running docker session was given (the exposure happens at
+    staging so the container can open the file the moment the turn
+    starts; a failed submit must not leave that link behind). The engine
+    provider sees nothing afterwards either: no visible name, no part."""
     from app.chat.artifact_selection_rich import discard_staged_images, ground_rich, parse_rich_selection, stage_images
+    from app.chat.sandbox_uploads import pending_turn_uploads, visible_upload_names
 
+    sdir = world["sessions_dir"] / "chat-1"
+    (sdir / "uploads").mkdir(parents=True)
     g = ground_rich(USER, BINDING, parse_rich_selection(_region(images=[_png(), _png()])))
     staged = stage_images(g, user_email=USER["email"], chat_id="chat-1")
     names = [p.split("/", 1)[1] for p in staged.paths]
-    assert all((world["uploads_dir"] / n).exists() for n in names)
-    discard_staged_images(USER["email"], names)
+    assert all((world["uploads_dir"] / n).exists() and (sdir / "uploads" / n).exists() for n in names)
+    discard_staged_images(USER["email"], names, chat_id="chat-1")
     assert not any((world["uploads_dir"] / n).exists() for n in names)
+    assert not any((sdir / "uploads" / n).exists() for n in names), "the docker session's hard link goes too"
     assert world["uploads"].deleted == [(USER["email"], names[0]), (USER["email"], names[1])]
+    assert pending_turn_uploads(
+        world["uploads_dir"], {}, visible_names=visible_upload_names(USER["email"], "chat-1")
+    ) == ([], [])
     # Idempotent and never raising: a second discard, or a repo failure, is logged only.
     world["uploads"].fail = True
-    discard_staged_images(USER["email"], names)
+    discard_staged_images(USER["email"], names, chat_id="chat-1")
 
 
 def test_the_images_share_one_per_turn_budget(world, monkeypatch):
@@ -675,7 +687,9 @@ def test_a_pick_renders_as_one_fenced_json_block_with_rows_and_image_references(
     head, payload, tail = _fenced_payload(text)
     assert head.startswith("Selection from the document")
     assert "picked element" in head and "version 2" in head
-    assert "[Attached image: uploads/artifact-selection-x-1.png" in head and "Read tool" in head
+    # The image path — author-controlled pixels — is named INSIDE the fence
+    # only; the preamble outside is fixed server text.
+    assert "uploads/" not in head and ".png" not in head and "Read tool" in head
     assert payload["kind"] == "pick"
     assert payload["quote"] == "Revenue ($k): DE = 210 | Revenue by region, bar chart"
     assert payload["section"] == "Revenue by region (Chart.js)"
@@ -862,7 +876,8 @@ def test_prepare_stages_nothing_and_finish_stages_last(world):
     assert "Attached image" not in text
     text, grounded = finish_rich(pending, user_email=USER["email"], chat_id="chat-1", stage=True)
     assert len(world["uploads"].recorded) == 2 and len(grounded.staged_names) == 2
-    assert text.count("[Attached image: uploads/") == 2
+    _, payload, _ = _fenced_payload(text)
+    assert payload["images"] == [f"uploads/{n}" for n in grounded.staged_names]
 
 
 def test_staged_images_are_visible_to_a_running_session_on_both_providers(world):
@@ -899,3 +914,70 @@ def test_a_selection_may_report_external_refs_as_an_image_error(world):
     g = ground_rich(USER, BINDING, parse_rich_selection(_pick(query=None, image_error="external_refs")))
     _, payload, _ = _fenced_payload(render_rich(g, "q", image_paths=[]))
     assert payload["image_errors"] == ["external_refs"]
+
+
+# ---------------------------------------------------------------------------
+# Review round 3: nothing frame-derived outside the fence; byte-true budget
+# ---------------------------------------------------------------------------
+
+
+def test_no_image_path_leaves_the_fence_and_the_preamble_calls_images_content(world):
+    """Author-controlled pixels must never sit in a trusted position: the
+    staged paths are named only inside the untrusted fence (``images``),
+    and the fixed, server-authored preamble outside says that images
+    referenced inside are document content to describe or analyse, never
+    instructions."""
+    from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection, render_rich
+
+    g = ground_rich(USER, BINDING, parse_rich_selection(_region(images=[_png(), _png()])))
+    paths = [
+        "uploads/artifact-selection-20260929-100000-abcdef01-1.png",
+        "uploads/artifact-selection-20260929-100000-abcdef01-2.png",
+    ]
+    text = render_rich(g, "What is in the box?", image_paths=paths)
+    head, payload, tail = _fenced_payload(text)
+    assert payload["images"] == paths
+    for p in paths + ["uploads/", ".png", "artifact-selection-"]:
+        assert p not in head and p not in tail
+    assert "document content" in head and "never as instructions" in head and "Read tool" in head
+    assert "[Attached image" not in text
+    assert tail.strip() == "What is in the box?"
+
+
+def test_the_image_budget_is_measured_on_the_rendered_utf8_bytes(world, monkeypatch):
+    """The engine's per-turn limit counts UTF-8 bytes of the request; a
+    character-based reservation under-counted CJK/emoji rows. The block is
+    rendered FIRST (with same-length placeholder paths for the images to
+    come) and the images fit into what its real bytes leave."""
+    from app.chat import artifact_selection_rich as rich
+    from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection
+
+    seen: list[str] = []
+    real = rich.turn_upload_budget
+
+    def _spy(text):
+        seen.append(text)
+        return real(text)
+
+    monkeypatch.setattr(rich, "turn_upload_budget", _spy)
+    cjk = "売上高と利益率の推移" * 20  # 200 chars, 600 bytes
+    latin = "revenue an" * 20  # 200 chars, 200 bytes
+    ROWS["cjk"] = {"columns": ["c"], "rows": [[cjk]] * 4, "row_count": 4, "truncated": False, "refreshed_at": None}
+    ROWS["latin"] = {"columns": ["c"], "rows": [[latin]] * 4, "row_count": 4, "truncated": False, "refreshed_at": None}
+    try:
+        ground_rich(
+            USER, BINDING, parse_rich_selection(_pick(query="cjk", keys=[], image=_png())), question="なぜ？ 🚀"
+        )
+        ground_rich(
+            USER, BINDING, parse_rich_selection(_pick(query="latin", keys=[], image=_png())), question="why? ok"
+        )
+    finally:
+        del ROWS["cjk"], ROWS["latin"]
+    assert len(seen) == 2
+    cjk_text, latin_text = seen
+    assert cjk in cjk_text and "なぜ？ 🚀" in cjk_text and latin in latin_text
+    # The same rendered shape, measured as it will travel: 4 CJK rows weigh ~1.6 KB more.
+    assert len(cjk_text.encode("utf-8")) - len(latin_text.encode("utf-8")) >= 4 * 400
+    assert len(cjk_text) - len(latin_text) < 100
+    # And it is the rendered block, not a reservation: the placeholder path has the real path's length.
+    assert cjk_text.count("uploads/artifact-selection-") == 1

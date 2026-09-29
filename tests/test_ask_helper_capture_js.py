@@ -33,6 +33,8 @@ _PURE = (
     "isExternalRef",
     "urlArgs",
     "svgExternalRef",
+    "wordSpans",
+    "wordsInRect",
 )
 
 _CAPS = r"""
@@ -103,7 +105,7 @@ console.log(JSON.stringify({ keys: Object.keys(m), type: m.type, text: m.text.le
   err: m.image_error, section: m.section.length, chartKeys: Object.keys(m.chart) }));
 """
     )
-    assert out["keys"] == ["type", "text", "query", "keys", "chart", "image", "image_error", "section"]
+    assert out["keys"] == ["type", "capture_id", "text", "query", "keys", "chart", "image", "image_error", "section"]
     assert out["type"] == "ask-pick"
     assert out["text"] == 2000 and out["textHead"] == "Revenue ($k): DE = 210"
     assert out["query"] == 64 and out["nkeys"] == 20 and out["keylen"] == 200 and out["section"] == 200
@@ -121,6 +123,7 @@ console.log(JSON.stringify(m));
     )
     assert out == {
         "type": "ask-pick",
+        "capture_id": "",
         "text": "Plain card",
         "query": None,
         "keys": [],
@@ -181,7 +184,7 @@ const m = regionMessage({
 console.log(JSON.stringify(m));
 """
     )
-    assert list(out) == ["type", "rect", "text", "queries", "keys", "images", "image_errors"]
+    assert list(out) == ["type", "capture_id", "rect", "text", "queries", "keys", "images", "image_errors"]
     assert out["rect"] == {"x": 10, "y": 0, "width": 301, "height": 200}
     assert len(out["text"]) == 4000 and out["text"].startswith("a b x")
     assert out["queries"] == [f"q{i}" for i in range(10)]
@@ -322,3 +325,36 @@ console.log(JSON.stringify([
     assert out[:7] == [False, False, False, False, False, False, False]
     assert out[7:12] == [True, True, True, True, True]
     assert out[12] == ["#a", "b.svg#m", "c"]
+
+
+def test_words_in_rect_keeps_only_intersecting_words_and_respects_the_budget():
+    out = _node(
+        r"""
+const rect = { x: 0, y: 20, width: 300, height: 20 };
+const rectsFor = (start) => [start < 12 ? { left: start * 10, right: start * 10 + 40, top: 0, bottom: 20, width: 40, height: 20 }
+                                        : { left: (start - 12) * 10, right: (start - 12) * 10 + 40, top: 20, bottom: 40, width: 40, height: 20 }];
+const b1 = { left: 100 };
+const a = wordsInRect('alpha beta  gamma delta', rect, rectsFor, b1);
+const b2 = { left: 2 };
+const short = wordsInRect('alpha beta  gamma delta', rect, rectsFor, b2);
+console.log(JSON.stringify({ spans: wordSpans('  a  bb ccc '), a, left: b1.left, short, left2: b2.left, empty: wordsInRect('   ', rect, rectsFor, { left: 5 }) }));
+"""
+    )
+    assert out["spans"] == [
+        {"start": 2, "end": 3, "word": "a"},
+        {"start": 5, "end": 7, "word": "bb"},
+        {"start": 8, "end": 11, "word": "ccc"},
+    ]
+    assert out["a"] == "gamma delta" and out["left"] == 96
+    assert out["short"] is None and out["left2"] == 0
+    assert out["empty"] == ""
+
+
+def test_pick_and_region_messages_carry_the_capture_id_they_were_started_with():
+    out = _node(
+        r"""
+console.log(JSON.stringify([pickMessage({ capture_id: 'c1-abc', text: 't' }).capture_id, regionMessage({ capture_id: 'c2-def', rect: { x: 0, y: 0, width: 1, height: 1 }, text: 't' }).capture_id,
+  pickMessage({ text: 't' }).capture_id, Object.keys(pickMessage({ text: 't' }))[1], Object.keys(regionMessage({ rect: { x: 0, y: 0, width: 1, height: 1 } }))[1]]));
+"""
+    )
+    assert out == ["c1-abc", "c2-def", "", "capture_id", "capture_id"]

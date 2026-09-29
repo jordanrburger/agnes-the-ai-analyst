@@ -36,6 +36,13 @@
  * `off` removes it.
  * Messages out, all bounded by the caps below:
  *   `ask-ready`
+ *   `ask-capture-start` {id} — posted SYNCHRONOUSLY inside the click /
+ *                 pointer-up handler that starts a pick or region capture,
+ *                 before any (possibly slow) image work; the parent checks
+ *                 the reader's activation at THAT moment and remembers the
+ *                 id for a bounded window, so a capture that outlives the
+ *                 gesture is still the reader's. The final message carries
+ *                 the same id as `capture_id`.
  *   `ask-select` {exact ≤ 2000, prefix ≤ 64, suffix ≤ 64}
  *   `ask-pick`   {text ≤ 2000, query ≤ 64 | null, keys ≤ 20 × 200,
  *                 chart: {kind, dataset?, label?, value?} | null,
@@ -94,7 +101,10 @@
   var MAX_REGION_IMAGES = 3;
   var MAX_SIDE = 2048;                       /* longest side of a captured PNG, px */
   var MIN_DRAG = 4;                          /* px; a smaller drag is a click, not a region */
+  var SVG_TIMEOUT_MS = 5000;                 /* how long an SVG rasterisation may take */
+  var MAX_RANGE_MEASURES = 2000;             /* word rectangles measured per region capture */
   var MODES = ["off", "text", "pick", "region"];
+  var captureSeq = 0;
 
   var mode = "off";
   /* One capture at a time: a second click or drag while an image is still
@@ -351,6 +361,7 @@
     var img = imageFields(parts.image);
     return {
       type: "ask-pick",
+      capture_id: String(parts.capture_id || ""),
       text: clip(parts.text, MAX_PICK_TEXT),
       query: parts.query ? clip(parts.query, MAX_QUERY) : null,
       keys: clipList(parts.keys || [], MAX_KEYS, MAX_KEY),
@@ -371,6 +382,7 @@
     }
     return {
       type: "ask-region",
+      capture_id: String(parts.capture_id || ""),
       rect: roundRect(parts.rect),
       text: clip(parts.text, MAX_REGION_TEXT),
       queries: clipList(parts.queries || [], MAX_QUERIES, MAX_QUERY),
@@ -511,7 +523,7 @@
       var img = new Image();
       var dpr = Math.min(2, window.devicePixelRatio || 1);
       var settled = false;
-      var timer = window.setTimeout(function () { if (!settled) { settled = true; resolve({ error: "failed" }); } }, 5000);
+      var timer = window.setTimeout(function () { if (!settled) { settled = true; resolve({ error: "failed" }); } }, SVG_TIMEOUT_MS);
       img.onload = function () {
         if (settled) { return; }
         settled = true; window.clearTimeout(timer);
@@ -706,6 +718,16 @@
     return el && el.nodeType === 1 ? el : (el && el.parentNode && el.parentNode.nodeType === 1 ? el.parentNode : null);
   }
 
+  /* A fresh capture id, announced to the parent NOW — inside the
+     gesture's own handler — so the parent can tie the capture to the
+     reader's activation before any async image work runs. */
+  function startCapture() {
+    captureSeq += 1;
+    var id = "c" + captureSeq + "-" + Math.random().toString(36).slice(2, 10);
+    post({ type: "ask-capture-start", id: id });
+    return id;
+  }
+
   function onPick(event) {
     if (mode !== "pick") { return; }
     event.preventDefault();
@@ -717,6 +739,7 @@
   function pick(event) {
     var el = targetOf(event);
     if (!el) { return; }
+    var captureId = startCapture();
     var root = chartRoot(el);
     var hit = null;
     if (root && root.tagName === "CANVAS") { hit = chartJsHit(root, event) || echartsHit(root, event); }
@@ -734,7 +757,7 @@
     imageOf(root).catch(function () { return { error: "failed" }; }).then(function (img) {
       busy = false;
       if (mode !== "pick") { return; }
-      post(pickMessage({ text: text, query: query, keys: keys, chart: hit, image: img, section: section }));
+      post(pickMessage({ capture_id: captureId, text: text, query: query, keys: keys, chart: hit, image: img, section: section }));
     });
   }
   document.addEventListener("click", onPick, true);
@@ -773,7 +796,7 @@
         var rect = normRect(dragFrom, { x: e.clientX, y: e.clientY });
         cancelDrag();
         if (rect.width < MIN_DRAG || rect.height < MIN_DRAG) { return; }
-        captureRegion(rect);
+        captureRegion(rect, startCapture());
       });
       (document.body || document.documentElement).appendChild(overlay);
     } else if (!on && overlay) {
@@ -791,18 +814,51 @@
     box.style.left = r.x + "px"; box.style.top = r.y + "px"; box.style.width = r.width + "px"; box.style.height = r.height + "px";
   }
 
-  function captureRegion(rect) {
-    if (busy) { return; }
-    busy = true;
-    try { captureRegionInner(rect); } catch (err) { busy = false; }
+  /* The words of a text node's value with their offsets. */
+  function wordSpans(value) {
+    var out = [];
+    var re = /\S+/g;
+    var m;
+    while ((m = re.exec(String(value || "")))) { out.push({ start: m.index, end: m.index + m[0].length, word: m[0] }); }
+    return out;
   }
 
-  function captureRegionInner(rect) {
-    /* 1. text: the flattened text nodes whose rendered boxes intersect,
-          joined in document order — a subsequence of the same nodes the
-          text mode and the server's anchor check use. */
+  /* The words of one text node whose own rectangles intersect `rect` — a
+     node that merely OVERLAPS the box (a paragraph the box clips one line
+     of) contributes only the words inside it. `rectsFor(start, end)`
+     measures one word; `budget.left` bounds the measurements per capture
+     and, once it is spent, the node is EXCLUDED (null) rather than taken
+     whole — never more text than the reader boxed. */
+  function wordsInRect(value, rect, rectsFor, budget) {
+    var spans = wordSpans(value);
+    if (!spans.length) { return ""; }
+    if (spans.length > budget.left) { budget.left = 0; return null; }
+    var picked = [];
+    for (var w = 0; w < spans.length; w++) {
+      budget.left -= 1;
+      var rects = rectsFor(spans[w].start, spans[w].end);
+      for (var r = 0; r < rects.length; r++) {
+        if (intersects(rects[r], rect)) { picked.push(spans[w].word); break; }
+      }
+    }
+    return picked.join(" ");
+  }
+
+  function captureRegion(rect, captureId) {
+    if (busy) { return; }
+    busy = true;
+    try { captureRegionInner(rect, captureId); } catch (err) { busy = false; }
+  }
+
+  function captureRegionInner(rect, captureId) {
+    /* 1. text: for each flattened text node whose rendered box intersects,
+          the WORDS whose own rectangles intersect (word-level ranges; a
+          bounded number of measurements per capture), joined in document
+          order — a subsequence of the same nodes the text mode and the
+          server's anchor check use. */
     var flat = flatten();
     var text = "";
+    var budget = { left: MAX_RANGE_MEASURES };
     for (var i = 0; i < flat.parts.length && text.length < MAX_REGION_TEXT; i++) {
       var node = flat.parts[i].node;
       if (overlay && overlay.contains(node)) { continue; }
@@ -812,8 +868,12 @@
       var hitAny = false;
       for (var r = 0; r < rects.length; r++) { if (intersects(rects[r], rect)) { hitAny = true; break; } }
       if (!hitAny) { continue; }
-      var value = node.nodeValue.replace(/\s+/g, " ");
-      if (value.trim()) { text += (text && !/\s$/.test(text) ? " " : "") + value.trim(); }
+      var words = wordsInRect(node.nodeValue, rect, function (start, end) {
+        var wr = document.createRange();
+        wr.setStart(node, start); wr.setEnd(node, end);
+        return wr.getClientRects();
+      }, budget);
+      if (words) { text += (text && !/\s$/.test(text) ? " " : "") + words; }
     }
     /* 2. bound queries, keys and chart elements intersecting the rectangle. */
     var queries = [], qEls = document.querySelectorAll("[data-agnes-query]");
@@ -837,7 +897,7 @@
     Promise.all(jobs).then(function (imgs) {
       busy = false;
       if (mode !== "region") { return; }
-      post(regionMessage({ rect: rect, text: text, queries: queries, keys: keys, images: imgs }));
+      post(regionMessage({ capture_id: captureId, rect: rect, text: text, queries: queries, keys: keys, images: imgs }));
     });
   }
 

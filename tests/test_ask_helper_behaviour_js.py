@@ -73,7 +73,7 @@ global.document = {
      blank check draws the source into one and samples the alpha). */
   createElement(tag) { const e = new El(tag); CREATED.push(e); if (tag === 'canvas') { e.width = 0; e.height = 0; e.getContext = () => ({ drawImage(src) { e._src = src; }, getImageData: () => (e._src && e._src.getContext ? e._src.getContext().getImageData() : { data: new Uint8Array(4096) }), fillRect() {} }); } return e; },
   createElementNS(ns, tag) { return new El(tag); },
-  createRange() { return { selectNodeContents() {}, getClientRects: () => [card.rect] }; },
+  createRange() { return { selectNodeContents() {}, setStart() {}, setEnd() {}, getClientRects: () => [card.rect] }; },
   querySelectorAll(sel) { if (sel.indexOf('data-agnes-query') >= 0 || sel.indexOf('data-agnes-key') >= 0) return [card]; return []; },
   getElementById() { return null; },
   cookie: 'secret=1',
@@ -94,6 +94,7 @@ function drag(x0, y0, x1, y1) { const o = overlay(); if (!o) return false; fire(
 const tick = () => new Promise((r) => setImmediate(r));
 async function settle() { for (let i = 0; i < 8; i++) await tick(); }
 function types() { return POSTED.map((p) => p.m.type); }
+function last() { return POSTED[POSTED.length - 1].m; }
 """
 
 
@@ -132,13 +133,13 @@ def test_each_capture_posts_only_in_its_own_mode_and_never_touches_the_network()
   parentSays('text'); click(card); await settle(); const clickInText = types();
   mouseup(); await settle(); const selectInText = POSTED[POSTED.length - 1].m;
   parentSays('pick'); mouseup(); await settle(); const mouseupInPick = types().length;
-  click(card); await settle(); const pick = POSTED[POSTED.length - 1].m;
+  click(card); const startedSync = last(); await settle(); const pick = last();
   parentSays('region'); click(card); mouseup(); await settle(); const clickInRegion = types().length;
   const hadOverlay = !!overlay();
-  drag(0, 0, 200, 200); await settle(); const region = POSTED[POSTED.length - 1].m;
+  drag(0, 0, 200, 200); const regionStart = last(); await settle(); const region = last();
   drag(5, 5, 6, 6); await settle(); const tinyDrag = types().length;
   parentSays('off');
-  console.log(JSON.stringify({ clickInText, selectInText, mouseupInPick, pick, clickInRegion, hadOverlay, region, tinyDrag,
+  console.log(JSON.stringify({ clickInText, selectInText, mouseupInPick, startedSync, pick, clickInRegion, hadOverlay, regionStart, region, tinyDrag,
     overlayAfterOff: !!overlay(), network: NETWORK, all: types() }));
 })();
 """
@@ -146,11 +147,14 @@ def test_each_capture_posts_only_in_its_own_mode_and_never_touches_the_network()
     assert out["clickInText"] == ["ask-ready"]
     assert out["selectInText"] == {"type": "ask-select", "exact": "MRR", "prefix": "", "suffix": " $1.2M"}
     assert out["mouseupInPick"] == 2
-    assert out["pick"]["type"] == "ask-pick"
+    # The capture is announced SYNCHRONOUSLY inside the click, before any image work.
+    assert out["startedSync"]["type"] == "ask-capture-start" and out["startedSync"]["id"]
+    assert out["pick"]["type"] == "ask-pick" and out["pick"]["capture_id"] == out["startedSync"]["id"]
     assert out["pick"]["text"] == "MRR $1.2M" and out["pick"]["query"] == "kpis" and out["pick"]["keys"] == ["mrr"]
     assert out["pick"]["image"] is None and out["pick"]["chart"] is None
-    assert out["clickInRegion"] == 3 and out["hadOverlay"] is True
-    assert out["region"]["type"] == "ask-region"
+    assert out["clickInRegion"] == 4 and out["hadOverlay"] is True
+    assert out["regionStart"]["type"] == "ask-capture-start" and out["regionStart"]["id"] != out["startedSync"]["id"]
+    assert out["region"]["type"] == "ask-region" and out["region"]["capture_id"] == out["regionStart"]["id"]
     assert out["region"]["rect"] == {"x": 0, "y": 0, "width": 200, "height": 200}
     assert (
         out["region"]["text"] == "MRR $1.2M"
@@ -158,10 +162,10 @@ def test_each_capture_posts_only_in_its_own_mode_and_never_touches_the_network()
         and out["region"]["keys"] == ["mrr"]
     )
     assert out["region"]["images"] == [] and out["region"]["image_errors"] == []
-    assert out["tinyDrag"] == 4
+    assert out["tinyDrag"] == 6
     assert out["overlayAfterOff"] is False
     assert out["network"] == []
-    assert out["all"] == ["ask-ready", "ask-select", "ask-pick", "ask-region"]
+    assert out["all"] == ["ask-ready", "ask-select", "ask-capture-start", "ask-pick", "ask-capture-start", "ask-region"]
 
 
 def test_a_mode_turned_off_mid_capture_posts_nothing_and_escape_abandons_a_drag():
@@ -187,7 +191,8 @@ def test_a_mode_turned_off_mid_capture_posts_nothing_and_escape_abandons_a_drag(
 """
     )
     assert out["afterEscape"] == ["ask-ready"]
-    assert out["afterOffMidCapture"] == ["ask-ready"]
+    # The start was announced in the click; the result never followed.
+    assert out["afterOffMidCapture"] == ["ask-ready", "ask-capture-start"]
 
 
 def test_a_blank_or_tainted_canvas_yields_an_image_error_never_an_empty_picture():
@@ -205,11 +210,11 @@ def test_a_blank_or_tainted_canvas_yields_an_image_error_never_an_empty_picture(
     c.toDataURL = encode; body.append(c); return c;
   }
   click(canvasWith(0, () => 'data:image/png;base64,AAAA')); await settle();
-  const blank = POSTED[POSTED.length - 1].m;
+  const blank = last();
   click(canvasWith(255, () => { throw new Error('SecurityError'); })); await settle();
-  const tainted = POSTED[POSTED.length - 1].m;
+  const tainted = last();
   click(canvasWith(255, () => 'data:image/png;base64,AAAA')); await settle();
-  const fine = POSTED[POSTED.length - 1].m;
+  const fine = last();
   console.log(JSON.stringify({ blank: [blank.image, blank.image_error, blank.query], tainted: [tainted.image, tainted.image_error],
     fine: [fine.image, fine.image_error, fine.chart], n: POSTED.length }));
 })();
@@ -218,4 +223,61 @@ def test_a_blank_or_tainted_canvas_yields_an_image_error_never_an_empty_picture(
     assert out["blank"] == [None, "blank", "q"]
     assert out["tainted"] == [None, "tainted"]
     assert out["fine"] == ["data:image/png;base64,AAAA", None, {"kind": "canvas"}]
-    assert out["n"] == 4
+    assert out["n"] == 7
+
+
+def test_a_region_takes_only_the_words_inside_the_box_from_a_node_it_clips():
+    """A paragraph the box clips one line of contributes only that line's
+    words: word-level ranges per text node, measured against the box; a
+    node needing more measurements than the per-capture budget is left out
+    rather than taken whole."""
+    out = _node(
+        r"""
+(async () => {
+  /* A two-line paragraph: words 0..2 on line 1 (y 0..20), words 3..5 on line 2 (y 20..40). */
+  const para = new El('p', {}, new Rect(0, 0, 300, 40));
+  const value = 'alpha beta gamma delta epsilon zeta';
+  const node = { nodeType: 3, nodeValue: value, parentNode: para };
+  const words = []; const re = /\S+/g; let m; while ((m = re.exec(value))) words.push([m.index, m.index + m[0].length]);
+  function rectFor(start) { const i = words.findIndex((w) => w[0] === start); return i < 3 ? new Rect(i * 60, 0, 60, 20) : new Rect((i - 3) * 60, 20, 60, 20); }
+  let measured = 0;
+  document.createTreeWalker = () => { let done = false; return { nextNode() { if (done) return null; done = true; return node; } }; };
+  document.createRange = () => { let s = null; return { selectNodeContents() { s = null; }, setStart(n, off) { s = off; }, setEnd() {}, getClientRects() { if (s === null) return [para.rect]; measured += 1; return [rectFor(s)]; } }; };
+  document.querySelectorAll = () => [];
+  parentSays('region');
+  drag(0, 20, 300, 40); await settle();
+  const secondLine = last().text;
+  drag(0, 0, 300, 20); await settle();
+  const firstLine = last().text;
+  drag(70, 0, 110, 40); await settle();
+  const column = last().text;
+  const before = measured;
+  console.log(JSON.stringify({ secondLine, firstLine, column, measured: before }));
+})();
+"""
+    )
+    assert out["secondLine"] == "delta epsilon zeta"
+    assert out["firstLine"] == "alpha beta gamma"
+    assert out["column"] == "beta epsilon"
+    assert out["measured"] == 18  # six words per capture, three captures — every word measured once
+
+
+def test_a_node_over_the_measurement_budget_is_excluded_not_taken_whole():
+    out = _node(
+        r"""
+(async () => {
+  const para = new El('p', {}, new Rect(0, 0, 300, 40));
+  const value = Array.from({ length: 2001 }, (_, i) => 'w' + i).join(' ');
+  const node = { nodeType: 3, nodeValue: value, parentNode: para };
+  const small = { nodeType: 3, nodeValue: 'tiny line', parentNode: para };
+  document.createTreeWalker = () => { const q = [node, small]; return { nextNode() { return q.shift() || null; } }; };
+  document.createRange = () => { let s = null; return { selectNodeContents() { s = null; }, setStart(n, off) { s = off; }, setEnd() {}, getClientRects() { return [para.rect]; } }; };
+  document.querySelectorAll = () => [];
+  parentSays('region');
+  drag(0, 0, 300, 40); await settle();
+  console.log(JSON.stringify({ text: last().text }));
+})();
+"""
+    )
+    # 2001 words exceed the 2000-measurement budget: that node is dropped; the small one, arriving after the budget is spent, too.
+    assert out["text"] == ""

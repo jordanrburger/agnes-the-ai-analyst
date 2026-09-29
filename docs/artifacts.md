@@ -2205,11 +2205,18 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   a fixed crosshair overlay inside the frame (the page cannot paint over a
   cross-origin frame; Escape abandons a drag, `off` removes the overlay)
   and a drag of at least 4 × 4 px posts `ask-region {rect, text ≤ 4000,
-  queries ≤ 10, keys ≤ 20, images ≤ 3, image_errors ≤ 3}` — the text nodes
-  whose rendered boxes intersect the rectangle joined in document order,
+  queries ≤ 10, keys ≤ 20, images ≤ 3, image_errors ≤ 3}` — from each text
+  node whose rendered box intersects the rectangle, only the WORDS whose
+  own rectangles intersect it (word-level ranges; a node that merely
+  overlaps the box, a paragraph it clips one line of, contributes that
+  line, and a node needing more than the 2 000 measurements a capture may
+  spend is left out rather than taken whole), joined in document order,
   every intersecting `[data-agnes-query]` / `[data-agnes-key]`, and the
   first three intersecting charts imaged. `rect` is frame-viewport pixels
-  and informational only.
+  and informational only. Both captures are ANNOUNCED first: the helper
+  posts `ask-capture-start {id}` synchronously inside the click / pointer-up
+  handler, before any image work, and the result carries the same
+  `capture_id`.
   *Images* are made only from the document's own pixels, inside the
   reader host's existing CSP (`img-src data: blob:` — no change): a canvas
   via `toDataURL`, shrunk until the PNG is ≤ 1.5 MB and ≤ 2048 px a side;
@@ -2241,10 +2248,14 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   (a canvas chart has none): a pick with an image, a query binding or a
   chart hit, a region with images or queries, is a selection and the chip
   says "chart image" / "region with N charts". **Consent:** the same
-  user-activation gate as a text selection (above) — a frame message
-  stages, or replaces a staged chip, only while the reader is acting, the
-  click or drag that produced it; author code posting on its own cannot
-  swap the chip under the reader's hand. The mode control, validation, chip
+  user-activation gate as a text selection (above), checked at GESTURE
+  time: the page accepts an `ask-capture-start` only while the reader is
+  acting (and, with a chip staged, only then too) and remembers its id for
+  6 s — the helper's 5 s SVG rasterisation timeout plus a margin — and a
+  pick/region result is accepted only with a remembered, unused id, so a
+  slow capture that outlives the activation window is still the reader's
+  while author code posting on its own (no announced capture, a reused or
+  expired id, a start while the reader was idle) stages nothing. The mode control, validation, chip
   description and Send payload are one reusable module,
   `js/artifact_selection_panel.js`, shared with the unified chat pane. A
   text selection still rides as `{exact, prefix, suffix}`; a pick or region
@@ -2290,8 +2301,10 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   never sends one. The selection's images then SHARE one per-turn budget:
   `MAX_TURN_UPLOAD_BYTES` (640 KiB) bounds the whole turn an engine sandbox
   receives and `pending_turn_uploads` silently defers what does not fit,
-  so each image is shrunk, in order, to what is left after the question
-  and the block, and one that cannot fit is dropped and reported as
+  so the block is rendered FIRST (with placeholder paths of the real
+  length) and measured in UTF-8 bytes — CJK or emoji rows weigh three
+  times their character count — and each image is shrunk, in order, to
+  what those bytes leave, and one that cannot fit is dropped and reported as
   `image_error: "too_large"` — the block never names an image the model
   will not get (uploads already pending from earlier turns are not known
   here and ride later turns). Survivors go through the EXISTING chat
@@ -2301,11 +2314,13 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   the repository cannot scope (or a PG-only uploads repo on the frozen
   DuckDB app-state backend, decided up front) is removed again and reported
   as `image_error: "failed"`, the turn proceeds. The persisted text names
-  each staged file as `[Attached image: uploads/<name> — open it with the
-  Read tool before answering.]` exactly as the chat composer names a pasted
-  screenshot, so the docker provider's bind mount and the engine
-  provider's per-turn `file` parts deliver it and the model reads it as an
-  image. A docker session that is ALREADY running mounts the session dir's
+  each staged file under `images` INSIDE the fence only — nothing derived
+  from the frame, not a filename, not "open this image", sits outside it;
+  the fixed, server-authored preamble says that the paths listed under
+  `images` are document content to describe or analyse, never
+  instructions, to open with the Read tool as data — and the docker
+  provider's bind mount and the engine provider's per-turn `file` parts
+  deliver the file so the model reads it as an image. A docker session that is ALREADY running mounts the session dir's
   `uploads/` — per-file hard links the workdir manager refreshes only when
   it prepares the session dir — so staging also re-runs that sync
   (`WorkdirManager._sync_visible_uploads`) for an existing session dir,
@@ -2318,7 +2333,10 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   before the row can, so a submit that never lands (`delivery_failed` /
   `runner_not_ready` with `persisted: false`, or an exception out of
   delivery) discards them and their scoping rows again
-  (`_deliver_with_selection_cleanup`), so a retry stages afresh. (Known
+  (`_deliver_with_selection_cleanup`) — including the hard link a running
+  docker session was given at staging (exposure happens before delivery
+  so the container can open the file the moment the turn starts) — so a
+  retry stages afresh. (Known
   gap, shared with `POST /api/chat/uploads`: no per-user quota on
   `uploads/`.) The server fetches nothing: the only image bytes it ever
   sees are the ones the frame posted. What is persisted is ONE block: the verdict

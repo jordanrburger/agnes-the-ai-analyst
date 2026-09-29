@@ -1141,7 +1141,7 @@ def test_compose_stages_selection_images_last_after_attachments_and_the_duplicat
         )
     )
     assert out is not None and len(recorded) == 1 and staged == recorded
-    assert f"[Attached image: uploads/{recorded[0]}" in out
+    assert f"uploads/{recorded[0]}" in out
 
 
 def test_compose_user_msg_answers_a_lost_reader_as_a_companion_refusal(monkeypatch):
@@ -1340,7 +1340,8 @@ def test_deliver_reports_whether_a_row_exists_and_selection_images_follow_that(m
     monkeypatch.setattr(chat_mod.asyncio, "sleep", _no_wait)
     discarded: list[tuple[str, list[str]]] = []
     monkeypatch.setattr(
-        "app.chat.artifact_selection_rich.discard_staged_images", lambda email, names: discarded.append((email, names))
+        "app.chat.artifact_selection_rich.discard_staged_images",
+        lambda email, names, chat_id=None: discarded.append((email, names)),
     )
 
     ws = _RecordingWs()

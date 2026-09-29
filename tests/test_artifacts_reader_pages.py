@@ -1725,9 +1725,10 @@ def test_ask_helper_bounds_every_field_it_posts():
     assert "post(pickMessage({" in js
     assert "post(regionMessage({" in js
     assert 'post({ type: "ask-ready" });' in js
-    # Nothing else goes out: ready + the three selection kinds, every one
-    # of the latter through a capping builder.
-    assert js.count("post(") == 4 + 1  # the four sends + the function itself
+    assert 'post({ type: "ask-capture-start", id: id });' in js
+    # Nothing else goes out: ready, the capture announcement, and the three
+    # selection kinds — every one of the latter through a capping builder.
+    assert js.count("post(") == 5 + 1  # the five sends + the function itself
     assert "ask-error" not in js and "spike" not in js
 
 
@@ -1769,7 +1770,7 @@ def test_reader_menu_tag_carries_the_instance_brand():
     assert "data-brand" not in pages.reader_menu_script_tag("sharE1")
     js = _code(STATIC / "reader-menu.js")
     assert 'script.getAttribute("data-brand")' in js
-    assert '" artifact. Read "' in js and "brand + \" artifact" in js
+    assert '" artifact. Read "' in js and 'brand + " artifact' in js
     assert '"Ask " + brand' in js
     assert '"Open in " + brand + " chat"' in js
 

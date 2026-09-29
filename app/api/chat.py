@@ -2981,7 +2981,7 @@ async def _deliver_with_selection_cleanup(
         if not delivered and staged_images:
             from app.chat.artifact_selection_rich import discard_staged_images
 
-            await asyncio.to_thread(discard_staged_images, sender_email, list(staged_images))
+            await asyncio.to_thread(discard_staged_images, sender_email, list(staged_images), chat_id)
     return delivered
 
 

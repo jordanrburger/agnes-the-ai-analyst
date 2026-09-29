@@ -285,7 +285,7 @@
       sendMode();
       return;
     }
-    if (data.type === "ask-select" || data.type === "ask-pick" || data.type === "ask-region") {
+    if (data.type === "ask-select" || data.type === "ask-pick" || data.type === "ask-region" || data.type === "ask-capture-start") {
       /* The mode check inside the frame runs in author-controlled code: a
          document that posts a selection on its own must not stage anything
          while the reader's mode does not ask for that kind. The panel's

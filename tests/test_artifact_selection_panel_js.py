@@ -27,12 +27,20 @@ Object.defineProperty(globalThis, 'navigator', { value: { userActivation: { isAc
 const EVENTS = [];
 const png = 'data:image/png;base64,' + 'A'.repeat(64);
 const P = window.ArtifactSelectionPanel;
-const panel = P.create({ onChange: (what) => EVENTS.push(what) });
-function pick(over) { return Object.assign({ type: 'ask-pick', text: 'Revenue ($k): DE = 210', query: 'revenue_by_region',
+let CLOCK = 1000000;
+const panel = P.create({ onChange: (what) => EVENTS.push(what), now: () => CLOCK });
+let SEQ = 0;
+/* A pick/region as the frame sends it: announced by `ask-capture-start`
+   during the gesture, then delivered with the same `capture_id`. The
+   helpers below announce first unless a test says otherwise. */
+function announce(id) { panel.accept({ type: 'ask-capture-start', id }); return id; }
+function pickRaw(over) { return Object.assign({ type: 'ask-pick', text: 'Revenue ($k): DE = 210', query: 'revenue_by_region',
   keys: ['DE'], chart: { kind: 'chartjs', dataset: 'Revenue ($k)', label: 'DE', value: 210 }, image: png, image_error: null,
   section: 'Revenue by region' }, over || {}); }
-function region(over) { return Object.assign({ type: 'ask-region', rect: { x: 1, y: 2, width: 300, height: 200 },
+function regionRaw(over) { return Object.assign({ type: 'ask-region', rect: { x: 1, y: 2, width: 300, height: 200 },
   text: 'Costs stayed flat.', queries: ['kpis', 'revenue_by_region'], keys: ['mrr'], images: [png, png], image_errors: ['blank'] }, over || {}); }
+function pick(over) { const id = announce('p' + (++SEQ)); return Object.assign({ capture_id: id }, pickRaw(over)); }
+function region(over) { const id = announce('r' + (++SEQ)); return Object.assign({ capture_id: id }, regionRaw(over)); }
 """
 
 
@@ -196,6 +204,10 @@ r.idleReplace = panel.accept(pick({ text: 'swapped by the author' }));
 r.stillStaged = panel.staged().text;
 navigator.userActivation.isActive = true;
 r.activeReplace = panel.accept(pick({ text: 'the reader clicked again' })).text;
+/* A start announced during the gesture, result after it ended: still the reader's. */
+const id = announce('after-gesture'); navigator.userActivation.isActive = false;
+r.afterGesture = !!panel.accept(Object.assign({ capture_id: id }, pickRaw({ text: 'slow chart' })));
+navigator.userActivation.isActive = true;
 /* No API at all: first staging allowed, replacement refused until cleared. */
 Object.defineProperty(globalThis, 'navigator', { value: undefined, configurable: true, writable: true });
 panel.clear();
@@ -209,7 +221,65 @@ console.log(JSON.stringify(r));
     assert out["idleFirst"] is None and out["active"] is True
     assert out["idleReplace"] is None and out["stillStaged"] == "Revenue ($k): DE = 210"
     assert out["activeReplace"] == "the reader clicked again"
+    assert out["afterGesture"] is True
     assert out["noApiFirst"] is True and out["noApiReplace"] is None and out["noApiAfterClear"] == "swap"
+
+
+def test_a_pick_or_region_is_accepted_only_with_a_capture_the_reader_started():
+    """The gesture check happens at capture START (a synchronous
+    `ask-capture-start` inside the click / pointer-up), not when the
+    possibly slow result arrives: fast and slow captures within the window
+    are accepted; a message without a start id, with a reused id, with an
+    expired id, or whose start came while the reader was idle, is not."""
+    out = _node(
+        r"""
+const r = {};
+panel.setMode('pick');
+r.fast = !!panel.accept(pick());
+panel.clear();
+announce('slow'); CLOCK += 5500;
+r.slowWithinWindow = !!panel.accept(Object.assign({ capture_id: 'slow' }, pickRaw()));
+panel.clear();
+r.noId = panel.accept(pickRaw());
+r.emptyId = panel.accept(Object.assign({ capture_id: '' }, pickRaw()));
+r.unknownId = panel.accept(Object.assign({ capture_id: 'never-announced' }, pickRaw()));
+announce('once');
+r.first = !!panel.accept(Object.assign({ capture_id: 'once' }, pickRaw()));
+panel.clear();
+r.reused = panel.accept(Object.assign({ capture_id: 'once' }, pickRaw({ text: 'replayed' })));
+announce('late'); CLOCK += 6001;
+r.expired = panel.accept(Object.assign({ capture_id: 'late' }, pickRaw()));
+navigator.userActivation.isActive = false;
+announce('idle');
+navigator.userActivation.isActive = true;
+r.startedWhileIdle = panel.accept(Object.assign({ capture_id: 'idle' }, pickRaw()));
+panel.setMode('text');
+announce('wrongmode');
+panel.setMode('pick');
+r.startedInTextMode = panel.accept(Object.assign({ capture_id: 'wrongmode' }, pickRaw()));
+panel.setMode('region');
+r.regionFast = !!panel.accept(region());
+panel.clear();
+r.regionNoId = panel.accept(regionRaw());
+r.startReturnsNothing = panel.accept({ type: 'ask-capture-start', id: 'x' });
+r.badId = panel.accept({ type: 'ask-capture-start', id: 42 });
+console.log(JSON.stringify(r));
+"""
+    )
+    assert out["fast"] is True and out["slowWithinWindow"] is True
+    assert out["noId"] is None and out["emptyId"] is None and out["unknownId"] is None
+    assert out["first"] is True and out["reused"] is None and out["expired"] is None
+    assert out["startedWhileIdle"] is None and out["startedInTextMode"] is None
+    assert out["regionFast"] is True and out["regionNoId"] is None
+    assert out["startReturnsNothing"] is None and out["badId"] is None
+
+
+def test_the_capture_window_is_the_svg_timeout_plus_a_margin():
+    js = PANEL.read_text()
+    helper = (ROOT / "app" / "web" / "static" / "artifacts" / "ask-helper.js").read_text()
+    assert "var CAPTURE_WINDOW_MS = 6000;" in js
+    assert "var SVG_TIMEOUT_MS = 5000;" in helper
+    assert "var MAX_RANGE_MEASURES = 2000;" in helper
 
 
 def test_a_selection_without_text_is_accepted_when_it_carries_an_image_or_a_binding():
@@ -334,7 +404,16 @@ console.log(JSON.stringify(r));
     assert out["empty"] is True
     # A text selection rides in the phase-2 shape, no `kind`.
     assert out["text"] == {"exact": "grew 12 %", "prefix": "the US ", "suffix": " year"}
-    assert list(out["pick"]) == ["kind", "text", "query", "keys", "chart", "image", "image_error", "section"]
+    assert list(out["pick"]) == [
+        "kind",
+        "text",
+        "query",
+        "keys",
+        "chart",
+        "image",
+        "image_error",
+        "section",
+    ]  # no capture_id
     assert out["pick"]["kind"] == "pick" and out["pick"]["image"].startswith("data:image/png;base64,")
     # An image present makes the error irrelevant: never both.
     assert out["pick"]["image_error"] is None
