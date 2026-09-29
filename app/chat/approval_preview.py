@@ -334,6 +334,19 @@ def _head_version_row(artifact_id: str, number: int | None) -> dict | None:
     return row if isinstance(row, dict) else None
 
 
+def _design_systems() -> Any:
+    """The design-systems repository the write checks a reference against —
+    the service's own; ``None`` (a failing lookup) skips the existence check
+    and leaves it to the write."""
+    try:
+        from src.artifacts.service import service
+
+        return service().design_systems
+    except Exception:
+        logger.debug("artifact approval preview: design systems repo unavailable", exc_info=True)
+        return None
+
+
 def _latest_version(artifact: dict | None) -> int | None:
     """The newest live-or-in-flight version number, through the service's
     OWN :meth:`_latest_version_number` — what the write checks
@@ -444,8 +457,9 @@ def _live_data(
     inherited_from: int | None = None,
 ) -> dict | None:
     """What the version does to live data. A submitted ``queries`` list
-    REPLACES the version's bundle and an omitted one publishes a version
-    with none — so over a head that has queries, omitting them is a removal.
+    REPLACES the version's bundle, ``[]`` removes it, and an omitted (or
+    ``null``) one keeps the base version's bundle (#3020; the caller passes
+    that carried bundle as ``new`` with ``inherited_from``).
     Compared by name against the head's bundle when it can be read, and a
     query of the same name over every published field (``_QUERY_FIELDS``),
     with what changed said per query;
@@ -663,6 +677,8 @@ def _version_dry_run(
         require_head=payload.get("require_head") is True,
         base_version=_int(payload.get("base_version")),
         latest_version=latest_version,
+        design_system_ref=payload.get("design_system"),
+        design_systems=_design_systems() if payload.get("design_system") is not None else None,
     )
     return (checked if isinstance(checked, dict) else None), list(dict.fromkeys(out))
 

@@ -2115,15 +2115,17 @@ same-named query over every field `_shape` publishes — SQL, description,
 what changed said per query ("changes revenue (row limit 10 → 50,000)",
 "SQL changed", "description changed"), so a version that only raises a limit
 never reads as unchanged — "adds the query x; removes y; changes z (SQL
-changed)", "Removes live data: …" when
-`queries` is omitted over a head that has some (an omitted bundle publishes a
-version without one), and each submitted query's SQL is listed under the
+changed)", "Removes live data: …" when `queries` is `[]` over a head that
+has some (an omitted or `null` bundle keeps the base version's — shown as
+carried forward), and each submitted query's SQL is listed under the
 card, bounded (`QUERY_SQL_MAX_CHARS`, at most `LIVE_DATA_MAX_QUERIES` listed,
 the rest counted, each with its description and "Up to N rows"). When the
 head's bundle cannot be read the card does not
 guess: "could not be compared — review before allowing". `design_system` is
 compared with the artifact's `design_system_ref` and an omitted reference
-over a branded artifact is said as clearing it. A Markdown update over an
+over a branded artifact is said as clearing it (a blank or unknown reference
+is a refusal: the dry run runs the write's own `_check_design_system_ref`
+against the same design-systems repository). A Markdown update over an
 HTML-only head (which keeps no source, `source_bytes` 0) is sized against
 the HTML page and says so, never "0 B". `ChatManager._pump_frames` derives
 the `preview` in one place for both providers (`app/chat/approval_preview.py`),

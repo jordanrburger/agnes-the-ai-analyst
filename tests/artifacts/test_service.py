@@ -2344,3 +2344,48 @@ def test_the_approval_card_derives_nothing_the_write_does_not(svc, monkeypatch):
         _submit(svc, pub, content={"markdown": "# six"}, base_version=3, require_head=True)
     assert exc.value.code == "base_not_head"
     _submit(svc, pub, content={"markdown": "# six"}, base_version=4, require_head=True)
+
+
+@pytest.mark.parametrize(
+    ("ref", "accepted"),
+    [("", False), ("  ", False), ("nope@1", False), ("valid-ds@7", False), (None, True)],
+    ids=["blank", "whitespace", "unknown", "unknown-version", "none"],
+)
+def test_the_approval_card_agrees_with_the_real_write_on_the_design_system(svc, monkeypatch, ref, accepted):
+    """The design-system reference is checked by the write's own rule against
+    the same repository, in the shared dry run — refused on the card exactly
+    when the write refuses it."""
+    pub = _create(svc)
+    args = {"base_version": 1, "markdown": "# x"}
+    if ref is not None:
+        args["design_system"] = ref
+    card = _card(monkeypatch, svc, pub, "artifact_update", args)
+    if not accepted:
+        assert card["refusals"], f"{ref!r}: the write refuses but the card shows nothing"
+        with pytest.raises(ArtifactError) as exc:
+            _submit(svc, pub, content={"markdown": "# x"}, design_system_ref=ref)
+        assert exc.value.code == "design_system_invalid"
+        return
+    assert card["refusals"] == []
+    _submit(svc, pub, content={"markdown": "# x"}, design_system_ref=ref)
+
+
+def test_the_approval_card_agrees_with_the_real_write_on_a_valid_design_system(svc, monkeypatch):
+    ds_repo = svc.design_systems
+    ds = ds_repo.create(slug="parity-ds", name="Parity", description=None, owner_user_id="u1")
+    with ds_repo._engine.begin() as conn:
+        ds_repo.add_version(
+            conn,
+            ds["id"],
+            1,
+            bundle_key="ds/parity/v1.zip",
+            bundle_sha256="0" * 64,
+            bundle_bytes=1,
+            author_user_id="u1",
+        )
+    ref = f"{ds['id']}@1"
+    pub = _create(svc)
+    card = _card(monkeypatch, svc, pub, "artifact_update", {"base_version": 1, "markdown": "# x", "design_system": ref})
+    assert card["refusals"] == [] and card["design_system"] == {"new": ref, "current": None, "changed": True}
+    version = _submit(svc, pub, content={"markdown": "# x"}, design_system_ref=ref)
+    assert svc.repo.get_version(pub["id"], version["number"])["design_system_ref"] == ref

@@ -1094,10 +1094,13 @@ def test_a_version_that_changes_live_data_says_which_queries_and_shows_their_sql
     assert len(ld["queries"][1]["sql"]) == ap.QUERY_SQL_MAX_CHARS and ld["queries"][1]["sql_truncated"] is False
     assert ld["queries_omitted"] == 0
 
-    # Omitting `queries` publishes a version WITHOUT live data: over a head
-    # that has some, that is a removal and is said as one.
+    # `queries=[]` publishes a version WITHOUT live data: over a head that
+    # has some, that is a removal and is said as one (an omitted bundle is
+    # carried forward instead — see the inherited-bundle tests).
     removal = ap.build_artifact_preview(
-        "mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "base_version": 5, "markdown": "x"}, USER
+        "mcp__agnes__artifact_update",
+        {"artifact_id": ARTIFACT["id"], "base_version": 5, "markdown": "x", "queries": []},
+        USER,
     )
     ld = removal["live_data"]
     assert ld["submitted"] == 0 and ld["current"] == 3 and ld["comparable"] is True
@@ -1989,3 +1992,28 @@ def test_the_title_is_the_builders_cleaned_one_and_the_rename_verdict_is_the_wri
     refused = version("t" * 501)
     assert refused["refusals"] == ["the title is longer than 500 characters"]
     assert refused["title"] == "t" * 500 and refused["title_truncated"] is True and refused["title_changed"] is None
+
+
+def test_a_blank_or_unknown_design_system_is_refused_on_the_card(readable, monkeypatch):
+    """The design-system rule is the write's own (`_check_design_system_ref`
+    against the same repository), run in the shared dry run: a blank or
+    malformed reference is refused by shape, an unknown one by lookup."""
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: MagicMock(get_version=lambda *a: _head_row()))
+    repo = MagicMock()
+    repo.get.side_effect = lambda ref: {"id": "ds1"} if ref == "acme" else None
+    repo.get_version.side_effect = lambda ds_id, n: {"number": n} if n == 2 else None
+    svc = MagicMock(design_systems=repo)
+    monkeypatch.setattr("src.artifacts.service.service", lambda: svc)
+
+    def version(ref):
+        return ap.build_artifact_preview(
+            "mcp__agnes__artifact_update",
+            {"artifact_id": ARTIFACT["id"], "base_version": 5, "markdown": "m", "design_system": ref},
+            USER,
+        )["refusals"]
+
+    assert version("acme@2") == []
+    assert version("") == ["'' is not a '<design-system>@<version>' reference"]
+    assert version("acme") == ["'acme' is not a '<design-system>@<version>' reference"]
+    assert version("nope@1") == ["no such design system: nope"]
+    assert version("acme@9") == ["acme@9 has no version 9"]

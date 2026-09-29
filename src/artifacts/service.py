@@ -451,6 +451,8 @@ class ArtifactsService:
         require_head: bool = False,
         base_version: int | None = None,
         latest_version: int | None = None,
+        design_system_ref: Any = None,
+        design_systems: Any = None,
     ) -> dict:
         """The input checks of :meth:`submit_version`: title, note, the
         content's shape, the summary / keyword normalisers, the FULL
@@ -467,6 +469,7 @@ class ArtifactsService:
         inherited bundle are checked against the artifact by the write.)"""
         cls._check_title(title)
         cls._check_note(note)
+        cls._check_design_system_ref(design_system_ref, design_systems)
         if require_head and base_version is not None and latest_version is not None:
             cls._refuse_stale_base(int(base_version), int(latest_version))
         return {
@@ -840,7 +843,6 @@ class ArtifactsService:
                 "only an Editor publishes versions of this artifact",
                 hint="send a document comment instead (it may carry your complete suggested text)",
             )
-        self._require_design_system(design_system_ref)
         checked = self.validate_version_input(
             title=title,
             note=note,
@@ -852,6 +854,11 @@ class ArtifactsService:
             require_head=require_head,
             base_version=base_version,
             latest_version=self._latest_version_number(artifact_id) if require_head else None,
+            design_system_ref=design_system_ref,
+            # Resolved only when there is a reference to check: the repo is
+            # Postgres-only, and a version without a design system must
+            # publish on a DuckDB-backed instance as it always has.
+            design_systems=self.design_systems if design_system_ref is not None else None,
         )
         # ONE read of the base row: the row that passed validation is the row
         # whose bundle is inherited below. A second lookup could miss a
@@ -2901,13 +2908,27 @@ class ArtifactsService:
         than rewriting history or breaking the version that used it.
         """
         if ref is None:
+            return  # no reference: the Postgres-only repository is never touched
+        self._check_design_system_ref(ref, self.design_systems)
+
+    @staticmethod
+    def _check_design_system_ref(ref: Any, design_systems: Any) -> None:
+        """The design-system rule, against the given repository — shared by
+        :meth:`_require_design_system` (the write) and
+        :meth:`validate_version_input` (the approval card's dry run), so a
+        blank or unknown reference is refused in both the same way. ``None``
+        is "no design system"; a repository of ``None`` skips the existence
+        check (a caller with nothing to check against)."""
+        if ref is None:
             return
         if not isinstance(ref, str) or not (match := _DS_REF_RE.match(ref.strip())):
             raise DesignSystemInvalid(f"{ref!r} is not a '<design-system>@<version>' reference")
-        design_system = self.design_systems.get(match.group("ref"))
+        if design_systems is None:
+            return
+        design_system = design_systems.get(match.group("ref"))
         if design_system is None:
             raise DesignSystemInvalid(f"no such design system: {match.group('ref')}")
-        if self.design_systems.get_version(design_system["id"], int(match.group("number"))) is None:
+        if design_systems.get_version(design_system["id"], int(match.group("number"))) is None:
             raise DesignSystemInvalid(f"{ref} has no version {match.group('number')}")
 
     @staticmethod
