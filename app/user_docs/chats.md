@@ -47,9 +47,11 @@ and lists their SQL, and one that changes or clears the design system says
 that; when the current version's queries cannot be checked, the card asks
 you to review them before allowing. A document you cannot open is named as
 such and gets no link. The raw call
-stays behind **Technical details**. Nothing is posted until you allow it, and
-once it is, {{ brand }} confirms with a link to where the comment or version
-landed.
+stays behind **Technical details**. Nothing is posted until you allow it.
+Once it is, the result carries a link to where the comment or version
+landed: in a conversation opened from the artifact, {{ brand }} answers
+with it; in any other chat you find it in the tool's result in the
+conversation.
 
 If your connection drops while you send, the message is marked **Not sent**
 with a **Resend** button, so nothing you typed is lost. A message
