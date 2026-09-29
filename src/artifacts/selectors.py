@@ -55,7 +55,21 @@ MAX_SELECTOR_BYTES = 16 * 1024
 MAX_REPLIES_PER_THREAD = 500
 MAX_THREAD_BYTES = 2_000_000
 
-_SCRIPT_STYLE_RE = re.compile(r"(?is)<(script|style)\b[^>]*>.*?</\1\s*>")
+#: `<script>`/`<style>` openers and closers, matched separately per tag name
+#: instead of the backreferenced `<(script|style)\b[^>]*>.*?</\1\s*>`: that
+#: pattern is quadratic on a script/style an author never closes, because
+#: every occurrence of the opener triggers a fresh scan to the end of the
+#: document (searching for its own closer) before the whole attempt fails,
+#: and `.sub()` then retries at the next occurrence. `create_comment` runs
+#: `text_of_html` on the author's WHOLE stored HTML (up to 30 MiB) on every
+#: passage comment, before the anchor check. `re` holds the GIL for the
+#: whole match, so a worker thread does not help. IGNORECASE is kept as a
+#: regex flag (not lowered to `str.casefold()`) so it keeps folding `İ`/`ı`
+#: onto `i`.
+_SCRIPT_OPEN_RE = re.compile(r"<script\b", re.IGNORECASE)
+_SCRIPT_CLOSE_RE = re.compile(r"</script\s*>", re.IGNORECASE)
+_STYLE_OPEN_RE = re.compile(r"<style\b", re.IGNORECASE)
+_STYLE_CLOSE_RE = re.compile(r"</style\s*>", re.IGNORECASE)
 _TAG_RE = re.compile(r"<[^>]+>")
 
 
@@ -122,6 +136,85 @@ def _normalize(value: str) -> str:
     return " ".join((value or "").split())
 
 
+def _next_tag_span(html: str, open_re: re.Pattern[str], close_re: re.Pattern[str], pos: int) -> tuple[int, int] | None:
+    """``(start, end)`` of the next fully-closed ``<tag>...</tag>`` span at or
+    after ``pos``, or ``None``.
+
+    ``None`` stays correct for any LATER position too (a failed opener's
+    search window is a subset of any earlier one's), so a caller never
+    retries the same failed search -- the old pattern's quadratic cost came
+    from doing exactly that, once per occurrence of the opener.
+    """
+    opener = open_re.search(html, pos)
+    if not opener:
+        return None
+    gt = html.find(">", opener.end())
+    if gt == -1:
+        return None
+    closer = close_re.search(html, gt + 1)
+    if not closer:
+        return None
+    return (opener.start(), closer.end())
+
+
+def _strip_script_style(html: str) -> str:
+    """``html`` with every ``<script>...</script>``/``<style>...</style>``
+    element removed (open tag through close tag, DOTALL body).
+
+    Tracks the next candidate span per tag name rather than one shared
+    "next opener" position: a `<script>` that is never closed does not stop
+    a LATER, separately-closed `<style>` from being found -- the backreference
+    in the old pattern made both tag names share one pattern, but not their
+    fate, and the two searches have to advance independently here for the
+    same reason.
+    """
+    out = []
+    pos = 0
+    script_span = _next_tag_span(html, _SCRIPT_OPEN_RE, _SCRIPT_CLOSE_RE, 0)
+    style_span = _next_tag_span(html, _STYLE_OPEN_RE, _STYLE_CLOSE_RE, 0)
+    while script_span is not None or style_span is not None:
+        if style_span is None or (script_span is not None and script_span[0] <= style_span[0]):
+            chosen = script_span
+        else:
+            chosen = style_span
+        out.append(html[pos : chosen[0]])
+        pos = chosen[1]
+        if script_span is not None and script_span[0] < pos:
+            script_span = _next_tag_span(html, _SCRIPT_OPEN_RE, _SCRIPT_CLOSE_RE, pos)
+        if style_span is not None and style_span[0] < pos:
+            style_span = _next_tag_span(html, _STYLE_OPEN_RE, _STYLE_CLOSE_RE, pos)
+    out.append(html[pos:])
+    return "".join(out)
+
+
+def _replace_tags_with_space(value: str) -> str:
+    """``value`` with every ``<...>`` tag replaced by a single space.
+
+    Same "``<`` plus the first ``>`` after it, at least one character
+    between" scan as :func:`src.artifacts.builder._strip_tags` -- see that
+    function's docstring for why a single left-to-right pass is exact.
+    """
+    out = []
+    pos = 0
+    cursor = 0
+    while True:
+        lt = value.find("<", cursor)
+        if lt == -1:
+            break
+        gt = value.find(">", lt + 1)
+        if gt == -1:
+            break
+        if gt == lt + 1:
+            cursor = lt + 1
+            continue
+        out.append(value[pos:lt])
+        out.append(" ")
+        pos = gt + 1
+        cursor = pos
+    out.append(value[pos:])
+    return "".join(out)
+
+
 def text_of_html(html: str) -> str:
     """Plain, whitespace-normalised text a reader would see in ``html``.
 
@@ -132,8 +225,8 @@ def text_of_html(html: str) -> str:
     a comment selector was captured against client-side, so a quote anchored
     in the browser is re-findable here.
     """
-    without_script_style = _SCRIPT_STYLE_RE.sub("", html or "")
-    detagged = _TAG_RE.sub(" ", without_script_style)
+    without_script_style = _strip_script_style(html or "")
+    detagged = _replace_tags_with_space(without_script_style)
     unescaped = html_lib.unescape(detagged)
     return _normalize(unescaped)
 

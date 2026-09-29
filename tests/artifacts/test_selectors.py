@@ -7,6 +7,10 @@ limits and the server-side anchor check.
 needed a server-side re-anchor check.
 """
 
+import random
+import re
+import time
+
 import pytest
 
 from src.artifacts.selectors import (
@@ -83,3 +87,177 @@ class TestValidateBody:
 
     def test_body_within_limits_is_accepted(self):
         validate_body("looks good", "Comment")  # must not raise
+
+
+# --------------------------------------------------------------------------
+# text_of_html is linear (ReDoS hardening)
+# --------------------------------------------------------------------------
+#
+# `_SCRIPT_STYLE_RE` (`(?is)<(script|style)\b[^>]*>.*?</\1\s*>`) and `_TAG_RE`
+# (`<[^>]+>`) both go quadratic on a script/style/tag an author never closes:
+# every occurrence of the opener triggers a fresh scan to the end of the
+# document before the whole match attempt fails, and `.search()`/`.sub()`
+# retries at the next occurrence. `create_comment` runs `text_of_html` on the
+# author's WHOLE stored HTML (up to 30 MiB) on every passage comment, before
+# the anchor check. `re` holds the GIL for the whole match, so a worker
+# thread does not help.
+
+_N = 100_000
+
+
+class TestTextOfHtmlIsLinear:
+    def test_many_unclosed_script_tags_stay_linear(self):
+        started = time.monotonic()
+        result = text_of_html("<script>" * _N)
+        elapsed = time.monotonic() - started
+        assert elapsed < 2.0, f"{elapsed:.1f}s"
+        assert result == ""
+
+    def test_many_unclosed_style_tags_stay_linear(self):
+        started = time.monotonic()
+        result = text_of_html("<style>" * _N)
+        elapsed = time.monotonic() - started
+        assert elapsed < 2.0, f"{elapsed:.1f}s"
+        assert result == ""
+
+    def test_many_script_openers_with_no_closing_bracket_at_all_stay_linear(self):
+        # No '>' anywhere: the OPENER itself can never close either. No tag
+        # is ever stripped, but each of the N single spaces still gets
+        # collapsed by the final whitespace-normalisation pass (unchanged),
+        # which also trims the very last one.
+        started = time.monotonic()
+        result = text_of_html("<script " * _N)
+        elapsed = time.monotonic() - started
+        assert elapsed < 2.0, f"{elapsed:.1f}s"
+        assert result == "<script" + " <script" * (_N - 1)
+
+    def test_unclosed_generic_tag_run_stays_linear(self):
+        hostile = "<a" * (2 * _N)
+        started = time.monotonic()
+        result = text_of_html(hostile)
+        elapsed = time.monotonic() - started
+        assert elapsed < 2.0, f"{elapsed:.1f}s"
+        assert result == hostile
+
+    def test_alternating_unclosed_script_and_style_stay_linear(self):
+        # Exercises the "a failed opener of one tag name does not stop the
+        # OTHER tag name's search" rule from both directions at once.
+        hostile = ("<script><style>") * _N
+        started = time.monotonic()
+        result = text_of_html(hostile)
+        elapsed = time.monotonic() - started
+        assert elapsed < 2.0, f"{elapsed:.1f}s"
+        assert result == ""
+
+
+# --------------------------------------------------------------------------
+# The replacement reads every document exactly as the old regex did
+# --------------------------------------------------------------------------
+
+_OLD_SCRIPT_STYLE_RE = re.compile(r"(?is)<(script|style)\b[^>]*>.*?</\1\s*>")
+_OLD_TAG_RE = re.compile(r"<[^>]+>")
+
+
+def _old_normalize(value):
+    return " ".join((value or "").split())
+
+
+def _old_text_of_html(html):
+    without_script_style = _OLD_SCRIPT_STYLE_RE.sub("", html or "")
+    detagged = _OLD_TAG_RE.sub(" ", without_script_style)
+    import html as html_lib
+
+    unescaped = html_lib.unescape(detagged)
+    return _old_normalize(unescaped)
+
+
+_TEXT_OF_HTML_EDGE_CASES = [
+    "",
+    "<script></script>",
+    "<script>x</script>",
+    "<script>x</SCRIPT>",
+    "<SCRIPT>x</script>",
+    "<script >x</script>",
+    "<script src='a'>x</script>",
+    "<script",
+    "<script>",
+    "<script>x",
+    "</script>",
+    "<scriptx>x</scriptx>",
+    "<script>x</script  >",
+    "<script>x</script\t>",
+    "<script>x</scripty>",
+    "<style>x</style>",
+    "<style>x</STYLE>",
+    "<script>a</script><style>b</style>",
+    "<style>a</style><script>b</script>",
+    "<script>a<style>b</style>c</script>",
+    "<style>a<script>b</script>c</style>",
+    "<script>a</script>middle<style>b</style>",
+    "<script><style></style></script>",
+    "<div><script>a</script></div>",
+    "before<script>a</script>after",
+    "<p>Hello</p><script>evil()</script>",
+    "<style>body{color:red}</style><p>Hello</p><script>evil()</script>",
+    "no tags at all",
+    "<a>x</a>",
+    "<a x='<'>y</a>",
+    "<>x</>",
+    "<script\t>x</script>",
+    "<script\n>x</script>",
+    "<script>x</script\n>",
+    "&amp;",
+    "<script>&amp;</script>",
+]
+
+_ST_TAGS = ["script", "SCRIPT", "Script", "style", "STYLE", "div", "a"]
+_ST_CONTENT = ["a", "b", "  ", "&amp;", "<a>", "İ", "ſ", ""]
+
+
+def _text_of_html_candidate(rng: random.Random) -> str:
+    """Mostly-well-formed `<tag ...>content</tag>` with the opener, closer or
+    content occasionally dropped/corrupted, and occasionally nested inside
+    another such tag -- pure random soup rarely contains a real tag."""
+    tag = rng.choice(_ST_TAGS)
+    attrs = rng.choice(["", " ", " src='x'"])
+    opener = f"<{tag}{attrs}>"
+    if rng.random() < 0.1:
+        opener = opener[:-1]
+    content = "".join(rng.choice(_ST_CONTENT) for _ in range(rng.randint(0, 3)))
+    if rng.random() < 0.3:
+        content += _text_of_html_candidate_inner(rng)
+    closer = f"</{tag}>"
+    if rng.random() < 0.15:
+        closer = ""
+    elif rng.random() < 0.1:
+        closer = f"</{tag}"
+    pad = lambda: "".join(rng.choice(["<", ">", "x", " ", "\n"]) for _ in range(rng.randint(0, 3)))
+    return pad() + opener + content + closer + pad()
+
+
+def _text_of_html_candidate_inner(rng: random.Random) -> str:
+    """One level of nested tag, without recursing further (bounds recursion)."""
+    tag = rng.choice(_ST_TAGS)
+    return f"<{tag}>" + "".join(rng.choice(_ST_CONTENT) for _ in range(rng.randint(0, 3))) + f"</{tag}>"
+
+
+class TestTextOfHtmlMatchesTheOldRegex:
+    """Removing the backreferenced, unbounded `.*?` body was a change of
+    algorithm, not of behaviour, so the OLD pattern is the oracle: the edge
+    cases above, plus 10,000 mostly-well-formed documents (real script/style/
+    generic tags, sometimes left unclosed or corrupted) and 4,000 pure-soup
+    ones over the characters that matter (angle brackets, tag names and their
+    `IGNORECASE` look-alikes, entities, whitespace)."""
+
+    def test_text_of_html_matches_the_old_regex(self):
+        rng = random.Random(50231)
+        structured = [_text_of_html_candidate(rng) for _ in range(10_000)]
+        soup_alphabet = ["<", ">", "script", "style", "a", "/", " ", "\n", "\t", "x", "&amp;"]
+        soup = ["".join(rng.choice(soup_alphabet) for _ in range(rng.randint(0, 25))) for _ in range(4_000)]
+
+        nonempty = 0
+        for html in _TEXT_OF_HTML_EDGE_CASES + structured + soup:
+            expected = _old_text_of_html(html)
+            nonempty += bool(expected)
+            assert text_of_html(html) == expected, repr(html)
+        assert nonempty > 500, "the generator stopped producing non-empty text; the comparison proves little"
