@@ -1793,6 +1793,7 @@
       conv.push({ role: 'assistant', text: shown });
       conv = BuilderShell.trimHistory(conv);
       mergePatch(a, body.patch || {}, sent);
+      noteIfFileTurnChangedNothing();
       /* What the session actually saw this turn: the dispatched draft plus
          its own writes — NOT an edit the owner made meanwhile, which the
          next hand-edit note therefore relays. */
@@ -2350,6 +2351,20 @@
     if (convUndo && convUndo.seq !== turnSeq) { convUndo = null; undoDiffOpen = false; }
   }
 
+  /* A file turn that answered without writing or proposing anything used to
+     end in silence: the reply scrolled in, the panel stayed as it was, and
+     nothing said whether the file had been read at all. Say so. (Fields the
+     owner was editing mid-turn have their own note — `keptNote`.) */
+  function noteIfFileTurnChangedNothing() {
+    if (!turnFile || convKept.length) return;
+    var wrote = convUndo && convUndo.seq === turnSeq;
+    var asked = convOffer && convOffer.seq === turnSeq;
+    if (!wrote && !asked) {
+      convTurnNote = 'Nothing in the configuration changed from ' + turnFile +
+        '. Tell the builder what to take from it, or edit the configuration by hand.';
+    }
+  }
+
   function recordFileTurn(a, before, offered) {
     if (!turnFile) return;
     var wrote = Object.keys(before), asked = Object.keys(offered);
@@ -2542,7 +2557,10 @@
         offerChangesHtml(convOffer) +
         peek +
         '<div class="ag-turn-acts">' +
-          '<button type="button" class="ag-offer-act ag-offer-act--go" data-ag-offer="take">Replace ' + esc(what) + '</button>' +
+          '<button type="button" class="ag-offer-act ag-offer-act--go" data-ag-offer="take">' +
+            /* The sentence above names the fields; three of them repeated on
+               the button pushed "Keep current" onto a line of its own. */
+            (convOffer.names.length > 1 ? 'Replace all' : 'Replace ' + esc(what)) + '</button>' +
           '<button type="button" class="ag-offer-act" data-ag-offer="keep">Keep current</button>' +
           (long ? '<button type="button" class="ag-turn-link ag-turn-link--end" data-ag-offer="peek" aria-expanded="' +
             (offerPeekOpen ? 'true' : 'false') + '">' + (offerPeekOpen ? 'Hide the text' : 'Show the text') + '</button>' : '') +
@@ -2698,6 +2716,7 @@
     turnFile = file ? file.name : null;
     turnOrigin = deepCopy(agentPayload(current()));
     convTurnNote = null;
+    convKept = [];   // the last turn's "Left X as you had it" is not this turn's
     /* The receipt belongs to the turn that wrote it, and is retired when the
        NEXT turn answers (`retirePreviousUndo`) — not here. Left up past an
        answer it sat beside the next file's proposal as "Wrote … from
@@ -3010,6 +3029,7 @@
       convEngine = body.engine || null;
       retirePreviousUndo();
       mergePatch(a, body.patch || {}, sent);
+      noteIfFileTurnChangedNothing();
     }).catch(function (err) {
       console.error('agents: builder turn failed', err);
       if (err.kind === 'llm_unavailable') llmUnavailable = true;

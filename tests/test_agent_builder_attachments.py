@@ -667,3 +667,30 @@ def test_a_long_paste_drops_the_selection_and_attaches_an_oversized_box_whole():
     assert "convDraft = fits ? kept : '';" in paste
     # …and a box already past the limit goes in whole, paste in place (#2).
     assert "var asNotes = fits ? pasted : box.value.slice(0, start) + pasted + box.value.slice(end);" in paste
+
+
+def test_a_file_turn_that_changes_nothing_says_so():
+    """Seen in review: two design docs attached, the reply proposed nothing,
+    and the page stayed silent — no card, no line, no sign the file was read."""
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+
+    def run(undo, offer, kept):
+        src = (
+            f"var turnFile = 'DESIGN-notion.md', turnSeq = 2, convTurnNote = null;\n"
+            f"var convUndo = {json.dumps(undo)}, convOffer = {json.dumps(offer)}, convKept = {json.dumps(kept)};\n"
+            + _page_fn("noteIfFileTurnChangedNothing")
+            + "noteIfFileTurnChangedNothing(); console.log(JSON.stringify(convTurnNote));"
+        )
+        out = subprocess.run([node, "-e", src], capture_output=True, text=True, check=False)
+        assert out.returncode == 0, out.stderr
+        return json.loads(out.stdout)
+
+    assert run(None, None, []).startswith("Nothing in the configuration changed from DESIGN-notion.md.")
+    assert run({"seq": 2}, None, []) is None  # it wrote something
+    assert run(None, {"seq": 2}, []) is None  # it proposed something
+    assert run({"seq": 1}, None, []) is not None  # an older turn's receipt does not count
+    assert run(None, None, ["instructions"]) is None  # the kept note explains it
+    assert "noteIfFileTurnChangedNothing();" in _page_fn("sendOneShotTurn")
+    assert "noteIfFileTurnChangedNothing();" in _page_fn("engineReplyText")

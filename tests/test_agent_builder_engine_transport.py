@@ -137,7 +137,7 @@ def test_the_baseline_holds_copies_not_references():
 def test_a_late_reply_for_a_builder_that_is_gone_touches_nothing():
     """Switching agents while the final reply is being parsed: the old
     reply must not land in the new transcript nor patch the old agent."""
-    fn = _block(PAGE, "function engineReplyText(a, raw)", 1800)
+    fn = _block(PAGE, "function engineReplyText(a, raw)", 2400)
     assert fn.count("if (current() !== a) return null;") == 2, "both the success and the failure path must check"
 
 

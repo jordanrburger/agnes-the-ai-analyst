@@ -2049,7 +2049,9 @@
         peek +
         '<div class="ag-turn-acts">' +
           '<button type="button" class="ag-offer-act ag-offer-act--go" data-sk-offer="take">' +
-            'Replace ' + esc(what) + '</button>' +
+            /* The sentence above names the fields; several of them repeated on
+               the button pushed "Keep current" onto a line of its own. */
+            (convOffer.names.length > 1 ? 'Replace all' : 'Replace ' + esc(what)) + '</button>' +
           '<button type="button" class="ag-offer-act" data-sk-offer="keep">Keep current</button>' +
           (long
             ? '<button type="button" class="ag-turn-link ag-turn-link--end" data-sk-peek ' +
