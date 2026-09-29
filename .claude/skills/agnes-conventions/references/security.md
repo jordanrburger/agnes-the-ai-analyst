@@ -109,6 +109,12 @@ builds the SDK's `ClientSession` itself. A new caller of a schema it did not wri
 `src.schema_evaluation.evaluate` / `evaluate_async` and does not import `jsonschema` for it, and
 decides for itself what both failure classes mean to it: the MCP caller refuses the tool result in
 both (each tool call is its own attempt, so there is no replay to protect) and says the check failed.
+Bounding each evaluation is not the same as bounding how many are outstanding: the pool's own work
+queue has no limit of its own, so `src.schema_evaluation.submit` (the one door both callers reach
+it through) also holds an aggregate admission limit, running plus waiting, across every caller —
+not per caller, since a caller who never shares its own count with the others (which is exactly how
+an unbounded MCP tool-result check once grew the queue past whatever `response_format`'s own
+guard held itself to) can otherwise exhaust memory just as effectively as a slow schema can.
 
 Text the model wrote is untrusted too, because whoever writes the prompt steers it: a
 `(.*?)` after an opening delimiter that may never close is quadratic. `_strip_fence` was

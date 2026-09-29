@@ -53,7 +53,7 @@ def test_validate_tolerates_fenced_json_block():
 
 def test_validate_tolerates_fenced_block_without_json_tag():
     answer = '```\n{"name": "Ada", "age": 30}\n```'
-    ok, parsed, err = validate(answer, _RESPONSE_FORMAT)
+    ok, parsed, _err = validate(answer, _RESPONSE_FORMAT)
     assert ok is True
     assert parsed == {"name": "Ada", "age": 30}
 
@@ -155,7 +155,7 @@ def _patch_run_one_shot(monkeypatch, *, chat_id="chat-1", answer="hi there", tim
             calls.append({"user_email": user_email, "agent_id": agent_id, "prompt": prompt, "timeout_s": timeout_s})
         return {"chat_id": chat_id, "answer": answer, "timed_out": timed_out}
 
-    import app.api.agent_runtime as agent_runtime
+    from app.api import agent_runtime
 
     monkeypatch.setattr(agent_runtime, "run_one_shot", _fake_run_one_shot)
     monkeypatch.setattr(agent_runtime, "get_current_chat_manager", lambda: object())
@@ -419,7 +419,7 @@ def test_422_schema_validation_failure_is_idempotency_replayed_without_rerun(env
 def test_background_job_schema_violation_fails_job_with_structured_error(env, monkeypatch):
     import asyncio
 
-    import app.chat.headless as headless
+    from app.chat import headless
 
     async def _fake_run_one_shot(manager, *, user_email, agent_id, prompt, timeout_s, **_kwargs):
         return {"chat_id": "chat-bg-bad", "answer": '{"name": "Ada"}', "timed_out": False}
@@ -477,7 +477,7 @@ def test_background_job_timed_out_answer_skips_schema_validation(env, monkeypatc
     the final (non-timed-out) leg is schema-validated."""
     import asyncio
 
-    import app.chat.headless as headless
+    from app.chat import headless
 
     async def _fake_run_one_shot(manager, *, user_email, agent_id, prompt, timeout_s, **_kwargs):
         return {"chat_id": "chat-bg-slow", "answer": "", "timed_out": True}
@@ -692,7 +692,7 @@ def test_validate_refuses_an_answer_nested_too_deeply_to_store(depth):
 
 
 def test_validate_accepts_an_answer_nested_up_to_the_limit():
-    ok, parsed, err = validate("[" * 100 + "]" * 100, {"type": "json_schema", "schema": {}})
+    ok, _parsed, err = validate("[" * 100 + "]" * 100, {"type": "json_schema", "schema": {}})
     assert ok and err is None
 
 
@@ -1381,7 +1381,7 @@ def test_validate_async_turns_a_burst_away_instead_of_queueing_without_bound(mon
     import asyncio
     import threading
 
-    monkeypatch.setattr(structured_output, "_EVALUATION_ADMISSION_LIMIT", 3)
+    monkeypatch.setattr(schema_evaluation, "_EVALUATION_ADMISSION_LIMIT", 3)
     release = threading.Event()
 
     def _child(*args, **kwargs):
@@ -1404,7 +1404,7 @@ def test_validate_async_turns_a_burst_away_instead_of_queueing_without_bound(mon
 
     results, after = asyncio.run(_drive())
     assert all(ok for ok, _, _ in results) and after[0]
-    assert structured_output._evaluations_held == 0
+    assert schema_evaluation._evaluations_held == 0
 
 
 def test_validate_async_frees_its_slot_when_the_awaiting_request_is_cancelled(monkeypatch):
@@ -1430,14 +1430,14 @@ def test_validate_async_frees_its_slot_when_the_awaiting_request_is_cancelled(mo
         task.cancel()
         with pytest.raises(asyncio.CancelledError):
             await task
-        held_while_running = structured_output._evaluations_held
+        held_while_running = schema_evaluation._evaluations_held
         release.set()
         await asyncio.sleep(0.3)
         return held_while_running
 
     held_while_running = asyncio.run(_drive())
     assert held_while_running == 1
-    assert structured_output._evaluations_held == 0
+    assert schema_evaluation._evaluations_held == 0
 
 
 def test_validate_async_drops_a_request_cancelled_before_its_evaluation_started(monkeypatch):
@@ -1465,11 +1465,11 @@ def test_validate_async_drops_a_request_cancelled_before_its_evaluation_started(
         await asyncio.sleep(0.2)
         queued = asyncio.ensure_future(structured_output.validate_async(answer, _RESPONSE_FORMAT))
         await asyncio.sleep(0.1)
-        held_before = structured_output._evaluations_held
+        held_before = schema_evaluation._evaluations_held
         queued.cancel()
         with pytest.raises(asyncio.CancelledError):
             await queued
-        held_after = structured_output._evaluations_held
+        held_after = schema_evaluation._evaluations_held
         release.set()
         await asyncio.gather(*running)
         return held_before, held_after
@@ -1478,7 +1478,7 @@ def test_validate_async_drops_a_request_cancelled_before_its_evaluation_started(
     assert held_before == schema_evaluation._EVALUATION_WORKERS + 1
     assert held_after == schema_evaluation._EVALUATION_WORKERS  # the queued one gave its slot back at once
     assert len(started) == schema_evaluation._EVALUATION_WORKERS  # and never started a child
-    assert structured_output._evaluations_held == 0
+    assert schema_evaluation._evaluations_held == 0
 
 
 def test_responses_an_evaluator_that_fails_is_a_503_that_keeps_the_paid_answer(env, monkeypatch, no_retry_pause):

@@ -229,6 +229,74 @@ def test_the_pool_refusing_work_is_an_unavailable_evaluator(monkeypatch):
         schema_evaluation.submit(lambda: None)
 
 
+def test_submit_turns_a_burst_away_across_every_caller_not_just_one(monkeypatch):
+    """`_evaluation_pool` is a `ThreadPoolExecutor`, whose own work queue has no limit: without an
+    aggregate gate inside `submit` itself, a caller that only ever reaches it through
+    `evaluate_async`/`run_in_pool` — the shape `connectors/mcp/bounded_session.py` uses, never
+    `app/chat/structured_output.py`'s own accounting — could queue without bound. This drives the
+    admission purely through `evaluate_async` to prove the limit is `submit`'s own, not something
+    only a caller who remembers to check it gets."""
+    monkeypatch.setattr(schema_evaluation, "_EVALUATION_ADMISSION_LIMIT", 3)
+    release = threading.Event()
+
+    def _slow(*args, **kwargs):
+        release.wait(10)
+        return {"verdict": "ok", "message": ""}
+
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", _slow)
+
+    async def _drive():
+        held = [asyncio.ensure_future(evaluate_async({}, {})) for _ in range(3)]
+        try:
+            await asyncio.sleep(0.2)  # two running, one waiting: the budget of 3 is full
+            with pytest.raises(EvaluatorUnavailable):
+                await evaluate_async({}, {})
+        finally:
+            release.set()
+        return await asyncio.gather(*held)
+
+    results = asyncio.run(_drive())
+    assert all(v.kind == "ok" for v in results)
+    assert schema_evaluation._evaluations_held == 0
+
+
+def test_submit_and_evaluate_async_share_one_admission_budget(monkeypatch):
+    """A `response_format` check calls `submit` directly (`app/chat/structured_output.py`); an MCP
+    tool-result check reaches it through `evaluate_async`. Filling the budget from ONE shape must
+    turn away a request from the OTHER — proof there is one shared counter, not one the
+    response-format path enforces on itself while the MCP path bypasses it entirely (the bug this
+    test is named for: MCP traffic used to queue past any limit response-format checks were held
+    to)."""
+    monkeypatch.setattr(schema_evaluation, "_EVALUATION_ADMISSION_LIMIT", 2)
+    release = threading.Event()
+
+    def _slow(*args, **kwargs):
+        release.wait(10)
+        return {"verdict": "ok", "message": ""}
+
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", _slow)
+
+    def _direct(*_args):  # the shape `submit(validate, ...)` uses: a plain callable, not `evaluate`
+        release.wait(10)
+        return "held"
+
+    async def _drive():
+        via_submit = asyncio.ensure_future(asyncio.wrap_future(schema_evaluation.submit(_direct)))
+        via_evaluate_async = asyncio.ensure_future(evaluate_async({}, {}))
+        try:
+            await asyncio.sleep(0.2)  # both admitted: the budget of 2 is full, split across shapes
+            with pytest.raises(EvaluatorUnavailable):
+                await evaluate_async({}, {})  # a third, over budget
+        finally:
+            release.set()
+        return await asyncio.gather(via_submit, via_evaluate_async)
+
+    submitted, evaluated = asyncio.run(_drive())
+    assert submitted == "held"
+    assert evaluated.kind == "ok"
+    assert schema_evaluation._evaluations_held == 0
+
+
 def test_a_pair_that_cannot_be_sent_to_the_child_is_a_verdict():
     nested: dict = {}
     for _ in range(3000):
