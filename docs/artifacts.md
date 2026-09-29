@@ -1964,7 +1964,19 @@ refused: the text around the quote is longer than 512 characters"), while
 every cut field (`title_truncated`, `quote_truncated`,
 `quote_prefix_truncated` / `quote_suffix_truncated`, `note_truncated`) is
 named in the notice — cut input is never presented as complete only for
-the run to fail after the approval. A version
+the run to fail after the approval. The service-level checks are the
+SERVICE'S OWN, not a re-implementation: `ArtifactsService.validate_comment_
+input` / `validate_reply_input` / `validate_version_input` are
+side-effect-free dry runs that `create_comment`, `reply` and
+`submit_version` run FIRST and the card runs on the effective payload — one
+validator, two callers, so they cannot drift (a 70 000-emoji comment is
+under the route's character cap and over the service's 200 KB UTF-8 byte
+cap, and is refused on the card exactly as it would be by the write).
+Likewise the live-data comparison is over the bundle validator's own
+published form — `_shape`'s `Query.as_dict()` on both sides, no
+normalisation of the card's own, so `description: ''` and an absent one
+differ as they do in the stored manifest — and every submitted query the
+validator refuses is listed (`live_data.invalid`) and is a refusal. A version
 also says what it does to **live data** and the **design system**, because
 both are published with it and the truncated raw `command` hides them after
 a long body: the submitted `queries` are compared BY NAME with the head's

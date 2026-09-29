@@ -31,8 +31,13 @@
   comment will be refused: the text around the quote is longer than 512
   characters") — the card runs the server's own validators on what the tool
   sends — and every cut field is named, so nothing cut is presented as
-  complete only to fail after the approval. A Markdown source kept beside an
-  HTML page is shown even when it equals the page. The header copy reads "Nothing is posted
+  complete only to fail after the approval; those checks are the artifact
+  service's own dry run, shared with the write itself, so a comment over the
+  size limit in bytes (not just characters) is refused on the card too. A
+  Markdown source kept beside an HTML page is shown even when it equals the
+  page. The readable card appears when the assistant uses its built-in
+  artifact tools; a run of the `agnes artifact` command is approved as the
+  command it is. The header copy reads "Nothing is posted
   until you allow it."; other tools keep their card unchanged, and so do the
   buttons and "Allow for session". The artifact companion draws the same card.
   Only these three writes are previewed — a share, password, trash or purge

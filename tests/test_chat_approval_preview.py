@@ -1036,7 +1036,7 @@ def test_a_version_that_changes_live_data_says_which_queries_and_shows_their_sql
     }
     svc = MagicMock(store=_store_with(head_bundle))
     monkeypatch.setattr("src.artifacts.service.service", lambda: svc)
-    long_sql = "SELECT " + "x" * ap.QUERY_SQL_MAX_CHARS
+    long_sql = "SELECT " + "x" * (ap.QUERY_SQL_MAX_CHARS - 7)  # exactly the validator's cap: accepted, whole
     preview = ap.build_artifact_preview(
         "mcp__agnes__artifact_update",
         {
@@ -1065,7 +1065,7 @@ def test_a_version_that_changes_live_data_says_which_queries_and_shows_their_sql
         "max_rows": 10,
         "description": None,
     }
-    assert len(ld["queries"][1]["sql"]) == ap.QUERY_SQL_MAX_CHARS and ld["queries"][1]["sql_truncated"] is True
+    assert len(ld["queries"][1]["sql"]) == ap.QUERY_SQL_MAX_CHARS and ld["queries"][1]["sql_truncated"] is False
     assert ld["queries_omitted"] == 0
 
     # Omitting `queries` publishes a version WITHOUT live data: over a head
@@ -1119,6 +1119,7 @@ def test_live_data_that_cannot_be_compared_is_flagged_for_review(readable, monke
         "changed": [],
         "queries": [],
         "queries_omitted": 0,
+        "invalid": [],
     }
     # Unreadable JSON in the store reads as "unknown" too, never a crash.
     monkeypatch.setattr("src.artifacts.service.service", lambda: MagicMock(store=_store_with(None)))
@@ -1533,19 +1534,20 @@ def test_a_write_the_server_would_refuse_is_said_plainly(readable, monkeypatch):
     def comment(**args):
         return ap.build_artifact_preview("mcp__agnes__artifact_comment", {"artifact_id": ARTIFACT["id"], **args}, USER)
 
-    context = comment(body="b", quote="q", prefix="p" * (MAX_CONTEXT_CHARS + 1))
+    context = comment(body="b", quote="q", version=1, prefix="p" * (MAX_CONTEXT_CHARS + 1))
     assert context["refusals"] == [f"the text around the quote is longer than {MAX_CONTEXT_CHARS} characters"]
     assert context["quote_prefix_truncated"] is True
-    quote = comment(body="b", quote="q" * (MAX_QUOTE_CHARS + 1))
+    quote = comment(body="b", quote="q" * (MAX_QUOTE_CHARS + 1), version=1)
     assert quote["refusals"] == [f"the quoted passage is longer than {MAX_QUOTE_CHARS} characters"]
-    passage_body = comment(body="b" * (MAX_BODY_CHARS + 1), quote="q")
+    passage_body = comment(body="b" * (MAX_BODY_CHARS + 1), quote="q", version=1)
     assert passage_body["refusals"] == [f"a passage comment is longer than {MAX_BODY_CHARS} characters"]
+    assert comment(body="b", quote="q")["refusals"] == ["a passage comment needs the version it quotes"]
     title = comment(body="b", title="t" * (limits["title"] + 1))
     assert title["refusals"] == [f"the title is longer than {limits['title']} characters"]
     body = comment(body="b" * (limits["body"] + 1))
     assert body["refusals"] == [f"the comment is longer than {limits['body']} characters"]
-    assert comment(body="fine", quote="q", prefix="p" * MAX_CONTEXT_CHARS)["refusals"] == []
-    assert comment(body="   ")["refusals"] == ["the comment is empty"]
+    assert comment(body="fine", quote="q", version=1, prefix="p" * MAX_CONTEXT_CHARS)["refusals"] == []
+    assert comment(body="   ")["refusals"] == ["a document comment needs a non-empty Markdown body"]
 
     reply = ap.build_artifact_preview(
         "mcp__agnes__artifact_comment_reply",
@@ -1553,6 +1555,10 @@ def test_a_write_the_server_would_refuse_is_said_plainly(readable, monkeypatch):
         USER,
     )
     assert reply["refusals"] == [f"the reply is longer than {MAX_BODY_CHARS} characters"]
+    empty_reply = ap.build_artifact_preview(
+        "mcp__agnes__artifact_comment_reply", {"artifact_id": ARTIFACT["id"], "thread_id": "t", "body": " "}, USER
+    )
+    assert empty_reply["refusals"] == ["the reply is empty"]
 
     vlimits = ap.preview_limits("version")
 
@@ -1573,15 +1579,146 @@ def test_a_write_the_server_would_refuse_is_said_plainly(readable, monkeypatch):
 
 
 def test_refusals_come_from_the_servers_own_validators(readable, monkeypatch):
-    """Not a re-implementation: the selector parser the route calls is the
-    one that decides."""
-    from src.artifacts import selectors
+    """Not a re-implementation: the selector parser the SERVICE's write path
+    calls (`src.artifacts.service.parse_selector`, through its dry run) is
+    the one that decides."""
+    import src.artifacts.service as service_module
 
     def _refuse(data):
         raise ValueError("selector refused by the real parser")
 
-    monkeypatch.setattr(selectors, "parse_selector", _refuse)
+    monkeypatch.setattr(service_module, "parse_selector", _refuse)
     preview = ap.build_artifact_preview(
-        "mcp__agnes__artifact_comment", {"artifact_id": ARTIFACT["id"], "body": "b", "quote": "q"}, USER
+        "mcp__agnes__artifact_comment",
+        {"artifact_id": ARTIFACT["id"], "body": "b", "quote": "q", "version": 1},
+        USER,
     )
     assert preview["refusals"] == ["selector refused by the real parser"]
+
+
+# ---------------------------------------------------------------------------
+# Devin round 7: the service's OWN dry run; the published query form
+# ---------------------------------------------------------------------------
+
+
+def test_a_multibyte_comment_over_the_services_byte_cap_is_refused(readable, monkeypatch):
+    """The route caps characters, the service caps UTF-8 BYTES
+    (`_check_document_body`): 70 000 emoji are 280 000 bytes. The preview
+    runs the service's own side-effect-free dry run, so the card refuses
+    exactly what the write would (Devin round 7)."""
+    from src.artifacts.service import MAX_DOCUMENT_COMMENT_BYTES
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: MagicMock(get_version=lambda *a: None))
+    emoji = "\U0001f600" * 70_000
+    assert len(emoji) < ap.preview_limits("comment")["body"] < len(emoji.encode("utf-8"))
+    preview = ap.build_artifact_preview(
+        "mcp__agnes__artifact_comment", {"artifact_id": ARTIFACT["id"], "body": emoji}, USER
+    )
+    assert preview["refusals"] == [f"the comment is over {MAX_DOCUMENT_COMMENT_BYTES // 1024} KB"]
+    assert preview["body_truncated"] is False, "shown whole — and refused, never presented as postable"
+    nul = ap.build_artifact_preview(
+        "mcp__agnes__artifact_comment", {"artifact_id": ARTIFACT["id"], "body": "a\x00b"}, USER
+    )
+    assert nul["refusals"] == ["the comment must not contain NUL characters"]
+
+
+def test_refusals_are_the_services_own_dry_run_shared_with_the_write_path(readable, monkeypatch):
+    """One validator, two callers: `ArtifactsService.validate_*_input` is
+    what `create_comment` / `reply` / `submit_version` run first, and what
+    the preview runs — so the two cannot drift."""
+    import inspect
+
+    from src.artifacts.errors import InvalidContent
+    from src.artifacts.service import ArtifactsService
+
+    assert "self.validate_comment_input(" in inspect.getsource(ArtifactsService.create_comment)
+    assert "self.validate_reply_input(" in inspect.getsource(ArtifactsService.reply)
+    assert "self.validate_version_input(" in inspect.getsource(ArtifactsService.submit_version)
+
+    def _no(**kwargs):
+        raise InvalidContent("the dry run says no")
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: MagicMock(get_version=lambda *a: None))
+    monkeypatch.setattr(ArtifactsService, "validate_comment_input", staticmethod(_no))
+    monkeypatch.setattr(ArtifactsService, "validate_reply_input", staticmethod(_no))
+    monkeypatch.setattr(ArtifactsService, "validate_version_input", staticmethod(_no))
+    assert ap.build_artifact_preview(
+        "mcp__agnes__artifact_comment", {"artifact_id": ARTIFACT["id"], "body": "b"}, USER
+    )["refusals"] == ["the dry run says no"]
+    assert ap.build_artifact_preview(
+        "mcp__agnes__artifact_comment_reply", {"artifact_id": ARTIFACT["id"], "thread_id": "t", "body": "b"}, USER
+    )["refusals"] == ["the dry run says no"]
+    assert ap.build_artifact_preview(
+        "mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "base_version": 1, "markdown": "m"}, USER
+    )["refusals"] == ["the dry run says no"]
+
+
+def test_the_service_dry_run_refuses_what_the_write_refuses():
+    from src.artifacts.errors import InvalidContent, TooLarge
+    from src.artifacts.service import ArtifactsService
+
+    with pytest.raises(TooLarge):
+        ArtifactsService.validate_comment_input(
+            body="\U0001f600" * 70_000, selector=None, version_number=None, title=None
+        )
+    with pytest.raises(InvalidContent):
+        ArtifactsService.validate_comment_input(body="b", selector={"exact": "q"}, version_number=None, title=None)
+    with pytest.raises(InvalidContent):
+        ArtifactsService.validate_comment_input(
+            body="b", selector={"exact": "q", "prefix": "p" * 513}, version_number=1, title=None
+        )
+    ArtifactsService.validate_comment_input(body="b", selector={"exact": "q"}, version_number=1, title=None)
+    with pytest.raises(InvalidContent):
+        ArtifactsService.validate_reply_input(body=" ")
+    with pytest.raises(InvalidContent):
+        ArtifactsService.validate_version_input(
+            title="t", note="n" * 501, summary=None, keywords=None, content={"markdown": "m"}
+        )
+    with pytest.raises(InvalidContent):
+        ArtifactsService.validate_version_input(
+            title="t", note=None, summary=None, keywords=None, content={"html": "h", "markdown": "m"}
+        )
+    assert ArtifactsService.validate_version_input(
+        title=None, note=None, summary=" S ", keywords=["B", "b"], content={"markdown": "m"}
+    ) == ("S", ["b"])
+
+
+def test_query_bundles_are_compared_in_their_published_form(readable, monkeypatch):
+    """`_shape` keeps `description: ''` distinct from an absent one, so the
+    preview compares exactly what `_shape` produces on both sides (the
+    published form), with no normalisation of its own; a submitted query
+    `_shape` refuses is listed as invalid and refuses the write."""
+    repo = MagicMock()
+    repo.get_version.return_value = _head_row(queries_key="artifacts/x/v5/queries.json")
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
+    head_bundle = {
+        "schema": 1,
+        "queries": [{"name": "revenue", "sql": "SELECT 1", "description": None, "max_rows": 10}],
+    }
+    monkeypatch.setattr("src.artifacts.service.service", lambda: MagicMock(store=_store_with(head_bundle)))
+    preview = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update",
+        {
+            "artifact_id": ARTIFACT["id"],
+            "base_version": 5,
+            "markdown": "x",
+            "queries": [
+                {"name": "revenue", "sql": "SELECT 1", "description": "", "max_rows": 10},
+                {"name": "bad", "sql": "x" * (ap.QUERY_SQL_MAX_CHARS + 1)},
+                {"name": "Bad-Name", "sql": "SELECT 2"},
+            ],
+        },
+        USER,
+    )
+    ld = preview["live_data"]
+    assert ld["changed"] == [{"name": "revenue", "sql": False, "description": True, "max_rows": None}]
+    assert [q["name"] for q in ld["queries"]] == ["revenue"] and ld["queries"][0]["description"] == ""
+    assert ld["invalid"] == [
+        {"name": "bad", "error": f"sql is longer than {ap.QUERY_SQL_MAX_CHARS} characters"},
+        {"name": "Bad-Name", "error": "name must match ^[a-z][a-z0-9_]{0,63}$"},
+    ]
+    assert ld["submitted"] == 1
+    assert preview["refusals"] == [
+        f"live-data query bad: sql is longer than {ap.QUERY_SQL_MAX_CHARS} characters",
+        "live-data query Bad-Name: name must match ^[a-z][a-z0-9_]{0,63}$",
+    ]

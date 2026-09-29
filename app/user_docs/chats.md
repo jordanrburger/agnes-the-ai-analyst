@@ -33,9 +33,10 @@ conversation with buttons such as **Allow once**, **Allow for session** and
 wants to do before approving. Denying is always safe: {{ brand }} stops that
 action and tells you.
 
-When the action is a write to an [artifact](/documentation/artifacts) —
-posting a comment, replying to one, or publishing a new version — the card
-reads as one sentence naming the document: "{{ brand }} wants to **post a
+When {{ brand }} uses its built-in artifact tools to write to an
+[artifact](/documentation/artifacts) — posting a comment, replying to one,
+or publishing a new version — the card reads as one sentence naming the
+document: "{{ brand }} wants to **post a
 comment** on *Q3 review* (version 2)", with the title linked to the document
 and a reply naming the comment it answers. Below it you see the text it is
 about to post: a comment, or a new version — Markdown rendered, an HTML page
@@ -50,7 +51,12 @@ you to review them before allowing. An HTML version's Markdown source, the
 version's listing summary and keywords, and anything else the write sets
 are shown too, so nothing is hidden in the raw call. A document you cannot
 open is named as such and gets no link. The raw call
-stays behind **Technical details**. Nothing is posted until you allow it.
+stays behind **Technical details**. If a write would be refused — a quote
+context that is too long, a comment over the size limit — the card says so
+at the top instead of letting it fail after you allow it. If {{ brand }}
+runs the `agnes artifact` command instead of using its built-in tools, you
+see and approve that command as shown, like any other command. Nothing is
+posted until you allow it.
 Once it is, the result carries a link to where the comment or version
 landed: in a conversation opened from the artifact, {{ brand }} answers
 with it; in any other chat you find it in the tool's result in the

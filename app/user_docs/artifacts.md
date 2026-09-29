@@ -86,9 +86,11 @@ comments.**
   posts.
 
 When you ask {{ brand }} in a [chat](/documentation/chats) to comment,
-reply or publish a version for you, it first shows an approval card that
-names the document and shows the text it is about to post; nothing lands
-until you allow it. The result carries a link to the comment or version:
+reply or publish a version for you, it first asks for your approval;
+nothing lands until you allow it. When it uses its built-in artifact tools,
+the card names the document and shows the text it is about to post; when it
+runs the `agnes artifact` command instead, you approve that command as
+shown. The result carries a link to the comment or version:
 in a conversation opened from the artifact, {{ brand }} answers with it; in
 any other chat you find it in the tool's result in the conversation.
 

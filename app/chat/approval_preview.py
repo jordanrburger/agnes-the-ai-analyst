@@ -57,6 +57,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from typing import Any
 
 from src.artifacts.queries import MAX_SQL_CHARS
@@ -356,33 +357,25 @@ def _version_bytes(row: dict | None, fmt: str | None) -> tuple[int | None, str |
 _QUERY_FIELDS = ("sql", "description", "max_rows")
 
 
-def _bundle_queries(doc: Any) -> list[dict] | None:
-    """``[{name, sql, description, max_rows}]`` from a ``queries.json``
-    document or a submitted ``queries`` list, normalised the way ``_shape``
-    stores them (``sql`` stripped, ``max_rows`` defaulted, ``description``
-    ``None`` when absent) so a stored bundle and a submission compare like
-    for like. Entries that are not a named query are skipped; anything that
-    is not a list at all is ``None``."""
-    from src.artifacts.queries import DEFAULT_MAX_ROWS
+def _bundle_queries(doc: Any) -> tuple[list[dict] | None, list[dict]]:
+    """``(queries, invalid)`` from a ``queries.json`` document or a submitted
+    ``queries`` list — the queries EXACTLY as the bundle validator
+    (``src.artifacts.queries._shape``) publishes them (``Query.as_dict()``:
+    name, sql, description, max_rows), with no normalisation of the card's
+    own, so a stored bundle and a submission compare in their published
+    form; ``invalid`` is the validator's findings (``{name, error}``) for the
+    entries it refuses — each a reason the write would be refused. ``(None,
+    [])`` for an absent bundle or a document the validator cannot read."""
+    from src.artifacts.queries import InvalidQueries, _shape
 
-    items = doc.get("queries") if isinstance(doc, dict) else doc
-    if not isinstance(items, list):
-        return None
-    out = []
-    for item in items:
-        if isinstance(item, dict) and isinstance(item.get("name"), str) and item["name"]:
-            sql = item.get("sql")
-            description = item.get("description")
-            max_rows = item.get("max_rows", DEFAULT_MAX_ROWS)
-            out.append(
-                {
-                    "name": item["name"],
-                    "sql": sql.strip() if isinstance(sql, str) else "",
-                    "description": description if isinstance(description, str) and description else None,
-                    "max_rows": max_rows if isinstance(max_rows, int) and not isinstance(max_rows, bool) else None,
-                }
-            )
-    return out
+    if doc is None:
+        return None, []
+    try:
+        manifest, findings = _shape(doc, collect=True)
+    except InvalidQueries:
+        return None, []
+    invalid = [{"name": f.get("name"), "error": str(f.get("error"))} for f in findings]
+    return [q.as_dict() for q in manifest.queries], invalid
 
 
 def _query_change(before: dict, after: dict) -> dict | None:
@@ -414,7 +407,7 @@ def _head_queries(row: dict | None) -> list[dict] | None:
         data = service().store.get_bytes(key)
         if data is None:
             return None
-        return _bundle_queries(json.loads(data.decode("utf-8", "replace")))
+        return _bundle_queries(json.loads(data.decode("utf-8", "replace")))[0]
     except Exception:
         logger.debug("artifact approval preview: head queries unreadable", exc_info=True)
         return None
@@ -431,7 +424,7 @@ def _live_data(args: dict, head_row: dict | None, readable: bool) -> dict | None
     than guessing. ``None`` when there is nothing to say: no queries either
     side, or an unreadable artifact and no queries submitted (the registry
     contributes nothing for it)."""
-    new = _bundle_queries(args.get("queries"))
+    new, invalid = _bundle_queries(args.get("queries"))
     current = _head_queries(head_row) if readable else None
     if new is None and current == []:
         return None
@@ -448,6 +441,7 @@ def _live_data(args: dict, head_row: dict | None, readable: bool) -> dict | None
         "changed": [],
         "queries": [],
         "queries_omitted": max(0, len(new or []) - LIVE_DATA_MAX_QUERIES),
+        "invalid": invalid,
     }
     if comparable:
         cur_map = {q["name"]: q for q in current or []}
@@ -524,68 +518,94 @@ def _model_refusals(model: Any, payload: dict, body_label: str) -> list[str]:
     return []
 
 
-def _selector_refusal(exc: ValueError) -> str:
+_TOO_LONG_RE = re.compile(r"^(comment|reply) body is too long \(\d+ characters, maximum is (\d+)\)$")
+
+
+def _plain_refusal(message: str) -> str:
+    """The service's own message, with its few technical ones (the selector
+    parser's, the body validator's) put in the words the card uses."""
     from src.artifacts.selectors import MAX_CONTEXT_CHARS, MAX_QUOTE_CHARS
 
-    text = str(exc)
-    if ("selector.prefix" in text or "selector.suffix" in text) and "too long" in text:
+    if ("selector.prefix" in message or "selector.suffix" in message) and "too long" in message:
         return f"the text around the quote is longer than {MAX_CONTEXT_CHARS} characters"
-    if "selector.exact" in text and "too long" in text:
+    if "selector.exact" in message and "too long" in message:
         return f"the quoted passage is longer than {MAX_QUOTE_CHARS} characters"
-    if "selector.exact" in text and "empty" in text:
+    if "selector.exact" in message and "empty" in message:
         return "the quoted passage is empty"
-    return text
+    if message in ("comment body must not be empty", "reply body must not be empty"):
+        return f"the {message.split()[0]} is empty"
+    m = _TOO_LONG_RE.match(message)
+    if m:
+        what = "a passage comment" if m.group(1) == "comment" else "the reply"
+        return f"{what} is longer than {m.group(2)} characters"
+    return message
+
+
+def _service_refusals(check: Any, **kwargs: Any) -> list[str]:
+    """Run one of the service's side-effect-free dry runs
+    (``ArtifactsService.validate_*_input`` — the SAME checks the write path
+    runs first) and return its refusal in plain words, or ``[]``."""
+    from src.artifacts.errors import ArtifactError
+
+    try:
+        check(**kwargs)
+    except ArtifactError as exc:
+        return [_plain_refusal(exc.message)]
+    return []
 
 
 def _comment_refusals(payload: dict) -> list[str]:
     """Why ``POST …/comments`` would refuse this effective payload, in plain
-    words — the route's request model, then the selector parser and the
-    passage-body check the service applies — or ``[]``."""
+    words: the route's request model first (as the route does), then — only
+    when that passes, as on the write path — the service's own dry run
+    (:meth:`ArtifactsService.validate_comment_input`: the passage body cap
+    and selector, a document comment's UTF-8 byte cap, NUL rule and title)."""
     from app.api.artifact_comments import CommentCreate
-    from src.artifacts import selectors
+    from src.artifacts.service import ArtifactsService
 
     out = _model_refusals(CommentCreate, payload, "the comment")
-    body = payload.get("body")
-    if isinstance(body, str) and not body.strip():
-        out.append("the comment is empty")
-    selector = payload.get("selector")
-    if selector is not None:
-        try:
-            selectors.parse_selector(selector)
-        except ValueError as exc:
-            out.append(_selector_refusal(exc))
-        if isinstance(body, str) and body.strip() and len(body) > selectors.MAX_BODY_CHARS:
-            out.append(f"a passage comment is longer than {selectors.MAX_BODY_CHARS} characters")
+    if not out:
+        out = _service_refusals(
+            ArtifactsService.validate_comment_input,
+            body=payload.get("body"),
+            selector=payload.get("selector"),
+            version_number=payload.get("version"),
+            title=payload.get("title"),
+        )
     return list(dict.fromkeys(out))
 
 
 def _reply_refusals(body: Any) -> list[str]:
     from app.api.artifact_comments import ReplyCreate
+    from src.artifacts.service import ArtifactsService
 
     out = _model_refusals(ReplyCreate, {"body": body if isinstance(body, str) else ""}, "the reply")
-    if not isinstance(body, str) or not body.strip():
-        out.append("the reply is empty")
+    if not out:
+        out = _service_refusals(ArtifactsService.validate_reply_input, body=body)
     return list(dict.fromkeys(out))
 
 
-def _version_refusals(payload: dict) -> list[str]:
+def _version_refusals(payload: dict, invalid_queries: list[dict]) -> list[str]:
     """Why ``POST …/versions`` would refuse this effective payload: the
-    route's content rule and request model, then the summary / keyword
-    normalisers the service applies."""
+    route's request model first, then the service's own dry run
+    (:meth:`ArtifactsService.validate_version_input`: title, note, the
+    content's shape, the summary / keyword normalisers), then every
+    live-data query the bundle validator refuses."""
     from app.api.artifacts import VersionSubmit
-    from src.artifacts.errors import ArtifactError
-    from src.artifacts.summaries import normalize_keywords, normalize_summary
+    from src.artifacts.service import ArtifactsService
 
-    out = []
-    if ("html" in payload) == ("markdown" in payload):
-        out.append("send exactly one of html or markdown")
-    out.extend(_model_refusals(VersionSubmit, payload, "the version"))
-    for normalise, key in ((normalize_summary, "summary"), (normalize_keywords, "keywords")):
-        if key in payload:
-            try:
-                normalise(payload[key])
-            except ArtifactError as exc:
-                out.append(exc.message)
+    out = _model_refusals(VersionSubmit, payload, "the version")
+    if not out:
+        content = {k: payload[k] for k in ("html", "markdown", "markdown_source") if k in payload}
+        out = _service_refusals(
+            ArtifactsService.validate_version_input,
+            title=payload.get("title"),
+            note=payload.get("note"),
+            summary=payload.get("summary"),
+            keywords=payload.get("keywords"),
+            content=content,
+        )
+    out.extend(f"live-data query {q.get('name') or '?'}: {q['error']}" for q in invalid_queries)
     return list(dict.fromkeys(out))
 
 
@@ -770,7 +790,6 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
             if args.get(key) is not None:
                 full[key] = args[key]
         _artifact_summary_payload(full, args.get("summary"), args.get("keywords"))
-        preview["refusals"] = _version_refusals(full)
         preview["body"], preview["body_truncated"] = _text(content, limits["body"])
         preview["body_total_chars"] = len(content) if preview["body"] else None
         preview["body_format"] = fmt if preview["body"] else None
@@ -788,6 +807,9 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         # long body: said here, by name, or flagged as unverifiable.
         preview["live_data"] = _live_data(args, head_row, readable)
         preview["design_system"] = _design_system(args, artifact)
+        # Refused? The route's model, the service's own dry run, and every
+        # live-data query the bundle validator turned down.
+        preview["refusals"] = _version_refusals(full, (preview["live_data"] or {}).get("invalid") or [])
     return preview
 
 

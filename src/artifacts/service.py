@@ -84,6 +84,7 @@ from src.artifacts.secrets import hash_secret, new_signing_key, password_active
 from src.artifacts.selectors import (
     MAX_REPLIES_PER_THREAD,
     MAX_THREAD_BYTES,
+    Selector,
     anchor_present,
     parse_selector,
     text_of_html,
@@ -372,28 +373,86 @@ class ArtifactsService:
         storage of every HTML artifact to hold the same 30 MiB twice —
         :meth:`read_source` serves ``index.html`` for that case instead.
         """
-        if not isinstance(content, dict):
-            raise InvalidContent("content must be an object with either 'html' or 'markdown'")
-        has_html, has_markdown = "html" in content, "markdown" in content
-        if has_html == has_markdown:
-            raise InvalidContent("send exactly one of html or markdown")
+        kind = self._content_kind(content)
         try:
-            if has_html:
-                html = content["html"]
-                if not isinstance(html, str) or not html.strip():
-                    raise InvalidContent("html must be a non-empty string")
-                document = build_from_html(html, title)
+            if kind == "html":
+                document = build_from_html(content["html"], title)
                 source = content.get("markdown_source")
                 if isinstance(source, str) and source.strip():
                     return document, source.encode("utf-8"), "source.md"
                 return document, None, None
             markdown = content["markdown"]
-            if not isinstance(markdown, str) or not markdown.strip():
-                raise InvalidContent("markdown must be a non-empty string")
             document = build_from_markdown(markdown, title)
             return document, markdown.encode("utf-8"), "source.md"
         except BuildError as exc:
             raise BuildFailed(str(exc)) from exc
+
+    @staticmethod
+    def _content_kind(content: Any) -> str:
+        """``"html"`` or ``"markdown"`` — the shape rule :meth:`_build` and
+        the dry run share: exactly one of the two, a non-empty string."""
+        if not isinstance(content, dict):
+            raise InvalidContent("content must be an object with either 'html' or 'markdown'")
+        has_html, has_markdown = "html" in content, "markdown" in content
+        if has_html == has_markdown:
+            raise InvalidContent("send exactly one of html or markdown")
+        key = "html" if has_html else "markdown"
+        value = content[key]
+        if not isinstance(value, str) or not value.strip():
+            raise InvalidContent(f"{key} must be a non-empty string")
+        return key
+
+    # ------------------------------------------------------------------
+    # dry runs — the input checks a write applies, with no side effect
+    # ------------------------------------------------------------------
+    # ONE validator, TWO callers: the write path runs these first, and the
+    # chat approval card (``app/chat/approval_preview.py``) runs the same
+    # ones on the effective payload at preview time, so the card refuses
+    # exactly what the write would and the two cannot drift. Only the
+    # checks that need no artifact live here — authority, the version's
+    # existence, the anchor's presence and the quotas are still the write's.
+
+    @classmethod
+    def validate_comment_input(
+        cls, *, body: Any, selector: dict | None, version_number: int | None, title: Any
+    ) -> None:
+        """The input checks of :meth:`create_comment`: a passage comment's
+        body cap and selector, a document comment's byte cap, NUL rule and
+        title. Raises the ``ArtifactError`` the write would."""
+        if selector is not None:
+            if version_number is None:
+                raise InvalidContent("a passage comment needs the version it quotes")
+            cls._check_body(body, "comment")
+            cls._parse_selector_or_refuse(selector)
+        else:
+            cls._check_document_body(body)
+            cls._check_comment_title(title)
+
+    @classmethod
+    def validate_reply_input(cls, *, body: Any) -> None:
+        """The input check of :meth:`reply` (the per-thread caps need the thread)."""
+        cls._check_body(body, "reply")
+
+    @classmethod
+    def validate_version_input(
+        cls, *, title: Any, note: Any, summary: Any, keywords: Any, content: Any
+    ) -> tuple[str | None, list[str] | None]:
+        """The input checks of :meth:`submit_version` that need no
+        artifact: title, note, the content's shape, and the summary /
+        keyword normalisers — returned normalised, as the write stores
+        them. (The design system, ``base_version``, the build and the
+        live-data bundle are checked against the artifact by the write.)"""
+        cls._check_title(title)
+        cls._check_note(note)
+        cls._content_kind(content)
+        return normalize_summary(summary), normalize_keywords(keywords)
+
+    @staticmethod
+    def _parse_selector_or_refuse(selector: Any) -> Selector:
+        try:
+            return parse_selector(selector)
+        except ValueError as exc:
+            raise InvalidContent(str(exc)) from exc
 
     def _write_version(
         self,
@@ -713,9 +772,9 @@ class ArtifactsService:
                 hint="send a document comment instead (it may carry your complete suggested text)",
             )
         self._require_design_system(design_system_ref)
-        self._check_title(title)
-        self._check_note(note)
-        summary, keywords = normalize_summary(summary), normalize_keywords(keywords)
+        summary, keywords = self.validate_version_input(
+            title=title, note=note, summary=summary, keywords=keywords, content=content
+        )
         base = self._check_base_version(artifact_id, base_version)
         built = self._build(content, title)
         manifest = self._validate_queries(queries, remote_allowed=bool(artifact.get("remote_allowed")))
@@ -1504,15 +1563,11 @@ class ArtifactsService:
         user_id = self._user_id(actor, required=False)
         if not user_id:
             raise InsufficientLevel("commenting needs a signed-in reader")
+        self.validate_comment_input(body=body, selector=selector, version_number=version_number, title=title)
         if selector is not None:
-            if version_number is None:
-                raise InvalidContent("a passage comment needs the version it quotes")
-            self._check_body(body, "comment")
+            assert version_number is not None  # the dry run refused it otherwise
             version = self._require_version(artifact_id, int(version_number), servable=True)
-            try:
-                anchor = parse_selector(selector)
-            except ValueError as exc:
-                raise InvalidContent(str(exc)) from exc
+            anchor = self._parse_selector_or_refuse(selector)
             if not anchor_present(anchor, text_of_html(self.read_html_text(artifact_id, version["number"]))):
                 raise AnchorNotFound(
                     "that quote does not occur in this version's text",
@@ -1612,7 +1667,7 @@ class ArtifactsService:
             raise InsufficientLevel("commenting needs a signed-in reader")
         thread = self._require_thread(artifact_id, thread_id)
         self._require_thread_visible(actor, artifact, thread)
-        self._check_body(body, "reply")
+        self.validate_reply_input(body=body)
         if len(thread.get("replies") or []) >= MAX_REPLIES_PER_THREAD:
             raise QuotaExceeded(f"this thread already has {MAX_REPLIES_PER_THREAD} replies")
         if self.comments.thread_bytes(thread_id) + len(body.encode("utf-8")) > MAX_THREAD_BYTES:
