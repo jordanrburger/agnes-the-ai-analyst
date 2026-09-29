@@ -628,10 +628,15 @@ function _resyncOpenSessionMeta() {
   if (!meta) return;
   // The early deep-link restore had no row to read the subject from either.
   _syncSubjectLine(meta.subject);
-  if (meta.agent_id && !_currentAgentId) {
-    _currentAgentId = meta.agent_id;
-    _syncAgentIdentity();
-  }
+  if (meta.agent_id && !_currentAgentId) _currentAgentId = meta.agent_id;
+  // Always: the header's agent badge reads this row, which an early deep-link
+  // restore did not have yet — so a plain-chat conversation, or one whose
+  // agent id was already known, kept an empty badge until the next open.
+  _syncAgentIdentity();
+  // …and the composer's invitation, which reads the same row: a scheduled
+  // run's conversation opened from a link says "Reply to …", not the
+  // new-chat prompt the early restore fell back to (Devin Review on #3066).
+  if (_sessionHasTurns) _syncComposerForRun(meta);
   if (meta.title && _sessionHasTurns) setThreadTitle(meta.title);
 }
 

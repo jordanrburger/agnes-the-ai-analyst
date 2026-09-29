@@ -554,21 +554,23 @@
     });
     if (left.length === before.length) return; // not one this row was counting
     row.dataset.attentionRunIds = left.join(",");
-    row.dataset.attentionCount = String(left.length);
-    // The Last run cell's "N earlier need you" counts the unseen runs OTHER
+    // The COUNT is the server's, not the length of the id list: the page is
+    // handed at most a page of asking runs per owner, so a schedule with more
+    // unseen runs than that still asks after every listed one is dismissed.
+    var remaining = Math.max(0, (parseInt(row.dataset.attentionCount, 10) || before.length) - 1);
+    row.dataset.attentionCount = String(remaining);
+    // The Last run cell's "· N earlier need you" counts the unseen runs OTHER
     // than the newest one, which the badge beside it already describes.
     var note = row.querySelector("[data-attn-note]");
     if (note) {
-      var older = left.filter(function (id) {
-        return id !== row.dataset.lastRunId;
-      }).length;
+      var older = remaining - (left.indexOf(row.dataset.lastRunId) >= 0 ? 1 : 0);
       if (older > 0) {
         setNote(note, older);
       } else {
         note.remove();
       }
     }
-    if (!left.length) {
+    if (!remaining) {
       row.classList.remove("act-row--attn");
       row.removeAttribute("data-needs-attention");
       // The FILTER reads the row too: "Needs you" matched this row through
@@ -647,6 +649,11 @@
    *  every way in), and any open history's Dismiss buttons settled rather
    *  than left to POST the same acknowledgement again. */
   function settleRowDismissed(row) {
+    // Every caller has cleared the WHOLE schedule on the server (one
+    // acknowledge per schedule, or a success that superseded them all), so
+    // the row's count is exactly the ids it still lists: no unlisted run is
+    // left asking, and the last id takes the row to zero.
+    row.dataset.attentionCount = String(askingIds(row).length);
     askingIds(row).forEach(function (id) {
       noteRowDismissed(row, id);
       var shown = row.parentNode && row.parentNode.querySelector('.act-run[data-run-id="' + id + '"] .act-run-ack');

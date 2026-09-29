@@ -633,7 +633,7 @@ class TestTheBadgeCountsSchedules:
         body = js[js.index("function noteRowDismissed") :]
         body = body[: body.index("\n  }\n")]
         # The decrement sits INSIDE the "row has nothing left asking" branch.
-        assert body.index("if (!left.length) {") < body.index("setAttentionTotal(attentionTotal() - 1)")
+        assert body.index("if (!remaining) {") < body.index("setAttentionTotal(attentionTotal() - 1)")
         shared = Path("app/web/static/js/components/run_status.js").read_text(encoding="utf-8")
         assert "schedule needs you" in shared and "schedules need you" in shared
 

@@ -129,3 +129,19 @@ def test_a_run_that_asks_settles_the_follow_loops():
     assert "needs_input: 1" in js[js.index("var TERMINAL = {") :][:200]
     page = (ROOT / "app/web/templates/agents.html").read_text(encoding="utf-8")
     assert "['succeeded', 'failed', 'needs_attention', 'needs_input', 'cancelled', 'expired']" in page
+
+
+def test_a_scheduled_chat_opened_from_a_link_still_invites_a_reply():
+    """A deep link restores before the list loads; the resync applies the
+    reply placeholder once the row arrives (Devin Review on #3066)."""
+    chat = (ROOT / "app/web/static/js/chat.js").read_text(encoding="utf-8")
+    body = chat[chat.index("function _resyncOpenSessionMeta()") :]
+    body = body[: body.index("\n}\n")]
+    assert "if (_sessionHasTurns) _syncComposerForRun(meta);" in body
+
+
+def test_a_whole_schedule_dismiss_clears_the_row():
+    js = (ROOT / "app/web/static/js/agent_schedules.js").read_text(encoding="utf-8")
+    settle = js[js.index("function settleRowDismissed(row)") :]
+    settle = settle[: settle.index("\n  }\n")]
+    assert "row.dataset.attentionCount = String(askingIds(row).length);" in settle
