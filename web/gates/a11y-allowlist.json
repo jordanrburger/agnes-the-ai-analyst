@@ -2247,12 +2247,12 @@
       },
       {
         "id": "color-contrast",
-        "target": "p:nth-child(213) > a[href$=\"feature-flags.md\"]",
+        "target": "p:nth-child(215) > a[href$=\"feature-flags.md\"]",
         "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       },
       {
         "id": "color-contrast",
-        "target": "p:nth-child(539) > a[href$=\"feature-flags.md\"]",
+        "target": "p:nth-child(541) > a[href$=\"feature-flags.md\"]",
         "reason": "the paper theme's primary colour #0284c7 measures 4.1:1 against white, so every primary button fill and every link painted in it lands just under the 4.5:1 floor. Brand contrast is one instance-wide token decision, not a per-page fix."
       },
       {

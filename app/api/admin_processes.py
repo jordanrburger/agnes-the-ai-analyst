@@ -166,7 +166,7 @@ def request_restart(
         action="process.restart.request",
         resource=f"process:{body.target}",
         params={"target": body.target, "lane": body.lane, "request_id": row["id"], "affects_serving_process": affects},
-        result="accepted",
+        result="success",
     )
     logger.warning(
         "process restart requested: id=%s target=%s lane=%s by=%s", row["id"], body.target, body.lane, user.get("id")
