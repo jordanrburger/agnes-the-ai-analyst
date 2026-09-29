@@ -3243,6 +3243,21 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "share stays decidable by API."
             ),
         },
+        "issue_reports_enabled": {
+            "kind": "bool",
+            "default": _flag_default("features", "issue_reports_enabled", False),
+            "hint": (
+                'The "Report a problem" rail/user-menu entry, its dialog, '
+                "/me/issues and /admin/issues (TCRD-396). OFF by default: the "
+                "feature shipped ahead of an agreed support channel and reached "
+                "every instance with no way to withhold it. Also requires a "
+                "Postgres-backed instance (issue_reports/issue_comments are a "
+                "PG-only table pair, A3 ratchet) — turning this on does nothing "
+                "on DuckDB. Hides UI only: /api/issues/* keeps serving, so a "
+                "report already filed stays visible to its author and to admins "
+                "via the API."
+            ),
+        },
     },
     "mcp": {
         "allow_query_param_token": {
