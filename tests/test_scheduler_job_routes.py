@@ -54,7 +54,11 @@ def _literal_job_rows(source: str | None = None) -> set[tuple[str, str, str]]:
 
     It fails closed: a tuple that looks like a job row but does not spell its
     endpoint and verb as string literals is an error, because this guard could
-    not read it and nobody else would check that row either.
+    not read it and nobody else would check that row either. An earlier
+    version only asserted when at least one of the two was a literal, so a
+    row using a computed expression for BOTH the endpoint and the verb was
+    silently skipped instead of failing -- checked against every current job
+    row (none needs it) and removed.
     """
     if source is None:
         from services.scheduler import __main__ as sched
@@ -69,8 +73,6 @@ def _literal_job_rows(source: str | None = None) -> set[tuple[str, str, str]]:
             continue
         path_ok = _is_str(path) and path.value.startswith("/")
         method_ok = _is_str(method) and method.value in _HTTP_METHODS
-        if not (path_ok or method_ok):
-            continue  # some other tuple
         assert path_ok and method_ok, (
             f"job row {name.value!r} does not spell its endpoint and verb as string literals, so the route "
             "guard cannot read it; write them as literals"
@@ -161,13 +163,15 @@ class TestJobTableTargetsServedRoutes:
 
     def test_extractor_refuses_a_row_it_cannot_read(self):
         """Control for the fail-closed rule: a row whose endpoint or verb is not a
-        literal would be invisible to the guard, so it must be an error instead."""
+        literal would be invisible to the guard, so it must be an error instead --
+        including a row where NEITHER field is literal, not just one of the two."""
         readable = 'jobs = [("a-job", "every 1h", "/api/x", "POST", 60)]'
         assert _literal_job_rows(readable) == {("a-job", "POST", "/api/x")}
         for row in (
             '("a-job", "every 1h", ENDPOINT, "POST", 60)',
             '("a-job", "every 1h", f"/api/{x}", "GET", 60)',
             '("a-job", "every 1h", "/api/x", VERB, 60)',
+            '("a-job", "every 1h", ENDPOINT, VERB, 60)',
         ):
             with pytest.raises(AssertionError, match="a-job"):
                 _literal_job_rows(f"jobs = [{row}]")
