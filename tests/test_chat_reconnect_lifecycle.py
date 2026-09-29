@@ -1321,7 +1321,7 @@ def test_resend_keeps_the_original_submit_id_and_leaves_the_composer_alone():
     )
     assert 'if (ta && !keepComposer) {\n    ta.value = "";' in submit
     assert (
-        "const pendingAttachments = _resendAttachments.get(submitId) || (!keepComposer && ChatAttachments.count() ? ChatAttachments.take() : []);" in submit
+        "let pendingAttachments = _resendAttachments.get(submitId) || (takeNow && ChatAttachments.count() ? ChatAttachments.take() : []);" in submit
     )
     assert "const nextActionSeed = keepComposer ? null : _takeComposerSeed();" in submit
     # A submit that never started files its snapshot as a not-sent row and

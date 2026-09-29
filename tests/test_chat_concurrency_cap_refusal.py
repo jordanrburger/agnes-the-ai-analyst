@@ -257,7 +257,7 @@ def _slice_fn(src: str, opener: str) -> str:
     return src[start : src.index("\n}\n", start) + 3]
 
 
-def _notice(err: dict, sessions_cache: list[dict] | None = None, brand: str | None = None) -> dict:
+def _notice(err: dict, sessions_cache: list[dict] | None = None, brand: str | None = None, held: bool = False) -> dict:
     """Run chat.js's `_submitFailureNotice` against its real dependencies.
 
     The helpers are sliced out (chat.js is not importable under node — it
@@ -279,9 +279,9 @@ def _notice(err: dict, sessions_cache: list[dict] | None = None, brand: str | No
             f"const _sessionsCache = {json.dumps(sessions_cache or [])};",
             f"const document = {{ getElementById: () => ({fake_wrap}) }};",
             _slice_fn(src, "function _brandName() {"),
-            _slice_fn(src, "function _submitFailureNotice(err) {"),
+            _slice_fn(src, "function _submitFailureNotice(err, { held = false } = {}) {"),
             _slice_fn(src, "function _openConversationTitles(ids) {"),
-            f"process.stdout.write(JSON.stringify(_submitFailureNotice({json.dumps(err)})));",
+            f"process.stdout.write(JSON.stringify(_submitFailureNotice({json.dumps(err)}, {{ held: {json.dumps(held)} }})));",
         ]
     )
     out = subprocess.run([_node(), "--input-type=module", "-e", script], capture_output=True, text=True, check=False)
@@ -398,6 +398,16 @@ def test_a_branded_instance_names_itself_in_the_outage_sentence() -> None:
     names Agnes on screen (`TestWhoseNameIsInTheCopy`)."""
     notice = _notice({"message": "WebSocket did not open within 6 s"}, brand="Example Analytics")
     assert notice["message"] == "Example Analytics couldn't be reached just now. It is kept above as Not sent — Resend sends it again."
+    assert notice["tone"] == "error"
+
+
+def test_a_held_composers_failure_says_the_text_is_still_in_the_box() -> None:
+    """A conversation that was reconnecting held the text in the composer
+    (TEAG-205) rather than clearing it, so its failure must not point at a
+    not-sent row that does not exist: the closing sentence says where the
+    message actually is."""
+    notice = _notice({"message": "WebSocket did not open within 6 s"}, held=True)
+    assert notice["message"] == "Agnes couldn't be reached just now. It is still in the box."
     assert notice["tone"] == "error"
 
 

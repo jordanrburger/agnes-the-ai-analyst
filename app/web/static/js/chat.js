@@ -534,6 +534,35 @@ const currentUserEmail = document.body.dataset.userEmail || "";
 // in an empty/error state, which is acceptable and RBAC-safe.)
 let _initialSessionId = (document.body.dataset.initialSession || "").trim() || null;
 
+// TEAG-205: the composer's text is mirrored into this tab's sessionStorage on
+// every change, so a reload — or a sign-in round trip, or a detour to another
+// page and back — gives back what the reader was typing. One key per tab, not
+// per conversation: the composer keeps its text across conversation switches,
+// so its draft does too. Separate from the 401 stash below
+// (`agnes-chat-draft:<id>`), which also carries what was already lost and
+// would otherwise be restored twice. Keyed by the signed-in user as well, so a
+// sign-out and someone else's sign-in in the same tab starts with an empty box.
+const COMPOSER_DRAFT_KEY = `agnes-chat-composer:${currentUserEmail}`;
+
+/** Write `value` as this tab's composer draft; an empty value removes it. */
+function _saveComposerDraft(value) {
+  try {
+    if (value && value.trim()) sessionStorage.setItem(COMPOSER_DRAFT_KEY, value);
+    else sessionStorage.removeItem(COMPOSER_DRAFT_KEY);
+  } catch (_) {
+    /* storage unavailable (private browsing, quota) — the draft lives on screen only */
+  }
+}
+
+/** This tab's saved composer draft, or "" when there is none. */
+function _readComposerDraft() {
+  try {
+    return sessionStorage.getItem(COMPOSER_DRAFT_KEY) || "";
+  } catch (_) {
+    return "";
+  }
+}
+
 // Gap C (TEAG-126, minimal): the composer refill a 401 mid-submit wrote is
 // about to die with the page `handleExpiredSession` is navigating to — see
 // the sessionStorage write in `submitUserMessage`'s catch block. Recovered
@@ -570,13 +599,35 @@ if (_initialSessionId) {
     const _draftTa = $("chat-input");
     if (_draftTa && !_draftTa.value && _draft.text) {
       _draftTa.value = _draft.text;
-      autosizeComposer();
+      // Deferred until the module has finished evaluating: autosizing reaches
+      // `let`s declared further down (the scroll bookkeeping), and touching
+      // one this early throws from the temporal dead zone and kills the page.
+      queueMicrotask(autosizeComposer);
     }
     // The chips are rebuilt once `ChatAttachments` exists — it is defined
     // further down this module, after this boot-time block has run.
     _recoveredDraftAttachments = _draft.attachments;
     // ...and the artifact chips once the picker strip is bound (same reason).
     _recoveredDraftArtifacts = _draft.artifacts;
+  }
+}
+// TEAG-205: then the ordinary draft — what the composer held when this tab
+// last left the page. After the sign-in recovery above, and never instead of
+// it: when that refilled the box, a draft it does not already hold is the
+// question typed while the refused send was waiting, so it is appended the way
+// the stash joins its own parts (its deferred autosize, queued above, then
+// mirrors both). Into an empty composer, not under a `/chat?q=…` link:
+// following an "Ask Agnes" link is a new question, and the prefill further
+// down fills only an empty composer.
+{
+  const _draftTa = $("chat-input");
+  const _savedDraft = _readComposerDraft();
+  const _linkedQuestion = new URLSearchParams(window.location.search).get("q");
+  if (_draftTa && _savedDraft && _draftTa.value) {
+    if (!_draftTa.value.includes(_savedDraft.trim())) _draftTa.value += `\n\n${_savedDraft}`;
+  } else if (_draftTa && _savedDraft && !_linkedQuestion) {
+    _draftTa.value = _savedDraft;
+    queueMicrotask(autosizeComposer); // deferred for the reason given just above
   }
 }
 
@@ -2642,8 +2693,40 @@ let _composerSeed = null;
  *  whatever seed the composer held is dropped: sending the recalled prompt
  *  must not record an accept for a chip the reader did not send. */
 function _setComposerText(ta, value) {
+  // A held composer's text is the message waiting to go out (TEAG-205).
+  if (_composerHeld) return;
   ta.value = value;
   _composerSeed = null;
+}
+
+//: True while a submit is waiting for an existing conversation's socket to come
+//: back with the reader's text still in the composer (TEAG-205). The form's
+//: submit handler reads it so a second Enter cannot send the same text twice.
+let _composerHeld = false;
+
+/** Keep the text in the composer, locked, while the submit waits for the
+ *  socket. Clearing it up front read as "sent" and, when the reconnect then
+ *  failed seconds later, as "your message was thrown away" — even though the
+ *  catch refilled it. */
+function _holdComposer(ta) {
+  _composerHeld = true;
+  ta.readOnly = true;
+  ta.setAttribute("aria-busy", "true");
+}
+
+/** Unlock a held composer. `sentText` is the text the submit has now handed
+ *  to the socket: the composer is emptied only while it still holds exactly
+ *  that, so nothing the page put there meanwhile is lost. On a failure pass
+ *  null and the text simply stays for the retry. */
+function _releaseComposer(ta, sentText) {
+  if (!_composerHeld) return;
+  _composerHeld = false;
+  ta.readOnly = false;
+  ta.removeAttribute("aria-busy");
+  if (sentText != null && ta.value.trim() === sentText) {
+    ta.value = "";
+    autosizeComposer();
+  }
 }
 
 /** Ask memory for a follow-up under the turn `article` carries and, if one
@@ -4637,7 +4720,7 @@ function _artifactStartMessage(err) {
  *  counted in the numbers and left unnamed. Deliberate — a raw uuid, or a
  *  label invented for a conversation somebody else titled, is worse than a
  *  list one line shorter than the count above it. */
-function _submitFailureNotice(err) {
+function _submitFailureNotice(err, { held = false } = {}) {
   const status = err && typeof err.status === "number" ? err.status : 0;
   const code = String((err && err.code) || "");
   const detail = (err && err.detail) || null;
@@ -4645,7 +4728,7 @@ function _submitFailureNotice(err) {
   // the submit's snapshot becomes a not-sent row whose Resend is the retry
   // (#3028) — so it is appended to whichever cause we name rather than being
   // a sentence of its own.
-  const BACK = "It is kept above as Not sent — Resend sends it again.";
+  const BACK = held ? "It is still in the box." : "It is kept above as Not sent — Resend sends it again.";
   // The sentence for a failure NOBODY explained: a socket that never opened, a
   // dropped connection, a fetch that threw. This is what the catch used to say
   // for every failure, and it is right for exactly these.
@@ -5337,6 +5420,9 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // every time the socket drops, and closing on those took the panel away
   // mid-read on a reconnect the reader never saw.
   if (_switchingSession) closeCitationPanel(false);
+  // A composer held for the conversation being left must not stay locked in
+  // the next one; the held submit notices the switch and sends nothing.
+  if (_switchingSession) _releaseComposer($("chat-input"), null);
   // The retry budget belongs to a conversation, the way kai-chat's lives in
   // one chat instance's hook state: a different conversation starts fresh,
   // and a reconnect of THIS one (currentChatId already equals chatId) keeps
@@ -10453,7 +10539,8 @@ function renderDataAppCredentials(directive) {
  */
 export function fillComposer(text, opts) {
   const el = $("chat-input");
-  if (!el) return;
+  // A held composer's text is the message waiting to go out (TEAG-205).
+  if (!el || _composerHeld) return;
   el.value = text;
   autosizeComposer();
   el.focus();
@@ -10659,14 +10746,33 @@ function _lastPersistedMessageId() {
  *  whatever the reader has typed into it, left alone. Everything else is a
  *  new message from the composer. */
 async function submitUserMessage(text, { echo = true, submitId: givenId = null, el: givenEl = null, keepComposer = false } = {}) {
+  // One composer send at a time while the composer is held (TEAG-205): Enter,
+  // a chip or a starter would otherwise start a second submit beside it.
+  if (_composerHeld && !keepComposer) return;
   const submitId = givenId || _newSubmitId();
+  const ta = $("chat-input");
+  // A conversation with turns whose socket is not open waits in
+  // `ensureWsReady` for up to six seconds to get it back, and may fail at the
+  // end of it: keep the text on screen, locked, until the socket is really
+  // there (TEAG-205). A conversation's first message — a new chat, an empty
+  // session, an agent swap — still clears at once: its wait is the runner
+  // booting, and the cleared box is the feedback that the send registered.
+  // Decided HERE, before anything is taken: a held composer is the message,
+  // and its chips and files stay staged beside the locked text until the
+  // socket is up (`takeNow` false) — so a failure has nothing to put back
+  // and a chat switch mid-wait leaves the whole message where it was.
+  // `hadTurns` is captured before the flag is flipped, like `swapAgent`:
+  // asking once the conversation is marked started always answers yes.
+  const hadTurns = _sessionHasTurns;
+  const holdComposer = !!(ta && !keepComposer && currentChatId && hadTurns && !(ws && ws.readyState === 1));
+  const takeNow = !keepComposer && !holdComposer;
   // Attachments pasted into the composer (§5b) ride along with this turn. They
   // are TAKEN synchronously — the chips clear with the text, in the same tick,
   // so the composer empties as one thing — and settled further down, once the
   // socket is up, because by then a paste from a few seconds ago has almost
   // always finished uploading and the wait costs nothing.
   // A resend hands its own row's files back in (`_resendUnsentSubmit`).
-  const pendingAttachments = _resendAttachments.get(submitId) || (!keepComposer && ChatAttachments.count() ? ChatAttachments.take() : []);
+  let pendingAttachments = _resendAttachments.get(submitId) || (takeNow && ChatAttachments.count() ? ChatAttachments.take() : []);
   _resendAttachments.delete(submitId);
   // Artifacts staged from "+ → Artifact" (#2983 PR D) go the same way: taken
   // with the text, sent as `artifacts: [{ref}]` on the frame, and owned by
@@ -10675,12 +10781,14 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // composer, which is the reader's NEXT message. A resend hands its own
   // row's back in.
   const picker = window.ChatArtifactPicker || null;
-  const pendingArtifacts = _resendArtifacts.get(submitId) || (!keepComposer && picker && picker.count() ? picker.take() : []);
+  let pendingArtifacts = _resendArtifacts.get(submitId) || (takeNow && picker && picker.count() ? picker.take() : []);
   _resendArtifacts.delete(submitId);
   // A screenshot with no words is a complete message ("what is this?" is
   // implied by sending it) — so is a document ("read this") — so an empty box
-  // is only empty when nothing came with it.
-  if (!text && !pendingAttachments.length && !pendingArtifacts.length) return;
+  // is only empty when nothing came with it (a held composer's chips and
+  // files are still beside it, not yet taken).
+  const heldExtras = holdComposer && !!(ChatAttachments.count() || (picker && picker.count()));
+  if (!text && !pendingAttachments.length && !pendingArtifacts.length && !heldExtras) return;
   // The wait the reader feels starts at the submit. It counts only once the
   // message has actually gone down a socket (tagged below); a submit that
   // returns early never tags it, so no later paint can end it.
@@ -10723,10 +10831,15 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // re-pointed mid-thread. Marking it here rather than at session creation is
   // what keeps an empty "+ New chat" showing its selector.
   _markConversationStarted();
-  const ta = $("chat-input");
-  if (ta && !keepComposer) {
+  // Held or cleared — decided at the top, with `hadTurns` (TEAG-205).
+  if (holdComposer) {
+    _holdComposer(ta);
+  } else if (ta && !keepComposer) {
     ta.value = "";
     autosizeComposer();
+    // The box is empty but the message has not left the tab yet: keep the
+    // draft until the socket settles, so a reload in that window loses nothing.
+    _saveComposerDraft(text);
   }
   //    Part of that same synchronous feedback: if the newcomer coach-mark is
   //    up over this composer, take it down now. It sits BEFORE the socket
@@ -10762,11 +10875,34 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // The session this submit's own readiness wait creates, if any — the
   // owner of its not-sent row should the wait fail afterwards.
   const sessionOut = { chatId: null };
+  // What the reader typed, as the draft holds it until the message leaves.
+  const draftText = text;
+  // The conversation a held composer's text was written for.
+  const heldChatId = currentChatId;
   try {
     _resetWsReconnect();
     await ensureWsReady(swapAgent, releaseLeaving, sessionOut);
     submitChatId = currentChatId;
     afterMessageId = _lastPersistedMessageId();
+    if (holdComposer && submitChatId !== heldChatId) {
+      // The reader opened another conversation while this one reconnected:
+      // the text was not written for it, so nothing is sent — it stays in the
+      // composer, unlocked, with what was attached (never taken from beside
+      // it — see `takeNow`), for the reader to decide.
+      _releaseComposer(ta, null);
+      return;
+    }
+    if (holdComposer) _releaseComposer(ta, text);
+    if (holdComposer) {
+      // The held message leaves the composer now, whole: the chips and files
+      // that stayed staged beside the locked text go with it.
+      pendingAttachments = ChatAttachments.count() ? ChatAttachments.take() : [];
+      pendingArtifacts = picker && picker.count() ? picker.take() : [];
+    }
+    // The socket is up but the message has not left the tab: the runner may
+    // still be booting. The draft keeps it until the send, or a not-sent row,
+    // takes over — unless the reader has typed something new since.
+    if (ta && !keepComposer && !ta.value.trim()) _saveComposerDraft(draftText);
     hideCapabilities();
     // Re-asserted for exactly the reason hideCapabilities() is, one line up.
     // For a brand-new chat this submit created the session itself, so
@@ -10775,6 +10911,8 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // mid-send. The session is new; the conversation is not.
     _markConversationStarted();
   } catch (err) {
+    // A held composer still has the text: unlock it and leave it for the retry.
+    if (holdComposer) _releaseComposer(ta, null);
     // An expired or refused login is not a broken chat, and it is the one
     // failure here whose answer is not "try again": 401 shows its own sentence
     // and redirects to sign-in, 403 says the reader has no chat access at all.
@@ -10805,6 +10943,17 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // it has the console. What the screen owes them is what happened and
     // where their message is.
     console.warn("chat: could not start a conversation", err);
+    if (holdComposer) {
+      // A held composer IS the message (TEAG-205): its text is still on
+      // screen, unlocked a moment ago, and its chips and files were never
+      // taken from beside it — there is nothing to file, and the failure is
+      // said beside it. Not on the auth paths (see below).
+      if (!authFailed) {
+        const notice = _submitFailureNotice(err, { held: true });
+        renderSystemNote(_noticeSentence(notice), notice.tone);
+      }
+      return;
+    }
     // ONE rule (#3028): the snapshot becomes a "Not sent" row owned by the
     // conversation the submit belongs to — drawn here when that is the one on
     // screen, persisted for its next open otherwise, the same row again for a
@@ -10814,6 +10963,9 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // mint a second one; and no hand-back to the empty state — the row lives
     // in the transcript, in the thread chrome step 1 already put up.
     const filed = _fileNeverStartedSubmit(snapshot, { resend: keepComposer, createdChatId: sessionOut.chatId });
+    // The row owns the text now: the draft the cleared box kept for a reload
+    // (TEAG-205) would otherwise put it back a second time.
+    if (!keepComposer && _readComposerDraft() === draftText) _saveComposerDraft("");
     // …and say so where the row is: a note in the transcript when it is on
     // screen, a toast naming the conversation it is kept in otherwise. Which
     // sentence is chosen in `_submitFailureNotice`, the one place that knows
@@ -10838,6 +10990,13 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // itself — that line is how the agent learns a file is there at all, and
   // rendering it means the reader can see it too.
   const rawText = text;
+  // The message is on screen now; once it leaves — or a not-sent row, the
+  // resolver card or another conversation's queue takes it over — the draft
+  // has done its job. Only while it is still this message's: anything the
+  // reader typed since is theirs.
+  const _dropDraft = () => {
+    if (!keepComposer && _readComposerDraft() === draftText) _saveComposerDraft("");
+  };
   if (pendingAttachments.length) {
     const { ready, failed } = await ChatAttachments.settle(pendingAttachments);
     if (failed.length) {
@@ -10883,9 +11042,11 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // it (round 16). Kept for its own conversation's next open instead, as
   // waiting on the reader; there is no bubble to keep, it was never drawn.
   if (currentChatId !== submitChatId) {
+    _dropDraft();
     _pendingUndeliveredSubmits.set(submitId, { chatId: submitChatId, text, el: null, afterMessageId, unsent: true });
     _persistPendingSubmits(submitChatId);
     _attachSubmitArtifacts(submitId, pendingArtifacts);
+    _attachSubmitAttachments(submitId, pendingAttachments);
     return;
   }
   // Still this conversation: read the anchor again from the transcript as
@@ -10923,6 +11084,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // is still the one on screen, kept for that conversation's next open
   // (its reconciliation) when the reader has moved on.
   const _neverLeft = () => {
+    _dropDraft();
     _pendingUndeliveredSubmits.set(submitId, { chatId: submitChatId, text, el: echoedBubble, afterMessageId });
     _persistPendingSubmits(submitChatId);
     _attachSubmitArtifacts(submitId, pendingArtifacts);
@@ -10957,6 +11119,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // the text a second time, and two cards open at once each keep their
     // own (review on #2701, rounds 12-13).
     if (await onboardingOnUserMessage(rawText, { composedText: text, bubble: echoedBubble, artifacts: pendingArtifacts })) {
+      _dropDraft();
       setTurnInFlight(false);
       return;
     }
@@ -11019,6 +11182,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // (an `error` frame naming this submit) when one is not readable — see
     // `_takeBackRefusedArtifacts`.
     ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId, ..._artifactsField(picker, pendingArtifacts) }));
+    _dropDraft();
   } catch (_) {
     // Closed between the readiness check and the send: nothing left.
     setStatus("WebSocket dropped before the message could be sent.", "error");
@@ -11244,6 +11408,10 @@ function _syncComposerHeightVar() {
 function autosizeComposer() {
   const ta = $("chat-input");
   if (!ta) return;
+  // Every write to the composer — typing, a chip, history, a refill — ends
+  // here, which makes this the one place the tab's draft stays in step with
+  // what is on screen (TEAG-205).
+  _saveComposerDraft(ta.value);
   ta.style.height = "auto";
   // Empty composer → keep the CSS height (rows / min-height). In the
   // centered empty-state column a textarea's scrollHeight comes back as
@@ -11322,6 +11490,8 @@ $("new-chat")?.addEventListener("click", (e) => {
 
 $("chat-form").onsubmit = async (e) => {
   e.preventDefault();
+  // The text on screen is already on its way — see `_holdComposer`.
+  if (_composerHeld) return;
   const text = $("chat-input").value.trim();
   await submitUserMessage(text);
 };
@@ -11365,7 +11535,7 @@ $("chat-input").addEventListener("keydown", (e) => {
   // same as a shell only recalling once you're on the top line); once
   // browsing is underway either key keeps cycling regardless of caret
   // position so Up/Down chain smoothly like a real history stack.
-  if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+  if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !_composerHeld) {
     const ta = e.target;
     const atStart = ta.selectionStart === 0 && ta.selectionEnd === 0;
     if (e.key === "ArrowUp" && (_historyBrowsing || atStart) && _historyPos > 0) {

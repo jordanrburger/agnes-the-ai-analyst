@@ -480,14 +480,19 @@ def test_submit_user_message_snapshots_before_the_wait_and_its_catch_files_the_s
     assert "const sessionOut = { chatId: null };" in body and body.index("const sessionOut = { chatId: null };") < body.index("await ensureWsReady(swapAgent, releaseLeaving, sessionOut);")
     assert "const filed = _fileNeverStartedSubmit(snapshot, { resend: keepComposer, createdChatId: sessionOut.chatId });" in catch
     assert "_announceNeverStarted(filed, { sentence: _noticeSentence(notice), tone: notice.tone });" in catch
-    assert "renderSystemNote(" not in catch, "the notice is placed by the announcer: in the transcript only when the row is on screen"
+    # A held composer (TEAG-205) still has the message on screen and says so
+    # beside it; for a message that LEFT the composer the notice is placed by
+    # the announcer — in the transcript only when the row is on screen.
+    held = catch[catch.index("if (holdComposer) {") : catch.index("const filed = _fileNeverStartedSubmit(")]
+    assert "_submitFailureNotice(err, { held: true })" in held and "renderSystemNote(" in held
+    assert "renderSystemNote(" not in catch[catch.index("const filed = _fileNeverStartedSubmit(") :]
     assert "_sessionHasTurns" not in catch
     assert "_submitFailureNotice(err)" in catch
     for forbidden in ("taFailed", "ChatAttachments.restore(", "picker.restore(", "showSuggestionFailure(", "showCapabilities();", "_markConversationNotStarted();", "submitUserMessage(text)"):
         assert forbidden not in catch, forbidden
     assert "picker.restore(" not in body
     # A resend hands the row's files back in the way it hands its chips.
-    assert "const pendingAttachments = _resendAttachments.get(submitId) || (!keepComposer && ChatAttachments.count() ? ChatAttachments.take() : []);" in body
+    assert "let pendingAttachments = _resendAttachments.get(submitId) || (takeNow && ChatAttachments.count() ? ChatAttachments.take() : []);" in body
 
 
 def test_a_file_only_submit_that_failed_is_kept_with_resend_and_survives_a_reload():

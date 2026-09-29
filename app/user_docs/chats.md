@@ -48,7 +48,14 @@ it to put the message and its attachments back into the box, edit it and
 send again, or **Discard** it. Nothing is moved into the box until you say
 so, so a message you are already typing is never mixed up with it; if the
 attachments would not fit beside the ones you have staged (five per
-message), remove some first and press Restore again.
+message), remove some first and press Restore again. When you send into a
+conversation that is still reconnecting, your text stays in the message box,
+dimmed, with its attachments beside it, until the connection is back; if it
+does not come back, or you open another conversation meanwhile, everything
+is still there to send again. What you are typing is also kept if you reload
+the page in the same browser tab, until the message has actually gone out;
+opening a link that starts the chat with a question puts that question in
+the box instead.
 
 ## The chats list
 
