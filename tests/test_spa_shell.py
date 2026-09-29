@@ -74,6 +74,7 @@ def test_load_spa_routes_parses_and_defaults(tmp_path: Path) -> None:
         ({"path": "/x", "spa": True, "guard": 7}, "guard must be str or null"),
         ({"path": "/x", "spa": True, "stylesheets": "a.css"}, "stylesheets must be list"),
         ({"path": "/x", "spa": True, "stylesheets": [7]}, "stylesheets must be a list of str"),
+        ({"path": "/x", "spa": True, "section_tabs": "yes"}, "section_tabs must be bool"),
         ({"path": "/x", "spa": True, "stylesheet": "a.css"}, r"unknown field\(s\) \['stylesheet'\]"),
         # The field the frontend plan discusses but nothing implements: a React page that keeps
         # no Jinja twin at /_legacy<path>. Accepting the key silently would leave the twin
@@ -362,6 +363,19 @@ def test_build_bootstrap_carries_literal_siblings_for_a_param_route(monkeypatch:
     by_path = {r["path"]: r for r in data["routes"]}
     assert by_path["/admin/things/{thing_id}"]["literal_siblings"] == ["/admin/things/new"]
     assert "literal_siblings" not in by_path["/me"]
+
+
+def test_route_entry_carries_section_tabs_only_when_opted_in() -> None:
+    index = spa.SpaRoute(path="/admin/data-packages", spa=True, section_tabs=True)
+    detail = spa.SpaRoute(path="/admin/data-packages/{package_id}", spa=True, entity="data_package")
+    boot = spa.build_bootstrap(PLAIN_USER, "tok", index, [index, detail])
+    by_path = {r["path"]: r for r in boot["routes"]}
+    tabs = by_path["/admin/data-packages"]["section_tabs"]
+    assert [t["label"] for t in tabs] == ["Sources", "Tables", "Data packages", "Semantic sources"]
+    assert [t["active"] for t in tabs] == [False, False, True, False]
+    assert [bool(t.get("chain")) for t in tabs] == [True, True, True, False]
+    # The detail page leaves the strip out on purpose (admin_package_detail.html).
+    assert "section_tabs" not in by_path["/admin/data-packages/{package_id}"]
 
 
 # ---------------------------------------------------------------- shell rendering

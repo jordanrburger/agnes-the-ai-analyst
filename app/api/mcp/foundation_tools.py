@@ -643,6 +643,12 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "admin_store_lint_audit",
     "admin_store_lint_dismiss",
     "documentation_api",
+    # The user guide shipped with the instance (app/user_docs/). Triple-surface
+    # with GET /api/documentation[/{slug}] + `agnes docs list|show`; this is how
+    # the chat agent answers product "how do I…?" questions from the same text
+    # /documentation renders.
+    "documentation_search",
+    "documentation_get",
     # On-demand full tool docs — wire descriptions carry only the first
     # docstring paragraph; this returns the rest. MCP-surface-only (meta-tool
     # over the MCP tool registry itself; no REST/CLI analogue applies).
@@ -3798,6 +3804,73 @@ def register_foundation_tools(
             return result
 
         return paginate_text_response(text, offset, _assemble)
+
+    @tool(read_only=True)
+    async def documentation_search(query: str = "", limit: int = 10) -> dict:
+        """Search the product's user documentation — how to use this instance.
+
+        The guide shipped with the server (the same pages as its
+        ``/documentation`` web section): getting started, asking good
+        questions, finding data, metrics, connecting tools, the CLI, agents,
+        skills, privacy, troubleshooting, and an admin guide. Pages for a
+        feature switched off on this instance are not listed.
+
+        Reach for this when the user asks how to do something in the product,
+        what a feature is for, or for best practices — then read the page
+        with ``documentation_get`` and answer from it, linking its ``url``.
+        It documents the PRODUCT, not the organization's data: for a table,
+        metric or business term use ``catalog``, ``metrics_list`` or
+        ``glossary_search`` instead.
+
+        Returns ``{"query", "pages": [{"slug", "title", "summary",
+        "section", "audience", "url", "score"?, "snippet"?}], "count"}``,
+        ranked when ``query`` is given, in index order when it is empty.
+
+        Args:
+            query: Search words (e.g. ``"connect claude desktop"``); empty
+                lists every page.
+            limit: Max pages (default 10, at most 100).
+
+        Mirrors ``GET /api/documentation`` and ``agnes docs list [TERM]``.
+        """
+        params: dict[str, Any] = {"limit": max(1, min(limit, 100))}
+        if query.strip():
+            params["q"] = query
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/documentation", headers=headers_fn(), params=params, timeout=30)
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=True)
+    async def documentation_get(slug: str) -> dict:
+        """Read one page of the product's user documentation as Markdown.
+
+        Returns ``{"slug", "title", "summary", "section", "url",
+        "markdown", "headings"}``. Answer from ``markdown`` and give the user
+        ``url`` so they can read the page themselves. Links inside the page
+        are paths on this same server (``/library``), which is also where
+        the user should go — they work whatever this instance's navigation
+        looks like.
+
+        Args:
+            slug: The page's slug as ``documentation_search`` reports it
+                (e.g. ``getting-started``).
+
+        Mirrors ``GET /api/documentation/{slug}`` and ``agnes docs show
+        <slug>``. Raises for an unknown slug or a page whose feature is off
+        on this instance (404).
+        """
+        async with httpx.AsyncClient() as c:
+            r = await c.get(f"{base_url}/api/documentation/{_path_segment(slug)}", headers=headers_fn(), timeout=30)
+            _raise_for_status_with_detail(r)
+            payload = r.json()
+        if not isinstance(payload, dict):
+            return payload
+        # Pages are short (a few KB), so this only bites on an instance whose
+        # admin set a very small output cap.
+        return ensure_output_size(
+            payload, "documentation_get", hint=f"give the user the page's link instead: {payload.get('url', '')}"
+        )
 
     @tool(read_only=True)
     async def list_contributed_skills() -> dict:

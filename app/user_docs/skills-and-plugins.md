@@ -1,0 +1,131 @@
+---
+title: Skills and plugins
+summary: Find, add and build the skills, plugins and agent templates that teach {{ brand }} how your team works.
+section: Building with Agnes
+order: 20
+---
+
+## What they are
+
+| Kind | What it is | Example |
+|---|---|---|
+| **Skill** | A step-by-step recipe an agent loads when it is relevant — how to run a report, how to shape a query, how your team does a thing. | "Monthly board revenue pack" |
+| **Plugin** | One install that brings several things at once: skills, agent templates, and sometimes commands or tool connections. | "Finance toolkit" |
+| **Agent template** | A ready-made role and set of instructions for an [agent](/documentation/agents). It carries no data access of its own. | "Support ticket triager" |
+
+Skills are how you stop repeating yourself. Instead of explaining the same
+procedure in every chat, you write it down once and the agent follows it
+whenever the task comes up.
+
+Items come from two places: ones your organization curates and publishes,
+and community items that other people here have shared. What you can see is
+decided by your groups, so a colleague may see a different list.
+
+## Finding and adding them
+
+Open [Library](/library). It lists everything you can have — data, knowledge
+and files as well as skills, plugins and agent templates. (Some instances
+keep skills, plugins and agent templates on a separate Marketplace page
+instead, reached from the navigation.)
+
+- Search by name or topic, or filter by kind.
+- Open **Filter** and choose **Not added yet** to see what you could add;
+  the **Agents use it** toggle shows only what you already use.
+- Open a row to read what it does, its use cases and what it contains.
+- Use the row's **Add to my agents** button to put it in your stack. Removing
+  it works the same way.
+
+Some plugins are marked required by your admins. Those are always in your
+stack and cannot be removed.
+
+If you expected to find something and it is not listed, you may not have
+been granted access — ask your admin rather than assuming it does not exist.
+
+## Where they apply
+
+Once something is in your stack, it follows you:
+
+- **Web chat.** The chat agent uses a skill when a question calls for it.
+  Type `/` in the chat composer to see the skills and commands your chat
+  has — the built-in ones plus, where your instance delivers them to chat,
+  the ones in your stack — and pick one directly.
+- **Claude Code.** If you use {{ brand }} in Claude Code (see
+  [The {{ brand }} CLI and Claude Code](/documentation/cli-and-claude-code)),
+  your stack is delivered there as a plugin marketplace and kept up to date
+  when a session starts. After adding or removing something mid-session, run
+  `/update-agnes-plugins` in Claude Code, then `/reload-plugins`, to apply
+  it without restarting.
+- **Your agents.** An agent uses only the plugins and skills you enable under
+  **Capabilities** at [Agents](/agents).
+
+## Building your own
+
+Open the [Builder](/skills) and pick what you are making — a skill, a plugin
+or an agent template. You can also reach it from the Library's *+ Add* menu.
+
+1. **Describe it.** The builder has a conversation: tell it what the skill
+   should do ("how to pull last quarter's revenue by region") or attach a
+   file, and it drafts the content, a description and a name. Everything it
+   drafts stays editable.
+2. **Check it.** The builder runs an advisory check on the draft. A skill's
+   body has a minimum length; shorter drafts are refused when you save.
+3. **Choose who can use it:**
+   - **Only me** — it lands in your own Library. Admins on this instance can
+     still see it.
+   - **These groups** — shared with the groups you pick.
+   - **Everyone in the organization** — published to the Library for
+     everyone, after an automated review.
+4. **Save.** Drafts are kept in your browser while you work. The name
+   your item gets in the store has your username appended, and the builder
+   shows it before you save.
+
+Publishing widely goes through review: usually an automated check that takes
+under a minute, and on some instances an admin's approval. If the review
+does not pass, you are told why — fix the draft and save again. Worked
+examples of good submissions are at [Submission examples](/store/examples).
+
+Already have a packaged plugin (a `.zip`)? Upload it at
+[/store/new](/store/new), or attach it in the Builder's plugin flow.
+
+### Updating what you published
+
+A skill, agent template or plugin you published can be updated in place:
+the new version goes through the same review, and people keep getting the
+previous approved version until the new one passes. Its type (skill, agent,
+plugin) cannot change.
+
+Plugins that your organization curates in a git repository are updated by
+their maintainers and refreshed by {{ brand }} automatically.
+
+### From the command line
+
+```bash
+agnes library list --filter kind=skill   # the skills in your Library
+agnes library add skill <id>             # add one to your stack
+agnes marketplace search -q "pdf"        # search curated and community items
+agnes store publish-md my-skill ./SKILL.md --type skill   # publish from one Markdown file
+agnes store status <id> --wait           # follow the review
+agnes store mine                         # download a copy of what you have published
+```
+
+## Writing a good skill
+
+- **One purpose per skill.** A skill that solves one clear problem is easier
+  to find and easier for an agent to pick correctly. If yours covers two
+  unrelated jobs, split it.
+- **The description says *when* to use it.** The agent decides whether to
+  load a skill by reading its description. "Use when preparing the monthly
+  board pack from finance data" works; "Finance helpers" does not. Aim for
+  one or two sentences.
+- **Keep the body lean.** Give the steps, the rules and one good example.
+  Very long skills are flagged by the review; move background material into
+  a separate reference file inside a plugin.
+- **Be concrete about your data.** Name the tables, metrics and definitions
+  to use, and the ones to avoid. Point at the organization's metric
+  definitions rather than restating formulas that may drift.
+- **Say what "done" looks like.** The output format, the checks to run
+  before answering, and when to stop and ask.
+- **Check for an existing skill first.** Search the Library before writing
+  a new one. Improving an existing skill beats publishing a near-copy.
+- **Try it before you publish.** Keep it private, use it in a few real
+  chats, then share it with a group or everyone.

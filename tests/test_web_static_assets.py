@@ -1,7 +1,7 @@
 """Static-asset presence tests for the cloud-chat web UI (architect finding #3).
 
 `chat.html` and `admin_chat.html` reference `marked.min.js`,
-`highlight.min.js`, `highlight.min.css`, and `/static/css/admin.css`.
+`highlight.min.js` and `highlight.min.css`.
 None of them previously existed on disk — the chat page would throw
 `ReferenceError: marked is not defined` on first message render. These
 tests pin the vendored files in place so a future "clean the static dir"
@@ -105,12 +105,6 @@ def test_vendor_licenses_documented():
     assert "html-to-image" in text.lower()
     assert "MIT" in text  # marked
     assert "BSD-3" in text  # highlight.js
-
-
-def test_admin_css_present():
-    p = _CSS / "admin.css"
-    assert p.exists(), "admin.css missing — chat + admin pages won't style"
-    assert p.stat().st_size > 200
 
 
 # ---------------------------------------------------------------------------

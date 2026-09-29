@@ -22,6 +22,11 @@ export type PrimaryAction = { label: string } & ({ onClick: () => void } | { hre
 
 interface IndexPageBase {
   header: PageHeaderProps
+  /** The section's tab strip (`SectionTabs`), fed by `sectionTabsFor(bootstrap,
+      path)` — rendered directly after the header, exactly as `_admin_tabs.html`
+      sits under the Jinja twin's hero. Omitted (not merely empty) on a page
+      below its section's lenses, e.g. a detail page. */
+  tabs?: ReactNode
   intro?: ReactNode
   /** A page-level strip above the list(s) — e.g. a `Note` warning. */
   notice?: ReactNode
@@ -77,11 +82,12 @@ function PrimaryActionButton({ action }: { action: PrimaryAction }) {
     or the ready rows. Sections mode stacks titled `IndexSection`s under one
     header, for pages that inventory more than one kind of thing. */
 export function IndexPage<T>(props: IndexPageProps<T>) {
-  const { header, intro, notice, children } = props
+  const { header, tabs, intro, notice, children } = props
   return (
     <>
       <div className="index-page">
         <PageHeader {...header} />
+        {tabs}
         {intro}
         {notice}
         {/* The key, not its value: `sections={undefined}` (a page whose
