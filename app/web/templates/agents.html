@@ -395,10 +395,13 @@
      chances for one of them to be the weaker one. */
   var esc = BuilderShell.esc;
 
+  /* The greeting every new agent starts with. A file may replace it freely:
+     it is the page's placeholder, not the owner's work (see `ownerHas`). */
+  var STOCK_GREETING = 'Hi! How can I help?';
   function makeAgent() {
     return {
       name: '', role: '', instructions: '', tone: 'concise',
-      greeting: "Hi! How can I help?",
+      greeting: STOCK_GREETING,
       knowledge: [], plugins: [],
       surfaces: { web: true, slack: false, telegram: false, cli: false, mcp: false },
       status: 'draft',
@@ -1562,6 +1565,10 @@
      before a switch (even one away and straight back) cannot land in the
      conversation that replaced it. */
   var fileEpoch = 0;
+  /* Bumped on every pick and every removal, so of two reads in flight only
+     the LAST file chosen can land (an older, slower read must not replace
+     it), and a read the owner removed before it finished stays removed. */
+  var fileReadGen = 0;
   /* ── What a file turn proposes ──
      The same rule as the Library builder (skills.html → `convOffer`): a turn
      that carried a file fills what is EMPTY, and only OFFERS what would
@@ -1676,6 +1683,18 @@
       };
     },
     onAssistant: function (raw) { turnAnswered = true; return engineReply(raw); },
+    /* The server refused a message it had accepted onto the socket (a
+       sender limit, a failure before it was stored). Hand the owner back
+       what they sent — their words and the file, which existed nowhere
+       else — and take the row out of the transcript. */
+    onRefused: function () {
+      var back = lastEngineSend; lastEngineSend = null;
+      if (!back) return;
+      if (conv.length && conv[conv.length - 1].role === 'user' && conv[conv.length - 1].text === back.shown) conv.pop();
+      if (!convDraft) convDraft = back.text;
+      if (back.file && !convFile) convFile = back.file;
+      turnAnswered = true;   // refused, not silent: the service reports the reason
+    },
     /* The tool the profile tells the model to use. Its argument IS the
        patch; it goes through the same server-side sanitizer as a trailer
        (engine-reply with `patch`), and the panel fills while the model is
@@ -1721,6 +1740,7 @@
     },
   });
   var be = builderEngine.state;
+  var lastEngineSend = null;    // {text, file, shown} of the engine turn in flight — see onRefused
   var engineTransport = true;   // false after a fallback; the one-shot turn takes over
   var fallbackShown = false;    // the notice renders once, above the transcript
   var qSel = { selected: {}, other: {} };   // the reader's picks on the open question card
@@ -2314,6 +2334,7 @@
     if (!t) return false;
     if (k === 'name') return t.toLowerCase() !== 'untitled';
     if (k === 'tone') return t !== 'concise';
+    if (k === 'greeting') return t !== STOCK_GREETING;
     return true;
   }
 
@@ -2336,6 +2357,11 @@
     }
     if (asked.length) {
       if (!convOffer || convOffer.seq !== turnSeq) {
+        /* A new file's proposal replaces an older one still standing. Say
+           so — an undecided card vanishing silently reads as a glitch. */
+        if (convOffer && convOffer.file) {
+          convTurnNote = 'The proposal from ' + convOffer.file + ' was replaced by this one.';
+        }
         convOffer = { seq: turnSeq, file: turnFile, names: [], fields: {}, base: {}, dismissed: false, viaUndo: false };
         offerPeekOpen = false;
       }
@@ -2590,6 +2616,15 @@
       /* A file turn that sets a field to exactly what it already holds
          changed nothing, and must not be reported as "Wrote the name" with
          an Undo that would do nothing. */
+      /* A file never switches a surface OFF. The server merges a surfaces
+         patch over what the agent runs on but keeps an explicit `false`, so
+         an outline that never mentions Slack could otherwise turn it off as
+         a side effect. Only additions survive. */
+      if (turnFile && k === 'surfaces' && patch[k] && typeof patch[k] === 'object') {
+        var cur = (a[k] && typeof a[k] === 'object') ? a[k] : {}, add = deepCopy(cur);
+        Object.keys(patch[k]).forEach(function (s2) { if (patch[k][s2] === true) add[s2] = true; });
+        patch = Object.assign({}, patch); patch[k] = add;
+      }
       if (turnFile && sameValue(a[k], patch[k])) return;
       if (turnFile && OFFERABLE.indexOf(k) >= 0 && ownerHas(k, turnOrigin && turnOrigin[k]) &&
           !sameValue(a[k], patch[k])) {
@@ -2714,11 +2749,11 @@
     }
     // Reading is asynchronous: an owner who opens another agent before it
     // lands must not find this file attached to that agent's conversation.
-    var readFor = a.id, readEpoch = fileEpoch;
+    var readFor = a.id, readEpoch = fileEpoch, readGen = ++fileReadGen;
     var reader = new FileReader();
     reader.onload = function () {
       var now = current();
-      if (!now || now.id !== readFor || fileEpoch !== readEpoch) return;
+      if (!now || now.id !== readFor || fileEpoch !== readEpoch || fileReadGen !== readGen) return;
       var text = String(reader.result == null ? '' : reader.result);
       if (!text.trim()) { toast('That file read as empty.', 'error'); return; }
       /* A CSV exported on Windows is often UTF-16 or cp1252 and decodes to a
@@ -2844,6 +2879,7 @@
     // opening turn. A file turn carries its own directive (attachedBlock).
     var directive = (startersApply() && !file) ? OPENING_DIRECTIVE : '';
     var shown = visibleText(text, file);
+    lastEngineSend = { text: text, file: file, shown: shown };
     conv.push({ role: 'user', text: shown });
     convBusy = true; convErr = null; convDraft = ''; turnAnswered = false; turnProposed = false;
     turnSent = deepCopy(agentPayload(a));
@@ -3143,6 +3179,7 @@
     }
     if (t.hasAttribute('data-ag-attach-rm')) {
       convFile = null;
+      fileReadGen++;
       renderConvPane();
       return;
     }

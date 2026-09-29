@@ -220,7 +220,9 @@ class BuilderTurnRequest(BaseModel):
     # carries the same text inside the chat message). Same contract as the
     # Library builder's (`EntityTurnRequest.attachments`): not replayed in
     # `history`, capped here so an oversized array is refused before it is
-    # built, and never stored.
+    # built, and never stored by this endpoint. (On the engine path the text
+    # is part of the chat message, so it is kept with the owner's builder
+    # conversation like anything else typed or pasted there.)
     attachments: list[BuilderAttachment] = Field(default_factory=list, max_length=MAX_ATTACHMENTS)
 
 
@@ -470,6 +472,63 @@ def _sanitize_patch(
                 detail={"kind": "field_too_long", "field": field, "limit": limit},
             )
     return UpdateAgentRequest(**patch).model_dump(exclude_unset=True, exclude_none=True)
+
+
+#: The greeting the builder page gives every new agent (agents.html
+#: `STOCK_GREETING`). Like the placeholder name, it is not the owner's work.
+STOCK_GREETING = "Hi! How can I help?"
+
+#: Fields a file turn may only OFFER once the owner has them — the page's
+#: `OFFERABLE`. `surfaces` is handled separately: a file only ever adds one.
+FILE_OFFERABLE = ("name", "role", "instructions", "greeting", "tone", "knowledge", "plugins")
+
+
+def _owner_has(key: str, value: Any) -> bool:
+    """Whether a field already holds the owner's work (the page's `ownerHas`)."""
+    if isinstance(value, list):
+        return bool(value)
+    if not isinstance(value, str) or not value.strip():
+        return False
+    text = value.strip()
+    if key == "name":
+        return text.casefold() != PLACEHOLDER_NAME
+    if key == "tone":
+        return text != "concise"
+    if key == "greeting":
+        return text != STOCK_GREETING
+    return True
+
+
+def _split_file_patch(
+    patch: dict[str, Any], config: dict[str, Any], *, apply: bool
+) -> tuple[dict[str, Any], dict[str, Any]]:
+    """Hold a file turn to the builder's rule, for every caller.
+
+    The page enforces "a file fills what is empty and only offers the rest"
+    in its own merge, because it calls with ``apply=False``. A caller that
+    lets the turn WRITE (the default) has no such merge, so the rule is
+    applied here: fields the agent already has are withheld from the write
+    and returned as ``offered`` for that caller to decide on. On every file
+    turn a surface is only ever switched ON — the sanitizer keeps an explicit
+    ``false``, and an outline that never mentions Slack must not turn it off.
+    """
+    out = dict(patch)
+    if isinstance(out.get("surfaces"), dict):
+        current = config.get("surfaces") if isinstance(config.get("surfaces"), dict) else {}
+        added = {k: bool(v) for k, v in current.items()}
+        for k, v in out["surfaces"].items():
+            if v is True:
+                added[k] = True
+        if added == {k: bool(v) for k, v in current.items()}:
+            out.pop("surfaces")
+        else:
+            out["surfaces"] = added
+    offered: dict[str, Any] = {}
+    if apply:
+        for key in FILE_OFFERABLE:
+            if key in out and _owner_has(key, config.get(key)) and out[key] != config.get(key):
+                offered[key] = out.pop(key)
+    return out, offered
 
 
 def _stub_turn(
@@ -728,6 +787,9 @@ async def builder_turn(
         # merge over.
         current_surfaces=config.get("surfaces") if isinstance(config.get("surfaces"), dict) else None,
     )
+    offered: dict[str, Any] = {}
+    if attachments and patch:
+        patch, offered = _split_file_patch(patch, config, apply=payload.apply)
     agent: dict[str, Any] | None = None
     if patch and payload.apply:
         agent = await update_agent(agent_id, UpdateAgentRequest(**patch), user, conn)
@@ -739,7 +801,7 @@ async def builder_turn(
         slots=_SLOTS,
         draft=merged_draft(config, patch),
         fallback_reply="Updated the configuration.",
-        extra={"agent": agent},
+        extra={"agent": agent, "offered": offered},
     )
 
 

@@ -235,6 +235,7 @@ def _run_fns(fns: tuple[str, ...], expr: str, **inputs):
     src = (
         "const esc = s => String(s).replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');\n"
         + _page_const("FIELD_LABEL")
+        + _page_const("STOCK_GREETING")
         + "".join(_page_fn(f) for f in fns)
     )
     decls = "".join(f"const {k} = {json.dumps(v)};\n" for k, v in inputs.items())
@@ -344,3 +345,205 @@ def test_a_binary_extension_is_refused_whatever_type_it_claims(name, refused):
     out = subprocess.run([node, "-e", src], capture_output=True, text=True, check=False)
     assert out.returncode == 0, out.stderr
     assert json.loads(out.stdout) is refused
+
+
+# ── mergePatch, executed ────────────────────────────────────────────────────
+#
+# The decision itself — write, skip, or offer each field of a file turn's
+# patch — run in node over the page's own functions, with the DOM and the
+# render calls stubbed out. Grepping its source would pass a reordered or
+# inverted branch; this does not.
+
+_MERGE_FNS = ("sameValue", "ownerHas", "recordFileTurn", "settleTurnCard", "fieldWords", "mergePatch")
+
+
+def _merge(a: dict, patch: dict, *, file: str | None, origin: dict | None = None, offer=None, undo=None, seq: int = 1):
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    harness = (
+        "const document = { querySelector: () => null, activeElement: null };\n"
+        "function deepCopy(v) { return v === undefined ? undefined : JSON.parse(JSON.stringify(v)); }\n"
+        "function touch() {} function renderCfgPane() {} function syncPreview() {} function renderConvPane() {}\n"
+        "var touched = {}, convKept = [], handKept = {}, undoDiffOpen = false, offerPeekOpen = false, convTurnNote = null;\n"
+        + _page_const("EDITABLE")
+        + _page_const("OFFERABLE")
+        + _page_const("FIELD_WORDS")
+        + _page_const("STOCK_GREETING")
+        + "".join(_page_fn(f) for f in _MERGE_FNS)
+    )
+    state = {
+        "a": a,
+        "patch": patch,
+        "turnFile": file,
+        "turnOrigin": origin if origin is not None else a,
+        "convOffer": offer,
+        "convUndo": undo,
+        "turnSeq": seq,
+    }
+    decls = "".join(f"var {k} = {json.dumps(v)};\n" for k, v in state.items())
+    run = (
+        "var current = () => a;\n"
+        "var sent = deepCopy(a);\n"
+        "var applied = mergePatch(a, patch, sent);\n"
+        "console.log(JSON.stringify({applied, a, convOffer, convUndo, convKept, convTurnNote}));"
+    )
+    out = subprocess.run([node, "-e", harness + decls + run], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout)
+
+
+BLANK = {
+    "name": "Untitled",
+    "role": "",
+    "instructions": "",
+    "tone": "concise",
+    "greeting": "",
+    "knowledge": [],
+    "plugins": [],
+    "surfaces": {"web": True},
+    "status": "draft",
+}
+OWNED = dict(
+    BLANK,
+    name="Revenue Analyst",
+    role="Answers revenue questions",
+    instructions="Mine, written by hand.",
+    tone="formal",
+)
+
+
+class TestMergeExecuted:
+    def test_a_file_fills_a_blank_agent_and_records_an_undo(self):
+        r = _merge(BLANK, {"name": "Churn", "instructions": "From the file."}, file="churn.md")
+        assert r["applied"] is True
+        assert (r["a"]["name"], r["a"]["instructions"]) == ("Churn", "From the file.")
+        assert r["convOffer"] is None
+        assert sorted(r["convUndo"]["names"]) == ["instructions", "name"]
+        assert r["convUndo"]["fields"]["instructions"] == ""  # the way back is the empty field
+
+    def test_a_file_offers_over_the_owners_work_and_leaves_it_alone(self):
+        r = _merge(OWNED, {"instructions": "From v2.", "tone": "concise"}, file="v2.md")
+        assert r["a"]["instructions"] == "Mine, written by hand."
+        assert r["a"]["tone"] == "formal"
+        assert sorted(r["convOffer"]["names"]) == ["instructions", "tone"]
+        assert r["convOffer"]["fields"]["instructions"] == "From v2."
+        assert r["convOffer"]["base"]["instructions"] == "Mine, written by hand."
+        assert r["convUndo"] is None
+        assert r["applied"] is False
+
+    def test_mixed_patch_fills_empty_and_offers_owned(self):
+        partly = dict(OWNED, greeting="")
+        r = _merge(partly, {"greeting": "Hi.", "instructions": "From v2."}, file="v2.md")
+        assert r["a"]["greeting"] == "Hi."
+        assert r["convUndo"]["names"] == ["greeting"]
+        assert r["convOffer"]["names"] == ["instructions"]
+
+    def test_an_identical_value_is_neither_written_nor_offered(self):
+        r = _merge(OWNED, {"name": "Revenue Analyst", "role": "Answers revenue questions"}, file="v2.md")
+        assert r["convUndo"] is None and r["convOffer"] is None
+        assert r["applied"] is False
+
+    def test_an_empty_replacement_is_not_offered(self):
+        r = _merge(OWNED, {"instructions": "   "}, file="v2.md")
+        assert r["convOffer"] is None
+        assert r["a"]["instructions"] == "Mine, written by hand."
+        assert "instructions" in r["convKept"]
+
+    def test_the_placeholder_name_and_default_tone_are_filled_not_offered(self):
+        r = _merge(BLANK, {"name": "Churn", "tone": "friendly"}, file="churn.md")
+        assert (r["a"]["name"], r["a"]["tone"]) == ("Churn", "friendly")
+        assert r["convOffer"] is None
+
+    def test_the_model_may_revise_its_own_write_in_the_same_turn(self):
+        # Engine turns propose twice: the second proposal must not be offered
+        # against the first one's write — ownership is measured at dispatch.
+        after_first = dict(BLANK, instructions="Draft one.")
+        r = _merge(after_first, {"instructions": "Draft two."}, file="churn.md", origin=BLANK)
+        assert r["a"]["instructions"] == "Draft two."
+        assert r["convOffer"] is None
+
+    def test_a_typed_turn_still_applies_directly(self):
+        r = _merge(OWNED, {"instructions": "Typed change."}, file=None)
+        assert r["a"]["instructions"] == "Typed change."
+        assert r["convOffer"] is None and r["convUndo"] is None
+
+    def test_surfaces_are_applied_even_when_owned(self):
+        r = _merge(OWNED, {"surfaces": {"web": True, "mcp": True}}, file="v2.md")
+        assert r["a"]["surfaces"] == {"web": True, "mcp": True}
+        assert r["convOffer"] is None
+
+
+class TestDevinReviewFindings:
+    """PR #3035, first Devin review."""
+
+    def test_a_writing_api_caller_gets_owned_fields_offered_not_written(self, builder):
+        c, tok, aid = builder["client"], builder["token"], builder["agent_id"]
+        p = c.put(f"/api/v1/agents/{aid}", json={"instructions": "Mine, by hand."}, headers=_auth(tok))
+        assert p.status_code == 200, p.text
+        assert c.get(f"/api/v1/agents/{aid}", headers=_auth(tok)).json()["instructions"] == "Mine, by hand."
+        r = c.post(
+            f"/api/agents/{aid}/builder/turn",
+            json={"message": "", "attachments": [_file()]},  # apply defaults to True
+            headers=_auth(tok),
+        )
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert "instructions" in body["offered"], "the owner's instructions must be offered, not written"
+        after = c.get(f"/api/v1/agents/{aid}", headers=_auth(tok)).json()
+        assert after["instructions"] == "Mine, by hand."
+        # An empty field still fills: the placeholder name is not the owner's.
+        assert after["name"] == "Churn Watcher"
+
+    def test_split_never_switches_a_surface_off(self):
+        from app.api.agent_builder import _split_file_patch
+
+        out, offered = _split_file_patch(
+            {"surfaces": {"web": True, "slack": False, "mcp": True}},
+            {"surfaces": {"web": True, "slack": True, "mcp": False}},
+            apply=True,
+        )
+        assert out["surfaces"] == {"web": True, "slack": True, "mcp": True}
+        assert offered == {}
+
+    def test_the_stock_greeting_is_not_the_owners_work(self):
+        from app.api.agent_builder import STOCK_GREETING, _owner_has
+
+        assert _owner_has("greeting", STOCK_GREETING) is False
+        assert _run_fns(("ownerHas",), "ownerHas('greeting', g)", g=STOCK_GREETING) is False
+        assert f"var STOCK_GREETING = '{STOCK_GREETING}';" in PAGE
+
+    def test_a_file_turn_only_adds_surfaces_on_the_page(self):
+        r = _merge(
+            dict(OWNED, surfaces={"web": True, "slack": True}),
+            {"surfaces": {"web": True, "slack": False, "mcp": True}},
+            file="v2.md",
+        )
+        assert r["a"]["surfaces"] == {"web": True, "slack": True, "mcp": True}
+
+    def test_a_second_file_says_it_replaced_the_open_proposal(self):
+        older = {
+            "seq": 0,
+            "file": "v1.md",
+            "names": ["role"],
+            "fields": {"role": "x"},
+            "base": {"role": OWNED["role"]},
+            "dismissed": False,
+            "viaUndo": False,
+        }
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node not available")
+        r = _merge(OWNED, {"instructions": "From v2."}, file="v2.md", offer=older)
+        assert r["convOffer"]["file"] == "v2.md"
+        assert r["convTurnNote"] == "The proposal from v1.md was replaced by this one."
+
+    def test_only_the_last_pick_can_land(self):
+        block = _page_fn("takeChatFile")
+        assert "readGen = ++fileReadGen" in block
+        assert "fileReadGen !== readGen" in block
+
+    def test_a_refused_engine_turn_hands_the_file_back(self):
+        block = PAGE[PAGE.index("var builderEngine = BuilderPreview({") :][:4000]
+        assert "onRefused: function () {" in block
+        assert "if (back.file && !convFile) convFile = back.file;" in block

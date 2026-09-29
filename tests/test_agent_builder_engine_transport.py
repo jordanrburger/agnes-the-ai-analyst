@@ -109,7 +109,7 @@ def test_the_merge_baseline_is_per_turn_and_follows_only_the_models_writes():
     next proposal of the same turn; a field the model set in proposal one
     must still be correctable by proposal two. Both hold when the baseline
     is snapshotted at dispatch and updated only by mergePatch."""
-    merge = _block(PAGE, "function mergePatch(a, patch, sent)")
+    merge = _block(PAGE, "function mergePatch(a, patch, sent)", 4000)
     assert "sent[k] = deepCopy(patch[k]);" in merge
     send = _block(PAGE, "function sendEngineTurn(text, file)")
     assert "turnSent = deepCopy(agentPayload(a));" in send
@@ -128,7 +128,7 @@ def test_the_baseline_holds_copies_not_references():
     edits them in place. A baseline sharing the reference would change with
     the draft and hand every such edit to the next proposal."""
     assert "function deepCopy(v)" in PAGE
-    merge = _block(PAGE, "function mergePatch(a, patch, sent)")
+    merge = _block(PAGE, "function mergePatch(a, patch, sent)", 4000)
     assert "sent[k] = deepCopy(patch[k]);" in merge
     send = _block(PAGE, "function sendEngineTurn(text, file)")
     assert "turnSent = deepCopy(agentPayload(a));" in send
@@ -150,7 +150,7 @@ def test_a_git_bound_prompt_is_never_patched_on_either_transport():
     """main's rule for the one-shot merge (a `prompt_binding` owns
     `instructions`) must hold in the shared mergePatch, which both
     transports use."""
-    merge = _block(PAGE, "function mergePatch(a, patch, sent)")
+    merge = _block(PAGE, "function mergePatch(a, patch, sent)", 4000)
     assert "if (k === 'instructions' && a.prompt_binding) return;" in merge
 
 
@@ -200,7 +200,7 @@ def test_a_turn_that_reports_nothing_says_so():
     dead turn from a slow one. The service reports what it knows; when it
     knows nothing, the page says that much.
     """
-    block = _block(PAGE, "var builderEngine = BuilderPreview({", 3000)
+    block = _block(PAGE, "var builderEngine = BuilderPreview({", 4200)
     assert "turnAnswered = true; return engineReply(raw)" in block, "a reply marks the turn answered"
     assert "else if (!turnAnswered) {" in block, "an unreported turn must not end in silence"
     assert "ended without an answer" in block
@@ -214,7 +214,7 @@ def test_a_dead_turn_does_not_deny_a_proposal_it_already_applied():
     notice used to tell them "Nothing was changed", contradicting the
     configuration in front of them (Devin Review on this PR).
     """
-    block = _block(PAGE, "var builderEngine = BuilderPreview({", 3000)
+    block = _block(PAGE, "var builderEngine = BuilderPreview({", 4200)
     # Remembered where the patch LANDS, never on the tool-call frame: that
     # frame is the model's intent, and the sanitize round trip can still
     # refuse it, fail, or find every field owned by the owner (Devin Review,
@@ -222,7 +222,7 @@ def test_a_dead_turn_does_not_deny_a_proposal_it_already_applied():
     tool_call = _block(PAGE, "onToolCall: function (frame) {", 700)
     assert "turnProposed" not in tool_call, "intent is not application"
     assert "if (mergePatch(a, body.patch || {}, sent)) turnProposed = true;" in PAGE
-    merge = _block(PAGE, "function mergePatch(a, patch, sent) {", 3200)
+    merge = _block(PAGE, "function mergePatch(a, patch, sent) {", 4000)
     assert "if (!Object.keys(patch).length) return false;" in merge
     assert "var applied = Object.keys(touched).length > 0;" in merge, (
         "a patch whose every field the owner held changes nothing"
