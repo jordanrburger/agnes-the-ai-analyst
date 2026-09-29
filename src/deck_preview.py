@@ -193,7 +193,7 @@ def render_deck(data: bytes, filename: str, *, to_pdf: Callable[[Path, str], Pat
                     truncated=total > len(slides),
                 )
             else:
-                # A zero-page PDF: say so, so the pane can offer the text preview.
+                # A zero-page PDF: say so, rather than showing an empty strip.
                 result = DeckRender(key=key, status="failed", error_class="empty_deck")
         except (MissingConversionDependency, ImportError):
             # An environment problem (no LibreOffice, or no pypdfium2 from the

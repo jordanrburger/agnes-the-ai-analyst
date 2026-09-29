@@ -4171,6 +4171,29 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   white-space: nowrap;
 }
 .cloud-chat-file-chip-action:hover { text-decoration: underline; }
+/* A deck's name opens its slides (chat.js buildFileChip): a button that
+   still reads as the chip's label, with the link cue on hover. */
+button.cloud-chat-file-chip-open {
+  padding: 0;
+  border: 0;
+  background: transparent;
+  font: inherit;
+  font-weight: var(--font-semibold);
+  text-align: start;
+  cursor: pointer;
+}
+button.cloud-chat-file-chip-open:hover { color: var(--ds-primary); text-decoration: underline; }
+button.cloud-chat-file-chip-open:focus-visible {
+  outline: var(--ds-focus-outline);
+  outline-offset: var(--ds-focus-outline-offset);
+}
+/* The deck the pane is showing: the chip says so, so the reader can tell
+   which of several decks is open and where it came from. */
+.cloud-chat-file-chip.is-previewing {
+  border-color: var(--ds-primary);
+  background: var(--ds-surface-dim);
+  box-shadow: inset 0 0 0 1px var(--ds-primary);
+}
 .cloud-chat-file-chip-action:focus-visible {
   outline: var(--ds-focus-outline);
   outline-offset: var(--ds-focus-outline-offset);
@@ -5069,6 +5092,15 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after
 
 /* Deck preview island (ADR-FE-7): occupies the same track as the app preview pane. */
 .cloud-chat-shell > [data-agnes-island="deck-preview"] { min-width: 0; min-height: 0; overflow: hidden; }
+
+/* A side pane takes ~42% of the chat area, and the header's two labelled
+   actions no longer fit beside a long title: the legacy bare-`header` rule
+   wrapped Copy transcript onto a line of its own, where a scroll slid it over
+   the messages. With a pane open the actions keep their icons (and their
+   aria-labels and titles) and the title keeps the row. */
+.cloud-chat-shell.has-preview-pane .cloud-chat-thread-header { flex-wrap: nowrap; }
+.cloud-chat-shell.has-preview-pane .cloud-chat-thread-action > span:not(.cloud-chat-files-badge) { display: none; }
+html[data-ui-layout="rail"] .cloud-chat-shell.has-preview-pane .cloud-chat-thread-title { max-width: calc(100% - 96px); }
 
 .cloud-chat-preview-head {
   flex: 0 0 auto;
@@ -5983,6 +6015,11 @@ html[data-ui-layout="rail"] .cloud-chat-agent-select {
 .ds-tip[hidden] {
   display: none;
 }
+
+/* The enlarged deck pane covers the page at z-index 1100 (deck-preview.css);
+   the shared tooltip (components.css, z-index 500) has to clear it, or the
+   pane's icon buttons lose their only labels there. */
+body:has([data-agnes-island="deck-preview"] .deck-pane--expanded) .ds-tip { z-index: 1101; }
 
 @keyframes ds-tip-in {
   from { opacity: 0; transform: translateY(2px); }

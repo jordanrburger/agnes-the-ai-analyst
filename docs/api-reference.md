@@ -4194,7 +4194,10 @@ field ever being non-empty.
 - /api/chat/sessions/{chat_id}/files/deck — `GET`. Renders a session-workspace
   `.pptx` to per-slide PNGs for the chat deck preview pane, or reports the
   render's progress; poll again with the returned `key` to skip re-reading
-  the file while it renders.
+  the file while it renders. A failed render says whether asking again with
+  `retry=true` can succeed (`can_retry`, a failure of the server rather than
+  of the file) and whether the text preview can read the file
+  (`text_preview`).
 - /api/chat/sessions/{chat_id}/files/deck/slide — `GET`. One rendered slide
   PNG for a `key` the caller already resolved through `.../files/deck`.
 - /api/chat/sessions/{chat_id}/files/download

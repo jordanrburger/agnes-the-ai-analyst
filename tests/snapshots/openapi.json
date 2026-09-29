@@ -10405,8 +10405,13 @@
         "type": "object"
       },
       "DeckPreviewResponse": {
-        "description": "A rendered deck, or where its render stands.\n\n``rendering`` carries ``key`` and ``retry_after_ms``: poll again with\n``key`` and the server answers from its cache without re-reading the\nfile. ``failed`` carries a human ``reason``; the client offers the text\npreview (``\u2026/files/preview``) instead.",
+        "description": "A rendered deck, or where its render stands.\n\n``rendering`` carries ``key`` and ``retry_after_ms``: poll again with\n``key`` and the server answers from its cache without re-reading the\nfile. ``failed`` and ``too_large`` carry a human ``reason``, plus whether\nasking again with ``retry`` can succeed (``can_retry``) and whether the\ntext preview (``\u2026/files/preview``) can read the file (``text_preview``).",
         "properties": {
+          "can_retry": {
+            "default": false,
+            "title": "Can Retry",
+            "type": "boolean"
+          },
           "key": {
             "anyOf": [
               {
@@ -10470,6 +10475,11 @@
             ],
             "title": "Status",
             "type": "string"
+          },
+          "text_preview": {
+            "default": false,
+            "title": "Text Preview",
+            "type": "boolean"
           },
           "truncated": {
             "default": false,
@@ -62430,6 +62440,18 @@
               ],
               "description": "The key a previous call returned; lets a poll skip re-reading the file while it renders.",
               "title": "Key"
+            }
+          },
+          {
+            "description": "Forget a recent failure of the host (can_retry) and render the deck again.",
+            "in": "query",
+            "name": "retry",
+            "required": false,
+            "schema": {
+              "default": false,
+              "description": "Forget a recent failure of the host (can_retry) and render the deck again.",
+              "title": "Retry",
+              "type": "boolean"
             }
           },
           {

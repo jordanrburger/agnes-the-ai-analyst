@@ -440,3 +440,63 @@ def test_app_preview_teardown_keeps_the_track_while_the_deck_holds_it() -> None:
     render = render[: render.index("\n}\n")]
     # A render that awaited the cookie gives up if the pane was replaced meanwhile.
     assert "if (previewPaneEl !== pane) return;" in render
+
+
+def test_a_reopened_chat_puts_file_chips_back_on_the_answers() -> None:
+    """The transcript is redrawn without chips, so openSession announces the
+    redraw and the files module re-attaches each deliverable to the FIRST
+    answer that names it."""
+    js = CHAT_JS.read_text(encoding="utf-8")
+    # Announced by the redraw itself, so an open, a reconcile and a
+    # `full_refresh` (all three redraw through it) each bring the chips back.
+    render = js[js.index("async function loadAndRenderHistory(") :]
+    render = render[: render.index("\n}\n")]
+    assert 'new CustomEvent("agnes:history-rendered"' in render
+    assert js.count('new CustomEvent("agnes:history-rendered"') == 1
+    assert 'document.addEventListener("agnes:history-rendered"' in js
+    # The open-time listing is reused only while in flight, never as a stale
+    # snapshot after a reconnect.
+    assert "if (_openListing === entry) _openListing = null;" in js
+
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    start = js.index("  function restoreFileChips(")
+    fn = js[start : js.index("\n  }\n", start) + 4]
+    start = js.index("  function mentionPattern(")
+    fn += js[start : js.index("\n  }\n", start) + 4]
+    script = (
+        "const bubbles = [{textContent: 'Here is the plan, like old-q3.pptx last year.'},"
+        " {textContent: 'Saved as outputs/q3.pptx and outputs/notes.md.'},"
+        " {textContent: 'I updated q3.pptx again.'}];\n"
+        "const document = { querySelectorAll: () => bubbles };\n"
+        "function isDeliverable(f) { return f.path.startsWith('outputs/'); }\n"
+        "const attached = [];\n"
+        "function attachFileChips(b, chatId, files) {"
+        " attached.push([bubbles.indexOf(b), files.map((f) => f.path)]); }\n"
+        + fn
+        + "\nrestoreFileChips('c1', ["
+        "{path: 'outputs/q3.pptx', name: 'q3.pptx'},"
+        "{path: 'outputs/notes.md', name: 'notes.md'},"
+        "{path: 'outputs/never-named.csv', name: 'never-named.csv'},"
+        "{path: 'scratch/tmp.pptx', name: 'tmp.pptx'}]);\n"
+        "console.log(JSON.stringify(attached));"
+    )
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    # Both files on the answer that delivered them; the later mention of q3 and
+    # the file nobody named get nothing; a non-deliverable is never chipped.
+    assert json.loads(out.stdout) == [[1, ["outputs/q3.pptx", "outputs/notes.md"]]]
+
+
+def test_deck_chips_open_the_preview_from_their_name_and_mark_the_open_deck() -> None:
+    js = CHAT_JS.read_text(encoding="utf-8")
+    chip = js[js.index("  function buildFileChip(") :]
+    chip = chip[: chip.index("\n  }\n")]
+    assert 'document.createElement(isDeck(f) ? "button" : "span")' in chip
+    assert 'label.addEventListener("click", () => openPreview(chatId, f))' in chip
+    assert 'document.addEventListener("agnes:deck-preview-shown"' in js
+    assert 'chip.classList.toggle("is-previewing", on)' in js
+    assert 'open.setAttribute("aria-current", "true")' in js
+    # An open pane's switcher hears about decks a turn wrote.
+    assert 'new CustomEvent("agnes:deck-list"' in js
