@@ -114,6 +114,17 @@ class GoogleGroupSyncStatePgRepository:
             ).first()
         return row is not None
 
+    def mark_google_sign_in(self, user_id: str) -> None:
+        """Set the Google-sign-in provenance flag without touching the clock."""
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text(
+                    """INSERT INTO google_group_sync_state (user_id, google_sign_in) VALUES (:u, TRUE)
+                       ON CONFLICT (user_id) DO UPDATE SET google_sign_in = TRUE"""
+                ),
+                {"u": user_id},
+            )
+
     def record(self, user_id: str, outcome: str, *, applied: bool, google_sign_in: bool = False) -> None:
         """Record the outcome of an attempt. ``synced_at`` moves only when the
         sync applied; ``attempted_at`` always does. ``google_sign_in`` only

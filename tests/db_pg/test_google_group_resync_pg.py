@@ -429,11 +429,14 @@ def test_an_older_background_fetch_cannot_overwrite_a_newer_self_heal(alice, goo
     google.groups = ["analysts@example.com", "finance@example.com"]  # the grant lands in Workspace
     assert resync_user(alice["id"], alice["email"], min_age_seconds=60, trigger="self_heal") == "applied"
     assert _synced(alice["id"]) == {"analysts@example.com", "finance@example.com"}
+    clock_after_winner = _state(alice["id"])["attempted_at"]
 
     release.set()
     bg.join(60)
     assert out == {"bg": "superseded"}
     assert _synced(alice["id"]) == {"analysts@example.com", "finance@example.com"}
+    # The losing fetch must not restart the 15-min window from its own finish.
+    assert _state(alice["id"])["attempted_at"] == clock_after_winner
 
 
 def test_an_older_background_fetch_cannot_restore_access_a_sign_in_removed(alice, google, pg_instance, monkeypatch):

@@ -106,6 +106,9 @@ def test_background_task_failure_releases_the_user(monkeypatch):
     monkeypatch.setattr(group_resync, "resync_user", boom)
     group_resync._background_resync("u1", "u1@example.com")  # must not raise
     assert "u1" not in group_resync._inflight
+    # Retry soon, not after a full interval: nothing persisted says "tried".
+    remaining = group_resync._next_due["u1"] - time.monotonic()
+    assert 0 < remaining <= group_resync._ERROR_RETRY_SECONDS
 
 
 def test_duckdb_backend_is_a_clean_no_op(e2e_env, monkeypatch):

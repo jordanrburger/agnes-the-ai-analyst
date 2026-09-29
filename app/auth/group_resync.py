@@ -58,6 +58,9 @@ _inflight: set[str] = set()
 # Past this many tracked users, expired deadlines are pruned on the next
 # schedule call, so the map stays bounded by users active in one interval.
 _MAX_TRACKED_USERS = 4096
+# After the background task itself errors (e.g. the database was briefly
+# unreachable), this process retries the user this soon, not a full interval.
+_ERROR_RETRY_SECONDS = 60
 _executor: ThreadPoolExecutor | None = None
 
 
@@ -123,6 +126,10 @@ def _background_resync(user_id: str, email: str) -> None:
         resync_user(user_id, email, min_age_seconds=RESYNC_INTERVAL_SECONDS, trigger="freshness")
     except Exception:
         logger.warning("google-group resync failed for user %s", user_id, exc_info=True)
+        # A database error before the claim was stamped: nothing persisted
+        # says "tried", so retry soon instead of waiting a full interval.
+        with _lock:
+            _next_due[user_id] = time.monotonic() + _ERROR_RETRY_SECONDS
     finally:
         with _lock:
             _inflight.discard(user_id)
@@ -308,7 +315,9 @@ def write_snapshot(user_id: str, group_ids: list[str], fetch_started_at: datetim
     )
 
 
-def record_attempt(user_id: str, outcome: str, *, applied: bool, google_sign_in: bool = False) -> None:
+def record_attempt(
+    user_id: str, outcome: str, *, applied: bool, google_sign_in: bool = False, touch_clock: bool = True
+) -> None:
     """Stamp the sync clock after an ``apply_user_groups`` call. Best-effort:
     a no-op on DuckDB, never raises."""
     try:
@@ -318,7 +327,10 @@ def record_attempt(user_id: str, outcome: str, *, applied: bool, google_sign_in:
             repo = google_group_sync_state_repo()
         except RequiresPostgresBackend:
             return
-        repo.record(user_id, outcome, applied=applied, google_sign_in=google_sign_in)
+        if touch_clock:
+            repo.record(user_id, outcome, applied=applied, google_sign_in=google_sign_in)
+        elif google_sign_in:
+            repo.mark_google_sign_in(user_id)
     except Exception:
         logger.warning("could not record google group sync for user %s", user_id, exc_info=True)
 

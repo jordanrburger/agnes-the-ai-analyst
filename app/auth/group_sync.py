@@ -248,6 +248,13 @@ def apply_user_groups(
         if result.denied
         else "soft_failed"
     )
+    if result.superseded:
+        # A newer snapshot won while this fetch was on the wire; its writer
+        # stamped the clock. Stamping it again now would restart the 15-min
+        # window from this losing fetch instead of the applied one.
+        if google_sign_in:
+            record_attempt(user_id, outcome, applied=False, google_sign_in=True, touch_clock=False)
+        return result
     record_attempt(user_id, outcome, applied=result.applied, google_sign_in=google_sign_in)
     return result
 
