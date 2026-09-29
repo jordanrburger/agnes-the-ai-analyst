@@ -731,6 +731,15 @@ async def _event_stream(
                 )
                 break
             last_frame_at = loop.time()
+            frame_turn = frame.get("turn_id")
+            if turn_id is not None and frame_turn is not None and frame_turn != turn_id:
+                # Another turn's output: the runner is still finishing a turn
+                # that was sent before ours (its stream idle-timed out and
+                # released the lease; the turn itself runs on), and our
+                # message waits behind it. Its answer and `done` are not this
+                # request's to return. It still proves the runner is working
+                # towards our turn, so the idle clock above is reset.
+                continue
             event = frame_to_agui(frame)
             if event is None:
                 continue
@@ -871,6 +880,16 @@ async def post_session_message(
     if body.response_format is not None:
         effective_input = f"{body.input}\n\n{schema_directive(body.response_format)}"
 
+    if lease_lost.is_set():
+        # The renewer already proved the lease lost while attach() ran (a
+        # sandbox spawn can outlast a lapsed lease): a competitor may hold the
+        # session by now, so this request must not put a turn on its runner.
+        try:
+            await manager.detach_sink(session_id, sink)
+        finally:
+            await _release_lease()
+        raise HTTPException(status_code=409, detail={"code": "turn_in_flight"})
+
     try:
         await manager.send_user_message(session_id, effective_input, sender_email=principal.user["email"])
     except Exception:
@@ -892,8 +911,10 @@ async def post_session_message(
     )
 
     request_id = request_id_var.get() or uuid.uuid4().hex
-    # Captured now, while this turn is the one the runner is executing: the
-    # lease-loss path compares against it before cancelling anything.
+    # Captured now, with no await since the send, so it is THIS request's
+    # turn (the last delivered) — which may still be queued behind a turn the
+    # runner has not finished. The stream uses it to skip other turns' frames,
+    # and the lease-loss path names it in its cancel.
     turn_id = manager.current_turn_id(session_id) if hasattr(manager, "current_turn_id") else None
 
     return StreamingResponse(
