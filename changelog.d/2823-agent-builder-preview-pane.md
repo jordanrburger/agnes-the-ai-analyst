@@ -7,10 +7,10 @@
   one; answers render as markdown; the text box keeps your text and cursor
   while the agent works; Stop actually stops the preview (it was wired to
   nothing); a Restart control starts a fresh session; and once you edit the
-  configuration the pane says so and offers that restart, instead of quietly
+  configuration (a rename included) the pane says so and offers that restart, instead of quietly
   answering as the agent you had before the edit. Restart — and leaving or
-  reloading the builder page — archives the preview conversation left
-  behind, so repeated restarts and reloads no longer fill the per-user
+  reloading the builder page, or pressing Stop while the session is still
+  starting — archives the preview conversation left behind, so repeated restarts and reloads no longer fill the per-user
   session cap and the preview no longer refuses to start after a few of
   them. The skills builder's
   preview and the builder conversation get the same phases, markdown and

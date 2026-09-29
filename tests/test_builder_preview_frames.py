@@ -941,6 +941,60 @@ def test_a_failed_archive_does_not_block_the_restart():
     assert out["warned"] == 1 and out["session"] is None
 
 
+# A session the server created AFTER its open was stopped or superseded is
+# one nobody will ever hold the id of: `restart()` only knows the session in
+# `state`, so it stayed live and held a concurrency slot until the idle
+# timeout — repeated Stop-during-start filled the cap with no preview open.
+
+_LATE_POST = r"""
+const CALLS = [];
+let resolvePost;
+global.fetch = (url, init) => {
+  CALLS.push(((init && init.method) || 'GET') + ' ' + url);
+  if (init && init.method === 'DELETE') return Promise.resolve({ ok: true, status: 200 });
+  return new Promise((r) => { resolvePost = r; });
+};
+"""
+
+
+@pytest.mark.parametrize("interrupt", ["p.cancel()", "p.restart()", "p.reset()"])
+def test_a_session_created_after_its_open_was_abandoned_is_archived(interrupt):
+    out = _run(
+        _LATE_POST
+        + r"""
+(async () => {
+  const p = P({ resolveSlug: () => '' });
+  const sent = p.send('hello').catch(() => {});
+  await tick(); await tick();            // resolveSlug done, session POST pending
+  INTERRUPT;
+  resolvePost({ ok: true, status: 201, json: async () => ({ id: 'late', ws_url: '/late' }) });
+  await sent; await tick(); await tick();
+  console.log(JSON.stringify({ calls: CALLS, sockets: SOCKETS.length, session: p.state.session }));
+})();
+""".replace("INTERRUPT", interrupt)
+    )
+    assert out["calls"] == ["POST /api/chat/sessions", "DELETE /api/chat/sessions/late"]
+    assert out["sockets"] == 0 and out["session"] is None
+
+
+def test_an_abandoned_open_whose_post_failed_archives_nothing():
+    out = _run(
+        _LATE_POST
+        + r"""
+(async () => {
+  const p = P({ resolveSlug: () => '' });
+  const sent = p.send('hello').catch(() => {});
+  await tick(); await tick();
+  p.cancel();
+  resolvePost({ ok: false, status: 503, json: async () => ({}) });
+  await sent; await tick(); await tick();
+  console.log(JSON.stringify({ calls: CALLS }));
+})();
+"""
+    )
+    assert out["calls"] == ["POST /api/chat/sessions"]
+
+
 def test_reset_never_archives():
     """The builder conversation resets on an agent switch and re-adopts its
     session later — archiving there would throw away a conversation."""

@@ -487,6 +487,14 @@
               }
               return r.json();
             }).then(function (session) {
+              /* The server created this session after its open was stopped
+                 or reset: nothing will ever hold its id (`restart()` only
+                 knows the session in `state`), so it is archived here, or
+                 it holds a concurrency-cap slot until its idle timeout. */
+              if (gone()) {
+                if (session && session.id) archive(session.id);
+                throw cancelledError();
+              }
               attach(session, true);
             });
           }

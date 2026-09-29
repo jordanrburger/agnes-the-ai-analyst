@@ -304,7 +304,9 @@ class TestTheStaleBanner:
         block = re.search(r"function runtimeFingerprint\(a\) \{(.*?)\n  \}", markup, re.DOTALL)
         assert block, "runtimeFingerprint not found"
         fields = set(re.findall(r"(\w+): a\.\w+", block.group(1)))
-        assert fields == {"slug", "instructions", "tone", "greeting", "knowledge", "plugins"}
+        # `name` is in because a READY agent keeps its slug on a rename, while
+        # the agent-context skill materialized at spawn names the agent.
+        assert fields == {"slug", "name", "instructions", "tone", "greeting", "knowledge", "plugins"}
         # `role` describes the agent to the people choosing it and never
         # reaches the model — by design, not by omission.
         assert "role" not in fields
@@ -402,8 +404,34 @@ console.log(JSON.stringify({ html }));
         assert first < html.index("Nike") < html.index("SANITIZED(Got it.)")
 
     def test_the_greeting_follows_the_session_it_opened(self, markup):
-        block = re.search(r"function previewGreeting\(a\) \{(.*?)\n  \}", markup, re.DOTALL)
-        assert block and "JSON.parse(previewConfigKey).greeting" in block.group(1)
+        """The snapshot's greeting while a session is live, the field as it
+        is typed otherwise — including after a socket that failed before it
+        opened, which clears the session but not the snapshot."""
+        fns = "".join(
+            re.search(r"(  function " + name + r"\(a\) \{.*?\n  \})", markup, re.DOTALL).group(1) + "\n"
+            for name in ("runtimeFingerprint", "previewGreeting")
+        )
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node not available")
+        script = (
+            "let pv = { session: null }; let previewConfigKey = null;\n"
+            + fns
+            + r"""
+const a = { slug: 'sales', name: 'Sales', greeting: 'Hello' };
+const before = previewGreeting(a);
+pv = { session: { id: 's1' } }; previewConfigKey = runtimeFingerprint(a);
+a.greeting = 'Welcome';
+const live = previewGreeting(a);
+pv = { session: null };                  // failOpen: session gone, snapshot kept
+const failed = previewGreeting(a);
+console.log(JSON.stringify({ before, live, failed }));
+"""
+        )
+        out = subprocess.run([node, "-"], input=script, capture_output=True, text=True)
+        assert out.returncode == 0, out.stderr
+        got = json.loads(out.stdout.strip().splitlines()[-1])
+        assert got == {"before": "Hello", "live": "Hello", "failed": "Welcome"}
         assert "greeting: previewGreeting(a)," in markup
 
 

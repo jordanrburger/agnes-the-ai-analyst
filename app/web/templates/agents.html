@@ -1602,16 +1602,17 @@
 
   /* ── Is the preview still running what is on the right? ──
      The fingerprint is every field that reaches the persona, one rule with
-     no exceptions: the slug (which agent), the instructions, the tone and
-     the greeting (build_profile tells the model both), and the knowledge and
-     plugins (its scope). `role` is deliberately NOT in it: it describes the
-     agent to the people choosing it — cards, pickers, the builder assistant —
-     and never reaches the model, so changing it changes nothing the preview
-     is running. `surfaces`, `status` and `name` are out for the same reason
-     (a rename changes the slug, which is in). */
+     no exceptions: the slug (which agent), the name (the agent-context
+     skill materialized at spawn names it, and a READY agent keeps its slug
+     on a rename), the instructions, the tone and the greeting
+     (build_profile tells the model both), and the knowledge and plugins
+     (its scope). `role` is deliberately NOT in it: it describes the agent
+     to the people choosing it — cards, pickers, the builder assistant — and
+     never reaches the model, so changing it changes nothing the preview is
+     running. `surfaces` and `status` are out for the same reason. */
   function runtimeFingerprint(a) {
     return JSON.stringify({
-      slug: a.slug, instructions: a.instructions, tone: a.tone, greeting: a.greeting,
+      slug: a.slug, name: a.name, instructions: a.instructions, tone: a.tone, greeting: a.greeting,
       knowledge: a.knowledge, plugins: a.plugins,
     });
   }
@@ -1628,10 +1629,13 @@
     return !!pv.session && previewConfigKey !== null && runtimeFingerprint(a) !== previewConfigKey;
   }
   /* The greeting the preview shows at the head of its transcript: the one
-     its session opened with once there is one — that is the greeting the
-     model was told it said — and the field as it is being typed before. */
+     its session opened with while that session is live — that is the
+     greeting the model was told it said — and the field as it is being
+     typed otherwise. Gated on the session, not on the snapshot alone: a
+     socket that fails before it opens clears the session but leaves the
+     snapshot, and the empty pane must keep following the field. */
   function previewGreeting(a) {
-    return previewConfigKey !== null ? JSON.parse(previewConfigKey).greeting : (a.greeting || '');
+    return pv.session && previewConfigKey !== null ? JSON.parse(previewConfigKey).greeting : (a.greeting || '');
   }
 
   /* ── Builder conversation on the chat engine ──
