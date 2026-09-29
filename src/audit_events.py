@@ -142,6 +142,9 @@ CATALOG: dict[str, AuditEvent] = {
         "usage.next_actions", "read", "An admin read the suggested-actions acceptance telemetry across users."
     ),
     "usage.summary": AuditEvent("usage.summary", "read", "A usage summary was read."),
+    "usage.web_journeys": AuditEvent(
+        "usage.web_journeys", "read", "An admin read the aggregated web-chat journey timing telemetry."
+    ),
     # -- system: scheduler ticks, startup, broker guardrails, review internals
     "admin_elevation_paused": AuditEvent(
         "admin_elevation_paused", "system", "A sensitive admin action was paused pending elevation."

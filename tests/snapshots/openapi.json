@@ -11061,6 +11061,172 @@
         "title": "DocEntry",
         "type": "object"
       },
+      "DocumentationEntry": {
+        "properties": {
+          "audience": {
+            "title": "Audience",
+            "type": "string"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "section": {
+            "title": "Section",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "snippet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snippet"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "title",
+          "summary",
+          "section",
+          "audience",
+          "url"
+        ],
+        "title": "DocumentationEntry",
+        "type": "object"
+      },
+      "DocumentationList": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/DocumentationEntry"
+            },
+            "title": "Pages",
+            "type": "array"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query"
+          }
+        },
+        "required": [
+          "query",
+          "pages",
+          "count"
+        ],
+        "title": "DocumentationList",
+        "type": "object"
+      },
+      "DocumentationPage": {
+        "properties": {
+          "audience": {
+            "title": "Audience",
+            "type": "string"
+          },
+          "headings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Headings",
+            "type": "array"
+          },
+          "markdown": {
+            "title": "Markdown",
+            "type": "string"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "section": {
+            "title": "Section",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "snippet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snippet"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "title",
+          "summary",
+          "section",
+          "audience",
+          "url",
+          "markdown",
+          "headings"
+        ],
+        "title": "DocumentationPage",
+        "type": "object"
+      },
       "DryRunResponse": {
         "description": "Pre-submit dry-run verdict \u2014 guardrail findings without any DB write.\n\nLets a submitter run the full pipeline (inline checks + LLM review)\nagainst a candidate bundle and see what would block it, BEFORE the\nreal ``POST /entities``. ``would_publish`` is the AND of the inline\nverdict and the LLM ``is_safe`` decision.",
         "properties": {
@@ -25062,6 +25228,73 @@
           "slack"
         ],
         "title": "WatchSurfaces",
+        "type": "object"
+      },
+      "WebJourneySampleIn": {
+        "additionalProperties": false,
+        "properties": {
+          "duration_ms": {
+            "maximum": 600000.0,
+            "minimum": 0.0,
+            "title": "Duration Ms",
+            "type": "number"
+          },
+          "journey": {
+            "enum": [
+              "chat_load",
+              "chat_new",
+              "chat_open",
+              "chat_first_token"
+            ],
+            "title": "Journey",
+            "type": "string"
+          },
+          "layout_shift": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Layout Shift",
+            "type": "number"
+          },
+          "long_task_ms": {
+            "maximum": 600000.0,
+            "minimum": 0.0,
+            "title": "Long Task Ms",
+            "type": "number"
+          },
+          "long_tasks": {
+            "maximum": 10000.0,
+            "minimum": 0.0,
+            "title": "Long Tasks",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "journey",
+          "duration_ms",
+          "long_tasks",
+          "long_task_ms",
+          "layout_shift"
+        ],
+        "title": "WebJourneySampleIn",
+        "type": "object"
+      },
+      "WebJourneySamplesIn": {
+        "additionalProperties": false,
+        "properties": {
+          "samples": {
+            "items": {
+              "$ref": "#/components/schemas/WebJourneySampleIn"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Samples",
+            "type": "array"
+          }
+        },
+        "required": [
+          "samples"
+        ],
+        "title": "WebJourneySamplesIn",
         "type": "object"
       },
       "WebhookCreate": {
@@ -43552,7 +43785,7 @@
     },
     "/api/admin/run-retention-prune": {
       "post": {
-        "description": "Trigger the opt-in retention sweep for ``sync_history``,\n``llm_usage``, ``agent_scope_snapshots``, and ``llm_calls``.\n\nWraps :func:`src.audit_retention.run_retention_sweep`. The scheduler\nservice hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as\n``run-audit-prune``); admins can also run it on demand.\n\nEvery trail's window comes from ``retention.<trail>_days`` in\n``instance.yaml`` and defaults to 0 (keep forever) \u2014 nothing is pruned\nuntil an admin explicitly sets a window. ``audit_log`` has its own\nstandalone job (``run-audit-prune`` above, unchanged); ``usage_events``\nkeeps its own standalone job (``POST /api/admin/usage/prune``) \u2014 see\n``src/audit_retention.py``'s module docstring for why those two aren't\nfolded into this sweep. ``llm_calls`` is Postgres-only (the LLM\nobservability ledger, design 2026-09-08); its pruner reports nothing\npruned on a DuckDB-backed instance rather than raising.",
+        "description": "Trigger the opt-in retention sweep for ``sync_history``,\n``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``, and\n``web_journeys``.\n\nWraps :func:`src.audit_retention.run_retention_sweep`. The scheduler\nservice hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as\n``run-audit-prune``); admins can also run it on demand.\n\nEvery trail's window comes from ``retention.<trail>_days`` in\n``instance.yaml``. It defaults to 0 (keep forever) \u2014 nothing is pruned\nuntil an admin explicitly sets a window \u2014 except ``web_journeys``, which\ndefaults to 90 days: its rows hold only timings, never content or a\nuser id, so a bounded default is the safer one. ``audit_log`` has its own\nstandalone job (``run-audit-prune`` above, unchanged); ``usage_events``\nkeeps its own standalone job (``POST /api/admin/usage/prune``) \u2014 see\n``src/audit_retention.py``'s module docstring for why those two aren't\nfolded into this sweep. ``llm_calls`` is Postgres-only (the LLM\nobservability ledger, design 2026-09-08); its pruner reports nothing\npruned on a DuckDB-backed instance rather than raising.",
         "operationId": "run_retention_prune_api_admin_run_retention_prune_post",
         "parameters": [
           {
@@ -55451,6 +55684,72 @@
           }
         },
         "summary": "Usage Summary",
+        "tags": [
+          "admin-telemetry"
+        ]
+      }
+    },
+    "/api/admin/telemetry/web-journeys": {
+      "get": {
+        "description": "Aggregated p50/p75/p95 (plus mean long-task count, p95 long-task time,\nand p75 layout shift) per client-measured web-chat journey \u2014 the server\nside of #2951 phase 1. No per-caller row is ever readable here, only the\nper-journey aggregate the repository computes. Postgres-backed instances\nonly (typed 501 otherwise, since the repo dependency above is resolved\nbefore ``window`` is even validated).",
+        "operationId": "web_journeys_api_admin_telemetry_web_journeys_get",
+        "parameters": [
+          {
+            "description": "1d|7d|30d",
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": "7d",
+              "description": "1d|7d|30d",
+              "title": "Window",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Web Journeys",
         "tags": [
           "admin-telemetry"
         ]
@@ -67391,6 +67690,157 @@
         "summary": "Delete Bundle Version",
         "tags": [
           "design-systems"
+        ]
+      }
+    },
+    "/api/documentation": {
+      "get": {
+        "description": "The documentation pages on this instance, in index order \u2014 or, with\n``q``, ranked by how well they match.",
+        "operationId": "list_documentation_api_documentation_get",
+        "parameters": [
+          {
+            "description": "Search terms; omit to list every page",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search terms; omit to list every page",
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentationList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Documentation",
+        "tags": [
+          "documentation"
+        ]
+      }
+    },
+    "/api/documentation/{slug}": {
+      "get": {
+        "description": "One page as Markdown.",
+        "operationId": "get_documentation_page_api_documentation__slug__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentationPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Documentation Page",
+        "tags": [
+          "documentation"
         ]
       }
     },
@@ -82362,6 +82812,65 @@
         ]
       }
     },
+    "/api/telemetry/web-journeys": {
+      "post": {
+        "description": "Store a batch of client-measured journey samples.\n\nA restricted principal (co-session / agent-session) is refused like every\nother chat-adjacent write \u2014 there is no per-caller meaning to a journey\ntiming anyway, but the guard is cheap and consistent. The kill switch\n(``features.web_journey_metrics``) makes this a no-op 204 rather than a\n404/403: the ``/chat`` page only stamps the client instrumentation on\nwhen the switch is on, but a tab that loaded before an admin flipped it\noff may still have one in-flight request, and that request must not\nerror just because the flag changed mid-session.",
+        "operationId": "ingest_web_journeys_api_telemetry_web_journeys_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebJourneySamplesIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ingest Web Journeys",
+        "tags": [
+          "telemetry"
+        ]
+      }
+    },
     "/api/upload/artifacts": {
       "post": {
         "description": "Upload an artifact (HTML report, PNG chart, etc.).",
@@ -90719,6 +91228,72 @@
         ]
       }
     },
+    "/documentation": {
+      "get": {
+        "description": "The user guide shipped with this instance (``app/user_docs/``).\n\nAny authenticated user. Lists the pages whose feature is on here,\ngrouped by section; ``?q=`` searches them with the same ranking as\n``GET /api/documentation`` and ``agnes docs list TERM``. See\n``app/documentation.py`` for the page format and the per-instance rules.\nRegistered after ``/documentation/api`` so that page keeps its path.",
+        "operationId": "documentation_index_documentation_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Documentation Index",
+        "tags": [
+          "web"
+        ]
+      }
+    },
     "/documentation/api": {
       "get": {
         "description": "Render docs/api-reference.md as a logged-in HTML page.\n\nSame pattern and rationale as /marketplace/format-guide above: the\nMarkdown source lives in docs/ so it's readable on the GitHub mirror;\nthe web rendering is the in-product entry point (Admin menu \u2192\nDocumentation). Auth is ``get_current_user`` only \u2014 the audience is\n\"anyone scripting against the API\", which is broader than admins.\nFreshness is enforced by tests/test_api_docs_coverage.py, which fails\nCI when a public /api/* route is missing from the document.",
@@ -90764,6 +91339,65 @@
           }
         },
         "summary": "Documentation Api",
+        "tags": [
+          "web"
+        ]
+      }
+    },
+    "/documentation/{slug}": {
+      "get": {
+        "description": "One page of the user guide, rendered. 404 for an unknown slug or a\npage whose feature is switched off on this instance.",
+        "operationId": "documentation_page_documentation__slug__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Documentation Page",
         "tags": [
           "web"
         ]

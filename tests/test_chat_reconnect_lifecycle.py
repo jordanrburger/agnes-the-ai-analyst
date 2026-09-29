@@ -771,6 +771,14 @@ _DOM_STUB = (
     "const notes = [];\n"
     "function renderSystemNote(text, tone) { notes.push({ text, tone }); }\n"
     "const SAY = { undeliveredSubmit: 'UNDELIVERED_SENTINEL' };\n"
+    # #2951: the extracted frame and submit paths start, tag and cancel web
+    # journey timers. Their measurement is web/gates/chat-journeys.spec.ts's
+    # job, so here they are inert.
+    "function _journeyStart() {}\n"
+    "function _journeyTag() {}\n"
+    "function _journeyCancel() {}\n"
+    "function _journeyMark() {}\n"
+    "function _journeyEndAfterPaint() {}\n"
     # What a test reads back: the transcript in order (text, marked not sent,
     # carrying the Resend/Discard row) and which submits are flagged unsent.
     "const screen = () => messages.children.map((c) => ({ text: c.text, unsent: c.classList.contains('is-unsent'), row: !!c.querySelector('.msg-unsent'), id: c.dataset.messageId || null }));\n"
@@ -1622,6 +1630,8 @@ def _run_error_case(frame_literal: str, *, copy_stub: str | None = None) -> dict
     harness = (
         '"use strict";\n'
         "let currentChatId = 'c1';\n"
+        # The stopped-turn cases cancel the socket's first-token journey (#2951).
+        "let ws = null;\n"
         + _DOM_STUB
         + _undelivered_submit_block()
         + "const bubble = _bubble('hello there');\n"
