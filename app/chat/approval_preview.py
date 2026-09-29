@@ -413,7 +413,7 @@ def _head_queries(row: dict | None) -> list[dict] | None:
         return None
 
 
-def _live_data(args: dict, head_row: dict | None, readable: bool) -> dict | None:
+def _live_data(new: list[dict] | None, invalid: list[dict], head_row: dict | None, readable: bool) -> dict | None:
     """What the version does to live data. A submitted ``queries`` list
     REPLACES the version's bundle and an omitted one publishes a version
     with none — so over a head that has queries, omitting them is a removal.
@@ -424,7 +424,6 @@ def _live_data(args: dict, head_row: dict | None, readable: bool) -> dict | None
     than guessing. ``None`` when there is nothing to say: no queries either
     side, or an unreadable artifact and no queries submitted (the registry
     contributes nothing for it)."""
-    new, invalid = _bundle_queries(args.get("queries"))
     current = _head_queries(head_row) if readable else None
     if new is None and current == []:
         return None
@@ -541,17 +540,31 @@ def _plain_refusal(message: str) -> str:
     return message
 
 
-def _service_refusals(check: Any, **kwargs: Any) -> list[str]:
+def _service_dry_run(check: Any, **kwargs: Any) -> tuple[Any, list[str]]:
     """Run one of the service's side-effect-free dry runs
     (``ArtifactsService.validate_*_input`` — the SAME checks the write path
-    runs first) and return its refusal in plain words, or ``[]``."""
+    runs first) → ``(normalised result, [])``, or ``(None, refusals)`` in
+    plain words. A bundle validation lists every refused query; a failure
+    that is not a refusal (the catalog could not be read) is said as
+    "could not be checked", never swallowed."""
     from src.artifacts.errors import ArtifactError
+    from src.artifacts.queries import InvalidQueries
 
     try:
-        check(**kwargs)
+        return check(**kwargs), []
+    except InvalidQueries as exc:
+        if exc.findings:
+            return None, [f"live-data query {f.get('name') or '?'}: {f.get('error')}" for f in exc.findings]
+        return None, [exc.message]
     except ArtifactError as exc:
-        return [_plain_refusal(exc.message)]
-    return []
+        return None, [_plain_refusal(exc.message)]
+    except Exception:
+        logger.debug("artifact approval preview: dry run failed", exc_info=True)
+        return None, ["the write could not be checked against the catalog — review it before allowing"]
+
+
+def _service_refusals(check: Any, **kwargs: Any) -> list[str]:
+    return _service_dry_run(check, **kwargs)[1]
 
 
 def _comment_refusals(payload: dict) -> list[str]:
@@ -560,19 +573,25 @@ def _comment_refusals(payload: dict) -> list[str]:
     when that passes, as on the write path — the service's own dry run
     (:meth:`ArtifactsService.validate_comment_input`: the passage body cap
     and selector, a document comment's UTF-8 byte cap, NUL rule and title)."""
+    return _comment_dry_run(payload)[1]
+
+
+def _comment_dry_run(payload: dict) -> tuple[dict | None, list[str]]:
+    """``(normalised input as the write stores it, refusals)``."""
     from app.api.artifact_comments import CommentCreate
     from src.artifacts.service import ArtifactsService
 
     out = _model_refusals(CommentCreate, payload, "the comment")
-    if not out:
-        out = _service_refusals(
-            ArtifactsService.validate_comment_input,
-            body=payload.get("body"),
-            selector=payload.get("selector"),
-            version_number=payload.get("version"),
-            title=payload.get("title"),
-        )
-    return list(dict.fromkeys(out))
+    if out:
+        return None, list(dict.fromkeys(out))
+    checked, out = _service_dry_run(
+        ArtifactsService.validate_comment_input,
+        body=payload.get("body"),
+        selector=payload.get("selector"),
+        version_number=payload.get("version"),
+        title=payload.get("title"),
+    )
+    return (checked if isinstance(checked, dict) else None), list(dict.fromkeys(out))
 
 
 def _reply_refusals(body: Any) -> list[str]:
@@ -585,28 +604,30 @@ def _reply_refusals(body: Any) -> list[str]:
     return list(dict.fromkeys(out))
 
 
-def _version_refusals(payload: dict, invalid_queries: list[dict]) -> list[str]:
-    """Why ``POST …/versions`` would refuse this effective payload: the
-    route's request model first, then the service's own dry run
-    (:meth:`ArtifactsService.validate_version_input`: title, note, the
-    content's shape, the summary / keyword normalisers), then every
-    live-data query the bundle validator refuses."""
+def _version_dry_run(payload: dict, *, remote_allowed: bool) -> tuple[dict | None, list[str]]:
+    """``(normalised input as the write stores it, refusals)`` for ``POST
+    …/versions``: the route's request model first, then the service's own
+    dry run (:meth:`ArtifactsService.validate_version_input`: title, note,
+    the content's shape, the summary / keyword normalisers and the FULL
+    live-data bundle validation)."""
     from app.api.artifacts import VersionSubmit
     from src.artifacts.service import ArtifactsService
 
     out = _model_refusals(VersionSubmit, payload, "the version")
-    if not out:
-        content = {k: payload[k] for k in ("html", "markdown", "markdown_source") if k in payload}
-        out = _service_refusals(
-            ArtifactsService.validate_version_input,
-            title=payload.get("title"),
-            note=payload.get("note"),
-            summary=payload.get("summary"),
-            keywords=payload.get("keywords"),
-            content=content,
-        )
-    out.extend(f"live-data query {q.get('name') or '?'}: {q['error']}" for q in invalid_queries)
-    return list(dict.fromkeys(out))
+    if out:
+        return None, list(dict.fromkeys(out))
+    content = {k: payload[k] for k in ("html", "markdown", "markdown_source") if k in payload}
+    checked, out = _service_dry_run(
+        ArtifactsService.validate_version_input,
+        title=payload.get("title"),
+        note=payload.get("note"),
+        summary=payload.get("summary"),
+        keywords=payload.get("keywords"),
+        content=content,
+        queries=payload.get("queries"),
+        remote_allowed=remote_allowed,
+    )
+    return (checked if isinstance(checked, dict) else None), list(dict.fromkeys(out))
 
 
 def _design_system(args: dict, artifact: dict | None) -> dict | None:
@@ -708,11 +729,16 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         )
         wanted = _int(payload.get("version"))
         preview["version"] = wanted if wanted is not None else head
-        preview["title"], preview["title_truncated"] = _text(payload.get("title"), limits["title"])
-        preview["body"], preview["body_truncated"] = _text(payload.get("body"), limits["body"])
-        preview["body_total_chars"] = len(payload["body"]) if preview["body"] else None
+        # The card shows the NORMALISED input as the write stores it (the
+        # service's dry run: a whitespace-collapsed title, the selector as
+        # stored); raw input only when the write would be refused.
+        checked, preview["refusals"] = _comment_dry_run(payload)
+        shown = checked if checked is not None else payload
+        preview["title"], preview["title_truncated"] = _text(shown.get("title"), limits["title"])
+        preview["body"], preview["body_truncated"] = _text(shown.get("body"), limits["body"])
+        preview["body_total_chars"] = len(shown["body"]) if preview["body"] else None
         preview["body_format"] = "markdown" if preview["body"] else None
-        selector = payload.get("selector") or {}
+        selector = shown.get("selector") or {}
         preview["quote"], preview["quote_truncated"] = _text(selector.get("exact"), limits["quote"])
         preview["quote_prefix"], preview["quote_prefix_truncated"] = _text(selector.get("prefix"), limits["context"])
         preview["quote_suffix"], preview["quote_suffix_truncated"] = _text(selector.get("suffix"), limits["context"])
@@ -720,7 +746,9 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
             for name in ("prefix", "suffix"):
                 if isinstance(args.get(name), str) and args[name]:
                     preview["ignored"].append({"name": name, "reason": "no quote to anchor to"})
-        preview["refusals"] = _comment_refusals(payload)
+        elif isinstance(args.get("title"), str) and args["title"].strip():
+            # The write stores no title on a passage comment (`create_comment`).
+            preview["ignored"].append({"name": "title", "reason": "a passage comment has no title"})
     elif kind == "reply":
         preview["version"] = head
         preview["thread_id"], _ = _text(args.get("thread_id"), EXTRA_VALUE_MAX_CHARS)
@@ -780,9 +808,11 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
             preview["markdown_source_total_chars"] = len(source)
         if _str("markdown_source") is not None and "markdown_source" not in payload:
             preview["ignored"].append({"name": "markdown_source", "reason": "not used for a Markdown version"})
-        preview["summary"], preview["summary_truncated"] = _text(args.get("summary"), limits["summary"])
-        preview["keywords"], preview["keywords_omitted"] = _keywords(args.get("keywords"), limits["keywords"])
-        # The whole body the tool sends, validated by the route's own rules.
+        # The whole body the tool sends, run through the route's request
+        # model and the service's own dry run (title, note, content shape,
+        # the summary / keyword normalisers, the FULL live-data bundle
+        # validation). What passes is shown NORMALISED, as the write stores
+        # it; raw input is shown only when the write would be refused.
         from app.api.mcp.foundation_tools import _artifact_summary_payload
 
         full = dict(payload)
@@ -790,6 +820,19 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
             if args.get(key) is not None:
                 full[key] = args[key]
         _artifact_summary_payload(full, args.get("summary"), args.get("keywords"))
+        checked, preview["refusals"] = _version_dry_run(
+            full, remote_allowed=bool(artifact.get("remote_allowed")) if artifact else False
+        )
+        if checked is not None:
+            preview["summary"], preview["summary_truncated"] = _text(checked["summary"], limits["summary"])
+            preview["keywords"], preview["keywords_omitted"] = _keywords(checked["keywords"], limits["keywords"])
+            manifest = checked["queries"]
+            submitted = [q.as_dict() for q in manifest.queries] if manifest is not None else None
+            invalid: list[dict] = []
+        else:
+            preview["summary"], preview["summary_truncated"] = _text(args.get("summary"), limits["summary"])
+            preview["keywords"], preview["keywords_omitted"] = _keywords(args.get("keywords"), limits["keywords"])
+            submitted, invalid = _bundle_queries(args.get("queries"))
         preview["body"], preview["body_truncated"] = _text(content, limits["body"])
         preview["body_total_chars"] = len(content) if preview["body"] else None
         preview["body_format"] = fmt if preview["body"] else None
@@ -805,11 +848,8 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         # Live data and the design system are published with the version
         # too, and the raw `command` (cut at 2 000 chars) hides them after a
         # long body: said here, by name, or flagged as unverifiable.
-        preview["live_data"] = _live_data(args, head_row, readable)
+        preview["live_data"] = _live_data(submitted, invalid, head_row, readable)
         preview["design_system"] = _design_system(args, artifact)
-        # Refused? The route's model, the service's own dry run, and every
-        # live-data query the bundle validator turned down.
-        preview["refusals"] = _version_refusals(full, (preview["live_data"] or {}).get("invalid") or [])
     return preview
 
 

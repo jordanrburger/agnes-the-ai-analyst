@@ -1975,8 +1975,21 @@ cap, and is refused on the card exactly as it would be by the write).
 Likewise the live-data comparison is over the bundle validator's own
 published form — `_shape`'s `Query.as_dict()` on both sides, no
 normalisation of the card's own, so `description: ''` and an absent one
-differ as they do in the stored manifest — and every submitted query the
-validator refuses is listed (`live_data.invalid`) and is a refusal. A version
+differ as they do in the stored manifest. The version dry run runs
+EVERYTHING the write runs on its input, the FULL `validate_manifest`
+included (structure, the SQL rules, the remote-table rule against the
+catalog, the artifact's `remote_allowed`): a disallowed statement or a
+bundle over 50 queries is a refusal on the card, per query or bundle-wide,
+never swallowed, and a catalog that cannot be read is said as "could not be
+checked" rather than passed. And what passes is shown NORMALISED, as the
+write stores it — the dry run returns the effective input (a
+whitespace-collapsed comment title, the selector as stored, the trimmed
+summary, the lower-cased de-duplicated keywords, the validated manifest)
+and the card renders that; raw input is shown only alongside a refusal.
+`tests/artifacts/test_service.py::test_the_approval_card_agrees_with_the_
+real_*_write` pins the two on the REAL write path over a table of accepted
+and refused payloads: refusals exactly when the write raises, and every
+shown value equal to the stored one. A version
 also says what it does to **live data** and the **design system**, because
 both are published with it and the truncated raw `command` hides them after
 a long body: the submitted `queries` are compared BY NAME with the head's

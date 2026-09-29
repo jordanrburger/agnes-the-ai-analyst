@@ -73,12 +73,23 @@ def test_the_review_page_does_not_record_a_nonexistent_version(reader_client, re
 
 
 def test_the_review_page_does_not_record_a_hidden_proposal(reader_client, reader_state, reads):
+    """A hidden proposal's ``?v=N`` gets the SAME stale-link fallback as a
+    deleted or never-existing version — the redirect lands on the head's
+    page the viewer can already open — and is indistinguishable from it:
+    same status, same Location, same body, so the response reveals nothing
+    about the proposal's existence (Devin round 8)."""
     from tests.artifacts.reader_fixtures import make_version
 
     reader_state["repo"].versions.append(make_version(2, state="proposed", author_user_id="someone-else"))
-    response = reader_client.get(f"/p/{SHARE}/review?v=2", follow_redirects=False)
-    assert response.status_code == 302
-    assert response.headers["location"] == f"/p/{SHARE}/review"
+    hidden = reader_client.get(f"/p/{SHARE}/review?v=2", follow_redirects=False)
+    missing = reader_client.get(f"/p/{SHARE}/review?v=99", follow_redirects=False)
+    assert hidden.status_code == 302 == missing.status_code
+    assert hidden.headers["location"] == f"/p/{SHARE}/review" == missing.headers["location"]
+    assert hidden.content == missing.content
+    varying = ("date", "set-cookie", "x-request-id")
+    assert {k: v for k, v in hidden.headers.items() if k.lower() not in varying} == {
+        k: v for k, v in missing.headers.items() if k.lower() not in varying
+    }
     assert reads == []
 
 

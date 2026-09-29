@@ -33,9 +33,12 @@
   sends — and every cut field is named, so nothing cut is presented as
   complete only to fail after the approval; those checks are the artifact
   service's own dry run, shared with the write itself, so a comment over the
-  size limit in bytes (not just characters) is refused on the card too. A
-  Markdown source kept beside an HTML page is shown even when it equals the
-  page. The readable card appears when the assistant uses its built-in
+  size limit in bytes (not just characters) is refused on the card too, as is
+  a live-data query the server would not run or a bundle over the query cap.
+  What the card shows is what the server stores — a trimmed summary,
+  lower-cased de-duplicated keywords, a comment title with its whitespace
+  collapsed — never the raw input. A Markdown source kept beside an HTML page
+  is shown even when it equals the page. The readable card appears when the assistant uses its built-in
   artifact tools; a run of the `agnes artifact` command is approved as the
   command it is. The header copy reads "Nothing is posted
   until you allow it."; other tools keep their card unchanged, and so do the

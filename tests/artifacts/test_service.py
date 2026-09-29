@@ -1902,3 +1902,137 @@ def test_a_share_and_a_data_settings_change_cannot_both_pass_against_the_old_sta
     assert outcomes == {first: "ok", second: "audience_exceeded"}
     stored = svc.repo.get(pub["id"])
     assert audience_covers(stored, [r["group_id"] for r in grants.rows])
+
+
+# -- card ⟺ write parity (#3018, Devin rounds 5–8) --------------------------
+#
+# The approval card in chat previews an artifact write from the same dry run
+# the write itself runs first. This table pins the two together on the REAL
+# write path: for each payload, (a) the card lists refusals exactly when the
+# write raises, and (b) every value the card shows is the value the write
+# stored. Input-level cases only: what needs the artifact's own state (the
+# anchor's presence in the version text, quotas, authority) is the write's
+# alone, and the card cannot — and does not claim to — know it.
+
+_EMOJI = "\U0001f600"
+
+_COMMENT_CASES = {
+    "document-messy-title": ({"body": "Looks right.", "title": "  Round   1 "}, True),
+    "passage-with-context": (
+        {"body": "?", "quote": "Revenue grew", "version": 1, "prefix": "", "suffix": " 12%"},
+        True,
+    ),
+    "passage-context-too-long": ({"body": "?", "quote": "Revenue grew", "version": 1, "prefix": "p" * 513}, False),
+    "passage-without-version": ({"body": "?", "quote": "Revenue grew"}, False),
+    "passage-body-too-long": ({"body": "b" * 10_001, "quote": "Revenue grew", "version": 1}, False),
+    "document-over-byte-cap": ({"body": _EMOJI * 70_000}, False),
+    "document-nul": ({"body": "a\x00b"}, False),
+    "document-blank": ({"body": "   "}, False),
+    "document-title-too-long": ({"body": "b", "title": "t" * 201}, False),
+}
+
+_VERSION_CASES = {
+    "case-variant-keywords-whitespace-summary": (
+        {"markdown": "# v2", "summary": "  S  ", "keywords": ["Budget", "budget", " Q3 "]},
+        True,
+    ),
+    "valid-queries": ({"markdown": "# v2", "queries": [{"name": "a", "sql": " SELECT 1 ", "max_rows": 7}]}, True),
+    "too-many-queries": (
+        {"markdown": "# v2", "queries": [{"name": f"q{i}", "sql": "SELECT 1"} for i in range(51)]},
+        False,
+    ),
+    "disallowed-sql": ({"markdown": "# v2", "queries": [{"name": "f", "sql": "SELECT * FROM read_csv('x')"}]}, False),
+    "bad-query-name": ({"markdown": "# v2", "queries": [{"name": "Bad-Name", "sql": "SELECT 1"}]}, False),
+    "note-too-long": ({"markdown": "# v2", "note": "n" * 501}, False),
+    "summary-too-long": ({"markdown": "# v2", "summary": "s" * 2001}, False),
+    "too-many-keywords": ({"markdown": "# v2", "keywords": [f"k{i}" for i in range(21)]}, False),
+    "both-bodies": ({"markdown": "# v2", "html": "<p>x</p>"}, False),
+    "html-with-source": ({"html": "<p>x</p>", "markdown_source": "# src"}, True),
+}
+
+
+def _card(monkeypatch, svc, pub, tool, args):
+    from app.artifacts import access
+    from app.chat import approval_preview as ap
+
+    monkeypatch.setattr(access, "resolve_agent_artifact", lambda ref: svc.repo.get(pub["id"]))
+    monkeypatch.setattr(access, "effective_level", lambda user, artifact: "manage")
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: _config())
+    monkeypatch.setattr("src.artifacts.service.service", lambda: svc)
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: svc.repo)
+    monkeypatch.setattr("src.repositories.table_registry_repo", list)
+    return ap.build_artifact_preview(f"mcp__agnes__{tool}", {"artifact_id": pub["id"], **args}, {"id": "u1"})
+
+
+@pytest.mark.parametrize("case", sorted(_COMMENT_CASES), ids=sorted(_COMMENT_CASES))
+def test_the_approval_card_agrees_with_the_real_comment_write(svc, monkeypatch, case):
+    args, accepted = _COMMENT_CASES[case]
+    pub = _create(svc, content={"html": "<p>Revenue grew 12% in Q3</p>"})
+    card = _card(monkeypatch, svc, pub, "artifact_comment", args)
+
+    selector = (
+        {"exact": args["quote"], "prefix": args.get("prefix", ""), "suffix": args.get("suffix", "")}
+        if "quote" in args
+        else None
+    )
+    write = {
+        "actor": U1,
+        "artifact_id": pub["id"],
+        "body": args["body"],
+        "selector": selector,
+        "version_number": args.get("version"),
+        "title": args.get("title"),
+    }
+    if not accepted:
+        assert card["refusals"], f"{case}: the write refuses but the card shows nothing"
+        with pytest.raises(ArtifactError):
+            svc.create_comment(**write)
+        return
+    assert card["refusals"] == [], f"{case}: the card refuses what the write accepts"
+    thread = svc.create_comment(**write)
+    stored = svc.get_comment(actor=U1, artifact_id=pub["id"], thread_id=thread["id"])
+    assert card["body"] == stored["body"]
+    assert card["title"] == stored.get("title")
+    stored_selector = stored.get("selector") or {}
+    assert card["quote"] == (stored_selector.get("exact") or None)
+    assert card["quote_prefix"] == (stored_selector.get("prefix") or None)
+    assert card["quote_suffix"] == (stored_selector.get("suffix") or None)
+
+
+@pytest.mark.parametrize("case", sorted(_VERSION_CASES), ids=sorted(_VERSION_CASES))
+def test_the_approval_card_agrees_with_the_real_version_write(svc, monkeypatch, case):
+    args, accepted = _VERSION_CASES[case]
+    pub = _create(svc)
+    card = _card(monkeypatch, svc, pub, "artifact_update", {"base_version": 1, **args})
+
+    content = {k: args[k] for k in ("html", "markdown", "markdown_source") if k in args}
+    write = {
+        "actor": U1,
+        "artifact_id": pub["id"],
+        "content": content,
+        "note": args.get("note"),
+        "base_version": 1,
+        "title": None,
+        "design_system_ref": None,
+        "queries": args.get("queries"),
+        "summary": args.get("summary"),
+        "keywords": args.get("keywords"),
+    }
+    if not accepted:
+        assert card["refusals"], f"{case}: the write refuses but the card shows nothing"
+        with pytest.raises(ArtifactError):
+            svc.submit_version(**write)
+        return
+    assert card["refusals"] == [], f"{case}: the card refuses what the write accepts"
+    version = svc.submit_version(**write)
+    stored = svc.repo.get_version(pub["id"], version["number"])
+    assert card["summary"] == stored.get("summary")
+    assert card["keywords"] == (stored.get("keywords") or [])
+    stored_queries = (svc._stored_queries(stored) or {}).get("queries") if stored.get("queries_key") else None
+    shown = [
+        {"name": q["name"], "sql": q["sql"], "description": q["description"], "max_rows": q["max_rows"]}
+        for q in (card["live_data"] or {}).get("queries", [])
+    ]
+    assert shown == (stored_queries or [])
+    if "markdown_source" in args:
+        assert card["markdown_source"] == svc._source_markdown(stored)

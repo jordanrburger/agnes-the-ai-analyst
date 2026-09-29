@@ -415,18 +415,19 @@ class ArtifactsService:
     @classmethod
     def validate_comment_input(
         cls, *, body: Any, selector: dict | None, version_number: int | None, title: Any
-    ) -> None:
+    ) -> dict:
         """The input checks of :meth:`create_comment`: a passage comment's
         body cap and selector, a document comment's byte cap, NUL rule and
-        title. Raises the ``ArtifactError`` the write would."""
+        title. Raises the ``ArtifactError`` the write would; returns the
+        NORMALISED effective input as the write stores it — ``{"body",
+        "title", "selector"}`` (the title whitespace-collapsed, the selector
+        as its stored dict) — which is what the approval card shows."""
         if selector is not None:
             if version_number is None:
                 raise InvalidContent("a passage comment needs the version it quotes")
             cls._check_body(body, "comment")
-            cls._parse_selector_or_refuse(selector)
-        else:
-            cls._check_document_body(body)
-            cls._check_comment_title(title)
+            return {"body": body, "title": None, "selector": cls._parse_selector_or_refuse(selector).to_dict()}
+        return {"body": cls._check_document_body(body), "title": cls._check_comment_title(title), "selector": None}
 
     @classmethod
     def validate_reply_input(cls, *, body: Any) -> None:
@@ -435,17 +436,33 @@ class ArtifactsService:
 
     @classmethod
     def validate_version_input(
-        cls, *, title: Any, note: Any, summary: Any, keywords: Any, content: Any
-    ) -> tuple[str | None, list[str] | None]:
-        """The input checks of :meth:`submit_version` that need no
-        artifact: title, note, the content's shape, and the summary /
-        keyword normalisers — returned normalised, as the write stores
-        them. (The design system, ``base_version``, the build and the
-        live-data bundle are checked against the artifact by the write.)"""
+        cls,
+        *,
+        title: Any,
+        note: Any,
+        summary: Any,
+        keywords: Any,
+        content: Any,
+        queries: Any = None,
+        remote_allowed: bool = False,
+    ) -> dict:
+        """The input checks of :meth:`submit_version`: title, note, the
+        content's shape, the summary / keyword normalisers and the FULL
+        live-data bundle validation (``validate_manifest`` — structure, SQL
+        rules, remote-table rule against the catalog; ``remote_allowed`` is
+        the artifact's setting). Raises the ``ArtifactError`` the write
+        would; returns the NORMALISED effective input as the write stores
+        it — ``{"summary", "keywords", "queries": Manifest | None}`` — which
+        is what the approval card shows. (The design system, ``base_version``
+        and the build itself are checked against the artifact by the write.)"""
         cls._check_title(title)
         cls._check_note(note)
         cls._content_kind(content)
-        return normalize_summary(summary), normalize_keywords(keywords)
+        return {
+            "summary": normalize_summary(summary),
+            "keywords": normalize_keywords(keywords),
+            "queries": cls._validate_queries(queries, remote_allowed=remote_allowed),
+        }
 
     @staticmethod
     def _parse_selector_or_refuse(selector: Any) -> Selector:
@@ -772,12 +789,18 @@ class ArtifactsService:
                 hint="send a document comment instead (it may carry your complete suggested text)",
             )
         self._require_design_system(design_system_ref)
-        summary, keywords = self.validate_version_input(
-            title=title, note=note, summary=summary, keywords=keywords, content=content
+        checked = self.validate_version_input(
+            title=title,
+            note=note,
+            summary=summary,
+            keywords=keywords,
+            content=content,
+            queries=queries,
+            remote_allowed=bool(artifact.get("remote_allowed")),
         )
+        manifest = checked["queries"]
         base = self._check_base_version(artifact_id, base_version)
         built = self._build(content, title)
-        manifest = self._validate_queries(queries, remote_allowed=bool(artifact.get("remote_allowed")))
         # An explicit title renames the artifact too — the same Editor could
         # do it through settings, and an `update --title` that published the
         # version but left the old name was a silent no-op. A title derived
@@ -791,8 +814,8 @@ class ArtifactsService:
             design_system_ref=design_system_ref,
             state="live",
             queries=manifest,
-            summary=summary,
-            keywords=keywords,
+            summary=checked["summary"],
+            keywords=checked["keywords"],
             rename_to=title.strip() if title is not None else None,
         )
         self.notify_changed(artifact_id, "version")
@@ -1408,7 +1431,8 @@ class ArtifactsService:
         """
         return sorted(self.repo.share_user_ids(artifact_id))
 
-    def _validate_queries(self, queries: Any, *, remote_allowed: bool) -> Manifest | None:
+    @staticmethod
+    def _validate_queries(queries: Any, *, remote_allowed: bool) -> Manifest | None:
         """Validate a bundle's ``queries.json``, or ``None`` when it has none.
 
         ``None`` and ``[]`` are different: no manifest at all leaves the
@@ -1563,7 +1587,7 @@ class ArtifactsService:
         user_id = self._user_id(actor, required=False)
         if not user_id:
             raise InsufficientLevel("commenting needs a signed-in reader")
-        self.validate_comment_input(body=body, selector=selector, version_number=version_number, title=title)
+        checked = self.validate_comment_input(body=body, selector=selector, version_number=version_number, title=title)
         if selector is not None:
             assert version_number is not None  # the dry run refused it otherwise
             version = self._require_version(artifact_id, int(version_number), servable=True)
@@ -1576,8 +1600,7 @@ class ArtifactsService:
             stored_selector: dict | None = anchor.to_dict()
             clean_title = None
         else:
-            body = self._check_document_body(body)
-            clean_title = self._check_comment_title(title)
+            body, clean_title = checked["body"], checked["title"]
             version = self._require_version(artifact_id, version_number, servable=True)
             stored_selector = None
         self._charge_comment(artifact_id, actor)

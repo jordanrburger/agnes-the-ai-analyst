@@ -33,6 +33,14 @@ ARTIFACT = {
 USER = {"id": "u-1", "email": "reader@example.com"}
 
 
+@pytest.fixture(autouse=True)
+def _empty_catalog(monkeypatch):
+    """The service's FULL bundle validation (which the card now runs) reads
+    the table registry for the remote-table rule; an empty catalog keeps
+    these tests off the database."""
+    monkeypatch.setattr("src.repositories.table_registry_repo", list)
+
+
 @pytest.fixture
 def readable(monkeypatch):
     monkeypatch.setattr(access, "resolve_agent_artifact", lambda ref: dict(ARTIFACT))
@@ -1278,7 +1286,7 @@ _SAMPLES = {
     "design_system": "acme@DS-sample",
     "queries": [{"name": "q_sample", "sql": "SELECT 'SQL-sample'"}],
     "summary": "SUMMARY-sample",
-    "keywords": ["KEYWORD-sample", "second"],
+    "keywords": ["keyword-sample", "second"],
 }
 
 
@@ -1298,6 +1306,8 @@ def test_every_argument_value_reaches_the_preview(tool_name, readable, monkeypat
     for name, value in args.items():
         if name == "artifact_id":
             continue  # resolved to the title and link, never echoed
+        if name in {i["name"] for i in preview["ignored"]}:
+            continue  # dropped by the write and SAID so (e.g. a passage comment's title)
         needle = value if isinstance(value, str) else json.dumps(value)
         if name == "queries":
             needle = "SQL-sample"
@@ -1655,6 +1665,7 @@ def test_refusals_are_the_services_own_dry_run_shared_with_the_write_path(readab
 
 def test_the_service_dry_run_refuses_what_the_write_refuses():
     from src.artifacts.errors import InvalidContent, TooLarge
+    from src.artifacts.queries import InvalidQueries
     from src.artifacts.service import ArtifactsService
 
     with pytest.raises(TooLarge):
@@ -1680,7 +1691,16 @@ def test_the_service_dry_run_refuses_what_the_write_refuses():
         )
     assert ArtifactsService.validate_version_input(
         title=None, note=None, summary=" S ", keywords=["B", "b"], content={"markdown": "m"}
-    ) == ("S", ["b"])
+    ) == {"summary": "S", "keywords": ["b"], "queries": None}
+    with pytest.raises(InvalidQueries):
+        ArtifactsService.validate_version_input(
+            title=None,
+            note=None,
+            summary=None,
+            keywords=None,
+            content={"markdown": "m"},
+            queries=[{"name": "bad", "sql": "SELECT * FROM read_csv('x')"}],
+        )
 
 
 def test_query_bundles_are_compared_in_their_published_form(readable, monkeypatch):
@@ -1722,3 +1742,100 @@ def test_query_bundles_are_compared_in_their_published_form(readable, monkeypatc
         f"live-data query bad: sql is longer than {ap.QUERY_SQL_MAX_CHARS} characters",
         "live-data query Bad-Name: name must match ^[a-z][a-z0-9_]{0,63}$",
     ]
+
+
+# ---------------------------------------------------------------------------
+# Devin round 8: the FULL bundle validation, and NORMALISED values on the card
+# ---------------------------------------------------------------------------
+
+
+def test_disallowed_sql_and_an_oversized_bundle_are_refused_on_the_card(readable, monkeypatch):
+    """`validate_manifest` — structure AND the SQL rules AND the remote-table
+    rule — is what the write runs, through the shared dry run; the card
+    refuses exactly the same, and a bundle-wide refusal (over 50 queries)
+    is said, never swallowed."""
+    from src.artifacts.queries import MAX_QUERIES
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: MagicMock(get_version=lambda *a: _head_row()))
+
+    def version(queries):
+        return ap.build_artifact_preview(
+            "mcp__agnes__artifact_update",
+            {"artifact_id": ARTIFACT["id"], "base_version": 5, "markdown": "m", "queries": queries},
+            USER,
+        )
+
+    bad_sql = version([{"name": "files", "sql": "SELECT * FROM read_csv('x.csv')"}])
+    assert len(bad_sql["refusals"]) == 1 and bad_sql["refusals"][0].startswith("live-data query files: ")
+    assert "not allowed" in bad_sql["refusals"][0], "the query route's own guard message, verbatim"
+    attach = version([{"name": "att", "sql": "SELECT 1; ATTACH 'x'"}])
+    assert len(attach["refusals"]) == 1 and attach["refusals"][0].startswith("live-data query att: ")
+    too_many = version([{"name": f"q{i}", "sql": "SELECT 1"} for i in range(MAX_QUERIES + 1)])
+    assert too_many["refusals"] == [f"an artifact may declare at most {MAX_QUERIES} queries ({MAX_QUERIES + 1} given)"]
+    assert too_many["live_data"] is None or too_many["live_data"]["submitted"] == 0
+    assert version([{"name": "ok", "sql": "SELECT 1"}])["refusals"] == []
+
+
+def test_the_catalog_failing_is_said_not_swallowed(readable, monkeypatch):
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: MagicMock(get_version=lambda *a: _head_row()))
+
+    def _down():
+        raise RuntimeError("registry down")
+
+    monkeypatch.setattr("src.repositories.table_registry_repo", _down)
+    preview = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update",
+        {
+            "artifact_id": ARTIFACT["id"],
+            "base_version": 5,
+            "markdown": "m",
+            "queries": [{"name": "a", "sql": "SELECT 1"}],
+        },
+        USER,
+    )
+    assert preview["refusals"] == ["the write could not be checked against the catalog — review it before allowing"]
+
+
+def test_the_card_shows_the_normalised_values_the_write_stores(readable, monkeypatch):
+    """Case-variant keywords are de-duplicated and lower-cased, a summary is
+    trimmed, a comment title's whitespace is collapsed, a selector is
+    stored with its context — by the service; the card shows THAT, from
+    the dry run's result, never the raw input (Devin round 8)."""
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: MagicMock(get_version=lambda *a: _head_row()))
+    version = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update",
+        {
+            "artifact_id": ARTIFACT["id"],
+            "base_version": 5,
+            "markdown": "m",
+            "summary": "  Two   sentences. ",
+            "keywords": ["Budget", "budget", " Q3 "],
+            "queries": [{"name": "a", "sql": "  SELECT 1 ", "description": "", "max_rows": 7}],
+        },
+        USER,
+    )
+    assert version["refusals"] == []
+    assert version["summary"] == "Two   sentences." and version["keywords"] == ["budget", "q3"]
+    assert version["live_data"]["queries"] == [
+        {"name": "a", "sql": "SELECT 1", "sql_truncated": False, "max_rows": 7, "description": ""}
+    ]
+    comment = ap.build_artifact_preview(
+        "mcp__agnes__artifact_comment",
+        {"artifact_id": ARTIFACT["id"], "body": "b", "title": "  Round   1 "},
+        USER,
+    )
+    assert comment["refusals"] == [] and comment["title"] == "Round 1"
+    passage = ap.build_artifact_preview(
+        "mcp__agnes__artifact_comment",
+        {"artifact_id": ARTIFACT["id"], "body": "b", "quote": "q", "version": 1, "prefix": "p"},
+        USER,
+    )
+    assert passage["quote"] == "q" and passage["quote_prefix"] == "p" and passage["quote_suffix"] is None
+    # Refused input is shown raw (with the refusal), never as if stored.
+    refused = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update",
+        {"artifact_id": ARTIFACT["id"], "base_version": 5, "markdown": "m", "keywords": ["Budget", 7]},
+        USER,
+    )
+    assert refused["refusals"] == ["keywords: Input should be a valid string"], "the route's model refuses first"
+    assert refused["keywords"] == ["Budget"], "raw, as given — and refused"
