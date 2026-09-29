@@ -576,6 +576,31 @@ def test_a_deck_saved_again_under_its_path_is_shown_again():
     assert res["chipped"] == ["outputs/report.pptx"], "the re-saving answer gets the rewritten deck's chip"
 
 
+def test_a_same_size_rewrite_is_a_new_version_of_the_deck():
+    """A host-backed deck rewritten at the same size: its moved ``modified_at``
+    makes it saved again, and the version the pane keys "closed" on moves too,
+    so a deck the reader closed still opens on its new save."""
+    res = _run_scenario(
+        """
+        currentChatId = "c1";
+        const v1 = { path: "outputs/report.pptx", modified_at: "t1", size_bytes: 100 };
+        const v2 = { path: "outputs/report.pptx", modified_at: "t2", size_bytes: 100 };
+        _nextFiles = () => [v1];
+        await fire("agnes:session-open", { chatId: "c1", switching: true });
+        _nextFiles = () => [v2];
+        await fire("agnes:turn-end");
+        const moved = saveStamp(v1) !== saveStamp(v2);
+        const switched = saveStamp({ ...v1, modified_at: null }) !== saveStamp(v1);
+        process.stdout.write(JSON.stringify({ deckOpens, moved, switched }));
+        """
+    )
+    assert res["deckOpens"] == [["c1", "outputs/report.pptx", True]]
+    assert res["moved"] is True, "the dismissal key must move with a same-size rewrite"
+    # A source switch moves the key too, which is harmless: no open is asked
+    # for without a real new save (test_a_listing_that_switches_source_…).
+    assert res["switched"] is True
+
+
 def test_a_listing_that_switches_source_is_not_a_new_save():
     """Live engine entries carry no ``modified_at``; the harvested fallback
     does. A deck that merely moved from one to the other is the same save."""

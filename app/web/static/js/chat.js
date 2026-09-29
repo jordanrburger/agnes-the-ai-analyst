@@ -14273,10 +14273,14 @@ if (_recoveredDraftAttachments.length) {
     return typeof known.size === "number" && typeof f.size_bytes === "number" && known.size !== f.size_bytes;
   }
 
-  // Which save of a deck, for "the user closed this one": the size, which
-  // every listing carries, so the key holds when the listing switches source.
+  // Which save of a deck, for "the user closed this one": the size plus the
+  // stamp where the listing has one, so a same-size rewrite on a host-backed
+  // instance is a new version too. A listing switching source changes this
+  // key, but it never matters there: the pane is only asked to open itself
+  // after `savedAgain` saw a real new save.
   function saveStamp(f) {
-    return typeof f.size_bytes === "number" ? "size:" + f.size_bytes : undefined;
+    if (typeof f.size_bytes !== "number") return f.modified_at || undefined;
+    return "size:" + f.size_bytes + (f.modified_at ? "@" + f.modified_at : "");
   }
 
   // The chat's decks, in listing order, for the pane's deck switcher.
