@@ -1443,7 +1443,11 @@ function _syncArtifactStarterChips(meta) {
   if (!box || !chips) return 0;
   const subject = meta && meta.subject;
   const questions = subject && subject.kind === "artifact" ? subject.suggested_questions : null;
-  if (!Array.isArray(questions) || !questions.length || _sessionHasTurns) {
+  // Only once THIS conversation's history has loaded and shown no turns:
+  // the sidebar can resolve before the history fetch, and `_sessionHasTurns`
+  // is false until that fetch says otherwise, so an earlier draw would show
+  // chips for a conversation that turns out to have messages.
+  if (!Array.isArray(questions) || !questions.length || _sessionHasTurns || _historyLoadedFor !== currentChatId) {
     chips.clear(box);
     return 0;
   }
@@ -5010,6 +5014,10 @@ async function _ensureUploadChatId() {
  *  moment a render wipes the panel and set again only by a fetch that
  *  succeeded, so a failed or superseded load can never pass for "unchanged". */
 let _renderedHistory = { chatId: null, fingerprint: null };
+//: Which conversation's history the last successful fetch was for — the only
+//: proof that "no turns" means no turns. `_sessionHasTurns` starts out false
+//: on a switch, so before this equals `currentChatId` it is not evidence.
+let _historyLoadedFor = null;
 
 /** A cheap identity for one `/messages` payload: message ids, roles, a digest
  *  of each body and the tool-call counts, in order. Notices a turn that landed
@@ -5130,6 +5138,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
   // Nothing trustworthy is on screen from here until the fetch below lands —
   // `reconcileHistory` must not take a failed or half-done load for a render.
   _renderedHistory = { chatId: null, fingerprint: null };
+  _historyLoadedFor = null;
   // The wipe above detached every card, so the per-turn maps are now holding
   // nodes that are no longer on screen. That was already harmless for the
   // result frames (renderToolCallEnd would update a detached node nobody can
@@ -5159,6 +5168,7 @@ async function loadAndRenderHistory(chatId, { prefetched = null, switching = fal
     // This payload is what the rest of the function draws — the identity
     // `reconcileHistory` compares its own fetch against.
     _renderedHistory = { chatId, fingerprint: _historyFingerprint(history) };
+    _historyLoadedFor = chatId;
   } catch (err) {
     if (gen !== _openGeneration) return { ok: true, error: null, count: 0, superseded: true };
     // The skeleton promised a transcript was on its way; a failed fetch has

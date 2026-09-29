@@ -1955,6 +1955,26 @@ def test_chat_questions_refuse_every_line_separator(sep):
     assert exc.value.code == "invalid_chat_questions"
 
 
+@pytest.mark.parametrize("sep", ["\n", "\r", "\r\n", "\x0b", "\x0c", "\x85", "\u2028", "\u2029"])
+@pytest.mark.parametrize("shape", ["{sep}Why?", "Why?{sep}", "{sep}Why?{sep}"])
+def test_chat_questions_refuse_a_leading_or_trailing_line_separator(sep, shape):
+    """Review round: the check ran on the TRIMMED item, so ``"Why?\\n"`` was
+    accepted (``str.strip`` eats the separator). The original string is what
+    must be one line."""
+    from src.artifacts.service import normalize_chat_questions
+
+    with pytest.raises(ArtifactError) as exc:
+        normalize_chat_questions([shape.format(sep=sep)])
+    assert exc.value.code == "invalid_chat_questions"
+
+
+@pytest.mark.parametrize("sep", ["\n", "\r\n", "\u2028"])
+def test_chat_questions_blank_only_items_are_still_dropped_whatever_the_separator(sep):
+    from src.artifacts.service import normalize_chat_questions
+
+    assert normalize_chat_questions([sep, f" {sep} ", "Why?"]) == ["Why?"]
+
+
 def test_chat_questions_limits_are_inclusive():
     from src.artifacts.service import CHAT_QUESTION_MAX_CHARS, CHAT_QUESTIONS_MAX, normalize_chat_questions
 
@@ -1973,6 +1993,41 @@ def test_chat_questions_are_refused_while_the_instance_switch_is_off(svc, monkey
         svc.update_settings(actor=U1, artifact_id=pub["id"], chat_suggested_questions=["Why?"])
     assert exc.value.code == "artifact_chat_disabled" and exc.value.status == 409
     assert svc.repo.get(pub["id"])["chat_suggested_questions"] is None
+
+
+def test_chat_questions_can_be_cleared_while_the_instance_switch_is_off(svc, monkeypatch):
+    """Review round: with the switch off an Editor could neither see nor
+    clear a list written earlier. Clearing (``[]`` / ``None``) is allowed
+    while off; setting a non-empty list still is not."""
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    pub = _create(svc)
+    svc.update_settings(actor=U2_EDITOR, artifact_id=pub["id"], chat_suggested_questions=["Why?"])
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U2_EDITOR, artifact_id=pub["id"], chat_suggested_questions=["Again?"])
+    assert exc.value.code == "artifact_chat_disabled"
+    out = svc.update_settings(actor=U2_EDITOR, artifact_id=pub["id"], chat_suggested_questions=[])
+    assert out["chat_suggested_questions"] == [] and svc.repo.get(pub["id"])["chat_suggested_questions"] is None
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    svc.update_settings(actor=U2_EDITOR, artifact_id=pub["id"], chat_suggested_questions=["Why?"])
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    out = svc.update_settings(actor=U2_EDITOR, artifact_id=pub["id"], chat_suggested_questions=None)
+    assert out["chat_suggested_questions"] == [] and svc.repo.get(pub["id"])["chat_suggested_questions"] is None
+
+
+def test_chat_questions_are_not_offered_while_the_instance_switch_is_off(svc, monkeypatch):
+    """Review round: the decorated row (every read, every reader) carries no
+    questions while the switch is off — nothing renders chat then — and the
+    stored list is untouched, back the moment the switch is on again."""
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    pub = _create(svc)
+    svc.update_settings(actor=U2_EDITOR, artifact_id=pub["id"], chat_suggested_questions=["Why?"])
+    assert svc._decorated(svc.repo.get(pub["id"]))["chat_suggested_questions"] == ["Why?"]
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    assert svc._decorated(svc.repo.get(pub["id"]))["chat_suggested_questions"] == []
+    assert svc.repo.get(pub["id"])["chat_suggested_questions"] == ["Why?"]
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    assert svc._decorated(svc.repo.get(pub["id"]))["chat_suggested_questions"] == ["Why?"]
 
 
 def test_chat_questions_round_trip_on_postgres(svc, chat_switch_on):

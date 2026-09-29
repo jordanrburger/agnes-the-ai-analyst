@@ -240,6 +240,10 @@ els["chat-input"].value = "";
 els["chat-subject-link"].removeAttribute = function () {};
 const $ = (id) => els[id] || null;
 let _sessionHasTurns = false;
+let currentChatId = "c1";
+// The history for the open conversation has loaded (and, in these tests,
+// shown no turns) unless a test says otherwise.
+let _historyLoadedFor = "c1";
 let _composerSeed = { text: "stale dashboard chip", turnId: "t1" };
 const fills = [];
 const sends = [];
@@ -332,7 +336,7 @@ def test_a_failed_first_send_hands_the_chips_back():
     include the chips, redrawn from the sidebar row."""
     got = _run_chat(
         f"""
-        let currentChatId = "c1";
+        currentChatId = "c1";
         let _sessionsCache = [{json.dumps(_META)}];
         function _syncAgentIdentity() {{}}
         function setThreadTitle() {{}}
@@ -350,6 +354,45 @@ def test_a_failed_first_send_hands_the_chips_back():
         """
     )
     assert got == {"cleared": False, "shown": True, "count": 2, "turns": False}
+
+
+def test_no_chips_before_the_sessions_history_has_loaded():
+    """Review round: the sidebar can resolve before the history fetch, and
+    `_sessionHasTurns` starts out false for a switch — so the resync drew
+    chips for a conversation that turned out to have turns. Chips need the
+    history for THAT session to have loaded and shown zero turns."""
+    got = _run_chat(
+        f"""
+        let _sessionsCache = [{json.dumps(_META)}];
+        let _currentAgentId = null;
+        function _syncAgentIdentity() {{}}
+        function setThreadTitle() {{}}
+        function _syncSessionUrl() {{}}
+        let _sessionEmptyConfirmed = false;
+        {_fn("_resyncOpenSessionMeta")}
+        }}
+        {_fn("_markConversationStarted")}
+        }}
+        _historyLoadedFor = null;              // history still loading
+        _resyncOpenSessionMeta();              // sidebar resolved first
+        const early = _artifactStarterChipsShown();
+        _historyLoadedFor = "c1";
+        _markConversationStarted();            // …and the history had turns
+        const withTurns = _artifactStarterChipsShown();
+        _historyLoadedFor = "other";           // a different session's history
+        _sessionHasTurns = false;
+        const n = _syncArtifactStarterChips({json.dumps(_META)});
+        process.stdout.write(JSON.stringify({{ early, withTurns, n, other: _artifactStarterChipsShown() }}));
+        """
+    )
+    assert got == {"early": False, "withTurns": False, "n": 0, "other": False}
+    src = _chat()
+    history = _slice(src, "async function loadAndRenderHistory(", "\n}\n")
+    assert "_historyLoadedFor = null;" in history
+    assert "_historyLoadedFor = chatId;" in _slice(
+        history, "_renderedHistory = { chatId, fingerprint:", "if (history.length === 0) {"
+    )
+    assert "_historyLoadedFor !== currentChatId" in _fn("_syncArtifactStarterChips")
 
 
 def test_chat_clears_the_chips_once_the_session_has_turns():
@@ -453,7 +496,7 @@ def test_no_generic_starter_when_the_session_row_already_carries_questions():
     their way with the history fetch."""
     got = _run_chat_with_starter(
         f"""
-        let currentChatId = "c1";
+        currentChatId = "c1";
         let _sessionsCache = [{json.dumps(_META)}];
         const withQuestions = _sessionCarriesSuggestedQuestions();
         _sessionsCache = [{{ ...{json.dumps(_META)}, subject: {{ kind: "artifact", title: "Q3", suggested_questions: [] }} }}];
@@ -521,7 +564,7 @@ def test_reopening_an_empty_discuss_session_redraws_the_chips_from_the_sidebar_c
     restores the subject line — the chips must come back with it."""
     got = _run_chat(
         f"""
-        let currentChatId = "c1";
+        currentChatId = "c1";
         let _sessionsCache = [{json.dumps(_META)}];
         let _currentAgentId = null;
         function _syncAgentIdentity() {{}}

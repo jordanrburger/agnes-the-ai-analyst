@@ -922,6 +922,33 @@ def test_reply_length_limit_is_the_services_own():
         ReplyCreate(body="x" * (MAX_BODY_CHARS + 1))
 
 
+def test_chat_suggested_questions_follow_the_instance_switch_over_the_api(
+    client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch
+):
+    """Review round: with ``artifacts.chat.enabled`` off, every read answers
+    an empty list (the stored list is kept), a non-empty write is still
+    ``409 artifact_chat_disabled``, and clearing is allowed."""
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    url = f"/api/artifacts/{created_pub['id']}"
+    r = client.patch(url, json={"chat_suggested_questions": ["Why?"]}, headers=auth_headers)
+    assert r.status_code == 200 and r.json()["chat_suggested_questions"] == ["Why?"]
+
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    body = client.get(url, headers=auth_headers).json()
+    assert body["chat_suggested_questions"] == [] and body["chat_available"] is False
+    rows = client.get("/api/artifacts", headers=auth_headers).json()["data"]
+    assert next(r for r in rows if r["id"] == created_pub["id"])["chat_suggested_questions"] == []
+    assert fake_repo._pubs[created_pub["id"]]["chat_suggested_questions"] == ["Why?"]
+    r = client.patch(url, json={"chat_suggested_questions": ["Again?"]}, headers=auth_headers)
+    assert r.status_code == 409 and r.json()["detail"]["error"] == "artifact_chat_disabled"
+    r = client.patch(url, json={"chat_suggested_questions": []}, headers=auth_headers)
+    assert r.status_code == 200, r.text
+    assert fake_repo._pubs[created_pub["id"]]["chat_suggested_questions"] is None
+
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
+    assert client.get(url, headers=auth_headers).json()["chat_suggested_questions"] == []
+
+
 def test_chat_suggested_questions_round_trip_over_the_api(
     client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch
 ):
@@ -967,21 +994,3 @@ def test_chat_suggested_questions_are_refused_while_the_switch_is_off(
         f"/api/artifacts/{created_pub['id']}", json={"chat_suggested_questions": ["Why?"]}, headers=auth_headers
     )
     assert r.status_code == 409 and r.json()["detail"]["error"] == "artifact_chat_disabled"
-
-
-def test_chat_suggested_questions_are_read_regardless_of_the_switch(
-    client: TestClient, auth_headers, created_pub, fake_repo, monkeypatch
-):
-    """Review round (documented rule): the instance switch gates the Ask
-    Agnes WRITES and `chat_available`; the stored questions are plain reader
-    text and stay on every artifact row — a Discuss conversation offers them
-    even without the artifact's opt-in — so a GET while the switch is off
-    still returns them."""
-    fake_repo._pubs[created_pub["id"]]["chat_suggested_questions"] = ["Why?", "How much?"]
-    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
-    body = client.get(f"/api/artifacts/{created_pub['id']}", headers=auth_headers).json()
-    assert body["chat_suggested_questions"] == ["Why?", "How much?"]
-    assert body["chat_available"] is False
-    rows = client.get("/api/artifacts", headers=auth_headers).json()["data"]
-    mine = next(r for r in rows if r["id"] == created_pub["id"])
-    assert mine["chat_suggested_questions"] == ["Why?", "How much?"]

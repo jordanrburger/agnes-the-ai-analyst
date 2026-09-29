@@ -79,6 +79,21 @@ def test_summary_for_a_grant_holder(monkeypatch, artifacts_host):
     }
 
 
+def test_summary_offers_no_questions_while_the_instance_switch_is_off(monkeypatch, artifacts_host):
+    """Review round: the Discuss line's chips follow the instance switch like
+    every other reader surface — off means no questions offered."""
+    from app.chat.profile_context import profile_subject_summary
+
+    monkeypatch.setattr(
+        "src.repositories.artifacts_repo",
+        lambda: _Repo(_pub(chat_suggested_questions=["Why?"])),
+    )
+    monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read")
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: False)
+    got = profile_subject_summary("artifact-discuss", "art1", USER)
+    assert got["title"] == "Q3 revenue" and got["suggested_questions"] == []
+
+
 def test_summary_carries_the_editors_suggested_questions(monkeypatch, artifacts_host):
     """Issue #2983: the chips the web chat offers under the "Discussing" line
     come with the subject — resolved as the caller, by the same rule, so a
@@ -90,6 +105,7 @@ def test_summary_carries_the_editors_suggested_questions(monkeypatch, artifacts_
         lambda: _Repo(_pub(chat_suggested_questions=["Why?", "", 3, "How much?"])),
     )
     monkeypatch.setattr("app.artifacts.access.effective_level", lambda user, pub: "read")
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
     got = profile_subject_summary("artifact-discuss", "art1", USER)
     assert got["suggested_questions"] == ["Why?", "How much?"]
 
@@ -102,6 +118,7 @@ def test_a_public_link_reader_gets_the_questions_by_share_id_only(monkeypatch, a
         "src.repositories.artifacts_repo",
         lambda: _Repo(_pub(visibility="public", chat_suggested_questions=["Why?"])),
     )
+    monkeypatch.setattr("app.instance_config.artifact_chat_enabled", lambda: True)
     assert profile_subject_summary("artifact-discuss", "shr_cur", USER)["suggested_questions"] == ["Why?"]
     assert profile_subject_summary("artifact-discuss", "art1", USER) is None
 

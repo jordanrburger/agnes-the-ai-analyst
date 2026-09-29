@@ -409,10 +409,17 @@ def profile_subject_summary(
         # by the web chat until the conversation has a message. Author
         # text, like the title: the client renders it as text only, and a
         # chip the reader clicks only prefills the composer — the reader
-        # sends it as their own message. Not gated on `chat_enabled`: a
-        # Discuss conversation needs no opt-in.
+        # sends it as their own message. Not gated on `chat_enabled` (a
+        # Discuss conversation needs no opt-in) but on the INSTANCE switch,
+        # like every reader surface: off means nothing is offered.
+        from app.instance_config import artifact_chat_enabled
+
         raw = pub.get("chat_suggested_questions")
-        questions = [q for q in raw if isinstance(q, str) and q.strip()] if isinstance(raw, list) else []
+        questions = (
+            [q for q in raw if isinstance(q, str) and q.strip()]
+            if isinstance(raw, list) and artifact_chat_enabled()
+            else []
+        )
         return {
             "kind": "artifact",
             "title": title,

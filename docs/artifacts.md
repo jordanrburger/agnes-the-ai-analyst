@@ -1981,15 +1981,20 @@ is gone) are manager-only, like the expiry-reminder recipient.
 Editor can write a few questions a reader would ask about the artifact —
 `chat_suggested_questions`, a list of at most five one-line questions of at
 most 200 characters each (trimmed, blank lines dropped, duplicates dropped
-case-insensitively; anything else is `422 invalid_chat_questions`; an empty
-list or an explicit `null` clears them; the same `409 artifact_chat_disabled`
-while the instance switch is off). On all four surfaces: `PATCH
+case-insensitively, and a line separator anywhere in an item — leading or
+trailing too — is refused; anything else is `422 invalid_chat_questions`; an
+empty list or an explicit `null` clears them; setting a non-empty list answers
+the same `409 artifact_chat_disabled` while the instance switch is off, while
+clearing is always allowed, so an Editor can take back what readers would be
+offered again the moment the switch is on). On all four surfaces: `PATCH
 /api/artifacts/{id}` (`chat_suggested_questions`), MCP `artifact_settings`
 (`chat_suggested_questions=[...]`), `agnes artifact settings --chat-question
 "…"` (repeatable, replaces the list) / `--no-chat-questions`, and a
 one-question-per-line field in the detail page's **Ask Agnes** panel. Every
 reader's artifact row carries the list (`chat_suggested_questions`, possibly
-empty): the companion page and a "Discuss in Agnes" conversation
+empty) — empty for everyone while the instance switch is off, when no
+surface renders chat and none offers questions either (the stored list is
+kept): the companion page and a "Discuss in Agnes" conversation
 (`/chat?artifact=…`, through the session's `subject.suggested_questions`)
 offer them as one-click chips above the composer while the conversation is
 empty — a click puts the question in the box, focused, for the reader to edit

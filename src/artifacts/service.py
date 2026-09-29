@@ -196,6 +196,9 @@ _SETTINGS_FIELDS = frozenset(
 #: as one-click chips above a composer, not as a FAQ.
 CHAT_QUESTIONS_MAX = 5
 CHAT_QUESTION_MAX_CHARS = 200
+#: Every separator ``str.splitlines`` recognises — a chip is ONE line, and a
+#: separator at either end is still a break the composer would render.
+_LINE_SEPARATORS = "\n\r\x0b\x0c\x1c\x1d\x1e\x85\u2028\u2029"
 
 
 def normalize_chat_questions(value: Any) -> list[str] | None:
@@ -229,7 +232,9 @@ def normalize_chat_questions(value: Any) -> list[str] | None:
         # One line means one line to ``str.splitlines`` — not only LF/CR but
         # NEL, VT, FF, U+2028/U+2029 and the C0 separators too — so a chip
         # can never carry a break the composer would render as two lines.
-        if len(text.splitlines()) != 1:
+        # Checked on the ORIGINAL item: ``strip`` eats a leading or trailing
+        # separator, so ``"Why?\n"`` looked like one line after trimming.
+        if any(ch in _LINE_SEPARATORS for ch in item):
             raise ArtifactError(
                 "invalid_chat_questions", 422, "a suggested question is one line", hint="one question per item"
             )
@@ -1014,10 +1019,15 @@ class ArtifactsService:
                     )
                 patch["expiry_reminder_agent_id"] = agent_id
             elif name == "chat_suggested_questions":
-                # Same gate as the other Ask Agnes settings: nothing moves while
-                # the instance switch is off. Editor level, like the opt-in.
-                self._require_chat_switch()
-                patch["chat_suggested_questions"] = normalize_chat_questions(value)
+                # Same gate as the other Ask Agnes settings for SETTING a list:
+                # nothing new while the instance switch is off. Clearing is
+                # always allowed — an Editor must be able to take back what
+                # readers would be offered the moment the switch is on again.
+                # Editor level, like the opt-in.
+                questions = normalize_chat_questions(value)
+                if questions:
+                    self._require_chat_switch()
+                patch["chat_suggested_questions"] = questions
             elif name in ("chat_enabled", "chat_agent_id"):
                 # "Ask Agnes" (spec §5.2). The instance switch gates the
                 # whole feature and is read on every call: while it is off
@@ -2548,14 +2558,16 @@ class ArtifactsService:
         row["chat_available"] = row["chat_enabled"] and artifact_chat_enabled()
         # The Editor's suggested questions, for EVERY reader (they are what
         # the reader is offered): always a list, empty when none are set.
-        # Deliberately NOT gated on the instance switch or `chat_enabled`,
-        # unlike `chat_available`: the switch gates the Ask Agnes WRITES
-        # (`_require_chat_switch`) and the companion page, while the list is
-        # plain reader text that "Discuss in Agnes" offers even without the
-        # artifact's opt-in (`profile_subject_summary`).
+        # Not gated on the artifact's `chat_enabled` opt-in — "Discuss in
+        # Agnes" offers them without it (`profile_subject_summary`) — but
+        # gated on the INSTANCE switch like every chat surface: while it is
+        # off nothing renders chat, so nothing offers questions either (the
+        # stored list is kept, and back the moment the switch is on).
         questions = row.get("chat_suggested_questions")
         row["chat_suggested_questions"] = (
-            [q for q in questions if isinstance(q, str)] if isinstance(questions, list) else []
+            [q for q in questions if isinstance(q, str)]
+            if isinstance(questions, list) and artifact_chat_enabled()
+            else []
         )
         # The pin is a manager-only field: the list route drops it from a
         # Reader's row BEFORE decorating, and a dropped pin must stay
