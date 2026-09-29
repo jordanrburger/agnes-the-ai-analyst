@@ -18,9 +18,11 @@
   interactive session: like the per-run Dismiss, it has no CLI or MCP
   command, so an agent cannot silence its own failure notices.
 - **A "needs you" panel on the Schedules tab.** Above the table, one line
-  per schedule waiting on you (never one per run): what happened in plain
-  words ("failed 7 times since 08:23 today", "asked you something 4h ago"),
-  the newest run's own message, and Dismiss. **Dismiss all** clears
+  per schedule waiting on you (never one per run): an icon for the kind of
+  problem (failed, asking you something, a tool refused), what happened in
+  plain words ("Failed 7 times since 08:23 today", "Asked you something 4h
+  ago"), the newest run's own message, a button for the next step, and
+  Dismiss. **Dismiss all** clears
   everything in one request, after one confirmation. The panel's lines, the
   row dots, the tab count and the rail badge are one number. Rows on
   `GET /api/v1/agent-schedules` gain `attention_summary`. The row menu's
@@ -37,9 +39,9 @@
 - **Name a schedule the way you'd say it.** Schedule names may now be any
   text up to 64 characters ("Morning delivery check", 每日营收), not only a
   dash-separated label; every existing name stays valid.
-- **New schedule from the Schedules tab.** A toolbar button goes straight to
-  your agent's add form, or lets you pick the agent when you have several
-  (drafts marked). The default agent is now called by the instance's name
+- **New schedule from the Schedules tab.** A **+ New schedule** button in
+  the toolbar lets you pick the agent it runs on (drafts marked), which opens
+  that agent's add form, or **Build a new agent** first. The default agent is now called by the instance's name
   on this page, as it is everywhere else, not "Default".
 - **Run now.** Test a schedule without waiting for its next time: **Run
   now** on the Schedules tab's row menu and on each schedule in the agent
@@ -69,8 +71,9 @@
   and each failed run in a schedule's history, has one next step: a link to
   the part of the agent that changes the cause (a run budget, a tool that
   needed approval), **Try again** when the cause is usually temporary (the
-  model was busy, a restart), or plain words when only an admin can fix it
-  (the instance's daily AI budget). Anything else opens its conversation or
+  model was busy, a restart; on the panel the button shows the run starting
+  and the line leaves when it succeeds), or "Needs an admin" when only an
+  admin can fix it (the instance's daily AI budget). Anything else opens its conversation or
   the agent. Runs gain `fix`.
 - **A notification when a schedule starts needing you.** The first time a
   schedule's unattended run fails, asks a question or has a tool call

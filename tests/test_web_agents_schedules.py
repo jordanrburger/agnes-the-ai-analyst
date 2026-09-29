@@ -1916,7 +1916,7 @@ class TestTheNeedsYouPanel:
             web_client, admin_cookie, monkeypatch, [("s1", "Hourly freshness", seven), ("s2", "calm", [])]
         )
         assert html.count('data-needs-schedule="') == 1
-        assert "failed 7 times" in html and "data-act-since" in html
+        assert "Failed 7 times" in html and "data-act-since" in html
         assert '<span data-needs-count>1</span> <span data-needs-noun>schedule needs</span> you' in html
         # One number: the panel's lines equal the rows carrying the dot.
         assert html.count('data-needs-schedule="') == html.count('data-needs-attention="1"')
@@ -1935,7 +1935,7 @@ class TestTheNeedsYouPanel:
         html = self._page(
             web_client, admin_cookie, monkeypatch, [("s1", "morning", [self._asking("r1", "s1", hours=2)])]
         )
-        assert "failed <time" in html and "data-act-when" in html
+        assert "Failed <time" in html and "data-act-when" in html
         assert "warehouse unreachable" in html
 
     def test_the_message_is_escaped(self, web_client, admin_cookie, monkeypatch):
@@ -2073,10 +2073,20 @@ class TestNewScheduleFromTheSchedulesTab:
     _B = {"id": "a2", "name": "Default", "status": "ready", "kind": "default", "initials": ""}
     _C = {"id": "a3", "name": "Weekly Digest", "status": "draft", "kind": "named", "initials": "WD"}
 
-    def test_one_agent_goes_straight_to_its_form(self, web_client, admin_cookie, monkeypatch):
+    def test_one_agent_is_still_a_choice_with_a_new_agent(self, web_client, admin_cookie, monkeypatch):
+        """Always a menu: besides the agent there is, a schedule can be for an
+        agent that does not exist yet."""
         html = self._page(web_client, admin_cookie, monkeypatch, [self._A])
-        assert 'href="/agents?open=a1&amp;new_schedule=1">New schedule</a>' in html
-        assert 'id="act-new-menu"' not in html
+        menu = html[html.index('id="act-new-menu"') :]
+        assert 'href="/agents?open=a1&amp;new_schedule=1"' in menu
+        assert 'href="/agents?new=1"' in menu and "Build a new agent" in menu
+
+    def test_it_is_the_librarys_primary_button(self, web_client, admin_cookie, monkeypatch):
+        html = self._page(web_client, admin_cookie, monkeypatch, [self._A])
+        btn = html[html.index('id="act-new-btn"') - 120 :]
+        btn = btn[: btn.index("</button>")]
+        assert 'class="cc-btn cc-btn--primary act-new"' in btn and "+ New schedule" in btn
+        assert "css/catalog_card.css" in html
 
     def test_several_agents_are_a_choice_with_drafts_marked(self, web_client, admin_cookie, monkeypatch):
         html = self._page(web_client, admin_cookie, monkeypatch, [self._A, self._B, self._C])
@@ -2099,6 +2109,18 @@ class TestNewScheduleFromTheSchedulesTab:
     def test_no_agents_means_no_button(self, web_client, admin_cookie, monkeypatch):
         html = self._page(web_client, admin_cookie, monkeypatch, [])
         assert "act-new" not in html
+
+    def test_a_click_on_the_label_does_not_close_what_it_opened(self):
+        """The button holds a label and a caret, so a mouse click's target is
+        one of THEM: an outside-click check comparing the target to the button
+        itself closed the menu in the same click that opened it (keyboard, whose
+        target is the button, worked — which is how it shipped unnoticed)."""
+        from pathlib import Path
+
+        js = (Path(__file__).resolve().parents[1] / "app/web/static/js/agent_schedules.js").read_text(encoding="utf-8")
+        wire = js[js.index("function wireNewSchedule") :]
+        wire = wire[: wire.index("\n  }\n")]
+        assert "!btn.contains(e.target)" in wire and "e.target !== btn" not in wire
 
     def test_the_builder_focuses_the_add_form(self):
         from pathlib import Path
@@ -2179,15 +2201,29 @@ class TestEveryFailureSaysWhatFixesIt:
 
     def test_a_fixable_cause_links_to_the_builder_section(self, web_client, admin_cookie, monkeypatch):
         html = self._page(web_client, admin_cookie, monkeypatch, "run_budget_exhausted")
-        assert '<a class="act-fix" href="/agents?open=a1&amp;section=execution">Raise the run budget →</a>' in html
+        assert '<a class="act-fix" href="/agents?open=a1&amp;section=execution" title="Raise the run budget">Raise the run budget<svg' in html
 
     def test_a_passing_cause_offers_run_now(self, web_client, admin_cookie, monkeypatch):
         html = self._page(web_client, admin_cookie, monkeypatch, "rate_limit")
         assert 'data-needs-run-now="s1"' in html and "the model was busy" in html
 
+    def test_the_button_says_the_verb_and_the_reason_stays_beside_it(self, web_client, admin_cookie, monkeypatch):
+        """The line already shows the run's own message, so the button is the
+        verb alone; the full "Try again — …" sentence is its tooltip."""
+        html = self._page(web_client, admin_cookie, monkeypatch, "rate_limit")
+        btn = html[html.index('data-needs-run-now="s1"') :]
+        btn = btn[: btn.index("</button>")]
+        assert btn.rstrip().endswith("Try again") and 'title="Try again — the model was busy.' in html
+
+    def test_the_line_shows_what_kind_of_problem_it_is(self, web_client, admin_cookie, monkeypatch):
+        html = self._page(web_client, admin_cookie, monkeypatch, "rate_limit")
+        assert 'class="act-needs__item act-needs__item--failed"' in html and 'href="#circle-x"' in html
+
     def test_an_admin_cause_is_said_without_a_link(self, web_client, admin_cookie, monkeypatch):
         html = self._page(web_client, admin_cookie, monkeypatch, "daily_budget")
-        assert '<span class="act-fix act-fix--note">Ask an admin' in html
+        note = html[html.index('class="act-fix act-fix--note"') :]
+        note = note[: note.index("</span>")]
+        assert "Needs an admin" in note and "title=\"Ask an admin" in note
 
 
 class TestRunNowOnlyWhereARunCanBeRecorded:

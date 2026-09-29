@@ -724,7 +724,21 @@
       var retry = t.closest && t.closest("[data-needs-run-now]");
       if (retry) {
         var target = rowFor(retry.getAttribute("data-needs-run-now"));
-        if (target) runNow(target);
+        if (!target || retry.disabled) return;
+        // The button answers for itself: "Running…" while the run is out, and
+        // back to "Try again" if it could not start or did not succeed. A
+        // success removes the whole line (the row bookkeeping does it).
+        var label = retry.lastChild.textContent;
+        retry.disabled = true;
+        retry.lastChild.textContent = "Starting…";
+        runNow(target, function (started, run) {
+          if (!started || (run && run.status !== "succeeded")) {
+            retry.disabled = false;
+            retry.lastChild.textContent = label;
+          } else if (!run) {
+            retry.lastChild.textContent = "Running…";
+          }
+        });
         return;
       }
       var open = t.closest && t.closest("[data-needs-open]");
@@ -784,7 +798,10 @@
     }
     btn.addEventListener("click", function () { set(menu.hidden); });
     document.addEventListener("click", function (e) {
-      if (!menu.hidden && !menu.contains(e.target) && e.target !== btn) set(false);
+      // `contains`, not `===`: a click lands on the label or caret INSIDE the
+      // button, and comparing to the button itself closed the menu the same
+      // click had just opened.
+      if (!menu.hidden && !menu.contains(e.target) && !btn.contains(e.target)) set(false);
     });
     document.addEventListener("keydown", function (e) {
       if (e.key === "Escape" && !menu.hidden) {
@@ -853,7 +870,10 @@
   /** Run now (scheduled-agents UX plan, Task 8): the schedule once, outside
    *  its cadence, which the server leaves untouched. The row shows Running at
    *  once and its result when it lands; an opened history reloads. */
-  function runNow(row) {
+  function runNow(row, onSettle) {
+    // `onSettle(started, run)`: a caller with its own control (the Needs-you
+    // line's button) hears whether the run started and, later, how it landed.
+    var settle = typeof onSettle === "function" ? onSettle : function () {};
     var slug = row.dataset.agentSlug;
     var name = (row.querySelector(".act-name") || {}).textContent || "the schedule";
     fetch(
@@ -868,16 +888,20 @@
       .then(function (res) {
         if (res.status === 409) {
           if (window.appToast) window.appToast({ msg: name + " is already running.", kind: "info" });
+          settle(false);
           return;
         }
         if (res.status !== 202 || !res.body.run_id) {
           if (window.appToast) window.appToast({ msg: "Couldn’t start " + name + " — try again.", kind: "error" });
+          settle(false);
           return;
         }
         paintLastRun(row, { status: "running", started_at: new Date().toISOString() });
         if (window.appToast) window.appToast({ msg: "Started " + name + ". Its result will show on this row.", kind: "info" });
+        settle(true);
         followRun(slug, res.body.run_id, function (run) {
           paintLastRun(row, run);
+          settle(true, run);
           // A success clears the schedule's earlier failures on the server
           // (they stay in its history as cleared), so the row, its Needs-you
           // line and the badge follow here rather than on the next reload.
@@ -897,6 +921,7 @@
       })
       .catch(function () {
         if (window.appToast) window.appToast({ msg: "Couldn’t start " + name + " — try again.", kind: "error" });
+        settle(false);
       });
   }
 
