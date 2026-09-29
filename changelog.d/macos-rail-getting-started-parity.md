@@ -1,0 +1,2 @@
+### Fixed
+- **The macOS rail's onboarding card always reads "Getting started" now, matching the web.** It still flipped between "Set up {brand}" and "Continue setup" depending on progress, mirroring web behavior the web itself dropped (the flip read one word away from the separate admin "Finish setup" instance card shown in the same slot). The generated `clients/macos/Sources/AgnesDesktop/Generated/Vocabulary.swift` had also drifted from its source, `clients/shared/vocabulary.json` — `VocabularyTests.testGeneratedFileMatchesTheCatalog` now enforces the two stay in sync.
