@@ -106,13 +106,16 @@ def test_a_disabled_daily_limit_reads_as_none():
     body = _call("body", AGENT, limits)
     assert "No daily limit" in body
     assert "set by your admin" not in body
-    assert _call("summary", AGENT, limits) == "No caps"
+    # Not "No caps": the gate still enforces the per-conversation token
+    # budget and the hourly message rate (Devin review on #3048).
+    assert _call("summary", AGENT, limits) == "No daily or monthly cap"
 
 
 def test_no_chat_config_leaves_the_daily_row_out():
     body = _call("body", AGENT, None)
     assert "daily AI spend" not in body
     assert "Monthly tokens" in body
+    assert _call("summary", AGENT, None) == "No monthly cap", "the daily cap is unknown, so it is not claimed"
 
 
 def test_the_monthly_cap_is_this_agents_own_and_readable():

@@ -87,7 +87,12 @@
       return usd(t.spent) + ' of ' + usd(cap) + ' today';
     }
     var a = agent || {};
-    return a.token_budget_monthly ? tokens(a.token_budget_monthly) + ' tokens a month' : 'No caps';
+    if (a.token_budget_monthly) return tokens(a.token_budget_monthly) + ' tokens a month';
+    /* Named for the two caps this section shows, never a bare "No caps": the
+       send gate still enforces the per-conversation token budget and the
+       hourly message rate. With no chat config the daily cap is unknown, so
+       only the monthly one is claimed. */
+    return limits ? 'No daily or monthly cap' : 'No monthly cap';
   }
 
   function row(k, v) {
