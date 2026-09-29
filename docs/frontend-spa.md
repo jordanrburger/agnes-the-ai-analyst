@@ -175,16 +175,63 @@ decided on measured numbers rather than estimates.
 
 | Gate | Page | Calendar days / PRs | Review rounds / findings | Tests added | axe (React vs. legacy) | SPA entry gzip |
 |---|---|---|---|---|---|---|
-| **Decision gate #2** | `/admin/data-packages/{package_id}` | 1 day (2026-09-25), 1 PR for Tasks 5–8, stacked on 2 prerequisite PRs (param routes + structural gate, `IndexPage` archetype) | 1 local `/agnes-review` round before the PR opened: 0 blocking, 1 non-blocking (a Postgres happy-path test, added), 1 nit (inherited, no action) | 56 Vitest `it` + 16 pytest functions, counted as the diff over the two prerequisite PRs merged | 5 vs. 5, the same rules on the same elements | `main` 45.13 kB + shared styles chunk 70.97 kB; the page's own lazy chunk 3.31 kB |
-| **Decision gate #2** | `/admin/data-packages` | 2 calendar days (2026-09-28–29), 1 PR for Tasks 8–9 (route + flip), stacked on the same 2 prerequisite PRs plus `FacetFilter`/`IndexSection` (#3011) and the overview API/columns module (#3013) | fill at merge | 15 Vitest `it` (route test) + 1 Playwright gate spec (`data-packages-filters.spec.ts`, filtered/nothing-found states); ~87 existing pytest assertions re-pointed to `/_legacy/admin/data-packages` | 12 vs. 12, the same rules on the same elements (baseline re-keyed by the React shell's DOM, not regressed) | `main` 44.98 kB + shared styles chunk 70.97 kB; the page's own lazy chunk 2.88 kB |
+| **Decision gate #2** | `/admin/data-packages/{package_id}` | Built 2026-09-25, merged 2026-09-28 (a weekend between), 1 PR (#2942) for Tasks 5–8, stacked on 2 prerequisite PRs (#2940 param routes + structural gate, #2938 `IndexPage` archetype) | 1 local `/agnes-review` round before the PR opened: 0 blocking, 1 non-blocking (a Postgres happy-path test, added), 1 nit (inherited, no action); then 4 Devin rounds, 11 findings (4 flagged as bugs). Prerequisites: #2940 3 rounds / 12, #2938 2 / 4 | 58 Vitest `it` + 18 pytest functions at merge, counted as the diff over the two prerequisite PRs merged | 5 vs. 5, the same rules on the same elements | `main` 45.13 kB + shared styles chunk 70.97 kB; the page's own lazy chunk 3.31 kB |
+| **Decision gate #2** | `/admin/data-packages` | 2 calendar days (2026-09-28–29), 1 PR (#3025) for Tasks 8–9 (route + flip), stacked on the same 2 prerequisite PRs plus `FacetFilter`/`IndexSection` (#3011), the overview API/columns module (#3013) and the section tab strip (#3019) | 1 Devin round, 2 findings (1 flagged as a bug, fixed in the next commit). Prerequisites: #3011 3 rounds / 11, #3013 1 / 2, #3019 1 / 1 | 16 Vitest `it` (route test) + 1 Playwright gate spec (`data-packages-filters.spec.ts`, filtered/nothing-found states); ~87 existing pytest assertions re-pointed to `/_legacy/admin/data-packages` | 12 vs. 12, the same rules on the same elements (baseline re-keyed by the React shell's DOM, not regressed) | `main` 44.98 kB + shared styles chunk 70.97 kB; the page's own lazy chunk 2.88 kB |
 
 The number includes building `DetailPage` once. The next single-record page
-composes it instead of building it, so it should cost less. The prerequisite
-PRs for the reference chain — #3011 (`IndexPage`/`FacetFilter` patterns),
-#3013 (data-packages overview API + feature module), #3019 (section tab
-strip) — merged in 1 day each with 11, 5 and 2 commits respectively, one
-`github-actions` auto-approval and a handful of `devin-ai-integration` /
-author review comments apiece, no blocking findings.
+composes it instead of building it, so it should cost less.
+
+Rounds and findings are counted the same way for every PR in the table and in
+the baseline below. A round is a Devin review with at least one inline comment
+that a later commit followed. A finding is a top-level inline review comment
+from Devin or from a reviewer other than the author. No PR here or in the
+baseline had a comment from a human reviewer, so every finding is Devin's. The
+index page's plan PR (#3010, docs only) took 5 rounds and 18 findings and is
+not counted as page cost.
+
+### Gates #2 and #4 on the second page (2026-09-29)
+
+**Baseline for #4.** The last 20 PRs merged to `main` that touch `app/web/`,
+SPA branches (`claude/spa-*`) excluded, taken from
+`git log --first-parent origin/main -- app/web/` (#2883 through #3027):
+median **2 rounds** and **5.5 findings** per PR, 2.5 of them flagged as bugs.
+
+**Agent time for #2 is an estimate from commit timestamps** (author dates,
+UTC). Commits show when work was saved, not when it started, and the gaps
+between them include waiting on Devin and CI. Each figure is therefore an
+upper bound on active time from the first commit on, and it misses any work
+done before that commit.
+
+- `/admin/data-packages/{package_id}` (#2940, #2938, #2942): about 5 h on
+  2026-09-25 (17:55–23:02) and at most 5 h of review rounds on 2026-09-28
+  (11:54–16:50). That is ≤ 10 h over two working days, four calendar days
+  with the weekend.
+- `/admin/data-packages` (#3011, #3013, #3019, #3025): about 4 h on
+  2026-09-28 (16:51–20:47) and 1.5 h of review fixes on 2026-09-29
+  (04:49–05:12, 06:42–07:58). That is about 5.5 h of work inside 15 h of
+  wall-clock time. The table's "2 calendar days" come from crossing midnight,
+  not from two days of work.
+
+Against the baseline, the index page's flip and its two smaller prerequisites
+sit below the median: #3025 1 round / 2 findings, #3013 1 / 2, #3019 1 / 1.
+The PRs that build a new shared piece sit above it: #2942 4 / 11 (builds
+`DetailPage`), #2940 3 / 12 (parameter routes + structural gate), #3011
+3 / 11 (`IndexSection`, `FacetFilter`). #2938 sits at it, 2 / 4. Every page PR
+adds tests; the Jinja pages ship none.
+
+**Proposed reading, for the team to confirm.** Go on #2: the index page,
+which reused `IndexPage` and added two patterns, landed in about 5.5 h of
+agent time including review, under the 1-agent-day bound. The detail page's
+≤ 10 h includes one-off pipeline work (parameter routes, the structural gate,
+`DetailPage`) that later pages do not repeat. Go on #4 with a condition: page
+PRs are below the Jinja median and pattern-building PRs are above it, so #4 is
+re-read on the next page that adds no new pattern, and that PR above 2 rounds
+or 5.5 findings would be a fail.
+
+Gate #3 is still incomplete for two reasons. `@keboola/validate-ui` scores
+runtime health 0 on both twins because of a false positive, which is being
+fixed separately. The archetypes do not yet render `@keboola/design` React
+components, which is being done separately.
 
 ## Gotchas
 
