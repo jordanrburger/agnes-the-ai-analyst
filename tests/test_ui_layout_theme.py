@@ -1796,8 +1796,15 @@ class TestRailHelpMenuAndAccountMenu:
         the dialog this menu's own "Report a problem" just opened."""
         js = Path("app/web/static/js/rail_menu.js").read_text()
         shortcut = js.split('if (e.key !== "?"', 1)[1].split("});", 1)[0]
-        assert "dialog[open]" in shortcut
         assert "isTyping(document.activeElement)" in shortcut
+        # "Open" is a STATE. #issue-dialog is a `<div role="dialog">` that sits
+        # in the DOM closed, without `hidden`, shown off `.is-open` — so a guard
+        # on `[role="dialog"]:not([hidden])` blocked the shortcut on every page
+        # with issue reporting (Devin Review on #2523). The guard has to read
+        # whether a dialog is actually rendered, native `<dialog open>` included.
+        assert '[role="dialog"], dialog' in shortcut
+        assert "dlg.open" in shortcut and "offsetWidth > 0" in shortcut
+        assert ':not([hidden])' not in shortcut, "an attribute-only guard is the bug"
 
     def test_new_chat_behaves_the_same_from_the_strip_and_the_flyout(self):
         """Two elements, one action. `#new-chat` resets the conversation in

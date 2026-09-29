@@ -203,11 +203,19 @@
       }
       if (!opts.roving) return;
 
+      // Inside a radiogroup (the account panel's theme switcher) the arrow
+      // keys are the radios' own: they change the selection natively. Roving
+      // focus must not intercept them there — it moved focus out of the
+      // switcher onto a menu item instead of switching the theme (Devin
+      // Review on #2523). Tab handling below still applies, so the switcher
+      // stays inside the trap.
+      var inRadioGroup = e.target && e.target.closest && e.target.closest('[role="radiogroup"], input[type="radio"]');
+
       var items = itemsIn(panel);
       if (!items.length) return;
       var at = items.indexOf(document.activeElement);
 
-      if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      if ((e.key === "ArrowDown" || e.key === "ArrowUp") && !inRadioGroup) {
         e.preventDefault();
         var step = e.key === "ArrowDown" ? 1 : -1;
         var next = at === -1 ? (step === 1 ? 0 : items.length - 1)
@@ -215,7 +223,7 @@
         items[next].focus();
         return;
       }
-      if (e.key === "Home" || e.key === "End") {
+      if ((e.key === "Home" || e.key === "End") && !inRadioGroup) {
         e.preventDefault();
         (e.key === "Home" ? items[0] : items[items.length - 1]).focus();
         return;
@@ -506,14 +514,22 @@
       // open() below focuses its first item, pulling focus OUT of the dialog
       // into an invisible panel.
       //
-      // `[role="dialog"]` is the load-bearing half of this selector and the
-      // native `dialog[open]` is the afterthought: #issue-dialog — the one this
-      // menu's own "Report a problem" opens — is a plain
-      // `<div role="dialog">` (_issue_dialog.html), so a guard written only
-      // against `<dialog open>` misses the single most likely case. `isTyping`
-      // does not cover it either: focus sitting on the screenshot checkbox or
+      // "Open" is a STATE, not an attribute. #issue-dialog — the one this
+      // menu's own "Report a problem" opens — is a plain `<div role="dialog">`
+      // that sits in the DOM on every page with issue reporting, closed,
+      // without `hidden`; its CSS shows it off `.is-open` (issue_report.js).
+      // A guard written as `[role="dialog"]:not([hidden])` matched that
+      // closed dialog and blocked the shortcut on every such page (Devin
+      // Review on #2523). So: a dialog counts as open when it is rendered —
+      // laid out and visible — which covers the native `<dialog open>`, the
+      // class-driven overlays and the `hidden` ones alike. `isTyping` does
+      // not cover the dialog case either: focus on its screenshot checkbox or
       // Cancel is not a text field.
-      if (document.querySelector('[role="dialog"]:not([hidden]), dialog[open], .modal.is-open')) return;
+      var dialogs = document.querySelectorAll('[role="dialog"], dialog');
+      for (var d = 0; d < dialogs.length; d++) {
+        var dlg = dialogs[d];
+        if (dlg.open || (dlg.offsetWidth > 0 && getComputedStyle(dlg).visibility !== "hidden")) return;
+      }
       if (!help) return;
       e.preventDefault();
       if (help.isOpen()) help.close(true);

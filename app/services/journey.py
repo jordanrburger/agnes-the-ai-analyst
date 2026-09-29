@@ -75,7 +75,11 @@ def mark_journey_by_email(email: str | None, **flags: bool) -> None:
     try:
         from src.repositories import users_repo
 
-        user = users_repo().get_by_email(email)
+        # Case-insensitive, the way sign-in provisioning resolves the same
+        # address (app/auth/provisioning.py): a Slack or CLI sender whose email
+        # casing differs from the account row is the same person, and an exact
+        # match left their first question unrecorded (Devin Review on #2523).
+        user = users_repo().get_by_email_ci(email)
         if user:
             mark_journey(user.get("id"), **flags)
     except Exception:  # pragma: no cover - defensive; see module docstring

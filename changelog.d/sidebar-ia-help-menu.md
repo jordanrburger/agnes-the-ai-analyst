@@ -26,7 +26,8 @@
   other destinations it belongs to.
 - **Support has one home: the Help row.** Its menu holds "Report a problem" and
   "My reports", then — behind a divider — "How Agnes works", "Documentation",
-  "What's new", "News" and "Start over onboarding".
+  "What's new", "News" and "Start over onboarding". Press `?` anywhere to open
+  it (not while typing, and not under an open dialog).
 - **The Help menu's onboarding entry follows what onboarding is for you.**
   While your instance still has setup left it reads "Show setup steps" and
   opens the Finish setup panel; otherwise it is "Start over onboarding" and
