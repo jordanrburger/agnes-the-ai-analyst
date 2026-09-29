@@ -295,9 +295,17 @@
 
     <div id="mcp-dup-banner-slot"></div>
 
-    <div id="mcp-connected-collapsed" class="mcp-empty">
+    <!-- Hidden by default, same reasoning as #mcp-connected-table-wrap below:
+         we don't know the real count until loadSources() resolves, so the
+         "definitely empty" state must not render before that — otherwise it
+         (and its OWN "+ Connect a source" button) paints alongside the
+         header's identical button on every load, if only for a flash, and
+         permanently on a failed fetch (design review — this is the exact
+         "two identical buttons" bug, reachable through the SSR default this
+         markup shipped with rather than through renderSources()'s logic). -->
+    <div id="mcp-connected-collapsed" class="mcp-empty" hidden>
       <div class="big">No MCP sources connected yet</div>
-      <div>Connect a popular service from the catalog in a couple of clicks, or add a custom one.</div>
+      <div>Browse the catalog for a one-click setup, or register any other MCP server by hand.</div>
       <button type="button" class="cc-btn cc-btn--primary" id="mcp-open-catalog-btn-empty" style="margin-top:14px;">+ Connect a source</button>
     </div>
 
@@ -470,15 +478,21 @@ function openModal(id) {
 function closeModal(id) {
   document.getElementById(id).classList.remove("is-open");
   modalStack = modalStack.filter(x => x !== id);
-  // Dismissing the connect modal ANY way — Cancel, backdrop click, Escape, or
-  // an explicit action button — must not strand the page showing stale data.
-  // By the grant/oauth-done phase a source (and for bearer/none, its tools)
-  // already exists server-side; without this, closing via backdrop/Escape
-  // instead of the phase's own button left the catalog card still saying
-  // "Connect" and the table still empty until a hard refresh (UX review).
-  // Cheap and safe to run even when an explicit handler already reloaded —
-  // these are idempotent GETs, not a second mutation.
-  if (id === "connect-modal" && connectSourceId) {
+  if (id === "connect-modal" && connectAbandonOnClose) {
+    // Escape/backdrop during the OAuth-registration-failed or manual-entry
+    // phase now matches the phase's own "Close" button instead of silently
+    // keeping a row that can never do anything useful either way.
+    runConnectAbandon();
+  } else if (id === "connect-modal" && connectSourceId) {
+    // Dismissing the connect modal ANY way — Cancel, backdrop click, Escape,
+    // or an explicit action button — must not strand the page showing stale
+    // data. By the grant/oauth-done phase a source (and for bearer/none, its
+    // tools) already exists server-side; without this, closing via
+    // backdrop/Escape instead of the phase's own button left the catalog
+    // card still saying "Connect" and the table still empty until a hard
+    // refresh (UX review). Cheap and safe to run even when an explicit
+    // handler already reloaded — these are idempotent GETs, not a second
+    // mutation.
     Promise.all([loadSources(), loadCatalog()]);
   }
   // The catalog is addressable via ?add=1 (below) so it survives a reload;
@@ -498,7 +512,24 @@ document.querySelectorAll(".modal-backdrop").forEach(el => {
   el.addEventListener("click", e => { if (e.target === el) closeModal(el.id); });
 });
 document.addEventListener("keydown", e => {
-  if (e.key === "Escape" && modalStack.length) closeModal(modalStack[modalStack.length - 1]);
+  if (!modalStack.length) return;
+  const top = document.getElementById(modalStack[modalStack.length - 1]);
+  if (e.key === "Escape") { closeModal(top.id); return; }
+  // Minimal focus trap so Tab cycles within whichever modal is topmost —
+  // same pattern _privacy_modal.html already uses for its own single modal,
+  // generalized to the current top of the stack. Without this, Tab walked
+  // straight into the page behind the overlay (UX/accessibility review).
+  if (e.key !== "Tab") return;
+  const focusables = top.querySelectorAll(
+    'button, [href], input, select, textarea, [tabindex]:not([tabindex="-1"])'
+  );
+  if (!focusables.length) return;
+  const first = focusables[0], last = focusables[focusables.length - 1];
+  if (e.shiftKey && document.activeElement === first) {
+    e.preventDefault(); last.focus();
+  } else if (!e.shiftKey && document.activeElement === last) {
+    e.preventDefault(); first.focus();
+  }
 });
 
 // "+ Connect a source" (header and empty-state) both open the same takeover;
@@ -585,6 +616,7 @@ function renderSources() {
   const tbody = document.getElementById("mcp-tbody");
   const loading = document.getElementById("mcp-loading");
   const searchInput = document.getElementById("mcp-search");
+  const headerAddBtn = document.getElementById("mcp-open-catalog-btn");
   const collapsed = document.getElementById("mcp-connected-collapsed");
   const tableWrap = document.getElementById("mcp-connected-table-wrap");
   loading.style.display = "none";
@@ -596,16 +628,22 @@ function renderSources() {
   // load is a different, more intrusive thing than a pre-selected tab was.
   // The empty state's own "+ Connect a source" button is the one thing
   // there is to do, front and center, without a trigger the admin didn't
-  // ask for.
+  // ask for. The HEADER's own copy of that same button hides here too —
+  // otherwise the empty state showed two identical "+ Connect a source"
+  // buttons on screen at once, which reads as a mistake, not a choice
+  // (design review). Exactly one is ever visible: the header's once there's
+  // a list to manage alongside it, the empty state's own before that.
   if (allSources.length === 0) {
     searchInput.style.display = "none";
+    headerAddBtn.style.display = "none";
     tableWrap.style.display = "none";
-    collapsed.style.display = "block";
+    collapsed.hidden = false;
     tbody.innerHTML = "";
     return;
   }
-  collapsed.style.display = "none";
+  collapsed.hidden = true;
   searchInput.style.display = "";
+  headerAddBtn.style.display = "";
   tableWrap.style.display = "";
 
   const ft = filterText.trim().toLowerCase();
@@ -896,6 +934,13 @@ let connectEntry = null;
 let connectNameOverride = null;
 let connectSourceId = null;
 let connectBusy = false;
+// True only during the two OAuth phases where a source row exists with no
+// working credential and never will unless the admin retries (client
+// registration failed, or the manual-entry form is showing). Dismissing the
+// modal ANY way during those two phases must have the same consequence as
+// their own "Close" button — deleting the unusable row — or Escape/backdrop
+// silently keeps what Close explicitly throws away (design review).
+let connectAbandonOnClose = false;
 
 function showConnectError(msg) {
   const el = document.getElementById("connect-error");
@@ -906,7 +951,16 @@ function hideConnectError() {
   document.getElementById("connect-error").style.display = "none";
 }
 function setActions(html) {
-  document.getElementById("connect-actions").innerHTML = html;
+  const el = document.getElementById("connect-actions");
+  el.innerHTML = html;
+  // Every phase transition (form → curation → grant → oauth-done, or the
+  // OAuth failure/manual-entry detours) replaces this innerHTML wholesale,
+  // which silently drops focus to <body> even though whatever the admin
+  // just clicked is still right there under a new button (accessibility
+  // review). Land on the primary action so Tab/Enter keep working the way
+  // they did before the phase changed.
+  const btn = el.querySelector(".btn-primary") || el.querySelector("button");
+  btn && btn.focus();
 }
 function setBusyOn(selector, busy, busyLabel, idleLabel) {
   const btn = document.querySelector(selector);
@@ -926,6 +980,7 @@ function openConnectModal(entry) {
   connectEntry = entry;
   connectNameOverride = null;
   connectSourceId = null;
+  connectAbandonOnClose = false;
   hideConnectError();
 
   document.getElementById("connect-title").textContent = `Connect ${entry.name}`;
@@ -1083,6 +1138,7 @@ async function runConnect() {
           renderOauthManualPhase(e.detail || e.message);
           return;
         }
+        connectAbandonOnClose = true;
         showConnectError(
           `${connectEntry.name}'s OAuth client could not be created: ${e.message} ` +
           `Press Connect to retry, or Close to remove the incomplete registration — nothing was set up yet, so there's nothing kept.`
@@ -1240,6 +1296,7 @@ async function runGrant() {
    connect flow at a page trip to Detail. Reached only from runConnect()'s
    oauth branch, when the discovery failure itself names this as the fix. */
 function renderOauthManualPhase(detail) {
+  connectAbandonOnClose = true;
   // `detail` is the register endpoint's error body — an object carrying
   // authorization_endpoint/token_endpoint/issuer whenever RFC 9728+8414
   // discovery itself succeeded and only DCR (registration) didn't (the
@@ -1323,7 +1380,10 @@ async function runConnectAbandon() {
   const id = connectSourceId;
   const name = connectEntry ? connectEntry.name : "the source";
   connectSourceId = null;
-  document.getElementById("connect-modal").classList.remove("is-open");
+  connectAbandonOnClose = false;
+  // Modal-closing itself is the caller's job now (closeModal() invokes this,
+  // whether from the explicit "Close" button or a generic Escape/backdrop
+  // dismiss — one path for both, so they can't disagree on the outcome).
   if (!id) return;
   try {
     await api(`${SOURCES_API}/${encodeURIComponent(id)}`, { method: "DELETE" });
@@ -1336,6 +1396,9 @@ async function runConnectAbandon() {
 
 /* ── OAuth completion phase ──────────────────────────────────────────── */
 function renderOauthDonePhase() {
+  // A real, working OAuth client now exists — this row is worth keeping
+  // regardless of how the modal closes from here.
+  connectAbandonOnClose = false;
   document.getElementById("connect-title").textContent = `${connectEntry.name} registered`;
   document.getElementById("connect-desc").textContent = "";
   document.getElementById("connect-body").innerHTML = `
@@ -1356,7 +1419,10 @@ document.getElementById("connect-actions").addEventListener("click", (e) => {
   const action = act.dataset.connectAction;
   if (action === "submit") { runConnect(); return; }
   if (action === "save-oauth-manual") { runOauthManualSave(); return; }
-  if (action === "abandon") { runConnectAbandon(); return; }
+  // Goes through closeModal(), not runConnectAbandon() directly — the flag
+  // it checks (connectAbandonOnClose) is what makes Escape/backdrop match
+  // this exact button instead of just quietly refreshing (see closeModal()).
+  if (action === "abandon") { closeModal("connect-modal"); return; }
   if (action === "continue-curation") { runCurationContinue(); return; }
   if (action === "grant") { runGrant(); return; }
   if (action === "skip-grant") {
