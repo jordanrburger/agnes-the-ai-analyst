@@ -3,7 +3,9 @@
   Markdown outline (or plain text, CSV, JSON, YAML, SQL, log) with the
   paperclip, by dropping it on the conversation, or by pasting it, and the
   builder drafts the agent's configuration from it — the same file types,
-  512 KB limit and 20,000-character reading cap as the Library builder. The
+  512 KB limit and 20,000-character reading cap as the Library builder. Text
+  pasted or typed past the 4,000-character message limit is attached as notes
+  the same way instead of being refused. The
   file's text is kept with the owner's builder conversation, never added to
   the agent itself; nothing is saved until Save. As on `/skills`, a
   file fills only empty fields: where the owner has already written something

@@ -2683,9 +2683,16 @@
   function sendBuilderTurn(text) {
     /* The file leaves the composer with the turn that carries it, and comes
        back to it if that turn fails (see `handBack`). */
+    if (convBusy || !current()) return;
+    /* Typed (or pasted before a file was attached) past the message limit:
+       the same conversion a long paste gets, rather than a refusal on the
+       fallback path and an unbounded wall of text on the engine one. */
+    if (text.length > BuilderShell.MAX_MSG_CHARS) {
+      if (!longTextToFile(text)) return;
+      text = ''; convDraft = '';
+    }
     var file = convFile;
     if (!text && !file) return;
-    if (convBusy || !current()) return;
     convFile = null;
     turnSeq++;
     turnFile = file ? file.name : null;
@@ -2739,6 +2746,33 @@
     if (!out.length && dt.files) { for (var j = 0; j < dt.files.length; j++) out.push(dt.files[j]); }
     return out;
   }
+  /* A pending attachment from text already in hand — a read file, or a
+     paste too long to be a message. Clipped to what the turn will carry and
+     saying so (`attachMeta`). */
+  function fileFromText(name, text) {
+    var total = text.length, truncated = total > MAX_ATTACH_CHARS;
+    return { name: name, text: truncated ? text.slice(0, MAX_ATTACH_CHARS) : text,
+             totalChars: total, truncated: truncated };
+  }
+  var PASTED_NAME = 'Pasted text';
+  /* The forum report behind this feature: a Markdown file pasted into the
+     builder was refused at the 4,000-character message limit. That limit is
+     shared by five builders and bounds what one turn costs, so it stays —
+     instead, text too long to be a MESSAGE becomes an ATTACHMENT, the same
+     source material a dropped file is, on both transports: it reaches the
+     model fenced, fills only empty fields, offers the rest, and the
+     transcript shows a marker rather than the wall of text. */
+  function longTextToFile(text) {
+    if (convFile) {
+      toast('That is too long for a message, and a file is already attached. Send or remove the file first, ' +
+            'or shorten the text to ' + BuilderShell.MAX_MSG_CHARS.toLocaleString() + ' characters.', 'error', 9000);
+      return false;
+    }
+    convFile = fileFromText(PASTED_NAME, text);
+    toast('That text is longer than a message can be, so it is attached as notes instead.', 'info', 6000);
+    return true;
+  }
+
   /* Read one file into `convFile`. Refusals are toasts that name the reason
      and the way forward, never a silent no-op. */
   function takeChatFile(file, droppedCount, otherNames) {
@@ -2789,9 +2823,7 @@
               'Re-save it as UTF-8, or paste the part that matters.', 'error', 9000);
         return;
       }
-      var total = text.length, truncated = total > MAX_ATTACH_CHARS;
-      convFile = { name: file.name, text: truncated ? text.slice(0, MAX_ATTACH_CHARS) : text,
-                   totalChars: total, truncated: truncated };
+      convFile = fileFromText(file.name, text);
       renderConvPane();
       var box = builderView.querySelector('[data-ag-comp="create"]');
       if (box) box.focus();
@@ -3616,7 +3648,25 @@
     if (!t || !t.closest || !t.closest('[data-ag-comp="create"]')) return;
     var dt = e.clipboardData;
     var files = filesFromTransfer(dt);
-    if (!files.length || (dt.getData && dt.getData('text/plain'))) return;
+    var pasted = dt && dt.getData ? dt.getData('text/plain') : '';
+    /* A paste that would push the message past the limit becomes notes.
+       Only the pasted part: whatever the owner already typed stays in the
+       box as the note that goes with it. */
+    if (pasted && !convBusy && !llmUnavailable) {
+      var box = t.closest('[data-ag-comp="create"]');
+      var sel = (box.selectionEnd || 0) - (box.selectionStart || 0);
+      if (box.value.length - sel + pasted.length > BuilderShell.MAX_MSG_CHARS) {
+        e.preventDefault();
+        if (longTextToFile(pasted)) {
+          convDraft = box.value;
+          renderConvPane();
+          var again = builderView.querySelector('[data-ag-comp="create"]');
+          if (again) again.focus();
+        }
+        return;
+      }
+    }
+    if (!files.length || pasted) return;
     e.preventDefault();
     takeChatFile(files[0], files.length, files.slice(1).map(function (f) { return f.name; }));
   });

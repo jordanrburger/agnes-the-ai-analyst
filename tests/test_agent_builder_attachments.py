@@ -598,3 +598,53 @@ def test_two_proposals_in_one_turn_keep_the_original_before_state():
     assert out.returncode == 0, out.stderr
     undo = json.loads(out.stdout)
     assert undo["fields"]["instructions"] == "" and undo["after"]["instructions"] == "P2"
+
+
+class TestALongPasteBecomesNotes:
+    """TEAG-179's second half: a Markdown file PASTED into the builder was
+    refused at the shared 4,000-character message limit. The limit stays
+    (five builders share it, and it bounds a turn's cost); text too long to
+    be a message becomes an attachment instead, on both transports."""
+
+    def _run(self, expr: str, conv_file=None):
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node not available")
+        src = (
+            "var toasts = []; function toast(m) { toasts.push(m); }\n"
+            "var BuilderShell = { MAX_MSG_CHARS: 4000 };\n"
+            f"var convFile = {json.dumps(conv_file)};\n"
+            + _page_const("MAX_ATTACH_CHARS")
+            + _page_const("PASTED_NAME")
+            + _page_fn("fileFromText")
+            + _page_fn("longTextToFile")
+            + f"var ok = {expr};\nconsole.log(JSON.stringify({{ok, convFile, toasts}}));"
+        )
+        out = subprocess.run([node, "-e", src], capture_output=True, text=True, check=False)
+        assert out.returncode == 0, out.stderr
+        return json.loads(out.stdout)
+
+    def test_long_text_becomes_a_pasted_text_attachment(self):
+        r = self._run("longTextToFile('y'.repeat(9000))")
+        assert r["ok"] is True
+        assert r["convFile"]["name"] == "Pasted text"
+        assert r["convFile"]["totalChars"] == 9000 and r["convFile"]["truncated"] is False
+        assert "attached as notes" in r["toasts"][0]
+
+    def test_it_is_clipped_to_what_a_turn_carries_and_says_so(self):
+        r = self._run("longTextToFile('y'.repeat(30000))")
+        assert len(r["convFile"]["text"]) == 20000 and r["convFile"]["truncated"] is True
+
+    def test_it_does_not_replace_a_file_already_attached(self):
+        held = {"name": "a.md", "text": "a", "totalChars": 1, "truncated": False}
+        r = self._run("longTextToFile('y'.repeat(9000))", conv_file=held)
+        assert r["ok"] is False and r["convFile"]["name"] == "a.md"
+        assert "a file is already attached" in r["toasts"][0]
+
+    def test_both_the_paste_and_the_send_path_convert(self):
+        paste = PAGE[PAGE.index("document.addEventListener('paste'") :][:1800]
+        assert "BuilderShell.MAX_MSG_CHARS" in paste and "longTextToFile(pasted)" in paste
+        send = _page_fn("sendBuilderTurn")
+        assert "text.length > BuilderShell.MAX_MSG_CHARS" in send and "longTextToFile(text)" in send
+        # The conversion runs BEFORE the one-shot path's own 4,000 refusal.
+        assert send.index("longTextToFile(text)") < send.index("sendOneShotTurn(text, file)")
