@@ -1,14 +1,14 @@
-"""Subprocess worker: check ONE JSON value against ONE caller-supplied JSON Schema.
+"""Subprocess worker: check ONE JSON value against ONE JSON Schema someone else wrote.
 
-A ``response_format`` schema is written by whoever calls the API, and a schema
-is code in all but name: jsonschema applies its ``pattern`` regexes with Python's
-``re``, follows its ``$ref`` chains, and fans out over ``anyOf``. A schema of a
-couple of kilobytes can make any of the three run for minutes or hours, and ``re``
-holds the GIL for a whole match, so neither an ``async`` handler nor a worker
-thread survives it. ``app/chat/structured_output.py::validate`` therefore never
-evaluates a schema in its own process: it hands the pair to this module through
-``src/_subprocess_runner.py``, which kills the process group when its wall-clock
-bound runs out.
+A ``response_format`` schema is written by whoever calls the API, a tool's ``outputSchema``
+by the upstream MCP server, and a schema is code in all but name: jsonschema applies its
+``pattern`` regexes with Python's ``re``, follows its ``$ref`` chains, and fans out over
+``anyOf``. A schema of a couple of kilobytes can make any of the three run for minutes or
+hours, and ``re`` holds the GIL for a whole match, so neither an ``async`` handler nor a
+worker thread survives it. ``src/schema_evaluation.py`` (the one door both callers go
+through) therefore never evaluates a schema in its own process: it hands the pair to this
+module through ``src/_subprocess_runner.py``, which kills the process group when its
+wall-clock bound runs out.
 
 A bounded time is not a bounded memory: a ``$ref`` chain over ``anyOf`` keeps every
 failed branch's error alive, and grows by tens to hundreds of megabytes a second. The

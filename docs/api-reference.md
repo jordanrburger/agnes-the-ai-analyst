@@ -3743,7 +3743,15 @@ document comment); comments need `read` plus the service's own
 retained alongside an HTML publish so `/export/markdown` on the reader host
 can return the author's own source instead of a converted one.
 `base_version` is **required** on `POST …/versions` (the version the
-edit was made against). Every response that returns an
+edit was made against). `queries` on `POST …/versions`: omitted or `null`
+keeps the base version's bundle (carried forward unchanged, re-serialized
+canonically); `[]` removes it; a list replaces it — the same rule as
+`agnes artifact update` and MCP `artifact_update`. `require_head: true`
+(opt-in, also `agnes artifact update --require-head` and MCP
+`artifact_update(require_head=True)`) refuses the publish with `409
+base_not_head` when `base_version` is no longer the latest version, for
+edits built on an earlier read that must not overwrite a publish that
+landed meanwhile; without it a non-head base is accepted as before. Every response that returns an
 artifact carries `url`/`raw_url`/`meta_url`/`versions_url`/`review_url`
 built from `artifacts.host` — callers never compose reader URLs by hand;
 they are omitted (`{}`) when the host is unset. `PATCH
@@ -3775,7 +3783,13 @@ translation every surface (REST, reader host, CLI, MCP) shares:
 `quota_exceeded` 429, `too_large` 413, `anchor_not_found` 422,
 `invalid_state` 409, `external_access_denied` 403, `password_required` 401,
 `password_wrong` 403, `design_system_invalid` 422, `invalid_content` 400,
-`build_failed` 422, `storage_failed` 503, `insufficient_level` 403. An
+`build_failed` 422, `base_not_head` 409 (`POST …/versions` with
+`require_head: true` and a `base_version` that is no longer the latest;
+the body's `head_version` names the current head), `storage_failed` 503,
+`queries_unavailable` 503 (a
+version published without `queries` inherits its base version's bundle,
+and that bundle could not be read from the object store — retry, or send
+one), `insufficient_level` 403. An
 unconfigured object store on an otherwise-Postgres instance answers a clean
 `503 storage_unavailable` rather than crashing — the startup guard already
 refuses `artifacts.enabled: true` without a bucket, so this only fires
@@ -3816,8 +3830,10 @@ no token at all and every data route answers `403 sign_in_required`. A
 `artifact_audience` answers `403 audience_exceeded`. Content documents'
 CSP `connect-src` is the reader host origin (was `'none'`), which is the
 only network the document has. The helper exposes `Agnes.data(name)`,
-`Agnes.refresh()`, `Agnes.freshness()`, `Agnes.onData(fn)` and
-`Agnes.live(seconds)`; the reader menu shows "Data as of …", the last error,
+`Agnes.refresh()`, `Agnes.freshness()`, `Agnes.onData(fn)`,
+`Agnes.live(seconds)` and `Agnes.bind(el, name, key?)` (marks an element
+with `data-agnes-query` / `data-agnes-key` for the companion page's Pick
+and Region selections); the reader menu shows "Data as of …", the last error,
 truncation and a Refresh control in Agnes's own chrome.
 
 **Postgres-only** (A3 ratchet): every route resolves `artifacts_repo()`
@@ -5438,6 +5454,25 @@ the upstream authorization server; `GET /api/mcp/oauth-client/callback`
 routing note) redeems the code and redirects to `/me/connections`; `DELETE
 .../oauth/connection` drops the caller's stored token. `agnes mcp connect` /
 `agnes mcp disconnect` are the CLI equivalents.
+
+A tool that declares an `outputSchema` is held to it: the result's `structuredContent` is
+checked against the schema the upstream published in its own `tools/list`, and a result that does
+not satisfy it fails the call (`502 upstream call failed: RuntimeError: Invalid structured content
+returned by tool …`), as does a schema that is not valid JSON Schema (`Invalid schema for tool …`).
+That schema is the upstream's code, so it is never evaluated in the API process
+(`src/schema_evaluation.py`, through `connectors/mcp/bounded_session.py`): a separate process,
+killed after about 5 seconds and capped in memory (Linux), that resolves nothing outside the
+schema it was given. A schema that has not finished by then, outgrows its allowance, or refers to
+a document outside itself by URL or `file:` path (`#/$defs/…`, `$anchor` and `$id` still
+resolve), a result too large to be checked in that time (roughly 15 MB of JSON on an idle host, a few MB
+while every CPU is busy), and an evaluator that is itself down (it could not start or crashed
+after three tries, or the pool has no room for another evaluation right now — shared with every
+`response_format` check, so a burst of either kind turns away the other too instead of queueing
+without bound), fail the call the same way: `502 upstream call failed: RuntimeError: Could not
+check the structured content returned by tool … against its output schema: <reason>`. The check
+covers the passthrough route below, the SSE and Streamable-HTTP MCP transports, and scheduled
+materialization; a tool that declares no schema, and a result the upstream flags as an error, cost
+no evaluation.
 
 - /api/mcp/oauth-client/callback
 - /api/mcp/passthrough/tools

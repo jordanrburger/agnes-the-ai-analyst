@@ -52,7 +52,6 @@ import hashlib
 import io
 import json
 import os
-import re
 import secrets
 import textwrap
 import uuid
@@ -73,6 +72,7 @@ from src.repositories import (
     setup_tokens_repo,
     users_repo,
 )
+from src.store_guardrails._frontmatter import match_frontmatter
 
 # ── routers ──────────────────────────────────────────────────────────────────
 
@@ -115,8 +115,6 @@ def _generate_setup_token() -> str:
 
 # ── skill frontmatter helpers ─────────────────────────────────────────────────
 
-_SKILL_FM_RE = re.compile(r"^---\s*\n(.*?)\n---\s*\n?", re.DOTALL)
-
 # Names reserved for Agnes curated skills — marketplace content must never
 # claim these so a plugin can't silently overwrite onboarding/workflow skills.
 _CURATED_SKILL_NAMES: frozenset[str] = frozenset(
@@ -144,10 +142,19 @@ def _filter_skill_for_bundle(text: str, name: str) -> str:
     folder name, de-duplicated across plugins) so the slash command is
     predictable regardless of what's in the source SKILL.md frontmatter.
     """
-    m = _SKILL_FM_RE.match(text)
+    m = match_frontmatter(text)
     if not m:
         return f"---\nname: {name}\ndescription: {name}\n---\n\n{text.lstrip()}"
-    block, body = m.group(1), text[m.end() :]
+    body_start, body_end, match_end = m
+    # `_SKILL_FM_RE` also consumed a trailing `\s*\n?` after the closing
+    # `---`. Nothing follows that in the pattern, so a maximal `\s*` never
+    # needs to backtrack and the optional `\n?` can never claim a character
+    # `\s*` did not already take — the tail is just "however much
+    # whitespace follows", found here with a plain scan.
+    n = len(text)
+    while match_end < n and text[match_end].isspace():
+        match_end += 1
+    block, body = text[body_start:body_end], text[match_end:]
     parsed: dict = {}
     for line in block.splitlines():
         if ":" in line and not line.startswith((" ", "\t")):

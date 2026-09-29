@@ -637,3 +637,35 @@ if (typeof CustomEvent === 'undefined') global.CustomEvent = class { constructor
     )
     assert out["afterOther"] == []
     assert out["all"] == ["agnes:daily-limit-reached"]
+
+
+def test_the_nack_after_an_artifact_refusal_keeps_the_error_frames_sentence():
+    """a refused attachment arrives as an `error` frame
+    carrying the authored sentence ("remove that attachment and send
+    again") followed by a `user_message_nack` carrying only the reason; the
+    nack overwrote the sentence with the generic "could not answer:
+    artifact_not_found". A nack whose reason the error frame already named
+    keeps that sentence (as the sender-limit nack already did) — and still
+    unlocks the composer and takes the question back, once."""
+    out = _run(
+        r"""
+(async () => {
+  const REFUSED = [];
+  const p = BuilderPreview({ resolveSlug: () => '', onRefused: (t) => REFUSED.push(t) });
+  const sent = p.send('read this'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  const id = ws.sent[0].client_msg_id;
+  ws.frame({ type: 'error', kind: 'artifact_not_found', persisted: false, client_msg_id: id, message: 'One attached artifact could not be read — remove it and send again.' });
+  const afterError = { err: p.state.err, kind: p.state.errKind, busy: p.state.busy };
+  ws.frame({ type: 'user_message_nack', reason: 'artifact_not_found', client_msg_id: id });
+  const afterNack = { err: p.state.err, kind: p.state.errKind, busy: p.state.busy, pending: !!p.state.pending, refused: REFUSED.slice() };
+  const sent2 = p.send('again'); await sent2; await tick();
+  ws.frame({ type: 'user_message_nack', reason: 'artifact_not_found', client_msg_id: ws.sent[1].client_msg_id, message: 'A richer nack.' });
+  console.log(JSON.stringify({ afterError, afterNack, richer: p.state.err, generic: (() => { const q = BuilderPreview({ resolveSlug: () => '' }); return q.state.err; })() }));
+})();
+"""
+    )
+    sentence = "One attached artifact could not be read — remove it and send again."
+    assert out["afterError"] == {"err": sentence, "kind": "artifact_not_found", "busy": False}
+    assert out["afterNack"] == {"err": sentence, "kind": "artifact_not_found", "busy": False, "pending": False, "refused": ["read this"]}
+    assert out["richer"] == "A richer nack.", "a nack that carries its own sentence still wins"

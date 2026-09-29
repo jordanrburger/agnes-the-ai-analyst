@@ -61,6 +61,7 @@ import hmac
 import itertools
 import json
 import os
+import re
 import time
 import uuid
 from collections.abc import AsyncIterator
@@ -718,7 +719,52 @@ def _assign_part_ids(events: list[dict]) -> list[dict]:
 SCENARIOS = {key: _assign_part_ids(events) for key, events in SCENARIOS.items()}
 
 
+_FILE_BLOCK = re.compile(
+    r"--- BEGIN ATTACHED FILE: (?P<name>[^\n]*?)(?: — the first [^\n]*)? ---\n(?P<body>.*?)\n--- END ATTACHED FILE ---",
+    re.DOTALL,
+)
+
+
+def _file_scenario(message: str) -> list[dict] | None:
+    """The agent builder's file turn (`attachedBlock` in agents.html).
+
+    Without this a file turn fell through to whichever keyword the FILE
+    happened to contain — a design doc mentioning "table" got the table demo
+    and proposed nothing, so the page's whole file flow (fill, offer, undo)
+    could not be seen locally. Drafts a proposal from the file the way a
+    model would in outline: title → name, first paragraph → role, the body →
+    instructions. A stand-in, not a simulation of quality.
+    """
+    m = _FILE_BLOCK.search(message or "")
+    if not m:
+        return None
+    name, body = m.group("name").strip(), m.group("body")
+    title = next((ln.lstrip("# ").strip() for ln in body.splitlines() if ln.startswith("#")), "")
+    title = title or name.rsplit(".", 1)[0].replace("-", " ").replace("_", " ").strip().title()
+    paras = [p.strip() for p in re.split(r"\n\s*\n", body) if p.strip() and not p.strip().startswith("#")]
+    role = " ".join(paras[0].split())[:190] if paras else f"Built from {name}."
+    instructions = (f"You are {title}.\n\n" + "\n\n".join(paras[:6]))[:4000]
+    events = [
+        _text(f"Reading {name}.\n\n"),
+        _tool_call(
+            "call_f1",
+            "MCP_HOST_AGENT_BUILDER_PROPOSE",
+            {"agent_id": "(from context)", "patch": {"name": title[:120], "role": role, "instructions": instructions}},
+        ),
+        _tool_output("call_f1", {"accepted": {"name": title[:120]}}),
+        _text(
+            f"Took the name, role and instructions from {name}. Anything that would replace what is already "
+            "in the panel is offered to you rather than applied.\n\n"
+        ),
+        {"type": "finish"},
+    ]
+    return _assign_part_ids(events)
+
+
 def _pick_scenario(message: str) -> list[dict]:
+    file_turn = _file_scenario(message)
+    if file_turn is not None:
+        return file_turn
     low = (message or "").lower()
     for key, events in SCENARIOS.items():
         if key != "default" and key in low:

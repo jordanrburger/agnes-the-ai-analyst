@@ -664,7 +664,7 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 .ag-offer-acts { display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
   scroll-margin-bottom: 44px; }
 
-/* "Keep mine", after the fact. The proposal is shut, not destroyed — one
+/* "Keep current", after the fact. The proposal is shut, not destroyed — one
    quiet line that can be reopened, rather than a card that has to be earned
    back by finding the file on disk and paying another turn for it. */
 .ag-offer--shut { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; padding: 8px 12px; }
@@ -925,7 +925,7 @@ body.ag-building #pkg-builder-view { display: flex; flex-direction: column; min-
 /* ── One card per turn ──
    What the turn did and what it proposes, in one object with one border.
    They were three blocks in three registers, about different fields, with
-   "Undo — put the description back" sitting above "Keep mine" and nothing
+   "Undo — put the description back" sitting above "Keep current" and nothing
    saying the two were unrelated. */
 .ag-turn { margin: 10px 22px 0; border: 1px solid var(--ds-border); border-radius: 10px;
   background: var(--ds-surface); overflow: hidden; }
@@ -944,6 +944,9 @@ body.ag-building #pkg-builder-view { display: flex; flex-direction: column; min-
 .ag-turn-sub { margin: 2px 0 0; font-size: 12px; line-height: 1.45; color: var(--ds-text-muted); }
 /* The file that drove the row — the thing a reader scans for. */
 .ag-turn-src { font-weight: 600; }
+/* The fields a proposal would change, one per line: "Tone: formal → concise". */
+.ag-offer-changes { list-style: none; margin: 6px 0 0; padding: 0; display: grid; gap: 2px; }
+.ag-offer-changes .ag-turn-src { color: var(--ds-text-primary); }
 /* A measurement, in the one mono chip this pane uses for "how much". */
 .ag-turn-size { display: inline-block; font-family: var(--ds-font-mono); font-size: 11px;
   font-weight: 600; color: var(--ds-text-secondary); background: var(--ds-surface-sunken);

@@ -26,6 +26,7 @@ from app.chat.artifact_sources import (
     ArtifactResolver,
     attach_artifact_sources,
     conversation_artifacts,
+    derivation_guard,
 )
 from app.chat.audit import write_audit
 from app.chat.document_links import attach_document_urls
@@ -2282,6 +2283,7 @@ def _message_sources(
         m.content or "",
         (prior_tool_calls or []) + (m.tool_calls or []),
         (prior_tool_results or []) + (parts_to_tool_results(m.parts) or []),
+        chat_id=getattr(m, "session_id", None),
     ).to_dict()
     if any(c.get("kind") == "document" for c in sources.get("claims", [])):
         attach_document_urls(sources, user)
@@ -2289,8 +2291,11 @@ def _message_sources(
     # tool record, resolved for THIS reader under the agent read rule; a
     # no-op (no lookup) for a turn that read no artifact. `artifact_cache`
     # is the request's one resolver, so a conversation that reads the same
-    # artifact on every turn resolves it once.
-    attach_artifact_sources(sources, getattr(m, "parts", None), user, cache=artifact_cache)
+    # artifact on every turn resolves it once. Fail-soft: a failure costs
+    # this row its artifact chips (and drops the model's own `artifact:`
+    # claims, never delivered raw), not the transcript.
+    with derivation_guard(getattr(m, "session_id", None), "history row", sources=sources):
+        attach_artifact_sources(sources, getattr(m, "parts", None), user, cache=artifact_cache)
     return sources
 
 
@@ -2422,12 +2427,16 @@ def _message_rows(
     last_assistant = next((row for row in reversed(out) if row.get("role") == "assistant"), None)
     if stamp_artifacts and last_assistant is not None:
         history = rows if history_rows is None else history_rows
-        last_assistant["artifacts"] = conversation_artifacts(
-            [getattr(m, "parts", None) for m in history if getattr(m, "role", None) == "assistant"],
-            user,
-            subject_ref=subject_ref,
-            cache=artifact_cache,
-        )
+        # Always stamped, an empty list included — the client clears the
+        # strip on `[]`; a failure stamps `[]` too (fail-soft, one warning).
+        last_assistant["artifacts"] = []
+        with derivation_guard(getattr(rows[0], "session_id", None) if rows else None, "conversation strip"):
+            last_assistant["artifacts"] = conversation_artifacts(
+                [getattr(m, "parts", None) for m in history if getattr(m, "role", None) == "assistant"],
+                user,
+                subject_ref=subject_ref,
+                cache=artifact_cache,
+            )
     return out
 
 
@@ -2437,7 +2446,7 @@ def _message_rows(
 #: (``app/chat/manager.py``, ``strip_prior_parts``) are pinned to ONE number:
 #: the reload folds the newest ``ARTIFACTS_WINDOW`` rows including the turn
 #: just answered, the live path the newest ``ARTIFACTS_WINDOW - 1`` prior
-#: rows plus the frame (Devin on #3017).
+#: rows plus the frame (review on #3017).
 
 
 def _artifact_history(repo: Any, chat_id: str, rows: list[Any]) -> list[Any]:
@@ -2813,7 +2822,9 @@ async def _compose_user_msg(
     frame carrying a ``selection`` on an ``artifact-companion`` session, the
     server-grounded block ahead of it (``app.chat.artifact_selection``:
     caps re-applied, the quote verified against the BOUND version as the
-    reader, rendered inside the untrusted-content fence), or, for a frame
+    reader, rendered inside the untrusted-content fence; a ``pick`` or
+    ``region`` kind — ``app.chat.artifact_selection_rich`` — also resolves
+    its bound queries as the reader), or, for a frame
     carrying ``artifacts`` (the composer's "+ → Artifact" chips, on ANY
     web session), the attached-artifacts block ahead of that
     (``app.chat.artifact_attachments``: every ref resolved as the sender
@@ -2913,18 +2924,13 @@ async def _compose_user_msg(
     if budget is not None:
         budget.note_accepted()
     if grounded is not None:
-        sel = grounded.selection
+        # Verdict, lengths and counts only — a text selection's quote, a
+        # pick's keys and rows are content and never enter ``params`` (each
+        # kind's ``audit_params`` keeps to that).
         log_safe(
             action="chat.companion_selection",
             resource=f"session:{chat_id}",
-            params={
-                "session_id": chat_id,
-                "version": grounded.version,
-                "verified": grounded.verified,
-                "occurrences": grounded.occurrences,
-                "exact_chars": len(sel.exact),
-                "context_chars": len(sel.prefix) + len(sel.suffix),
-            },
+            params=grounded.audit_params(chat_id),
         )
     if attached:
         log_safe(

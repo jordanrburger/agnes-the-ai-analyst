@@ -478,10 +478,18 @@
                    say why. `reason` is the nack's kind; `kind`/`message` are
                    read too so a richer nack reads the same way an error does.
                    A nack that only says `sender_limit` after an `error`
-                   frame already named WHICH limit keeps that sentence. */
+                   frame already named WHICH limit keeps that sentence — and
+                   so does a nack that only repeats the kind an `error` frame
+                   already explained (a refused attachment: the authored
+                   "remove it and send again" would otherwise give way to
+                   "could not answer: artifact_not_found"). A nack that
+                   carries its own sentence still wins. */
                 console.error(label + ': message refused', frame);
                 var reason = String(frame.reason || frame.kind || '');
-                var keep = /^sender_limit/i.test(reason) && state.err && PRE_PERSIST_KINDS.test(String(state.errKind || ''));
+                var msgless = !String(frame.message == null ? '' : frame.message).trim();
+                var explained = reason && reason === String(state.errKind || '');
+                var keep = msgless && state.err &&
+                  (explained || (/^sender_limit/i.test(reason) && PRE_PERSIST_KINDS.test(String(state.errKind || ''))));
                 if (!keep) {
                   state.err = errorCopy(frame.message, reason, opts.noun);
                   state.errKind = reason;

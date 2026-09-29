@@ -506,3 +506,22 @@ def test_non_admin_block_survives_line_comment(system_db):
                 "NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM users LIMIT 1"
             ),
         )
+
+
+def test_non_admin_block_survives_dollar_quoted_literal_with_embedded_quote(system_db):
+    """A dollar-quoted literal whose body contains a `'` is exactly the shape
+    `_strip_sql_noise`'s own comments call out as the lexer-desync vector
+    (the embedded quote must not desync the single-quote scanner that runs
+    after it, hiding the real `users` reference below)."""
+    db_path = str(_get_state_dir() / "system.duckdb")
+    with pytest.raises(InternalAccessError):
+        execute_internal_query(
+            db_path,
+            {"email": "alice@x", "id": "alice-uuid"},
+            is_admin=False,
+            sql=(
+                "SELECT * FROM agnes_sessions WHERE x = $tag$it's a trap$tag$\n"
+                "UNION ALL SELECT email, id, NULL, NULL, NULL, NULL, NULL, NULL, "
+                "NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL, NULL FROM users LIMIT 1"
+            ),
+        )

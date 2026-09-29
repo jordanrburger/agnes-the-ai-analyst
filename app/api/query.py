@@ -1605,7 +1605,40 @@ _FILE_TABLE_EXTS = frozenset({"parquet", "parq", "csv", "tsv", "json", "ndjson",
 # ``TRIM(' ' FROM 'abc')`` — sqlglot models those correctly, so the primary
 # path never sees the false positive; an unparseable query is almost certainly
 # invalid anyway, so a conservative reject there is acceptable.
-_FROM_STRING_LITERAL_RE = re.compile(r"\b(?:from|join)\s*\(*\s*'")
+#
+# ReDoS note (security playbook section 5): the pattern used to be
+# ``\b(?:from|join)\s*\(*\s*'`` in full. ``QueryRequest.sql`` has no length
+# cap, so this runs on unbounded caller-supplied text. The keyword-plus-
+# boundary part has no unbounded quantifier and is kept as a regex below
+# (``_FROM_JOIN_RE``); the rest was quadratic, because the two ``\s*`` groups
+# with a ``\(*`` between them that matches nothing whenever there are no
+# parens admit O(k) ways to split a k-length whitespace run between them, and
+# the engine tries all of them before giving up on one keyword occurrence.
+# ``_has_from_string_literal`` below finds the same leftmost-existence answer
+# without backtracking: for each keyword occurrence, one forward pass skips
+# whitespace, then ``(``, then whitespace again, then checks for a quote —
+# work that is never repeated, because the scan for one occurrence always
+# stops at the next non-whitespace, non-``(`` character, which is exactly
+# where a later occurrence (if any) begins.
+_FROM_JOIN_RE = re.compile(r"\b(?:from|join)")
+
+
+def _has_from_string_literal(sql: str) -> bool:
+    """Equivalent to ``bool(_FROM_STRING_LITERAL_RE.search(sql.lower()))`` (the
+    pattern this replaced), but linear."""
+    lowered = sql.lower()
+    n = len(lowered)
+    for m in _FROM_JOIN_RE.finditer(lowered):
+        i = m.end()
+        while i < n and lowered[i].isspace():
+            i += 1
+        while i < n and lowered[i] == "(":
+            i += 1
+        while i < n and lowered[i].isspace():
+            i += 1
+        if i < n and lowered[i] == "'":
+            return True
+    return False
 
 
 def _name_looks_like_file(name: str) -> bool:
@@ -1637,7 +1670,7 @@ def _has_file_table_source(sql: str) -> bool:
 
         statements = sqlglot.parse(sql, read="duckdb")
     except Exception:
-        return bool(_FROM_STRING_LITERAL_RE.search(sql.lower()))
+        return _has_from_string_literal(sql)
     for statement in statements:
         if statement is None:
             continue

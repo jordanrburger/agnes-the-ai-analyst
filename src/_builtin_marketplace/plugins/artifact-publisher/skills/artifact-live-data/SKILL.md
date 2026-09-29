@@ -57,6 +57,29 @@ the instance allows public links, and the service account's audience still
 covers the artifact. Turn it on only when the user means to publish those
 rows to anyone with the link.
 
+## Bind what you render (Ask Agnes: Pick and Region)
+
+A reader can click an element or drag a box in the companion page ("Ask
+Agnes") and send it with a question. The server then resolves the rows
+itself — but only if it knows WHICH query fed the element. Nothing in the
+DOM says that, so declare it:
+
+```js
+document.addEventListener("DOMContentLoaded", () => {   // the helper loads after your HTML
+  Agnes.bind(document.getElementById("chart"), "revenue_by_region");   // the query
+  Agnes.bind(document.getElementById("card-mrr"), "kpis", "mrr");      // the query AND the row key
+});
+```
+
+`Agnes.bind(el, name, key?)` sets `data-agnes-query="<name>"` (and
+`data-agnes-key="<key>"`). Write the attributes by hand when you render
+markup yourself (`<tr data-agnes-key="acme">`, `<div data-agnes-query=
+"kpis">`). Bind every chart container, KPI card, table and card that shows
+a query's data; bind a row key on anything that shows ONE row (a card, a
+table row, an SVG bar's `<g>`). A Chart.js or cartesian ECharts chart also
+gets its clicked bar's dataset, label and value without a key; a hand-rolled
+SVG chart needs `data-agnes-key` on each bar's group to be that precise.
+
 ## Write the queries
 
 Each query is `{"name", "sql", "description"?, "max_rows"?}`:
@@ -112,8 +135,10 @@ access off, so a remote query in `artifact_create` is refused:
 3. Publish a new version WITH the queries:
    `artifact_update(id, base_version=<head_version>, ..., queries=[...])`.
 
-**Every later version** must send the queries again. A version published
-without `queries` (or with `[]`) has no live data. Keep your query file; an
+**Every later version keeps the queries** unless told otherwise: published
+without `queries` (or with `null`), it carries the base version's bundle
+forward unchanged. Send `queries` only to change it — a list replaces the
+bundle, `queries=[]` removes the live data. Keep your query file anyway; an
 Editor can also read each query's `name`, `sql`, `description` and
 `max_rows` back from `artifact_data(id)`.
 

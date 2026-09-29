@@ -32,8 +32,53 @@ _PLACEHOLDER_RE = re.compile(r"\{\{\s*[A-Za-z_][A-Za-z0-9_\-]*(?:\s*\|[^}]*)?\s*
 _SLOP_PATTERNS: List[tuple[str, re.Pattern[str]]] = [
     ("lorem_ipsum", re.compile(r"\blorem\s+ipsum\b", re.IGNORECASE)),
     ("insert_placeholder", re.compile(r"<\s*INSERT[_\s][A-Z0-9_]+[_\s]?HERE\s*>")),
-    ("todo_floor", re.compile(r"^\s*TODO\s*:?\s*$", re.MULTILINE)),
 ]
+
+
+def _has_bare_todo_line(text: str) -> bool:
+    """Whether any line of ``text`` is a bare ``TODO`` marker.
+
+    Replaces ``^\\s*TODO\\s*:?\\s*$`` (MULTILINE), searched against the whole
+    text of every ``*.md`` file in an uploaded bundle with no per-file size
+    cap of its own. ``^``/``$`` under MULTILINE anchor at, and right before,
+    a literal ``\\n`` only — not any other Unicode line-separator character
+    ``str.splitlines()`` would split on (checked against the compiled
+    pattern), so ``text.split("\\n")`` walks exactly the same lines the regex
+    anchored on. Within one line, ``\\s*:?\\s*$`` is two whitespace runs
+    either side of an optional colon with nothing anchoring between them —
+    with the colon skipped (a bare ``TODO`` line, the common case), that is
+    the classic ``(a*)(a*)$`` shape: a long run of trailing whitespace after
+    ``TODO`` with a non-matching character at the very end forces the engine
+    to try every split between the two runs before giving up. ``re`` holds
+    the GIL for the whole match.
+
+    A line matches iff, after stripping leading whitespace, it starts with
+    ``TODO`` and everything after that — stripped of whitespace — is empty or
+    exactly one colon; no regex is needed for either half.
+
+    ``text.split("\\n")`` (an earlier version of
+    this function) materializes every line into a list before looking at
+    any of them — for a 150 MB file that is mostly newlines, tens of
+    millions of list entries (measured: ~311 MB of extra allocation for an
+    80 MB input), on top of the string ``read_text()`` already holds, with
+    no per-file cap upstream of this check. Walked with ``str.find`` one
+    line at a time instead, so at most one line's text is live at once
+    (measured: under 1 KB of extra allocation for the same input).
+    """
+    n = len(text)
+    pos = 0
+    while True:
+        newline = text.find("\n", pos)
+        line = text[pos:newline] if newline != -1 else text[pos:n]
+        stripped = line.lstrip()
+        if stripped.startswith("TODO"):
+            tail = stripped[4:].strip()
+            if tail in ("", ":"):
+                return True
+        if newline == -1:
+            return False
+        pos = newline + 1
+
 
 _TEMPLATING_HINT = (
     "Consider adding {{...}} placeholders for user-specific values "
@@ -85,6 +130,8 @@ def check(
         for label, regex in _SLOP_PATTERNS:
             if regex.search(text):
                 slop_hits.append(f"{label}:{path.relative_to(plugin_dir).as_posix()}")
+        if _has_bare_todo_line(text):
+            slop_hits.append(f"todo_floor:{path.relative_to(plugin_dir).as_posix()}")
         placeholder_count += len(_PLACEHOLDER_RE.findall(text))
 
     # Also scan plugin.json / shell scripts for placeholders so a plugin

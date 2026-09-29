@@ -1,0 +1,341 @@
+"""Keep a user's Google Workspace groups fresh without a new sign-in.
+
+``apply_user_groups`` used to run only at Google sign-in (sessions last 30
+days), on ``POST /auth/refresh-groups``, and in the on-denial self-heal in
+``app/auth/access.py``. Two changes therefore never reached Agnes until the
+next sign-in: an ADDITION the user only notices on a list page (Marketplace,
+Data packages, Library filter silently — nothing is ever denied, so the
+self-heal never fires), and a REMOVAL (nothing is ever denied either, so a
+person removed from a Workspace group kept the access it granted).
+
+This module closes both. Every authenticated request of a human user calls
+:func:`schedule_if_stale` from ``get_current_user``. That call does no I/O —
+an in-process dict read and, at most once per :data:`RESYNC_INTERVAL_SECONDS`
+per user per process, one ``submit`` to a small background pool. The request
+proceeds on the current snapshot; the NEXT request sees the refreshed groups.
+
+The background task does the real work in :func:`resync_user`:
+
+- claims the user in ``google_group_sync_state`` (one conditional upsert, so
+  concurrent replicas or threads cannot both call Google for the same user);
+- runs ``apply_user_groups`` — the same fail-soft write path as the OAuth
+  callback, which never clears memberships on an Admin SDK error;
+- audits ``auth.refresh_groups`` only when the ``google_sync`` set changed.
+
+Every attempt stamps ``attempted_at`` whatever its outcome, so a persistent
+Admin SDK failure costs one Directory call per user per interval, not one per
+request. Upper bound: one ``groups.list`` call per active user per 15 minutes
+(the self-heal may add one more on a denial, at most once a minute).
+
+PG-only: the clock lives in a Postgres-only table. On the DuckDB backend the
+background path is a no-op and the self-heal keeps its in-process cooldown.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+import threading
+import time
+from concurrent.futures import ThreadPoolExecutor
+from datetime import UTC, datetime
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+# How stale a user's last sync attempt may get before a request schedules a
+# new one. Fixed on purpose (no config knob): it bounds how long a Workspace
+# removal keeps granting access in Agnes.
+RESYNC_INTERVAL_SECONDS = 15 * 60
+
+_SUBJECT_ENV = "GOOGLE_ADMIN_SDK_SUBJECT"
+_MOCK_ENV = "GOOGLE_ADMIN_SDK_MOCK_GROUPS"
+
+_lock = threading.Lock()
+# user_id -> monotonic time before which this process will not schedule again.
+_next_due: dict[str, float] = {}
+_inflight: set[str] = set()
+# Past this many tracked users, expired deadlines are pruned on the next
+# schedule call, so the map stays bounded by users active in one interval.
+_MAX_TRACKED_USERS = 4096
+# After the background task itself errors (e.g. the database was briefly
+# unreachable), this process retries the user this soon, not a full interval.
+_ERROR_RETRY_SECONDS = 60
+_executor: ThreadPoolExecutor | None = None
+
+
+def google_sync_configured() -> bool:
+    """Same gate the on-denial self-heal has always used."""
+    return _SUBJECT_ENV in os.environ or _MOCK_ENV in os.environ
+
+
+def _get_executor() -> ThreadPoolExecutor:
+    global _executor
+    with _lock:
+        if _executor is None:
+            _executor = ThreadPoolExecutor(max_workers=2, thread_name_prefix="google-group-resync")
+        return _executor
+
+
+def schedule_if_stale(user: Any) -> bool:
+    """Request-path hook. Schedules a background resync when due; never blocks.
+
+    Returns whether a task was submitted. Skips non-dict principals (agent /
+    session principals), non-human accounts (service and system identities),
+    agent-scoped PATs, and instances without Google sync configured.
+    """
+    if not isinstance(user, dict) or not google_sync_configured():
+        return False
+    user_id = user.get("id")
+    email = user.get("email")
+    if not user_id or not email:
+        return False
+    if (user.get("kind") or "human") != "human":
+        return False
+    if user.get("token_type") == "agent_pat":
+        return False
+
+    now = time.monotonic()
+    with _lock:
+        if user_id in _inflight or now < _next_due.get(user_id, 0.0):
+            return False
+        if len(_next_due) >= _MAX_TRACKED_USERS:
+            _prune_expired(now)
+        _inflight.add(user_id)
+        _next_due[user_id] = now + RESYNC_INTERVAL_SECONDS
+    try:
+        _get_executor().submit(_background_resync, user_id, email)
+    except Exception:  # noqa: BLE001 - executor shut down (process exiting)
+        with _lock:
+            _inflight.discard(user_id)
+            # Nothing was scheduled, so nothing should hold the next request off.
+            _next_due.pop(user_id, None)
+        return False
+    return True
+
+
+def _prune_expired(now: float) -> None:
+    """Drop entries whose deadline has passed — they carry no information
+    (a missing entry and an expired one both mean "due"). Caller holds _lock."""
+    for uid in [u for u, due in _next_due.items() if due <= now and u not in _inflight]:
+        del _next_due[uid]
+
+
+def _background_resync(user_id: str, email: str) -> None:
+    try:
+        resync_user(user_id, email, min_age_seconds=RESYNC_INTERVAL_SECONDS, trigger="freshness")
+    except Exception:
+        logger.warning("google-group resync failed for user %s", user_id, exc_info=True)
+        # A database error before the claim was stamped: nothing persisted
+        # says "tried", so retry soon instead of waiting a full interval.
+        with _lock:
+            _next_due[user_id] = time.monotonic() + _ERROR_RETRY_SECONDS
+    finally:
+        with _lock:
+            _inflight.discard(user_id)
+
+
+def _is_google_user(user_id: str, state_row: dict | None) -> bool:
+    """Whether ``user_id``'s groups come from Google: a Google sign-in marked
+    the account (``google_sign_in``), a Google sync has applied to it at least
+    once (``synced_at`` — it then holds, or held, ``google_sync`` rows, which
+    must keep narrowing even after they were all cleared), or it holds a
+    ``google_sync`` membership (accounts that signed in before the table
+    existed). A bare state row is NOT provenance: the explicit refresh
+    endpoint writes one for whoever calls it, and a refresh that soft-failed
+    or was denied never sets ``synced_at``."""
+    if state_row is not None and (state_row.get("google_sign_in") or state_row.get("synced_at") is not None):
+        return True
+    from src.repositories import user_group_members_repo
+
+    return any(
+        row.get("source") == "google_sync" for row in user_group_members_repo().list_groups_with_meta_for_user(user_id)
+    )
+
+
+def _google_sync_names(user_id: str) -> set[str]:
+    from src.repositories import user_group_members_repo
+
+    return {
+        row["name"]
+        for row in user_group_members_repo().list_groups_with_meta_for_user(user_id)
+        if row.get("source") == "google_sync"
+    }
+
+
+def resync_user(user_id: str, email: str, *, min_age_seconds: float, trigger: str) -> str:
+    """Resync ``user_id`` if its last attempt is older than ``min_age_seconds``.
+
+    Returns a short outcome: ``"applied"``, ``"denied"``, ``"soft_failed"``,
+    ``"fresh"`` (someone attempted within the window — nothing called),
+    ``"not_google"``, ``"inactive"``, or ``"unsupported"`` (DuckDB backend).
+
+    ``trigger`` is ``"freshness"`` (background, from :func:`schedule_if_stale`)
+    or ``"self_heal"`` (synchronous, on an access denial). Both require an
+    active human account whose groups come from Google: syncing a password
+    or other-IdP account whose email happens to exist in Workspace would hand
+    it that user's Workspace groups (Admin included, via the admin mapping).
+    """
+    from src.repositories import RequiresPostgresBackend, google_group_sync_state_repo
+
+    try:
+        state_repo = google_group_sync_state_repo()
+    except RequiresPostgresBackend:
+        return "unsupported"
+
+    from src.repositories import users_repo
+
+    row = users_repo().get_by_id(user_id)
+    if not row or row.get("active") is False or (row.get("kind") or "human") != "human":
+        return "inactive"
+    # A background task may have waited in the queue: fetch for the account's
+    # CURRENT email, never the one captured at request time.
+    email = row.get("email") or ""
+    if not email:
+        return "inactive"
+    if not _is_google_user(user_id, state_repo.get(user_id)):
+        return "not_google"
+
+    # Losing the claim means someone attempted within the window. The
+    # self-heal still fetches when that attempt has not SUCCEEDED (still in
+    # flight, or failed): its result is not in the membership table yet, so
+    # skipping would deny a request whose grant is on its way. The in-process
+    # 60 s cooldown in access.py bounds that to one call a minute.
+    if not state_repo.claim(user_id, min_age_seconds) and (
+        trigger != "self_heal" or _last_attempt_succeeded(state_repo.get(user_id))
+    ):
+        _defer_until_window_ends(user_id, state_repo)
+        return "fresh"
+
+    return _fetch_and_apply(user_id, email, trigger)
+
+
+def _fetch_and_apply(user_id: str, email: str, trigger: str) -> str:
+    from app.auth.group_sync import apply_user_groups
+
+    before = _google_sync_names(user_id)
+    result = apply_user_groups(user_id, email, None, clear_on_denied=True)
+    outcome = (
+        "applied"
+        if result.applied
+        else "superseded"
+        if result.superseded
+        else "denied"
+        if result.denied
+        else "soft_failed"
+    )
+    if (result.applied or result.denied) and not result.superseded:
+        after = _google_sync_names(user_id)
+        added, removed = sorted(after - before), sorted(before - after)
+        if added or removed:
+            from src.audit_helpers import log_safe
+
+            log_safe(
+                user_id=user_id,
+                action="auth.refresh_groups",
+                resource=f"user:{user_id}",
+                params={"trigger": trigger, "added": added, "removed": removed, "denied": result.denied},
+                result="success",
+                client_kind="system",
+            )
+        logger.info(
+            "google-group resync (%s): user=%s added=%s removed=%s",
+            trigger,
+            user_id,
+            added,
+            removed,
+        )
+    else:
+        logger.info("google-group resync (%s): user=%s outcome=%s", trigger, user_id, outcome)
+    return outcome
+
+
+def _last_attempt_succeeded(state_row: dict | None) -> bool:
+    """Whether the latest attempt applied: ``synced_at`` is stamped by the
+    same write as ``attempted_at`` on success, and lags it while an attempt is
+    running or after one failed."""
+    if not state_row or state_row.get("synced_at") is None or state_row.get("attempted_at") is None:
+        return False
+    return state_row["synced_at"] >= state_row["attempted_at"]
+
+
+def _defer_until_window_ends(user_id: str, state_repo: Any) -> None:
+    """Another thread or replica attempted recently: move this process's next
+    check to when that attempt goes stale, instead of a full interval later
+    (which would let staleness drift toward twice the interval)."""
+    try:
+        row = state_repo.get(user_id)
+        attempted = row.get("attempted_at") if row else None
+        if attempted is None:
+            return
+        if attempted.tzinfo is None:
+            attempted = attempted.replace(tzinfo=UTC)
+        age = (datetime.now(UTC) - attempted).total_seconds()
+        remaining = max(0.0, RESYNC_INTERVAL_SECONDS - age)
+        with _lock:
+            _next_due[user_id] = time.monotonic() + remaining
+    except Exception:
+        logger.debug("could not read google group sync state for user %s", user_id, exc_info=True)
+
+
+def fetch_clock() -> datetime | None:
+    """When a group fetch is starting, on the database clock every replica
+    shares — or ``None`` on the DuckDB backend, which has no ordering.
+
+    Raises when the clock cannot be read on Postgres: the caller must then
+    skip the write (fail soft), never fall back to an unordered one, or an
+    older snapshot could overwrite a newer one.
+    """
+    from src.repositories import RequiresPostgresBackend, google_group_sync_state_repo
+
+    try:
+        repo = google_group_sync_state_repo()
+    except RequiresPostgresBackend:
+        return None
+    return repo.db_now()
+
+
+def write_snapshot(user_id: str, group_ids: list[str], fetch_started_at: datetime | None) -> bool:
+    """Replace ``user_id``'s ``google_sync`` memberships with ``group_ids``.
+
+    On Postgres the write is refused (returns ``False``) when a snapshot whose
+    fetch started later is already applied — last fetch wins, whichever of the
+    four callers wrote it. ``fetch_started_at is None`` only on DuckDB, where
+    it is the plain replace it always was.
+    """
+    if fetch_started_at is None:
+        from src.repositories import user_group_members_repo
+
+        user_group_members_repo().replace_google_sync_groups(user_id, group_ids, added_by="system:google-sync")
+        return True
+    from src.repositories import google_group_sync_state_repo
+
+    return google_group_sync_state_repo().apply_snapshot(
+        user_id, group_ids, fetch_started_at, added_by="system:google-sync"
+    )
+
+
+def record_attempt(
+    user_id: str, outcome: str, *, applied: bool, google_sign_in: bool = False, touch_clock: bool = True
+) -> None:
+    """Stamp the sync clock after an ``apply_user_groups`` call. Best-effort:
+    a no-op on DuckDB, never raises."""
+    try:
+        from src.repositories import RequiresPostgresBackend, google_group_sync_state_repo
+
+        try:
+            repo = google_group_sync_state_repo()
+        except RequiresPostgresBackend:
+            return
+        if touch_clock:
+            repo.record(user_id, outcome, applied=applied, google_sign_in=google_sign_in)
+        elif google_sign_in:
+            repo.mark_google_sign_in(user_id)
+    except Exception:
+        logger.warning("could not record google group sync for user %s", user_id, exc_info=True)
+
+
+def _reset_for_tests() -> None:
+    with _lock:
+        _next_due.clear()
+        _inflight.clear()
