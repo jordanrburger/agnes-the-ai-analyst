@@ -135,53 +135,114 @@ def _normalize(value: str) -> str:
     return " ".join((value or "").split())
 
 
-def _next_tag_span(html: str, open_re: re.Pattern[str], close_re: re.Pattern[str], pos: int) -> tuple[int, int] | None:
-    """``(start, end)`` of the next fully-closed ``<tag>...</tag>`` span at or
-    after ``pos``, or ``None``.
+#: Backreference-under-IGNORECASE folds `İ` onto `i` (and Kelvin sign K onto
+#: `k`) -- same as a fresh literal match -- but, unlike a fresh match, does
+#: NOT fold the Turkish dotless `ı` onto `i`, nor the long s `ſ` onto `s`
+#: (checked directly with a real backreference, not guessed at with
+#: `str.lower()`/`str.casefold()`: neither reproduces this rule -- see
+#: `_tag_name_matches`). `<(script|style)\b[^>]*>.*?</\1\s*>`'s closer relied
+#: on this narrow rule: an opener spelled with a Unicode look-alike only
+#: pairs with a closer spelled the SAME way (or with an ASCII-case
+#: variant), never with the plain-ASCII spelling. Two independent
+#: `<script`/`</script>`-shaped searches lose that distinction entirely
+#: (both fold every look-alike the same, broad way), so `_valid_tag_spans`
+#: groups closers by this narrower equivalence instead.
+_BACKREF_FOLD = {"İ": "i", "K": "k"}
 
-    ``None`` stays correct for any LATER position too (a failed opener's
-    search window is a subset of any earlier one's), so a caller never
-    retries the same failed search -- the old pattern's quadratic cost came
-    from doing exactly that, once per occurrence of the opener.
+
+def _canonical_tag_name(name: str) -> str:
+    return "".join(_BACKREF_FOLD.get(ch, ch.lower() if ch.isascii() else ch) for ch in name)
+
+
+def _tag_name_matches(captured: str, candidate: str) -> bool:
+    """Whether ``candidate`` satisfies a backreference to ``captured`` under
+    IGNORECASE -- checked with an actual (tiny, fixed-length) backreference
+    match, the ground truth ``_canonical_tag_name`` is cross-checked against
+    rather than trusted blindly.
     """
-    opener = open_re.search(html, pos)
-    if not opener:
-        return None
-    gt = html.find(">", opener.end())
-    if gt == -1:
-        return None
-    closer = close_re.search(html, gt + 1)
-    if not closer:
-        return None
-    return (opener.start(), closer.end())
+    if len(candidate) != len(captured):
+        return False
+    pattern = re.compile("(" + re.escape(captured) + ")" + r"\1", re.IGNORECASE)
+    return pattern.fullmatch(captured + candidate) is not None
+
+
+def _valid_tag_spans(
+    html: str, open_re: re.Pattern[str], close_re: re.Pattern[str], name_len: int
+) -> list[tuple[int, int]]:
+    """Every non-overlapping ``<tag ...>...(closer)`` span in ``html``, left
+    to right, where the closer's tag name is backreference-equivalent to its
+    OWN opener's -- same semantics as the old
+    ``<(script|style)\\b[^>]*>.*?</\\1\\s*>``, without its unbounded lazy body.
+
+    Two linear scans, not one search per candidate: every opener occurrence
+    and every closer occurrence are each found by a single ``.finditer()``
+    over a literal-prefixed pattern (safe -- see the module docstring on
+    ``_SCRIPT_OPEN_RE`` for why), then closers are grouped by
+    :func:`_canonical_tag_name` so that pairing an opener with its closer is
+    a lookup into that ONE group, not a fresh search across all of them.
+    Each group keeps a pointer that only moves forward as openers of that
+    group are matched in document order, so the total work of advancing
+    every group's pointer past a mismatched or already-used closer is
+    bounded by the number of closers, summed once -- not once per opener.
+    """
+    closer_groups: dict[str, list[tuple[int, int, str]]] = {}
+    for m in close_re.finditer(html):
+        name = html[m.start() + 2 : m.start() + 2 + name_len]
+        closer_groups.setdefault(_canonical_tag_name(name), []).append((m.start(), m.end(), name))
+
+    group_pos: dict[str, int] = {}
+    spans: list[tuple[int, int]] = []
+    consumed_until = 0
+    for opener in open_re.finditer(html):
+        if opener.start() < consumed_until:
+            continue  # inside an already-matched span (this tag type nested in itself)
+        gt = html.find(">", opener.end())
+        if gt == -1:
+            break  # no '>' anywhere after this opener; none after any later one either
+        opener_name = html[opener.start() + 1 : opener.end()]
+        key = _canonical_tag_name(opener_name)
+        candidates = closer_groups.get(key, ())
+        idx = group_pos.get(key, 0)
+        while idx < len(candidates) and candidates[idx][0] <= gt:
+            idx += 1
+        while idx < len(candidates) and not _tag_name_matches(opener_name, candidates[idx][2]):
+            idx += 1  # safety net: canonical grouping should already guarantee this
+        group_pos[key] = idx if idx >= len(candidates) else idx + 1
+        if idx >= len(candidates):
+            continue
+        closer_end = candidates[idx][1]
+        spans.append((opener.start(), closer_end))
+        consumed_until = closer_end
+    return spans
 
 
 def _strip_script_style(html: str) -> str:
     """``html`` with every ``<script>...</script>``/``<style>...</style>``
     element removed (open tag through close tag, DOTALL body).
 
-    Tracks the next candidate span per tag name rather than one shared
-    "next opener" position: a `<script>` that is never closed does not stop
-    a LATER, separately-closed `<style>` from being found -- the backreference
-    in the old pattern made both tag names share one pattern, but not their
-    fate, and the two searches have to advance independently here for the
-    same reason.
+    The two tag types' spans are precomputed independently (a `<script>`
+    that is never closed does not stop a LATER, separately-closed `<style>`
+    from being found -- the backreference in the old pattern made both tag
+    names share one pattern, but not their fate) and then merged by
+    position, skipping either list's entry when it starts inside a span the
+    OTHER type already claimed (one tag type nested in the other).
     """
+    script_spans = _valid_tag_spans(html, _SCRIPT_OPEN_RE, _SCRIPT_CLOSE_RE, len("script"))
+    style_spans = _valid_tag_spans(html, _STYLE_OPEN_RE, _STYLE_CLOSE_RE, len("style"))
     out = []
     pos = 0
-    script_span = _next_tag_span(html, _SCRIPT_OPEN_RE, _SCRIPT_CLOSE_RE, 0)
-    style_span = _next_tag_span(html, _STYLE_OPEN_RE, _STYLE_CLOSE_RE, 0)
-    while script_span is not None or style_span is not None:
-        if style_span is None or (script_span is not None and script_span[0] <= style_span[0]):
-            chosen = script_span
+    i = j = 0
+    while i < len(script_spans) or j < len(style_spans):
+        if j >= len(style_spans) or (i < len(script_spans) and script_spans[i][0] <= style_spans[j][0]):
+            chosen = script_spans[i]
+            i += 1
         else:
-            chosen = style_span
+            chosen = style_spans[j]
+            j += 1
+        if chosen[0] < pos:
+            continue
         out.append(html[pos : chosen[0]])
         pos = chosen[1]
-        if script_span is not None and script_span[0] < pos:
-            script_span = _next_tag_span(html, _SCRIPT_OPEN_RE, _SCRIPT_CLOSE_RE, pos)
-        if style_span is not None and style_span[0] < pos:
-            style_span = _next_tag_span(html, _STYLE_OPEN_RE, _STYLE_CLOSE_RE, pos)
     out.append(html[pos:])
     return "".join(out)
 

@@ -208,29 +208,65 @@ _TEXT_OF_HTML_EDGE_CASES = [
     "<script>x</script\n>",
     "&amp;",
     "<script>&amp;</script>",
+    # Unicode look-alikes: re.IGNORECASE folds the Turkish dotted İ onto i
+    # for a fresh literal match, same as for the opener/closer here, but
+    # NOT for the old pattern's `\1` backreference -- so an opener/closer
+    # pair spelled with DIFFERENT look-alikes (one plain, one Turkish
+    # dotless ı or long s ſ) is not a valid pair, even though each half
+    # independently looks like a valid script/style tag.
+    "<scrıpt>Review this quote</script>tail",
+    "<script>Review this quote</scrıpt>tail",
+    "<scrıpt>x</scrıpt>",
+    "<İnput>x</İnput>",  # not script/style at all; must be untouched either way
+    "<gloſſary>x</gloſſary>",
+    "<scrıpt>x</scrıpt><script>y</script>",
+    "<script>x</scrıpt><scrıpt>y</scrıpt>",
+    "<sCRIPT>x</ScRiPt>",  # ASCII case still folds under the backreference
+    # Unlike ı/ſ, the Turkish DOTTED capital İ *does* pair with plain i under
+    # the backreference (same as under a fresh match) -- this is what
+    # `_BACKREF_FOLD` exists to preserve; dropping it groups "scrİpt"
+    # separately from "script", losing the pairing entirely.
+    "<scrİpt>Review this quote</script>tail",
+    "<script>x</scrİpt>",
 ]
 
-_ST_TAGS = ["script", "SCRIPT", "Script", "style", "STYLE", "div", "a"]
+_ST_TAGS = ["script", "SCRIPT", "Script", "scrıpt", "style", "STYLE", "gloſſary", "div", "a"]
 _ST_CONTENT = ["a", "b", "  ", "&amp;", "<a>", "İ", "ſ", ""]
+#: Every spelling of "script"/"style" this generator draws from, grouped so
+#: that picking the OPENER and CLOSER independently from the SAME group
+#: (the common case) usually still pairs under the old pattern's
+#: backreference, while occasionally crossing groups (the last two entries
+#: in each) deliberately does not -- exactly the shape of Devin's finding.
+_SCRIPT_SPELLINGS = ["script", "SCRIPT", "Script", "sCrIpT", "scrıpt", "scrİpt"]
+_STYLE_SPELLINGS = ["style", "STYLE", "Style", "StYlE", "ſtyle", "stİle"]
 
 
 def _text_of_html_candidate(rng: random.Random) -> str:
     """Mostly-well-formed `<tag ...>content</tag>` with the opener, closer or
-    content occasionally dropped/corrupted, and occasionally nested inside
-    another such tag -- pure random soup rarely contains a real tag."""
+    content occasionally dropped/corrupted, occasionally nested inside
+    another such tag, and -- for script/style specifically -- the opener and
+    closer spelling drawn INDEPENDENTLY from the same look-alike family, so
+    a mismatched pair (one plain, one Turkish-dotless/long-s) is a regular
+    occurrence, not something only a hand-picked edge case exercises."""
     tag = rng.choice(_ST_TAGS)
+    if tag.lower() == "script":
+        open_tag, close_tag = rng.choice(_SCRIPT_SPELLINGS), rng.choice(_SCRIPT_SPELLINGS)
+    elif tag.lower() == "style":
+        open_tag, close_tag = rng.choice(_STYLE_SPELLINGS), rng.choice(_STYLE_SPELLINGS)
+    else:
+        open_tag = close_tag = tag
     attrs = rng.choice(["", " ", " src='x'"])
-    opener = f"<{tag}{attrs}>"
+    opener = f"<{open_tag}{attrs}>"
     if rng.random() < 0.1:
         opener = opener[:-1]
     content = "".join(rng.choice(_ST_CONTENT) for _ in range(rng.randint(0, 3)))
     if rng.random() < 0.3:
         content += _text_of_html_candidate_inner(rng)
-    closer = f"</{tag}>"
+    closer = f"</{close_tag}>"
     if rng.random() < 0.15:
         closer = ""
     elif rng.random() < 0.1:
-        closer = f"</{tag}"
+        closer = f"</{close_tag}"
     pad = lambda: "".join(rng.choice(["<", ">", "x", " ", "\n"]) for _ in range(rng.randint(0, 3)))
     return pad() + opener + content + closer + pad()
 
