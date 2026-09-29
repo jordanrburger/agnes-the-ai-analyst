@@ -86,7 +86,7 @@ from app.services.activity_summary import (
 )
 from app.services.data_packages_overview import domain_description, package_description
 from app.services.package_overview import (
-    _mode_words,
+    _mode_words,  # noqa: F401 — re-exported; tests import it from this module
     build_package_overview,
     resolve_access_group_ctx,
     resolve_simulate_preview_ctx,
@@ -12848,7 +12848,34 @@ async def chat_page(
     from app.switches import switch_value
 
     ctx["chat_stream_block_sealing"] = bool(switch_value("chat_stream_block_sealing"))
+    # The web-journey-metrics client instrumentation (#2951 phase 1): gated by
+    # BOTH the kill switch and the app-state backend being Postgres, since
+    # the ingest route and its storage are PG-only (A3) — on a DuckDB
+    # instance the switch alone must not make chat.js send a request that
+    # can only 501. Resolved per request, same reasoning as the sealing flag
+    # above. Extracted into its own function (rather than inlined here) so a
+    # test can exercise the switch x backend combinations directly, without
+    # faking ``use_pg()`` for the WHOLE render — every other repo read in
+    # this function and in ``_build_context`` above also resolves its
+    # backend through the same global selector, so flipping it here would
+    # otherwise send them all after a real Postgres engine that does not
+    # exist in a test environment.
+    ctx["web_journey_metrics"] = _web_journey_metrics_enabled()
     return templates.TemplateResponse(request, "chat.html", ctx)
+
+
+def _web_journey_metrics_enabled() -> bool:
+    """Whether chat.js should post web-journey timing samples this request.
+
+    Both the kill switch and the Postgres app-state backend (the ingest
+    route and ``web_journey_samples`` are PG-only, A3) must hold — resolved
+    fresh per call, never cached, so an admin's switch flip or a backend
+    migration reaches the next page load.
+    """
+    from app.switches import switch_value
+    from src.repositories import use_pg
+
+    return bool(switch_value("web_journey_metrics")) and use_pg()
 
 
 def _chat_instance_org() -> str:
