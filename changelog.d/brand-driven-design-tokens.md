@@ -23,9 +23,10 @@
   primary fill for contrast on dark surfaces, but its label stayed white at
   about 2:1; it now uses the dark canvas colour (over 4.5:1) in every dark
   variant. An operator `theme.primary` sets its own label in every theme:
-  white, as before, unless white misses 4.5:1 on that colour; a light one
-  that takes the dark label also gets a matching hover colour unless
-  `theme.primary_dark` is set.
+  white, as before, unless white misses 4.5:1 on that colour. The primary
+  button's hover follows the operator colour too, so the label stays
+  readable on hover; a `theme.primary_dark` the label reads on is kept as the
+  hover, and links and text that use `theme.primary_dark` are unchanged.
 
 ### Internal
 - A new cross-language contract test

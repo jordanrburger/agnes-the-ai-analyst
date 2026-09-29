@@ -349,8 +349,8 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-primary:hover,
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn.primary:hover,
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .detail-hero__actions .btn-install:hover {
-    background: var(--ds-primary-dark);
-    border-color: var(--ds-primary-dark);
+    background: var(--ds-primary-hover, var(--ds-primary-dark));
+    border-color: var(--ds-primary-hover, var(--ds-primary-dark));
     color: var(--ds-text-inverse);
 }
 
@@ -667,8 +667,8 @@ html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="pap
 
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .item-detail .detail-hero__actions .btn.primary:hover,
 html:is([data-theme="paper"], :where([data-theme="dark"][data-theme-variant="paper"])) .plugin-detail .btn-install:hover {
-    background: var(--ds-primary-dark);
-    border-color: var(--ds-primary-dark);
+    background: var(--ds-primary-hover, var(--ds-primary-dark));
+    border-color: var(--ds-primary-hover, var(--ds-primary-dark));
     color: var(--ds-text-inverse);
 }
 

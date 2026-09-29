@@ -134,10 +134,13 @@ Precedence on the chrome, most specific last: brand → `theme:` keys. A
 hand-set `theme.primary` still wins over the brand, and brings its own label
 colour (`--ds-primary-ink`) in every theme: white, or the dark themes' canvas
 colour when white misses AA on that fill (`_primary_ink_for` in
-`app/instance_config.py`, which also weighs `theme.primary_dark` when set).
-A light primary that takes the dark label and has no `theme.primary_dark`
-gets a hover of its own (the primary mixed 90 % with black), because the
-stock hover fill is dark. For the nav style:
+`app/instance_config.py`). The primary button keeps that label on hover, so
+its hover fill (`--ds-primary-hover`, read only by the primary-button hover
+rules) is the primary mixed 90 % away from the label — toward black under
+white, toward white under the dark label — unless `theme.primary_dark` is set
+and the label reads on it (`_primary_button_hover_for`). `theme.primary_dark`
+itself is never replaced: `--ds-primary-dark` also colours links and text. For
+the nav style:
 `AGNES_NAV_STYLE` → `instance.nav_style` → brand `shell` → `rail`.
 
 One legacy nit: the pre-redesign `--primary-light` is a 10 % alpha tint in the

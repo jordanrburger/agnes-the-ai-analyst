@@ -2394,14 +2394,11 @@ def get_theme_css_overrides() -> dict[str, str]:
         # otherwise a dark theme's own label (dark, for its lightened green)
         # would land on a dark operator primary.
         primary, hover = operator_fills["primary"], operator_fills.get("primary_dark")
-        ink = _primary_ink_for(primary, hover)
+        ink = _primary_ink_for(primary)
         overrides["--ds-primary-ink"] = ink
-        if hover is None and ink != _PRIMARY_INKS[0]:
-            # A light primary under a dark label: the stock hover fill is a
-            # dark colour that label cannot read on, so hover darkens the
-            # operator's own colour a little instead.
-            derived = f"color-mix(in srgb, {primary} 90%, #000000)"
-            overrides["--primary-dark"] = overrides["--ds-primary-dark"] = derived
+        button_hover = _primary_button_hover_for(primary, ink, hover)
+        if button_hover is not None:
+            overrides["--ds-primary-hover"] = button_hover
     return overrides
 
 
@@ -2411,33 +2408,46 @@ def get_theme_css_overrides() -> dict[str, str]:
 _PRIMARY_INKS: Final = ("#ffffff", "#0c1224")
 
 
-def _primary_ink_for(fill: str, hover: str | None = None) -> str:
-    """The label for an operator ``theme.primary`` (and its hover fill,
-    ``theme.primary_dark``, when that is set too): white, the label every
+def _primary_ink_for(fill: str) -> str:
+    """The label for an operator ``theme.primary``: white, the label every
     operator primary had before the dark themes set their own, unless white
-    misses AA (4.5:1) on a fill and the dark label reads better on the worse of
-    the two. A fill that is not a plain hex colour (``rgb(...)``, a named
-    colour) cannot be measured, so a primary like that keeps white and a hover
-    like that is left out of the comparison."""
+    misses AA (4.5:1) on the fill and the dark label reads better. A fill that
+    is not a plain hex colour (``rgb(...)``, a named colour) cannot be
+    measured, so it keeps white."""
     from app.branding import contrast_ratio, hex_to_rgb_triplet
 
     white = _PRIMARY_INKS[0]
     try:
-        fills = [hex_to_rgb_triplet(fill)]
+        rgb = hex_to_rgb_triplet(fill)
     except ValueError:
         return white
+    if contrast_ratio(hex_to_rgb_triplet(white), rgb) >= 4.5:
+        return white
+    return max(_PRIMARY_INKS, key=lambda ink: contrast_ratio(hex_to_rgb_triplet(ink), rgb))
+
+
+def _primary_button_hover_for(primary: str, ink: str, hover: str | None) -> str | None:
+    """The primary button's hover fill (``--ds-primary-hover``), or ``None``
+    to keep ``theme.primary_dark`` as the hover. The button keeps ``ink`` on
+    hover, so an operator hover is kept only when ``ink`` reads on it (or it
+    cannot be measured); without one, the theme's stock hover (its own green
+    or blue) would sit under an operator's label, so the hover is always
+    derived.
+
+    The derived fill is the primary nudged away from the label (toward black
+    under white, toward white under the dark label), which only raises the
+    label's contrast. It is a button-only variable: ``--ds-primary-dark`` also
+    colours links and text on light surfaces, so it stays as configured."""
+    from app.branding import contrast_ratio, hex_to_rgb_triplet
+
     if hover is not None:
         try:
-            fills.append(hex_to_rgb_triplet(hover))
+            if contrast_ratio(hex_to_rgb_triplet(ink), hex_to_rgb_triplet(hover)) >= 4.5:
+                return None
         except ValueError:
-            pass
-
-    def worst(ink: str) -> float:
-        return min(contrast_ratio(hex_to_rgb_triplet(ink), f) for f in fills)
-
-    if worst(white) >= 4.5:
-        return white
-    return max(_PRIMARY_INKS, key=worst)
+            return None  # an unmeasurable hover is left as written
+    away = "#000000" if ink == _PRIMARY_INKS[0] else "#ffffff"
+    return f"color-mix(in srgb, {primary} 90%, {away})"
 
 
 def get_auth_config() -> dict:

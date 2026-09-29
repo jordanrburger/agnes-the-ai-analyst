@@ -131,37 +131,59 @@ class TestThemeCssOverridesMapping:
         monkeypatch.setattr(ic, "_instance_config", {"theme": {"primary": primary}})
         assert get_theme_css_overrides()["--ds-primary-ink"] == ink
 
-    def test_light_operator_primary_gets_a_hover_its_dark_label_reads_on(self, monkeypatch):
-        """A dark label on a light primary would sit on the stock hover fill,
-        which is dark; without an operator `primary_dark` the hover becomes a
-        slightly darkened operator primary instead."""
+    @pytest.mark.parametrize(
+        ("primary", "ink", "away"),
+        [
+            ("#ffd000", "#0c1224", "#ffffff"),  # dark label: hover lightens
+            ("#143366", "#ffffff", "#000000"),  # white label: hover darkens
+        ],
+    )
+    def test_operator_primary_without_hover_gets_a_button_hover_of_its_own(
+        self, monkeypatch, primary, ink, away
+    ):
+        """The stock hover is the theme's own green or blue, which need not
+        carry the operator's label. The derived hover is button-only:
+        `--ds-primary-dark` also colours links, so it is not touched."""
         import app.instance_config as ic
 
-        monkeypatch.setattr(ic, "_instance_config", {"theme": {"primary": "#ffd000"}})
+        monkeypatch.setattr(ic, "_instance_config", {"theme": {"primary": primary}})
         overrides = get_theme_css_overrides()
-        assert overrides["--ds-primary-ink"] == "#0c1224"
-        derived = "color-mix(in srgb, #ffd000 90%, #000000)"
-        assert overrides["--ds-primary-dark"] == overrides["--primary-dark"] == derived
+        assert overrides["--ds-primary-ink"] == ink
+        assert overrides["--ds-primary-hover"] == f"color-mix(in srgb, {primary} 90%, {away})"
+        assert "--ds-primary-dark" not in overrides
+        assert "--primary-dark" not in overrides
 
-    def test_white_label_leaves_the_stock_hover_alone(self, monkeypatch):
+    def test_readable_operator_hover_is_kept(self, monkeypatch):
         import app.instance_config as ic
 
-        monkeypatch.setattr(ic, "_instance_config", {"theme": {"primary": "#143366"}})
-        assert "--ds-primary-dark" not in get_theme_css_overrides()
+        monkeypatch.setattr(
+            ic, "_instance_config", {"theme": {"primary": "#143366", "primary_dark": "#0f1e2d"}}
+        )
+        overrides = get_theme_css_overrides()
+        assert overrides["--ds-primary-dark"] == "#0f1e2d"
+        assert "--ds-primary-hover" not in overrides
 
-    def test_operator_primary_dark_counts_toward_the_label(self, monkeypatch):
-        """With both fills set, the label must read on the worse of the two,
-        and the operator's hover is kept as written."""
+    def test_unreadable_operator_hover_is_replaced_on_the_button_only(self, monkeypatch):
+        """The label follows the resting fill; a `primary_dark` that label
+        cannot read on is replaced for the button, and kept for its other
+        consumers (links, text)."""
         import app.instance_config as ic
 
         monkeypatch.setattr(
             ic, "_instance_config", {"theme": {"primary": "#ffd000", "primary_dark": "#1a1a1a"}}
         )
         overrides = get_theme_css_overrides()
+        assert overrides["--ds-primary-ink"] == "#0c1224"
         assert overrides["--ds-primary-dark"] == "#1a1a1a"
-        # dark label on #1a1a1a is ~1.1:1, white on #ffd000 ~1.5:1: white's
-        # worst case wins, rather than a label unreadable on hover.
-        assert overrides["--ds-primary-ink"] == "#ffffff"
+        assert overrides["--ds-primary-hover"] == "color-mix(in srgb, #ffd000 90%, #ffffff)"
+
+    def test_unmeasurable_operator_hover_is_left_as_written(self, monkeypatch):
+        import app.instance_config as ic
+
+        monkeypatch.setattr(
+            ic, "_instance_config", {"theme": {"primary": "#ffd000", "primary_dark": "rgb(0, 0, 0)"}}
+        )
+        assert "--ds-primary-hover" not in get_theme_css_overrides()
 
     def test_legacy_only_keys_have_no_ds_counterpart(self, monkeypatch):
         """`radius` and `font_primary` stay legacy-only — no single clean
