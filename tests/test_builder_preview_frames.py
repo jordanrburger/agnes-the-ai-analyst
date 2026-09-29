@@ -103,6 +103,49 @@ def test_done_does_not_unlock_under_a_reply_still_being_processed():
     assert out["shown"] == ["hello", "shown"]
 
 
+def test_streamed_text_stays_on_screen_while_the_reply_is_processed():
+    """Spec §2: streamed text is never hidden to make room for a label, and
+    the busy row stays through `processing`. The stream was cleared before
+    the page post-processed the reply (the engine-reply POST on /agents), so
+    the busy row fell back to "Thinking…" and the streamed list vanished
+    until the final row landed."""
+    out = _run(
+        r"""
+(async () => {
+  let finish;
+  const p = P({ resolveSlug: () => '', onAssistant: () => new Promise((r) => { finish = r; }) });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'ready' });
+  ws.frame({ type: 'token', text: '1. **First**' });
+  ws.frame({ type: 'assistant_message', content: '1. **First**' });
+  const during = { phase: p.state.phase.kind, busy: p.state.busy, stream: p.state.stream, msgs: p.state.msgs.length };
+  finish('1. **First**'); await tick(); await tick();
+  console.log(JSON.stringify({ during, after: { busy: p.state.busy, stream: p.state.stream,
+    shown: p.state.msgs.filter((m) => m.role === 'assistant').map((m) => m.text) } }));
+})();
+"""
+    )
+    assert out["during"] == {"phase": "processing", "busy": True, "stream": "1. **First**", "msgs": 1}
+    assert out["after"] == {"busy": False, "stream": "", "shown": ["1. **First**"]}, "the reply appears once"
+
+
+def test_without_a_processor_the_stream_clears_with_the_reply():
+    out = _run(
+        r"""
+(async () => {
+  const p = P({ resolveSlug: () => '' });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'token', text: 'Hi' });
+  ws.frame({ type: 'assistant_message', content: 'Hi' });
+  console.log(JSON.stringify({ busy: p.state.busy, stream: p.state.stream, msgs: p.state.msgs.map((m) => m.text) }));
+})();
+"""
+    )
+    assert out == {"busy": False, "stream": "", "msgs": ["hello", "Hi"]}
+
+
 def test_a_socket_that_dies_before_opening_fails_the_send_and_clears_the_session():
     out = _run(
         r"""

@@ -12,7 +12,10 @@ shell is lost the moment one page quietly forks a copy.
 
 from __future__ import annotations
 
+import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -361,3 +364,33 @@ def test_every_preview_send_handles_its_rejection(page):
     for end in calls:
         rest = text[end : end + 200]
         assert re.match(r"[^;]*?\)\.catch\(function", rest), f"{page.name}: preview.send( without a .catch"
+
+
+class TestASendClickKeepsTheBoxFocused:
+    """#2823 item 4: the text box lost focus while the agent was thinking. A
+    click on Send or Stop focuses that button, which the busy toggle then
+    hides (`data-busy`), so the focus fell to the page body. Enter never moved
+    it; a click now hands it back to the composer."""
+
+    def test_focus_composer_focuses_an_enabled_box_only(self, markup):
+        fn = re.search(r"(  function focusComposer\(kind\) \{.*?\n  \})", markup, re.DOTALL)
+        assert fn, "focusComposer not found"
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node not available")
+        script = fn.group(1) + r"""
+const focused = [];
+let box = { disabled: false, focus() { focused.push('box'); } };
+const view = { querySelector: (sel) => (sel.indexOf('data-ag-comp') >= 0 ? box : null) };
+focusComposer();
+box.disabled = true; focusComposer();
+box = null; focusComposer();
+console.log(JSON.stringify({ focused }));
+"""
+        out = subprocess.run([node, "-e", script], capture_output=True, text=True)
+        assert out.returncode == 0, out.stderr
+        assert json.loads(out.stdout.strip().splitlines()[-1]) == {"focused": ["box"]}
+
+    def test_the_send_and_stop_clicks_refocus_the_box(self, markup):
+        assert markup.count("focusComposer(") >= 3, "the helper plus the Send and Stop branches"
+

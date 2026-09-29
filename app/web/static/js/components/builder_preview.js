@@ -552,7 +552,6 @@
                 if (state.phase && state.phase.kind === 'tool') setPhase({ kind: 'thinking' });
               } else if (frame.type === 'assistant_message') {
                 var raw = frame.content || state.stream || '';
-                state.stream = '';
                 if (onAssistant) {
                   /* `reset()` swaps the closure's `state` for a fresh one; a
                      reply still being processed must finish against the
@@ -575,9 +574,18 @@
                     st.msgs.push(withSources({ role: 'assistant', text: raw }, sources));
                   }).then(function () {
                     if (st !== state) return;
+                    /* The stream is cleared HERE, where `processing` ends,
+                       not when the frame lands: the busy row keeps showing
+                       the streamed text while the page post-processes the
+                       reply (spec §2 — streamed text is never hidden to make
+                       room for a label). The final row was pushed in the
+                       step above, and the busy row goes with the phase, so
+                       the reply is drawn once. */
+                    st.stream = '';
                     setPhase(null);
                   });
                 } else {
+                  state.stream = '';
                   state.msgs.push(withSources({ role: 'assistant', text: raw }, frame.sources || null));
                   setPhase(null);
                 }

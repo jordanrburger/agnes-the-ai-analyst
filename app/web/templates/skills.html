@@ -1702,6 +1702,16 @@
      turn is in flight does nothing — the text stays, and Stop in the same
      corner is the answer; the box is cleared here because it is not rebuilt
      on send. The Create turn re-renders its pane and guards itself. */
+  /* A click on Send or Stop focuses that button, which the busy toggle then
+     hides (`data-busy`), so the focus fell to the page body and the author
+     could no longer type the next message while the agent worked (#2823).
+     Enter never moved it. Called only from those two clicks: a message
+     handed back (`handBack`) deliberately takes no focus. */
+  function focusComposer(kind) {
+    var box = view.querySelector('[data-ag-comp="' + kind + '"]');
+    if (box && !box.disabled) box.focus();
+  }
+
   function submitComposer(text) {
     if (builderTab !== 'preview') { sendBuilderTurn(text); return; }
     if (preview.state.busy) return;
@@ -4725,6 +4735,7 @@
          the file back like any failure. */
       if (t.getAttribute('data-ag-stop') === 'preview') preview.cancel();
       else BuilderShell.abortTurn();
+      focusComposer(t.getAttribute('data-ag-stop'));
     }
     else if (t.hasAttribute('data-ag-restart')) {
       restartPreview();
@@ -4735,6 +4746,7 @@
       // A file with nothing typed is a complete request on the Create tab.
       if (!text && !(builderTab === 'create' && pendingFile())) return;
       submitComposer(text);
+      focusComposer(builderTab);
     }
     else if (t.hasAttribute('data-ag-chip')) {
       /* PRE-FILLS the composer; it does not send.

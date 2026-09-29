@@ -2479,6 +2479,16 @@
     if (box) { box.value = ''; box.style.height = 'auto'; }
   }
 
+  /* A click on Send or Stop focuses that button, which the busy toggle then
+     hides (`data-busy`), so the focus fell to the page body and the author
+     could no longer type the next message while the agent worked (#2823).
+     Enter never moved it. Called only from those two clicks: a message
+     handed back (`handBack`) deliberately takes no focus. */
+  function focusComposer(kind) {
+    var box = builderView.querySelector('[data-ag-comp="' + kind + '"]');
+    if (box && !box.disabled) box.focus();
+  }
+
   /* A message that never reached its turn comes back into the composer —
      as it was into an empty one, or ahead of whatever the owner has typed
      since, so neither is lost. No focus: the owner may be in the
@@ -3518,6 +3528,7 @@
     if (t.hasAttribute('data-ag-stop')) {
       var stopKind = t.getAttribute('data-ag-stop');
       if (paneFor(stopKind).busy()) paneFor(stopKind).stop();
+      focusComposer(stopKind);
       return;
     }
     if (t.hasAttribute('data-ag-restart')) { restartPreview(); return; }
@@ -3545,6 +3556,7 @@
     }
     if (t.hasAttribute('data-ag-send')) {
       submitComposer(t.getAttribute('data-ag-send'));
+      focusComposer(t.getAttribute('data-ag-send'));
       return;
     }
     if (t.hasAttribute('data-ag-new')) {
