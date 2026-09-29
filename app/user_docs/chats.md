@@ -41,6 +41,15 @@ attachments; if you had already started typing the next one, it is marked
 **Not sent** with a **Restore** button instead, so you can put it back into
 the box when you are ready, or **Discard** it.
 
+### If you hit your conversation limit
+
+Each instance limits how many conversations you can have running at the same
+time. Only conversations that are genuinely doing something count against
+it — one that has finished, or is waiting on your answer to a question,
+does not hold a slot even if you leave it open in a tab. If you reach the
+limit, {{ brand }} tells you and lets you either wait for one of your running
+conversations to finish or delete one to free a slot.
+
 ## The chats list
 
 [Chats](/chats) holds every conversation you have had, with the agent that

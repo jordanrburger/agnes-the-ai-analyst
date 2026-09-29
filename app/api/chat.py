@@ -3031,6 +3031,21 @@ async def _deliver_user_msg(
                     {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "companion_access"},
                 )
             return
+        except ConcurrencyCapHit:
+            # TEAG-214: `send_user_message` refused to resume an idle/
+            # awaiting-answer conversation into a running turn because the
+            # sender is already at their cap. The manager already broadcast
+            # the `concurrency_cap` error frame to this socket (same shape
+            # `chat_errors.js` already renders for the cap) before raising —
+            # nothing was persisted, so this only ends the tracking, same as
+            # the sender-limit branch below.
+            if client_msg_id:
+                await _send_answer_frame(
+                    ws,
+                    chat_id,
+                    {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "concurrency_cap"},
+                )
+            return
         except inbound.InboundPublishFailed as exc:
             # The forwarding producer marks the publish failure that came
             # AFTER its persist (the type itself stays what the Slack bot

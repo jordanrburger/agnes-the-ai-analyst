@@ -3002,6 +3002,31 @@ class ChatManager:
             return False
         return resolution.pin_fingerprint != (resolution.binding.pin_fingerprint or "")
 
+    def _last_turn_marker(self, chat_id: str) -> str | None:
+        """Non-``None`` iff ``chat_id`` has ever persisted a message.
+
+        ``_spawn_live``/``_resume_from_row`` construct a brand-new
+        ``LiveSession`` with no way to know whether the conversation they are
+        (re)starting ever had a turn — the in-memory object is new either
+        way. ``session_counts_toward_cap`` reads ``live.turn_id is None`` as
+        "never turned, so it must still count toward the cap" (a freshly
+        opened, unanswered tab must not slip the cap for free); without this,
+        that same "never turned" reading also matched a RECONNECTED session
+        with real history — a crash respawn or a post-restart resume — which
+        made a genuinely idle, already-answered conversation wrongly keep
+        holding its cap slot forever (Devin review on #2862: "Reopened
+        conversations reclaim cap slots").
+
+        Returns the last message's ``turn_id`` when there is one, else the
+        message's own id as a non-``None`` stand-in — a legacy row written
+        before the ``turn_id`` column existed, or any row on the frozen
+        DuckDB backend (which drops the column on write, A3), carries
+        ``turn_id=None`` despite being real history."""
+        msgs = self._repo.list_recent_messages(chat_id, limit=1)
+        if not msgs:
+            return None
+        return msgs[0].turn_id or msgs[0].id
+
     async def _spawn_live(self, session: ChatSession) -> LiveSession:
         """Spawn a fresh sandbox, register refs, start pump/wait tasks.
 
@@ -3149,6 +3174,11 @@ class ChatManager:
                 # attach() — 0 (an ordinary session) otherwise.
                 delegation_depth=self._pending_child_delegation_depth.pop(chat_id, 0),
             )
+            # TEAG-214 Devin finding: seed turn_id from persisted history so a
+            # crash-respawn/post-restart spawn of an ALREADY-turned
+            # conversation isn't misread by session_counts_toward_cap as
+            # "never turned" — see _last_turn_marker's docstring.
+            live.turn_id = self._last_turn_marker(chat_id)
             self._live[chat_id] = live
             await self._claim_routing_lease(chat_id)
             self._repo.set_sandbox_ref(chat_id, sandbox_id=handle.sandbox_id, runner_pid=handle.pid)
@@ -3815,6 +3845,8 @@ class ChatManager:
             # (see LiveSession.companion_fingerprint).
             companion_fingerprint="" if is_companion_session(session) else None,
         )
+        # TEAG-214 Devin finding: see _spawn_live's identical line.
+        live.turn_id = self._last_turn_marker(session.id)
         self._live[session.id] = live
         await self._claim_routing_lease(session.id)
         self._repo.set_sandbox_paused_at(session.id, None)
@@ -4030,6 +4062,10 @@ class ChatManager:
             agent_id=session.agent_id,
             profile=getattr(session, "profile", None),
         )
+        # TEAG-214 Devin finding: see _spawn_live's identical line — a
+        # takeover is by construction a session another gateway already had
+        # live, so it is never genuinely "never turned".
+        live.turn_id = self._last_turn_marker(chat_id)
         self._live[chat_id] = live
         await self._claim_routing_lease(chat_id)
         # _respawn_fresh does the spawn + sandbox-ref persist + ticket
@@ -5891,6 +5927,44 @@ class ChatManager:
             on_limit = _notify
         await enforce_sender_limits(self._repo, self._config, sender, chat_id, on_limit=on_limit)
 
+    async def _enforce_concurrency_cap_on_resume(self, sender: str, chat_id: str, live: LiveSession) -> None:
+        """The per-user concurrency cap's OTHER enforcement point (TEAG-214
+        Devin finding, "Idle turns bypass concurrency cap").
+
+        ``create_session`` checks the cap once, at insert — the only moment a
+        brand-new conversation can start counting. But an EXISTING
+        conversation that is currently idle or awaiting_answer is exempt from
+        the cap (``session_counts_toward_cap``) precisely because it isn't
+        doing anything — and this send is what ends that: it is about to set
+        ``turn_in_flight`` and make ``derive_state()`` return ``running``,
+        which counts. Without a check HERE, a reader at the cap could always
+        free a slot by resuming an old conversation instead of creating a
+        new one, defeating the cap entirely.
+
+        A no-op for a session that already counts (``running`` — a second
+        send while one is in flight fails elsewhere first — or
+        ``awaiting_approval``, deliberately left counting by TEAG-214's own
+        scope): the transition this guards against has already happened, so
+        no new slot is needed. Mirrors ``create_session``'s own check
+        exactly — same predicate, same config, same exception — just at the
+        other place a session starts counting.
+        """
+        if session_counts_toward_cap(chat_id, live):
+            return
+        open_ids, _ = self._open_session_ids(sender)
+        active_ids = {cid for cid in open_ids if session_counts_toward_cap(cid, self._live.get(cid))}
+        active = len(active_ids)
+        cap = concurrency_cap(self._config)
+        if active < cap:
+            return
+        message = f"user {sender} has {active} active sessions; cap = {cap}"
+        for entry in [e for e in list(live.sinks) if e.participant_email == sender]:
+            try:
+                await entry.sink.send_json({"type": "error", "kind": "concurrency_cap", "message": message})
+            except Exception:
+                logger.warning("concurrency-cap notice: sink send failed for %s", chat_id)
+        raise ConcurrencyCapHit(message, active=active, cap=cap, session_ids=tuple(sorted(active_ids)))
+
     async def _deliver_local_user_message(
         self,
         live: LiveSession,
@@ -6478,6 +6552,19 @@ class ChatManager:
                 # B5c, the question twin: an answer continues the turn, a
                 # dismissal does not.
                 return Delivery(DeliveryOutcome.FAILED, "companion_access_revoked")
+            if not dismissed:
+                # TEAG-214 Devin finding ("Idle turns bypass concurrency
+                # cap"): answering a pending question is the OTHER place a
+                # session moves from the cap-exempt `awaiting_answer` state
+                # into `running` — send_user_message's own check
+                # (`_enforce_concurrency_cap_on_resume`) never runs for this
+                # delivery path. A dismissal is exempted: it ends the turn
+                # rather than resuming it, so it can only free a slot, never
+                # take one.
+                try:
+                    await self._enforce_concurrency_cap_on_resume(sender_email or live.user_email, chat_id, live)
+                except ConcurrencyCapHit:
+                    return Delivery(DeliveryOutcome.FAILED, "concurrency_cap")
             ok = await self._deliver_local_question(
                 live, request_id, answers=None if dismissed else clean, dismissed=dismissed
             )
@@ -7316,6 +7403,14 @@ class ChatManager:
         # not the session owner — each co-driver has their own daily/rate window.
         sender = sender_email or live.user_email
         await self._enforce_sender_limits(sender, chat_id, live)
+        # TEAG-214 Devin finding ("Idle turns bypass concurrency cap"): the
+        # cap was only ever checked at create_session — a NEW row. A session
+        # already exempt from the cap (idle, or awaiting_answer) was never
+        # re-checked at the one other moment it starts counting: THIS send
+        # resuming it into a running turn. Cycling through several
+        # previously-idle conversations instead of creating new ones let a
+        # reader hold more concurrent sessions than the cap allows.
+        await self._enforce_concurrency_cap_on_resume(sender, chat_id, live)
         if live.profile == ARTIFACT_COMPANION_SLUG:
             # B5a: a companion turn is refused BEFORE it is persisted when
             # the reader may no longer hold it (access, switch, chat_enabled,

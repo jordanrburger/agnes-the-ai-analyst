@@ -266,9 +266,7 @@ async def _renew_turn_lease(lock_key: str, lock_holder: str) -> str:
     rather than being silently swallowed into a client-visible `lease_lost`.
     """
     try:
-        renewed = await asyncio.to_thread(
-            coordination().lease_renew, lock_key, lock_holder, ttl_s=_TURN_LOCK_TTL_S
-        )
+        renewed = await asyncio.to_thread(coordination().lease_renew, lock_key, lock_holder, ttl_s=_TURN_LOCK_TTL_S)
     except CoordinationUnavailable:
         logger.warning("agent-session turn lease renewal unavailable for %s", lock_key, exc_info=True)
         return _RENEW_UNAVAILABLE
@@ -873,6 +871,17 @@ async def post_session_message(
 
     try:
         await manager.send_user_message(session_id, effective_input, sender_email=principal.user["email"])
+    except ConcurrencyCapHit as exc:
+        # TEAG-214: this send would have resumed an idle/awaiting-answer
+        # session into a running turn while the sender is already at their
+        # cap — same refusal `create_agent_session` answers on a fresh
+        # create, translated the same way (429, structured detail) rather
+        # than left to fall into the generic 500 below.
+        try:
+            await manager.detach_sink(session_id, sink)
+        finally:
+            await _release_lease()
+        raise HTTPException(status_code=429, detail={"code": "concurrency_cap", "hint": str(exc)}) from exc
     except Exception:
         # Unlike attach() above, the sink IS seated by this point (attach()
         # already returned successfully) — leaving it attached would leak it
