@@ -27,6 +27,17 @@ Two separate bugs, both only visible at real scale:
    below asserts on the post-reset row count specifically so a regression
    back to either bug shows up as a clean, named test failure rather than
    a silent gap.
+3. A CHECKPOINT can be REFUSED, not just crash: DuckDB raises
+   ``duckdb.TransactionException`` ("there are other write transactions
+   active") when another write transaction is concurrently open —
+   ``checkpoint_system_db`` already treats this as expected and non-fatal
+   under load. The batch loop's own CHECKPOINT call did not, so a refusal
+   on any batch aborted ``reset_all`` entirely, out of the middle of the
+   loop — events already deleted stay deleted while
+   ``session_processor_state`` and the rollup tables are never reached
+   (Devin review on #3042). The loop now treats a refused CHECKPOINT the
+   same way ``checkpoint_system_db`` does: log and move on to the next
+   batch, never abort the reset over it.
 
 See ``UsageRepository.reset_all``'s docstring for the full mechanism and
 ``changelog.d/`` for the summary.
@@ -125,6 +136,66 @@ def test_reset_all_spans_multiple_batches_correctly(tmp_path, monkeypatch):
     assert repo.count_events() == 7
 
     counts = repo.reset_all()
+
+    assert counts["events"] == 7
+    assert repo.count_events() == 0
+    close_system_db()
+
+
+def test_reset_all_survives_a_refused_checkpoint(tmp_path, monkeypatch):
+    """Devin review on #3042: a CHECKPOINT can be REFUSED (DuckDB raises
+    ``duckdb.TransactionException``, not a crash) while another write
+    transaction is concurrently open on the shared connection — an
+    ordinary, expected condition under load that ``checkpoint_system_db``
+    already tolerates (its own docstring: "refusal is expected... simply
+    means the next tick retries"). ``reset_all`` must tolerate it the same
+    way: a refused CHECKPOINT on one batch must not abort the reset with
+    events already deleted and session_processor_state/rollups untouched.
+
+    A single-row write held open does not reliably reproduce the refusal
+    (verified separately); this holds an uncommitted UPDATE over several
+    existing rows in a table ``reset_all`` never touches, so the busy
+    transaction cannot also block reset_all's own deletes and confound
+    what this test is isolating.
+    """
+    monkeypatch.setenv("DATA_DIR", str(tmp_path))
+    from src.db import close_system_db, get_system_db
+    from src.repositories.usage import UsageRepository
+
+    monkeypatch.setattr(UsageRepository, "_EVENTS_RESET_BATCH_SIZE", 3)
+
+    conn = get_system_db()
+    repo = UsageRepository(conn)
+    now = datetime.now(UTC)
+    for i in range(7):
+        repo.upsert_events(
+            [
+                {
+                    "id": f"busy-evt-{i}",
+                    "session_id": "s1",
+                    "session_file": "busy/s1.jsonl",
+                    "username": "busy",
+                    "event_type": "tool",
+                    "tool_name": "Read",
+                    "is_error": False,
+                    "source": "curated",
+                    "occurred_at": now,
+                    "user_id": "uid-busy",
+                }
+            ],
+            processor_version=1,
+        )
+    assert repo.count_events() == 7
+
+    busy = conn.cursor()
+    busy.execute("CREATE TABLE _busy_txn_marker (id INTEGER)")
+    busy.execute("INSERT INTO _busy_txn_marker SELECT * FROM range(0, 5)")
+    busy.execute("BEGIN TRANSACTION")
+    busy.execute("UPDATE _busy_txn_marker SET id = id + 1")
+    try:
+        counts = repo.reset_all()
+    finally:
+        busy.execute("ROLLBACK")
 
     assert counts["events"] == 7
     assert repo.count_events() == 0

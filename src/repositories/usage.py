@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -15,6 +16,8 @@ from services.session_processors.usage_lib import (
     _aggregate_events,
 )
 from src.repository_errors import RequiresPostgresBackend
+
+logger = logging.getLogger(__name__)
 
 # Group-by buckets shared by the /telemetry/query endpoint. The first element
 # is the SQL expression, the second a stable alias the UI keys on.
@@ -1878,6 +1881,17 @@ class UsageRepository:
         through the module-level ``checkpoint_system_db()`` helper, which
         only ever touches the singleton.
 
+        A CHECKPOINT can also be REFUSED rather than crash — DuckDB raises
+        ``duckdb.TransactionException`` ("there are other write
+        transactions active") while another write transaction is
+        concurrently open on the connection, exactly the condition
+        ``checkpoint_system_db()`` already treats as expected and
+        non-fatal under load. This loop does the same: a refused
+        CHECKPOINT is logged and the loop moves on to the next batch
+        rather than letting the exception abort ``reset_all`` with that
+        batch's events already committed as deleted and everything below
+        never reached (Devin review on #3042).
+
         This makes the events wipe NOT part of one atomic transaction with
         the rest of the reset — a crash or process kill mid-loop leaves
         ``usage_events`` partially cleared while ``session_processor_state``
@@ -1906,7 +1920,18 @@ class UsageRepository:
             events_deleted += n
             if n == 0:
                 break
-            self.conn.cursor().execute("CHECKPOINT")
+            try:
+                self.conn.cursor().execute("CHECKPOINT")
+            except Exception as exc:
+                # Best-effort, exactly like checkpoint_system_db(): a
+                # concurrent write transaction makes DuckDB refuse a plain
+                # CHECKPOINT (duckdb.TransactionException), which is
+                # expected under load, not a reason to abort a reset that
+                # has already committed real progress (Devin review on
+                # #3042). Skip it and keep draining — the next batch's
+                # checkpoint attempt, or the app's own periodic tick, will
+                # flush the WAL once nothing is holding it busy.
+                logger.warning("reset_all: CHECKPOINT refused mid-batch (%s); continuing", exc)
         out["events"] = events_deleted
 
         self.conn.execute("BEGIN")
