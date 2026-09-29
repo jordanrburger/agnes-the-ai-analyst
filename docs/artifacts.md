@@ -46,7 +46,13 @@ a second, host-routed router answers `/p/{share_id}` and friends on
 
 - `google_storage_bucket.artifacts` — versioned, uniform bucket-level
   access, 30-day soft-delete, a lifecycle rule purging noncurrent object
-  versions after 30 days.
+  versions after 30 days. Named
+  `agnes-<customer_name>-artifacts-<8 random hex characters>` (read it from
+  the `artifacts_bucket_name` output): bucket names are one global namespace,
+  so a name derived from `customer_name` alone could already be held by
+  another deployment or a third party, and the apply would fail with `409`.
+  A bucket created before module `infra-v1.40.0` keeps its unsuffixed name —
+  the module ignores name changes on it rather than replacing it.
 - `google_storage_hmac_key.artifacts` — an S3-compatible (SigV4) key pair
   on the VM's own service account, scoped to that bucket only
   (`roles/storage.objectAdmin` on the bucket, nothing project-wide).
