@@ -43,8 +43,8 @@ from starlette.routing import compile_path
 
 from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user, is_local_dev_mode
-from app.branding import brand_spa_tokens_css, get_brand
-from app.instance_config import get_instance_name, get_knowledge_digests_ui_enabled
+from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
+from app.instance_config import get_instance_name, get_instance_theme, get_knowledge_digests_ui_enabled
 from app.web.admin_nav import resolve_section_tabs
 from app.web.router import _build_context, _get_or_mint_web_csrf, _set_web_csrf_cookie, templates
 
@@ -519,13 +519,17 @@ def brand_tokens_css() -> str:
     instance's SPA now matches its own Jinja chrome instead of the design
     system's stock Keboola-blue look.
 
-    `data-theme="blue"`/`"navy"` are unaffected either way: the SPA always
-    paints from the brand file's light/dark palette, so an instance opted
-    into one of those two legacy Jinja themes gets a Jinja chrome in that
-    theme and an SPA body in the brand's own (paper, by default) look — a
-    known mismatch out of scope for this pass; see docs/branding.md.
+    Without an operator brand the bundled brand follows `instance.theme`:
+    `blue` and `navy` each have their own file, generated from the same
+    stylesheet blocks that paint that theme's Jinja chrome
+    (`scripts/brand_from_tokens.py`), so an instance on a legacy theme gets an
+    SPA in that theme too (`branding.bundled_spa_theme`). An operator brand
+    wins over the theme, as it does on the chrome.
     """
-    return brand_spa_tokens_css(get_brand())
+    brand = get_brand()
+    if is_operator_brand(brand):
+        return brand_spa_tokens_css(brand)
+    return spa_theme_tokens_css(bundled_spa_theme(get_instance_theme()))
 
 
 def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[SpaRoute]) -> Response:
