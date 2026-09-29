@@ -44,7 +44,7 @@ from starlette.routing import compile_path
 from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user, is_local_dev_mode
 from app.branding import brand_spa_tokens_css, get_brand, is_operator_brand
-from app.instance_config import get_instance_name, get_knowledge_digests_ui_enabled
+from app.instance_config import get_instance_brand, get_instance_name, get_knowledge_digests_ui_enabled
 from app.web.admin_nav import resolve_section_tabs
 from app.web.router import _build_context, _get_or_mint_web_csrf, _set_web_csrf_cookie, templates
 
@@ -490,7 +490,7 @@ def build_bootstrap(
             "is_admin": bool(user.get("is_admin", False)),
         },
         "csrf_token": csrf_token,
-        "instance": {"name": get_instance_name()},
+        "instance": {"name": get_instance_name(), "brand": get_instance_brand()},
         "route": route.path,
         "routes": [_route_entry(r, siblings or {}) for r in routes],
     }
