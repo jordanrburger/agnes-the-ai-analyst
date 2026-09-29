@@ -68,8 +68,6 @@ _LABEL_ATTRS = ("aria-label", "alt", "title", "data-label")
 
 #: Three or more newlines (converters emit plenty) collapse to a blank line.
 _BLANK_RUN_RE = re.compile(r"\n{3,}")
-#: Trailing spaces/tabs on a line -- never meaningful in our output.
-_TRAILING_WS_RE = re.compile(r"[ \t]+\n")
 
 
 # ---------------------------------------------------------------------------
@@ -231,10 +229,29 @@ def _converter() -> Any:
     return _CONVERTER
 
 
+def _strip_trailing_ws_before_newlines(text: str) -> str:
+    """``text`` with trailing spaces/tabs removed from every line that is
+    followed by a newline (the last line, which is not, is left alone).
+
+    Replaces the old ``[ \t]+\n`` sub: that pattern is quadratic on a long
+    run of trailing spaces/tabs not immediately followed by ``\n`` (every
+    position within the run is tried as a greedy-then-backtrack starting
+    point before the whole match attempt fails), and `markdown_of_html`
+    converts an author's WHOLE document (up to 30 MiB) on every export.
+    ``str.rstrip`` per line is exact for the same shape and is linear:
+    splitting is one pass, and every line's own trailing run is only ever
+    scanned once, by its own ``rstrip``.
+    """
+    lines = text.split("\n")
+    if len(lines) > 1:
+        lines[:-1] = [line.rstrip(" \t") for line in lines[:-1]]
+    return "\n".join(lines)
+
+
 def _tidy(markdown: str) -> str:
     """Make converter output look hand-written: no ragged blank-line runs."""
     text = markdown.replace("\r\n", "\n").replace("\r", "\n")
-    text = _TRAILING_WS_RE.sub("\n", text)
+    text = _strip_trailing_ws_before_newlines(text)
     text = _BLANK_RUN_RE.sub("\n\n", text)
     text = text.strip("\n")
     return text + "\n" if text else ""

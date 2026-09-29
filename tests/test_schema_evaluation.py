@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import asyncio
 import http.server
+import signal
 import threading
 import time
 
@@ -22,15 +23,16 @@ from src import schema_evaluation
 from src._subprocess_runner import SubprocessJobError
 from src.schema_evaluation import EvaluatorUnavailable, Verdict, evaluate, evaluate_async
 
-#: What the hostile cases shrink the bound to, and how long a bounded call may then take: the
-#: bound, plus starting and killing a child, plus a loaded runner. Unbounded, each runs for minutes.
+#: What the hostile cases shrink the CPU bound to, and how long a bounded call may then take in
+#: WALL time: a second of CPU is a second only on an idle host, so this allows for a runner that
+#: gives the child a fraction of a core. Unbounded, each runs for minutes.
 _TEST_BOUND_S = 1
-_TEST_BUDGET_S = 15
+_TEST_BUDGET_S = 40
 
 
 @pytest.fixture
 def short_bound(monkeypatch):
-    monkeypatch.setattr(schema_evaluation, "EVALUATION_TIMEOUT_S", _TEST_BOUND_S)
+    monkeypatch.setattr(schema_evaluation, "EVALUATION_CPU_S", _TEST_BOUND_S)
 
 
 def _fan_out(depth: int) -> dict:
@@ -96,7 +98,7 @@ def test_a_catastrophic_pattern_is_unevaluable_inside_the_bound_not_a_stall(shor
 
     assert time.monotonic() - started < _TEST_BUDGET_S
     assert verdict.kind == "unevaluable"
-    assert verdict.message == f"it did not finish within {_TEST_BOUND_S} seconds"
+    assert verdict.message == f"it did not finish within {_TEST_BOUND_S} seconds of CPU time"
 
 
 def test_a_reference_fan_out_is_unevaluable_inside_the_bound_not_a_stall(short_bound):
@@ -104,7 +106,7 @@ def test_a_reference_fan_out_is_unevaluable_inside_the_bound_not_a_stall(short_b
     verdict = evaluate("not-an-integer", _fan_out(30))
 
     assert time.monotonic() - started < _TEST_BUDGET_S
-    assert verdict == Verdict("unevaluable", f"it did not finish within {_TEST_BOUND_S} seconds")
+    assert verdict == Verdict("unevaluable", f"it did not finish within {_TEST_BOUND_S} seconds of CPU time")
 
 
 def test_a_reference_to_a_url_is_never_fetched():
@@ -302,18 +304,91 @@ def test_a_pair_that_cannot_be_sent_to_the_child_is_a_verdict():
     assert evaluate([], nested).kind == "unevaluable"
 
 
-def test_the_bound_is_a_few_seconds_and_is_what_the_runner_is_given(monkeypatch):
+# ---------------------------------------------------------------------------
+# The bound that decides is CPU time; the wall clock is only a backstop
+# ---------------------------------------------------------------------------
+
+
+def test_the_worker_is_asked_for_cpu_seconds_and_the_runner_is_given_a_wider_wall_clock_backstop(monkeypatch):
     seen = {}
 
     def _runner(module, args, *, timeout_sec, **kwargs):
-        seen["timeout_sec"] = timeout_sec
+        seen["args"], seen["timeout_sec"] = args, timeout_sec
         return {"verdict": "ok", "message": ""}
 
     monkeypatch.setattr(schema_evaluation, "run_subprocess_job", _runner)
-    assert evaluate({}, {}).kind == "ok"
+    assert evaluate({"a": 1}, {"type": "object"}).kind == "ok"
 
-    assert seen["timeout_sec"] == schema_evaluation.EVALUATION_TIMEOUT_S
-    assert 1 <= schema_evaluation.EVALUATION_TIMEOUT_S <= 10
+    from src import _schema_eval_worker
+
+    assert seen["args"] == {
+        "instance": {"a": 1},
+        "schema": {"type": "object"},
+        "cpu_seconds": schema_evaluation.EVALUATION_CPU_S,
+    }
+    assert seen["timeout_sec"] == schema_evaluation.EVALUATION_WALL_CLOCK_S
+    assert 1 <= schema_evaluation.EVALUATION_CPU_S <= 10
+    # A starved child is slow, not busy: the backstop has to leave room for a host several times too
+    # busy to give it a core (measured: 6x slower beside one busy process per CPU — 4.1s against an
+    # idle 0.7s, the same two numbers `src/schema_evaluation.py` cites for `EVALUATION_CPU_S`).
+    assert schema_evaluation.EVALUATION_WALL_CLOCK_S >= 6 * schema_evaluation.EVALUATION_CPU_S
+    # The worker holds itself to what it is asked for, up to a ceiling: what is asked must fit under it.
+    assert schema_evaluation.EVALUATION_CPU_S <= _schema_eval_worker._CPU_LIMIT_SECONDS
+
+
+def test_a_child_stopped_by_its_cpu_limit_is_a_verdict_and_is_not_retried(monkeypatch, no_retry_pause):
+    """SIGXCPU is the kernel saying the evaluation used its CPU seconds: that is the schema's doing
+    (or the value's size), not a fault of the evaluator, and a retry would burn the same seconds again."""
+    calls = []
+
+    def _stopped(*args, **kwargs):
+        calls.append(1)
+        raise SubprocessJobError("subprocess exited -24", exit_code=-signal.SIGXCPU)
+
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", _stopped)
+    verdict = evaluate({}, {})
+
+    assert verdict == Verdict(
+        "unevaluable", f"it did not finish within {schema_evaluation.EVALUATION_CPU_S} seconds of CPU time"
+    )
+    assert len(calls) == 1
+
+
+def test_a_child_that_outlasts_the_wall_clock_backstop_is_a_verdict_that_names_it(monkeypatch, no_retry_pause):
+    def _starved(*args, **kwargs):
+        raise SubprocessJobError("subprocess timed out", exit_code=None)
+
+    monkeypatch.setattr(schema_evaluation, "run_subprocess_job", _starved)
+    verdict = evaluate({}, {})
+
+    assert verdict == Verdict(
+        "unevaluable", f"it did not finish within {schema_evaluation.EVALUATION_WALL_CLOCK_S} seconds"
+    )
+
+
+@pytest.fixture
+def sleepy_child(monkeypatch):
+    """A worker that WAITS instead of computing (`tests/fixtures/sleepy_eval_worker.py`): wall time
+    passes and no CPU is used, which is what a starved child looks like from outside."""
+    monkeypatch.setattr(schema_evaluation, "_EVALUATOR_MODULE", "tests.fixtures.sleepy_eval_worker")
+    monkeypatch.setattr(schema_evaluation, "EVALUATION_CPU_S", 1)
+
+
+def test_a_child_that_only_waits_is_not_stopped_by_a_bound_on_cpu_time(sleepy_child):
+    """It waits 2.5 s against a CPU bound of 1 s. A wall-clock bound of the same size would have refused
+    it: that is the whole difference, and the reason a busy host no longer shrinks what can be checked."""
+    started = time.monotonic()
+    verdict = evaluate({}, {})
+
+    assert verdict == Verdict("ok", "")
+    assert time.monotonic() - started >= 2.4, "the fixture did wait, so the bound really was outlasted"
+
+
+def test_a_child_that_only_waits_is_stopped_by_the_wall_clock_backstop_and_says_so(sleepy_child, monkeypatch):
+    monkeypatch.setattr(schema_evaluation, "EVALUATION_WALL_CLOCK_S", 1)
+    verdict = evaluate({}, {})
+
+    assert verdict == Verdict("unevaluable", "it did not finish within 1 seconds")
 
 
 def test_evaluate_async_gives_the_same_verdict_without_using_the_loops_default_executor():

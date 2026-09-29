@@ -1752,23 +1752,25 @@ def test_validate_still_accepts_ordinary_floats():
 # per extra character (Python 3.12, measured): `^(a+)+$` against N 'a's and a '!'
 # takes ~6 s at N=28, ~25 s at 30, ~100 s at 32 and hours at 40. A worker thread
 # does not help, because `re` holds the GIL for the whole match, so `validate()`
-# evaluates the schema in a killable child process under a wall-clock bound.
+# evaluates the schema in a killable child process under a bound on its CPU time
+# (a wall-clock bound would move with the host's load; the wall clock is a backstop).
 
 _CATASTROPHIC_FORMAT = {
     "type": "json_schema",
     "schema": {"type": "string", "pattern": "^(a+)+$"},
 }
 _NEAR_MATCH = json.dumps("a" * 32 + "!")
-#: What the tests shrink the evaluator's bound to, and how long a bounded call may
-#: then take: the bound, plus starting and killing a child, plus a loaded runner.
-#: Unbounded, every call below runs for minutes.
+#: What the tests shrink the evaluator's CPU bound to, and how long a bounded call may
+#: then take in WALL time: two seconds of CPU are two seconds only on an idle host, so this
+#: allows for a runner that gives the child a fraction of a core. Unbounded, every call
+#: below runs for minutes.
 _TEST_BOUND_S = 2
-_TEST_BUDGET_S = 15
+_TEST_BUDGET_S = 40
 
 
 @pytest.fixture
 def short_evaluation_bound(monkeypatch):
-    monkeypatch.setattr(schema_evaluation, "EVALUATION_TIMEOUT_S", _TEST_BOUND_S)
+    monkeypatch.setattr(schema_evaluation, "EVALUATION_CPU_S", _TEST_BOUND_S)
 
 
 def _fan_out_format(depth: int) -> dict:
@@ -2270,12 +2272,14 @@ def test_validate_async_never_runs_more_children_than_the_pool_allows(monkeypatc
     assert 2 <= peak <= 4
 
 
-def test_the_default_bound_is_a_few_seconds_and_is_what_the_runner_is_given(monkeypatch):
+def test_the_default_bounds_are_a_few_cpu_seconds_and_are_what_the_child_and_the_runner_are_given(monkeypatch):
     """Every other test shrinks the bound to 2 s, so none of them would notice the real one
-    growing to an hour, or no longer reaching the runner at all."""
+    growing to an hour, or no longer reaching the child at all. The CPU seconds go to the worker
+    in the payload (which is what holds the child to them); the runner gets the wall-clock backstop."""
     seen = {}
 
     def _runner(module, args, *, timeout_sec, **kwargs):
+        seen["cpu_seconds"] = args["cpu_seconds"]
         seen["timeout_sec"] = timeout_sec
         return {"verdict": "ok", "message": ""}
 
@@ -2283,16 +2287,18 @@ def test_the_default_bound_is_a_few_seconds_and_is_what_the_runner_is_given(monk
     ok, _, _ = validate('{"name": "Ada", "age": 30}', _RESPONSE_FORMAT)
 
     assert ok
-    assert seen["timeout_sec"] == schema_evaluation.EVALUATION_TIMEOUT_S
-    assert 1 <= schema_evaluation.EVALUATION_TIMEOUT_S <= 10
+    assert seen["cpu_seconds"] == schema_evaluation.EVALUATION_CPU_S
+    assert seen["timeout_sec"] == schema_evaluation.EVALUATION_WALL_CLOCK_S
+    assert 1 <= schema_evaluation.EVALUATION_CPU_S <= 10
 
 
-def test_the_workers_cpu_backstop_outlasts_the_wall_clock_bound():
-    """`RLIMIT_CPU` is for a child whose parent died; it must never fire before the
-    parent's own bound would, or a slow but legitimate evaluation would be killed."""
+def test_the_workers_cpu_ceiling_admits_the_bound_the_parent_asks_for():
+    """`RLIMIT_CPU` is what stops the child now, and what the worker holds itself to is what the
+    parent asks for, up to a ceiling (which is also what an orphaned child is held to). A bound
+    above the ceiling would be silently cut to it."""
     from src import _schema_eval_worker
 
-    assert _schema_eval_worker._CPU_LIMIT_SECONDS >= 2 * schema_evaluation.EVALUATION_TIMEOUT_S
+    assert _schema_eval_worker._CPU_LIMIT_SECONDS >= schema_evaluation.EVALUATION_CPU_S
 
 
 _DRAFT_3 = "http://json-schema.org/draft-03/schema#"
