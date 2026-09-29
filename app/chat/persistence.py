@@ -183,6 +183,7 @@ class ChatRepository:
         session_id: Optional[str] = None,
         profile: Optional[str] = None,
         profile_subject_id: Optional[str] = None,
+        delegation_depth: int = 0,
         profile_context: Optional[dict] = None,
     ) -> ChatSession:
         """``session_id`` lets a caller own the id instead of taking a
@@ -206,6 +207,7 @@ class ChatRepository:
                 session_id=session_id,
                 profile=profile,
                 profile_subject_id=profile_subject_id,
+                delegation_depth=delegation_depth,
                 profile_context=profile_context,
             )
         if profile_context is not None:
@@ -220,7 +222,9 @@ class ChatRepository:
             raise RequiresPostgresBackend("artifact companion chat (chat_sessions.profile_context)")
         # DuckDB app-state is frozen (A3): `chat_sessions` there has no
         # `profile` column and gains none, so the marker is accepted and
-        # dropped. Everything it drives — the rail's exclusion, the builder
+        # dropped. The same holds for `delegation_depth`: it reads back None
+        # here and ChatManager keeps it in-process instead (fail closed for an
+        # agent-API session it did not create — ChatManager._delegation_depth_of). Everything it drives — the rail's exclusion, the builder
         # finding its conversation again — then reads as "not a builder
         # session", which is this backend's behaviour before 0145.
         chat_id = session_id or _gen_id("chat")

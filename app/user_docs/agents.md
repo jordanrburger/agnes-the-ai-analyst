@@ -183,6 +183,14 @@ fully selected — never for the default agent or one that mirrors your whole
 stack — and the token is shown once. The full reference is at
 [API documentation](/documentation/api).
 
+## Handing a request to another agent
+
+During a live conversation an agent can pass one sub-request to another agent
+you are allowed to run. Delegation goes one hop only: the agent that receives
+the request cannot hand it on again, and this limit holds across server
+restarts. Conversations started through the agent API before this release
+cannot delegate; start a new conversation to delegate.
+
 ## Tips
 
 - One agent, one job. Two narrow agents beat one that does everything.
