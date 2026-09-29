@@ -31,18 +31,21 @@ import json
 import logging
 import os
 import re
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, Callable, Final
+from typing import Any, Final
 
-from fastapi import APIRouter, Depends, Request
+from fastapi import APIRouter, Depends, FastAPI, HTTPException, Request
 from fastapi.responses import HTMLResponse, RedirectResponse, Response
 from markupsafe import Markup, escape
+from starlette.routing import compile_path
 
 from app.auth.access import require_admin
-from app.auth.dependencies import get_current_user
-from app.branding import brand_spa_tokens_css, get_brand, is_operator_brand
+from app.auth.dependencies import get_current_user, is_local_dev_mode
+from app.branding import brand_spa_tokens_css, get_brand
 from app.instance_config import get_instance_name, get_knowledge_digests_ui_enabled
+from app.web.admin_nav import resolve_section_tabs
 from app.web.router import _build_context, _get_or_mint_web_csrf, _set_web_csrf_cookie, templates
 
 log = logging.getLogger(__name__)
@@ -93,6 +96,48 @@ class SpaRoute:
     guard: str | None = None
     admin: bool = True
     stylesheets: tuple[str, ...] = ()
+    entity: str | None = None
+    section_tabs: bool = False
+
+
+# Every field an entry may carry. A key outside this set is refused rather than
+# ignored: the fields below are the WHOLE contract this file offers, and a key
+# that looks like one it does not have -- ``stylesheet`` for ``stylesheets``, or
+# a field from the plan that was never built, such as a per-route opt-out of the
+# Jinja twin at ``/_legacy<path>`` -- is silently dropped otherwise. The author
+# gets the default behaviour while reading a file that says they asked for
+# something else, and the first symptom is somewhere downstream: the gates
+# visiting a twin the route no longer keeps, a stylesheet the page never loads.
+_ROUTE_KEYS: Final = frozenset(
+    {"path", "spa", "title", "chrome", "guard", "admin", "stylesheets", "entity", "section_tabs"}
+)
+
+# A `{name}` path parameter: FastAPI's own spelling, so the template a route
+# declares here is the exact string web/src/routePattern.ts translates to
+# TanStack's `$name`.
+_PARAM_RE: Final = re.compile(r"\{([a-z_][a-z0-9_]*)\}")
+
+
+@dataclass(frozen=True)
+class EntityLookup:
+    """Server-side existence check for a parameterized SPA route: a missing id
+    must answer the same 404 the Jinja twin gives, not a 200 shell that renders
+    an error client-side."""
+
+    exists: Callable[[str], bool]
+    not_found: str
+
+
+def _data_package_exists(package_id: str) -> bool:
+    from src.repositories import data_packages_repo
+
+    return data_packages_repo().get(package_id) is not None  # mirror the Jinja handler's lookup
+
+
+# name in spa-routes.json "entity" -> lookup; a parameterized route must name one
+ENTITIES: dict[str, EntityLookup] = {
+    "data_package": EntityLookup(exists=_data_package_exists, not_found="data_package_not_found"),
+}
 
 
 def _typed(raw: dict[str, Any], key: str, kind: type, default: Any, where: str) -> Any:
@@ -106,9 +151,7 @@ def _typed(raw: dict[str, Any], key: str, kind: type, default: Any, where: str) 
         return default
     value = raw[key]
     if type(value) is not kind:
-        raise ValueError(
-            f"spa-routes.json: {where}: {key} must be {kind.__name__}, got {type(value).__name__}"
-        )
+        raise ValueError(f"spa-routes.json: {where}: {key} must be {kind.__name__}, got {type(value).__name__}")
     return value
 
 
@@ -128,12 +171,20 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
     for index, raw in enumerate(data.get("routes", [])):
         where = f"routes[{index}]"
         if not isinstance(raw, dict):
-            raise ValueError(f"spa-routes.json: {where}: entry must be an object")
+            raise ValueError(f"spa-routes.json: {where}: entry must be an object")  # noqa: TRY004
         if "path" not in raw:
             raise ValueError(f"spa-routes.json: {where}: missing 'path'")
+        unknown = sorted(set(raw) - _ROUTE_KEYS)
+        if unknown:
+            raise ValueError(
+                f"spa-routes.json: {where}: unknown field(s) {unknown}; a route may carry {sorted(_ROUTE_KEYS)}"
+            )
         guard = raw.get("guard")
         if guard is not None and type(guard) is not str:
             raise ValueError(f"spa-routes.json: {where}: guard must be str or null")
+        entity = raw.get("entity")
+        if entity is not None and type(entity) is not str:
+            raise ValueError(f"spa-routes.json: {where}: entity must be str or null")
         stylesheets = _typed(raw, "stylesheets", list, [], where)
         if any(type(sheet) is not str for sheet in stylesheets):
             raise ValueError(f"spa-routes.json: {where}: stylesheets must be a list of str")
@@ -145,6 +196,8 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
             guard=guard,
             admin=_typed(raw, "admin", bool, True, where),
             stylesheets=tuple(stylesheets),
+            entity=entity,
+            section_tabs=_typed(raw, "section_tabs", bool, False, where),
         )
         if not route.path.startswith("/"):
             raise ValueError(f"spa-routes.json: path must start with '/': {route.path!r}")
@@ -152,6 +205,20 @@ def load_spa_routes(path: Path = SPA_ROUTES_PATH) -> list[SpaRoute]:
             raise ValueError(f"spa-routes.json: unknown chrome {route.chrome!r} for {route.path}")
         if route.guard is not None and route.guard not in GUARDS:
             raise ValueError(f"spa-routes.json: unknown guard {route.guard!r} for {route.path}")
+        params = _PARAM_RE.findall(route.path)
+        if len(params) > 1:
+            raise ValueError(
+                f"spa-routes.json: {where}: at most one path parameter per SPA route until a "
+                f"page needs two: {route.path!r}"
+            )
+        if params:
+            if route.entity is None or route.entity not in ENTITIES:
+                raise ValueError(
+                    f"spa-routes.json: {where}: a parameterized route needs a registered "
+                    f"'entity' (got {route.entity!r}) for {route.path!r}"
+                )
+        elif route.entity is not None:
+            raise ValueError(f"spa-routes.json: {where}: 'entity' is only for a parameterized path, got {route.path!r}")
         if route.path in seen:
             raise ValueError(f"spa-routes.json: duplicate path {route.path!r}")
         seen.add(route.path)
@@ -208,25 +275,94 @@ def _dev_server_base(dev_server: str) -> str | None:
     return str(escape(url)) + SPA_PUBLIC_BASE
 
 
-def _entry_tags(entry: Any) -> Markup | None:
+def _collect_css(manifest: Mapping[str, Any], key: str) -> list[str] | None:
+    """CSS hrefs for one manifest entry AND everything it (transitively) imports.
+
+    Vite only lists a stylesheet under the ``css`` key of the chunk it was
+    extracted from — a stylesheet several entries share (the design system's
+    compiled Tailwind bundle, imported by both ``main.tsx`` and the
+    ``deck-preview`` island) is hoisted onto its own shared chunk instead and
+    is reachable only by walking that chunk's own ``imports``. Reading only
+    the requested entry's own ``css`` silently drops every such shared
+    stylesheet: ``main.tsx`` has no ``css`` of its own (its static
+    ``import './styles.css'`` lands on the shared ``styles`` chunk instead,
+    since ``deck-preview`` imports the same file), so no SPA page or island
+    ever linked it — every ``@keboola/design`` component rendered with its
+    own layout classes (flex, items-center, sizing, spacing, its own
+    border/background) entirely missing from the page.
+
+    The walk is iterative with a visited set: a hand-edited or corrupted
+    manifest may hold a cyclic ``imports`` graph, or an acyclic chain deep
+    enough to exhaust the recursion limit, and either must take the fail-soft
+    path rather than raise on every request. Order is depth-first, imports
+    before the importing chunk's own sheets.
+    """
+    collected: list[str] = []
+    seen = {key}
+    # (chunk key, index of the next import to visit)
+    stack: list[tuple[str, int]] = [(key, 0)]
+    while stack:
+        current, index = stack[-1]
+        entry = manifest.get(current)
+        if not isinstance(entry, dict):
+            return None
+        css = entry.get("css", [])
+        if not isinstance(css, list) or any(type(sheet) is not str for sheet in css):
+            return None
+        imports = entry.get("imports", [])
+        if not isinstance(imports, list) or any(type(imported) is not str for imported in imports):
+            return None
+        if index < len(imports):
+            stack[-1] = (current, index + 1)
+            imported = imports[index]
+            if imported not in seen:
+                seen.add(imported)
+                stack.append((imported, 0))
+            continue
+        stack.pop()
+        for sheet in css:
+            if sheet not in collected:
+                collected.append(sheet)
+    return collected
+
+
+def _entry_tags(manifest: Mapping[str, Any], key: str) -> Markup | None:
     """Tags for one manifest entry, or ``None`` when its shape is not usable.
 
     Valid JSON is not a valid manifest: an interrupted or hand-edited file can
-    hold an entry with no ``file``, or a ``css`` that is not a list of paths.
-    Every SPA page builds its tags from this, so a bad shape takes the same
-    fail-soft path as no build at all instead of raising on every request.
+    hold an entry with no ``file``, or a ``css`` that is not a list of paths —
+    anywhere in the ``imports`` chain ``_collect_css`` walks, not just the
+    requested entry itself. Every SPA page builds its tags from this, so a
+    bad shape takes the same fail-soft path as no build at all instead of
+    raising on every request.
     """
+    entry = manifest.get(key)
     if not isinstance(entry, dict):
         return None
     file = entry.get("file")
-    css = entry.get("css", [])
     if type(file) is not str or not file:
         return None
-    if not isinstance(css, list) or any(type(sheet) is not str for sheet in css):
+    css = _collect_css(manifest, key)
+    if css is None:
         return None
     tags = [f'<link rel="stylesheet" href="{SPA_PUBLIC_BASE}{escape(sheet)}">' for sheet in css]
     tags.append(f'<script type="module" src="{SPA_PUBLIC_BASE}{escape(file)}"></script>')
     return Markup("".join(tags))
+
+
+def dev_server_from_env() -> str | None:
+    """The Vite dev server to load the SPA from, or ``None`` — dev mode only.
+
+    This value decides the origin every SPA page loads its scripts from, and it
+    reaches the process through the environment, which is not an admin-editable
+    surface but is one an operator can be talked into setting. A deployed
+    instance has no Vite server to point at, so outside ``LOCAL_DEV_MODE`` the
+    value has no legitimate meaning and is not read at all — validating it there
+    would still leave a pointable script origin in production.
+    """
+    if not is_local_dev_mode():
+        return None
+    return os.environ.get(DEV_SERVER_ENV) or None
 
 
 def asset_tags(manifest: dict[str, Any] | None, dev_server: str | None = None) -> Markup:
@@ -248,14 +384,103 @@ def asset_tags(manifest: dict[str, Any] | None, dev_server: str | None = None) -
                 f'<script type="module" src="{base}@vite/client"></script>'
                 f'<script type="module" src="{base}{SPA_ENTRY}"></script>'
             )
-    tags = _entry_tags((manifest or {}).get(SPA_ENTRY))
+    tags = _entry_tags(manifest or {}, SPA_ENTRY)
     if tags is None:
         log.warning("SPA bundle missing: no usable %s in %s", SPA_ENTRY, MANIFEST_PATH)
         return Markup(_MISSING_BUILD)
     return tags
 
 
-def build_bootstrap(user: dict, csrf_token: str, route: SpaRoute, routes: list[SpaRoute]) -> dict[str, Any]:
+# Widget islands (ADR-FE-7): React widgets mounted into pages that are still
+# Jinja. An entry not listed here cannot be emitted — the list is the
+# registry, and `tests/test_spa_islands.py` holds it to the Vite inputs.
+ISLAND_ENTRIES: Final = frozenset({"src/islands/deck-preview/main.tsx"})
+
+
+def island_tags(entry: str) -> Markup:
+    """Tags that load one island's bundle into a Jinja page — or nothing.
+
+    Unlike ``asset_tags`` a missing build is silent on the page: the host
+    page owns its fallback (ADR-FE-7 rule 4), and a missing-build banner in
+    the middle of a working legacy page would be the bigger regression.
+    """
+    if entry not in ISLAND_ENTRIES:
+        raise ValueError(f"not a registered island entry: {entry!r}")
+    tokens = brand_tokens_css()
+    style = Markup(f"<style data-agnes-island-tokens>{tokens}</style>") if tokens else Markup("")
+    dev_server = dev_server_from_env()
+    if dev_server:
+        base = _dev_server_base(dev_server)
+        if base is not None:
+            # A page may carry the shell's preamble already; injecting the
+            # refresh runtime twice is harmless, loading @vite/client twice is not.
+            return style + Markup(
+                '<script type="module">'
+                "if(!window.__vite_plugin_react_preamble_installed__){"
+                f"const m=await import('{base}@react-refresh');"
+                "m.default.injectIntoGlobalHook(window);"
+                "window.$RefreshReg$=()=>{};window.$RefreshSig$=()=>(t)=>t;"
+                "window.__vite_plugin_react_preamble_installed__=true;}"
+                "</script>"
+                f'<script type="module" src="{base}@vite/client"></script>'
+                f'<script type="module" src="{base}{escape(entry)}"></script>'
+            )
+    tags = _entry_tags(read_manifest() or {}, entry)
+    if tags is None:
+        log.warning("SPA island bundle missing: no usable %s in %s", entry, MANIFEST_PATH)
+        return Markup("")
+    return style + tags
+
+
+# Registered here, not in app.web.router: this module already imports
+# `templates` from there (see the module docstring/import above), so router.py
+# importing `island_tags` back would cycle — app.web.spa would be mid-import
+# the moment router.py reached that line. Registering on the same `templates`
+# object from this side keeps the dependency one-directional.
+templates.env.globals["spa_island_tags"] = island_tags
+
+
+def literal_siblings(app_routes: Iterable[Any], template: str) -> list[str]:
+    """Literal GET paths the server answers that `template` would also match.
+
+    The server serves them ahead of the template (`anchor_param_routes`, and the
+    guard in tests/test_spa_shell.py that no literal sibling comes after it), so
+    `/admin/data-packages/new` is the builder, never package "new". The client
+    router has no view of the server's other routes, so the bootstrap carries
+    this list for it to honour the same precedence on a client-side transition.
+    """
+    regex = compile_path(template)[0]
+    return sorted(
+        {
+            path
+            for r in app_routes
+            if (path := getattr(r, "path", None))
+            and "{" not in path
+            and "GET" in (getattr(r, "methods", None) or ())
+            and regex.fullmatch(path)
+        }
+    )
+
+
+def _route_entry(route: SpaRoute, siblings: Mapping[str, list[str]]) -> dict[str, Any]:
+    entry: dict[str, Any] = {"path": route.path, "spa": route.spa}
+    if "{" in route.path:
+        entry["literal_siblings"] = list(siblings.get(route.path, []))
+    if route.section_tabs:
+        # The strip `_admin_tabs.html` renders on the Jinja twin, resolved for
+        # this entry's own path. Opt-in, because a page below its section's
+        # lenses (a package's detail) leaves the strip out on purpose.
+        entry["section_tabs"] = resolve_section_tabs(route.path)
+    return entry
+
+
+def build_bootstrap(
+    user: dict,
+    csrf_token: str,
+    route: SpaRoute,
+    routes: list[SpaRoute],
+    siblings: Mapping[str, list[str]] | None = None,
+) -> dict[str, Any]:
     uid = user.get("id")
     return {
         "user": {
@@ -267,7 +492,7 @@ def build_bootstrap(user: dict, csrf_token: str, route: SpaRoute, routes: list[S
         "csrf_token": csrf_token,
         "instance": {"name": get_instance_name()},
         "route": route.path,
-        "routes": [{"path": r.path, "spa": r.spa} for r in routes],
+        "routes": [_route_entry(r, siblings or {}) for r in routes],
     }
 
 
@@ -277,25 +502,30 @@ def bootstrap_json(data: dict[str, Any]) -> Markup:
 
 
 def brand_tokens_css() -> str:
-    """The operator brand's SPA tokens, or "" when no operator brand is active.
+    """The effective brand's whole SPA theme — colours, dark-mode colours,
+    typography, radii and shadows — as scoped CSS custom properties.
 
-    The bundled default brand must stay a no-op here, exactly as it is for the
-    Jinja chrome (`app/branding.py::brand_css_overrides`). These are concrete
-    paper values emitted at `#agnes-spa` specificity, which outranks the design
-    system's own `:root` and `[data-theme=dark]` palettes — ungated they would
-    paint the React body paper on an instance whose chrome renders blue, navy
-    or dark. Gated, the design system tracks `<html data-theme>` as it does on
-    every other page.
+    Always on, bundled default included: unlike the Jinja chrome's `--ds-*`
+    overrides (`app/branding.py::brand_css_overrides`, which stay a no-op
+    without an operator brand because `_theme.html`'s selector matches every
+    `data-theme` value), the SPA has no palette of its own to protect — its
+    only source of colour is whatever @keboola/design ships, and that default
+    is the wrong one for Agnes. So the bundled default brand (paper) drives
+    the SPA exactly as an operator's would, landing on `#agnes-spa`, the
+    portals and every design-system component root under them
+    (`branding.SPA_TOKEN_SELECTOR`), at a specificity that outranks the design
+    system's own scoped `:root` / `[data-theme=dark]` palette. `paper` is
+    also the default Jinja `instance.theme` (Wave 0), so the un-configured
+    instance's SPA now matches its own Jinja chrome instead of the design
+    system's stock Keboola-blue look.
 
-    ONE resolution answers both the gate and the values. An operator can
-    rewrite the brand file while the server runs, so a second `get_brand()`
-    can hand back the fallback after the gate saw an operator brand — which is
-    the ungated case above, wearing the gate's approval.
+    `data-theme="blue"`/`"navy"` are unaffected either way: the SPA always
+    paints from the brand file's light/dark palette, so an instance opted
+    into one of those two legacy Jinja themes gets a Jinja chrome in that
+    theme and an SPA body in the brand's own (paper, by default) look — a
+    known mismatch out of scope for this pass; see docs/branding.md.
     """
-    brand = get_brand()
-    if not is_operator_brand(brand):
-        return ""
-    return brand_spa_tokens_css(brand)
+    return brand_spa_tokens_css(get_brand())
 
 
 def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[SpaRoute]) -> Response:
@@ -306,12 +536,13 @@ def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[Spa
     # value the shell can actually use replaces the manifest, though: a typo'd
     # one is ignored downstream, and skipping the read for it would hide a built
     # bundle behind the missing-build notice.
-    dev_server = os.environ.get(DEV_SERVER_ENV) or None
+    dev_server = dev_server_from_env()
+    siblings = {r.path: literal_siblings(request.app.router.routes, r.path) for r in routes if "{" in r.path}
     serving_from_dev = dev_server is not None and _dev_server_base(dev_server) is not None
     ctx.update(
         spa_title=route.title or route.path,
         spa_stylesheets=list(route.stylesheets),
-        spa_bootstrap_json=bootstrap_json(build_bootstrap(user, token, route, routes)),
+        spa_bootstrap_json=bootstrap_json(build_bootstrap(user, token, route, routes, siblings)),
         spa_asset_tags=asset_tags(None if serving_from_dev else read_manifest(), dev_server),
         spa_tokens_css=Markup(brand_tokens_css()),
     )
@@ -323,14 +554,56 @@ def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[Spa
 
 def _make_handler(route: SpaRoute, routes: list[SpaRoute]) -> Callable[..., Any]:
     dependency = require_admin if route.admin else get_current_user
+    params = _PARAM_RE.findall(route.path)
+    param = params[0] if params else None
 
     async def handler(request: Request, user: dict = Depends(dependency)) -> Response:
         if route.guard and not GUARDS[route.guard]():
             return RedirectResponse("/", status_code=302)
+        if param is not None:
+            # Looked up live, not captured at build time: a test monkeypatches
+            # ENTITIES after the router is already built, and a real entity's
+            # existence can only be answered per-request anyway.
+            value = request.path_params[param]
+            lookup = ENTITIES[route.entity]
+            if not lookup.exists(value):
+                raise HTTPException(status_code=404, detail=lookup.not_found)
         return render_shell(request, user, route, routes)
 
-    handler.__name__ = "spa_" + route.path.strip("/").replace("/", "_").replace("-", "_")
+    # `\W` also catches `{`/`}`, which a bare `.replace("/", "_").replace("-", "_")`
+    # left in place for a parameterized path — a name FastAPI accepts on a route
+    # but Python rejects as a function identifier.
+    handler.__name__ = re.sub(r"\W", "_", "spa_" + route.path.strip("/"))
     return handler
+
+
+def anchor_param_routes(app: FastAPI) -> None:
+    """Move every parameterized SPA route to just before the first NON-SPA route
+    with the same path template.
+
+    `spa_router` is included ahead of `web_router` so a flipped path beats its
+    Jinja handler; for `/x/{id}` that would also beat the literal `/x/new` that
+    `web_router` declares earlier. Anchoring next to the Jinja twin keeps
+    web_router's own literal-before-param order.
+    """
+    # A route with no `.path` (e.g. a `Mount`) or no `.name` (an anonymous
+    # route) still carries the attribute set to `None`, which `getattr`'s
+    # default does not catch — only a MISSING attribute would.
+    routes = app.router.routes
+    spa = [
+        r for r in routes if (getattr(r, "name", "") or "").startswith("spa:") and "{" in (getattr(r, "path", "") or "")
+    ]
+    for route in spa:
+        routes.remove(route)
+        twin = next(
+            (
+                i
+                for i, r in enumerate(routes)
+                if getattr(r, "path", None) == route.path and not (getattr(r, "name", "") or "").startswith("spa:")
+            ),
+            None,
+        )
+        routes.insert(twin if twin is not None else len(routes), route)
 
 
 def build_spa_router(routes: list[SpaRoute]) -> APIRouter:

@@ -51,6 +51,19 @@ Full step-by-step (local dev, Docker, TLS) lives in [`docs/QUICKSTART.md`](docs/
 └── tests/                  # Test suite
 ```
 
+**Where instances run.** This repo builds the image and the reusable
+Terraform module; it does not deploy anything. The Keboola-operated instances
+are defined in the private fleet repository `keboola/agnes-fleet` (one file per
+instance, releases and platforms, runbooks for deployments still released by
+hand). Releasing to an instance or changing what the fleet manages for it
+(release, platform, release channel, machine, fleet secrets) is fleet work;
+runtime settings an admin changes in `/admin/server-config` stay on the
+instance. A change here to `infra/modules/customer-instance/`, the VM startup
+script or the release channels reaches every fleet instance once the fleet
+adopts the release or infra tag carrying it. See
+[`docs/ecosystem-map.md`](docs/ecosystem-map.md) → *Pattern C*. No access to the
+fleet repository: stop and ask, do not guess how an instance is deployed.
+
 ## Architecture: extract.duckdb Contract
 
 Every data source produces the same output:
@@ -197,8 +210,8 @@ broker enforces each agent's pinned model and `token_budget_monthly`
 (`429 budget_exhausted`) before forwarding to the LLM. Each agent also keeps
 a private memory notebook (`memory_write_mode`: `off`/`propose`/`auto`)
 materialized into its sandbox pre-spawn; owners inspect/approve/archive/
-delete via `/api/v1/agents/{id}/memories`, `agnes agent memory …`, or the
-`/agents` builder panel. `agnes chat <slug>` is a streaming terminal client
+delete via `/api/v1/agents/{id}/memories` or `agnes agent memory …` (the
+`/agents` builder has no memory panel yet). `agnes chat <slug>` is a streaming terminal client
 over the multi-turn session API (AG-UI SSE) — a pure `/api/v1` caller, no
 privileged backchannel. A live, user-driven agent turn can also mid-turn
 **@delegate** one sub-request to another agent the caller may run (depth-1,
@@ -219,6 +232,21 @@ sharing, passage and document comments, password-protected public links,
 live data, watches and versioned design systems — off by default,
 PG-only. See [`docs/artifacts.md`](docs/artifacts.md) and
 [`docs/superpowers/specs/2026-09-15-publications-design.md`](docs/superpowers/specs/2026-09-15-publications-design.md).
+
+### User documentation (`app/user_docs/`)
+
+The end-user guide ships inside the image and is served by every instance at
+`/documentation`, `GET /api/documentation[/{slug}]`, `agnes docs list|show`
+and the MCP tools `documentation_search`/`documentation_get` — the last is
+how the chat agent answers "how do I…?". Pages are Markdown with front
+matter; a page behind a switch declares `requires:` and disappears with its
+feature, `{{ brand }}` follows the instance's branding, and no page gives
+directions by screen position (navigation differs per instance) — it names
+the page and links its path. **A user-visible change updates its page in the
+same PR** (CONTRIBUTING.md sync-map). The pages live under `app/`, not
+`docs/`, because `.dockerignore` drops `docs/` from the image. Rules:
+[`docs/user-documentation.md`](docs/user-documentation.md).
+
 ### Session analysis (conversation facet extraction)
 
 `src/session_analysis/` is a pure core (no DB/HTTP/LLM client) that turns one
@@ -266,6 +294,9 @@ uv pip install ".[dev,server,extraction,session-analysis]"
 # Changed a dependency in pyproject.toml? Re-lock and commit uv.lock — the
 # image and CI install from the lock and CI's lock-check is blocking.
 uv lock
+
+# Frontend toolchain (only if you touch web/): node >= 22 + corepack pnpm
+pnpm --dir web install && pnpm --dir web check
 
 # Run FastAPI locally
 uvicorn app.main:app --reload
@@ -357,6 +388,20 @@ scripts/dev/worktree-spawn.sh fix/auth-redirect origin/main
 cd .worktrees/fix-auth-redirect
 ```
 
+Worktrees Claude Code creates on its own (`.claude/worktrees/<name>`, from the
+desktop app or `isolation: "worktree"`) get the same links: a `SessionStart`
+hook in `.claude/settings.json` runs `scripts/dev/worktree-link-shared.sh` on
+every session start (a no-op in the main checkout). The script is idempotent,
+links only what the worktree lacks and the main checkout has, and never
+replaces a real directory or file, so a worktree with its own `.venv` keeps it.
+Run it by hand to repair an older worktree:
+`scripts/dev/worktree-link-shared.sh <worktree-dir>`. A worktree that already
+holds a stub `.venv` (left by an earlier `uv run` — no `bin/` inside) is not
+relinked, since the script never replaces an existing directory: `rm -rf .venv`
+in that worktree first. The links point at the
+same single-writer state as the main checkout, so the rule below applies to
+these worktrees too.
+
 Keep only one writer active for DuckDB-backed state at a time. Do not run
 `agnes pull`, `agnes push`, migrations, or other DuckDB-writing commands
 concurrently across worktrees. For parallel Docker Compose stacks, set a
@@ -380,10 +425,10 @@ git branch -d <branch-name>
 
 `agnes init` writes Claude Code hooks into `<workspace>/.claude/settings.json`:
 
-- `SessionStart` → one detached `agnes update --quiet` — the unified convergence: self-upgrade the CLI, apply the workspace template, re-assert the Agnes-owned hooks/statusLine/commands, refresh marketplace plugins, `agnes push` whatever the last SessionEnd hook missed, and `agnes pull` fresh parquets. Run in the background (`( nohup … & )`) so it never blocks session start; a freshly-installed CLI binary activates next session.
+- `SessionStart` → one detached `agnes update --quiet` — the unified convergence: self-upgrade the CLI, apply the workspace template, re-assert the Agnes-owned hooks/statusLine/commands, refresh marketplace plugins, `agnes push` whatever the last SessionEnd hook missed, and `agnes pull` fresh parquets. Run in the background (`( nohup … & )`) so it never blocks session start; a freshly-installed CLI binary activates next session. A second, synchronous entry, `agnes statusline --session-start`, reads the previous run's report and, only when it carries a problem (a failed step, an expiring or expired token), hands it to Claude as `additionalContext` so the user is told; it prints nothing otherwise.
 - `SessionEnd`   → `agnes push --quiet` — uploads session jsonl + `CLAUDE.local.md` to the server
 
-Both trail with `; true` and run detached (`( nohup … & )`) so a server outage or slow sync never blocks a session. Workspace-level (not user-home) so the hooks fire only when Claude Code opens this analyst workspace. `agnes update` is also the recommended manual command to repair a broken install or pick up a new release; it holds a single-instance lock so only one runs at a time. Engineers who work across many repos can enable the user-scope layer — skills + data everywhere — with `agnes global enable`; see [docs/global-distribution.md](docs/global-distribution.md).
+All trail with `; true`; the update and the push run detached (`( nohup … & )`) so a server outage or slow sync never blocks a session. Workspace-level (not user-home) so the hooks fire only when Claude Code opens this analyst workspace. `agnes update` is also the recommended manual command to repair a broken install or pick up a new release; it holds a single-instance lock so only one runs at a time. Engineers who work across many repos can enable the user-scope layer — skills + data everywhere — with `agnes global enable`; see [docs/global-distribution.md](docs/global-distribution.md).
 
 Admin RBAC for auto-sync flows through data packages (per-table `resource_grants` no longer surface tables in analyst manifests): the admin adds `query_mode IN ('local', 'materialized')` tables to a data package and grants the package to one of the analyst's groups; how the package then joins the analyst's stack depends on `features.stack_auto_membership` (default **on** since Wave 0, 2026-08). Auto-membership (the default): every granted package — required or available — is in the stack immediately, and a subscription (`agnes stack add data_package <id>`) only controls whether `agnes pull` keeps a local copy (required packages are always local). Classic (the explicit `false` opt-out, fully supported and it always wins): membership itself is `required ∪ subscribed` — an available grant surfaces only once the analyst subscribes (`agnes stack browse` / `agnes stack add`). Either way its tables land in their manifest for `agnes pull` to download. No per-user sync config; the admin layer plus the user's stack are the source of truth.
 
@@ -568,12 +613,25 @@ Per-instance offering is narrowed by `auth.providers` (see `config/instance.yaml
 ### Web pages
 HTML dashboard pages use the design-system **page shell** (#367/#482): `{% extends "base_page.html" %}` (gradient hero + `{% block toolbar %}` + `{% block page %}`) or `{% extends "base_ds.html" %}` (everything else; body in `{% block content %}`). **Never `base.html`** — it is legacy. The base auto-imports the `ds.*` macros (no `{% import "_components.html" %}`), sets theme/favicon/nav/global-JS, and provides the canonical `.container`; page CSS goes in `{% block head_extra %}`, never inline in the body. Contract guards in `tests/test_design_system_contract.py` reject `.container:has()` opt-outs, bare `:root{}`, raw `#hex`, and `var(--primary)` (use `var(--ds-primary)`). Full step-by-step recipe: [`docs/architecture.md`](docs/architecture.md) → *Extending the Platform → New Web Page*.
 
+**SPA pages (React, `web/`).** A page whose `web/spa-routes.json` entry says `spa: true` is served by the shell in `app/web/spa.py` and rendered by a file route under `web/src/routes/`; the Jinja recipe above still governs every other page, and a flipped page's Jinja twin keeps serving at `/_legacy<path>` so the two renders stay comparable. Recipe: [`docs/frontend-spa.md`](docs/frontend-spa.md).
+
 **Visual standard (binding for ALL UI work):** `.claude/skills/agnes-conventions/references/design-system.md` — `--ds-*` tokens only, theme switch via `data-theme` (`paper` default since Wave 0, 2026-08 — the issue-#896 prototype look; `blue`/`navy`/`dark`/`auto` remain fully supported and an explicit theme choice always wins), chrome via `data-ui-layout` (hard-wired to `"rail"` — the topnav chrome was retired in the same wave; a configured `instance.ui_layout`/`AGNES_UI_LAYOUT` is tolerated but inert, ignored with a one-time startup warning). A NEW theme value still ships as its own opt-in scoped block, never by mutating an existing theme's block (guarded by `tests/test_ui_layout_theme.py`).
 
 ### Hosted Data Apps
 `src/data_apps/` (registry + spec builders) + `services/apps_runner/` (the sidecar that alone holds the Docker socket) host user web apps next to the data — off by default (`data_apps.enabled`), compose profile `apps`. See [`docs/architecture.md`](docs/architecture.md#hosted-data-apps) and [`docs/superpowers/specs/2026-07-21-data-apps-design.md`](docs/superpowers/specs/2026-07-21-data-apps-design.md).
 
 A hosted app can also declare **app-owned tables** and append rows to them (`agnes app tables …`, REST `/api/data-apps/{slug}/tables*`, MCP `data_app_table*`) — the only sanctioned write-back path: rows land as parquet under the same `extract.duckdb` contract as a normal `server_only` catalog table (`app_<slug>_<table>`), readable by the app owner and Admins, Postgres-only (A3), with `agnes-config/tables.json` applied additively at deploy and a daily compaction job. See [`docs/architecture.md`](docs/architecture.md#hosted-data-apps) → *App-owned tables*.
+
+### Artifacts
+
+Author-written HTML and JavaScript published at a stable link
+(`src/artifacts/`, `app/artifacts/`, `app/api/artifacts*.py`). Before changing
+any of it, read [`docs/artifacts.md`](docs/artifacts.md) → *Invariants*: data
+settings change only through `ArtifactsService.set_data_settings` (viewer mode
+needs an approved author), a version's author is always the account that
+publishes it (a clone or import is authored by the target owner and re-reviewed),
+and author content reaches no network but its own reader host. `tests/test_artifacts_invariants.py`
+fails a repository call that bypasses the service.
 
 ## Key Implementation Details
 

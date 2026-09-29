@@ -86,10 +86,13 @@ from app.api.broker import _require_scope, require_broker_ticket
 from app.auth.access import can_access, require_resource_access
 from app.auth.dependencies import _get_db, reject_keboola_header_credential
 from app.chat import sandbox_uploads
+from app.chat.artifact_companion import CompanionRefused, is_companion_session
+from app.chat.artifact_companion import validate_session as validate_companion_session
 from app.chat.memory_rules import RULES_SUBDIR  # the `.claude/rules/` arcname prefix
 from app.chat.types import Surface
 from app.resource_types import ResourceType
 from src.agent_credentials import agent_has_git_credential
+from src.audit_helpers import log_safe
 from src.repositories import audit_repo, chat_session_repo, ticket_repo
 
 logger = logging.getLogger(__name__)
@@ -1180,6 +1183,8 @@ def _workspace_source() -> tuple[Path, bool]:
 #: `WorkdirManager` writes on a native sandbox (`app/chat/workdir.py`), which
 #: is what the Claude Agent SDK reads as the project's instructions.
 _WORKSPACE_PROMPT_ARCNAME = "CLAUDE.md"
+#: Where an agent's active memories land — kept for a profiled session too.
+_AGENT_MEMORY_ARCNAME = ".claude/agent-memory.md"
 
 
 def _editor_prompt_overrides_a_git_template() -> bool:
@@ -1343,10 +1348,49 @@ def _agent_workspace_members(session: Any) -> dict[str, bytes]:
             members[f".claude/skills/{profile.skill_name}/SKILL.md"] = profile.skill_body.encode("utf-8")
         memories = agent_profile.render_memories(agent)
         if memories:
-            members[".claude/agent-memory.md"] = memories.encode("utf-8")
+            members[_AGENT_MEMORY_ARCNAME] = memories.encode("utf-8")
         return members
     except Exception:
         logger.warning("kai workspace: agent overlay unavailable, shipping without it", exc_info=True)
+        return {}
+
+
+def _profile_workspace_members(session: Any, owner: dict[str, Any] | None = None) -> dict[str, bytes]:
+    """The static chat profile's overlay for this session's tarball — its
+    persona (plus the session's own context) as ``CLAUDE.md`` and its skill at
+    ``.claude/skills/<skill_name>/SKILL.md`` — or empty for an unprofiled
+    session, a co-session, or on any failure.
+
+    The native providers materialize the profile into the session directory
+    (``WorkdirManager._materialize_profile``); this provider reads no
+    directory, so without this every profile was silently dropped here and a
+    Discuss in Agnes session answered "there's no artifact attached to this
+    conversation". Resolved from the session row and the shared KV by
+    ``app.chat.profile_context.resolve_session_profile`` — the SAME helper the
+    manager's spawn uses — never from the gateway's filesystem, which the api
+    process serving this route may not share.
+    """
+    if session is None or getattr(session, "is_co_session", False):
+        return {}
+    try:
+        from app.chat import profile_context
+
+        profile = profile_context.resolve_session_profile(session, owner=owner)
+        if profile is None:
+            return {}
+        return {
+            _WORKSPACE_PROMPT_ARCNAME: profile.claude_md.encode("utf-8"),
+            f".claude/skills/{profile.skill_name}/SKILL.md": profile.skill_body.encode("utf-8"),
+        }
+    except CompanionRefused:
+        # An `artifact-companion` whose binding no longer holds is REFUSED,
+        # never shipped without its overlay: an empty overlay here would
+        # hand the engine the reader's default-agent persona and the full
+        # workspace — a plain chat wearing the companion's name (B6). The
+        # route turns this into a non-200/non-204 the engine treats as fatal.
+        raise
+    except Exception:
+        logger.warning("kai workspace: chat profile unavailable, shipping without it", exc_info=True)
         return {}
 
 
@@ -1476,6 +1520,25 @@ def _uploads_dir_for(session: Any) -> Path | None:
     from app.chat.workdir import user_uploads_dir
 
     return user_uploads_dir(user_email)
+
+
+def _visible_upload_names_for(session: Any) -> frozenset[str]:
+    """This session's chat-scoped subset of ``_uploads_dir_for`` (TEAG-212).
+
+    Same co-session / missing-email short-circuit as :func:`_uploads_dir_for`
+    (an empty set either way, so the archive carries no uploads for a session
+    that has none by design) — the chat id is what narrows the shared
+    directory down to what THIS chat may see.
+    """
+    if session is None or getattr(session, "is_co_session", False):
+        return frozenset()
+    user_email = getattr(session, "user_email", None)
+    chat_id = getattr(session, "id", None)
+    if not user_email or not chat_id:
+        return frozenset()
+    from app.chat.sandbox_uploads import visible_upload_names
+
+    return visible_upload_names(user_email, chat_id)
 
 
 #: Project-scope settings file inside the shipped tree — where a plugin's hooks
@@ -1713,8 +1776,18 @@ def _build_workspace_archive(
     failing someone's turn. Directories are implicit.
     """
     started = time.monotonic()
+    # An `artifact-companion` is validated BEFORE the missing-root early
+    # return below (B6): "no workspace" (204 → the engine's bare defaults)
+    # is a plain chat, which a companion may never become. Refused when the
+    # binding no longer holds, refused when there is no tree to carry its
+    # persona; both reach the engine as a fatal status, never as silence.
+    companion = is_companion_session(session)
+    if companion:
+        validate_companion_session(session, owner)
     root, override_active = _workspace_source()
     if not root.is_dir():
+        if companion:
+            raise CompanionRefused("companion_workspace_unavailable", 409)
         return None
 
     # The agent overlay first: a persona REPLACES the rendered Workspace
@@ -1722,6 +1795,26 @@ def _build_workspace_archive(
     # CLAUDE.md over whatever the workspace carries, override mode included),
     # so the render is skipped outright rather than computed and discarded.
     agent_members = {} if session is None else _agent_workspace_members(session)
+    # A static chat profile (Discuss in Agnes, the agent/data-package
+    # builders, the Studio authors) outranks both: it REPLACES the agent's
+    # persona and identity skill — memories stay, as they do natively — and
+    # the Workspace Prompt, exactly as `ChatManager._spawn_live` decides on
+    # the native providers. Resolved through the one helper both paths share.
+    profile_members = _profile_workspace_members(session, owner)
+    if companion and not profile_members:
+        # Fail closed: `_profile_workspace_members` degrades every OTHER
+        # failure to an empty overlay (a plain chat keeps its default agent's
+        # persona, which is fine there); for a companion that would ship the
+        # reader's default agent's persona and the full workspace under the
+        # companion's name. Any reason the overlay is missing is a refusal.
+        raise CompanionRefused("companion_persona_unavailable", 409)
+    if profile_members:
+        # ...except for a companion, which keeps NOTHING of the agent
+        # overlay (B1): not the memories either. The session's agent is the
+        # reader's default agent — editable, possibly populated — and the
+        # pinned agent contributes instructions only, through the profile.
+        agent_members = {} if companion else {k: v for k, v in agent_members.items() if k == _AGENT_MEMORY_ARCNAME}
+        agent_members.update(profile_members)
     claude_md = None
     if session is not None and _WORKSPACE_PROMPT_ARCNAME not in agent_members:
         claude_md = _workspace_prompt_for(session, override_active=override_active)
@@ -1738,6 +1831,15 @@ def _build_workspace_archive(
     # Resolved for the session's effective identity: a narrowing agent gets
     # the intersection-filtered set, not its caller's whole stack.
     overlay, hooks, mcp_servers = _marketplace_components(conn, _marketplace_identity(session, owner))
+    if profile_members:
+        # A profiled session drops the workspace's BUNDLED skills — they are
+        # written for a chat user and out-shout the persona — exactly as
+        # `WorkdirManager._materialize_profile` skips only the workspace's
+        # top-level `.claude/skills` natively. The caller's marketplace skills
+        # (`overlay`) stay, as `.claude/agnes-marketplace` does natively: a
+        # Discuss session needs artifact-publisher to comment or publish.
+        # Settings, hooks, MCP servers and rules are configuration and stay.
+        paths = {k: v for k, v in paths.items() if not k.startswith(".claude/skills/")}
     if overlay:
         # Shadow whole SKILL directories, not individual files: a bundled skill
         # the marketplace overrides must contribute nothing to the winner (a
@@ -1784,6 +1886,22 @@ def _build_workspace_archive(
     # convergence, and "server-managed" has to mean the same thing here.
     paths = {k: v for k, v in paths.items() if not k.startswith(f"{RULES_SUBDIR}/km_")}
     synthesized.update(_memory_rule_members(session, conn, owner))
+    if session is not None and _WORKSPACE_PROMPT_ARCNAME not in agent_members:
+        # Whatever the CLAUDE.md is — the render, or the template's own file
+        # shipped verbatim in override mode — it must ask for the ```sources
+        # block the chat renders, or every answer with a figure reads
+        # "Sources — none declared". Native parity: `WorkdirManager.run_init`.
+        from app.chat.agent_profile import ensure_provenance_rails
+
+        if claude_md is None and (template_md := paths.get(_WORKSPACE_PROMPT_ARCNAME)) is not None:
+            try:
+                claude_md = template_md.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                logger.warning("kai workspace: template CLAUDE.md unreadable", exc_info=True)
+        # `is not None`: a zero-byte template file still gets the contract,
+        # as it does natively.
+        if claude_md is not None:
+            claude_md = ensure_provenance_rails(claude_md)
     if claude_md:
         synthesized[_WORKSPACE_PROMPT_ARCNAME] = claude_md.encode("utf-8")
     settings_additions: dict[str, Any] = dict(hooks)
@@ -1837,6 +1955,7 @@ def _build_workspace_archive(
             sandbox_uploads.MAX_ARCHIVE_UPLOAD_BYTES,
             _MAX_WORKSPACE_ARCHIVE_BYTES - _WORKSPACE_ARCHIVE_HEADROOM_BYTES - base_bytes,
         ),
+        visible_names=_visible_upload_names_for(session),
     )
     # They are the user's file at the path the user's own message names, so
     # they win any collision with a template or marketplace member spelled
@@ -1961,7 +2080,20 @@ async def kai_workspace(
 
     # One hop off the event loop for the whole payload: rendering the prompt is
     # a synchronous DB read and packing is filesystem work.
-    archive = await asyncio.to_thread(_build_workspace_archive, row["session"], conn=conn, owner=row.get("owner"))
+    try:
+        archive = await asyncio.to_thread(_build_workspace_archive, row["session"], conn=conn, owner=row.get("owner"))
+    except CompanionRefused as refused:
+        # Deliberately outside the closed 200/204 contract: the engine treats
+        # any other status as fatal for the turn, which is the only correct
+        # outcome for a companion whose binding no longer holds (B6). Audited
+        # like every other companion refusal — reason and stage, no content.
+        log_safe(
+            user_id=(row.get("owner") or {}).get("id") or row["session"].user_email,
+            action="chat.companion_denied",
+            resource=f"session:{row['session'].id}",
+            params={"reason": refused.reason, "stage": "workspace"},
+        )
+        raise refused.http() from refused
     if archive is None:
         return Response(status_code=204)
     return Response(content=archive, media_type="application/gzip")

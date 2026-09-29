@@ -21,6 +21,7 @@ import pytest
 import sqlalchemy as sa
 
 from app.chat.types import Surface
+from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
@@ -29,7 +30,6 @@ AGENT = "agent-builder"
 
 @pytest.fixture
 def repo(pg_engine):
-    from alembic import command
     from alembic.config import Config
 
     from src.repositories.chat_sessions_pg import ChatSessionPgRepository
@@ -37,7 +37,7 @@ def repo(pg_engine):
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
     return ChatSessionPgRepository(pg_engine)
 
 
@@ -185,8 +185,11 @@ def test_the_corpus_export_skips_every_builder_resumable_or_not(repo):
     conversation about the owner's data, whoever can reach it afterwards."""
     now = datetime.now(UTC)
     other = repo.create_session(
-        user_email="owner@x", surface=Surface.WEB, title="Skill author · Untitled",
-        profile="skill-author", profile_subject_id=None,
+        user_email="owner@x",
+        surface=Surface.WEB,
+        title="Skill author · Untitled",
+        profile="skill-author",
+        profile_subject_id=None,
     )
     plain = _plain(repo)
     with repo._engine.begin() as conn:
@@ -272,3 +275,97 @@ def test_deleting_the_draft_hands_its_conversation_back(repo):
     assert row.profile == AGENT
     # The sibling is untouched.
     assert repo.get_session(other.id).profile_subject_id == "agent-stays"
+
+
+# ---------------------------------------------------------------------------
+# 0171: the artifact-companion binding (Ask Agnes phase 2, spec §5.4)
+# ---------------------------------------------------------------------------
+
+COMPANION = "artifact-companion"
+_BINDING = {"artifact_id": "shr_abc", "version": 3, "agent_id": "agent-pin", "pin_fingerprint": "a" * 64}
+
+
+def _companion(repo, *, user="reader@x", subject="shr_abc", binding=_BINDING):
+    return repo.create_session(
+        user_email=user,
+        surface=Surface.WEB,
+        title="Ask Agnes",
+        profile=COMPANION,
+        profile_subject_id=subject,
+        profile_context=binding,
+    )
+
+
+def test_the_companion_binding_survives_the_round_trip(repo):
+    s = _companion(repo)
+
+    fetched = repo.get_session(s.id)
+
+    assert fetched is not None
+    assert fetched.profile == COMPANION
+    assert fetched.profile_subject_id == "shr_abc"
+    assert fetched.profile_context == _BINDING
+
+
+def test_a_null_pin_is_stored_as_an_explicit_null(repo):
+    """Explicit ``null`` (no agent pinned at creation) is distinguishable from
+    a missing key: the validator treats a missing key as malformed."""
+    s = _companion(repo, binding={"artifact_id": "shr_abc", "version": 1, "agent_id": None, "pin_fingerprint": None})
+
+    fetched = repo.get_session(s.id)
+
+    assert fetched is not None
+    assert fetched.profile_context == {
+        "artifact_id": "shr_abc",
+        "version": 1,
+        "agent_id": None,
+        "pin_fingerprint": None,
+    }
+    assert "agent_id" in fetched.profile_context
+
+
+def test_every_other_session_carries_no_binding(repo):
+    assert repo.get_session(_plain(repo).id).profile_context is None
+    assert repo.get_session(_builder(repo).id).profile_context is None
+
+
+def test_a_companion_session_is_hidden_from_the_rail_by_its_own_predicate(repo):
+    """A companion conversation belongs to the artifact page, not the ``/chat``
+    rail — hidden by a predicate of its own, independent of
+    ``RESUMABLE_PROFILES`` membership (which it is deliberately not in)."""
+    from app.chat.profiles import RESUMABLE_PROFILES
+
+    assert COMPANION not in RESUMABLE_PROFILES
+    plain = _plain(repo, user="reader@x")
+    _companion(repo)
+
+    listed = [s.id for s in repo.list_sessions("reader@x")]
+
+    assert listed == [plain.id]
+
+
+def test_the_cross_gateway_enumerator_still_counts_a_companion(repo):
+    plain = _plain(repo, user="reader@x")
+    companion = _companion(repo)
+
+    listed = {s.id for s in repo.list_sessions("reader@x", include_profiled=True)}
+
+    assert listed == {plain.id, companion.id}
+
+
+def test_the_corpus_export_skips_companion_conversations(repo):
+    """Private to the reader (spec D6): never analysed, never billed a facet
+    call."""
+    now = datetime.now(UTC)
+    plain = _plain(repo, user="reader@x")
+    companion = _companion(repo)
+    with repo._engine.begin() as conn:
+        for sid in (plain.id, companion.id):
+            conn.execute(
+                sa.text("UPDATE chat_sessions SET last_message_at = :t WHERE id = :id"),
+                {"t": now - timedelta(minutes=1), "id": sid},
+            )
+
+    rows = repo.list_completed_between(now - timedelta(hours=1), now + timedelta(hours=1))
+
+    assert [r["id"] for r in rows] == [plain.id]

@@ -1147,8 +1147,8 @@ class TestBundle:
         from src.db import get_system_db
 
         conn = get_system_db()
-        self._seed_item(conn, "bnd_m1", "Mandatory Fact", "mandatory", confidence=0.9)
-        self._seed_item(conn, "bnd_a1", "Approved Fact", "approved", confidence=0.8)
+        self._seed_item(conn, "bnd_m1", "Mandatory Node", "mandatory", confidence=0.9)
+        self._seed_item(conn, "bnd_a1", "Approved Node", "approved", confidence=0.8)
         # #1573: distribution_mode default (hybrid) gates optional/approved
         # items behind a personal upvote — vote so this test still exercises
         # "mandatory always included regardless of what's approved", not an
@@ -1200,7 +1200,7 @@ class TestBundle:
         from src.db import get_system_db
 
         conn = get_system_db()
-        self._seed_item(conn, "bnd_p1", "Pending Fact", "pending")
+        self._seed_item(conn, "bnd_p1", "Pending Node", "pending")
         conn.close()
 
         r = seeded_app["client"].get("/api/memory/bundle", headers=_auth(seeded_app["admin_token"]))

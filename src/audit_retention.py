@@ -120,6 +120,17 @@ def _prune_llm_calls(days: int, repo: Optional[Any] = None) -> int:
     return repo.prune_older_than(days)
 
 
+def _prune_web_journeys(days: int, repo: Optional[Any] = None) -> int:
+    if repo is None:
+        from src.repositories import RequiresPostgresBackend, web_journeys_repo
+
+        try:
+            repo = web_journeys_repo()
+        except RequiresPostgresBackend:
+            return 0  # web_journey_samples is Postgres-only; nothing to prune on DuckDB
+    return repo.prune_older_than(days)
+
+
 # ``{trail: prune_fn(days, repo=None) -> deleted_count}``. ``audit_log`` is
 # deliberately NOT here — it keeps its own standalone job/endpoint
 # (``prune_audit_log`` above); folding it in would change nothing
@@ -132,6 +143,7 @@ _TRAIL_PRUNERS: Dict[str, Callable[..., int]] = {
     "agent_scope_snapshots": _prune_agent_scope_snapshots,
     "llm_calls": _prune_llm_calls,
     "chat_feedback": _prune_chat_feedback,
+    "web_journeys": _prune_web_journeys,
 }
 
 

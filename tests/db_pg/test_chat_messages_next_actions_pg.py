@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from app.chat.types import Surface
+from tests.db_pg._schema_replay import migrate_to_head
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 FENCED = "Answer.\n\n```next_actions\n- Break it down\n- Chart it\n```\n"
@@ -16,13 +17,12 @@ FENCED = "Answer.\n\n```next_actions\n- Break it down\n- Chart it\n```\n"
 
 @pytest.fixture
 def engine(pg_engine):
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
     return pg_engine
 
 

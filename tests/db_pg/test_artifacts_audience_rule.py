@@ -62,6 +62,7 @@ def test_audience_counts_instance_wide_and_public_reach_as_everyone(monkeypatch)
 
     users = _Users()
     monkeypatch.setattr("src.repositories.users_repo", lambda: users)
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _NoDirectGrants())
     monkeypatch.setattr("src.artifacts.audience.everyone_group_id", lambda: "g-all")
     # The owner is in g1, so only the GROUP side of the rule varies below.
     monkeypatch.setattr("src.artifacts.audience._member_group_ids", lambda _uid: {"g1"})
@@ -86,6 +87,14 @@ class _Membership:
         self.groups: dict[str, set[str]] = {"owner": {"sales"}, "fin-owner": {"finance"}}
 
 
+class _NoDirectGrants:
+    """No stored per-user grants — the default `uncovered_users` falls back
+    to when a test does not care about the direct-grant path."""
+
+    def share_user_ids(self, _artifact_id):
+        return []
+
+
 @pytest.fixture
 def membership(monkeypatch) -> _Membership:
     state = _Membership()
@@ -95,6 +104,7 @@ def membership(monkeypatch) -> _Membership:
             return ["finance"]
 
     monkeypatch.setattr("src.repositories.users_repo", lambda: _Users())
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _NoDirectGrants())
     monkeypatch.setattr("src.artifacts.audience.everyone_group_id", lambda: "g-all")
     monkeypatch.setattr("src.artifacts.audience._member_group_ids", lambda uid: set(state.groups.get(uid, set())))
     monkeypatch.setattr("src.artifacts.audience._is_admin", lambda groups: "admins" in groups)
@@ -146,6 +156,43 @@ def test_an_admin_owner_and_an_everyone_account_are_covered(membership, monkeypa
 
 def test_an_artifact_without_an_owner_fails_closed(membership):
     assert audience_ok({**_PRIVATE, "owner_user_id": None}, []) is False
+
+
+# -- unit: direct (per-user) grants ------------------------------------------
+
+
+def test_shared_mode_refuses_uncovered_person(membership):
+    """A person directly granted access whose groups the account does not
+    serve blocks the numbers, same as an uncovered group (Task 3)."""
+    artifact = {**_PRIVATE, "owner_user_id": "fin-owner"}
+    assert audience_ok(artifact, [], user_ids=["someone"]) is False
+
+
+def test_person_covered_via_group_intersection(membership):
+    membership.groups["someone"] = {"finance"}
+    artifact = {**_PRIVATE, "owner_user_id": "fin-owner"}
+    assert audience_ok(artifact, [], user_ids=["someone"]) is True
+
+
+def test_prospective_empty_user_list_ignores_stored_uncovered_user(membership, monkeypatch):
+    """``user_ids=[]`` means the prospective set is empty — a stored direct
+    grant to someone the account does not serve must not block a PUT that is
+    about to remove it."""
+
+    class _StoredGrants:
+        def share_user_ids(self, artifact_id):
+            return ["someone"]
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: _StoredGrants())
+    artifact = {**_PRIVATE, "owner_user_id": "fin-owner"}
+    assert audience_ok(artifact, [], user_ids=[]) is True
+    # Omitted (the default) falls back to the stored grant, still uncovered.
+    assert audience_ok(artifact, []) is False
+
+
+def test_viewer_mode_always_covered(membership):
+    assert audience_ok({"data_mode": "viewer"}, [], user_ids=["someone"]) is True
+    assert audience_ok({"data_mode": "none"}, [], user_ids=["someone"]) is True
 
 
 def test_an_owner_outside_the_audience_cannot_pick_the_account(state_backend, seeded_app_both, fake_store):

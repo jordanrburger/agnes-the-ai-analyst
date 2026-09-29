@@ -1,0 +1,301 @@
+import Foundation
+import XCTest
+
+@testable import AgnesDesktop
+
+@MainActor
+final class AccountModelTests: XCTestCase {
+  private let executable = URL(fileURLWithPath: "/tmp/agnes")
+
+  private func identity(accountId: String = "u_1", instanceId: String = "i_1") throws
+    -> AccountIdentity
+  {
+    var text = try CLIFixture.text("handauthored_whoami")
+    text = text.replacingOccurrences(of: "\"u_1\"", with: "\"\(accountId)\"")
+    text = text.replacingOccurrences(of: "\"i_1\"", with: "\"\(instanceId)\"")
+    return try AgnesCLIOutputParser.parseWhoami(text)
+  }
+
+  func testSignedInAfterWhoami() async throws {
+    let cli = ChatTestCLI()
+    cli.whoamiResult = .success(try identity())
+    cli.versionResult = "agnes, version 0.102.0"
+    let model = AccountModel(cli: cli)
+
+    await model.refresh(executable: executable)
+
+    guard case .signedIn(let me) = model.state else {
+      return XCTFail("expected signedIn, got \(model.state)")
+    }
+    XCTAssertEqual(me.firstName, "Ada")
+    XCTAssertEqual(model.workspaceKey, WorkspaceKey(accountId: "u_1", instanceId: "i_1"))
+    XCTAssertEqual(model.cliVersion, AgnesCLIVersion(0, 102, 0))
+  }
+
+  /// Spec 3.8: "When the CLI reports an expired or missing credential (typed
+  /// error from any command), every screen shows the same "Sign in to Agnes"
+  /// state instead of empty lists."
+  func testTypedAuthErrorFromAnyCommandBecomesTheSignedOutState() async throws {
+    let cli = ChatTestCLI()
+    cli.whoamiResult = .failure(
+      AgnesCLIError.typed(code: "not_signed_in", message: "Not signed in."))
+    let model = AccountModel(cli: cli)
+
+    await model.refresh(executable: executable)
+    XCTAssertEqual(model.state, .signedOut)
+
+    // The same mapping from an unrelated command's failure.
+    let other = AccountModel(cli: ChatTestCLI())
+    XCTAssertTrue(
+      other.handle(AgnesCLIError.typed(code: "credential_expired", message: "Expired.")))
+    XCTAssertEqual(other.state, .signedOut)
+    XCTAssertFalse(other.handle(AgnesCLIError.invalidJSON("nope")))
+  }
+
+  /// Spec 3.9: "a change of either drops the cache before any refresh".
+  func testWorkspaceChangeIsAnnouncedOnceForAChangedAccountOrInstance() async throws {
+    let cli = ChatTestCLI()
+    cli.whoamiResult = .success(try identity())
+    let model = AccountModel(cli: cli)
+    var announced: [WorkspaceKey?] = []
+    model.onWorkspaceChanged = { announced.append($0) }
+
+    await model.refresh(executable: executable)
+    await model.refresh(executable: executable)
+    XCTAssertEqual(announced, [WorkspaceKey(accountId: "u_1", instanceId: "i_1")])
+
+    cli.whoamiResult = .success(try identity(instanceId: "i_2"))
+    await model.refresh(executable: executable)
+    XCTAssertEqual(
+      announced,
+      [
+        WorkspaceKey(accountId: "u_1", instanceId: "i_1"),
+        WorkspaceKey(accountId: "u_1", instanceId: "i_2"),
+      ])
+  }
+
+  /// `cli/commands/status.py` deliberately returns `account_id: ""` /
+  /// `instance_id: ""` when it cannot reach the server — an empty id must
+  /// never become a real workspace key, and must never be announced as "the
+  /// workspace changed to nothing" (which would wipe every cache for a
+  /// workspace that has not actually changed). The last KNOWN key survives;
+  /// only `state` carries the offline signal.
+  func testOfflineStatusWithEmptyIdsNeverFormsAPhantomWorkspaceKeyAndKeepsTheLastKnownOne()
+    async throws
+  {
+    let cli = ChatTestCLI()
+    cli.whoamiResult = .success(try identity())
+    let model = AccountModel(cli: cli)
+    var announced: [WorkspaceKey?] = []
+    model.onWorkspaceChanged = { announced.append($0) }
+
+    await model.refresh(executable: executable)
+    XCTAssertEqual(model.workspaceKey, WorkspaceKey(accountId: "u_1", instanceId: "i_1"))
+    XCTAssertEqual(announced, [WorkspaceKey(accountId: "u_1", instanceId: "i_1")])
+
+    // The server goes unreachable: whoami fails non-auth, and status falls
+    // back to its offline shape (empty ids).
+    cli.whoamiResult = .failure(AgnesCLIError.commandFailed(exitCode: 1, standardError: "offline"))
+    cli.statusResult = .success(
+      try AgnesCLIOutputParser.parseStatus(
+        #"{"api_url": "https://agnes.example.com", "account_id": "", "instance_id": ""}"#))
+
+    await model.refresh(executable: executable)
+
+    guard case .unavailable = model.state else {
+      return XCTFail("expected .unavailable while offline, got \(model.state)")
+    }
+    XCTAssertEqual(
+      model.workspaceKey, WorkspaceKey(accountId: "u_1", instanceId: "i_1"),
+      "the last known key must survive an offline status with empty ids")
+    XCTAssertEqual(
+      announced, [WorkspaceKey(accountId: "u_1", instanceId: "i_1")],
+      "an empty-id status must never announce a workspace change")
+  }
+
+  /// `whoami`'s offline cached-token shape must render as the unavailable
+  /// state, not a blank-named "signed in" identity, and must never touch
+  /// the last known workspace key (the shape carries no real
+  /// `account_id`/`instance`, so announcing it would wipe every cache — the
+  /// same failure mode already fixed for `status`).
+  func testOfflineCachedTokenWhoamiRendersUnavailableAndKeepsTheLastKnownWorkspaceKey()
+    async throws
+  {
+    let cli = ChatTestCLI()
+    cli.whoamiResult = .success(try identity())
+    let model = AccountModel(cli: cli)
+    var announced: [WorkspaceKey?] = []
+    model.onWorkspaceChanged = { announced.append($0) }
+    await model.refresh(executable: executable)
+    XCTAssertEqual(model.workspaceKey, WorkspaceKey(accountId: "u_1", instanceId: "i_1"))
+
+    cli.whoamiResult = .success(
+      try AgnesCLIOutputParser.parseWhoami(
+        CLIFixture.text("handauthored_whoami_cached_token")))
+    await model.refresh(executable: executable)
+
+    guard case .unavailable(let message) = model.state else {
+      return XCTFail("expected .unavailable, got \(model.state)")
+    }
+    XCTAssertEqual(message, Vocabulary.desktopAccountOfflineCachedToken)
+    XCTAssertEqual(
+      model.workspaceKey, WorkspaceKey(accountId: "u_1", instanceId: "i_1"),
+      "the cached-token fallback must never overwrite the last known workspace key")
+    XCTAssertEqual(
+      announced, [WorkspaceKey(accountId: "u_1", instanceId: "i_1")],
+      "the cached-token fallback must never announce a workspace change")
+  }
+
+  /// `AccountIdentity.workspaceKey` is the one guard — it must also catch a
+  /// 200 body that decodes (the tolerant `init(from:)`) but is missing
+  /// `account_id`/`instance` for some reason OTHER than the labelled
+  /// `cached_token` fallback (a truncated or malformed body, say), not only
+  /// the cached-token shape `testOfflineCachedTokenWhoami…` covers. Before
+  /// this guard such a body announced `WorkspaceKey("", "")` — the
+  /// phantom-key cache wipe — and rendered a blank-named "signed in"
+  /// identity.
+  func testDegenerateNonCachedTokenWhoamiAlsoKeepsTheLastKnownWorkspaceKey() async throws {
+    let cli = ChatTestCLI()
+    cli.whoamiResult = .success(try identity())
+    let model = AccountModel(cli: cli)
+    var announced: [WorkspaceKey?] = []
+    model.onWorkspaceChanged = { announced.append($0) }
+    await model.refresh(executable: executable)
+    XCTAssertEqual(model.workspaceKey, WorkspaceKey(accountId: "u_1", instanceId: "i_1"))
+
+    // A 200 body with no account_id/instance and no source: "cached_token"
+    // label either — degenerate, not the documented offline fallback.
+    cli.whoamiResult = .success(
+      try AgnesCLIOutputParser.parseWhoami(#"{"name": "Ada Lovelace", "email": "user@example.com"}"#))
+    await model.refresh(executable: executable)
+
+    guard case .unavailable(let message) = model.state else {
+      return XCTFail("expected .unavailable, got \(model.state)")
+    }
+    XCTAssertEqual(message, Vocabulary.desktopAccountIdentityIncomplete)
+    XCTAssertEqual(
+      model.workspaceKey, WorkspaceKey(accountId: "u_1", instanceId: "i_1"),
+      "a degenerate body must never overwrite the last known workspace key")
+    XCTAssertEqual(
+      announced, [WorkspaceKey(accountId: "u_1", instanceId: "i_1")],
+      "a degenerate body must never announce a workspace change")
+  }
+
+  func testSignOutRunsLogoutAndLandsInTheSignedOutState() async throws {
+    let cli = ChatTestCLI()
+    cli.whoamiResult = .success(try identity())
+    let model = AccountModel(cli: cli)
+    await model.refresh(executable: executable)
+
+    cli.whoamiResult = .failure(
+      AgnesCLIError.typed(code: "not_signed_in", message: "Not signed in."))
+    await model.signOut(executable: executable)
+
+    XCTAssertEqual(cli.authLogoutCallCount, 1)
+    XCTAssertEqual(model.state, .signedOut)
+    XCTAssertNil(model.identity)
+    XCTAssertNil(model.workspaceKey)
+  }
+
+  func testSignInRunsLoginThenRefreshes() async throws {
+    let cli = ChatTestCLI()
+    cli.whoamiResult = .failure(
+      AgnesCLIError.typed(code: "not_signed_in", message: "Not signed in."))
+    let model = AccountModel(cli: cli)
+    await model.refresh(executable: executable)
+    XCTAssertEqual(model.state, .signedOut)
+
+    cli.whoamiResult = .success(try identity())
+    await model.signIn(executable: executable)
+
+    XCTAssertEqual(cli.authLoginCallCount, 1)
+    guard case .signedIn = model.state else {
+      return XCTFail("expected signedIn, got \(model.state)")
+    }
+  }
+
+  /// The sign-out confirmation copy is the spec's, verbatim, through the
+  /// vocabulary catalog — not a sentence a view writes itself.
+  func testSignOutConfirmationCopyIsTheSpecCopy() {
+    XCTAssertEqual(
+      Vocabulary.accountSignOutConfirmation,
+      "This signs the Agnes CLI out on this Mac, including your terminal. "
+        + "Your token is removed from this machine, not revoked on the server.")
+  }
+
+  /// A CLI older than `CLIRequirements.step1Release` never even attempts
+  /// `whoami` — it renders "Update the Agnes CLI", never a raw Click usage
+  /// error.
+  func testTooOldCLIRendersUpdateCLIState() async throws {
+    let cli = ChatTestCLI()
+    cli.versionResult = "agnes, version 0.101.0"
+    cli.whoamiResult = .success(try identity())
+    let model = AccountModel(cli: cli)
+
+    await model.refresh(executable: executable)
+
+    XCTAssertEqual(model.state, .unavailable(Vocabulary.desktopUpdateCLI))
+    XCTAssertEqual(model.cliVersion, AgnesCLIVersion(0, 101, 0))
+  }
+
+  /// Even if the version gate is somehow satisfied, a
+  /// `command_unavailable` typed error from `whoami` itself still
+  /// renders the same "Update the Agnes CLI" copy — never the raw Click
+  /// usage text carried in the error's message, and never the signed-out
+  /// state.
+  func testCommandUnavailableFromWhoamiRendersUpdateCLIState() async throws {
+    let cli = ChatTestCLI()
+    cli.whoamiResult = .failure(
+      AgnesCLIError.typed(
+        code: "command_unavailable",
+        message: "Usage: agnes [OPTIONS] COMMAND [ARGS]...\nError: No such command 'whoami'."))
+    let model = AccountModel(cli: cli)
+
+    await model.refresh(executable: executable)
+
+    XCTAssertEqual(model.state, .unavailable(Vocabulary.desktopUpdateCLI))
+  }
+
+  ///
+  func testBootstrapWithNilExecutableIsUnavailable() async {
+    let model = AccountModel(cli: ChatTestCLI())
+
+    await model.bootstrap(executable: nil)
+
+    XCTAssertEqual(model.state, .unavailable(Vocabulary.cliNotFound))
+  }
+
+  /// The single most important negative — a transport failure must
+  /// never be read as "signed out".
+  func testRefreshWithTransportErrorIsUnavailableNotSignedOut() async throws {
+    let cli = ChatTestCLI()
+    cli.whoamiResult = .failure(
+      AgnesCLIError.commandFailed(exitCode: 1, standardError: "boom"))
+    let model = AccountModel(cli: cli)
+
+    await model.refresh(executable: executable)
+
+    guard case .unavailable(let reason) = model.state else {
+      return XCTFail("expected unavailable, got \(model.state)")
+    }
+    XCTAssertFalse(reason.isEmpty)
+  }
+
+  ///
+  func testSignOutFailingForNonAuthReasonIsUnavailable() async throws {
+    let cli = ChatTestCLI()
+    cli.whoamiResult = .success(try identity())
+    let model = AccountModel(cli: cli)
+    await model.refresh(executable: executable)
+
+    cli.authLogoutError = AgnesCLIError.commandFailed(exitCode: 1, standardError: "boom")
+    await model.signOut(executable: executable)
+
+    guard case .unavailable = model.state else {
+      return XCTFail("expected unavailable, got \(model.state)")
+    }
+    // The credential was never confirmed removed, so the workspace is not
+    // torn down as if the user had actually signed out.
+    XCTAssertNotNil(model.workspaceKey)
+  }
+}

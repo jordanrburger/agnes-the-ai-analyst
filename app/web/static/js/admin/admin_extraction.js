@@ -91,7 +91,7 @@ function fmtNextRun(iso) {
 // same em-dash a missing figure gets — that conflation is exactly the bug
 // this fix closes (row.estimated_cost_usd used to default to `0` for a
 // connection whose crawl run itself had no usage, even when it had real
-// spend attributed through `facts_ingest_runs` instead).
+// spend attributed through `graph_ingest_runs` instead).
 function fmtCost(usd, status) {
   if (usd != null) return "$" + usd.toFixed(4);
   return status === "unpriced" ? "— (unpriced)" : "—";
@@ -113,7 +113,7 @@ function costTitle(status, models) {
 
 // Shared-collection cost marker (double-count fix) — `row.cost_shared`
 // (`app/api/admin_extraction.py::fleet_extraction_runs`) is true when at
-// least one facts_ingest_runs run counted into THIS row's own
+// least one graph_ingest_runs run counted into THIS row's own
 // estimated_cost_usd is ALSO attributed to another connection (a bulk-add
 // shared collection, or a collection consolidation — see
 // `_collection_still_referenced`). The row's own figure stays a full,
@@ -154,7 +154,7 @@ function fmtEta(seconds) {
 // _fleet_row_cost`) — already the SERVER-COMBINED sum across BOTH cost
 // sources: the crawl run's own inline `usage` (stage-keyed — `ner`/`ocr`/
 // `facts`, populated only once the run has finished) AND this
-// connection's attributable slice of `facts_ingest_runs` (the standalone
+// connection's attributable slice of `graph_ingest_runs` (the standalone
 // `sharepoint-facts-extraction` job's own ledger). This cell must never
 // re-derive that sum client-side from `run.usage` alone — that was the
 // bug: a connection whose facts stage ran only through the standalone job
@@ -526,7 +526,7 @@ function renderTable(body) {
   const costCard = document.getElementById("ext-card-cost");
   if (costCard) costCard.title = t.cost_note || "";
   // Cost-truth fix — the SAME instance-wide cumulative rollup `GET
-  // /api/facts/ingest-runs` already exposes (`llm_usage_totals`), riding
+  // /api/graph/ingest-runs` already exposes (`llm_usage_totals`), riding
   // on this response too so the summary strip can show it: everything
   // this instance has EVER spent on fact extraction, not just what this
   // page's own (possibly `?active=1`-scoped) rows total.

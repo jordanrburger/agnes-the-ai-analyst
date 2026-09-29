@@ -244,6 +244,8 @@ button.ds-drawer__step:not([disabled]):hover { background: var(--ds-surface-sunk
 }
 .ds-drawer__field input[type="text"],
 .ds-drawer__field input[type="email"],
+.ds-drawer__field input[type="date"],
+.ds-drawer__field input[type="number"],
 .ds-drawer__field textarea {
   width: 100%;
   box-sizing: border-box;

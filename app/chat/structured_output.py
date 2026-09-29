@@ -19,36 +19,66 @@ Callers (`app/api/agent_runtime.py`'s `/responses`, `app/worker/kinds.py`'s
 `_run_agent_response`) are responsible for: appending
 :func:`schema_directive`'s output to the prompt before the run, and calling
 :func:`validate` on the resulting `answer` afterward.
+
+**The schema is the caller's, so it is never evaluated in this process.**
+jsonschema applies a schema's ``pattern`` regexes with Python's ``re`` — which
+holds the GIL for a whole match, so a worker thread does not help — follows its
+``$ref`` chains, and fans out over ``anyOf``: a schema of a couple of kilobytes
+keeps a core busy for hours, and both callers of :func:`validate` sit on the event loop
+or on a job worker. :func:`validate` therefore hands the parsed answer and the
+schema to ``src/schema_evaluation.py`` (the one door every schema someone else wrote
+goes through: a child process killed after a few seconds, with a memory cap), and a
+schema that does not finish, or outgrows the cap, is a verdict, not a stall. An
+evaluator that itself fails (cannot start, crashes, or has no room) is not a verdict
+about the schema at all: it raises :class:`EvaluatorUnavailable`, and the callers answer
+with a retryable service error that keeps the paid answer. It blocks while the child
+runs, so an ``async`` caller awaits :func:`validate_async`, which keeps those waits on
+the pool of its own that ``src/schema_evaluation.py`` owns.
 """
 
 from __future__ import annotations
 
+import asyncio
 import json
+import logging
 import math
-import re
-from typing import Any, Optional, Tuple
+from typing import Any
 
 import jsonschema
 
 from app.chat.sources import strip_block, strip_next_actions_block
+from src.schema_evaluation import EvaluatorUnavailable, evaluate, submit  # noqa: F401 — re-exported, see below
 
-#: Matches a fenced code block anywhere in the text (```json ... ``` or
-#: plain ``` ... ```) — greedy-minimal so the FIRST fenced block wins, which
-#: is what a single-JSON-value answer wrapped once in a fence looks like.
-_FENCE_RE = re.compile(r"```(?:json)?\s*\n?(.*?)```", re.DOTALL | re.IGNORECASE)
+logger = logging.getLogger(__name__)
+
+#: A code fence, opening or closing (```json ... ``` or plain ``` ... ```).
+_FENCE = "```"
 
 
 def _strip_fence(text: str) -> str:
     """Best-effort extraction of the JSON payload from ``text``: if a fenced
-    code block is present anywhere, use its contents; otherwise use the
-    whole (stripped) text as-is. Agents commonly wrap JSON answers in a
-    ```json fence even when instructed to emit raw JSON only — this keeps
-    that common case parseable instead of always failing validation on it.
+    code block is present anywhere, use its contents (the FIRST one wins, which
+    is what a single-JSON-value answer wrapped once in a fence looks like);
+    otherwise use the whole (stripped) text as-is. Agents commonly wrap JSON
+    answers in a ```json fence even when instructed to emit raw JSON only — this
+    keeps that common case parseable instead of always failing validation on it.
+
+    An opening fence that is never closed is not a block. Found with two
+    ``str.find`` calls, not a ``(.*?)`` regex: that pattern is quadratic on exactly
+    that input (an unclosed fence followed by tens of thousands of spaces took
+    seconds), the text is the model's and the caller steers it, and ``re`` holds the
+    GIL, so a thread does not save the event loop (security playbook section 5).
     """
-    match = _FENCE_RE.search(text or "")
-    if match:
-        return match.group(1).strip()
-    return (text or "").strip()
+    text = text or ""
+    opening = text.find(_FENCE)
+    if opening != -1:
+        body_start = opening + len(_FENCE)
+        closing = text.find(_FENCE, body_start)
+        if closing != -1:
+            if text[body_start : body_start + 4].casefold() == "json":
+                body_start += 4
+            return text[body_start:closing].strip()
+    return text.strip()
 
 
 #: An answer nested deeper than this is refused. Real structured answers are a
@@ -98,7 +128,31 @@ def _loads(text: str) -> Any:
     return json.loads(text, parse_constant=_refuse, parse_float=_finite)
 
 
-def validate(answer: str, response_format: Optional[dict]) -> Tuple[bool, Any, Optional[str]]:
+def _evaluation_problem(parsed: Any, schema: Any) -> str | None:
+    """Why ``parsed`` fails ``schema`` (phrased for the caller), or ``None`` when it
+    satisfies it.
+
+    The schema is evaluated by ``src/schema_evaluation.py`` in a child process under a
+    wall-clock bound (see the module docstring). What the child says about the SCHEMA and
+    the answer (it matches, it does not, it is not a valid schema, it cannot be evaluated,
+    it ran too long or used too much memory) comes back as a verdict, phrased here. What
+    goes wrong with the child ITSELF (it cannot start, it exits abnormally after its tries,
+    it is killed, it answers something nobody wrote) raises :class:`EvaluatorUnavailable`
+    out of ``evaluate``: the schema was never evaluated, so there is no verdict to give. It
+    is never a fallback to evaluating in this process either: an unbounded evaluation is
+    exactly what is being avoided.
+    """
+    verdict = evaluate(parsed, schema)
+    if verdict.kind == "ok":
+        return None
+    if verdict.kind == "mismatch":
+        return f"answer does not match schema: {verdict.message}"
+    if verdict.kind == "schema":
+        return f"response_format schema is invalid: {verdict.message}"
+    return f"response_format schema could not be evaluated: {verdict.message}"
+
+
+def validate(answer: str, response_format: dict | None) -> tuple[bool, Any, str | None]:
     """Validate ``answer`` against ``response_format``.
 
     ``response_format`` other than ``{"type": "json_schema", "schema": {...}}``
@@ -130,6 +184,16 @@ def validate(answer: str, response_format: Optional[dict]) -> Tuple[bool, Any, O
     valid JSON". The prompt also tells the model to skip the trailer for a
     machine-readable reply — this is the half that does not depend on the
     model having listened.
+
+    The schema is evaluated out of process, under a wall-clock bound and a memory cap
+    (module docstring): a hostile schema costs one child at most
+    ``schema_evaluation.EVALUATION_TIMEOUT_S`` seconds (and the runner's kill grace,
+    normally nothing). The call blocks that long, which is why an ``async`` caller uses
+    :func:`validate_async`.
+
+    Raises :class:`EvaluatorUnavailable` when the evaluator ITSELF failed. That is not
+    a verdict, and returning one would tell the caller their schema is wrong about a
+    paid answer that was never checked.
     """
     if not response_format or response_format.get("type") != "json_schema":
         return True, None, None
@@ -149,21 +213,38 @@ def validate(answer: str, response_format: Optional[dict]) -> Tuple[bool, Any, O
     if _too_deep(parsed):
         return False, None, f"answer is not valid JSON: nested deeper than {_MAX_ANSWER_DEPTH} levels"
 
-    try:
-        jsonschema.validate(parsed, schema)
-    except jsonschema.ValidationError as exc:
-        return False, None, f"answer does not match schema: {exc.message}"
-    except jsonschema.SchemaError as exc:
-        return False, None, f"response_format schema is invalid: {exc.message}"
-    except Exception as exc:
-        # jsonschema could not evaluate the schema at all — in practice an
-        # unresolvable `$ref`, which it reports with its own wrapped
-        # referencing error. That is the SCHEMA's fault, not the answer's, and
-        # it has to come back as a verdict: letting it escape fails the whole
-        # job with a bare traceback after the turn was already paid for.
-        return False, None, f"response_format schema could not be evaluated: {str(exc)[:300]}"
+    # A schema jsonschema cannot evaluate at all (in practice an unresolvable
+    # `$ref`) is the SCHEMA's fault, not the answer's, and has to come back as a
+    # verdict: letting it escape fails the whole job with a bare traceback after
+    # the turn was already paid for.
+    problem = _evaluation_problem(parsed, schema)
+    if problem is not None:
+        return False, None, problem
 
     return True, parsed, None
+
+
+async def validate_async(answer: str, response_format: dict | None) -> tuple[bool, Any, str | None]:
+    """:func:`validate` for a caller on the event loop.
+
+    It runs on the small pool of its own that ``src/schema_evaluation.py`` owns, never on
+    the loop and never on the loop's default executor: that one is shared with
+    ``/api/health`` and the LLM broker, and a caller who parks every thread of it behind
+    hostile schemas would take those down with it. A request that asks for no schema is
+    passed straight through (the same condition as :func:`validate`) so it never queues
+    behind one that does; two that do queue behind each other once two are running. What
+    THIS holds, running plus waiting, is capped by ``src/schema_evaluation.py``'s own
+    :data:`~src.schema_evaluation._EVALUATION_ADMISSION_LIMIT` — shared with the MCP
+    tool-result check, not counted separately, so a flood of slow checks from either side
+    turns the other away too rather than growing the pool's queue without bound. A burst
+    beyond it raises :class:`EvaluatorUnavailable` out of :func:`~src.schema_evaluation.submit`
+    at once (the worker path calls :func:`validate` directly, under its lane's own
+    concurrency, and is not counted here). The caller's context variables travel with the
+    call, as with ``asyncio.to_thread``.
+    """
+    if not response_format or response_format.get("type") != "json_schema":
+        return True, None, None
+    return await asyncio.wrap_future(submit(validate, answer, response_format))
 
 
 #: Keywords that make a schema depend on a lookup which can fail — jsonschema
@@ -171,8 +252,9 @@ def validate(answer: str, response_format: Optional[dict]) -> Tuple[bool, Any, O
 _REFERENCE_KEYWORDS = ("$ref", "$dynamicRef", "$recursiveRef")
 
 #: Keywords that apply a caller-supplied regex to the model's answer. A regex
-#: cannot be proven linear-time, and ``^(a+)+$`` against a near-match pins the
-#: worker on every tick (security playbook section 5).
+#: cannot be proven linear-time, and ``^(a+)+$`` against a near-match only ends
+#: when :func:`validate` cuts it off at the evaluation bound — a paid turn
+#: spent on a timed-out verdict at every tick (security playbook section 5).
 _REGEX_KEYWORDS = ("pattern", "patternProperties")
 
 #: The ONLY keywords whose value holds subschemas. jsonschema ignores every
@@ -206,15 +288,39 @@ _SUBSCHEMA_MAP_KEYWORDS = frozenset(
 #: payload, so an oversized one is itself a recurring cost.
 _MAX_SCHEDULED_SCHEMA_CHARS = 20_000
 
+#: Refused for a scheduled schema, wherever it appears. Draft 3's ``extends``, ``disallow`` and
+#: schema-valued ``type`` hold subschemas that :func:`_schema_problem` does not read, so a regex or
+#: a reference could sit in one unseen. jsonschema re-selects the dialect for EVERY subschema from
+#: its own ``$schema``, so a draft-3 node can hide under a schema that is not draft 3 itself. Draft 3
+#: is long obsolete; refusing it is cheaper than reading it.
+_DRAFT3_PROBLEM = (
+    "declares JSON Schema draft 3, which a scheduled schema may not "
+    "(its extends, disallow and type hold schemas this check does not read)"
+)
 
-def _schema_problem(schema: Any) -> Optional[str]:
+
+def _selects_draft3(schema: dict[str, Any]) -> bool:
+    """Whether jsonschema will evaluate THIS (sub)schema as draft 3: its own ``$schema`` says
+    so. It asks jsonschema which dialect a ``$schema`` names, so the answer cannot drift from
+    what evaluation does (an unknown or missing one falls to the default, which is not draft 3)."""
+    return (
+        isinstance(schema.get("$schema"), str)
+        and jsonschema.validators.validator_for(schema, default=jsonschema.Draft202012Validator)
+        is jsonschema.Draft3Validator
+    )
+
+
+def _schema_problem(schema: Any) -> str | None:
     """The first thing in the (sub)schema ``schema`` that a scheduled schema may
-    not carry — a reference keyword, or a regex — or ``None``. Each only bites
-    when an answer reaches it, after the turn was paid for, on every tick.
-    Descends only through the keywords that hold subschemas, so property names
-    and annotation or extension data are never mistaken for keywords."""
+    not carry — a reference keyword, a regex, or a draft-3 dialect — or ``None``.
+    Each only bites when an answer reaches it, after the turn was paid for, on
+    every tick. Descends only through the keywords that hold subschemas, so
+    property names and annotation or extension data are never mistaken for
+    keywords."""
     if not isinstance(schema, dict):
         return None
+    if _selects_draft3(schema):
+        return _DRAFT3_PROBLEM
     for keyword in _REFERENCE_KEYWORDS:
         if isinstance(schema.get(keyword), str):
             return f"uses {keyword}, which a scheduled schema may not (inline the definition instead)"
@@ -239,7 +345,7 @@ def _schema_problem(schema: Any) -> Optional[str]:
     return None
 
 
-def response_format_error(response_format: Optional[dict]) -> Optional[str]:
+def response_format_error(response_format: dict | None) -> str | None:
     """Why ``response_format`` cannot be honoured, or ``None`` when it can.
 
     :func:`validate` is deliberately lenient: anything but a ``json_schema``
@@ -257,9 +363,13 @@ def response_format_error(response_format: Optional[dict]) -> Optional[str]:
     and a scheduled schema is small enough to inline), a regex
     (``pattern``/``patternProperties``: applied to the model's answer on every
     tick it cannot be proven linear-time, and one pathological pattern against
-    a near-match pins the worker — the security playbook's rule on regexes
-    over untrusted text), and a schema so large that repeating it in every
-    prompt is itself the cost.
+    a near-match ends only when :func:`validate` cuts the evaluation off — a paid
+    turn spent on a timed-out verdict at every tick), and a schema so large that
+    repeating it in every prompt is itself the cost. A schema that declares draft 3, at
+    any depth, is refused as well: its ``extends``, ``disallow`` and ``type`` hold
+    subschemas the walk above does not read, so a regex or a reference could sit in one
+    unseen, and jsonschema re-selects the dialect for every subschema from its own
+    ``$schema``.
     """
     if response_format is None:
         return None

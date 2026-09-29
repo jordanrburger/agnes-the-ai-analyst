@@ -21,6 +21,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/activity": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Activity Alias
+         * @description ``/activity`` → ``/me/activity`` — a plain alias for whoever types the
+         *     rail's label rather than following its link, in EITHER
+         *     `named_browse_destinations` state (design doc §3.6). The route stays
+         *     distinct from `/me/stats` (a legacy rename, 301) because this one is not
+         *     correcting an old URL, only meeting a guess; 302 either way, so it is
+         *     never cached against a page this module might one day want to render at
+         *     this path instead.
+         *
+         *     Deliberately NOT `/activity-center`: that path is a permanently-cached
+         *     308 to `/admin/activity` (see that route's own docstring) and repointing
+         *     it would strand everyone who has ever followed it — this is a new path
+         *     precisely to avoid touching that one.
+         */
+        get: operations["activity_alias_activity_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/activity-center": {
         parameters: {
             query?: never;
@@ -619,6 +650,14 @@ export interface paths {
          *     a grant is a PERMISSION, and the data only lands once `agnes pull` runs.
          *     ``users.last_pull_at`` (stamped by app/api/sync.py on every human pull) is
          *     what turns "shared with 14 people" into "11 of them actually have it".
+         *
+         *     The computation itself lives in
+         *     `app.services.package_overview.build_package_overview` — the same
+         *     function `GET /api/admin/data-packages/{pkg_id}/overview` calls — so the
+         *     two surfaces can never drift. This handler only resolves the query
+         *     string, 404s on a missing package, and maps the typed result back onto
+         *     the template's existing context keys (`pkg`, `preview_ctx`, `group_ctx`,
+         *     …) so the Jinja template itself needed no change.
          */
         get: operations["admin_package_detail_admin_data_packages__package_id__get"];
         put?: never;
@@ -917,13 +956,15 @@ export interface paths {
          *     reporting design, pulled forward on its own (see ``/me/issues`` above and
          *     docs/superpowers/specs/2026-09-09-issue-reporting-step1-design.md).
          *
-         *     Same static-shell shape as ``/me/issues``: list, filter, detail, reply
-         *     and resolve all run against the EXISTING JSON API (``GET
-         *     /api/admin/issues``, ``GET /api/issues/{id}``, ``POST
-         *     /api/issues/{id}/comments``, ``POST /api/admin/issues/{id}/resolve``) via
-         *     ``issue_pages.js`` in its admin mode — no new REST surface. Same
-         *     Postgres-only gate as ``/me/issues``: a DuckDB-backed instance redirects
-         *     home rather than rendering a queue that would 501 on load.
+         *     Same static-shell shape as ``/me/issues``: list, filter, detail, reply,
+         *     resolve and clearing a report's external-tracker link all run against the
+         *     EXISTING JSON API (``GET /api/admin/issues``, ``GET /api/issues/{id}``,
+         *     ``POST /api/issues/{id}/comments``, ``POST
+         *     /api/admin/issues/{id}/resolve``, ``POST
+         *     /api/admin/issues/{id}/unlink-external``) via ``issue_pages.js`` in its
+         *     admin mode — no new REST surface. Same Postgres-only gate as
+         *     ``/me/issues``: a DuckDB-backed instance redirects home rather than
+         *     rendering a queue that would 501 on load.
          */
         get: operations["admin_issues_page_admin_issues_get"];
         put?: never;
@@ -2208,6 +2249,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/agents/prompt-bindings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Agent Prompt Bindings
+         * @description Every live agent on the instance with its prompt-binding state — the
+         *     admin inventory behind the /admin/prompts "Agent prompts" card.
+         *
+         *     Registered BEFORE the dynamic ``/{agent_id}/prompt-binding`` route is not
+         *     required (the literal segment differs in POSITION, not just value, so no
+         *     ambiguity exists), but the read is deliberately batched: ONE
+         *     ``list_for_admin`` plus ONE ``list_bound``, never a per-agent lookup.
+         *     ``list_for_admin`` already excludes soft-deleted and ``scratch`` preview
+         *     rows, which are exactly the rows that must not be bindable.
+         *
+         *     ``iwt_configured`` lets the page disable binding controls wholesale
+         *     rather than letting every row fail its own 409.
+         */
+        get: operations["list_agent_prompt_bindings_api_admin_agents_prompt_bindings_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/agents/{agent_id}": {
         parameters: {
             query?: never;
@@ -2223,6 +2295,47 @@ export interface paths {
          * @description The owner's delete, performed by an admin — same cascade, own audit action.
          */
         delete: operations["admin_delete_agent_api_admin_agents__agent_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/agents/{agent_id}/prompt-binding": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Agent Prompt Binding
+         * @description Report an agent's prompt binding. An unbound agent is reported as
+         *     ``editor`` rather than 404 — "no binding" is a normal state, not a missing
+         *     resource. ``RequiresPostgresBackend`` is deliberately NOT caught: the
+         *     app-wide handler turns it into a typed 501.
+         *
+         *     An UNKNOWN agent is a 404 rather than a phantom ``editor`` row — all
+         *     three routes agree on what an agent id has to be, so a typo cannot read
+         *     back as a plausible answer.
+         */
+        get: operations["get_agent_prompt_binding_api_admin_agents__agent_id__prompt_binding_get"];
+        /** Bind Agent Prompt */
+        put: operations["bind_agent_prompt_api_admin_agents__agent_id__prompt_binding_put"];
+        post?: never;
+        /**
+         * Unbind Agent Prompt
+         * @description Return the agent to editor mode.
+         *
+         *     Idempotent for a LIVE agent — unbinding one that is not bound is a 204,
+         *     not a 404, so the admin card never has to know the current state to
+         *     clear it. An agent that does not exist is still a 404: auditing a no-op
+         *     unbind against a typo'd id is noise in the trail, and the three routes
+         *     should not disagree about what an agent id is.
+         *
+         *     (The delete cascade reaps a deleted agent's row through the repository
+         *     directly, not this route, so 404ing here strands nothing.)
+         */
+        delete: operations["unbind_agent_prompt_api_admin_agents__agent_id__prompt_binding_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -2272,6 +2385,270 @@ export interface paths {
          *     already running.
          */
         post: operations["migrate_analytics_backend_api_admin_analytics_migrate_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/code-review/models": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Code Review Models
+         * @description ``{provider, default_model, current_model, models: [{id, label}],
+         *     source}`` — live from the provider where it can list its models,
+         *     otherwise (Vertex, or a failed listing) ``source: "curated"``.
+         */
+        get: operations["code_review_models_api_admin_artifacts_code_review_models_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/code-review/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Code Review Model
+         * @description One tiny real call with ``model`` (empty = the AI settings' model)
+         *     through the review's own client path. Always ``200``; ``ok`` and a
+         *     plain-language ``detail`` say how it went.
+         */
+        post: operations["test_code_review_model_api_admin_artifacts_code_review_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/gc": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Trigger Artifacts Gc
+         * @description Enqueue the three artifacts GC job kinds.
+         *
+         *     Self-gates on ``artifacts.enabled``: when the feature switch is off
+         *     this is a no-op 200 rather than queuing jobs nothing will ever look at
+         *     (or, on an instance with no artifacts bucket configured at all, jobs
+         *     that would just fail every retry — see ``src.artifacts.store
+         *     .artifacts_object_store``'s ``ArtifactsStoreUnavailable``). The
+         *     daily scheduler tuple hits this same route, so the self-gate also keeps
+         *     a disabled instance's scheduler quiet without a separate check there.
+         *
+         *     Returns ``{"status": "queued", "jobs": {<kind>: <job_id>, ...}}`` on a
+         *     fresh enqueue (idempotency-keyed per kind+day, so a burst of manual
+         *     triggers on the same day coalesces rather than piling up duplicate
+         *     sweeps), or ``{"status": "skipped", "reason": "artifacts_disabled"}``
+         *     when the switch is off.
+         */
+        post: operations["trigger_artifacts_gc_api_admin_artifacts_gc_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/summaries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Summaries Settings
+         * @description The automatic-summary switch and the model it would use — provider,
+         *     model name and (for an OpenAI-compatible server) its host; never a key.
+         */
+        get: operations["get_summaries_settings_api_admin_artifacts_summaries_get"];
+        /**
+         * Put Summaries Settings
+         * @description Turn automatic summaries on or off (`artifacts.summaries.llm_enabled`
+         *     in the writable overlay). Live: the publish path and the job read the
+         *     switch per call. ``409 field_locked_by_deployment`` when an env var pins it.
+         */
+        put: operations["put_summaries_settings_api_admin_artifacts_summaries_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/usage": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Artifacts Usage
+         * @description Stored bytes and version counts per owner and for the instance (spec
+         *     §16) — the visibility that replaced byte quotas. ``bucket`` is best-effort:
+         *     an unconfigured object store reports ``bucket: null`` rather than failing
+         *     the whole read (the numbers still come from Postgres, independent of the
+         *     bucket connecting).
+         */
+        get: operations["artifacts_usage_api_admin_artifacts_usage_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/usage-telemetry/headers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Telemetry Headers
+         * @description Presence only — never a value.
+         */
+        get: operations["get_telemetry_headers_api_admin_artifacts_usage_telemetry_headers_get"];
+        /**
+         * Set Telemetry Headers
+         * @description Store (or rotate) the vault row. Write-only — ``value`` is never
+         *     echoed back or logged.
+         *
+         *     Parsed and validated BEFORE storing (``src.artifacts.usage_telemetry.
+         *     validate_headers``): a non-token key, or a key/value containing a
+         *     control character (CR, LF, NUL, ...) — e.g. a pasted ``%0D%0A`` that
+         *     ``parse_otlp_headers`` decodes back to a real CRLF — is refused with a
+         *     generic 422 rather than ever being stored. See
+         *     ``src/artifacts/usage_telemetry.py``'s module docstring for why: an
+         *     unsafe value stored here would otherwise resurface, quoted verbatim by
+         *     the underlying HTTP client's own error, in ``/test``'s response,
+         *     ``/status``'s ``last_error`` and the admin page.
+         */
+        put: operations["set_telemetry_headers_api_admin_artifacts_usage_telemetry_headers_put"];
+        post?: never;
+        /** Delete Telemetry Headers */
+        delete: operations["delete_telemetry_headers_api_admin_artifacts_usage_telemetry_headers_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/usage-telemetry/status": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Telemetry Status
+         * @description Delivery health: whether the feature is on, the endpoint's host
+         *     (never the full URL — a query string on a collector URL could carry a
+         *     token), whether auth headers are set, and the outbox/state numbers.
+         */
+        get: operations["telemetry_status_api_admin_artifacts_usage_telemetry_status_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/usage-telemetry/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Telemetry Test
+         * @description Send ONE synthetic OTLP record now and report how the receiver took
+         *     it — ``200`` whether or not the receiver accepted it, mirroring
+         *     ``ArtifactsService.send_test_webhook``'s contract (the result IS the
+         *     answer, never an API error). A passing test clears any recorded
+         *     delivery error and un-pauses the flush worker (Task 5).
+         */
+        post: operations["send_telemetry_test_api_admin_artifacts_usage_telemetry_test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/{artifact_id}/code-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Decide Code Review
+         * @description An admin's decision on ONE version's viewer data (the head by
+         *     default): ``approve`` releases it despite the security review ("approve
+         *     anyway" — also the only way to release a version when no model is
+         *     configured or the check is off), ``revoke`` holds it again. Bound to the
+         *     version's content; a reason is required and stored on the version. The
+         *     version's publisher must still be an approved live-data author for data
+         *     to flow — that rule is not overridden here.
+         */
+        post: operations["decide_code_review_api_admin_artifacts__artifact_id__code_review_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/artifacts/{artifact_id}/transfer-ownership": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Transfer Ownership
+         * @description Hand an artifact to another user (spec §1 API, Ownership transfer).
+         *
+         *     Serialised with sharing on the artifact's reach lock, and the row is
+         *     re-read under it — so a share that was authorised against the old owner
+         *     and a transfer can never interleave. Grants survive; the new owner's own
+         *     direct grant is dropped (ownership supersedes it), the live-data audience
+         *     is re-validated for the new owner, and ``share_generation`` moves in the
+         *     same transaction so no data token minted under the old owner outlives it.
+         */
+        post: operations["transfer_ownership_api_admin_artifacts__artifact_id__transfer_ownership_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -2603,6 +2980,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/data-packages/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Data Packages Overview
+         * @description Typed read model for the admin index — every Data Package and Memory
+         *     Domain with its sharing, plus the distributable tables no package carries.
+         *     The exact computation /admin/data-packages renders, as JSON.
+         *
+         *     Declared ahead of ``GET /{pkg_id}`` so the literal segment is never read
+         *     as a package id.
+         */
+        get: operations["get_data_packages_overview_api_admin_data_packages_overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/data-packages/{pkg_id}": {
         parameters: {
             query?: never;
@@ -2630,6 +3032,32 @@ export interface paths {
          *     available via ``repo.hard_delete`` but not currently exposed.
          */
         delete: operations["delete_data_package_api_admin_data_packages__pkg_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/data-packages/{pkg_id}/overview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Data Package Overview
+         * @description Typed read model for ONE package — the exact computation
+         *     /admin/data-packages/{pkg_id} renders, as JSON.
+         *
+         *     Declared ahead of ``GET /{pkg_id}`` so the more specific path always
+         *     wins; FastAPI's own routing already only matches a single unslashed
+         *     segment against ``{pkg_id}``, but a suffix route stays above its
+         *     single-segment sibling as the readable, order-independent choice.
+         */
+        get: operations["get_data_package_overview_api_admin_data_packages__pkg_id__overview_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -2932,6 +3360,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/design-systems/import-examples": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Import Example Design Systems
+         * @description Create the starter design systems an instance ships with (spec §12).
+         *
+         *     Idempotent by slug: a slug that already exists is reported under
+         *     ``skipped`` and is never touched — re-running this after adding an
+         *     eleventh example imports only the new one, and it can never overwrite a
+         *     design system somebody has since edited or pushed versions onto.
+         *
+         *     Each created row also gets its bundle as version 1, which is what makes
+         *     it usable from the "New artifact" dialog immediately (a design system
+         *     with no version has nothing to render against).
+         */
+        post: operations["import_example_design_systems_api_admin_design_systems_import_examples_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/discover-and-register": {
         parameters: {
             query?: never;
@@ -3057,29 +3514,6 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/admin/facts/stats/rebuild": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Facts Stats Rebuild
-         * @description Recompute the collection-stats summary from `claims` — bounded PER
-         *     COLLECTION (see `FactsPgRepository.rebuild_collection_stats`'s
-         *     docstring), so this is safe to run on a live, multi-million-claim
-         *     instance. Response: ``{"collections_rebuilt": n}``.
-         */
-        post: operations["facts_stats_rebuild_api_admin_facts_stats_rebuild_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
     "/api/admin/grants": {
         parameters: {
             query?: never;
@@ -3172,6 +3606,29 @@ export interface paths {
         post?: never;
         /** Delete Grant */
         delete: operations["delete_grant_api_admin_grants__grant_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/graph/stats/rebuild": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Facts Stats Rebuild
+         * @description Recompute the collection-stats summary from `claims` — bounded PER
+         *     COLLECTION (see `GraphPgRepository.rebuild_collection_stats`'s
+         *     docstring), so this is safe to run on a live, multi-million-claim
+         *     instance. Response: ``{"collections_rebuilt": n}``.
+         */
+        post: operations["facts_stats_rebuild_api_admin_graph_stats_rebuild_post"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3520,9 +3977,15 @@ export interface paths {
          *     re-asserts ownership on its next push, so an unnecessary unlink undoes
          *     itself — which is also why this is safe to offer at all.
          *
-         *     **No web button, deliberately.** ``/admin/issues`` names this command in
-         *     the banner instead: a button next to Resolve would make an act that
-         *     hands status back a convenience click.
+         *     **``/admin/issues`` offers this, and the ``reason`` is what keeps it
+         *     deliberate** — the page's Clear button ships disabled, prefills nothing,
+         *     and arms only from what an admin has typed. The banner named the CLI
+         *     command instead until a permanently-stamped report needed releasing from
+         *     the web. Such a report usually still resolves locally (``resolve()``
+         *     guards on ``external_key``, and ``mark_external_error`` will not stamp a
+         *     row that has one) — but nothing else puts it back in the send queue once
+         *     the cause is fixed, and an inbound push can COALESCE a key onto a parked
+         *     row without clearing the stamp, after which Resolve refuses it too.
          *
          *     ``404`` when there is no such report, ``409 not_externally_managed``
          *     when nothing was linked — never a silent 200, which would put an audit
@@ -4786,6 +5249,94 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/processes/restart": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Request Restart
+         * @description Ask every process serving ``target`` to restart itself.
+         *
+         *     Answers at once; each targeted process restarts within about ten
+         *     seconds (the scheduler within one tick) through its normal graceful
+         *     shutdown. ``429 restart_cooldown`` when the same target was requested in
+         *     the last two minutes.
+         */
+        post: operations["request_restart_api_admin_processes_restart_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/processes/restart-signal": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Restart Signal
+         * @description The scheduler's poll: the newest request for ``target`` after
+         *     ``after`` (its baseline), plus the newest id overall for a first
+         *     baseline.
+         */
+        get: operations["restart_signal_api_admin_processes_restart_signal_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/processes/restarts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Restarts
+         * @description Recent restart requests with each process's answer, newest first.
+         */
+        get: operations["list_restarts_api_admin_processes_restarts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/processes/restarts/{request_id}/ack": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ack Restart
+         * @description Record a process's answer to a request (used by the scheduler, which
+         *     has no database connection of its own).
+         */
+        post: operations["ack_restart_api_admin_processes_restarts__request_id__ack_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/prompts/iwt-files": {
         parameters: {
             query?: never;
@@ -5827,15 +6378,18 @@ export interface paths {
         /**
          * Run Retention Prune
          * @description Trigger the opt-in retention sweep for ``sync_history``,
-         *     ``llm_usage``, ``agent_scope_snapshots``, and ``llm_calls``.
+         *     ``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``, and
+         *     ``web_journeys``.
          *
          *     Wraps :func:`src.audit_retention.run_retention_sweep`. The scheduler
          *     service hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as
          *     ``run-audit-prune``); admins can also run it on demand.
          *
          *     Every trail's window comes from ``retention.<trail>_days`` in
-         *     ``instance.yaml`` and defaults to 0 (keep forever) — nothing is pruned
-         *     until an admin explicitly sets a window. ``audit_log`` has its own
+         *     ``instance.yaml``. It defaults to 0 (keep forever) — nothing is pruned
+         *     until an admin explicitly sets a window — except ``web_journeys``, which
+         *     defaults to 90 days: its rows hold only timings, never content or a
+         *     user id, so a bounded default is the safer one. ``audit_log`` has its own
          *     standalone job (``run-audit-prune`` above, unchanged); ``usage_events``
          *     keeps its own standalone job (``POST /api/admin/telemetry/prune``) — see
          *     ``src/audit_retention.py``'s module docstring for why those two aren't
@@ -6711,6 +7265,29 @@ export interface paths {
         patch: operations["update_service_account_api_admin_service_accounts__service_account_id__patch"];
         trace?: never;
     };
+    "/api/admin/service-accounts/{service_account_id}/artifact-audience": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Service Account Artifact Audience */
+        get: operations["get_service_account_artifact_audience_api_admin_service_accounts__service_account_id__artifact_audience_get"];
+        /**
+         * Set Service Account Artifact Audience
+         * @description Name the groups this service account may serve artifact live data to
+         *     (Task 4, spec §2.1/§2.3) — what an artifact's ``shared`` data-mode
+         *     setting and the sharing API's audience rule both check against.
+         */
+        put: operations["set_service_account_artifact_audience_api_admin_service_accounts__service_account_id__artifact_audience_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/service-accounts/{service_account_id}/tokens": {
         parameters: {
             query?: never;
@@ -6929,6 +7506,80 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/session-analysis/topics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Topics
+         * @description Active clustering run, its topics, drift, and the pending-embedding backlog.
+         *
+         *     Answers with ``available: false`` and zeroed fields rather than an error
+         *     whenever clustering can't run right now — same empty-state convention as
+         *     ``/summary`` above — and separately, an ``available: true`` empty state
+         *     (``topics: []``) when clustering is on but no run has completed yet.
+         */
+        get: operations["get_topics_api_admin_session_analysis_topics_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/topics/refit": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refit Topics
+         * @description Enqueue a fit under the SAME fixed key the assign job uses.
+         *
+         *     Sharing the key means clicking this during an automatic fit joins that
+         *     run rather than racing a second KMeans over the same corpus — the jobs
+         *     table's partial unique index covers status IN ('queued', 'running'). No
+         *     manual audit write here: the route is declared in ``src.audit_posture``
+         *     under the real action ``session_topics_refit``, so
+         *     ``AuditFallbackMiddleware`` writes it on the handler's behalf, exactly
+         *     as the sibling ``/run`` endpoint above already relies on for
+         *     ``session_analysis.run``.
+         */
+        post: operations["refit_topics_api_admin_session_analysis_topics_refit_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/session-analysis/topics/{topic_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Topic Conversations
+         * @description Members of one topic, most representative (nearest centroid) first.
+         */
+        get: operations["get_topic_conversations_api_admin_session_analysis_topics__topic_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/sessions/facets": {
         parameters: {
             query?: never;
@@ -6936,7 +7587,12 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** Facets */
+        /**
+         * Facets
+         * @description Dropdown options for the listing — windowed on the listing's OWN
+         *     anchor (arrival by default), so a value can never be missing from a
+         *     dropdown while its sessions are in the table below it.
+         */
         get: operations["facets_api_admin_sessions_facets_get"];
         put?: never;
         post?: never;
@@ -6975,6 +7631,131 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/sessions/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search Sessions
+         * @description Find sessions by what they were ABOUT, not just who ran them.
+         *
+         *     The listing's own `q` matches ids and filenames, which nobody knows by
+         *     heart. This one also reads the transcripts — on demand, never indexed,
+         *     so no conversation text is copied into app-state — for the sessions the
+         *     operator has already narrowed to with the filters they can see.
+         *
+         *     The budget is finite and the answer says so. `search.complete` is false
+         *     whenever a cap stopped the scan, `search.scanned` and `search.candidates`
+         *     say how much of the window was actually read, and `search.stopped` names
+         *     the cap that bit. Without that, a window too large to read looks exactly
+         *     like a window with nothing in it.
+         */
+        get: operations["search_sessions_api_admin_sessions_search_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/sessions/views": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Views
+         * @description This caller's saved filter sets, by name.
+         *
+         *     `session_saved_views` is Postgres-only (A3), so a DuckDB-backed instance
+         *     answers the typed `501` and the page hides the control — the same way it
+         *     hides the annotation filters it cannot serve.
+         */
+        get: operations["list_views_api_admin_sessions_views_get"];
+        put?: never;
+        /**
+         * Save View
+         * @description Save the current filter set under a name, replacing one of the same name.
+         *
+         *     Saving over a name is deliberate: the operator who types a name they
+         *     already used means "make this the view I meant", and a second `Failed`
+         *     the dropdown cannot tell apart would be worse than an overwrite.
+         */
+        post: operations["save_view_api_admin_sessions_views_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/sessions/views/{view_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete View
+         * @description Drop one of this caller's saved views.
+         */
+        delete: operations["delete_view_api_admin_sessions_views__view_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/sessions/{username}/{session_file}/annotation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Put Annotation
+         * @description Set what a human thinks of this session. Partial by design.
+         *
+         *     Only the fields present in the body are written: rating a session must
+         *     not silently drop the tags somebody else put there. `null` is a value —
+         *     it CLEARS that field — which is why "absent" and "null" cannot mean the
+         *     same thing here.
+         *
+         *     `session_annotations` is Postgres-only (A3); on the frozen DuckDB
+         *     backend this answers the typed `501` rather than pretending to store
+         *     something.
+         */
+        put: operations["put_annotation_api_admin_sessions__username___session_file__annotation_put"];
+        post?: never;
+        /**
+         * Delete Annotation
+         * @description Remove the annotation entirely — not the same as clearing its fields.
+         *
+         *     A row with every field empty still says "somebody looked at this and
+         *     decided nothing"; deleting it says nobody has been here.
+         *
+         *     Takes the same optional version assertion the write does, for the same
+         *     reason: a dialog opened before somebody else wrote should not be able
+         *     to delete what they wrote. A caller that asserts nothing still deletes
+         *     unconditionally — `agnes admin sessions annotate --remove` is a
+         *     deliberate act, not a stale form.
+         */
+        delete: operations["delete_annotation_api_admin_sessions__username___session_file__annotation_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -7414,7 +8195,7 @@ export interface paths {
          *
          *     * every row carrying a ``corpus_id`` for a source collection
          *       (``corpus_files``, ``corpus_chunks``, ``corpus_file_sources``,
-         *       ``corpus_file_events``, ``claims``, ``fact_alias_sources``) is
+         *       ``corpus_file_events``, ``claims``, ``node_alias_sources``) is
          *       re-pointed to the target, in ONE transaction
          *       (:class:`src.repositories.sharepoint_collection_consolidation_pg.
          *       SharePointCollectionConsolidationPgRepository`);
@@ -8105,7 +8886,7 @@ export interface paths {
          *     gate below (same ordering as :func:`trigger_extraction`). Then refuses
          *     cleanly — never a job that fails later in a worker — with ``409
          *     facts_extraction_disabled`` when either of the stage's two switches
-         *     (``extraction.facts.enabled``, ``facts.enabled``) is off; see
+         *     (``extraction.facts.enabled``, ``graph.enabled``) is off; see
          *     :func:`_facts_extraction_readiness`.
          *
          *     Deduped on the STABLE per-connection (or per-partition, TCRD-296 gap
@@ -8139,14 +8920,14 @@ export interface paths {
         };
         /**
          * Facts Graph Counts
-         * @description Fact/edge counts across this connection's OWN confirmed scopes (spec
+         * @description Node/edge counts across this connection's OWN confirmed scopes (spec
          *     §13.2's "Facts → graph" pipeline-strip cell) — a LAZY sibling of
          *     ``GET .../scopes``, fetched by the source card after it paints rather
          *     than computed as part of ``/admin/data-sources`` itself (perf
          *     follow-up, 2026-09-03 live finding).
          *
          *     Production incident, same day, immediately after the fix above shipped:
-         *     ``facts_repo().count_visible_facts_for_collections``/``count_visible_
+         *     ``graph_repo().count_visible_nodes_for_collections``/``count_visible_
          *     edges_for_collections`` are correct and deliberately per-collection —
          *     each is one query PER corpus_id, because the caller's own readable set
          *     is resolved once but the count itself is a genuinely separate,
@@ -8161,7 +8942,7 @@ export interface paths {
          *     `tests/test_admin_sharepoint.py::TestFactsGraphCountsDoesNotBlockThe
          *     EventLoop`, which keeps a slow repo call from delaying a concurrent
          *     `/healthz` — that dispatch was always correct; the query cost itself
-         *     was not survivable). Replaced with ``facts_repo().approximate_counts_
+         *     was not survivable). Replaced with ``graph_repo().approximate_counts_
          *     for_collections`` — one flat, indexed `GROUP BY` over `claims`, no
          *     per-caller visibility resolution, capped at a 5s `statement_timeout` so
          *     a pathological corpus_id list fails fast instead of repeating the
@@ -8172,7 +8953,7 @@ export interface paths {
          *
          *     Plain ``def`` (zero ``await``s): blocking, synchronous, PG-only I/O
          *     (Tier-1 convention, ``tests/test_event_loop_offload_guard.py``) — a
-         *     DuckDB-backed instance gets the typed ``501`` from ``facts_repo()`` via
+         *     DuckDB-backed instance gets the typed ``501`` from ``graph_repo()`` via
          *     the app-wide handler in ``app/main.py``, same as every other route that
          *     reaches an A3-ratchet PG-only repo.
          */
@@ -9196,11 +9977,11 @@ export interface paths {
          *     ``estimated_cost_usd``/``cost_status``/``cost_models``/``token_totals``
          *     on each row (cost-truth fix) come from :func:`_fleet_row_cost`, which
          *     combines the crawl run's own inline usage with this connection's
-         *     attributable slice of ``facts_ingest_runs`` — the SEPARATE ledger a
+         *     attributable slice of ``graph_ingest_runs`` — the SEPARATE ledger a
          *     standalone ``sharepoint-facts-extraction`` job writes to instead of the
          *     crawl's own row. That per-connection slice is resolved by ONE batched
-         *     call, :meth:`~src.repositories.facts_ingest_runs_pg
-         *     .FactsIngestRunsPgRepository.llm_usage_rollup_by_corpus_ids`, across
+         *     call, :meth:`~src.repositories.graph_ingest_runs_pg
+         *     .GraphIngestRunsPgRepository.llm_usage_rollup_by_corpus_ids`, across
          *     every connection this page is about to render — never one round trip
          *     per row, same discipline as ``children_for`` above — keyed by each
          *     connection's own scope collections
@@ -9224,7 +10005,7 @@ export interface paths {
          *     ``estimated_cost_usd`` — that would count a shared collection's run
          *     once per connection that can see it. It is each row's own crawl-run
          *     cost (never shared — one ``extraction_runs`` row belongs to exactly one
-         *     connection) plus the ``facts_ingest_runs`` ledger cost, de-duplicated
+         *     connection) plus the ``graph_ingest_runs`` ledger cost, de-duplicated
          *     by run id ONCE across every connection this page renders
          *     (``run_owner_connections``/``unique_facts_run_cost_by_id``, built from
          *     the SAME batched lookup, no second query). ``totals.cost_note`` states
@@ -9233,9 +10014,9 @@ export interface paths {
          *     "coverage, not a lie" reasoning :meth:`llm_usage_rollup` documents.
          *
          *     ``llm_usage_totals`` (top-level, cost-truth fix) is the SAME
-         *     instance-wide cumulative rollup ``GET /api/facts/ingest-runs`` already
-         *     returns (:meth:`FactsIngestRunsPgRepository.llm_usage_rollup`) — every
-         *     ``facts_ingest_runs`` row this instance has EVER persisted, not scoped
+         *     instance-wide cumulative rollup ``GET /api/graph/ingest-runs`` already
+         *     returns (:meth:`GraphIngestRunsPgRepository.llm_usage_rollup`) — every
+         *     ``graph_ingest_runs`` row this instance has EVER persisted, not scoped
          *     to the connections rendered on this page. Distinct on purpose from
          *     ``totals`` (this page's own per-page aggregate): an operator must be
          *     able to tell "what this page shows" from "everything this instance has
@@ -9310,10 +10091,23 @@ export interface paths {
          *        the per-item state on disk is durable as of the last checkpoint
          *        regardless of how the run ended.
          *
-         *     ``404 run_not_found`` for an unknown run id. ``409 run_not_active`` when
-         *     the run's STORED status is not ``running`` — a finished run (including
-         *     one already cancelled) is not cancellable again; the caller sees the
-         *     current state in the error body rather than a silent no-op. Returns
+         *     4. Before step 3 closes the row — for a top-level run (sharded or still
+         *        planning) — every queued/running
+         *        ``corpus-extraction-shard`` job naming it is force-finalized too and its
+         *        still-running child rows closed
+         *        (:func:`connectors.sharepoint.crawler.cancel_shard_children`, #2954) — a
+         *        shard stuck in one file otherwise keeps every later trigger refused.
+         *
+         *     ``404 run_not_found`` for an unknown run id. ``503
+         *     shard_cancel_incomplete`` when a shard job could not be cancelled: the
+         *     parent is left ``running`` so a repeat can finish the job. A run whose
+         *     STORED status is no longer ``running`` but that still owns live shard
+         *     jobs (a repeat after that 503, once the planner closed the parent on the
+         *     stop flag) has them swept and answers ``200`` (or ``503`` again).
+         *     ``409 run_not_active`` only when the run is closed AND nothing is left
+         *     to sweep — a finished run (including one already cancelled) is not
+         *     cancellable again; the caller sees the current state in the error body
+         *     rather than a silent no-op. Returns
          *     ``{connection_id, ...}`` where the rest is the run's new projection
          *     (:func:`_run_out`), the same shape every other run read in this module
          *     returns, so the caller can repaint immediately without a second fetch.
@@ -10166,6 +10960,65 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/support-secrets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Support Secrets
+         * @description Presence/source status for the two support secrets. Never a value.
+         *
+         *     ``usable`` is whether the resolved value clears the length floor: an
+         *     environment value shorter than it reports ``source: env`` and
+         *     ``usable: false``, which is the state an operator otherwise cannot see.
+         *     A vault row that cannot be decrypted reports ``source: vault``,
+         *     ``usable: false``.
+         */
+        get: operations["list_support_secrets_api_admin_support_secrets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/support-secrets/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Support Secret
+         * @description Store (or rotate) the vault secret for ``name``. Write-only.
+         *
+         *     The value is stripped, as the resolver strips it, and refused under
+         *     :data:`support_config.MIN_SECRET_LENGTH`: stored, it would read as unset
+         *     and switch the feature off without a word, which is worse than a 400.
+         *
+         *     Under an environment override the value is still stored, so an operator
+         *     can stage it before removing the variable and the mirror never goes
+         *     without a credential in between. The answer says so: ``active: false``,
+         *     ``source: env``. Storing is not a rotation until that variable is gone.
+         */
+        put: operations["set_support_secret_api_admin_support_secrets__name__put"];
+        post?: never;
+        /**
+         * Delete Support Secret
+         * @description Drop the vault row for ``name``. Resolution falls back to env / unset.
+         */
+        delete: operations["delete_support_secret_api_admin_support_secrets__name__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/telemetry/ask": {
         parameters: {
             query?: never;
@@ -10535,6 +11388,31 @@ export interface paths {
          *       remote/local split). See UsageRepository.summary_query_telemetry (#410).
          */
         get: operations["usage_summary_api_admin_telemetry_summary_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/telemetry/web-journeys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Web Journeys
+         * @description Aggregated p50/p75/p95 (plus mean long-task count, p95 long-task time,
+         *     and p75 layout shift) per client-measured web-chat journey — the server
+         *     side of #2951 phase 1. No per-caller row is ever readable here, only the
+         *     per-journey aggregate the repository computes. Postgres-backed instances
+         *     only (typed 501 otherwise, since the repo dependency above is resolved
+         *     before ``window`` is even validated).
+         */
+        get: operations["web_journeys_api_admin_telemetry_web_journeys_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -10985,6 +11863,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/agents/{agent_id}/builder/engine-reply": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Builder Engine Reply
+         * @description Parse one engine reply into the builder's turn envelope. Never writes.
+         *
+         *     The engine-backed conversation (the ``agent-builder`` chat profile, see
+         *     ``engine_context``) ends a configuring reply with a fenced
+         *     ``builder_patch`` block. This turns that reply into the same envelope
+         *     ``builder_turn`` answers with — ``reply`` stripped of its trailers,
+         *     ``patch`` reduced by ``_sanitize_patch`` to what the owner may set,
+         *     ``slots`` over the merged draft — so the page merges it into its unsaved
+         *     working copy exactly as it merges a one-shot turn's. ``agent`` is always
+         *     ``None``: there is no ``apply`` on this path, Save is the only write.
+         */
+        post: operations["builder_engine_reply_api_agents__agent_id__builder_engine_reply_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/agents/{agent_id}/builder/turn": {
         parameters: {
             query?: never;
@@ -10999,6 +11906,835 @@ export interface paths {
          * @description Run one builder turn against an agent the caller owns.
          */
         post: operations["builder_turn_api_agents__agent_id__builder_turn_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Artifacts
+         * @description One page of the caller's artifacts list.
+         *
+         *     ``view``: ``mine`` (owned), ``shared`` (readable through a group grant, a
+         *     Commenter/Editor role or instance-wide visibility, not owned), ``all``
+         *     (both — the default), ``instance`` (every artifact; admins only, ``403``
+         *     otherwise). ``q`` searches title, owner name/email, the caller's own
+         *     tags and the head version's summary and keywords; ``tag`` filters to one
+         *     of the caller's tags, ``keyword`` to one keyword of the head version.
+         *     ``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only
+         *     ORs an owner name/email substring in with other fields) — an unknown id,
+         *     or one whose artifacts are not visible to the caller, returns the same
+         *     empty page as any other filter that matches nothing, never a 404.
+         *     Each row adds ``owner_name``, ``owner_email``, ``via_group_ids``,
+         *     ``open_comments``, ``opens_total``/``opens_unique``
+         *     (``null`` unless readership is on and the caller may see it),
+         *     ``my_tags`` and ``head_summary``/``head_keywords``/``head_summary_source``.
+         */
+        get: operations["list_artifacts_api_artifacts_get"];
+        put?: never;
+        /** Create Artifact */
+        post: operations["create_artifact_api_artifacts_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/by-share/{share_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Resolve Share Id
+         * @description ``{id, share_id, title, status, head_version, url}`` for the artifact
+         *     a reader link points at — only when the caller may read it.
+         */
+        get: operations["resolve_share_id_api_artifacts_by_share__share_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/people": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search People
+         * @description Type-ahead search backing the "Add person" sharing picker (spec §1).
+         *
+         *     Any signed-in human. Gated on ``artifacts.enabled`` like
+         *     ``mint_embed_codes`` above (``404 artifacts_disabled`` when the feature
+         *     is off) rather than through ``_service`` — this route needs no artifact
+         *     service, only ``users_repo()``, which fails clean with the typed ``501``
+         *     on a DuckDB-backed instance on its own. ``q`` must be 2-64 characters
+         *     after trimming, else ``422 invalid_query``. ``limit`` defaults to and is
+         *     capped at 10. CLI and MCP callers add a person by email directly and
+         *     never need this endpoint — see the ``_EXEMPT`` entry in
+         *     ``tests/test_documentation_api_triple_surface.py``.
+         */
+        get: operations["search_people_api_artifacts_people_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List My Tags
+         * @description The caller's own artifact tags with how many artifacts carry each.
+         *
+         *     Tags are private: this only ever returns the caller's labels. The
+         *     ``_service`` dependency runs first so a DuckDB-backed instance answers
+         *     the same typed ``501`` as every other artifacts route.
+         */
+        get: operations["list_my_tags_api_artifacts_tags_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Artifact */
+        get: operations["get_artifact_api_artifacts__artifact_id__get"];
+        put?: never;
+        post?: never;
+        /** Trash Artifact */
+        delete: operations["trash_artifact_api_artifacts__artifact_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Artifact Settings */
+        patch: operations["update_artifact_settings_api_artifacts__artifact_id__patch"];
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/code-review": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Code Review
+         * @description The security review ``viewer``-mode data waits for, for one version
+         *     (the head by default): state, findings, reviewer, the admin's note, and
+         *     whether the version's publisher is an approved live-data author. Editors
+         *     and admins — the reader page only says whether data is held.
+         */
+        get: operations["get_code_review_api_artifacts__artifact_id__code_review_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/code-review/rerun": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rerun Code Review
+         * @description Ask for a fresh review. An Editor may re-run only a FAILED check
+         *     (``error``), one that never ran, or one stuck ``pending``; an admin may
+         *     re-run any state (``403 code_review_rerun_forbidden`` otherwise,
+         *     ``409 code_review_in_progress`` while one is running).
+         */
+        post: operations["rerun_code_review_api_artifacts__artifact_id__code_review_rerun_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/comments": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Comments
+         * @description The threads the caller may see (all of them, or only their own while
+         *     comments are not visible to everyone — ``scope``), per-status
+         *     ``counts``, and ``may_comment``.
+         */
+        get: operations["list_comments_api_artifacts__artifact_id__comments_get"];
+        put?: never;
+        /** Create Comment */
+        post: operations["create_comment_api_artifacts__artifact_id__comments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/comments/{thread_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Comment */
+        get: operations["get_comment_api_artifacts__artifact_id__comments__thread_id__get"];
+        put?: never;
+        post?: never;
+        /** Delete Thread */
+        delete: operations["delete_thread_api_artifacts__artifact_id__comments__thread_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Set Comment Status
+         * @description Editors: ``addressed`` (with ``addressed_in_version``), ``dismissed``
+         *     (optional ``note``) or back to ``open``. The author: only ``dismissed``
+         *     on their own OPEN comment — a withdrawal.
+         */
+        patch: operations["set_comment_status_api_artifacts__artifact_id__comments__thread_id__patch"];
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/comments/{thread_id}/replies": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Reply To Thread */
+        post: operations["reply_to_thread_api_artifacts__artifact_id__comments__thread_id__replies_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/content": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Content
+         * @description One version's text, paged — the read surface an agent (MCP tool /
+         *     CLI, later tasks) answers a question about the document from.
+         *
+         *     ``representation="agent"`` (default) is the author's own Markdown when
+         *     there is one, else a Markdown/plain-text conversion — never raw markup
+         *     to execute. ``"source"`` is the retained source verbatim and needs at
+         *     least Editor (``manage``) access, same as the export/source routes.
+         *     Charges the per-artifact-per-client hourly export counter under the
+         *     caller's id — one unit per version and representation per hour,
+         *     whatever the ``offset`` — and only once the version is known to exist.
+         *
+         *     ``{artifact_id}`` is the internal id or the share id. Besides a grant, a
+         *     signed-in person may read a ``public`` link they hold no grant for,
+         *     exactly as the reader host does — but only when addressing it by its
+         *     CURRENT share id, so "Rotate link" cuts them off here too
+         *     (``agent_read_level``).
+         */
+        get: operations["get_content_api_artifacts__artifact_id__content_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/data": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Data
+         * @description Manifest + current snapshots for scripts (CLI/MCP), main-origin —
+         *     the reader-host counterpart lives under ``/_pub/p/{share_id}/data``.
+         *     ``viewer`` mode has nothing to show here: a viewer-mode snapshot belongs
+         *     to one reader's own refresh, which this route — caller-agnostic by
+         *     ``require_artifact_level`` — has no single viewer identity for.
+         *
+         *     A ``shared`` artifact answers only while its backing account's audience
+         *     covers the artifact's current audience — the same rule the reader host's
+         *     data token enforces (``409 audience_exceeded`` otherwise).
+         */
+        get: operations["get_data_api_artifacts__artifact_id__data_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/data-settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Data Settings */
+        get: operations["get_data_settings_api_artifacts__artifact_id__data_settings_get"];
+        /** Set Data Settings */
+        put: operations["set_data_settings_api_artifacts__artifact_id__data_settings_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/data/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh Data
+         * @description Enqueue a ``shared`` refresh under the backing account.
+         *
+         *     Same gate as the reader host's refresh: the audience rule (``409
+         *     audience_exceeded``), a ``shared`` data mode (``409 data_disabled`` /
+         *     ``data_mode_mismatch``) and the author-set cadence — inside it the answer
+         *     is ``429 refresh_too_soon`` with ``next_allowed_at``, since a script has
+         *     no last-result panel to render instead.
+         */
+        post: operations["refresh_data_api_artifacts__artifact_id__data_refresh_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/data/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Data Query
+         * @description One published query's current result, as the CALLER would see it.
+         *
+         *     Declared after ``/data``/``/data/refresh`` so a literal path segment is
+         *     never mistaken for a query ``name``. Mirrors the reader host's
+         *     ``/data/{name}`` gate: a ``shared`` artifact answers only while its
+         *     backing account's audience still covers the current sharing (``409
+         *     audience_exceeded``); a ``viewer``-mode query answers as the caller's own
+         *     held/cached result, and a held security check refuses with ``409``
+         *     (``src/artifacts/code_review.py::hold_error``) before anything runs. A
+         *     ``viewer``-mode caller's FIRST read (no cached result for them yet)
+         *     computes that caller's own rows on the spot rather than answering ``404``
+         *     — it runs the artifact's queries as the caller, subject to the same
+         *     refresh cooldown and daily refresh cap a manual refresh is (``409`` once
+         *     the daily cap is exhausted). ``artifact.data_mode == "none"`` is ``409
+         *     data_disabled``; an unknown query ``name`` is ``404 no_such_query``; a
+         *     known query with genuinely no result (after the compute-on-read above has
+         *     had its chance) is ``404 no_snapshot``. The result's ``error`` field
+         *     carries a failed or entitlement-denied query's message — such a query
+         *     still answers ``200`` with its rows emptied out, which without ``error``
+         *     would read indistinguishably from "the query ran and found nothing".
+         */
+        get: operations["get_data_query_api_artifacts__artifact_id__data__name__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/diff/{spec}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Diff Versions */
+        get: operations["diff_versions_api_artifacts__artifact_id__diff__spec__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/embed-codes": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Mint Embed Codes
+         * @description One-time codes that let this origin frame ``/v/{n}/embed``.
+         *
+         *     The compare modal and the companion page live on this origin and frame
+         *     the READER host. A browser does not send the reader host's
+         *     ``pub_session`` cookie into a frame whose top-level page is another
+         *     site, so without this an instance-only artifact could only ever show the
+         *     embed gate there. Each code is:
+         *
+         *     * single-use (the reader host redeems it with a get-and-delete),
+         *     * alive for ``EMBED_CODE_TTL_SECONDS`` (120 s),
+         *     * bound to this artifact, ONE version, the caller, the reader host and
+         *       its ``purpose``, and read-only (no menu, no write route; a data token
+         *       only in ask mode, and a read-only one);
+         *     * stored hashed (``embed_code_key``) and never logged.
+         *
+         *     ``purpose`` is ``embed`` (the compare modal's read-only preview, the
+         *     default) or ``ask``: the companion page's frame, which the reader host
+         *     renders with the reading page's live-data tail and the selection helper
+         *     — see ``version_embed``. An ``ask`` code names exactly one version and
+         *     passes ``_ask_embed_allowed`` (``409 artifact_chat_disabled`` otherwise).
+         *
+         *     The reader host re-checks the caller's CURRENT access and that the
+         *     artifact is not trashed when the code is spent, so a code outlives
+         *     neither a revoked grant nor the bin. Each code is also bound to the
+         *     credential that minted it, its issue time and the view-as mode
+         *     (``origin_binding``): a logout, a deactivation or a view-as change before
+         *     it is spent leaves it opening nothing. Only a live version is codeable;
+         *     anything else answers ``404 version_not_found``, like an unknown number.
+         *     A UI helper only: an agent or a script reads a version through
+         *     ``/versions/{n}`` or the reader host with its own credentials.
+         *
+         *     ``artifact_id`` is the internal id for ``embed``; for ``ask`` it may also
+         *     be the current share id (``_embed_read_ctx``).
+         */
+        post: operations["mint_embed_codes_api_artifacts__artifact_id__embed_codes_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/head": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Head */
+        put: operations["set_head_api_artifacts__artifact_id__head_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/password": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Password */
+        put: operations["set_password_api_artifacts__artifact_id__password_put"];
+        post?: never;
+        /** Clear Password */
+        delete: operations["clear_password_api_artifacts__artifact_id__password_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/purge": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Purge Artifact */
+        delete: operations["purge_artifact_api_artifacts__artifact_id__purge_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/reads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Reads
+         * @description Manage-only: recent reads plus the summary counts (spec §3).
+         *
+         *     Not audited beyond the route's own read posture — this exposes nothing
+         *     an owner/manager couldn't already infer from the artifact itself.
+         */
+        get: operations["get_reads_api_artifacts__artifact_id__reads_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/restore": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Restore Artifact */
+        post: operations["restore_artifact_api_artifacts__artifact_id__restore_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/rotate-link": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rotate Link */
+        post: operations["rotate_link_api_artifacts__artifact_id__rotate_link_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/tags": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set My Tags
+         * @description Set the caller's private tags on one artifact they can read.
+         *
+         *     ``_require_read`` is the access check: an artifact the caller cannot
+         *     read is the usual ``404 artifact_not_found``, so a tag can never be
+         *     used to probe for one. Tag values are the caller's own content and never
+         *     enter the audit row — the route's declared action is all that is logged.
+         */
+        put: operations["set_my_tags_api_artifacts__artifact_id__tags_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/versions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Versions */
+        get: operations["list_versions_api_artifacts__artifact_id__versions_get"];
+        put?: never;
+        /**
+         * Submit Version
+         * @description Publish a new live version — Editors only; the service refuses
+         *     anyone else with a hint to send a document comment instead.
+         */
+        post: operations["submit_version_api_artifacts__artifact_id__versions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/versions/{number}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Version */
+        get: operations["get_version_api_artifacts__artifact_id__versions__number__get"];
+        put?: never;
+        post?: never;
+        /** Delete Version */
+        delete: operations["delete_version_api_artifacts__artifact_id__versions__number__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/versions/{number}/summary": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Set Version Summary
+         * @description Edit one version's summary and/or keywords — its author or a manager.
+         *
+         *     Only the fields present in the body change. The text is the author's
+         *     content and never enters the audit row: the route's declared action
+         *     (``artifact.version.summary.update``) is all that is logged.
+         */
+        patch: operations["set_version_summary_api_artifacts__artifact_id__versions__number__summary_patch"];
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/versions/{number}/summary/suggest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Suggest Version Summary
+         * @description Ask the server-side model for a summary + keywords — returned, NOT saved.
+         *
+         *     Same permission as editing the summary (the version's author or a
+         *     manager), and independent of ``artifacts.summaries.llm_enabled`` (that
+         *     switch governs what Agnes does unasked). The answer carries a
+         *     ``suggestion_token``; saving the text unchanged through ``PATCH
+         *     .../summary`` with that token stores it as ``summary_source='llm'``.
+         *
+         *     ``409 llm_not_configured`` when the instance has no server-side model,
+         *     ``502 llm_failed`` when the provider errors or runs past the budget
+         *     (``artifacts.summaries.suggest_timeout_seconds``), ``429 rate_limited``
+         *     past ``artifacts.summaries.suggest_per_minute``. A plain ``def``: the
+         *     model call blocks, so FastAPI runs it in the thread pool.
+         */
+        post: operations["suggest_version_summary_api_artifacts__artifact_id__versions__number__summary_suggest_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/visibility": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Visibility */
+        put: operations["set_visibility_api_artifacts__artifact_id__visibility_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/watches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Watches
+         * @description Your watches on this artifact. ``?all=true``: every user's — admin only,
+         *     for support; an owner or manager never sees who watches their artifact.
+         */
+        get: operations["list_watches_api_artifacts__artifact_id__watches_get"];
+        put?: never;
+        /**
+         * Create Watch
+         * @description Watch this artifact through one of your channels (your default one
+         *     when ``channel`` is omitted).
+         */
+        post: operations["create_watch_api_artifacts__artifact_id__watches_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/watches/{watch_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Watch */
+        delete: operations["delete_watch_api_artifacts__artifact_id__watches__watch_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/webhooks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Webhooks */
+        get: operations["list_webhooks_api_artifacts__artifact_id__webhooks_get"];
+        put?: never;
+        /** Create Webhook */
+        post: operations["create_webhook_api_artifacts__artifact_id__webhooks_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/webhooks/test-url": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Webhook Test Url
+         * @description Send one signed ``kinds: ["test"]`` delivery to a URL before saving it
+         *     as a webhook (manage). ``200`` with ``{status_code, ok, error,
+         *     duration_ms}`` whatever the receiver answered; ``400`` for a URL the SSRF
+         *     rules refuse; ``429`` past ``max_webhook_tests_per_hour``.
+         */
+        post: operations["send_webhook_test_url_api_artifacts__artifact_id__webhooks_test_url_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/webhooks/{webhook_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Webhook */
+        delete: operations["delete_webhook_api_artifacts__artifact_id__webhooks__webhook_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/artifacts/{artifact_id}/webhooks/{webhook_id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Send Webhook Test
+         * @description Send one ``kinds: ["test"]`` delivery now; answer how the receiver took it.
+         *
+         *     ``200`` whether or not the receiver accepted it — ``{status_code, ok,
+         *     error, duration_ms}`` is the result being asked for, and a refused or
+         *     unreachable receiver is part of that answer rather than an API error.
+         *     Runs in the threadpool: the delivery is a blocking HTTP call bounded by
+         *     the delivery timeout.
+         */
+        post: operations["send_webhook_test_api_artifacts__artifact_id__webhooks__webhook_id__test_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11344,6 +13080,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/broker/git/{host}/{owner}/{repo}/{path}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Git Broker
+         * @description Relay one git smart-HTTP call with the session agent's credential.
+         */
+        get: operations["broker_git_get"];
+        put?: never;
+        /**
+         * Git Broker
+         * @description Relay one git smart-HTTP call with the session agent's credential.
+         */
+        post: operations["broker_git_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/broker/otlp/v1/{signal}": {
         parameters: {
             query?: never;
@@ -11534,7 +13294,15 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** List Sessions */
+        /**
+         * List Sessions
+         * @description The caller's conversations, pinned first then by last message.
+         *
+         *     Shape contract (spec §8, backward compatible across one minor version):
+         *     a call with NO new parameter returns the historical bare array the web
+         *     rail reads; any of `archived`/`all`/`limit`/`cursor` opts into the paged
+         *     envelope `{"sessions": [...], "next_cursor": ...}`.
+         */
         get: operations["list_sessions_api_chat_sessions_get"];
         put?: never;
         /** Create Session */
@@ -11725,6 +13493,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/sessions/{chat_id}/files/deck": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Deck Preview Manifest
+         * @description Render a deck's slides to images, or report the render's progress.
+         *
+         *     The first call reads the file, hashes it, and starts a background render;
+         *     polls that pass the returned ``key`` skip the read while it is rendering.
+         */
+        get: operations["deck_preview_manifest_api_chat_sessions__chat_id__files_deck_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/sessions/{chat_id}/files/deck/slide": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Deck Preview Slide
+         * @description One rendered slide. Only for a key the caller resolved through a deck they own.
+         */
+        get: operations["deck_preview_slide_api_chat_sessions__chat_id__files_deck_slide_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/sessions/{chat_id}/files/download": {
         parameters: {
             query?: never;
@@ -11780,6 +13591,32 @@ export interface paths {
         get: operations["preview_session_file_api_chat_sessions__chat_id__files_preview_get"];
         put?: never;
         post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/sessions/{chat_id}/files/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish Session File
+         * @description Publish a session-workspace ``.html``/``.md`` file as an Artifact —
+         *     the chat Files panel's "Publish" action (spec §13, §19).
+         *
+         *     Reuses the SAME byte-reading branches as
+         *     :func:`save_session_file_as_artefact` above: this is the second consumer
+         *     of a session file's raw bytes, not a new path into the engine or the
+         *     local filesystem.
+         */
+        post: operations["publish_session_file_api_chat_sessions__chat_id__files_publish_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -11846,7 +13683,7 @@ export interface paths {
         };
         /**
          * List Messages
-         * @description Load one session's transcript — the route the web client's
+         * @description This session's messages, oldest first — the route the web client's
          *     ``loadAndRenderHistory()`` calls on every ``/chat?session=<id>`` open,
          *     including the owner's own reload.
          *
@@ -11858,6 +13695,18 @@ export interface paths {
          *     ``app/web/router.py``), and that link 404ing here — even though the
          *     co-drive backend already supports them — is the reported symptom
          *     ("your chat links still aren't working for me").
+         *
+         *     Shape contract, same rule as `GET /sessions` (spec §5.3/§8): a call with
+         *     neither `limit` nor `cursor` returns the historical bare array every
+         *     existing caller (the chat page's reload, `test_chat_api.py`) reads;
+         *     passing either opts into the paged envelope `{"messages": [...],
+         *     "next_cursor": ...}` — what `agnes chat transcript` uses to walk the
+         *     whole thread without a cap, never the caller of a single in-memory page.
+         *     That paging is KEYSET (`app.cursor.encode_id_cursor`, the last message
+         *     of the page) rather than an offset, so "without a cap" costs one
+         *     repository read per page instead of re-reading the thread each time;
+         *     `ChatRepository.list_messages`' own 500-row default never bounds it,
+         *     because each page asks for exactly `limit + 1`.
          */
         get: operations["list_messages_api_chat_sessions__chat_id__messages_get"];
         put?: never;
@@ -11923,6 +13772,47 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/sessions/{chat_id}/open-in-full-chat": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Open In Full Chat
+         * @description Copy an ``artifact-companion`` conversation into a NEW full-policy
+         *     ``artifact-discuss`` session on the same artifact (Ask Agnes phase 2,
+         *     spec §11 P3): the whole transcript, verbatim, so the reader carries on
+         *     in ``/chat`` with every tool their own chat has. The companion session
+         *     itself is never upgraded in place — it stays what it is, bound to its
+         *     version, and the page can keep using it.
+         *
+         *     Owner-only, and only while the companion's binding still validates
+         *     (``validate_binding`` — the same 404/409 every companion turn answers),
+         *     so a reader who lost the artifact, or whose artifact's chat was turned
+         *     off, cannot use the copy as a way around the gate. The new session is
+         *     created exactly as ``POST /api/chat/sessions`` creates a
+         *     ``{profile: "artifact-discuss", profile_context: {artifact_id}}``
+         *     session — the discuss context rendered as the caller (its own 404),
+         *     the reader's DEFAULT agent, the web surface — and then filled from the
+         *     companion's rows: role, content, parts/tool calls, model and sender;
+         *     token counts are NOT copied (they were spent on the companion and would
+         *     count against the new session's budget twice). Its sandbox sees the
+         *     history through the ordinary restore context when it first spawns.
+         *
+         *     Postgres-only (a companion is): the frozen DuckDB app-state backend
+         *     answers the typed 501.
+         */
+        post: operations["open_in_full_chat_api_chat_sessions__chat_id__open_in_full_chat_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/sessions/{chat_id}/permanent": {
         parameters: {
             query?: never;
@@ -11945,6 +13835,18 @@ export interface paths {
          *
          *     Same ownership gate (404, never 403) and the same sandbox kill first: the
          *     row is about to go, so a runner still holding it would be orphaned.
+         *
+         *     ``require_archived=true`` is a server-side PRECONDITION for a caller whose
+         *     own product rule is "permanent delete only from the archived view" — today
+         *     `agnes chat sessions delete --permanent` (spec §5.3). The route re-reads
+         *     the row and refuses with a typed ``409 not_archived`` when it is live, so
+         *     the rule survives the window between the caller's own check and this
+         *     request (Devin Review on #2529: a concurrent unarchive used to make a
+         *     client-side check meaningless). It is opt-in rather than unconditional
+         *     because the web `/chats` page deliberately offers permanent delete on LIVE
+         *     rows too (`app/web/static/js/chats_page.js::destroy`, behind its own
+         *     danger confirmation) — enforcing archived-only for every caller would
+         *     remove a shipped, intentional flow rather than close a hole.
          */
         delete: operations["delete_session_permanently_api_chat_sessions__chat_id__permanent_delete"];
         options?: never;
@@ -12167,6 +14069,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/chat/suggestions": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Suggestions
+         * @description The caller's "Suggested for you" list (spec §5.4).
+         *
+         *     Ports the selection ``chat_dashboard.js`` used to do client-side to
+         *     ``app.chat.suggestions.build_suggestions`` — see that module's docstring
+         *     for the full selection rule. Never cached across users: the snapshot it
+         *     selects on (``_chat_capability_snapshot``) is the caller's own
+         *     RBAC-scoped table count, computed fresh on every call.
+         */
+        get: operations["get_suggestions_api_chat_suggestions_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/chat/uploads": {
         parameters: {
             query?: never;
@@ -12174,18 +14102,32 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        get?: never;
+        /**
+         * List Chat Uploads
+         * @description Every upload the caller owns, across every one of their own chats.
+         *
+         *     The candidate list for the "attach an existing upload" picker. Scoped to
+         *     ``user["email"]`` alone — never another user's files, whatever chat_id is
+         *     later passed to attach.
+         */
+        get: operations["list_chat_uploads_api_chat_uploads_get"];
         put?: never;
         /**
          * Chat Upload
          * @description Upload a file into your chat workspace.
          *
          *     The file lands under ``uploads/`` in your per-user workspace so it is
-         *     available in your next chat sandbox session (synced on spawn).
+         *     available in your next chat sandbox session (synced on spawn) — but ONLY
+         *     in ``chat_id``'s sandbox (TEAG-212). The directory itself is still one
+         *     flat per-user tree; ``chat_id`` records which conversation owns this
+         *     upload, and delivery to any OTHER chat is filtered out unless the user
+         *     explicitly attaches it there (``POST /api/chat/uploads/{id}/attach``).
          *
          *     Args (multipart/form-data):
          *         file: The file to upload.
          *         kind: One of ``data``, ``image``, ``document``.
+         *         chat_id: The chat this upload is attached to. Required — an upload
+         *             with no owning chat is not deliverable anywhere.
          *         register_as_table: When ``true`` (data files only), register the file
          *             as a workspace-local queryable table so ``agnes query`` can reach
          *             it in-session.  Does NOT mutate the server admin table_registry.
@@ -12199,8 +14141,37 @@ export interface paths {
          *         kind: Echoed kind.
          *         table_name: Name of the registered table (null when not registered).
          *         hint: Next-step hint pointing to ``agnes query`` or the chat sandbox.
+         *         delivery_warning: Set when the file is too large to reach an
+         *             already-running engine-backed sandbox mid-conversation; null
+         *             otherwise (TEAG-95).
          */
         post: operations["chat_upload_api_chat_uploads_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/chat/uploads/{upload_id}/attach": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Attach Chat Upload
+         * @description Make an existing upload of the caller's ALSO visible in ``body.chat_id``.
+         *
+         *     No file is copied — this only widens the ``visible_chat_ids`` set on the
+         *     existing row. RBAC is two independent checks, both must pass:
+         *       - the upload must be owned by the caller (enforced by the repository);
+         *       - ``chat_id`` must be one of the caller's OWN chats (enforced here).
+         *     Either mismatch is a 404, not a 403 — see ``_require_own_chat_or_404``.
+         */
+        post: operations["attach_chat_upload_api_chat_uploads__upload_id__attach_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -12711,6 +14682,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/collections/{collection_id}/files/{file_id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Publish Collection File
+         * @description Publish a Library file as an Artifact -- the file detail page's
+         *     "Publish" action (spec section 13, 19) for ``.html``/``.md`` files.
+         *
+         *     Reuses the SAME read gate and blob resolution as ``preview_file`` /
+         *     ``raw_file`` above: this is a third consumer of a collection file's
+         *     bytes, not a new access path.
+         *
+         *     A plain ``def``: it awaits nothing, and the artifact publish does
+         *     blocking database and object-store I/O, so FastAPI must run it in the
+         *     thread pool, never on the event loop (review #9 / round 2, R6).
+         */
+        post: operations["publish_collection_file_api_collections__collection_id__files__file_id__publish_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/collections/{collection_id}/files/{file_id}/raw": {
         parameters: {
             query?: never;
@@ -13103,7 +15103,8 @@ export interface paths {
         head?: never;
         /**
          * Patch Data App
-         * @description Update an app's description and/or its data identity — owner or Admin.
+         * @description Update an app's description, data identity, and/or declared data
+         *     packages — owner or Admin.
          *
          *     **description** (hosted or linked): for a **linked** app the stored
          *     ``description`` is refreshed by the ingest sync, and this writes an
@@ -13126,6 +15127,19 @@ export interface paths {
          *     under ``redeploy``. Drafts stay ``owner`` (400 ``draft_has_no_data_
          *     identity``); linked apps have no container (400, after authz so the
          *     distinct code never leaks an app's kind to a caller who'd get 403).
+         *
+         *     **data_package_ids** (**linked and external-hosted apps only**, issue
+         *     #2554): an **internal-hosted** app sources this declarative claim from
+         *     its own repo's ``agnes-config/tables.json`` at deploy time
+         *     (``src.data_apps.tables_service.apply_tables_file``) — this write path
+         *     exists for the two shapes that have no repo in Agnes for that hook to
+         *     read: a ``linked`` app has no repo at all, and a ``repo_mode='external'``
+         *     app's repo is cloned by the RUNNER, never fetched into Agnes, so
+         *     ``deploy_data_app`` skips the tables hook for it too. An internal-hosted
+         *     app rejects it here with 400 ``hosted_app_data_package_ids_via_deploy``
+         *     rather than silently accepting a value the next deploy would overwrite.
+         *     Postgres-backed instances only: the column is PG-only (A3), so on
+         *     DuckDB the repo raises ``RequiresPostgresBackend`` → 501.
          */
         patch: operations["patch_data_app_api_data_apps__slug__patch"];
         trace?: never;
@@ -13544,79 +15558,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/facts/corrections": {
+    "/api/design-systems": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        /**
-         * List Corrections
-         * @description The corrections export (spec §7.4): every ``wrong`` subject with its
-         *     ``natural_keys`` snapshot, so a re-extraction pass can prune them
-         *     before re-asserting claims. Server-side, corrections are ALSO enforced
-         *     at read time regardless (§4) — an extraction pass that ignores this
-         *     export cannot resurrect a withheld fact, this just saves it the wasted
-         *     work. Scheduler token or admin PAT.
-         *
-         *     NOT filtered to the caller's own ``collection_ids`` — a ``corrections``
-         *     row is keyed on ``(subject_kind, subject_id)`` with only a
-         *     ``natural_keys`` snapshot (spec §3: it must survive the subject itself
-         *     being deleted and re-created), so there is no cheap, always-correct way
-         *     to join it back to a collection: the fact/edge it corrected may no
-         *     longer exist at all, and even when it does, "which collection" is a
-         *     property of its CLAIMS' evidence, not of the correction row. A producer
-         *     scoped to two of an instance's five collections therefore currently
-         *     sees every withheld subject, instance-wide, exactly like an admin does
-         *     — TODO(TCRD-...): revisit if/when corrections gain a cheap collection
-         *     join, rather than shipping a filter that would silently return the
-         *     wrong subset today.
-         */
-        get: operations["list_corrections_api_facts_corrections_get"];
+        /** List Design Systems */
+        get: operations["list_design_systems_api_design_systems_get"];
         put?: never;
-        post?: never;
+        /** Create Design System */
+        post: operations["create_design_system_api_design_systems_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/facts/corrections/{subject_kind}/{subject_id}": {
+    "/api/design-systems/{ref}": {
         parameters: {
             query?: never;
             header?: never;
             path?: never;
             cookie?: never;
         };
-        get?: never;
-        /**
-         * Upsert Correction
-         * @description Record (or replace) an admin correction on one fact or edge (spec
-         *     §4): ``wrong`` (withheld everywhere, exported to the producer so
-         *     re-extraction does not resurrect it — §7.4), ``restricted`` (withheld
-         *     regardless of grants — legal hold), or ``revealed`` (served without
-         *     quotes to every authenticated caller instance-wide, regardless of
-         *     grants). ``natural_keys`` is snapshotted from the subject's CURRENT
-         *     aliases (fact) or endpoint aliases (edge) at write time, so a subject
-         *     later deleted and re-created re-attaches this correction (spec §3).
-         *     Every decision is audit-logged with its ``reason``.
-         */
-        put: operations["upsert_correction_api_facts_corrections__subject_kind___subject_id__put"];
+        /** Get Design System */
+        get: operations["get_design_system_api_design_systems__ref__get"];
+        /** Update Design System */
+        put: operations["update_design_system_api_design_systems__ref__put"];
         post?: never;
-        /**
-         * Delete Correction
-         * @description Remove a correction — the subject reverts to normal grant-based
-         *     visibility (spec §4). Idempotent: deleting an already-absent
-         *     correction still returns 204.
-         */
-        delete: operations["delete_correction_api_facts_corrections__subject_kind___subject_id__delete"];
+        /** Delete Design System */
+        delete: operations["delete_design_system_api_design_systems__ref__delete"];
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/facts/edges": {
+    "/api/design-systems/{ref}/fork": {
         parameters: {
             query?: never;
             header?: never;
@@ -13625,65 +15604,15 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Facts Edges
-         * @description Every visible edge of ONE type, with both endpoints as full subjects
-         *     (TCRD-295). The read the five primitives lacked: "which X relate to
-         *     which Y" was one ``neighbors`` call per root plus one ``claims`` call
-         *     per citation; this is one request, optionally with a second hop
-         *     (``extend_edge_type`` from each edge's ``extend_from`` endpoint) and
-         *     the ``include_claims`` newest readable quotes inline on each edge.
-         *
-         *     Same visibility posture as :func:`facts_neighbors`, all of it in SQL
-         *     before ``LIMIT`` (spec §5): the edge needs its OWN readable claim (or a
-         *     `revealed` correction), BOTH endpoints must be independently visible to
-         *     the caller, and ``truncated.result`` / ``truncated.extension`` are the
-         *     caller's own shortfall, never a signal that grants hid more. A type the
-         *     caller cannot see and a type that does not exist both answer with an
-         *     empty page. Response: ``{"nodes": [...], "edges": [{"id", "src",
-         *     "dst", "type", "attrs", "claims"?}], "truncated": {"result",
-         *     "extension", "claims"}}``.
-         */
-        post: operations["facts_edges_api_facts_edges_post"];
+        /** Fork Design System */
+        post: operations["fork_design_system_api_design_systems__ref__fork_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/facts/facets": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * Facts Facets
-         * @description Filterable entity values per type, with a document count each — what
-         *     the Library's filter menu offers instead of hand-entered tags.
-         *
-         *     The vocabulary comes from the extraction pass (client, industry, service
-         *     offering, document type), so it is maintained by ingestion rather than by
-         *     somebody remembering to tag a file.
-         *
-         *     Gated exactly as :func:`facts_search` is: a facet lists only subjects
-         *     this caller could reach, and each `document_count` counts only documents
-         *     in collections they can read — a `revealed` subject's unreadable evidence
-         *     is not tallied, since that would report how many files sit in a
-         *     collection they cannot open. Response: ``{"facets": {type: [{"subject_id",
-         *     "label", "document_count"}]}}``.
-         */
-        get: operations["facts_facets_api_facts_facets_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/facts/ingest": {
+    "/api/design-systems/{ref}/versions": {
         parameters: {
             query?: never;
             header?: never;
@@ -13692,174 +15621,15 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Facts Ingest
-         * @description Ingest one facts batch (spec §7.2) — scheduler token or admin PAT.
-         *
-         *     Thin wrapper over :func:`_facts_ingest_core`, kept separate so this
-         *     route's signature (and OpenAPI contract) never grows an internal-only
-         *     parameter: :func:`connectors.sharepoint.facts_extraction._BatchShipper.
-         *     flush` calls :func:`_facts_ingest_core` directly, in-process, with
-         *     ``run_orphan_sweep=False`` (TCRD-296 C.12 — a multi-batch pass sweeps
-         *     ONCE, at the end, rather than once per batch) — never through this HTTP
-         *     surface, and never with the ability to suppress the sweep from outside.
-         *
-         *     Batch caps (≤500 documents, ≤5000 claims/request) 413; a single
-         *     document's evidence alone exceeding the claim cap is a distinct 422
-         *     protocol error (never split across requests, per §7.2). ``documents``
-         *     may be omitted only when every evidence ``doc_id`` already resolves
-         *     through a prior upload's ``corpus_file_sources`` mapping — otherwise
-         *     400 with the unresolved ids itemized. A byte-identical copy (TCRD-241)
-         *     can anchor more than one ``corpus_file_sources`` row for the same
-         *     ``doc_id``; resolution is corpus-scoped and deterministic (indexed
-         *     copies preferred, ``corpus_file_id`` as tiebreak) — never an arbitrary
-         *     cross-collection pick, since that would mis-scope a claim's visibility.
-         *     When this batch's ``documents[]`` declared at least one collection but a
-         *     cited ``doc_id`` is anchored only in some OTHER, undeclared collection,
-         *     that claim is REJECTED (``ambiguous_cross_collection_doc_id``, itemized
-         *     in ``claims_rejected`` like any other reason) rather than written under
-         *     a collection wider than the producer's batch ever declared (RBAC
-         *     review, PR #1736) — nothing is ever silently attached cross-collection.
-         *     An entirely `documents[]`-omitted batch (the "already resolves" replay
-         *     above) has no batch-declared scope to escape and is unaffected.
-         *     Everything else — the verbatim gate, deferred-vs-rejected, union vs
-         *     `full_documents` replace, alias/edge resolution, correction
-         *     re-attachment, the post-ingest orphan sweep — happens in
-         *     :meth:`FactsPgRepository.ingest_batch`; this
-         *     handler only translates its typed exceptions to HTTP status codes.
-         *     Response IS the run report: ``{claims_written,
-         *     claims_accepted_via_identity, claims_rejected: [{row, reason}],
-         *     source_urls_rejected: [{doc_id, reason}], deferred: [...],
-         *     subjects_created, subjects_deleted, sweep_skipped,
-         *     corrections_active: [...], review_items: [...],
-         *     edges_skipped_missing_endpoint}``.
-         *
-         *     ``sweep_skipped`` (live finding, 2026-09) is True when this batch's own
-         *     end-of-ingest orphan sweep backed off because a CONCURRENT facts-
-         *     extraction pass already held its serializing advisory lock — never an
-         *     error, and ``subjects_deleted`` stays accurate either way, since the
-         *     next pass's sweep covers whatever this one skipped rather than double-
-         *     counting or under-counting. See
-         *     :meth:`FactsPgRepository.sweep_orphans`'s "Concurrency" section.
-         *
-         *     ``claims_accepted_via_identity`` (spec §8) is the subset of
-         *     ``claims_written`` whose quote passed the verbatim gate ONLY via the
-         *     document's own SERVER-STORED ``filename``/``path`` — never a chunk of
-         *     its extracted text — so an operator can see how much evidence is
-         *     filename-grounded rather than content-grounded.
-         *
-         *     ``edges_skipped_missing_endpoint`` counts an edge whose ``src``/``dst``
-         *     fact resolved fine but no longer existed by the time
-         *     :meth:`FactsPgRepository.create_edge`'s INSERT ran — a race between
-         *     concurrent facts-extraction passes sharing one fact graph (a
-         *     not-yet-evidenced fact swept as orphan by another in-flight call, or two
-         *     passes merging/deduplicating the same entity), never a producer mistake.
-         *     That one edge is skipped, never the whole batch; see
-         *     ``EdgeEndpointMissing`` in ``src/repositories/facts_pg.py``.
-         *
-         *     ``source_urls_rejected`` (O7 follow-up) is a document's ``source_url``
-         *     the validator dropped as invalid (``too_long`` / ``unparseable`` /
-         *     ``not_https`` / ``no_host``) — the claim itself still wrote, only its
-         *     citation link is missing; a producer that never sends ``source_url`` is
-         *     not itemized here at all, only one that sends a value Agnes refuses.
-         *
-         *     A copy of that same report is ALSO persisted to ``facts_ingest_runs``
-         *     (``GET /api/facts/ingest-runs``, the source card's pipeline strip and
-         *     error badges — spec §13.2) — deliberately AFTER
-         *     :meth:`FactsPgRepository.ingest_batch` has already committed and OUTSIDE
-         *     its transaction: a run-report write is a side record, never a condition
-         *     of the ingest succeeding, so a failure there is logged and swallowed,
-         *     never surfaced as a 5xx for a batch that in fact wrote its claims fine.
-         *
-         *     ``anonymization`` (spec §9.2, optional) rides along INTO that persisted
-         *     run report only — never into the returned report above, and never
-         *     joined against real corpus ids (a corpus id the batch's own
-         *     ``documents`` never mention is kept, not rejected: this is the
-         *     producer's self-reported tally of what it anonymized, not something
-         *     Agnes independently verifies — see ``docs/anonymization.md``).
-         *
-         *     ``llm_usage`` (optional, see :class:`FactsIngestLlmUsage`) rides along
-         *     the SAME way — into the persisted run report only, never the returned
-         *     report, and never part of the ingest fingerprint/idempotency logic. It
-         *     is honest, ongoing cost VISIBILITY for what this run of the extraction
-         *     pipeline itself cost (tokens, prompt-cache, wall time) — never
-         *     independently verified, exactly like ``anonymization``'s self-reported
-         *     tally. ``GET /api/facts/ingest-runs`` echoes it per-run and also
-         *     returns a ``llm_usage_totals`` cumulative rollup across every run this
-         *     instance has ever persisted.
-         *
-         *     Anonymize-fail-closed hardening: BEFORE any of the above runs, a batch
-         *     that documents a corpus whose SharePoint connect-wizard scope is
-         *     anonymize-marked (``config.scopes[].anonymize``) is REFUSED — whole
-         *     batch, nothing written — unless THIS batch's own ``anonymization``
-         *     block declares that corpus (``403`` ``anonymization_not_declared``,
-         *     itemizing the offending corpus ids). This is the enforcement point for
-         *     the guarantee the connect wizard's checkbox only ever *requested*:
-         *     Agnes still cannot verify a document's CONTENT was anonymized (see
-         *     ``docs/anonymization.md``), but it now refuses to accept a claim for an
-         *     anonymize-marked corpus with no declaration at all, regardless of
-         *     whether the connection's ``config.scopes`` survived an unrelated edit,
-         *     the per-instance HMAC key is configured, or the producer remembered the
-         *     block. A lookup failure while answering "is this corpus marked" is
-         *     itself refused (``503`` ``anonymization_check_unavailable``) rather
-         *     than treated as "nothing is marked" — see
-         *     :func:`_refuse_undeclared_anonymize_marked_corpora`.
-         *     ``evidence[].audience`` (Task 10, spec §4.2) is format-validated FIRST,
-         *     before either gate — see :func:`_validate_evidence_audience`.
-         *
-         *     A fourth gate (2026-08-31 plan, Task 5) refuses any ``documents[]`` row
-         *     whose ``path``/``stable_id`` falls under a SharePoint connection's
-         *     excluded subtree/file or another collection's active permission zone —
-         *     server-side MUST NOT enforcement independent of whether the producer
-         *     honored the crawl-time exclusion list. See
-         *     :func:`_refuse_source_acl_excluded_documents`.
-         */
-        post: operations["facts_ingest_api_facts_ingest_post"];
+        /** Submit Bundle Version */
+        post: operations["submit_bundle_version_api_design_systems__ref__versions_post"];
         delete?: never;
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/facts/ingest-runs": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        /**
-         * List Ingest Runs
-         * @description Persisted run reports (spec §7.2/§13.2), newest first — what the
-         *     ``/admin/data-sources`` source card reads its pipeline-strip counts and
-         *     per-category error badges from (``app/web/router.py``'s
-         *     ``_sharepoint_pipeline_cell``). ``facts_ingest_runs_repo()`` is PG-only
-         *     (A3 ratchet); on a DuckDB-backed instance this raises
-         *     ``RequiresPostgresBackend``, translated to a typed ``501`` by the
-         *     app-wide handler.
-         *
-         *     ``llm_usage_totals`` is a CUMULATIVE rollup of every persisted run's
-         *     optional ``llm_usage`` block (see :class:`FactsIngestLlmUsage`) —
-         *     summed tokens/documents/wall time, the union of models seen, and a
-         *     rough ``estimated_cost_usd`` (``None`` until at least one run can be
-         *     priced; see :meth:`FactsIngestRunsPgRepository.llm_usage_rollup` for
-         *     why it is never a fabricated precise number). It covers EVERY run this
-         *     instance has ever persisted, not just the ``limit``-bounded ``runs``
-         *     list above, and is instance-wide rather than per-connection — see that
-         *     method's own docstring for why (an ingest run report carries no
-         *     connection id to split on, unlike ``_sharepoint_pipeline_cell``'s
-         *     crawl/extract/facts counts).
-         */
-        get: operations["list_ingest_runs_api_facts_ingest_runs_get"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/facts/neighbors": {
+    "/api/design-systems/{ref}/versions/{number}": {
         parameters: {
             query?: never;
             header?: never;
@@ -13868,76 +15638,15 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /**
-         * Facts Neighbors
-         * @description Bounded graph traversal from one subject.
-         *
-         *     An edge appears in the response only if it has its own readable claim
-         *     (never inferred from its endpoints' visibility) AND both its endpoint
-         *     facts are independently visible to the caller — traversal never walks
-         *     from a visible subject into one whose claims are unreadable, and never
-         *     reveals that a path continues past it (spec §5 rule 3). `depth`
-         *     defaults to 1 (max 2), `fanout` per node and total `limit` are capped,
-         *     and the underlying query runs under a Postgres statement timeout.
-         *     Response: ``{"nodes": [...], "edges": [...], "truncated": {"depth",
-         *     "fanout", "result"}}``. `404` (never `403`) when `subject_id` does not
-         *     exist or has no readable claim — indistinguishable from the caller's
-         *     point of view (spec §5 rule 2).
-         */
-        post: operations["facts_neighbors_api_facts_neighbors_post"];
-        delete?: never;
+        post?: never;
+        /** Delete Bundle Version */
+        delete: operations["delete_bundle_version_api_design_systems__ref__versions__number__delete"];
         options?: never;
         head?: never;
         patch?: never;
         trace?: never;
     };
-    "/api/facts/search": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path?: never;
-            cookie?: never;
-        };
-        get?: never;
-        put?: never;
-        /**
-         * Facts Search
-         * @description Search typed subjects (facts) by ``type`` and attribute ``filters``.
-         *
-         *     Visibility (spec §4/§5) is enforced entirely in the repository: a
-         *     subject is returned only if the caller can read at least one of its
-         *     claims (or ALL of them, under `facts.visibility_mode: all_evidence`),
-         *     or it carries an active `revealed` correction. ``attrs`` are projected
-         *     from readable claims only, per-key latest-document_date-wins with a
-         *     `conflicted` marker on a genuine tie — the projection runs in SQL so
-         *     `filters` evaluate against it BEFORE the `limit` is applied (never a
-         *     Python post-filter, which would leak a shortfall signal). ``q`` is an
-         *     OPTIONAL free-text name lookup matched against alias natural keys ONLY
-         *     (never claim text) — see :meth:`FactsPgRepository.search` for the
-         *     normalization and ranking rules; a normalized `q` shorter than four
-         *     characters must start a name token of the alias (``llr`` matches
-         *     ``llr-corp`` and ``acme-llr``, not ``fullrange``), longer ones match as
-         *     a substring. Response: ``{"subjects": [{"id", "type", "aliases",
-         *     "attrs", "claim_count", "quote_count", "revealed"}], "limit_applied",
-         *     "candidates_capped"?}`` — `limit_applied` is True only when the CALLER'S
-         *     OWN readable result set exceeds `limit`, never a signal that grants hid
-         *     additional matches; the additive `candidates_capped: true` (present only
-         *     when true) says more readable names matched `q` than the server ranks
-         *     per call, so the page is the best-ranked matches and the caller should
-         *     narrow `q` or add `type` (`filters` are evaluated after that cap and
-         *     cannot reach a match it excluded). A search that outlives the server's
-         *     statement timeout
-         *     answers `504 {"reason": "facts_search_timeout", "hint": ...}` with the
-         *     next step, never the raw database error.
-         */
-        post: operations["facts_search_api_facts_search_post"];
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/facts/type-map": {
+    "/api/documentation": {
         parameters: {
             query?: never;
             header?: never;
@@ -13945,27 +15654,11 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Facts Type Map
-         * @description Live counts per node type AND per edge (relationship) type over
-         *     everything the caller can see — the head of the Library's Knowledge
-         *     tab, where each node type is a way in, and the cheap primer to read
-         *     BEFORE calling ``POST /api/facts/neighbors`` with an ``edge_types``
-         *     filter on a well-connected node (a live-run finding: omitting
-         *     ``edge_types`` because the caller had no cheap way to learn a valid
-         *     name pulled every relationship off the node instead of the one wanted).
-         *
-         *     Same visibility gate as :func:`facts_search` with no ``type``, just
-         *     aggregated: a node type's ``count`` is exactly how many subjects a
-         *     ``search(type=...)`` would let this caller reach, and an edge type's
-         *     ``count`` is exactly how many edges of that type
-         *     ``neighbors(edge_types=[that type])`` would let this caller reach from
-         *     somewhere. A type nobody can see is absent rather than reported as
-         *     ``0``, so the response never distinguishes "no such type here" from
-         *     "none you may read" — the same non-disclosure ``search()``/``neighbors()``
-         *     make. Response: ``{"types": [{"type", "count"}], "total",
-         *     "edge_types": [{"type", "count"}]}``, both lists ordered by type.
+         * List Documentation
+         * @description The documentation pages on this instance, in index order — or, with
+         *     ``q``, ranked by how well they match.
          */
-        get: operations["facts_type_map_api_facts_type_map_get"];
+        get: operations["list_documentation_api_documentation_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -13974,7 +15667,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/facts/{subject_id}/claims": {
+    "/api/documentation/{slug}": {
         parameters: {
             query?: never;
             header?: never;
@@ -13982,21 +15675,10 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Facts Claims
-         * @description The caller's readable evidence for one subject (fact or edge).
-         *
-         *     Each entry carries the evidencing document's identity (``corpus_id``,
-         *     ``corpus_file_id``, ``document: {name, path, source_url?}``), the
-         *     verbatim ``quote``, that claim's own (unprojected) ``attrs``, and
-         *     ``document_date``. A subject under an active `revealed` correction is
-         *     served to every authenticated caller regardless of grants, but with
-         *     every ``quote`` suppressed to an empty string (`"revealed": true` on
-         *     the response marks this). `404` (never `403`) when `subject_id` does
-         *     not exist or has no readable claim — same status, body shape, and cost
-         *     profile either way (spec §5 rule 2): this endpoint never lets a caller
-         *     distinguish "nothing there" from "something you can't see".
+         * Get Documentation Page
+         * @description One page as Markdown.
          */
-        get: operations["facts_claims_api_facts__subject_id__claims_get"];
+        get: operations["get_documentation_page_api_documentation__slug__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -14057,6 +15739,467 @@ export interface paths {
          * @description Get a single glossary term by ID.
          */
         get: operations["get_glossary_term_api_glossary__glossary_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/graph/corrections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Corrections
+         * @description The corrections export (spec §7.4): every ``wrong`` subject with its
+         *     ``natural_keys`` snapshot, so a re-extraction pass can prune them
+         *     before re-asserting claims. Server-side, corrections are ALSO enforced
+         *     at read time regardless (§4) — an extraction pass that ignores this
+         *     export cannot resurrect a withheld fact, this just saves it the wasted
+         *     work. Scheduler token or admin PAT.
+         *
+         *     NOT filtered to the caller's own ``collection_ids`` — a ``corrections``
+         *     row is keyed on ``(subject_kind, subject_id)`` with only a
+         *     ``natural_keys`` snapshot (spec §3: it must survive the subject itself
+         *     being deleted and re-created), so there is no cheap, always-correct way
+         *     to join it back to a collection: the fact/edge it corrected may no
+         *     longer exist at all, and even when it does, "which collection" is a
+         *     property of its CLAIMS' evidence, not of the correction row. A producer
+         *     scoped to two of an instance's five collections therefore currently
+         *     sees every withheld subject, instance-wide, exactly like an admin does
+         *     — TODO(TCRD-...): revisit if/when corrections gain a cheap collection
+         *     join, rather than shipping a filter that would silently return the
+         *     wrong subset today.
+         */
+        get: operations["list_corrections_api_graph_corrections_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/graph/corrections/{subject_kind}/{subject_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Upsert Correction
+         * @description Record (or replace) an admin correction on one fact or edge (spec
+         *     §4): ``wrong`` (withheld everywhere, exported to the producer so
+         *     re-extraction does not resurrect it — §7.4), ``restricted`` (withheld
+         *     regardless of grants — legal hold), or ``revealed`` (served without
+         *     quotes to every authenticated caller instance-wide, regardless of
+         *     grants). ``natural_keys`` is snapshotted from the subject's CURRENT
+         *     aliases (fact) or endpoint aliases (edge) at write time, so a subject
+         *     later deleted and re-created re-attaches this correction (spec §3).
+         *     Every decision is audit-logged with its ``reason``.
+         */
+        put: operations["upsert_correction_api_graph_corrections__subject_kind___subject_id__put"];
+        post?: never;
+        /**
+         * Delete Correction
+         * @description Remove a correction — the subject reverts to normal grant-based
+         *     visibility (spec §4). Idempotent: deleting an already-absent
+         *     correction still returns 204.
+         */
+        delete: operations["delete_correction_api_graph_corrections__subject_kind___subject_id__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/graph/edges": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Facts Edges
+         * @description Every visible edge of ONE type, with both endpoints as full subjects
+         *     (TCRD-295). The read the five primitives lacked: "which X relate to
+         *     which Y" was one ``neighbors`` call per root plus one ``claims`` call
+         *     per citation; this is one request, optionally with a second hop
+         *     (``extend_edge_type`` from each edge's ``extend_from`` endpoint) and
+         *     the ``include_claims`` newest readable quotes inline on each edge.
+         *
+         *     Same visibility posture as :func:`facts_neighbors`, all of it in SQL
+         *     before ``LIMIT`` (spec §5): the edge needs its OWN readable claim (or a
+         *     `revealed` correction), BOTH endpoints must be independently visible to
+         *     the caller, and ``truncated.result`` / ``truncated.extension`` are the
+         *     caller's own shortfall, never a signal that grants hid more. A type the
+         *     caller cannot see and a type that does not exist both answer with an
+         *     empty page. Response: ``{"nodes": [...], "edges": [{"id", "src",
+         *     "dst", "type", "attrs", "claims"?}], "truncated": {"result",
+         *     "extension", "claims"}}``.
+         */
+        post: operations["facts_edges_api_graph_edges_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/graph/facets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Facts Facets
+         * @description Filterable entity values per type, with a document count each — what
+         *     the Library's filter menu offers instead of hand-entered tags.
+         *
+         *     The vocabulary comes from the extraction pass (client, industry, service
+         *     offering, document type), so it is maintained by ingestion rather than by
+         *     somebody remembering to tag a file.
+         *
+         *     Gated exactly as :func:`facts_search` is: a facet lists only subjects
+         *     this caller could reach, and each `document_count` counts only documents
+         *     in collections they can read — a `revealed` subject's unreadable evidence
+         *     is not tallied, since that would report how many files sit in a
+         *     collection they cannot open. Response: ``{"facets": {type: [{"subject_id",
+         *     "label", "document_count"}]}}``.
+         */
+        get: operations["facts_facets_api_graph_facets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/graph/ingest": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Facts Ingest
+         * @description Ingest one facts batch (spec §7.2) — scheduler token or admin PAT.
+         *
+         *     Thin wrapper over :func:`_facts_ingest_core`, kept separate so this
+         *     route's signature (and OpenAPI contract) never grows an internal-only
+         *     parameter: :func:`connectors.sharepoint.facts_extraction._BatchShipper.
+         *     flush` calls :func:`_facts_ingest_core` directly, in-process, with
+         *     ``run_orphan_sweep=False`` (TCRD-296 C.12 — a multi-batch pass sweeps
+         *     ONCE, at the end, rather than once per batch) — never through this HTTP
+         *     surface, and never with the ability to suppress the sweep from outside.
+         *
+         *     Batch caps (≤500 documents, ≤5000 claims/request) 413; a single
+         *     document's evidence alone exceeding the claim cap is a distinct 422
+         *     protocol error (never split across requests, per §7.2). ``documents``
+         *     may be omitted only when every evidence ``doc_id`` already resolves
+         *     through a prior upload's ``corpus_file_sources`` mapping — otherwise
+         *     400 with the unresolved ids itemized. A byte-identical copy (TCRD-241)
+         *     can anchor more than one ``corpus_file_sources`` row for the same
+         *     ``doc_id``; resolution is corpus-scoped and deterministic (indexed
+         *     copies preferred, ``corpus_file_id`` as tiebreak) — never an arbitrary
+         *     cross-collection pick, since that would mis-scope a claim's visibility.
+         *     When this batch's ``documents[]`` declared at least one collection but a
+         *     cited ``doc_id`` is anchored only in some OTHER, undeclared collection,
+         *     that claim is REJECTED (``ambiguous_cross_collection_doc_id``, itemized
+         *     in ``claims_rejected`` like any other reason) rather than written under
+         *     a collection wider than the producer's batch ever declared (RBAC
+         *     review, PR #1736) — nothing is ever silently attached cross-collection.
+         *     An entirely `documents[]`-omitted batch (the "already resolves" replay
+         *     above) has no batch-declared scope to escape and is unaffected.
+         *     Everything else — the verbatim gate, deferred-vs-rejected, union vs
+         *     `full_documents` replace, alias/edge resolution, correction
+         *     re-attachment, the post-ingest orphan sweep — happens in
+         *     :meth:`GraphPgRepository.ingest_batch`; this
+         *     handler only translates its typed exceptions to HTTP status codes.
+         *     Response IS the run report: ``{claims_written,
+         *     claims_accepted_via_identity, claims_rejected: [{row, reason}],
+         *     source_urls_rejected: [{doc_id, reason}], deferred: [...],
+         *     subjects_created, subjects_deleted, sweep_skipped,
+         *     corrections_active: [...], review_items: [...],
+         *     edges_skipped_missing_endpoint}``.
+         *
+         *     ``sweep_skipped`` (live finding, 2026-09) is True when this batch's own
+         *     end-of-ingest orphan sweep backed off because a CONCURRENT facts-
+         *     extraction pass already held its serializing advisory lock — never an
+         *     error, and ``subjects_deleted`` stays accurate either way, since the
+         *     next pass's sweep covers whatever this one skipped rather than double-
+         *     counting or under-counting. See
+         *     :meth:`GraphPgRepository.sweep_orphans`'s "Concurrency" section.
+         *
+         *     ``claims_accepted_via_identity`` (spec §8) is the subset of
+         *     ``claims_written`` whose quote passed the verbatim gate ONLY via the
+         *     document's own SERVER-STORED ``filename``/``path`` — never a chunk of
+         *     its extracted text — so an operator can see how much evidence is
+         *     filename-grounded rather than content-grounded.
+         *
+         *     ``edges_skipped_missing_endpoint`` counts an edge whose ``src``/``dst``
+         *     fact resolved fine but no longer existed by the time
+         *     :meth:`GraphPgRepository.create_edge`'s INSERT ran — a race between
+         *     concurrent facts-extraction passes sharing one fact graph (a
+         *     not-yet-evidenced fact swept as orphan by another in-flight call, or two
+         *     passes merging/deduplicating the same entity), never a producer mistake.
+         *     That one edge is skipped, never the whole batch; see
+         *     ``EdgeEndpointMissing`` in ``src/repositories/graph_pg.py``.
+         *
+         *     ``source_urls_rejected`` (O7 follow-up) is a document's ``source_url``
+         *     the validator dropped as invalid (``too_long`` / ``unparseable`` /
+         *     ``not_https`` / ``no_host``) — the claim itself still wrote, only its
+         *     citation link is missing; a producer that never sends ``source_url`` is
+         *     not itemized here at all, only one that sends a value Agnes refuses.
+         *
+         *     A copy of that same report is ALSO persisted to ``graph_ingest_runs``
+         *     (``GET /api/graph/ingest-runs``, the source card's pipeline strip and
+         *     error badges — spec §13.2) — deliberately AFTER
+         *     :meth:`GraphPgRepository.ingest_batch` has already committed and OUTSIDE
+         *     its transaction: a run-report write is a side record, never a condition
+         *     of the ingest succeeding, so a failure there is logged and swallowed,
+         *     never surfaced as a 5xx for a batch that in fact wrote its claims fine.
+         *
+         *     ``anonymization`` (spec §9.2, optional) rides along INTO that persisted
+         *     run report only — never into the returned report above, and never
+         *     joined against real corpus ids (a corpus id the batch's own
+         *     ``documents`` never mention is kept, not rejected: this is the
+         *     producer's self-reported tally of what it anonymized, not something
+         *     Agnes independently verifies — see ``docs/anonymization.md``).
+         *
+         *     ``llm_usage`` (optional, see :class:`GraphIngestLlmUsage`) rides along
+         *     the SAME way — into the persisted run report only, never the returned
+         *     report, and never part of the ingest fingerprint/idempotency logic. It
+         *     is honest, ongoing cost VISIBILITY for what this run of the extraction
+         *     pipeline itself cost (tokens, prompt-cache, wall time) — never
+         *     independently verified, exactly like ``anonymization``'s self-reported
+         *     tally. ``GET /api/graph/ingest-runs`` echoes it per-run and also
+         *     returns a ``llm_usage_totals`` cumulative rollup across every run this
+         *     instance has ever persisted.
+         *
+         *     Anonymize-fail-closed hardening: BEFORE any of the above runs, a batch
+         *     that documents a corpus whose SharePoint connect-wizard scope is
+         *     anonymize-marked (``config.scopes[].anonymize``) is REFUSED — whole
+         *     batch, nothing written — unless THIS batch's own ``anonymization``
+         *     block declares that corpus (``403`` ``anonymization_not_declared``,
+         *     itemizing the offending corpus ids). This is the enforcement point for
+         *     the guarantee the connect wizard's checkbox only ever *requested*:
+         *     Agnes still cannot verify a document's CONTENT was anonymized (see
+         *     ``docs/anonymization.md``), but it now refuses to accept a claim for an
+         *     anonymize-marked corpus with no declaration at all, regardless of
+         *     whether the connection's ``config.scopes`` survived an unrelated edit,
+         *     the per-instance HMAC key is configured, or the producer remembered the
+         *     block. A lookup failure while answering "is this corpus marked" is
+         *     itself refused (``503`` ``anonymization_check_unavailable``) rather
+         *     than treated as "nothing is marked" — see
+         *     :func:`_refuse_undeclared_anonymize_marked_corpora`.
+         *     ``evidence[].audience`` (Task 10, spec §4.2) is format-validated FIRST,
+         *     before either gate — see :func:`_validate_evidence_audience`.
+         *
+         *     A fourth gate (2026-08-31 plan, Task 5) refuses any ``documents[]`` row
+         *     whose ``path``/``stable_id`` falls under a SharePoint connection's
+         *     excluded subtree/file or another collection's active permission zone —
+         *     server-side MUST NOT enforcement independent of whether the producer
+         *     honored the crawl-time exclusion list. See
+         *     :func:`_refuse_source_acl_excluded_documents`.
+         */
+        post: operations["facts_ingest_api_graph_ingest_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/graph/ingest-runs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Ingest Runs
+         * @description Persisted run reports (spec §7.2/§13.2), newest first — what the
+         *     ``/admin/data-sources`` source card reads its pipeline-strip counts and
+         *     per-category error badges from (``app/web/router.py``'s
+         *     ``_sharepoint_pipeline_cell``). ``graph_ingest_runs_repo()`` is PG-only
+         *     (A3 ratchet); on a DuckDB-backed instance this raises
+         *     ``RequiresPostgresBackend``, translated to a typed ``501`` by the
+         *     app-wide handler.
+         *
+         *     ``llm_usage_totals`` is a CUMULATIVE rollup of every persisted run's
+         *     optional ``llm_usage`` block (see :class:`GraphIngestLlmUsage`) —
+         *     summed tokens/documents/wall time, the union of models seen, and a
+         *     rough ``estimated_cost_usd`` (``None`` until at least one run can be
+         *     priced; see :meth:`GraphIngestRunsPgRepository.llm_usage_rollup` for
+         *     why it is never a fabricated precise number). It covers EVERY run this
+         *     instance has ever persisted, not just the ``limit``-bounded ``runs``
+         *     list above, and is instance-wide rather than per-connection — see that
+         *     method's own docstring for why (an ingest run report carries no
+         *     connection id to split on, unlike ``_sharepoint_pipeline_cell``'s
+         *     crawl/extract/facts counts).
+         */
+        get: operations["list_ingest_runs_api_graph_ingest_runs_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/graph/neighbors": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Facts Neighbors
+         * @description Bounded graph traversal from one subject.
+         *
+         *     An edge appears in the response only if it has its own readable claim
+         *     (never inferred from its endpoints' visibility) AND both its endpoint
+         *     facts are independently visible to the caller — traversal never walks
+         *     from a visible subject into one whose claims are unreadable, and never
+         *     reveals that a path continues past it (spec §5 rule 3). `depth`
+         *     defaults to 1 (max 2), `fanout` per node and total `limit` are capped,
+         *     and the underlying query runs under a Postgres statement timeout.
+         *     Response: ``{"nodes": [...], "edges": [...], "truncated": {"depth",
+         *     "fanout", "result"}}``. `404` (never `403`) when `subject_id` does not
+         *     exist or has no readable claim — indistinguishable from the caller's
+         *     point of view (spec §5 rule 2).
+         */
+        post: operations["facts_neighbors_api_graph_neighbors_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/graph/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Facts Search
+         * @description Search typed subjects (facts) by ``type`` and attribute ``filters``.
+         *
+         *     Visibility (spec §4/§5) is enforced entirely in the repository: a
+         *     subject is returned only if the caller can read at least one of its
+         *     claims (or ALL of them, under `graph.visibility_mode: all_evidence`),
+         *     or it carries an active `revealed` correction. ``attrs`` are projected
+         *     from readable claims only, per-key latest-document_date-wins with a
+         *     `conflicted` marker on a genuine tie — the projection runs in SQL so
+         *     `filters` evaluate against it BEFORE the `limit` is applied (never a
+         *     Python post-filter, which would leak a shortfall signal). ``q`` is an
+         *     OPTIONAL free-text name lookup matched against alias natural keys ONLY
+         *     (never claim text) — see :meth:`GraphPgRepository.search` for the
+         *     normalization and ranking rules; a normalized `q` shorter than four
+         *     characters must start a name token of the alias (``llr`` matches
+         *     ``llr-corp`` and ``acme-llr``, not ``fullrange``), longer ones match as
+         *     a substring. Response: ``{"subjects": [{"id", "type", "aliases",
+         *     "attrs", "claim_count", "quote_count", "revealed"}], "limit_applied",
+         *     "candidates_capped"?}`` — `limit_applied` is True only when the CALLER'S
+         *     OWN readable result set exceeds `limit`, never a signal that grants hid
+         *     additional matches; the additive `candidates_capped: true` (present only
+         *     when true) says more readable names matched `q` than the server ranks
+         *     per call, so the page is the best-ranked matches and the caller should
+         *     narrow `q` or add `type` (`filters` are evaluated after that cap and
+         *     cannot reach a match it excluded). A search that outlives the server's
+         *     statement timeout
+         *     answers `504 {"reason": "facts_search_timeout", "hint": ...}` with the
+         *     next step, never the raw database error.
+         */
+        post: operations["facts_search_api_graph_search_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/graph/type-map": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Facts Type Map
+         * @description Live counts per node type AND per edge (relationship) type over
+         *     everything the caller can see — the head of the Library's Knowledge
+         *     tab, where each node type is a way in, and the cheap primer to read
+         *     BEFORE calling ``POST /api/graph/neighbors`` with an ``edge_types``
+         *     filter on a well-connected node (a live-run finding: omitting
+         *     ``edge_types`` because the caller had no cheap way to learn a valid
+         *     name pulled every relationship off the node instead of the one wanted).
+         *
+         *     Same visibility gate as :func:`facts_search` with no ``type``, just
+         *     aggregated: a node type's ``count`` is exactly how many subjects a
+         *     ``search(type=...)`` would let this caller reach, and an edge type's
+         *     ``count`` is exactly how many edges of that type
+         *     ``neighbors(edge_types=[that type])`` would let this caller reach from
+         *     somewhere. A type nobody can see is absent rather than reported as
+         *     ``0``, so the response never distinguishes "no such type here" from
+         *     "none you may read" — the same non-disclosure ``search()``/``neighbors()``
+         *     make. Response: ``{"types": [{"type", "count"}], "total",
+         *     "edge_types": [{"type", "count"}]}``, both lists ordered by type.
+         */
+        get: operations["facts_type_map_api_graph_type_map_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/graph/{subject_id}/claims": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Facts Claims
+         * @description The caller's readable evidence for one subject (fact or edge).
+         *
+         *     Each entry carries the evidencing document's identity (``corpus_id``,
+         *     ``corpus_file_id``, ``document: {name, path, source_url?}``), the
+         *     verbatim ``quote``, that claim's own (unprojected) ``attrs``, and
+         *     ``document_date``. A subject under an active `revealed` correction is
+         *     served to every authenticated caller regardless of grants, but with
+         *     every ``quote`` suppressed to an empty string (`"revealed": true` on
+         *     the response marks this). `404` (never `403`) when `subject_id` does
+         *     not exist or has no readable claim — same status, body shape, and cost
+         *     profile either way (spec §5 rule 2): this endpoint never lets a caller
+         *     distinguish "nothing there" from "something you can't see".
+         */
+        get: operations["facts_claims_api_graph__subject_id__claims_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -14242,8 +16385,50 @@ export interface paths {
         /**
          * Get Issue
          * @description One report and its comment thread — the reporter's own, or any as admin.
+         *
+         *     Each upload carries ``deletable``: whether THIS caller may delete it
+         *     (:func:`delete_comment_upload`'s rule — their own comment, not sent, not
+         *     removed). Decided here rather than in the page, which does not know who
+         *     is looking; the route still decides again on the request itself.
          */
         get: operations["get_issue_api_issues__issue_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/issues/{issue_id}/attachments/{attachment_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Comment Attachment
+         * @description Stream a file that came with a comment synced from the support tracker.
+         *
+         *     **The same ownership check the screenshot route applies**, and for the
+         *     same reason: this is the reporter's own thread, and an admin reads it in
+         *     the course of supporting them. ``_owned_or_admin`` runs first and the
+         *     lookup is then scoped to that report, so naming another report's
+         *     attachment id answers 404 rather than serving it.
+         *
+         *     404 covers three states on purpose — no such file, bytes not fetched yet,
+         *     and a file that could not be fetched at all. They are one answer to a
+         *     reader (the picture is not here), and the page says which by rendering
+         *     the filename in the image's place rather than by reading a status code.
+         *
+         *     The headers mirror :func:`get_screenshot`'s. ``nosniff`` is the
+         *     load-bearing one here rather than a copied habit: the media type is the
+         *     tracker's string about a file somebody outside this instance uploaded, so
+         *     a browser must not be free to decide it knows better. Anything that is
+         *     not an image is sent as a download rather than opened on this origin.
+         */
+        get: operations["get_comment_attachment_api_issues__issue_id__attachments__attachment_id__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -14264,8 +16449,69 @@ export interface paths {
         /**
          * Add Comment
          * @description Add a public comment — the reporter follows up, or an admin replies.
+         *
+         *     Both reach the support tracker. ``author_kind`` is derived here and never
+         *     taken from the caller: ``reporter`` when the author filed the report,
+         *     ``admin`` otherwise. The third kind, ``support``, is written only by the
+         *     inbound push and is never one of these.
          */
         post: operations["add_comment_api_issues__issue_id__comments_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/issues/{issue_id}/comments/{comment_id}/uploads": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Post Comment Upload
+         * @description Attach one file to a comment that already exists.
+         *
+         *     **A raw-body POST with an explicit content type, NOT a
+         *     ``multipart/form-data`` form post, and that is what stands in for a CSRF
+         *     token.** A cross-origin HTML form can only produce a *simple* request:
+         *     its ``Content-Type`` is one of ``application/x-www-form-urlencoded``,
+         *     ``multipart/form-data`` or ``text/plain``, and it cannot send a raw
+         *     binary body at all. Requiring ``application/octet-stream`` therefore puts
+         *     this request outside what a form can forge — the browser preflights it,
+         *     and a cross-origin preflight this app does not answer never reaches the
+         *     handler. It is the same reason ``put_screenshot`` needs no token, written
+         *     down here because it is the whole justification and none of it is visible
+         *     in the code.
+         *
+         *     The content type is FIXED rather than "the file's own type" for one
+         *     concrete reason: ``text/plain`` IS form-encodable, so accepting the
+         *     browser's declared type would hand a plain-text log upload the exact
+         *     shape the paragraph above rules out. The file's real type travels as the
+         *     ``media_type`` query parameter, where it is data rather than a transport
+         *     instruction, and the filename travels the same way.
+         *
+         *     **RBAC: whoever may comment on a report may attach to that comment** —
+         *     ``_owned_or_admin``, the same gate ``add_comment`` applies, and NOT
+         *     ``put_screenshot``'s owner-only rule. That rule does not generalise: a
+         *     screenshot of the page the reporter saw is a claim about their session
+         *     and an admin cannot make it on their behalf, while a file chosen from a
+         *     picker carries no such claim. The admin comment gate widened on
+         *     2026-09-22 (``_deliver_comment`` now refuses only ``support``), so an
+         *     admin's words already travel under their own name; a file is not a
+         *     different question from the words it accompanies.
+         *
+         *     **The comment must be one the CALLER wrote**, which is narrower than the
+         *     gate and follows from the same sentence: a comment's ``author_kind`` is
+         *     what says whose its files are, so putting a file on somebody else's
+         *     comment would attribute it to them. Nothing legitimate does it — a client
+         *     uploads onto the comment it has just been handed a 201 for — and the
+         *     answer is 404 rather than 403, like every other ownership refusal here.
+         */
+        post: operations["post_comment_upload_api_issues__issue_id__comments__comment_id__uploads_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -14292,6 +16538,78 @@ export interface paths {
         put: operations["put_screenshot_api_issues__issue_id__screenshot_put"];
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/issues/{issue_id}/uploads/{upload_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Comment Upload
+         * @description Stream a file the reporter attached to one of their own comments.
+         *
+         *     **A separate route segment from inbound's ``/attachments/``, and it has
+         *     to be.** The two read different tables, and an id minted here can equal a
+         *     tracker's id — one route trying both would authorize a file with the
+         *     other direction's rules and serve the wrong bytes to a caller who is
+         *     genuinely allowed to see *a* file with that id. Staying off
+         *     ``/attachments/`` also keeps these files outside ``MINTED_ATTACHMENT_RE``,
+         *     which is correct: a reporter's own upload is never referenced from a
+         *     markdown body.
+         *
+         *     Everything below the authorization is :func:`_serve_stored_file`, the
+         *     same function :func:`get_comment_attachment` calls — the id
+         *     re-validation, the containment, the inline allowlist and the headers are
+         *     one security contract and they get one copy. What is left here is the
+         *     part that genuinely differs: which table the row comes from, and that the
+         *     file on disk is named by its own primary key rather than by a tracker's
+         *     id. The media type it carries was chosen by the person who picked the
+         *     file rather than by a tracker — a different author, the same trust level.
+         */
+        get: operations["get_comment_upload_api_issues__issue_id__uploads__upload_id__get"];
+        put?: never;
+        post?: never;
+        /**
+         * Delete Comment Upload
+         * @description Delete a file the caller attached, while it has not left this instance.
+         *
+         *     **Only while no send has been attempted.** Not merely "the tracker holds
+         *     no id": a send that timed out leaves the id NULL, and the tracker may
+         *     have stored the file anyway. Once one may have crossed, deleting the
+         *     local copy would remove nothing support can see and leave the reporter
+         *     believing it gone; the answer is ``409 already_sent`` with a hint to ask
+         *     support, who can remove it in the tracker — which then reaches this
+         *     instance as a tombstone (``removed_attachments`` on the push).
+         *
+         *     **CSRF**: ``DELETE`` is outside what a cross-origin HTML form can send, so
+         *     a forged request must come from ``fetch``, which the browser preflights
+         *     and this app does not answer cross-origin — the reasoning
+         *     :func:`post_comment_upload` gives for its fixed content type, reached here
+         *     by the method alone. ``CsrfOriginMiddleware`` refuses a cookie-borne
+         *     cross-site one as well.
+         *
+         *     **Whose file**: the comment's author only, the rule the upload route
+         *     applies, and narrower than ``_owned_or_admin``. An admin reads the thread
+         *     and may not take a reporter's file off it. Every refusal about WHICH file
+         *     is a 404, like every other ownership refusal here.
+         *
+         *     **Never under a send.** The file's claim (``claim_upload_send``) is what
+         *     the sender holds while its bytes are on the wire, and the guarded UPDATE
+         *     refuses while it is held: ``409 upload_in_flight``, because a delete that
+         *     won would tell the reporter a file was gone that support is about to
+         *     receive. Once a send has been attempted at all (``send_attempted_at``,
+         *     stamped before the request) the answer is ``already_sent``, even if that
+         *     send crashed with no answer recorded. That UPDATE decides, not the reads
+         *     above it. A failed unlink answers ``503 delete_failed`` with the row
+         *     already removed, and repeating the delete finishes it.
+         */
+        delete: operations["delete_comment_upload_api_issues__issue_id__uploads__upload_id__delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -14629,6 +16947,103 @@ export interface paths {
         put?: never;
         post?: never;
         delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Library
+         * @description The caller's Library — the same rows `/library` renders, for the same
+         *     authorization context (spec §2.3, §5.1).
+         *
+         *     The response envelope is `{generated_for, definitions, counts, tabs,
+         *     next_cursor, load_errors}`.
+         *
+         *     `counts` and `tabs[].sections[].total` answer different questions on
+         *     purpose: `counts` is the caller's WHOLE authorized Library (it does not
+         *     move with `query`/`filter`/`section` — the inventory the web's tab bar
+         *     is rendered from), while each section's `total` is the authorized
+         *     matches for THIS request (what the web recomputes client-side as the
+         *     reader narrows). A client showing "N results" must read `total`.
+         *     `next_cursor` is a keyset position bound to this exact query shape —
+         *     continue with the SAME parameters plus `cursor`; changing any of them
+         *     answers `400 invalid_cursor`. `load_errors` is additive over the spec's
+         *     original shape (ruling, fix round 1): a list of `{"section": str,
+         *     "error": str}` naming a backing service that failed to enumerate —
+         *     empty in the normal case. A non-empty list means the rest of the
+         *     response is genuinely partial (some section may be short), not wrong;
+         *     `agnes library list` prints one warning line per entry.
+         */
+        get: operations["get_library_api_library_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/{kind}/{item_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Library Item
+         * @description One Library row plus its kind's detail model and access block (spec
+         *     §5.1 `show`).
+         *
+         *     `item_id` uses the `:path` converter because a plugin's id is
+         *     "<marketplace_id>/<plugin_name>" (a literal `/`) — every other kind's id
+         *     has none, so the converter is a no-op for them.
+         */
+        get: operations["get_library_item_api_library__kind___item_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/library/{kind}/{item_id}/membership": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Add Library Membership
+         * @description Add a Library row to the caller's default agent's stack (spec §5.2).
+         *
+         *     Dispatches per `LIBRARY_DISPATCH` to the SAME service the specialist
+         *     endpoint uses, then RE-READS the row and returns the authoritative
+         *     result — never the request's own optimistic guess. `201` when this call
+         *     actually changed membership; `200` when the row was already a member
+         *     (idempotent, no change made).
+         */
+        post: operations["add_library_membership_api_library__kind___item_id__membership_post"];
+        /**
+         * Remove Library Membership
+         * @description Remove a Library row from the caller's default agent's stack (spec
+         *     §5.2) — the mirror of `add_library_membership`. `200` in every case:
+         *     a row that was already not a member is returned unchanged (idempotent),
+         *     same as a row this call actually removed membership from.
+         */
+        delete: operations["remove_library_membership_api_library__kind___item_id__membership_delete"];
         options?: never;
         head?: never;
         patch?: never;
@@ -15231,7 +17646,9 @@ export interface paths {
          *
          *     Used by the stdio MCP server (``agnes mcp``) at startup so analyst
          *     workspaces dynamically gain access to upstream MCP tools their admin
-         *     has curated and granted to their groups.
+         *     has curated and granted to their groups. A call made for an agent (the
+         *     passthrough agent's owner JWT with a ``chat_session_id`` claim) lists
+         *     under the same restricted authority the call seam gates with.
          */
         get: operations["list_passthrough_tools_api_mcp_passthrough_tools_get"];
         put?: never;
@@ -15428,6 +17845,124 @@ export interface paths {
          *     by the user in the upstream system if they want it fully dead).
          */
         delete: operations["disconnect_oauth_api_mcp_sources__source_id__oauth_connection_delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Me
+         * @description Who the caller is and what this instance offers them (spec §5.5).
+         *
+         *     Composes the session principal, the feature flags the rail template
+         *     already evaluates, and the journey — so a client never has to scrape the
+         *     rail to learn whether Agents or News exist for this account.
+         */
+        get: operations["get_me_api_me_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/artifact-watch-channels": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Watch Channels
+         * @description Your channels, your default (``default_channel_id``), the surfaces an
+         *     agent channel can deliver to right now (``surfaces``) and why one is not
+         *     (``surface_status``: ``ready`` / ``not_linked`` / ``not_configured``),
+         *     and the per-user channel cap.
+         */
+        get: operations["list_watch_channels_api_me_artifact_watch_channels_get"];
+        put?: never;
+        /**
+         * Create Watch Channel
+         * @description Create a channel. A URL channel's ``secret`` is shown ONCE.
+         */
+        post: operations["create_watch_channel_api_me_artifact_watch_channels_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/artifact-watch-channels/{channel_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /**
+         * Delete Watch Channel
+         * @description Delete a channel and every watch that used it.
+         */
+        delete: operations["delete_watch_channel_api_me_artifact_watch_channels__channel_id__delete"];
+        options?: never;
+        head?: never;
+        /**
+         * Update Watch Channel
+         * @description Rename, retune, switch a channel on/off or make it your default
+         *     (``channel_id`` may be its name).
+         */
+        patch: operations["update_watch_channel_api_me_artifact_watch_channels__channel_id__patch"];
+        trace?: never;
+    };
+    "/api/me/artifact-watch-channels/{channel_id}/test": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test Watch Channel
+         * @description Send one test through the channel. URL: a signed POST now, answered
+         *     with ``{ok, status_code, error, duration_ms}``. Agent: one real run of the
+         *     agent (``{ok, job_id, run_id}``) whose answer is relayed like a real one.
+         */
+        post: operations["test_watch_channel_api_me_artifact_watch_channels__channel_id__test_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/me/artifact-watches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List My Watches
+         * @description Every artifact you watch, with its channel and last delivery status.
+         */
+        get: operations["list_my_watches_api_me_artifact_watches_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -15722,15 +18257,12 @@ export interface paths {
          * @description Audit-log rows where action is ``sync.*`` or ``manifest.*``
          *     for the caller, plus ``users.last_pull_at`` for the header card.
          *
-         *     Two action prefixes are merged with a UNION-ish IN filter via
-         *     ``AuditRepository.query(action_in=[...])`` — but the repo helper
-         *     doesn't take both prefix and IN, so we call twice and merge.
-         *     Cheaper alternative is two SELECTs in the repo; for now we fetch
-         *     two pages and interleave because cursor merging across two
-         *     independent streams is fiddly without a unified ORDER. To keep
-         *     the code obvious, we use ``query_actions(...)`` and accept that
-         *     the cursor is single-stream (start over to page back; first page
-         *     is what matters for the dashboard).
+         *     One repository read, filtered server-side on the caller AND the action
+         *     set (``AuditRepository.query(user_id=…, action_in=[…])``), with the
+         *     same keyset cursor the queries endpoint uses. It used to pull the
+         *     newest N workspace-wide rows and filter to the caller in Python, so on
+         *     a busy instance a member's own syncs fell off the page before they
+         *     were even read (review of #2756).
          */
         get: operations["list_self_sync_activity_api_me_stats_sync_get"];
         put?: never;
@@ -15752,10 +18284,12 @@ export interface paths {
          * Get Tokens
          * @description Token breakdown for the Tokens tab.
          *
-         *     Returns a daily series (last *days* days), by-model breakdown
-         *     (lifetime), top-10 biggest sessions (by total tokens, lifetime),
-         *     and the lifetime grand total. Single round-trip via three
-         *     sub-queries — each scans the same per-user partition of
+         *     Every block answers for the same window, the last *days* days: the
+         *     daily series, the by-model breakdown, the top-10 biggest sessions (by
+         *     total tokens) and the grand total. One period for the whole payload is
+         *     what lets the Activity center put a single 7 / 30 / 90-day picker over
+         *     all of it — a lifetime total under a period label contradicted the
+         *     chart beside it. Each read scans the same per-user partition of
          *     ``usage_session_summary`` (filtered on ``user_id``; no secondary
          *     index — see ``src/db.py::_v94_to_v95`` for why).
          */
@@ -16365,9 +18899,16 @@ export interface paths {
          * View Memory Domain
          * @description Public-ish detail view of a memory domain with its items.
          *
-         *     Visibility rules for the items list mirror the existing
-         *     ``/api/memory`` browse endpoint — non-privileged callers see only items
-         *     they're allowed to see. The metadata is gated by the domain grant.
+         *     TWO gates, both required. `_require_access` below decides whether this
+         *     caller may see the DOMAIN at all; `domain_detail_payload` then filters
+         *     the items inside it with the same per-item rule `/api/memory`'s browse
+         *     applies (`app.api.memory._can_view_item`), so a personal item stays with
+         *     its contributor even inside a domain the caller can reach. Both callers
+         *     of that payload — this route and `GET /api/library/memory_domain/{id}`
+         *     — pass their caller, which is why the argument is positional (Devin
+         *     Review on #2529, round 9: the payload used to take no `user` and filter
+         *     nothing, and the Library route turned that into a second way to read
+         *     restricted knowledge).
          */
         get: operations["view_memory_domain_api_memory_domains__slug__get"];
         put?: never;
@@ -16735,6 +19276,9 @@ export interface paths {
          *     runs each invocation on its own thread, so heavy queries no longer
          *     starve unrelated endpoints. See PR #188's CHANGELOG entry for the
          *     Tier 1 event-loop unblocking rollout.
+         *
+         *     The body lives in :func:`run_catalog_query`, which the artifacts
+         *     live-data runner calls too.
          */
         post: operations["execute_query_api_query_post"];
         delete?: never;
@@ -17322,6 +19866,10 @@ export interface paths {
          *     actor, a newly-requested group is queued instead of granted — this is
          *     NOT an error, so the status is ``202`` (queued) rather than ``200``,
          *     and ``pending_group_ids`` names what's awaiting an admin decision.
+         *
+         *     For ``data_app``, a BROAD share (any group, or ``everyone``) on an app
+         *     with declared data packages still in ``owner`` data identity needs
+         *     ``confirm_broad_share: true`` first — see ``_guard_data_app_broad_share``.
          */
         put: operations["put_share_state_api_sharing__resource_type___resource_id__put"];
         post?: never;
@@ -17850,6 +20398,12 @@ export interface paths {
          *       to the live ``plugin/`` dir + bump ``version_no`` + append
          *       ``version_history``. The prior version dir stays so rollback
          *       can copy it forward.
+         *     * **Access-tier change** (``private`` <-> ``everyone``, issue #1133):
+         *       private→everyone re-enters the same guardrail/LLM review pipeline a
+         *       fresh ``access=everyone`` upload does and lands on ``pending`` — it
+         *       NEVER jumps straight to ``approved``, which would publish an
+         *       unreviewed bundle. everyone→private is cheap: a plain visibility
+         *       flip, no review. See :func:`_apply_access_tier_change`.
          *     * **Block-while-pending**: gates on the latest submission's status
          *       directly (``status IN ('pending_inline','pending_llm')``),
          *       independent of ``visibility_status``. Under deferred promotion
@@ -18605,6 +21159,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/telemetry/web-journeys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ingest Web Journeys
+         * @description Store a batch of client-measured journey samples.
+         *
+         *     A restricted principal (co-session / agent-session) is refused like every
+         *     other chat-adjacent write — there is no per-caller meaning to a journey
+         *     timing anyway, but the guard is cheap and consistent. The kill switch
+         *     (``features.web_journey_metrics``) makes this a no-op 204 rather than a
+         *     404/403: the ``/chat`` page only stamps the client instrumentation on
+         *     when the switch is on, but a tab that loaded before an admin flipped it
+         *     off may still have one in-flight request, and that request must not
+         *     error just because the flag changed mid-session.
+         */
+        post: operations["ingest_web_journeys_api_telemetry_web_journeys_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/upload/artifacts": {
         parameters: {
             query?: never;
@@ -18909,7 +21492,7 @@ export interface paths {
         };
         /**
          * List Agent Run Attention
-         * @description Unacknowledged questions and failures across every agent you own.
+         * @description Unacknowledged questions, failures and needs_attention runs across every agent you own.
          *
          *     The one query behind the rail's attention badge. Scoped to
          *     `owner_user_id` — an agent shared TO you surfaces its runs on the
@@ -19002,6 +21585,71 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{agent_id}/credentials": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Agent Credentials
+         * @description The agent's credential bindings — metadata only, never a value.
+         *
+         *     Owner or admin; a grantee 404s like any stranger (a share conveys use of
+         *     the agent, never a view of what it authenticates with).
+         */
+        get: operations["list_agent_credentials_api_v1_agents__agent_id__credentials_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/credentials/{kind}/{ref}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set Agent Credential
+         * @description Store or rotate one credential. Owner only, interactive session only.
+         */
+        put: operations["set_agent_credential_api_v1_agents__agent_id__credentials__kind___ref__put"];
+        post?: never;
+        /**
+         * Delete Agent Credential
+         * @description Remove one credential. The next forward falls back to the owner's.
+         */
+        delete: operations["delete_agent_credential_api_v1_agents__agent_id__credentials__kind___ref__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/execution-profile": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Execution Profile */
+        get: operations["get_execution_profile_api_v1_agents__agent_id__execution_profile_get"];
+        /** Put Execution Profile */
+        put: operations["put_execution_profile_api_v1_agents__agent_id__execution_profile_put"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{agent_id}/memories": {
         parameters: {
             query?: never;
@@ -19065,6 +21713,24 @@ export interface paths {
         put?: never;
         /** Create Agent Token */
         post: operations["create_agent_token_api_v1_agents__agent_id__tokens_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{agent_id}/tool-approvals": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Get Tool Approvals */
+        get: operations["get_tool_approvals_api_v1_agents__agent_id__tool_approvals_get"];
+        /** Put Tool Approvals */
+        put: operations["put_tool_approvals_api_v1_agents__agent_id__tool_approvals_put"];
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -19204,6 +21870,48 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agents/{slug}/runs/{run_id}/outcome": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Record Agent Run Outcome
+         * @description Record what became of a run's work — its PR merged, closed, reverted.
+         *
+         *     The retrospective half of an autonomous agent (autonomous-coding-agents
+         *     design §G): the signal lands days after the run, from whoever watches the
+         *     outcome (a retrospective schedule, CI, a person). It is written twice, on
+         *     purpose:
+         *
+         *     - as a `chat_message_feedback` row on the run's own last turn,
+         *       `user_id="external:<run_id>:<kind>"`, `source="external_outcome"` — so session
+         *       analysis reconciles it on its own rung (after a human thumb, before
+         *       everything inferred) through the existing late-feedback sweep, with no
+         *       new LLM call;
+         *     - merged into `agent_runs.outcome_json` as `{"external_outcome": {kind,
+         *       result, url, recorded_at}}` — so the run itself says how it went.
+         *
+         *     Owner only: the owner's session or PAT, or this agent's own agent PAT
+         *     (the principal already refuses another agent's PAT). A grantee who may
+         *     RUN a shared agent may not rescore it. Idempotent per `(run, kind)`: a
+         *     re-report updates the same feedback row.
+         *
+         *     `409 run_has_no_session` when the run never reached a conversation turn
+         *     (queued, dispatch failed) — there is nothing for session analysis to
+         *     attach the outcome to.
+         */
+        post: operations["record_agent_run_outcome_api_v1_agents__slug__runs__run_id__outcome_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents/{slug}/schedules": {
         parameters: {
             query?: never;
@@ -19251,6 +21959,76 @@ export interface paths {
         put?: never;
         /** Create Agent Session */
         post: operations["create_agent_session_api_v1_agents__slug__sessions_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{slug}/triggers": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Triggers */
+        get: operations["list_triggers_api_v1_agents__slug__triggers_get"];
+        put?: never;
+        /** Create Trigger */
+        post: operations["create_trigger_api_v1_agents__slug__triggers_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{slug}/triggers/{trigger_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete Trigger */
+        delete: operations["delete_trigger_api_v1_agents__slug__triggers__trigger_id__delete"];
+        options?: never;
+        head?: never;
+        /** Update Trigger */
+        patch: operations["update_trigger_api_v1_agents__slug__triggers__trigger_id__patch"];
+        trace?: never;
+    };
+    "/api/v1/agents/{slug}/triggers/{trigger_id}/deliveries": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Trigger Deliveries */
+        get: operations["list_trigger_deliveries_api_v1_agents__slug__triggers__trigger_id__deliveries_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/agents/{slug}/triggers/{trigger_id}/rotate-secret": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Rotate Trigger Secret */
+        post: operations["rotate_trigger_secret_api_v1_agents__slug__triggers__trigger_id__rotate_secret_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -19398,6 +22176,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sessions/{session_id}/approvals/{request_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer Session Approval
+         * @description Answer one pending approval card raised during an interactive turn.
+         *
+         *     `request_id` is the card's OWN opaque id (the native runner's `appr-…` or
+         *     the engine's toolCallId), never the SSE envelope's `id:` line. Auth is the
+         *     same `require_session_principal` every `/api/v1/sessions/{id}/*` route
+         *     uses, and it re-checks the CHAT grant on every call. No `409`: while the card is
+         *     still open a second answer is a no-op at the gate (the future is gone) and
+         *     still reports `delivered: true`. An id the session is NOT holding — already
+         *     resolved, never raised, or a question id sent to this route — reports
+         *     `outcome: "failed", reason: "unknown_request"`, on the native runner and
+         *     the embedded engine alike (`ChatManager._card_is_open`) — see
+         *     `_answer_response`'s docstring for what `failed` does and does not mean.
+         *     That refusal cannot fire for an answer that merely arrives EARLY: the
+         *     runner's gate registers its pending future before emitting the card, and
+         *     the session registers the card before the fan-out that makes it visible
+         *     (Devin review round 3).
+         */
+        post: operations["answer_session_approval_api_v1_sessions__session_id__approvals__request_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/sessions/{session_id}/artifacts": {
         parameters: {
             query?: never;
@@ -19407,14 +22220,19 @@ export interface paths {
         };
         /**
          * List Session Artifacts
-         * @description Cursor-envelope listing of every artifact harvested for this session.
+         * @description One page of the artifacts harvested for this session, oldest first.
          *
-         *     Not actually paginated today — a session's artifact count is bounded by
-         *     `agent_api_artifact_max_files` (20 by default, C3) per harvest call, so
-         *     a single page always covers it — but the response shape matches the
-         *     project's standard cursor envelope (`command-ux.md`) so a future caller
-         *     doesn't have to special-case this endpoint if/when true pagination is
-         *     added.
+         *     The response is the project's standard cursor envelope (`command-ux.md`):
+         *     `{data, has_more, next_cursor}`. `next_cursor` is opaque — carry it back
+         *     verbatim as `cursor` for the next page, never build one. A cursor that cannot
+         *     be decoded, or that names a row this session does not (or no longer) have,
+         *     is `400 invalid_cursor` — never a silent restart from the beginning, and
+         *     never a page from a position that means nothing.
+         *
+         *     Paging is over `(created_at, id)` — `created_at` alone ties within a single
+         *     harvest, and an unstable order would skip or repeat rows across pages. The
+         *     keyset and the limit are pushed into the repository query (both backends),
+         *     so the work per request is one page, never the session's whole history.
          */
         get: operations["list_session_artifacts_api_v1_sessions__session_id__artifacts_get"];
         put?: never;
@@ -19493,6 +22311,64 @@ export interface paths {
         put?: never;
         /** Post Session Message */
         post: operations["post_session_message_api_v1_sessions__session_id__messages_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sessions/{session_id}/questions/{request_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Answer Session Question
+         * @description Answer (or dismiss) one pending AskUserQuestion card.
+         *
+         *     Answers are keyed by the QUESTION TEXT, exactly as the web composer sends
+         *     them (`app/web/static/js/chat.js::renderQuestionRequest`), and a
+         *     multi-select answer is the chosen labels joined with `", "`.
+         *
+         *     An `answers` payload that hardens to NOTHING usable (`{}`, whitespace-only
+         *     values, non-string keys/values) is rejected here with `400
+         *     invalid_answer` rather than silently delivered as a dismissal — a caller
+         *     who sent answers asked for those answers to be recorded, and turning that
+         *     into a decline with no signal back is exactly the silent-coercion failure
+         *     mode the no-silent-defaults convention exists to prevent. `dismissed:
+         *     true` remains the only way to actually decline the question.
+         *
+         *     Same unknown-id posture as the approval route: an engine question id the
+         *     handle no longer holds is reported as `outcome: "failed", reason:
+         *     "unknown_request"`, never `accepted_local` for an answer the engine is
+         *     about to drop (Devin review round 2).
+         */
+        post: operations["answer_session_question_api_v1_sessions__session_id__questions__request_id__post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/triggers/{trigger_id}/fire": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Fire Trigger
+         * @description Receive one signed delivery. See the module docstring for the order
+         *     of checks; the response is always a status, never the agent's answer.
+         */
+        post: operations["fire_trigger_api_v1_triggers__trigger_id__fire_post"];
         delete?: never;
         options?: never;
         head?: never;
@@ -19727,6 +22603,44 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/whats-new": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Api Whats New
+         * @description The product changelog, parsed and returned as JSON.
+         *
+         *     Reuses `app.whats_new`'s parse (never re-parses the changelog
+         *     differently): `load_versions()` (released versions, newest first) with
+         *     `load_build()`'s pending-fragment pseudo-version prepended when this
+         *     build carries unreleased changes. `since` compares with
+         *     `whats_new.base_version()` and proper (PEP 440) version ordering, and
+         *     always keeps the `__build__` group when one exists — it is always newer
+         *     than any released version. An unparseable `since` is a 422 client
+         *     error; a released version whose own label doesn't parse (very old,
+         *     pre-semver entries) is excluded from a `since`-filtered result rather
+         *     than guessed at.
+         *
+         *     This is the PRODUCT changelog only — unlike the `/whats-new` web page,
+         *     which pins the admin-authored news item on top when that feature is on,
+         *     this endpoint never mixes the two. There is no news-parity claim here.
+         *
+         *     A plain ``def`` on purpose: a cache miss parses a multi-megabyte file,
+         *     so FastAPI runs it in the threadpool instead of on the event loop.
+         */
+        get: operations["api_whats_new_api_whats_new_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/apps": {
         parameters: {
             query?: never;
@@ -19793,6 +22707,154 @@ export interface paths {
         };
         /** Proxy Redirect Trailing Slash */
         get: operations["proxy_redirect_trailing_slash_apps__slug__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/artifacts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Artifacts List Page
+         * @description `/artifacts` — the caller's artifacts list: views (Mine / Shared with
+         *     me / All I can see, plus All on instance for admins), server-side search,
+         *     status / live-data / personal-tag filters, sorting and paging, with open
+         *     counts, age and the caller's private tags on every row.
+         *
+         *     Every filter is a query-string parameter read here by hand (not as typed
+         *     FastAPI parameters): a stale bookmark with an unknown value must fall back
+         *     to the default and still render, never answer a 422 page. The page asks
+         *     the repository for ONE decorated page of rows (`list_view`), so there is
+         *     no per-row query for comments, opens or tags.
+         */
+        get: operations["artifacts_list_page_artifacts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/artifacts/design-systems": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Artifacts Design Systems Page
+         * @description `/artifacts/design-systems` — the versioned token/component
+         *     catalogue (spec §12), readable by every signed-in user.
+         */
+        get: operations["artifacts_design_systems_page_artifacts_design_systems_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/artifacts/handoff": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Artifacts Handoff
+         * @description Step 2 of the reader-host handoff: mint a one-time code for ``share``.
+         *
+         *     The artifacts host cannot see the main origin's session — deliberately,
+         *     because it also runs author-controlled HTML (see
+         *     ``app/artifacts/reader_auth.py``). So an ``instance``-visibility
+         *     artifact bounces the reader here, where the session DOES exist:
+         *
+         *     1. the host set a host-only nonce cookie and sent ``n = sha256(nonce)``;
+         *     2. this route requires an ordinary session, re-checks that this user may
+         *        actually read that artifact, and parks
+         *        ``{user_id, share_id, nonce_hash, host}`` in the coordination backend
+         *        under a key DERIVED from a fresh code, for 60 seconds;
+         *     3. it redirects to ``https://<artifacts host>/_handoff?c=<code>``,
+         *        which redeems the code (delete-on-read), checks the nonce and the host,
+         *        and mints the viewer cookie.
+         *
+         *     What each piece buys: the 60-second TTL and delete-on-read make a leaked
+         *     code worthless almost immediately and unusable twice; the nonce binds
+         *     redemption to the browser that started the flow, so a code lifted from a
+         *     log or a ``Referer`` cannot be spent elsewhere; the access re-check here
+         *     means the host never has to be told what a user may read.
+         *
+         *     A caller who may NOT read the artifact gets ``404``, not ``403`` — the
+         *     same existence non-leak as the rest of the artifacts API. Neither the
+         *     code nor the nonce is ever logged, on any branch.
+         */
+        get: operations["artifacts_handoff_artifacts_handoff_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/artifacts/{artifact_id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Artifact Detail Page
+         * @description `/artifacts/{id}` — link block, versions, people & access,
+         *     comments, trash/restore/purge, rendered by `level` (spec §7, §19).
+         */
+        get: operations["artifact_detail_page_artifacts__artifact_id__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/artifacts/{artifact_id}/ask": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Artifact Ask Page
+         * @description `/artifacts/{ref}/ask` — the "Ask Agnes" companion page (design
+         *     spec 2026-09-27 §5.7): the artifact framed on the left, a companion chat
+         *     grounded in it docked on the right.
+         *
+         *     ``ref`` is the artifact's internal id or its share id, resolved and
+         *     gated exactly as "Discuss in Agnes" is (``resolve_agent_artifact`` +
+         *     ``agent_read_level``): a grant, or — by the CURRENT share id only — a
+         *     public link a signed-in person may open on the reader host, so a rotated
+         *     link cuts the companion off with the link. Unreadable is the ordinary
+         *     404 page, never a 403 (the existence non-leak every artifact surface
+         *     keeps). Readable but not askable — the instance switch off, the artifact
+         *     not opted in, or a caller who may not start a chat (a restricted
+         *     principal, a user without the chat grant) — renders a plain refusal
+         *     with the way back, never the chat.
+         */
+        get: operations["artifact_ask_page_artifacts__artifact_id__ask_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -20566,6 +23628,11 @@ export interface paths {
          *     registered so bookmarks and old links do not 404, and every detail route
          *     under it (``/catalog/p/{slug}``, ``/catalog/t/{id}``, ``/catalog/r/{slug}``,
          *     ``/catalog/semantics``) is untouched: this folds the browse SHELL only.
+         *
+         *     With ``named_browse_destinations`` on, the browse the Library used to
+         *     absorb is now Data packages' own page, so this 302s there instead
+         *     (design doc §3.7) — the recipe rows this route also carried moved with
+         *     it (Data packages holds ``data_package`` and ``recipe`` both).
          */
         get: operations["catalog_catalog_get"];
         put?: never;
@@ -21002,6 +24069,59 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/data-packages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Data Packages Listing
+         * @description Data packages — its own named destination when
+         *     `named_browse_destinations` is on (design doc §3.3): governed
+         *     `data_package` rows plus the `recipe` rows that run on them, narrowed
+         *     out of the Library the same way Marketplace is. 302 to the equivalent
+         *     Library band when the switch is off, matching /corporate-memory and
+         *     /apps's own conditional-retirement shape — except unconditional, since
+         *     this route did not exist before the switch and so carries no bookmark
+         *     to preserve.
+         */
+        get: operations["data_packages_listing_data_packages_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/documentation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Documentation Index
+         * @description The user guide shipped with this instance (``app/user_docs/``).
+         *
+         *     Any authenticated user. Lists the pages whose feature is on here,
+         *     grouped by section; ``?q=`` searches them with the same ranking as
+         *     ``GET /api/documentation`` and ``agnes docs list TERM``. See
+         *     ``app/documentation.py`` for the page format and the per-instance rules.
+         *     Registered after ``/documentation/api`` so that page keeps its path.
+         */
+        get: operations["documentation_index_documentation_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/documentation/api": {
         parameters: {
             query?: never;
@@ -21022,6 +24142,27 @@ export interface paths {
          *     CI when a public /api/* route is missing from the document.
          */
         get: operations["documentation_api_documentation_api_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/documentation/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Documentation Page
+         * @description One page of the user guide, rendered. 404 for an unknown slug or a
+         *     page whose feature is switched off on this instance.
+         */
+        get: operations["documentation_page_documentation__slug__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -21163,56 +24304,13 @@ export interface paths {
         };
         /**
          * Library Page
-         * @description Library — everything the caller has: artifacts, skills, and agents.
-         *
-         *     This is the renamed and widened former ``/artefacts`` surface. It answers
-         *     "what do I have?" across every kind Agnes governs — the caller's own things
-         *     plus everything shared with them:
-         *
-         *       - **Artifacts** — ``file_corpora`` uploads: images, documents, data
-         *         files, and multi-file collections, whether *uploaded* by a person or
-         *         *generated* by an agent (the Source facet).
-         *       - **Skills** — the caller's own store entities of type ``skill``, i.e.
-         *         what the Skill builder (/skills) publishes.
-         *       - **Granted resources** — governed **data packages**, **memory
-         *         domains**, **recipes** and curated **marketplace plugins** granted to
-         *         one of the caller's groups, plus the community-store items they have
-         *         **installed**. These are not the caller's to re-share, so they carry no
-         *         Share action; the grant belongs to an admin.
-         *
-         *     Agents are deliberately NOT here — they have their own home at ``/agents``
-         *     (they are still real server-side rows in the v103 ``agents`` registry, and
-         *     ``/api/v1/agents`` reads honour agent grants; the Library just isn't their
-         *     listing surface).
-         *
-         *     Scope is grant-aware: items you OWN plus anything shared into a group you
-         *     belong to, tagged ``mine`` / ``shared_with_me`` / ``shared_by_me`` so the
-         *     toolbar can slice by ownership. The grant-backed kinds — data packages,
-         *     memory domains, recipes, marketplace plugins — stay grant-scoped even for
-         *     an admin: an admin's OWN Library still only lists what an admin (possibly
-         *     themselves) has granted a group of theirs, matching ``/admin/access``'s
-         *     grant model.
-         *
-         *     Artefacts are the one exception, matching ``can_access_collection``
-         *     (``app/auth/access.py``): an admin sees every live collection here, not
-         *     just the ones they own or were granted, so a live instance where 395 of
-         *     397 collections sat ungranted no longer reads as "1238 files" to the one
-         *     person who could actually reach all of them via URL. A collection an
-         *     admin can only see through admin authority — no ownership, no grant — is
-         *     tagged ``ownership="admin_visible"`` and carries a "Not shared with you"
-         *     note in its meta line, so the admin can tell at a glance what an ordinary
-         *     user in this same Library would NOT see.
-         *
-         *     Every row carries its real visibility (Private / Shared / Workspace) and,
-         *     for the grant-backed kinds, a Share action writing through
-         *     ``PUT /api/sharing/{resource_type}/{resource_id}``. Skills are the
-         *     exception: an approved store entity is already readable by every
-         *     authenticated user, so the row reports that state rather than offering a
-         *     group grant nothing would read.
-         *
-         *     Rendering is server-side; the toolbar (search, ownership segments, Type +
-         *     Source facets, sort, and the table ⇄ grid switch) is client-side over
-         *     those rows.
+         * @description `/library` itself — see `_render_library` for the shared renderer
+         *     every named destination (`/marketplace`, `/data-packages`, `/memory`)
+         *     also calls. `destination=None` here is what keeps this route's own
+         *     behavior EXACTLY what it was before named destinations existed when the
+         *     `named_browse_destinations` switch is off — `_render_library` only
+         *     substitutes the narrowed on-state Library destination, or 302s away,
+         *     when that switch is on (see its own docstring).
          */
         get: operations["library_page_library_get"];
         put?: never;
@@ -21246,7 +24344,7 @@ export interface paths {
          *     `_entity_facet_spec()`, the same source the index's own menu columns do,
          *     so this route can never offer a category the page does not have.
          *
-         *     Plain ``def``, not ``async def`` — purely blocking `facts_pg` /
+         *     Plain ``def``, not ``async def`` — purely blocking `graph_pg` /
          *     `accessible_collection_ids` DB work, zero ``await``s (Tier-1
          *     convention, `tests/test_event_loop_offload_guard.py`).
          */
@@ -21316,7 +24414,7 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Library Facts Section
+         * Library Graph Section
          * @description The Facts section of one collection's detail page, on its own.
          *
          *     Split out of `library_detail` because deriving it was 4.9s of that
@@ -21342,7 +24440,7 @@ export interface paths {
          *     `library_folder_peek_rows`: blocking DB work, no `await`s, so it belongs
          *     in the thread pool rather than on the single event loop.
          */
-        get: operations["library_facts_section_library__slug__facts_get"];
+        get: operations["library_graph_section_library__slug__facts_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -21529,16 +24627,25 @@ export interface paths {
         };
         /**
          * Marketplace Listing
-         * @description The Marketplace browse is folded into the Library.
+         * @description The Marketplace — its own named destination when
+         *     `named_browse_destinations` is on (design doc §3.2), folded into the
+         *     Library when it is off.
          *
-         *     Its two tabs were Browse and My Stack — "everything there is" and "what I
-         *     have" — over store entities and curated plugins the Library already lists
-         *     in full (`store_entities_repo().list(visibility_status=['approved'])`, plus
-         *     every granted `marketplace_plugin`). That is the same list under a second
-         *     roof, and the tab pair is the same question the Library now asks of one
-         *     list: `?tab=my` maps to `scope=mine` (the In stack segment) and the
-         *     default browse tab to `scope=available` (the "Not in stack yet" filter),
-         *     so an old link lands where it meant to.
+         *     On: renders `library.html` narrowed to the `skill`/`plugin`/`agent`
+         *     sections, with its own Verified/Community tab strip (real URLs,
+         *     `?tab=verified|community` — see `_render_library`). `?tab=my`, the old
+         *     My Stack tab, 302s onto this page's own "In stack only" toggle
+         *     (`?stack=in_stack`) rather than being read as a trust tab, so an old
+         *     link still lands on the equivalent state.
+         *
+         *     Off: its two tabs were Browse and My Stack — "everything there is" and
+         *     "what I have" — over store entities and curated plugins the Library
+         *     already lists in full (`store_entities_repo().list(visibility_status=
+         *     ['approved'])`, plus every granted `marketplace_plugin`). That is the
+         *     same list under a second roof, and the tab pair is the same question
+         *     the Library now asks of one list: `?tab=my` maps to `scope=mine` (the
+         *     In stack segment) and the default browse tab to `scope=available` (the
+         *     "Not in stack yet" filter), so an old link lands where it meant to.
          *
          *     302 and the route stays registered, per the /corporate-memory, /apps and
          *     /stack retirements. Every detail and sub-route is untouched —
@@ -21937,6 +25044,29 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/me/artifact-watches": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Me Artifact Watches Page
+         * @description A reader's artifact watches: their channels (Test, Pause, Remove),
+         *     every artifact they watch, and a form for a new channel. A static shell —
+         *     js/artifact_watch.js fetches everything from
+         *     ``/api/me/artifact-watch-channels`` and ``/api/me/artifact-watches``.
+         */
+        get: operations["me_artifact_watches_page_me_artifact_watches_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/me/connections": {
         parameters: {
             query?: never;
@@ -22125,6 +25255,32 @@ export interface paths {
          * @description Legacy redirect — ``/me/stats`` → ``/me/activity``.
          */
         get: operations["me_stats_redirect_me_stats_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/memory": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Memory Listing
+         * @description Memory — its own named destination when `named_browse_destinations`
+         *     is on (design doc §3.4): the `memory_domain` section, narrowed out of
+         *     the Library the same way Marketplace and Data packages are. Distinct
+         *     from `/corporate-memory`, the older per-item Memory browse, which now
+         *     302s HERE (unconditionally) rather than to the Library band — see that
+         *     route. Off: this route 302s to the Library band, same shape as the new
+         *     `/data-packages` route above.
+         */
+        get: operations["memory_listing_memory_get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -22679,10 +25835,52 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/whats-new": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Whats New Page
+         * @description Product changelog of the running build, read from the bundled
+         *     ``CHANGELOG.md`` (``app/whats_new.py``). Any authenticated user. When the
+         *     admin-authored news surface is on, its published version is pinned on top
+         *     so there is one "what's new" destination, not two.
+         */
+        get: operations["whats_new_page_whats_new_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
 }
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        /** AckBody */
+        AckBody: {
+            /** Lanes */
+            lanes?: string[];
+            /**
+             * Outcome
+             * @enum {string}
+             */
+            outcome: "restarting" | "skipped_unsupervised";
+            /** Process Id */
+            process_id: string;
+            /** Roles */
+            roles?: string[];
+        };
+        /** AckResult */
+        AckResult: {
+            /** Ok */
+            ok: boolean;
+        };
         /**
          * AclSiteGroupMapBody
          * @description ``PATCH …/acl-site-group-map`` — the whole SharePoint SITE GROUP →
@@ -22834,6 +26032,47 @@ export interface components {
             /** User Id */
             user_id: string;
         };
+        /** AgentPromptBindingResponse */
+        AgentPromptBindingResponse: {
+            /** Agent Id */
+            agent_id: string;
+            /** Base Sha */
+            base_sha: string | null;
+            /** Drifted */
+            drifted: boolean;
+            /** Git Path */
+            git_path: string | null;
+            /** Resolvable */
+            resolvable: boolean;
+            /** Source Mode */
+            source_mode: string;
+        };
+        /** AgentPromptBindingRow */
+        AgentPromptBindingRow: {
+            /** Agent Id */
+            agent_id: string;
+            /** Drifted */
+            drifted: boolean;
+            /** Git Path */
+            git_path: string | null;
+            /** Name */
+            name: string;
+            /** Owner Email */
+            owner_email: string | null;
+            /** Resolvable */
+            resolvable: boolean;
+            /** Slug */
+            slug: string;
+            /** Source Mode */
+            source_mode: string;
+        };
+        /** AgentPromptBindingsResponse */
+        AgentPromptBindingsResponse: {
+            /** Agents */
+            agents: components["schemas"]["AgentPromptBindingRow"][];
+            /** Iwt Configured */
+            iwt_configured: boolean;
+        };
         /** AgentResponseRequest */
         AgentResponseRequest: {
             /**
@@ -22927,10 +26166,1229 @@ export interface components {
             /** Template Sha */
             template_sha?: string | null;
         };
+        /**
+         * ApprovalDecisionBody
+         * @description `POST /api/v1/sessions/{id}/approvals/{request_id}`.
+         *
+         *     `decision` is deliberately an unvalidated `str | None` here rather than
+         *     a `Literal`/enum type: an unknown value and a missing one are the SAME
+         *     caller mistake, and the route answers both with one `400
+         *     invalid_decision` instead of splitting them across `400` and pydantic's
+         *     own `422` (which is what a `Literal` field would introduce, reversing
+         *     that decision). The OpenAPI schema still names the accepted values via
+         *     `description`/`examples` (final review, deferred item) so a generated
+         *     client or a reader of the spec sees them, without pydantic validating
+         *     against them.
+         */
+        ApprovalDecisionBody: {
+            /**
+             * Decision
+             * @description One of 'allow', 'allow_session', 'deny'. Any other value (or a missing field) is a 400 invalid_decision — deliberately not enum-validated, see the class docstring.
+             * @example allow
+             * @example allow_session
+             * @example deny
+             */
+            decision?: string | null;
+        };
         /** ArchiveSessionBody */
         ArchiveSessionBody: {
             /** Archived */
             archived: boolean;
+        };
+        /**
+         * ArtifactAudienceRequest
+         * @description ``None`` clears the account's authority to back a ``shared`` artifact
+         *     entirely; ``[]`` is a real, narrower value — "may serve no group" — see
+         *     ``src.repositories.users_pg.UsersPgRepository.set_artifact_audience``.
+         */
+        ArtifactAudienceRequest: {
+            /** Group Ids */
+            group_ids?: string[] | null;
+        };
+        /** ArtifactAudienceResponse */
+        ArtifactAudienceResponse: {
+            /** Group Ids */
+            group_ids?: string[] | null;
+            /** Service Account Id */
+            service_account_id: string;
+        };
+        /** ArtifactByShareResponse */
+        ArtifactByShareResponse: {
+            /** Head Version */
+            head_version?: number | null;
+            /** Id */
+            id: string;
+            /** Share Id */
+            share_id: string;
+            /** Status */
+            status?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Url */
+            url?: string | null;
+        };
+        /** ArtifactCodeReview */
+        ArtifactCodeReview: {
+            /** Applies */
+            applies: boolean;
+            /** Artifact Id */
+            artifact_id: string;
+            author: components["schemas"]["CodeReviewAuthor"];
+            /** Author Message */
+            author_message?: string | null;
+            /** Automatic */
+            automatic: boolean;
+            /** Current Policy */
+            current_policy: string;
+            /** Data Mode */
+            data_mode: string;
+            /** Data Released */
+            data_released: boolean;
+            /** Findings */
+            findings: {
+                [key: string]: unknown;
+            }[];
+            /** Message */
+            message?: string | null;
+            /** Note */
+            note?: string | null;
+            /** Policy */
+            policy?: string | null;
+            /**
+             * Previous State
+             * @description On a re-run or an admin decision only.
+             */
+            previous_state?: string | null;
+            /** Requested At */
+            requested_at?: string | null;
+            /** Reviewed At */
+            reviewed_at?: string | null;
+            /** Reviewer */
+            reviewer?: string | null;
+            /** Reviewer Display */
+            reviewer_display?: string | null;
+            /** State */
+            state?: string | null;
+            /** Version */
+            version?: number | null;
+        };
+        /** ArtifactCommentCounts */
+        ArtifactCommentCounts: {
+            /** Addressed */
+            addressed: number;
+            /** Dismissed */
+            dismissed: number;
+            /** Open */
+            open: number;
+        };
+        /** ArtifactCommentReply */
+        ArtifactCommentReply: {
+            /** Author Name */
+            author_name?: string | null;
+            /** Author User Id */
+            author_user_id?: string | null;
+            /** Body */
+            body: string;
+            /** Created At */
+            created_at?: string | null;
+            /** Id */
+            id: string;
+            /** Thread Id */
+            thread_id?: string | null;
+        };
+        /** ArtifactCommentThread */
+        ArtifactCommentThread: {
+            /** Addressed In Version */
+            addressed_in_version?: number | null;
+            /** Artifact Id */
+            artifact_id?: string | null;
+            /** Author Name */
+            author_name?: string | null;
+            /** Author User Id */
+            author_user_id?: string | null;
+            /** Body */
+            body?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind?: string | null;
+            /** Mine */
+            mine?: boolean | null;
+            /** Replies */
+            replies?: components["schemas"]["ArtifactCommentReply"][] | null;
+            /** Selector */
+            selector?: {
+                [key: string]: unknown;
+            } | null;
+            /** Status */
+            status?: string | null;
+            /** Status At */
+            status_at?: string | null;
+            /** Status By */
+            status_by?: string | null;
+            /** Status Note */
+            status_note?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Version Number */
+            version_number?: number | null;
+        };
+        /** ArtifactCommentsResponse */
+        ArtifactCommentsResponse: {
+            counts: components["schemas"]["ArtifactCommentCounts"];
+            /** Data */
+            data: components["schemas"]["ArtifactCommentThread"][];
+            /** May Comment */
+            may_comment: boolean;
+            /** May Moderate */
+            may_moderate: boolean;
+            /** Scope */
+            scope: string;
+        };
+        /** ArtifactContentResponse */
+        ArtifactContentResponse: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Content */
+            content: string;
+            /**
+             * Next Offset
+             * @description Where the next page starts, on the original text; null once the page reaches the end. Page with this, never with offset + len(content).
+             */
+            next_offset?: number | null;
+            /** Offset */
+            offset: number;
+            /** Representation */
+            representation: string;
+            /** Sha256 */
+            sha256: string;
+            /** Share Id */
+            share_id?: string | null;
+            /**
+             * Title
+             * @description The artifact's title — author-written, untrusted text.
+             */
+            title?: string | null;
+            /** Total Chars */
+            total_chars: number;
+            /** Truncated */
+            truncated: boolean;
+            /**
+             * Url
+             * @description Reader link; null when no reader host is configured.
+             */
+            url?: string | null;
+            /** Version */
+            version?: number | null;
+        };
+        /** ArtifactCreate */
+        ArtifactCreate: {
+            /** Comments Open */
+            comments_open?: boolean | null;
+            /** Comments Visible */
+            comments_visible?: boolean | null;
+            /** Design System */
+            design_system?: string | null;
+            /** Html */
+            html?: string | null;
+            /** Instance Audience */
+            instance_audience?: ("everyone" | "shared") | null;
+            /** Keywords */
+            keywords?: string[] | null;
+            /** Markdown */
+            markdown?: string | null;
+            /** Markdown Source */
+            markdown_source?: string | null;
+            /** Password */
+            password?: string | null;
+            /** Queries */
+            queries?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Reader Menu */
+            reader_menu?: boolean | null;
+            /** Reader Menu Hidden */
+            reader_menu_hidden?: string[] | null;
+            /** Summary */
+            summary?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Visibility */
+            visibility?: ("instance" | "public") | null;
+        };
+        /** ArtifactDataQuery */
+        ArtifactDataQuery: {
+            /** Description */
+            description?: string | null;
+            /** Last Attempt At */
+            last_attempt_at?: string | null;
+            /** Last Error */
+            last_error?: string | null;
+            /** Max Rows */
+            max_rows?: number | null;
+            /** Name */
+            name: string;
+            /** Refreshed At */
+            refreshed_at?: string | null;
+            /** Row Count */
+            row_count?: number | null;
+            /**
+             * Sql
+             * @description Editors only.
+             */
+            sql?: string | null;
+            /** Stale Seconds */
+            stale_seconds?: number | null;
+            /** Truncated */
+            truncated?: boolean | null;
+        };
+        /** ArtifactDataResponse */
+        ArtifactDataResponse: {
+            /** Can Refresh */
+            can_refresh: boolean;
+            /** Generation */
+            generation: number;
+            /** Mode */
+            mode: string;
+            /** Next Allowed At */
+            next_allowed_at?: string | null;
+            /** Queries */
+            queries: components["schemas"]["ArtifactDataQuery"][];
+            /** Refresh Min Interval S */
+            refresh_min_interval_s: number;
+            /** Snapshots */
+            snapshots: {
+                [key: string]: components["schemas"]["ArtifactDataSnapshot"] | null;
+            };
+        };
+        /** ArtifactDataSettings */
+        ArtifactDataSettings: {
+            /** Data Identity User Id */
+            data_identity_user_id?: string | null;
+            /** Data Mode */
+            data_mode: string;
+            /** Public Snapshot Allowed */
+            public_snapshot_allowed: boolean;
+            /** Refresh Min Interval S */
+            refresh_min_interval_s: number;
+            /** Remote Allowed */
+            remote_allowed: boolean;
+            /** Share Generation */
+            share_generation: number;
+        };
+        /** ArtifactDataSnapshot */
+        ArtifactDataSnapshot: {
+            /** Columns */
+            columns?: unknown[] | null;
+            /** Generation */
+            generation?: number | null;
+            /** Last Error */
+            last_error?: string | null;
+            /** Refreshed At */
+            refreshed_at?: string | null;
+            /** Row Count */
+            row_count?: number | null;
+            /** Rows */
+            rows?: unknown[] | null;
+            /** Stale Seconds */
+            stale_seconds?: number | null;
+            /** Truncated */
+            truncated?: boolean | null;
+        };
+        /**
+         * ArtifactDetail
+         * @description ``GET /api/artifacts/{id}`` — the artifact plus its head version's summary.
+         */
+        ArtifactDetail: {
+            /** Chat Agent Id */
+            chat_agent_id?: string | null;
+            /** Chat Agent Name */
+            chat_agent_name?: string | null;
+            /** Chat Available */
+            chat_available?: boolean | null;
+            /** Chat Enabled */
+            chat_enabled?: boolean | null;
+            /** Comments Open */
+            comments_open?: boolean | null;
+            /** Comments Visible */
+            comments_visible?: boolean | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Created By Agent Id */
+            created_by_agent_id?: string | null;
+            /** Created By Context */
+            created_by_context?: {
+                [key: string]: unknown;
+            } | null;
+            /** Data Generation */
+            data_generation?: number | null;
+            /** Data Identity User Id */
+            data_identity_user_id?: string | null;
+            /** Data Mode */
+            data_mode?: string | null;
+            /** Design System Ref */
+            design_system_ref?: string | null;
+            /** Effective Expiry Reminder Days */
+            effective_expiry_reminder_days?: number | null;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Expiry Remind Editors */
+            expiry_remind_editors?: boolean | null;
+            /** Expiry Reminder Agent Id */
+            expiry_reminder_agent_id?: string | null;
+            /** Expiry Reminder Days */
+            expiry_reminder_days?: number | null;
+            /** Expiry Reminder Enforced */
+            expiry_reminder_enforced?: boolean | null;
+            /** Expiry Revision */
+            expiry_revision?: number | null;
+            /** Has Password */
+            has_password?: boolean | null;
+            /** Head Keywords */
+            head_keywords?: string[] | null;
+            /** Head Mode */
+            head_mode?: string | null;
+            /** Head Summary */
+            head_summary?: string | null;
+            /** Head Summary Source */
+            head_summary_source?: string | null;
+            /** Head Version */
+            head_version?: number | null;
+            /** Id */
+            id: string;
+            /** Instance Audience */
+            instance_audience?: string | null;
+            /** Meta Url */
+            meta_url?: string | null;
+            /** Next Version */
+            next_version?: number | null;
+            /** Owner User Id */
+            owner_user_id?: string | null;
+            /** Password Active */
+            password_active?: boolean | null;
+            /** Password Epoch */
+            password_epoch?: number | null;
+            /** Presentation */
+            presentation?: string | null;
+            /** Public Snapshot Allowed */
+            public_snapshot_allowed?: boolean | null;
+            /** Raw Url */
+            raw_url?: string | null;
+            /** Reader Menu */
+            reader_menu?: boolean | null;
+            /** Reader Menu Hidden */
+            reader_menu_hidden?: string[] | null;
+            /** Readership Enabled */
+            readership_enabled?: boolean | null;
+            /** Refresh Min Interval S */
+            refresh_min_interval_s?: number | null;
+            /** Remote Allowed */
+            remote_allowed?: boolean | null;
+            /** Review Url */
+            review_url?: string | null;
+            /** Share Generation */
+            share_generation?: number | null;
+            /** Share Id */
+            share_id?: string | null;
+            /**
+             * Source Type
+             * @description Set by some publish paths; absent otherwise.
+             */
+            source_type?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Trashed At */
+            trashed_at?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Url */
+            url?: string | null;
+            /** Versions Url */
+            versions_url?: string | null;
+            /** Visibility */
+            visibility?: string | null;
+        };
+        /**
+         * ArtifactDiffJson
+         * @description ``?fmt=json``; ``unified`` and ``html`` answer ``text/plain`` / ``text/html``.
+         */
+        ArtifactDiffJson: {
+            /** From */
+            from: number;
+            /** Kind */
+            kind: string;
+            queries_diff: components["schemas"]["ArtifactQueriesDiff"];
+            stats: components["schemas"]["ArtifactDiffStats"];
+            /** To */
+            to: number;
+            /** Unified */
+            unified: string;
+        };
+        /** ArtifactDiffStats */
+        ArtifactDiffStats: {
+            /** Added */
+            added: number;
+            /** Removed */
+            removed: number;
+        };
+        /** ArtifactEmbedCodesResponse */
+        ArtifactEmbedCodesResponse: {
+            /**
+             * Codes
+             * @description version number -> one-time code
+             */
+            codes: {
+                [key: string]: string;
+            };
+            /** Expires In */
+            expires_in: number;
+        };
+        /**
+         * ArtifactListItem
+         * @description One row of ``GET /api/artifacts`` — the artifact plus the caller's
+         *     per-row projections (``null``/empty where the caller may not see them).
+         */
+        ArtifactListItem: {
+            /** Chat Agent Id */
+            chat_agent_id?: string | null;
+            /** Chat Agent Name */
+            chat_agent_name?: string | null;
+            /** Chat Available */
+            chat_available?: boolean | null;
+            /** Chat Enabled */
+            chat_enabled?: boolean | null;
+            /** Comments Open */
+            comments_open?: boolean | null;
+            /** Comments Visible */
+            comments_visible?: boolean | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Created By Agent Id */
+            created_by_agent_id?: string | null;
+            /** Created By Context */
+            created_by_context?: {
+                [key: string]: unknown;
+            } | null;
+            /** Data Generation */
+            data_generation?: number | null;
+            /** Data Identity User Id */
+            data_identity_user_id?: string | null;
+            /** Data Mode */
+            data_mode?: string | null;
+            /** Design System Ref */
+            design_system_ref?: string | null;
+            /** Effective Expiry Reminder Days */
+            effective_expiry_reminder_days?: number | null;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Expiry Remind Editors */
+            expiry_remind_editors?: boolean | null;
+            /** Expiry Reminder Agent Id */
+            expiry_reminder_agent_id?: string | null;
+            /** Expiry Reminder Days */
+            expiry_reminder_days?: number | null;
+            /** Expiry Reminder Enforced */
+            expiry_reminder_enforced?: boolean | null;
+            /** Expiry Revision */
+            expiry_revision?: number | null;
+            /** Has Password */
+            has_password?: boolean | null;
+            /** Head Keywords */
+            head_keywords?: string[] | null;
+            /** Head Mode */
+            head_mode?: string | null;
+            /** Head Summary */
+            head_summary?: string | null;
+            /** Head Summary Source */
+            head_summary_source?: string | null;
+            /** Head Version */
+            head_version?: number | null;
+            /** I Watch */
+            i_watch?: boolean | null;
+            /** Id */
+            id: string;
+            /** Instance Audience */
+            instance_audience?: string | null;
+            /** Meta Url */
+            meta_url?: string | null;
+            /** My Tags */
+            my_tags?: string[] | null;
+            /** New For Me */
+            new_for_me?: boolean | null;
+            /** Next Version */
+            next_version?: number | null;
+            /** Open Comments */
+            open_comments?: number | null;
+            /** Opens Total */
+            opens_total?: number | null;
+            /** Opens Unique */
+            opens_unique?: number | null;
+            /** Owner Email */
+            owner_email?: string | null;
+            /** Owner Name */
+            owner_name?: string | null;
+            /** Owner User Id */
+            owner_user_id?: string | null;
+            /** Password Active */
+            password_active?: boolean | null;
+            /** Password Epoch */
+            password_epoch?: number | null;
+            /** Presentation */
+            presentation?: string | null;
+            /** Public Snapshot Allowed */
+            public_snapshot_allowed?: boolean | null;
+            /** Raw Url */
+            raw_url?: string | null;
+            /** Reader Menu */
+            reader_menu?: boolean | null;
+            /** Reader Menu Hidden */
+            reader_menu_hidden?: string[] | null;
+            /** Readership Enabled */
+            readership_enabled?: boolean | null;
+            /** Refresh Min Interval S */
+            refresh_min_interval_s?: number | null;
+            /** Remote Allowed */
+            remote_allowed?: boolean | null;
+            /** Review Url */
+            review_url?: string | null;
+            /** Share Generation */
+            share_generation?: number | null;
+            /** Share Id */
+            share_id?: string | null;
+            /** Shared Directly */
+            shared_directly?: boolean | null;
+            /**
+             * Source Type
+             * @description Set by some publish paths; absent otherwise.
+             */
+            source_type?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Trashed At */
+            trashed_at?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Url */
+            url?: string | null;
+            /** Versions Url */
+            versions_url?: string | null;
+            /** Via Group Ids */
+            via_group_ids?: string[] | null;
+            /** Visibility */
+            visibility?: string | null;
+            /** Webhook Count */
+            webhook_count?: number | null;
+        };
+        /** ArtifactListResponse */
+        ArtifactListResponse: {
+            /** Data */
+            data: components["schemas"]["ArtifactListItem"][];
+            /** Limit */
+            limit: number;
+            /** Offset */
+            offset: number;
+            /** Total */
+            total: number;
+            /** View */
+            view: string;
+        };
+        /**
+         * ArtifactOut
+         * @description One artifact as the service hands it out (``_decorated``): the stored
+         *     row without its password hash, plus ``password_active`` /
+         *     ``has_password`` and the reader URLs.
+         */
+        ArtifactOut: {
+            /** Chat Agent Id */
+            chat_agent_id?: string | null;
+            /** Chat Agent Name */
+            chat_agent_name?: string | null;
+            /** Chat Available */
+            chat_available?: boolean | null;
+            /** Chat Enabled */
+            chat_enabled?: boolean | null;
+            /** Comments Open */
+            comments_open?: boolean | null;
+            /** Comments Visible */
+            comments_visible?: boolean | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Created By Agent Id */
+            created_by_agent_id?: string | null;
+            /** Created By Context */
+            created_by_context?: {
+                [key: string]: unknown;
+            } | null;
+            /** Data Generation */
+            data_generation?: number | null;
+            /** Data Identity User Id */
+            data_identity_user_id?: string | null;
+            /** Data Mode */
+            data_mode?: string | null;
+            /** Design System Ref */
+            design_system_ref?: string | null;
+            /** Effective Expiry Reminder Days */
+            effective_expiry_reminder_days?: number | null;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Expiry Remind Editors */
+            expiry_remind_editors?: boolean | null;
+            /** Expiry Reminder Agent Id */
+            expiry_reminder_agent_id?: string | null;
+            /** Expiry Reminder Days */
+            expiry_reminder_days?: number | null;
+            /** Expiry Reminder Enforced */
+            expiry_reminder_enforced?: boolean | null;
+            /** Expiry Revision */
+            expiry_revision?: number | null;
+            /** Has Password */
+            has_password?: boolean | null;
+            /** Head Mode */
+            head_mode?: string | null;
+            /** Head Version */
+            head_version?: number | null;
+            /** Id */
+            id: string;
+            /** Instance Audience */
+            instance_audience?: string | null;
+            /** Meta Url */
+            meta_url?: string | null;
+            /** Next Version */
+            next_version?: number | null;
+            /** Owner User Id */
+            owner_user_id?: string | null;
+            /** Password Active */
+            password_active?: boolean | null;
+            /** Password Epoch */
+            password_epoch?: number | null;
+            /** Presentation */
+            presentation?: string | null;
+            /** Public Snapshot Allowed */
+            public_snapshot_allowed?: boolean | null;
+            /** Raw Url */
+            raw_url?: string | null;
+            /** Reader Menu */
+            reader_menu?: boolean | null;
+            /** Reader Menu Hidden */
+            reader_menu_hidden?: string[] | null;
+            /** Readership Enabled */
+            readership_enabled?: boolean | null;
+            /** Refresh Min Interval S */
+            refresh_min_interval_s?: number | null;
+            /** Remote Allowed */
+            remote_allowed?: boolean | null;
+            /** Review Url */
+            review_url?: string | null;
+            /** Share Generation */
+            share_generation?: number | null;
+            /** Share Id */
+            share_id?: string | null;
+            /**
+             * Source Type
+             * @description Set by some publish paths; absent otherwise.
+             */
+            source_type?: string | null;
+            /** Status */
+            status?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Trashed At */
+            trashed_at?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Url */
+            url?: string | null;
+            /** Versions Url */
+            versions_url?: string | null;
+            /** Visibility */
+            visibility?: string | null;
+        };
+        /** ArtifactOwnerUsage */
+        ArtifactOwnerUsage: {
+            /** Artifacts */
+            artifacts: number;
+            /** Bytes */
+            bytes: number;
+            /** Owner User Id */
+            owner_user_id: string;
+            /** Versions */
+            versions: number;
+        };
+        /** ArtifactPeopleSearchResponse */
+        ArtifactPeopleSearchResponse: {
+            /** Data */
+            data: components["schemas"]["ArtifactPersonMatch"][];
+        };
+        /** ArtifactPersonMatch */
+        ArtifactPersonMatch: {
+            /** Email */
+            email: string;
+            /** Name */
+            name?: string | null;
+            /** User Id */
+            user_id: string;
+        };
+        /** ArtifactQueriesChange */
+        ArtifactQueriesChange: {
+            /** Added */
+            added: string[];
+            /** Changed */
+            changed: string[];
+            /** Removed */
+            removed: string[];
+        };
+        /** ArtifactQueriesDiff */
+        ArtifactQueriesDiff: {
+            /** Changed */
+            changed: boolean;
+            queries: components["schemas"]["ArtifactQueriesChange"];
+            /**
+             * Unified
+             * @description The SQL diff — Editors only.
+             */
+            unified?: string | null;
+        };
+        /** ArtifactQueryResult */
+        ArtifactQueryResult: {
+            /** Artifact Id */
+            artifact_id?: string | null;
+            /** Columns */
+            columns: unknown[];
+            /** Description */
+            description?: string | null;
+            /** Error */
+            error?: string | null;
+            /** Mode */
+            mode: string;
+            /** Name */
+            name: string;
+            /** Refreshed At */
+            refreshed_at?: string | null;
+            /** Row Count */
+            row_count: number;
+            /** Rows */
+            rows: unknown[];
+            /** Share Id */
+            share_id?: string | null;
+            /** Stale Seconds */
+            stale_seconds?: number | null;
+            /**
+             * Title
+             * @description The artifact's title — author-written, untrusted text.
+             */
+            title?: string | null;
+            /** Truncated */
+            truncated: boolean;
+            /**
+             * Url
+             * @description Reader link; null when no reader host is configured.
+             */
+            url?: string | null;
+        };
+        /**
+         * ArtifactRead
+         * @description One ``artifact_reads`` row.
+         */
+        ArtifactRead: {
+            /** Anonymous */
+            anonymous?: boolean | null;
+            /** Artifact Id */
+            artifact_id?: string | null;
+            /** Id */
+            id?: string | null;
+            /** Read At */
+            read_at?: string | null;
+            /** Source */
+            source?: string | null;
+            /** User Id */
+            user_id?: string | null;
+            /** Version Number */
+            version_number?: number | null;
+            /** Window Bucket */
+            window_bucket?: string | null;
+        };
+        /** ArtifactReader */
+        ArtifactReader: {
+            /** Anonymous */
+            anonymous: boolean;
+            /** Email */
+            email?: string | null;
+            /** Kind */
+            kind: string;
+            /** Last Read At */
+            last_read_at?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Opens */
+            opens: number;
+            /** User Id */
+            user_id?: string | null;
+            /** Version Number */
+            version_number?: number | null;
+        };
+        /** ArtifactReadsResponse */
+        ArtifactReadsResponse: {
+            /** Readers */
+            readers: components["schemas"]["ArtifactReader"][];
+            /** Recent */
+            recent: components["schemas"]["ArtifactRead"][];
+            summary: components["schemas"]["ArtifactReadsSummary"];
+        };
+        /** ArtifactReadsSummary */
+        ArtifactReadsSummary: {
+            /** Anonymous */
+            anonymous: number;
+            /** By Version */
+            by_version: {
+                [key: string]: number;
+            };
+            /** Last Read At */
+            last_read_at?: string | null;
+            /** Readers */
+            readers: number;
+            /** Total */
+            total: number;
+            /** Unique Readers */
+            unique_readers: number;
+        };
+        /** ArtifactRefreshQueued */
+        ArtifactRefreshQueued: {
+            /** Job Id */
+            job_id: string;
+        };
+        /** ArtifactSummarySuggestion */
+        ArtifactSummarySuggestion: {
+            /** Keywords */
+            keywords: string[];
+            /** Suggestion Token */
+            suggestion_token: string;
+            /** Summary */
+            summary?: string | null;
+        };
+        /** ArtifactTagCount */
+        ArtifactTagCount: {
+            /** Count */
+            count: number;
+            /** Tag */
+            tag: string;
+        };
+        /** ArtifactTagsResponse */
+        ArtifactTagsResponse: {
+            /** Data */
+            data: components["schemas"]["ArtifactTagCount"][];
+        };
+        /** ArtifactTagsUpdateResponse */
+        ArtifactTagsUpdateResponse: {
+            /** Artifact Id */
+            artifact_id: string;
+            /** Tags */
+            tags: string[];
+        };
+        /** ArtifactUsageResponse */
+        ArtifactUsageResponse: {
+            /** Bucket */
+            bucket?: string | null;
+            instance: components["schemas"]["ArtifactUsageTotals"];
+            /** Owners */
+            owners: components["schemas"]["ArtifactOwnerUsage"][];
+        };
+        /** ArtifactUsageTotals */
+        ArtifactUsageTotals: {
+            /** Artifacts */
+            artifacts: number;
+            /** Bytes */
+            bytes: number;
+            /** Versions */
+            versions: number;
+        };
+        /**
+         * ArtifactVersion
+         * @description One ``artifact_versions`` row.
+         */
+        ArtifactVersion: {
+            /** Artifact Id */
+            artifact_id?: string | null;
+            /** Author Agent Id */
+            author_agent_id?: string | null;
+            /** Author User Id */
+            author_user_id?: string | null;
+            /** Base Version */
+            base_version?: number | null;
+            /** Code Review Binding */
+            code_review_binding?: string | null;
+            /** Code Review Findings */
+            code_review_findings?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Code Review Note */
+            code_review_note?: string | null;
+            /** Code Review Policy */
+            code_review_policy?: string | null;
+            /** Code Review Requested At */
+            code_review_requested_at?: string | null;
+            /** Code Review Reviewed At */
+            code_review_reviewed_at?: string | null;
+            /** Code Review Reviewer */
+            code_review_reviewer?: string | null;
+            /** Code Review Run */
+            code_review_run?: string | null;
+            /** Code Review State */
+            code_review_state?: string | null;
+            /** Design System Ref */
+            design_system_ref?: string | null;
+            /** Finalized At */
+            finalized_at?: string | null;
+            /** Html Bytes */
+            html_bytes?: number | null;
+            /** Html Key */
+            html_key?: string | null;
+            /** Html Sha256 */
+            html_sha256?: string | null;
+            /** Keywords */
+            keywords?: string[] | null;
+            /** Note */
+            note?: string | null;
+            /** Number */
+            number: number;
+            /** Queries Hash */
+            queries_hash?: string | null;
+            /** Queries Key */
+            queries_key?: string | null;
+            /** Reserved At */
+            reserved_at?: string | null;
+            /** Source Bytes */
+            source_bytes?: number | null;
+            /** Source Key */
+            source_key?: string | null;
+            /** Source Type */
+            source_type?: string | null;
+            /** State */
+            state?: string | null;
+            /** Summary */
+            summary?: string | null;
+            /** Summary Source */
+            summary_source?: string | null;
+            /** Title */
+            title?: string | null;
+        };
+        /**
+         * ArtifactVersionPublished
+         * @description ``POST /api/artifacts/{id}/versions`` — the new version plus the reader URLs.
+         */
+        ArtifactVersionPublished: {
+            /** Artifact Id */
+            artifact_id?: string | null;
+            /** Author Agent Id */
+            author_agent_id?: string | null;
+            /** Author User Id */
+            author_user_id?: string | null;
+            /** Base Version */
+            base_version?: number | null;
+            /** Code Review Binding */
+            code_review_binding?: string | null;
+            /** Code Review Findings */
+            code_review_findings?: {
+                [key: string]: unknown;
+            }[] | null;
+            /** Code Review Note */
+            code_review_note?: string | null;
+            /** Code Review Policy */
+            code_review_policy?: string | null;
+            /** Code Review Requested At */
+            code_review_requested_at?: string | null;
+            /** Code Review Reviewed At */
+            code_review_reviewed_at?: string | null;
+            /** Code Review Reviewer */
+            code_review_reviewer?: string | null;
+            /** Code Review Run */
+            code_review_run?: string | null;
+            /** Code Review State */
+            code_review_state?: string | null;
+            /** Design System Ref */
+            design_system_ref?: string | null;
+            /** Finalized At */
+            finalized_at?: string | null;
+            /** Html Bytes */
+            html_bytes?: number | null;
+            /** Html Key */
+            html_key?: string | null;
+            /** Html Sha256 */
+            html_sha256?: string | null;
+            /** Keywords */
+            keywords?: string[] | null;
+            /** Meta Url */
+            meta_url?: string | null;
+            /** Note */
+            note?: string | null;
+            /** Number */
+            number: number;
+            /** Queries Hash */
+            queries_hash?: string | null;
+            /** Queries Key */
+            queries_key?: string | null;
+            /** Raw Url */
+            raw_url?: string | null;
+            /** Reserved At */
+            reserved_at?: string | null;
+            /** Review Url */
+            review_url?: string | null;
+            /** Source Bytes */
+            source_bytes?: number | null;
+            /** Source Key */
+            source_key?: string | null;
+            /** Source Type */
+            source_type?: string | null;
+            /** State */
+            state?: string | null;
+            /** Summary */
+            summary?: string | null;
+            /** Summary Source */
+            summary_source?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Url */
+            url?: string | null;
+            /** Versions Url */
+            versions_url?: string | null;
+        };
+        /** ArtifactVersionsResponse */
+        ArtifactVersionsResponse: {
+            /** Data */
+            data: components["schemas"]["ArtifactVersion"][];
+            /** Head Version */
+            head_version?: number | null;
+            /** May Publish */
+            may_publish: boolean;
+        };
+        /**
+         * ArtifactWatch
+         * @description One watch, joined with its channel's name, state and delivery status.
+         */
+        ArtifactWatch: {
+            /** Agent Slug */
+            agent_slug?: string | null;
+            /** Artifact Id */
+            artifact_id?: string | null;
+            /**
+             * Artifact Title
+             * @description GET /api/me/artifact-watches only.
+             */
+            artifact_title?: string | null;
+            /** Channel Active */
+            channel_active?: boolean | null;
+            /** Channel Id */
+            channel_id?: string | null;
+            /** Channel Is Default */
+            channel_is_default?: boolean | null;
+            /** Channel Last Delivery At */
+            channel_last_delivery_at?: string | null;
+            /** Channel Last Error */
+            channel_last_error?: string | null;
+            /** Channel Last Status */
+            channel_last_status?: string | null;
+            /** Channel Name */
+            channel_name?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Deliver To */
+            deliver_to?: string | null;
+            /** Digest Minutes */
+            digest_minutes?: number | null;
+            /** Events */
+            events?: string[] | null;
+            /** Id */
+            id: string;
+            /** Last Error */
+            last_error?: string | null;
+            /** Last Event At */
+            last_event_at?: string | null;
+            /** Last Status */
+            last_status?: string | null;
+            /** Target Kind */
+            target_kind?: string | null;
+            /** User Id */
+            user_id?: string | null;
+        };
+        /** ArtifactWatchesResponse */
+        ArtifactWatchesResponse: {
+            /** Data */
+            data: components["schemas"]["ArtifactWatch"][];
+            /** Scope */
+            scope: string;
+        };
+        /**
+         * ArtifactWebhook
+         * @description A webhook row without its signing key; ``secret`` only on create.
+         */
+        ArtifactWebhook: {
+            /** Active */
+            active?: boolean | null;
+            /** Artifact Id */
+            artifact_id?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Created By */
+            created_by?: string | null;
+            /** Events */
+            events?: string[] | null;
+            /** Failures */
+            failures?: number | null;
+            /** Id */
+            id: string;
+            /**
+             * Secret
+             * @description The signing key — returned once, on create.
+             */
+            secret?: string | null;
+            /** Url */
+            url?: string | null;
+        };
+        /** ArtifactWebhooksResponse */
+        ArtifactWebhooksResponse: {
+            /** Data */
+            data: components["schemas"]["ArtifactWebhook"][];
+        };
+        /** ArtifactsGcResponse */
+        ArtifactsGcResponse: {
+            /**
+             * Jobs
+             * @description job kind -> job id, when queued
+             */
+            jobs?: {
+                [key: string]: string;
+            } | null;
+            /**
+             * Reason
+             * @description why it was skipped
+             */
+            reason?: string | null;
+            /**
+             * Status
+             * @description queued | skipped
+             */
+            status: string;
+        };
+        /** AttachUploadRequest */
+        AttachUploadRequest: {
+            /** Chat Id */
+            chat_id: string;
+        };
+        /** AttachUploadResponse */
+        AttachUploadResponse: {
+            /** Delivery Warning */
+            delivery_warning?: string | null;
+            /** Filename */
+            filename: string;
+            /** Id */
+            id: string;
+            /** Visible Chat Ids */
+            visible_chat_ids: string[];
         };
         /**
          * AudienceClassIn
@@ -22979,6 +27437,11 @@ export interface components {
             /** Reason */
             reason?: string | null;
         };
+        /** BindAgentPromptRequest */
+        BindAgentPromptRequest: {
+            /** Git Path */
+            git_path: string;
+        };
         /** BindBody */
         BindBody: {
             /** Code */
@@ -23014,6 +27477,8 @@ export interface components {
         };
         /** Body_chat_upload_api_chat_uploads_post */
         Body_chat_upload_api_chat_uploads_post: {
+            /** Chat Id */
+            chat_id: string;
             /** File */
             file: string;
             kind: components["schemas"]["UploadKind"];
@@ -23201,6 +27666,8 @@ export interface components {
         };
         /** Body_update_entity_api_store_entities__entity_id__put */
         Body_update_entity_api_store_entities__entity_id__put: {
+            /** Access */
+            access?: string | null;
             /** Category */
             category?: string | null;
             /** Description */
@@ -23359,6 +27826,8 @@ export interface components {
              * @default true
              */
             apply: boolean;
+            /** Attachments */
+            attachments?: components["schemas"]["BuilderAttachment"][];
             /** Config */
             config?: {
                 [key: string]: unknown;
@@ -23469,10 +27938,19 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /** BundleSubmit */
+        BundleSubmit: {
+            /** Bundle */
+            bundle: {
+                [key: string]: unknown;
+            };
+        };
         /** CatalogTableItem */
         CatalogTableItem: {
             /** Description */
             description?: string | null;
+            /** Downloaded At */
+            downloaded_at?: string | null;
             /** Id */
             id: string;
             /** Last Sync */
@@ -23486,10 +27964,14 @@ export interface components {
              * @default local
              */
             query_mode: string;
+            /** Refresh Mode */
+            refresh_mode?: string | null;
             /** Source Type */
             source_type?: string | null;
             /** Sync Strategy */
             sync_strategy?: string | null;
+            /** Upstream Changed At */
+            upstream_changed_at?: string | null;
         };
         /** CatalogTablesResponse */
         CatalogTablesResponse: {
@@ -23517,10 +27999,25 @@ export interface components {
             /** Anthropic Api Key */
             anthropic_api_key?: string | null;
         };
+        /** ChatUploadListItem */
+        ChatUploadListItem: {
+            /** Created At */
+            created_at?: string | null;
+            /** Filename */
+            filename: string;
+            /** Id */
+            id: string;
+            /** Owner Chat Id */
+            owner_chat_id: string | null;
+            /** Visible Chat Ids */
+            visible_chat_ids: string[];
+        };
         /** ChatUploadResponse */
         ChatUploadResponse: {
             /** Artefact Slug */
             artefact_slug?: string | null;
+            /** Delivery Warning */
+            delivery_warning?: string | null;
             /** Filename */
             filename: string;
             /** Hint */
@@ -23549,6 +28046,90 @@ export interface components {
             /** Name */
             name: string;
         };
+        /** CodeReviewAuthor */
+        CodeReviewAuthor: {
+            /** Approved */
+            approved: boolean;
+            /** Group */
+            group: string;
+            /** User Id */
+            user_id?: string | null;
+        };
+        /** CodeReviewDecisionBody */
+        CodeReviewDecisionBody: {
+            /**
+             * Decision
+             * @enum {string}
+             */
+            decision: "approve" | "revoke";
+            /** Reason */
+            reason: string;
+            /** Version */
+            version?: number | null;
+        };
+        /** CodeReviewModelOption */
+        CodeReviewModelOption: {
+            /** Id */
+            id: string;
+            /** Label */
+            label: string;
+        };
+        /** CodeReviewModelTestBody */
+        CodeReviewModelTestBody: {
+            /**
+             * Model
+             * @default
+             */
+            model: string;
+        };
+        /** CodeReviewModelTestResponse */
+        CodeReviewModelTestResponse: {
+            /** Detail */
+            detail: string;
+            /** Latency Ms */
+            latency_ms?: number | null;
+            /** Model */
+            model?: string | null;
+            /** Ok */
+            ok: boolean;
+            /** Provider */
+            provider?: string | null;
+            /**
+             * Reason
+             * @description short failure code; null when ok
+             */
+            reason?: string | null;
+        };
+        /** CodeReviewModelsResponse */
+        CodeReviewModelsResponse: {
+            /**
+             * Current Model
+             * @description the saved artifacts.code_review.model; empty = the default
+             */
+            current_model: string;
+            /**
+             * Default Model
+             * @description the model in the AI settings (used when empty)
+             */
+            default_model?: string | null;
+            /** Models */
+            models: components["schemas"]["CodeReviewModelOption"][];
+            /**
+             * Provider
+             * @description anthropic | openai_compat | vertex; null = none configured
+             */
+            provider?: string | null;
+            /**
+             * Source
+             * @description provider (listed live) | curated (derived from the code)
+             */
+            source: string;
+        };
+        /** CodeReviewRerun */
+        CodeReviewRerun: {
+            /** Version */
+            version?: number | null;
+        };
         /** ColumnMetadataItem */
         ColumnMetadataItem: {
             /** Basetype */
@@ -23575,10 +28156,17 @@ export interface components {
             /** Name */
             name: string;
         };
-        /** CommentCreate */
-        CommentCreate: {
-            /** Body */
-            body: string;
+        /** CommentStatusUpdate */
+        CommentStatusUpdate: {
+            /** Addressed In Version */
+            addressed_in_version?: number | null;
+            /** Note */
+            note?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "open" | "addressed" | "dismissed";
         };
         /** ConfigSurfaceResponse */
         ConfigSurfaceResponse: {
@@ -23675,7 +28263,7 @@ export interface components {
         /**
          * ConnectorPromptResponse
          * @description One connector's full setup prompt — the post-frontmatter SKILL.md
-         *     body, brand-substituted. Consumed by ``agnes connectors show <slug>``
+         *     body, brand-substituted. Consumed by ``agnes tools show <slug>``
          *     so the install prompt can reference connector setup by name instead
          *     of inlining every body (issue: 76 % of the rendered install prompt
          *     was connector bodies the user may never run).
@@ -24238,6 +28826,10 @@ export interface components {
             name: string;
             /** Prompt */
             prompt: string;
+            /** Response Format */
+            response_format?: {
+                [key: string]: unknown;
+            } | null;
             /** Schedule */
             schedule: string;
         };
@@ -24255,6 +28847,10 @@ export interface components {
             preview_skill?: components["schemas"]["PreviewSkill"] | null;
             /** Profile */
             profile?: string | null;
+            /** Profile Context */
+            profile_context?: {
+                [key: string]: unknown;
+            } | null;
             /**
              * Surface
              * @default web
@@ -24346,6 +28942,26 @@ export interface components {
             /** Tool Id */
             tool_id?: string | null;
         };
+        /** CreateTriggerRequest */
+        CreateTriggerRequest: {
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Event Filter */
+            event_filter?: unknown[] | null;
+            /** Name */
+            name: string;
+            /** Prompt Template */
+            prompt_template: string;
+            /** Rate Limit Per Hour */
+            rate_limit_per_hour?: number | null;
+            /** Secret */
+            secret?: string | null;
+            /** Verifier */
+            verifier: string;
+        };
         /** CreateUserRequest */
         CreateUserRequest: {
             /** Email */
@@ -24364,6 +28980,35 @@ export interface components {
             events?: string[] | null;
             /** Url */
             url: string;
+        };
+        /**
+         * CredentialBindingOut
+         * @description One credential binding's metadata — never its value.
+         */
+        CredentialBindingOut: {
+            /** Config */
+            config: {
+                [key: string]: unknown;
+            };
+            /** Created At */
+            created_at: string | null;
+            /** Created By */
+            created_by: string;
+            /** Kind */
+            kind: string;
+            /** Label */
+            label: string;
+            /** Ref */
+            ref: string;
+            /** Updated At */
+            updated_at: string | null;
+            /** Updated By */
+            updated_by: string;
+        };
+        /** CredentialListResponse */
+        CredentialListResponse: {
+            /** Data */
+            data: components["schemas"]["CredentialBindingOut"][];
         };
         /** CuratedPlugin */
         CuratedPlugin: {
@@ -24386,6 +29031,28 @@ export interface components {
             plugin_name: string;
             /** Version */
             version?: string | null;
+        };
+        /** DataPackagesOverview */
+        DataPackagesOverview: {
+            /** Domains */
+            domains: components["schemas"]["InventoryDomain"][];
+            /** Packages */
+            packages: components["schemas"]["InventoryPackage"][];
+            /** Unpackaged Tables */
+            unpackaged_tables: components["schemas"]["InventoryTable"][];
+        };
+        /** DataSettingsUpdate */
+        DataSettingsUpdate: {
+            /** Data Identity User Id */
+            data_identity_user_id?: string | null;
+            /** Data Mode */
+            data_mode?: ("none" | "shared" | "viewer") | null;
+            /** Public Snapshot Allowed */
+            public_snapshot_allowed?: boolean | null;
+            /** Refresh Min Interval S */
+            refresh_min_interval_s?: number | null;
+            /** Remote Allowed */
+            remote_allowed?: boolean | null;
         };
         /** DatasetDraft */
         DatasetDraft: {
@@ -24447,10 +29114,82 @@ export interface components {
             /** Value */
             value: string;
         };
+        /**
+         * DeckPreviewResponse
+         * @description A rendered deck, or where its render stands.
+         *
+         *     ``rendering`` carries ``key`` and ``retry_after_ms``: poll again with
+         *     ``key`` and the server answers from its cache without re-reading the
+         *     file. ``failed`` carries a human ``reason``; the client offers the text
+         *     preview (``…/files/preview``) instead.
+         */
+        DeckPreviewResponse: {
+            /** Key */
+            key?: string | null;
+            /** Name */
+            name: string;
+            /** Path */
+            path: string;
+            /** Reason */
+            reason?: string | null;
+            /** Retry After Ms */
+            retry_after_ms?: number | null;
+            /**
+             * Slide Total
+             * @default 0
+             */
+            slide_total: number;
+            /**
+             * Slides
+             * @default []
+             */
+            slides: components["schemas"]["DeckSlide"][];
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "rendering" | "ready" | "failed" | "too_large";
+            /**
+             * Truncated
+             * @default false
+             */
+            truncated: boolean;
+        };
+        /** DeckSlide */
+        DeckSlide: {
+            /** Height */
+            height: number;
+            /** Image Url */
+            image_url: string;
+            /** Index */
+            index: number;
+            /** Width */
+            width: number;
+        };
         /** DelegateRequest */
         DelegateRequest: {
             /** Message */
             message: string;
+        };
+        /**
+         * DeliveryTestResult
+         * @description A synchronous test delivery — the receiver's answer, not an API error.
+         *     An agent watch channel's test answers ``job_id`` / ``run_id`` instead of
+         *     ``status_code`` / ``duration_ms``.
+         */
+        DeliveryTestResult: {
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /** Error */
+            error?: string | null;
+            /** Job Id */
+            job_id?: string | null;
+            /** Ok */
+            ok: boolean;
+            /** Run Id */
+            run_id?: string | null;
+            /** Status Code */
+            status_code?: number | null;
         };
         /** DeployRequest */
         DeployRequest: {
@@ -24467,6 +29206,111 @@ export interface components {
             schedule?: string | null;
             /** Source */
             source: string;
+        };
+        /** DesignSystemCreate */
+        DesignSystemCreate: {
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+        };
+        /** DesignSystemDetail */
+        DesignSystemDetail: {
+            /** Created At */
+            created_at?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Forked From */
+            forked_from?: {
+                [key: string]: unknown;
+            } | null;
+            /** Head Version */
+            head_version?: number | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
+            /** Next Version */
+            next_version?: number | null;
+            /** Owner User Id */
+            owner_user_id?: string | null;
+            /** Slug */
+            slug?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Versions */
+            versions: components["schemas"]["DesignSystemVersionSummary"][];
+        };
+        /** DesignSystemOut */
+        DesignSystemOut: {
+            /** Created At */
+            created_at?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Forked From */
+            forked_from?: {
+                [key: string]: unknown;
+            } | null;
+            /** Head Version */
+            head_version?: number | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name?: string | null;
+            /** Next Version */
+            next_version?: number | null;
+            /** Owner User Id */
+            owner_user_id?: string | null;
+            /** Slug */
+            slug?: string | null;
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /** DesignSystemUpdate */
+        DesignSystemUpdate: {
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name?: string | null;
+        };
+        /** DesignSystemVersionCreated */
+        DesignSystemVersionCreated: {
+            /** Author User Id */
+            author_user_id?: string | null;
+            /** Bundle Bytes */
+            bundle_bytes?: number | null;
+            /** Bundle Key */
+            bundle_key?: string | null;
+            /** Bundle Sha256 */
+            bundle_sha256?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Design System Id */
+            design_system_id?: string | null;
+            /** Number */
+            number: number;
+            /** Warnings */
+            warnings: {
+                [key: string]: string;
+            }[];
+        };
+        /** DesignSystemVersionSummary */
+        DesignSystemVersionSummary: {
+            /** Author User Id */
+            author_user_id?: string | null;
+            /** Bundle Bytes */
+            bundle_bytes?: number | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Number */
+            number: number;
+        };
+        /** DesignSystemsListResponse */
+        DesignSystemsListResponse: {
+            /** Data */
+            data: components["schemas"]["DesignSystemOut"][];
         };
         /** DetachRequest */
         DetachRequest: {
@@ -24514,6 +29358,57 @@ export interface components {
         DocEntry: {
             /** Name */
             name: string;
+            /** Url */
+            url: string;
+        };
+        /** DocumentationEntry */
+        DocumentationEntry: {
+            /** Audience */
+            audience: string;
+            /** Score */
+            score?: number | null;
+            /** Section */
+            section: string;
+            /** Slug */
+            slug: string;
+            /** Snippet */
+            snippet?: string | null;
+            /** Summary */
+            summary: string;
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+        };
+        /** DocumentationList */
+        DocumentationList: {
+            /** Count */
+            count: number;
+            /** Pages */
+            pages: components["schemas"]["DocumentationEntry"][];
+            /** Query */
+            query: string | null;
+        };
+        /** DocumentationPage */
+        DocumentationPage: {
+            /** Audience */
+            audience: string;
+            /** Headings */
+            headings: string[];
+            /** Markdown */
+            markdown: string;
+            /** Score */
+            score?: number | null;
+            /** Section */
+            section: string;
+            /** Slug */
+            slug: string;
+            /** Snippet */
+            snippet?: string | null;
+            /** Summary */
+            summary: string;
+            /** Title */
+            title: string;
             /** Url */
             url: string;
         };
@@ -24588,10 +29483,64 @@ export interface components {
              */
             tables: components["schemas"]["TableAccessDiagnosis"][];
         };
+        /**
+         * EffectiveExecutionProfile
+         * @description The stored profile clamped to the CURRENT policy.
+         */
+        EffectiveExecutionProfile: {
+            /** Egress Allow */
+            egress_allow?: string[];
+            /** Max Turns */
+            max_turns?: number | null;
+            /** Run Budget Usd */
+            run_budget_usd?: number | null;
+            /** Sandbox Template */
+            sandbox_template?: string | null;
+            /** Tool Timeout S */
+            tool_timeout_s?: number | null;
+        };
         /** ElevationRequest */
         ElevationRequest: {
             /** Paused */
             paused: boolean;
+        };
+        /** EmbedCodesBody */
+        EmbedCodesBody: {
+            /**
+             * Purpose
+             * @default embed
+             * @enum {string}
+             */
+            purpose: "embed" | "ask";
+            /** Versions */
+            versions: number[];
+        };
+        /**
+         * EngineReplyRequest
+         * @description One final reply from the engine session, raw, for parsing.
+         *
+         *     The page owns the transcript (the session's frames are its), so the page
+         *     sends the reply and the SERVER does the parsing: the trailer is model
+         *     output and the sanitizer is the trust boundary, exactly as on the
+         *     one-shot path. ``config`` and ``plugin_candidates`` mean what they mean
+         *     on :class:`BuilderTurnRequest`.
+         */
+        EngineReplyRequest: {
+            /** Config */
+            config?: {
+                [key: string]: unknown;
+            } | null;
+            /** Patch */
+            patch?: {
+                [key: string]: unknown;
+            } | null;
+            /** Plugin Candidates */
+            plugin_candidates?: components["schemas"]["PluginCandidate"][] | null;
+            /**
+             * Text
+             * @default
+             */
+            text: string;
         };
         /** EnqueueJobRequest */
         EnqueueJobRequest: {
@@ -24713,6 +29662,58 @@ export interface components {
             /** Type */
             type: string;
         };
+        /** ExecutionPolicyOut */
+        ExecutionPolicyOut: {
+            /** Allowed Egress Hosts */
+            allowed_egress_hosts: string[];
+            /** Allowed Templates */
+            allowed_templates: string[];
+            /** Max Turns Ceiling */
+            max_turns_ceiling: number;
+            /** Run Budget Usd Ceiling */
+            run_budget_usd_ceiling: number;
+            /** Tool Timeout S Ceiling */
+            tool_timeout_s_ceiling: number;
+        };
+        /**
+         * ExecutionProfileBody
+         * @description PUT body. Every field optional; an omitted field is unset (PUT replaces).
+         */
+        ExecutionProfileBody: {
+            /**
+             * Egress Allow
+             * @description Extra egress hostnames (kai engine only); each must match agents.execution.allowed_egress_hosts.
+             */
+            egress_allow?: string[];
+            /**
+             * Max Turns
+             * @description Agent-loop turn cap per message.
+             */
+            max_turns?: number | null;
+            /**
+             * Run Budget Usd
+             * @description Per-run (chat session) USD cap enforced at the LLM broker.
+             */
+            run_budget_usd?: number | null;
+            /**
+             * Sandbox Template
+             * @description A name from agents.execution.allowed_templates; null = the default image.
+             */
+            sandbox_template?: string | null;
+            /**
+             * Tool Timeout S
+             * @description Per-tool-call timeout, seconds.
+             */
+            tool_timeout_s?: number | null;
+        };
+        /** ExecutionProfileResponse */
+        ExecutionProfileResponse: {
+            /** Agent Id */
+            agent_id: string;
+            effective: components["schemas"]["EffectiveExecutionProfile"] | null;
+            policy: components["schemas"]["ExecutionPolicyOut"];
+            profile: components["schemas"]["StoredExecutionProfile"] | null;
+        };
         /**
          * ExtractionRunOptions
          * @description Optional per-run overrides for one manual extraction trigger. Both
@@ -24783,6 +29784,8 @@ export interface components {
         };
         /** FactsConfigPatch */
         FactsConfigPatch: {
+            /** Cache User Turn */
+            cache_user_turn?: boolean | null;
             /** Provider */
             provider?: string | null;
             /** Retry Mode */
@@ -24791,50 +29794,6 @@ export interface components {
             transport?: string | null;
             /** Vertex Region */
             vertex_region?: string | null;
-        };
-        /** FactsCorrectionRequest */
-        FactsCorrectionRequest: {
-            /** Reason */
-            reason: string;
-            /** Verdict */
-            verdict: string;
-        };
-        /**
-         * FactsEdgesRequest
-         * @description ``POST /api/facts/edges`` (TCRD-295) — the relationship-shaped read.
-         *     ``edge_type`` names come from ``GET /api/facts/type-map``'s
-         *     ``edge_types`` list; nothing here knows a customer's vocabulary (spec
-         *     §11). ``extend_edge_type`` follows ONE more hop from every listed edge's
-         *     ``extend_from`` endpoint, so a two-hop question is one request.
-         */
-        FactsEdgesRequest: {
-            /** Dst Id */
-            dst_id?: string | null;
-            /** Dst Type */
-            dst_type?: string | null;
-            /** Edge Type */
-            edge_type: string;
-            /** Extend Edge Type */
-            extend_edge_type?: string | null;
-            /**
-             * Extend From
-             * @default dst
-             */
-            extend_from: string;
-            /**
-             * Include Claims
-             * @default 0
-             */
-            include_claims: number;
-            /**
-             * Limit
-             * @default 100
-             */
-            limit: number;
-            /** Src Id */
-            src_id?: string | null;
-            /** Src Type */
-            src_type?: string | null;
         };
         /**
          * FactsExtractionRunOptions
@@ -24856,145 +29815,6 @@ export interface components {
             timeout_s?: number | null;
         };
         /**
-         * FactsIngestAnonymizationReport
-         * @description OPTIONAL producer declaration that (some of) this batch went through
-         *     the anonymize-in-front pipeline (spec §9: source -> crawl -> convert ->
-         *     anonymize -> Agnes) before ingestion. Additive to the wire contract — a
-         *     producer that never anonymizes omits this field entirely.
-         *
-         *     ``scopes`` is keyed by ``corpus_id`` (the collection id, matching the
-         *     connect wizard's own scope-row shape); a key that does not resolve to a
-         *     real collection is KEPT, not rejected — this is a self-reported tally,
-         *     not a join against ``file_corpora`` (spec §9.2's "current limits": Agnes
-         *     records the declaration, it cannot verify the content was anonymized).
-         */
-        FactsIngestAnonymizationReport: {
-            /**
-             * Declared
-             * @default false
-             */
-            declared: boolean;
-            /** Scopes */
-            scopes?: {
-                [key: string]: components["schemas"]["FactsIngestAnonymizationScope"];
-            };
-        };
-        /**
-         * FactsIngestAnonymizationScope
-         * @description One corpus's anonymization tally within this batch (spec §9.2). A
-         *     self-reported COUNT, never independently verified by Agnes — see
-         *     ``docs/anonymization.md``'s "current limits".
-         */
-        FactsIngestAnonymizationScope: {
-            /**
-             * Docs Anonymized
-             * @default 0
-             */
-            docs_anonymized: number;
-            /**
-             * Docs Skipped
-             * @default 0
-             */
-            docs_skipped: number;
-        };
-        /**
-         * FactsIngestLlmUsage
-         * @description OPTIONAL producer-reported LLM cost/usage tally for THIS ingest run
-         *     — tokens, prompt-cache counts, model(s) used, documents processed, wall
-         *     time the extraction pipeline spent producing this batch. Additive to
-         *     the wire contract, same strict-typed treatment as
-         *     :class:`FactsIngestAnonymizationReport`: malformed input here is a real
-         *     protocol error (422), not tolerated crawler noise.
-         *
-         *     Every field is individually optional — a producer that cannot report a
-         *     given figure (e.g. a model with no prompt-cache, or a pipeline that
-         *     doesn't track wall time) omits it rather than send a fabricated zero to
-         *     a reader who cannot tell "zero" from "unknown". This is honest,
-         *     ongoing cost VISIBILITY, never joined against a fingerprint or the
-         *     ingest idempotency logic — purely descriptive metadata about the run
-         *     that produced a batch, not part of what makes two batches "the same".
-         */
-        FactsIngestLlmUsage: {
-            /** Cache Creation Input Tokens */
-            cache_creation_input_tokens?: number | null;
-            /** Cache Read Input Tokens */
-            cache_read_input_tokens?: number | null;
-            /** Documents */
-            documents?: number | null;
-            /** Input Tokens */
-            input_tokens?: number | null;
-            /** Models */
-            models?: string[] | null;
-            /** Output Tokens */
-            output_tokens?: number | null;
-            /** Wall Seconds */
-            wall_seconds?: number | null;
-        };
-        /**
-         * FactsIngestRequest
-         * @description Wire format accepted verbatim (spec §7.0/§7.2) — ``documents`` are the
-         *     crawler's ``make_row`` rows each EXTENDED with ``corpus_id``; ``nodes``/
-         *     ``edges`` carry ``{id/src+type+dst, attrs, evidence: [{doc_id, quote,
-         *     audience?}]}``. Deliberately plain ``Dict[str, Any]`` items rather than a
-         *     strict nested schema — the producer contract explicitly tolerates
-         *     unknown fields (underscore-prefixed crawler internals are stripped
-         *     server-side, not rejected), so a rigid Pydantic model would reject valid
-         *     producer input on every crawler-side field addition.
-         *
-         *     Three exceptions: ``anonymization`` (spec §9.2) and ``llm_usage``
-         *     (cost-visibility) are small, OPTIONAL, strictly typed blocks —
-         *     malformed input in either is a real protocol error (422), not
-         *     tolerated crawler noise; and ``evidence[].audience`` (Task 10, spec
-         *     §4.2) is an OPTIONAL index-time variant tag, format-checked against
-         *     ``_AUDIENCE_PATTERN`` by :func:`_validate_evidence_audience` before
-         *     this batch ever reaches :meth:`FactsPgRepository.ingest_batch`.
-         */
-        FactsIngestRequest: {
-            anonymization?: components["schemas"]["FactsIngestAnonymizationReport"] | null;
-            /** Documents */
-            documents?: {
-                [key: string]: unknown;
-            }[];
-            /** Edges */
-            edges?: {
-                [key: string]: unknown;
-            }[];
-            /** Full Documents */
-            full_documents?: string[];
-            llm_usage?: components["schemas"]["FactsIngestLlmUsage"] | null;
-            /** Nodes */
-            nodes?: {
-                [key: string]: unknown;
-            }[];
-        };
-        /** FactsNeighborsRequest */
-        FactsNeighborsRequest: {
-            /**
-             * Depth
-             * @default 1
-             */
-            depth: number;
-            /** Edge Types */
-            edge_types?: string[] | null;
-            /**
-             * Fanout
-             * @default 100
-             */
-            fanout: number;
-            /**
-             * Include Claims
-             * @default 0
-             */
-            include_claims: number;
-            /**
-             * Limit
-             * @default 500
-             */
-            limit: number;
-            /** Subject Id */
-            subject_id: string;
-        };
-        /**
          * FactsResetNoClaimsRequest
          * @description Body for ``POST …/facts/reset-no-claims`` — optional; a bare POST
          *     performs the real reset (``dry_run`` defaults to ``False``, mirroring
@@ -25007,27 +29827,6 @@ export interface components {
              * @default false
              */
             dry_run: boolean;
-        };
-        /** FactsSearchRequest */
-        FactsSearchRequest: {
-            /** Filters */
-            filters?: {
-                [key: string]: unknown;
-            } | null;
-            /**
-             * Include Claims
-             * @default 0
-             */
-            include_claims: number;
-            /**
-             * Limit
-             * @default 20
-             */
-            limit: number;
-            /** Q */
-            q?: string | null;
-            /** Type */
-            type?: string | null;
         };
         /** FeedbackBody */
         FeedbackBody: {
@@ -25089,6 +29888,15 @@ export interface components {
             /** Text */
             text: string;
         };
+        /** ForkRequest */
+        ForkRequest: {
+            /** Description */
+            description?: string | null;
+            /** Name */
+            name: string;
+            /** Slug */
+            slug: string;
+        };
         /** FreezeRequest */
         FreezeRequest: {
             /** Hours */
@@ -25126,6 +29934,210 @@ export interface components {
             resource_type: string;
             /** Scope */
             scope?: string | null;
+        };
+        /** GraphCorrectionRequest */
+        GraphCorrectionRequest: {
+            /** Reason */
+            reason: string;
+            /** Verdict */
+            verdict: string;
+        };
+        /**
+         * GraphEdgesRequest
+         * @description ``POST /api/graph/edges`` (TCRD-295) — the relationship-shaped read.
+         *     ``edge_type`` names come from ``GET /api/graph/type-map``'s
+         *     ``edge_types`` list; nothing here knows a customer's vocabulary (spec
+         *     §11). ``extend_edge_type`` follows ONE more hop from every listed edge's
+         *     ``extend_from`` endpoint, so a two-hop question is one request.
+         */
+        GraphEdgesRequest: {
+            /** Dst Id */
+            dst_id?: string | null;
+            /** Dst Type */
+            dst_type?: string | null;
+            /** Edge Type */
+            edge_type: string;
+            /** Extend Edge Type */
+            extend_edge_type?: string | null;
+            /**
+             * Extend From
+             * @default dst
+             */
+            extend_from: string;
+            /**
+             * Include Claims
+             * @default 0
+             */
+            include_claims: number;
+            /**
+             * Limit
+             * @default 100
+             */
+            limit: number;
+            /** Src Id */
+            src_id?: string | null;
+            /** Src Type */
+            src_type?: string | null;
+        };
+        /**
+         * GraphIngestAnonymizationReport
+         * @description OPTIONAL producer declaration that (some of) this batch went through
+         *     the anonymize-in-front pipeline (spec §9: source -> crawl -> convert ->
+         *     anonymize -> Agnes) before ingestion. Additive to the wire contract — a
+         *     producer that never anonymizes omits this field entirely.
+         *
+         *     ``scopes`` is keyed by ``corpus_id`` (the collection id, matching the
+         *     connect wizard's own scope-row shape); a key that does not resolve to a
+         *     real collection is KEPT, not rejected — this is a self-reported tally,
+         *     not a join against ``file_corpora`` (spec §9.2's "current limits": Agnes
+         *     records the declaration, it cannot verify the content was anonymized).
+         */
+        GraphIngestAnonymizationReport: {
+            /**
+             * Declared
+             * @default false
+             */
+            declared: boolean;
+            /** Scopes */
+            scopes?: {
+                [key: string]: components["schemas"]["GraphIngestAnonymizationScope"];
+            };
+        };
+        /**
+         * GraphIngestAnonymizationScope
+         * @description One corpus's anonymization tally within this batch (spec §9.2). A
+         *     self-reported COUNT, never independently verified by Agnes — see
+         *     ``docs/anonymization.md``'s "current limits".
+         */
+        GraphIngestAnonymizationScope: {
+            /**
+             * Docs Anonymized
+             * @default 0
+             */
+            docs_anonymized: number;
+            /**
+             * Docs Skipped
+             * @default 0
+             */
+            docs_skipped: number;
+        };
+        /**
+         * GraphIngestLlmUsage
+         * @description OPTIONAL producer-reported LLM cost/usage tally for THIS ingest run
+         *     — tokens, prompt-cache counts, model(s) used, documents processed, wall
+         *     time the extraction pipeline spent producing this batch. Additive to
+         *     the wire contract, same strict-typed treatment as
+         *     :class:`GraphIngestAnonymizationReport`: malformed input here is a real
+         *     protocol error (422), not tolerated crawler noise.
+         *
+         *     Every field is individually optional — a producer that cannot report a
+         *     given figure (e.g. a model with no prompt-cache, or a pipeline that
+         *     doesn't track wall time) omits it rather than send a fabricated zero to
+         *     a reader who cannot tell "zero" from "unknown". This is honest,
+         *     ongoing cost VISIBILITY, never joined against a fingerprint or the
+         *     ingest idempotency logic — purely descriptive metadata about the run
+         *     that produced a batch, not part of what makes two batches "the same".
+         */
+        GraphIngestLlmUsage: {
+            /** Cache Creation Input Tokens */
+            cache_creation_input_tokens?: number | null;
+            /** Cache Read Input Tokens */
+            cache_read_input_tokens?: number | null;
+            /** Documents */
+            documents?: number | null;
+            /** Input Tokens */
+            input_tokens?: number | null;
+            /** Models */
+            models?: string[] | null;
+            /** Output Tokens */
+            output_tokens?: number | null;
+            /** Wall Seconds */
+            wall_seconds?: number | null;
+        };
+        /**
+         * GraphIngestRequest
+         * @description Wire format accepted verbatim (spec §7.0/§7.2) — ``documents`` are the
+         *     crawler's ``make_row`` rows each EXTENDED with ``corpus_id``; ``nodes``/
+         *     ``edges`` carry ``{id/src+type+dst, attrs, evidence: [{doc_id, quote,
+         *     audience?}]}``. Deliberately plain ``Dict[str, Any]`` items rather than a
+         *     strict nested schema — the producer contract explicitly tolerates
+         *     unknown fields (underscore-prefixed crawler internals are stripped
+         *     server-side, not rejected), so a rigid Pydantic model would reject valid
+         *     producer input on every crawler-side field addition.
+         *
+         *     Three exceptions: ``anonymization`` (spec §9.2) and ``llm_usage``
+         *     (cost-visibility) are small, OPTIONAL, strictly typed blocks —
+         *     malformed input in either is a real protocol error (422), not
+         *     tolerated crawler noise; and ``evidence[].audience`` (Task 10, spec
+         *     §4.2) is an OPTIONAL index-time variant tag, format-checked against
+         *     ``_AUDIENCE_PATTERN`` by :func:`_validate_evidence_audience` before
+         *     this batch ever reaches :meth:`GraphPgRepository.ingest_batch`.
+         */
+        GraphIngestRequest: {
+            anonymization?: components["schemas"]["GraphIngestAnonymizationReport"] | null;
+            /** Documents */
+            documents?: {
+                [key: string]: unknown;
+            }[];
+            /** Edges */
+            edges?: {
+                [key: string]: unknown;
+            }[];
+            /** Full Documents */
+            full_documents?: string[];
+            llm_usage?: components["schemas"]["GraphIngestLlmUsage"] | null;
+            /** Nodes */
+            nodes?: {
+                [key: string]: unknown;
+            }[];
+        };
+        /** GraphNeighborsRequest */
+        GraphNeighborsRequest: {
+            /**
+             * Depth
+             * @default 1
+             */
+            depth: number;
+            /** Edge Types */
+            edge_types?: string[] | null;
+            /**
+             * Fanout
+             * @default 100
+             */
+            fanout: number;
+            /**
+             * Include Claims
+             * @default 0
+             */
+            include_claims: number;
+            /**
+             * Limit
+             * @default 500
+             */
+            limit: number;
+            /** Subject Id */
+            subject_id: string;
+        };
+        /** GraphSearchRequest */
+        GraphSearchRequest: {
+            /** Filters */
+            filters?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Include Claims
+             * @default 0
+             */
+            include_claims: number;
+            /**
+             * Limit
+             * @default 20
+             */
+            limit: number;
+            /** Q */
+            q?: string | null;
+            /** Type */
+            type?: string | null;
         };
         /** GroupBrief */
         GroupBrief: {
@@ -25205,6 +30217,16 @@ export interface components {
             /** Updated At */
             updated_at?: string | null;
         };
+        /** HeadUpdate */
+        HeadUpdate: {
+            /**
+             * Mode
+             * @enum {string}
+             */
+            mode: "latest" | "pinned";
+            /** Number */
+            number?: number | null;
+        };
         /** HookEntry */
         HookEntry: {
             /** Description */
@@ -25248,6 +30270,19 @@ export interface components {
             skipped: number;
             /** Stub Users Created */
             stub_users_created: number;
+        };
+        /** ImportExamplesResponse */
+        ImportExamplesResponse: {
+            /**
+             * Imported
+             * @description Slugs created by this call.
+             */
+            imported: string[];
+            /**
+             * Skipped
+             * @description Slugs that already existed and were left untouched.
+             */
+            skipped: string[];
         };
         /** InitialWorkspaceSummary */
         InitialWorkspaceSummary: {
@@ -25386,6 +30421,63 @@ export interface components {
             entity_id: string;
             /** Installed */
             installed: boolean;
+        };
+        /** InventoryDomain */
+        InventoryDomain: {
+            /** Description */
+            description: string;
+            /** Drilldown Url */
+            drilldown_url: string;
+            /** Id */
+            id: string;
+            /** Items Count */
+            items_count: number;
+            /** Name */
+            name: string;
+            /** Required Count */
+            required_count: number;
+            /** Sharing */
+            sharing: components["schemas"]["InventoryShare"][];
+        };
+        /** InventoryPackage */
+        InventoryPackage: {
+            /** Category */
+            category?: string | null;
+            /** Description */
+            description: string;
+            /** Drilldown Url */
+            drilldown_url: string;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Sharing */
+            sharing: components["schemas"]["InventoryShare"][];
+            /** Source Types */
+            source_types: string[];
+            /** Table Count */
+            table_count: number;
+        };
+        /** InventoryShare */
+        InventoryShare: {
+            /** Grant Id */
+            grant_id: string;
+            /** Group Id */
+            group_id: string;
+            /** Group Name */
+            group_name: string;
+            /**
+             * Requirement
+             * @enum {string}
+             */
+            requirement: "required" | "available";
+        };
+        /** InventoryTable */
+        InventoryTable: {
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
         };
         /** InviteBody */
         InviteBody: {
@@ -26100,6 +31192,11 @@ export interface components {
             /** Store */
             store: components["schemas"]["StoreInstallEntry"][];
         };
+        /** MyWatchesResponse */
+        MyWatchesResponse: {
+            /** Data */
+            data: components["schemas"]["ArtifactWatch"][];
+        };
         /** NewInstanceDoctorRequest */
         NewInstanceDoctorRequest: {
             /** Email To */
@@ -26244,6 +31341,132 @@ export interface components {
             /** Text */
             text: string;
         };
+        /**
+         * OpenInFullChatResponse
+         * @description ``POST /api/chat/sessions/{chat_id}/open-in-full-chat``: the NEW
+         *     session's id and the web page that opens it.
+         */
+        OpenInFullChatResponse: {
+            /** Id */
+            id: string;
+            /** Messages Copied */
+            messages_copied: number;
+            /** Url */
+            url: string;
+        };
+        /** OverviewDelivery */
+        OverviewDelivery: {
+            /** Auto People */
+            auto_people: number;
+            /** Cutoff Days */
+            cutoff_days: number;
+            /** Nothing To Deliver */
+            nothing_to_deliver: boolean;
+            /** Optional Only */
+            optional_only: number;
+            /** Pulled */
+            pulled: number;
+            /** Stale */
+            stale: number;
+            /** Withheld */
+            withheld?: ("hidden" | "undeliverable") | null;
+            /** Withheld Status */
+            withheld_status?: string | null;
+        };
+        /**
+         * OverviewGroup
+         * @description ``?from=access&group=<id>`` — mirrors :func:`resolve_access_group_ctx`'s
+         *     return dict.
+         */
+        OverviewGroup: {
+            /** Back Href */
+            back_href: string;
+            /** Group Id */
+            group_id: string;
+            /** Name */
+            name: string;
+        };
+        /**
+         * OverviewPackage
+         * @description The package's own standing facts — the subset ``admin_package_detail.
+         *     html`` reads off ``pkg.*`` (verified by grepping the template).
+         */
+        OverviewPackage: {
+            /** Category */
+            category?: string | null;
+            /** Description */
+            description?: string | null;
+            /** Id */
+            id: string;
+            /** Name */
+            name: string;
+            /** Owner Name */
+            owner_name?: string | null;
+            /** Slug */
+            slug?: string | null;
+            /** Status */
+            status: string;
+        };
+        /**
+         * OverviewPreview
+         * @description ``?from=simulate&user=<id>`` — mirrors :func:`resolve_simulate_preview_ctx`'s
+         *     return dict.
+         */
+        OverviewPreview: {
+            /** Back Href */
+            back_href: string;
+            /** Groups */
+            groups: string[];
+            /** Name */
+            name: string;
+            /** User Id */
+            user_id: string;
+        };
+        /** OverviewShare */
+        OverviewShare: {
+            /** Grant Id */
+            grant_id: string;
+            /** Group Id */
+            group_id: string;
+            /** Group Name */
+            group_name: string;
+            /** Is Everyone */
+            is_everyone: boolean;
+            /** Member Count */
+            member_count: number;
+            /**
+             * Requirement
+             * @enum {string}
+             */
+            requirement: "available" | "required";
+        };
+        /** OverviewTable */
+        OverviewTable: {
+            /** Age Minutes */
+            age_minutes?: number | null;
+            /** Bucket */
+            bucket?: string | null;
+            /** Id */
+            id: string;
+            /** Last Sync */
+            last_sync?: string | null;
+            /** Missing */
+            missing: boolean;
+            mode: components["schemas"]["OverviewTableMode"];
+            /** Name */
+            name: string;
+            /** Source Type */
+            source_type?: string | null;
+            /** Status */
+            status?: string | null;
+        };
+        /** OverviewTableMode */
+        OverviewTableMode: {
+            /** Label */
+            label: string;
+            /** Word */
+            word: string;
+        };
         /** OwnerOption */
         OwnerOption: {
             /** Display Name */
@@ -26274,6 +31497,23 @@ export interface components {
             name: string;
             /** Tables */
             tables?: string[];
+        };
+        /** PackageOverview */
+        PackageOverview: {
+            delivery: components["schemas"]["OverviewDelivery"];
+            group?: components["schemas"]["OverviewGroup"] | null;
+            /** Newest Sync */
+            newest_sync?: string | null;
+            /** Newest Sync Age Minutes */
+            newest_sync_age_minutes?: number | null;
+            package: components["schemas"]["OverviewPackage"];
+            preview?: components["schemas"]["OverviewPreview"] | null;
+            /** Sharing */
+            sharing: components["schemas"]["OverviewShare"][];
+            /** Source Types */
+            source_types: string[];
+            /** Tables */
+            tables: components["schemas"]["OverviewTable"][];
         };
         /** PackageTurnRequest */
         PackageTurnRequest: {
@@ -26331,16 +31571,28 @@ export interface components {
             /** Token */
             token: string;
         };
+        /** PasswordUpdate */
+        PasswordUpdate: {
+            /** Password */
+            password: string;
+        };
         /**
          * PatchDataAppRequest
-         * @description Body of ``PATCH /{slug}``. Both fields optional; an empty body is a
+         * @description Body of ``PATCH /{slug}``. All fields optional; an empty body is a
          *     400 ``nothing_to_update`` rather than a silent no-op (or, as before this
          *     model grew a second field, a silent description WIPE — ``description``
          *     used to default to ``""``).
          */
         PatchDataAppRequest: {
+            /**
+             * Confirm Broad Share
+             * @default false
+             */
+            confirm_broad_share: boolean;
             /** Data Identity */
             data_identity?: ("owner" | "viewer") | null;
+            /** Data Package Ids */
+            data_package_ids?: string[] | null;
             /** Description */
             description?: string | null;
         };
@@ -26849,6 +32101,26 @@ export interface components {
             /** Content */
             content: string;
         };
+        /** PublishFileBody */
+        PublishFileBody: {
+            /** Design System */
+            design_system?: string | null;
+            /** Title */
+            title?: string | null;
+            /** Visibility */
+            visibility?: string | null;
+        };
+        /** PublishSessionFileBody */
+        PublishSessionFileBody: {
+            /** Design System */
+            design_system?: string | null;
+            /** Path */
+            path: string;
+            /** Title */
+            title?: string | null;
+            /** Visibility */
+            visibility?: string | null;
+        };
         /** PublisherUpdateRequest */
         PublisherUpdateRequest: {
             /**
@@ -26929,6 +32201,26 @@ export interface components {
              * @default false
              */
             truncated: boolean;
+        };
+        /**
+         * QuestionAnswerBody
+         * @description `POST /api/v1/sessions/{id}/questions/{request_id}` — exactly one of
+         *     `answers` or `dismissed: true`; both or neither is `400 invalid_answer`.
+         *
+         *     `answers` is not bounded here: `ChatManager._harden_question_answers`
+         *     already coerces it to at most 8 str->str pairs (key <= 2000, value <=
+         *     4000) before anything reaches the sandbox's stdin, and the runner's
+         *     QuestionGate revalidates with the same rules. Re-implementing the caps
+         *     at the edge would be a second copy free to drift from the one that
+         *     actually gates the write.
+         */
+        QuestionAnswerBody: {
+            /** Answers */
+            answers?: {
+                [key: string]: unknown;
+            } | null;
+            /** Dismissed */
+            dismissed?: boolean | null;
         };
         /** RateRequest */
         RateRequest: {
@@ -27107,6 +32399,11 @@ export interface components {
             /** Title */
             title: string;
         };
+        /** ReplyCreate */
+        ReplyCreate: {
+            /** Body */
+            body: string;
+        };
         /** RescopeSurfaceResponse */
         RescopeSurfaceResponse: {
             /** Email */
@@ -27153,12 +32450,173 @@ export interface components {
             /** Slug */
             slug?: string | null;
         };
+        /** RestartAck */
+        RestartAck: {
+            /** Acknowledged At */
+            acknowledged_at?: string | null;
+            /**
+             * Lanes
+             * @default []
+             */
+            lanes: string[];
+            /** Outcome */
+            outcome: string;
+            /** Process Id */
+            process_id: string;
+            /**
+             * Roles
+             * @default []
+             */
+            roles: string[];
+        };
+        /** RestartBody */
+        RestartBody: {
+            /**
+             * Lane
+             * @description Only with target=worker: restart only workers running it.
+             */
+            lane?: ("heavy" | "light" | "extraction") | null;
+            /**
+             * Target
+             * @enum {string}
+             */
+            target: "scheduler" | "worker" | "api" | "gateway";
+        };
+        /** RestartCreated */
+        RestartCreated: {
+            /**
+             * Affects Serving Process
+             * @description True when the process that answered this call is itself a target and will restart.
+             */
+            affects_serving_process: boolean;
+            request: components["schemas"]["RestartRequestOut"];
+        };
+        /** RestartList */
+        RestartList: {
+            /** Cooldown Seconds */
+            cooldown_seconds: number;
+            /** Requests */
+            requests: components["schemas"]["RestartRequestOut"][];
+            /** Targets */
+            targets: string[];
+            this_process: components["schemas"]["ServingProcess"];
+            /** Worker Lanes */
+            worker_lanes: string[];
+        };
+        /** RestartRequestOut */
+        RestartRequestOut: {
+            /** Acks */
+            acks: components["schemas"]["RestartAck"][];
+            /** Id */
+            id: number;
+            /** Lane */
+            lane: string | null;
+            /** Requested At */
+            requested_at: string | null;
+            /** Requested By */
+            requested_by: string;
+            /** Target */
+            target: string;
+        };
+        /** RestartSignal */
+        RestartSignal: {
+            /** Latest Id */
+            latest_id: number;
+            pending: components["schemas"]["RestartRequestOut"] | null;
+        };
+        /** RotateSecretRequest */
+        RotateSecretRequest: {
+            /** Secret */
+            secret?: string | null;
+        };
+        /**
+         * RunOutcomeRequest
+         * @description Body of `POST /api/v1/agents/{slug}/runs/{run_id}/outcome`.
+         */
+        RunOutcomeRequest: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            kind: "pr_merged" | "pr_closed" | "reverted" | "reopened" | "custom";
+            /** Note */
+            note?: string | null;
+            /**
+             * Result
+             * @enum {string}
+             */
+            result: "success" | "failure";
+            /** Url */
+            url?: string | null;
+        };
+        /**
+         * RunOutcomeResponse
+         * @description Body of `POST /api/v1/agents/{slug}/runs/{run_id}/outcome`.
+         */
+        RunOutcomeResponse: {
+            /** Acknowledged At */
+            acknowledged_at?: string | null;
+            /** Agent Id */
+            agent_id: string;
+            /** Attention Reason */
+            attention_reason?: string | null;
+            /** Cost Usd */
+            cost_usd?: number | null;
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /** Error Code */
+            error_code?: string | null;
+            /** Error Message */
+            error_message?: string | null;
+            /** Feedback Id */
+            feedback_id: string;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Id */
+            id: string;
+            /** Job Id */
+            job_id?: string | null;
+            /** Needs Attention */
+            needs_attention: boolean;
+            /** Outcome */
+            outcome?: {
+                [key: string]: unknown;
+            } | null;
+            /** Session Id */
+            session_id?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Status */
+            status: string;
+            /** Summary */
+            summary?: string | null;
+            /** Trigger Kind */
+            trigger_kind: string;
+            /** Trigger Ref */
+            trigger_ref?: string | null;
+            /** Triggered By User Id */
+            triggered_by_user_id?: string | null;
+            /** Turn Id */
+            turn_id: string;
+            usage: components["schemas"]["RunUsageOut"];
+        };
         /** RunScriptRequest */
         RunScriptRequest: {
             /** Name */
             name?: string | null;
             /** Source */
             source?: string | null;
+        };
+        /** RunUsageOut */
+        RunUsageOut: {
+            /** Cache Creation */
+            cache_creation?: number | null;
+            /** Cache Read */
+            cache_read?: number | null;
+            /** Input */
+            input?: number | null;
+            /** Output */
+            output?: number | null;
         };
         /** RunnerEventPayload */
         RunnerEventPayload: {
@@ -27361,6 +32819,11 @@ export interface components {
         SendSessionMessageBody: {
             /** Input */
             input: string;
+            /**
+             * Interactive
+             * @default false
+             */
+            interactive: boolean;
             /** Response Format */
             response_format?: {
                 [key: string]: unknown;
@@ -27372,9 +32835,10 @@ export interface components {
          *
          *     Only the sections listed in `_EDITABLE_SECTIONS` are accepted; anything
          *     else is rejected with 400. `confirm_danger` must be true if the patch
-         *     touches any danger-zone section (auth.*, server.*), and
-         *     `confirm_connection_change` must be true to repoint a data source that
-         *     already has registrations.
+         *     touches a danger-zone section (auth.*, server.*) or changes one of the
+         *     raw-markup fields in `_DANGER_FIELDS` (`instance`: logo_svg, logo_mark_svg,
+         *     support, overview, custom_scripts), and `confirm_connection_change` must
+         *     be true to repoint a data source that already has registrations.
          */
         ServerConfigUpdateRequest: {
             /**
@@ -27385,7 +32849,7 @@ export interface components {
             confirm_connection_change: boolean;
             /**
              * Confirm Danger
-             * @description Must be true to apply changes touching auth.* or server.*
+             * @description Must be true to apply changes touching auth.* or server.*, or changing one of the raw-markup instance fields listed as danger_fields on GET
              * @default false
              */
             confirm_danger: boolean;
@@ -27422,6 +32886,19 @@ export interface components {
              * @default 0
              */
             token_count: number;
+        };
+        /** ServingProcess */
+        ServingProcess: {
+            /** All In One */
+            all_in_one: boolean;
+            /** Lanes */
+            lanes: string[];
+            /** Process Id */
+            process_id: string;
+            /** Roles */
+            roles: string[];
+            /** Supervised */
+            supervised: boolean;
         };
         /** SessionFileEntry */
         SessionFileEntry: {
@@ -27493,6 +32970,15 @@ export interface components {
             /** Truncated */
             truncated: boolean;
         };
+        /** SetCredentialBody */
+        SetCredentialBody: {
+            /** Config */
+            config?: {
+                [key: string]: unknown;
+            } | null;
+            /** Value */
+            value: string;
+        };
         /** SetPasswordRequest */
         SetPasswordRequest: {
             /** Password */
@@ -27513,10 +32999,66 @@ export interface components {
         /** SetSharesRequest */
         SetSharesRequest: {
             /**
-             * Group Ids
-             * @description Desired end state: the audiences this item should be shared with. Group ids, plus the literal "everyone" for the whole workspace. Empty = private.
+             * Confirm Broad Share
+             * @description Required to share a data_app broadly (a group, or everyone) while it has data_package_ids declared, in either of two cases: it is still in 'owner' data identity (every viewer would otherwise see the owner's own row-level slice), or the sharing target does not yet hold a grant on one of the declared packages (the recipient would have no standing to reach that data through the app at all). Ignored for every other resource type.
+             * @default false
              */
-            group_ids?: string[];
+            confirm_broad_share: boolean;
+            /**
+             * Group Ids
+             * @description Desired end state: the audiences this item should be shared with. Group ids, plus the literal "everyone" for the whole workspace. Empty = private. Omitted: for an artifact, group sharing is left untouched (so a people-only request cannot revoke groups); for every other type, the same as empty.
+             */
+            group_ids?: string[] | null;
+            /**
+             * Levels
+             * @description Artifacts only: group_id -> "read"|"contribute"|"manage", or the role names "reader"|"commenter"|"editor" (case-insensitive; "read" shares the group without a finer grant). Ignored for every other resource type.
+             */
+            levels?: {
+                [key: string]: string;
+            } | null;
+            /**
+             * Remove Group Ids
+             * @description Artifacts only: groups to stop sharing with, on both grant layers (plain read and Commenter/Editor). Unlike an omission from group_ids, this also removes a group outside the caller's own groups that an Admin or a previous owner added — an owner may always take access away. A group may not be both here and in group_ids/levels (422 conflicting_group). Ignored for every other resource type.
+             */
+            remove_group_ids?: string[] | null;
+            /**
+             * Users
+             * @description Artifacts only: desired end state of the direct (per-person) grants, each an email plus a level. Omitted = leave people untouched; [] = remove every direct grant. Ignored for every other resource type.
+             */
+            users?: components["schemas"]["ShareUser"][] | null;
+        };
+        /** SettingsUpdate */
+        SettingsUpdate: {
+            /** Chat Agent Id */
+            chat_agent_id?: string | null;
+            /** Chat Enabled */
+            chat_enabled?: boolean | null;
+            /** Comments Open */
+            comments_open?: boolean | null;
+            /** Comments Visible */
+            comments_visible?: boolean | null;
+            /** Expires At */
+            expires_at?: string | null;
+            /** Expiry Remind Editors */
+            expiry_remind_editors?: boolean | null;
+            /** Expiry Reminder Agent Id */
+            expiry_reminder_agent_id?: string | null;
+            /** Expiry Reminder Days */
+            expiry_reminder_days?: number | null;
+            /** Instance Audience */
+            instance_audience?: ("everyone" | "shared") | null;
+            /** Presentation */
+            presentation?: string | null;
+            /** Reader Menu */
+            reader_menu?: boolean | null;
+            /** Reader Menu Hidden */
+            reader_menu_hidden?: string[] | null;
+            /** Readership Enabled */
+            readership_enabled?: boolean | null;
+            /** Status */
+            status?: ("draft" | "final") | null;
+            /** Title */
+            title?: string | null;
         };
         /** SetupCodeResponse */
         SetupCodeResponse: {
@@ -27545,12 +33087,18 @@ export interface components {
         ShareStateResponse: {
             /** Group Ids */
             group_ids?: string[];
+            /** Levels */
+            levels?: {
+                [key: string]: string;
+            } | null;
             /** Pending Group Ids */
             pending_group_ids?: string[];
             /** Resource Id */
             resource_id: string;
             /** Resource Type */
             resource_type: string;
+            /** Users */
+            users?: components["schemas"]["ShareUserOut"][] | null;
             /**
              * Visibility
              * @description private | shared | workspace
@@ -27565,6 +33113,27 @@ export interface components {
             is_everyone: boolean;
             /** Name */
             name: string;
+        };
+        /** ShareUser */
+        ShareUser: {
+            /** Email */
+            email: string;
+            /**
+             * Level
+             * @description "read"|"contribute"|"manage", or "reader"|"commenter"|"editor"
+             */
+            level: string;
+        };
+        /** ShareUserOut */
+        ShareUserOut: {
+            /** Email */
+            email?: string | null;
+            /** Level */
+            level: string;
+            /** Name */
+            name?: string | null;
+            /** User Id */
+            user_id: string;
         };
         /**
          * SheetPreview
@@ -27852,6 +33421,26 @@ export interface components {
             /** Visibility Status */
             visibility_status?: string | null;
         };
+        /**
+         * StoredExecutionProfile
+         * @description What the owner saved (``agent_execution_profiles``).
+         */
+        StoredExecutionProfile: {
+            /** Egress Allow */
+            egress_allow?: string[];
+            /** Max Turns */
+            max_turns?: number | null;
+            /** Run Budget Usd */
+            run_budget_usd?: number | null;
+            /** Sandbox Template */
+            sandbox_template?: string | null;
+            /** Tool Timeout S */
+            tool_timeout_s?: number | null;
+            /** Updated At */
+            updated_at?: string | null;
+            /** Updated By */
+            updated_by?: string | null;
+        };
         /** SubscribeRequest */
         SubscribeRequest: {
             /** Resource Id */
@@ -27905,6 +33494,86 @@ export interface components {
             name: string;
             /** Rationale */
             rationale?: string | null;
+        };
+        /** SummariesModelInfo */
+        SummariesModelInfo: {
+            /** Configured */
+            configured: boolean;
+            /** Endpoint */
+            endpoint?: string | null;
+            /** Model */
+            model?: string | null;
+            /** Provider */
+            provider?: string | null;
+        };
+        /** SummariesSettingsBody */
+        SummariesSettingsBody: {
+            /** Llm Enabled */
+            llm_enabled: boolean;
+        };
+        /** SummariesSettingsResponse */
+        SummariesSettingsResponse: {
+            /** Llm Enabled */
+            llm_enabled: boolean;
+            /** Locked By Env */
+            locked_by_env?: string | null;
+            model: components["schemas"]["SummariesModelInfo"];
+        };
+        /**
+         * SummaryUpdate
+         * @description ``PATCH .../versions/{n}/summary`` — only the fields sent change;
+         *     ``summary: null`` (or empty) clears it, ``keywords: []`` clears those.
+         */
+        SummaryUpdate: {
+            /** Keywords */
+            keywords?: string[] | null;
+            /** Suggestion Token */
+            suggestion_token?: string | null;
+            /** Summary */
+            summary?: string | null;
+        };
+        /** SupportSecretBody */
+        SupportSecretBody: {
+            /** Value */
+            value: string;
+        };
+        /**
+         * SupportSecretStatus
+         * @description One support secret's presence and source. Never its value.
+         */
+        SupportSecretStatus: {
+            /** Has Value */
+            has_value: boolean;
+            /** Name */
+            name: string;
+            /** Source */
+            source: string;
+            /** Usable */
+            usable: boolean;
+        };
+        /**
+         * SupportSecretWriteResult
+         * @description What a PUT answers: whether the stored value is the one now in use.
+         */
+        SupportSecretWriteResult: {
+            /** Active */
+            active: boolean;
+            /** Detail */
+            detail: string;
+            /** Name */
+            name: string;
+            /** Source */
+            source: string;
+        };
+        /**
+         * SupportSecretsStatus
+         * @description What ``GET /api/admin/support-secrets`` answers.
+         */
+        SupportSecretsStatus: {
+            /** Min Length */
+            min_length: number;
+            /** Secrets */
+            secrets: components["schemas"]["SupportSecretStatus"][];
         };
         /** SyncSettingsUpdate */
         SyncSettingsUpdate: {
@@ -28027,6 +33696,63 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /**
+         * TagsUpdate
+         * @description ``tags`` replaces the caller's set; ``add``/``remove`` apply on top.
+         */
+        TagsUpdate: {
+            /** Add */
+            add?: string[];
+            /** Remove */
+            remove?: string[];
+            /** Tags */
+            tags?: string[] | null;
+        };
+        /** TelemetryHeadersBody */
+        TelemetryHeadersBody: {
+            /** Value */
+            value: string;
+        };
+        /** TelemetryHeadersStatus */
+        TelemetryHeadersStatus: {
+            /** Has Value */
+            has_value: boolean;
+        };
+        /** TelemetryStatus */
+        TelemetryStatus: {
+            /** Backlog */
+            backlog: number;
+            /** Enabled */
+            enabled: boolean;
+            /** Endpoint Host */
+            endpoint_host: string | null;
+            /** Headers Set */
+            headers_set: boolean;
+            /** Last Error */
+            last_error: string | null;
+            /** Last Success At */
+            last_success_at: string | null;
+            /** Oldest Pending At */
+            oldest_pending_at: string | null;
+            /** Paused */
+            paused: boolean;
+            /**
+             * Rejected Records
+             * @default 0
+             */
+            rejected_records: number;
+        };
+        /** TelemetryTestResult */
+        TelemetryTestResult: {
+            /** Duration Ms */
+            duration_ms: number;
+            /** Error */
+            error: string | null;
+            /** Ok */
+            ok: boolean;
+            /** Status Code */
+            status_code: number | null;
+        };
         /** TemplatePreviewRequest */
         TemplatePreviewRequest: {
             /** Content */
@@ -28098,6 +33824,147 @@ export interface components {
             token_type: string;
             /** User Id */
             user_id: string;
+        };
+        /** ToolApprovalAvailable */
+        ToolApprovalAvailable: {
+            /** Key */
+            key: string;
+            /** Kind */
+            kind: string;
+            /** Label */
+            label: string;
+            /** Mutating */
+            mutating: boolean;
+            /** Source */
+            source: string;
+        };
+        /** ToolApprovalsRequest */
+        ToolApprovalsRequest: {
+            /** Approvals */
+            approvals?: string[];
+        };
+        /** ToolApprovalsResponse */
+        ToolApprovalsResponse: {
+            /** Approvals */
+            approvals: string[];
+            /** Available */
+            available: components["schemas"]["ToolApprovalAvailable"][];
+        };
+        /** TransferOwnershipBody */
+        TransferOwnershipBody: {
+            /** New Owner User Id */
+            new_owner_user_id: string;
+        };
+        /** TriggerDeliveryListResponse */
+        TriggerDeliveryListResponse: {
+            /** Data */
+            data: components["schemas"]["TriggerDeliveryOut"][];
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /** TriggerDeliveryOut */
+        TriggerDeliveryOut: {
+            /** Delivery Id */
+            delivery_id: string;
+            /** Received At */
+            received_at?: string | null;
+            /** Run Id */
+            run_id?: string | null;
+            /** Status */
+            status: string;
+        };
+        /** TriggerFireResponse */
+        TriggerFireResponse: {
+            /** Run Id */
+            run_id?: string | null;
+            /**
+             * Status
+             * @enum {string}
+             */
+            status: "ignored" | "duplicate" | "accepted";
+        };
+        /** TriggerListResponse */
+        TriggerListResponse: {
+            /** Data */
+            data: components["schemas"]["TriggerOut"][];
+            /** Has More */
+            has_more: boolean;
+            /** Next Cursor */
+            next_cursor?: string | null;
+        };
+        /**
+         * TriggerOut
+         * @description One trigger's public shape — never ``secret_enc``.
+         */
+        TriggerOut: {
+            /** Agent Id */
+            agent_id: string;
+            /** Created At */
+            created_at: string;
+            /** Created By */
+            created_by: string;
+            /** Enabled */
+            enabled: boolean;
+            /** Event Filter */
+            event_filter: string[];
+            /** Fire Url */
+            fire_url: string;
+            /** Id */
+            id: string;
+            /** Last Fired At */
+            last_fired_at?: string | null;
+            /** Last Status */
+            last_status?: string | null;
+            /** Name */
+            name: string;
+            /** Prompt Template */
+            prompt_template: string;
+            /** Rate Limit Per Hour */
+            rate_limit_per_hour: number;
+            /** Updated At */
+            updated_at: string;
+            /** Verifier */
+            verifier: string;
+        };
+        /**
+         * TriggerWithSecretOut
+         * @description ``TriggerOut`` plus the plaintext secret — shown exactly once, right
+         *     after ``create`` or ``rotate-secret``. Never returned by a subsequent
+         *     read (``GET``/``PATCH`` use the bare :class:`TriggerOut`).
+         */
+        TriggerWithSecretOut: {
+            /** Agent Id */
+            agent_id: string;
+            /** Created At */
+            created_at: string;
+            /** Created By */
+            created_by: string;
+            /** Enabled */
+            enabled: boolean;
+            /** Event Filter */
+            event_filter: string[];
+            /** Fire Url */
+            fire_url: string;
+            /** Id */
+            id: string;
+            /** Last Fired At */
+            last_fired_at?: string | null;
+            /** Last Status */
+            last_status?: string | null;
+            /** Name */
+            name: string;
+            /** Prompt Template */
+            prompt_template: string;
+            /** Rate Limit Per Hour */
+            rate_limit_per_hour: number;
+            /** Secret */
+            secret: string;
+            /** Updated At */
+            updated_at: string;
+            /** Verifier */
+            verifier: string;
         };
         /** UpdateAgentRequest */
         UpdateAgentRequest: {
@@ -28341,6 +34208,10 @@ export interface components {
             name?: string | null;
             /** Prompt */
             prompt?: string | null;
+            /** Response Format */
+            response_format?: {
+                [key: string]: unknown;
+            } | null;
             /** Schedule */
             schedule?: string | null;
         };
@@ -28448,6 +34319,19 @@ export interface components {
             source_id?: string | null;
             /** Table Id */
             table_id?: string | null;
+        };
+        /** UpdateTriggerRequest */
+        UpdateTriggerRequest: {
+            /** Enabled */
+            enabled?: boolean | null;
+            /** Event Filter */
+            event_filter?: unknown[] | null;
+            /** Name */
+            name?: string | null;
+            /** Prompt Template */
+            prompt_template?: string | null;
+            /** Rate Limit Per Hour */
+            rate_limit_per_hour?: number | null;
         };
         /** UpdateUserRequest */
         UpdateUserRequest: {
@@ -28579,10 +34463,298 @@ export interface components {
             /** Code */
             code: string;
         };
+        /** VersionSubmit */
+        VersionSubmit: {
+            /** Base Version */
+            base_version: number;
+            /** Design System */
+            design_system?: string | null;
+            /** Html */
+            html?: string | null;
+            /** Keywords */
+            keywords?: string[] | null;
+            /** Markdown */
+            markdown?: string | null;
+            /** Markdown Source */
+            markdown_source?: string | null;
+            /** Note */
+            note?: string | null;
+            /**
+             * Queries
+             * @description Live-data bundle for this version. Omitted or null keeps the base version's bundle (carried forward unchanged); [] removes it; a list replaces it.
+             */
+            queries?: {
+                [key: string]: unknown;
+            }[] | null;
+            /**
+             * Require Head
+             * @description Refuse with 409 base_not_head (naming head_version) when base_version is no longer the latest version — for edits that must not overwrite a publish that landed meanwhile. Off by default: a non-head base is otherwise accepted.
+             * @default false
+             */
+            require_head: boolean;
+            /** Summary */
+            summary?: string | null;
+            /** Title */
+            title?: string | null;
+        };
+        /** VisibilityUpdate */
+        VisibilityUpdate: {
+            /**
+             * Visibility
+             * @enum {string}
+             */
+            visibility: "instance" | "public";
+        };
         /** VoteRequest */
         VoteRequest: {
             /** Vote */
             vote: number;
+        };
+        /**
+         * WatchChannel
+         * @description A watch channel without its signing key; ``secret`` only on create.
+         */
+        WatchChannel: {
+            /** Active */
+            active?: boolean | null;
+            /** Agent Id */
+            agent_id?: string | null;
+            /** Agent Slug */
+            agent_slug?: string | null;
+            /** Created At */
+            created_at?: string | null;
+            /** Deliver To */
+            deliver_to?: string | null;
+            /** Digest Minutes */
+            digest_minutes?: number | null;
+            /** Failure Count */
+            failure_count?: number | null;
+            /** Id */
+            id: string;
+            /** Instruction */
+            instruction?: string | null;
+            /** Is Default */
+            is_default?: boolean | null;
+            /** Last Delivery At */
+            last_delivery_at?: string | null;
+            /** Last Error */
+            last_error?: string | null;
+            last_run?: components["schemas"]["WatchChannelLastRun"] | null;
+            /** Last Status */
+            last_status?: string | null;
+            /** Name */
+            name?: string | null;
+            /** Pending Count */
+            pending_count?: number | null;
+            /**
+             * Secret
+             * @description A URL channel's signing key — returned once, on create.
+             */
+            secret?: string | null;
+            /** Target Kind */
+            target_kind?: string | null;
+            /** Url */
+            url?: string | null;
+            /** User Id */
+            user_id?: string | null;
+            /** Watch Count */
+            watch_count?: number | null;
+        };
+        /** WatchChannelCreate */
+        WatchChannelCreate: {
+            /**
+             * Agent
+             * @description agent channels: your agent's slug, or the id of an agent shared with you.
+             */
+            agent?: string | null;
+            /**
+             * Deliver To
+             * @description agent channels: where the agent's answer reaches you.
+             * @default agnes
+             * @enum {string}
+             */
+            deliver_to: "agnes" | "telegram" | "slack";
+            /**
+             * Digest Minutes
+             * @description Coalesce changes for this many minutes into one delivery; 0 = every change on its own.
+             * @default 15
+             */
+            digest_minutes: number;
+            /**
+             * Instruction
+             * @description agent channels: what the agent does with each digest of changes.
+             */
+            instruction?: string | null;
+            /**
+             * Is Default
+             * @description Make this the default channel a watch without a channel uses (your first channel always is).
+             * @default false
+             */
+            is_default: boolean;
+            /**
+             * Name
+             * @description Your label, unique among your channels.
+             */
+            name: string;
+            /**
+             * Target Kind
+             * @enum {string}
+             */
+            target_kind: "url" | "agent";
+            /**
+             * Url
+             * @description url channels: the receiver Agnes POSTs digests to.
+             */
+            url?: string | null;
+        };
+        /** WatchChannelLastRun */
+        WatchChannelLastRun: {
+            /** Error Code */
+            error_code?: string | null;
+            /** Error Message */
+            error_message?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Id */
+            id?: string | null;
+            /** Session Id */
+            session_id?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Status */
+            status?: string | null;
+        };
+        /** WatchChannelUpdate */
+        WatchChannelUpdate: {
+            /** Active */
+            active?: boolean | null;
+            /** Deliver To */
+            deliver_to?: ("agnes" | "telegram" | "slack") | null;
+            /** Digest Minutes */
+            digest_minutes?: number | null;
+            /** Instruction */
+            instruction?: string | null;
+            /**
+             * Is Default
+             * @description true = make this your default channel.
+             */
+            is_default?: boolean | null;
+            /** Name */
+            name?: string | null;
+        };
+        /** WatchChannelsResponse */
+        WatchChannelsResponse: {
+            /** Agent Runs Available */
+            agent_runs_available: boolean;
+            /** Data */
+            data: components["schemas"]["WatchChannel"][];
+            /** Default Channel Id */
+            default_channel_id?: string | null;
+            /** Max Channels */
+            max_channels: number;
+            surface_status: components["schemas"]["WatchSurfaceStatus"];
+            surfaces: components["schemas"]["WatchSurfaces"];
+        };
+        /** WatchCreate */
+        WatchCreate: {
+            /**
+             * Channel
+             * @description One of your watch channels, by id or name; omitted = your default channel (409 no_default_channel when you have none).
+             */
+            channel?: string | null;
+            /**
+             * Events
+             * @description Change kinds to deliver — version and/or comment; default new versions. A comment change reaches you only for comments you may see. Reads go to the owner's webhooks only.
+             */
+            events?: ("version" | "comment")[] | null;
+        };
+        /** WatchSurfaceStatus */
+        WatchSurfaceStatus: {
+            /** Agnes */
+            agnes: string;
+            /** Slack */
+            slack: string;
+            /** Telegram */
+            telegram: string;
+        };
+        /** WatchSurfaces */
+        WatchSurfaces: {
+            /** Agnes */
+            agnes: boolean;
+            /** Slack */
+            slack: boolean;
+            /** Telegram */
+            telegram: boolean;
+        };
+        /** WebJourneySampleIn */
+        WebJourneySampleIn: {
+            /** Duration Ms */
+            duration_ms: number;
+            /**
+             * Journey
+             * @enum {string}
+             */
+            journey: "chat_load" | "chat_new" | "chat_open" | "chat_first_token";
+            /** Layout Shift */
+            layout_shift: number;
+            /** Long Task Ms */
+            long_task_ms: number;
+            /** Long Tasks */
+            long_tasks: number;
+        };
+        /** WebJourneySamplesIn */
+        WebJourneySamplesIn: {
+            /** Samples */
+            samples: components["schemas"]["WebJourneySampleIn"][];
+        };
+        /** WebhookCreate */
+        WebhookCreate: {
+            /** Events */
+            events?: string[] | null;
+            /** Url */
+            url: string;
+        };
+        /** WebhookTestUrl */
+        WebhookTestUrl: {
+            /**
+             * Url
+             * @description The receiver to try — it need not be a saved webhook yet.
+             */
+            url: string;
+        };
+        /** WhatsNewEntryModel */
+        WhatsNewEntryModel: {
+            /** Breaking */
+            breaking: boolean;
+            /** Detail */
+            detail: string;
+            /** Headline */
+            headline: string;
+        };
+        /** WhatsNewResponse */
+        WhatsNewResponse: {
+            /** Running Version */
+            running_version: string;
+            /** Versions */
+            versions: components["schemas"]["WhatsNewVersionModel"][];
+        };
+        /** WhatsNewSectionModel */
+        WhatsNewSectionModel: {
+            /** Entries */
+            entries: components["schemas"]["WhatsNewEntryModel"][];
+            /** Name */
+            name: string;
+        };
+        /** WhatsNewVersionModel */
+        WhatsNewVersionModel: {
+            /** Date */
+            date: string | null;
+            /** Is Build */
+            is_build: boolean;
+            /** Sections */
+            sections: components["schemas"]["WhatsNewSectionModel"][];
+            /** Version */
+            version: string;
         };
         /** _AppendRowsBody */
         _AppendRowsBody: {
@@ -28663,6 +34835,31 @@ export interface components {
             /** Value */
             value: string;
         };
+        /** CommentCreate */
+        app__api__artifact_comments__CommentCreate: {
+            /**
+             * Body
+             * @description Markdown. A passage comment takes up to 10 000 characters, a document comment up to 200 KB.
+             */
+            body: string;
+            /**
+             * Selector
+             * @description {exact, prefix?, suffix?} — a passage comment anchored to this quote; omit for a document comment.
+             */
+            selector?: {
+                [key: string]: unknown;
+            } | null;
+            /**
+             * Title
+             * @description A one-line label (document comments).
+             */
+            title?: string | null;
+            /**
+             * Version
+             * @description The version it is about; required with a selector, the head otherwise.
+             */
+            version?: number | null;
+        };
         /** TemplateGetResponse */
         app__api__claude_md__TemplateGetResponse: {
             /** Content */
@@ -28722,6 +34919,16 @@ export interface components {
             server_url: string;
             /** User Email */
             user_email: string;
+        };
+        /** CommentCreate */
+        app__api__issues__CommentCreate: {
+            /**
+             * Attachment Count
+             * @default 0
+             */
+            attachment_count: number;
+            /** Body */
+            body: string;
         };
         /** TemplateGetResponse */
         app__api__welcome__TemplateGetResponse: {
@@ -28784,6 +34991,26 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    activity_alias_activity_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
                 };
             };
         };
@@ -31601,7 +37828,195 @@ export interface operations {
             };
         };
     };
+    list_agent_prompt_bindings_api_admin_agents_prompt_bindings_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentPromptBindingsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     admin_delete_agent_api_admin_agents__agent_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_agent_prompt_binding_api_admin_agents__agent_id__prompt_binding_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentPromptBindingResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    bind_agent_prompt_api_admin_agents__agent_id__prompt_binding_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BindAgentPromptRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AgentPromptBindingResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    unbind_agent_prompt_api_admin_agents__agent_id__prompt_binding_delete: {
         parameters: {
             query?: never;
             header?: {
@@ -31719,6 +38134,611 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    code_review_models_api_admin_artifacts_code_review_models_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeReviewModelsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_code_review_model_api_admin_artifacts_code_review_test_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeReviewModelTestBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CodeReviewModelTestResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    trigger_artifacts_gc_api_admin_artifacts_gc_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactsGcResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_summaries_settings_api_admin_artifacts_summaries_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SummariesSettingsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_summaries_settings_api_admin_artifacts_summaries_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SummariesSettingsBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SummariesSettingsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    artifacts_usage_api_admin_artifacts_usage_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactUsageResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_telemetry_headers_api_admin_artifacts_usage_telemetry_headers_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelemetryHeadersStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_telemetry_headers_api_admin_artifacts_usage_telemetry_headers_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TelemetryHeadersBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_telemetry_headers_api_admin_artifacts_usage_telemetry_headers_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    telemetry_status_api_admin_artifacts_usage_telemetry_status_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelemetryStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_telemetry_test_api_admin_artifacts_usage_telemetry_test_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TelemetryTestResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    decide_code_review_api_admin_artifacts__artifact_id__code_review_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CodeReviewDecisionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactCodeReview"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    transfer_ownership_api_admin_artifacts__artifact_id__transfer_ownership_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TransferOwnershipBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactOut"];
                 };
             };
             /** @description Not authenticated */
@@ -32570,6 +39590,51 @@ export interface operations {
             };
         };
     };
+    get_data_packages_overview_api_admin_data_packages_overview_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DataPackagesOverview"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_data_package_api_admin_data_packages__pkg_id__get: {
         parameters: {
             query?: never;
@@ -32687,6 +39752,57 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_data_package_overview_api_admin_data_packages__pkg_id__overview_get: {
+        parameters: {
+            query?: {
+                from?: string | null;
+                user?: string | null;
+                group?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                pkg_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PackageOverview"];
+                };
             };
             /** @description Not authenticated */
             401: {
@@ -33339,6 +40455,51 @@ export interface operations {
             };
         };
     };
+    import_example_design_systems_api_admin_design_systems_import_examples_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportExamplesResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     discover_and_register_api_admin_discover_and_register_post: {
         parameters: {
             query?: {
@@ -33500,57 +40661,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    facts_stats_rebuild_api_admin_facts_stats_rebuild_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: {
-            content: {
-                "application/json": components["schemas"]["StatsRebuildRequest"] | null;
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
                 };
             };
             /** @description Not authenticated */
@@ -33792,6 +40902,57 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    facts_stats_rebuild_api_admin_graph_stats_rebuild_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["StatsRebuildRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
             };
             /** @description Not authenticated */
             401: {
@@ -38146,6 +45307,201 @@ export interface operations {
             };
         };
     };
+    request_restart_api_admin_processes_restart_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RestartBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestartCreated"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restart_signal_api_admin_processes_restart_signal_get: {
+        parameters: {
+            query: {
+                target: "scheduler" | "worker" | "api" | "gateway";
+                after?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestartSignal"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_restarts_api_admin_processes_restarts_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RestartList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    ack_restart_api_admin_processes_restarts__request_id__ack_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                request_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AckBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AckResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_iwt_files_api_admin_prompts_iwt_files_get: {
         parameters: {
             query?: never;
@@ -41755,6 +49111,104 @@ export interface operations {
             };
         };
     };
+    get_service_account_artifact_audience_api_admin_service_accounts__service_account_id__artifact_audience_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                service_account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactAudienceResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_service_account_artifact_audience_api_admin_service_accounts__service_account_id__artifact_audience_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                service_account_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactAudienceRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactAudienceResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     mint_service_account_token_api_admin_service_accounts__service_account_id__tokens_post: {
         parameters: {
             query?: never;
@@ -41918,6 +49372,8 @@ export interface operations {
                 failure_type?: string | null;
                 /** @description Only conversations started within N days. */
                 days?: number | null;
+                /** @description One conversation by id — what the sessions browser deep-links to when an operator clicks a verdict there and wants the rest of the facets. */
+                thread_id?: string | null;
                 /** @description Only conversations behind one Stage-1 audit check, or `any` for the union. */
                 flag?: string | null;
                 limit?: number;
@@ -42165,10 +49621,156 @@ export interface operations {
             };
         };
     };
+    get_topics_api_admin_session_analysis_topics_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refit_topics_api_admin_session_analysis_topics_refit_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_topic_conversations_api_admin_session_analysis_topics__topic_id__get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                topic_id: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     facets_api_admin_sessions_facets_get: {
         parameters: {
             query?: {
                 since_minutes?: number;
+                anchor?: string;
             };
             header?: {
                 authorization?: string | null;
@@ -42220,6 +49822,17 @@ export interface operations {
                 model?: string | null;
                 only_errors?: boolean;
                 q?: string | null;
+                source?: string | null;
+                /** @description Filter by the session-analysis verdict: `succeeded`, `failed`, or `unknown` for conversations nobody has analyzed yet. Postgres-only. */
+                outcome?: string | null;
+                /** @description Filter by the analyzed task category (see /admin/session-analysis). Postgres-only. */
+                category?: string | null;
+                /** @description Reviewer tag. Normalized then bounded, exactly as a write normalizes it. Postgres-only. */
+                tag?: string | null;
+                /** @description The review queue: `needs_review`, `reviewed` or `unreviewed`. Postgres-only. */
+                review?: string | null;
+                /** @description A reviewer's own thumb. Postgres-only. */
+                rating?: string | null;
                 anchor?: string;
             };
             header?: {
@@ -42272,6 +49885,18 @@ export interface operations {
                 model?: string | null;
                 only_errors?: boolean;
                 q?: string | null;
+                /** @description Surface the session came from: `chat` (an exported web-chat conversation) or `cli` (a Claude Code session pushed from a laptop). Omit for both. */
+                source?: string | null;
+                /** @description Filter by the session-analysis verdict: `succeeded`, `failed`, or `unknown` for conversations nobody has analyzed yet. Postgres-only. */
+                outcome?: string | null;
+                /** @description Filter by the analyzed task category (see /admin/session-analysis). Postgres-only. */
+                category?: string | null;
+                /** @description Only sessions a reviewer tagged with this tag. Normalized the way a write normalizes it (trimmed, whitespace collapsed, lowercased) and then bounded at 40 characters. Postgres-only. */
+                tag?: string | null;
+                /** @description The review queue: `needs_review` (flagged for a look), `reviewed` (somebody signed off) or `unreviewed` (nobody has said either way). Postgres-only. */
+                review?: string | null;
+                /** @description A reviewer's own thumb, as distinct from the pipeline's success verdict. Postgres-only. */
+                rating?: string | null;
                 anchor?: string;
                 sort?: string;
                 limit?: number;
@@ -42293,6 +49918,316 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_sessions_api_admin_sessions_search_get: {
+        parameters: {
+            query: {
+                /** @description Text to look for. Matches the session id and filename, the analysis pipeline's own task label/summary, and — for as many of the window's transcripts as the read budget allows — the conversation itself. */
+                q: string;
+                since_minutes?: number;
+                username?: string | null;
+                model?: string | null;
+                only_errors?: boolean;
+                source?: string | null;
+                /** @description Filter by the session-analysis verdict before searching. Postgres-only. */
+                outcome?: string | null;
+                /** @description Filter by the analyzed task category before searching. Postgres-only. */
+                category?: string | null;
+                /** @description Only sessions a reviewer tagged with this tag. Normalized then bounded, exactly as a write normalizes it. Postgres-only. */
+                tag?: string | null;
+                /** @description The review queue: `needs_review`, `reviewed` or `unreviewed`. Postgres-only. */
+                review?: string | null;
+                /** @description A reviewer's own thumb. Postgres-only. */
+                rating?: string | null;
+                anchor?: string;
+                sort?: string;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_views_api_admin_sessions_views_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    save_view_api_admin_sessions_views_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_view_api_admin_sessions_views__view_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                view_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_annotation_api_admin_sessions__username___session_file__annotation_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                username: string;
+                session_file: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    [key: string]: unknown;
+                };
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_annotation_api_admin_sessions__username___session_file__annotation_delete: {
+        parameters: {
+            query?: {
+                /** @description Only delete if this is still the stored version — the DELETE half of the same contract `PUT` offers. Omit to delete unconditionally. */
+                expected_updated_at?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                username: string;
+                session_file: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {
@@ -46201,6 +54136,147 @@ export interface operations {
             };
         };
     };
+    list_support_secrets_api_admin_support_secrets_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportSecretsStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_support_secret_api_admin_support_secrets__name__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SupportSecretBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SupportSecretWriteResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_support_secret_api_admin_support_secrets__name__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     ask_usage_api_admin_telemetry_ask_post: {
         parameters: {
             query?: never;
@@ -46813,6 +54889,54 @@ export interface operations {
         parameters: {
             query?: {
                 window?: "7d" | "30d" | "all";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    web_journeys_api_admin_telemetry_web_journeys_get: {
+        parameters: {
+            query?: {
+                /** @description 1d|7d|30d */
+                window?: string;
             };
             header?: {
                 authorization?: string | null;
@@ -47943,6 +56067,57 @@ export interface operations {
             };
         };
     };
+    builder_engine_reply_api_agents__agent_id__builder_engine_reply_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EngineReplyRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     builder_turn_api_agents__agent_id__builder_turn_post: {
         parameters: {
             query?: never;
@@ -47967,6 +56142,2235 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_artifacts_api_artifacts_get: {
+        parameters: {
+            query?: {
+                view?: "mine" | "shared" | "all" | "instance";
+                status?: ("draft" | "final" | "trashed") | null;
+                q?: string | null;
+                tag?: string | null;
+                keyword?: string | null;
+                owner?: string | null;
+                has_live_data?: boolean | null;
+                include_trashed?: boolean;
+                sort?: "updated" | "created" | "opens" | "title";
+                limit?: number;
+                offset?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactListResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_artifact_api_artifacts_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ArtifactCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    resolve_share_id_api_artifacts_by_share__share_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                share_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactByShareResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    search_people_api_artifacts_people_get: {
+        parameters: {
+            query: {
+                q: string;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactPeopleSearchResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_my_tags_api_artifacts_tags_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactTagsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_artifact_api_artifacts__artifact_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactDetail"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    trash_artifact_api_artifacts__artifact_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_artifact_settings_api_artifacts__artifact_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_code_review_api_artifacts__artifact_id__code_review_get: {
+        parameters: {
+            query?: {
+                version?: number | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactCodeReview"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rerun_code_review_api_artifacts__artifact_id__code_review_rerun_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["CodeReviewRerun"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactCodeReview"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_comments_api_artifacts__artifact_id__comments_get: {
+        parameters: {
+            query?: {
+                version?: number | null;
+                status?: ("open" | "addressed" | "dismissed") | null;
+                kind?: ("passage" | "document") | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactCommentsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_comment_api_artifacts__artifact_id__comments_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["app__api__artifact_comments__CommentCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactCommentThread"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_comment_api_artifacts__artifact_id__comments__thread_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactCommentThread"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_thread_api_artifacts__artifact_id__comments__thread_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_comment_status_api_artifacts__artifact_id__comments__thread_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CommentStatusUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactCommentThread"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    reply_to_thread_api_artifacts__artifact_id__comments__thread_id__replies_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                thread_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ReplyCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactCommentReply"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_content_api_artifacts__artifact_id__content_get: {
+        parameters: {
+            query?: {
+                version?: number | null;
+                representation?: "agent" | "source";
+                offset?: number;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactContentResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_data_api_artifacts__artifact_id__data_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactDataResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_data_settings_api_artifacts__artifact_id__data_settings_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactDataSettings"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_data_settings_api_artifacts__artifact_id__data_settings_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DataSettingsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactDataSettings"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    refresh_data_api_artifacts__artifact_id__data_refresh_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactRefreshQueued"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_data_query_api_artifacts__artifact_id__data__name__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactQueryResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    diff_versions_api_artifacts__artifact_id__diff__spec__get: {
+        parameters: {
+            query?: {
+                fmt?: "unified" | "json" | "html";
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                spec: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactDiffJson"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    mint_embed_codes_api_artifacts__artifact_id__embed_codes_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["EmbedCodesBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactEmbedCodesResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_head_api_artifacts__artifact_id__head_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["HeadUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_password_api_artifacts__artifact_id__password_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PasswordUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    clear_password_api_artifacts__artifact_id__password_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    purge_artifact_api_artifacts__artifact_id__purge_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_reads_api_artifacts__artifact_id__reads_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactReadsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    restore_artifact_api_artifacts__artifact_id__restore_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rotate_link_api_artifacts__artifact_id__rotate_link_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_my_tags_api_artifacts__artifact_id__tags_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TagsUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactTagsUpdateResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_versions_api_artifacts__artifact_id__versions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactVersionsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_version_api_artifacts__artifact_id__versions_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VersionSubmit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactVersionPublished"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_version_api_artifacts__artifact_id__versions__number__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactVersion"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_version_api_artifacts__artifact_id__versions__number__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_version_summary_api_artifacts__artifact_id__versions__number__summary_patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SummaryUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactVersion"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    suggest_version_summary_api_artifacts__artifact_id__versions__number__summary_suggest_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactSummarySuggestion"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_visibility_api_artifacts__artifact_id__visibility_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["VisibilityUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_watches_api_artifacts__artifact_id__watches_get: {
+        parameters: {
+            query?: {
+                all?: boolean;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactWatchesResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_watch_api_artifacts__artifact_id__watches_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WatchCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactWatch"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_watch_api_artifacts__artifact_id__watches__watch_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                watch_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_webhooks_api_artifacts__artifact_id__webhooks_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactWebhooksResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_webhook_api_artifacts__artifact_id__webhooks_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebhookCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactWebhook"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_webhook_test_url_api_artifacts__artifact_id__webhooks_test_url_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebhookTestUrl"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryTestResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_webhook_api_artifacts__artifact_id__webhooks__webhook_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                webhook_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    send_webhook_test_api_artifacts__artifact_id__webhooks__webhook_id__test_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                webhook_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryTestResult"];
                 };
             };
             /** @description Not authenticated */
@@ -48449,6 +58853,108 @@ export interface operations {
             };
         };
     };
+    broker_git_get: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                host: string;
+                owner: string;
+                repo: string;
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description git smart-HTTP response, streamed from the upstream host */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-git-receive-pack-advertisement": unknown;
+                    "application/x-git-receive-pack-result": unknown;
+                    "application/x-git-upload-pack-advertisement": unknown;
+                    "application/x-git-upload-pack-result": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    broker_git_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                host: string;
+                owner: string;
+                repo: string;
+                path: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description git smart-HTTP response, streamed from the upstream host */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/x-git-receive-pack-advertisement": unknown;
+                    "application/x-git-receive-pack-result": unknown;
+                    "application/x-git-upload-pack-advertisement": unknown;
+                    "application/x-git-upload-pack-result": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     otlp_proxy_api_broker_otlp_v1__signal__post: {
         parameters: {
             query?: never;
@@ -48826,7 +59332,20 @@ export interface operations {
     };
     list_sessions_api_chat_sessions_get: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Only archived conversations */
+                archived?: boolean;
+                /** @description Archived and live together */
+                all?: boolean;
+                limit?: number | null;
+                cursor?: string | null;
+                /** @description Find this builder's conversation instead of the history */
+                profile?: string | null;
+                /** @description What that builder is building (an agent id) */
+                subject?: string | null;
+                /** @description With profile=artifact-companion: the bound artifact version the conversation is about */
+                version?: number | null;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -49161,6 +59680,110 @@ export interface operations {
             };
         };
     };
+    deck_preview_manifest_api_chat_sessions__chat_id__files_deck_get: {
+        parameters: {
+            query: {
+                /** @description Session-relative file path, as returned by the listing. */
+                path: string;
+                /** @description The key a previous call returned; lets a poll skip re-reading the file while it renders. */
+                key?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeckPreviewResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    deck_preview_slide_api_chat_sessions__chat_id__files_deck_slide_get: {
+        parameters: {
+            query: {
+                /** @description Session-relative file path of the deck. */
+                path: string;
+                key: string;
+                n: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One rendered slide. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "image/png": string;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     download_session_file_api_chat_sessions__chat_id__files_download_get: {
         parameters: {
             query: {
@@ -49234,6 +59857,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SessionFilePreview"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_session_file_api_chat_sessions__chat_id__files_publish_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishSessionFileBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactOut"];
                 };
             };
             /** @description Not authenticated */
@@ -49366,6 +60040,8 @@ export interface operations {
         parameters: {
             query?: {
                 after_id?: string | null;
+                limit?: number | null;
+                cursor?: string | null;
             };
             header?: {
                 authorization?: string | null;
@@ -49511,9 +60187,58 @@ export interface operations {
             };
         };
     };
-    delete_session_permanently_api_chat_sessions__chat_id__permanent_delete: {
+    open_in_full_chat_api_chat_sessions__chat_id__open_in_full_chat_post: {
         parameters: {
             query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                chat_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OpenInFullChatResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_session_permanently_api_chat_sessions__chat_id__permanent_delete: {
+        parameters: {
+            query?: {
+                require_archived?: boolean;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -49842,6 +60567,96 @@ export interface operations {
             };
         };
     };
+    get_suggestions_api_chat_suggestions_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_chat_uploads_api_chat_uploads_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ChatUploadListItem"][];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     chat_upload_api_chat_uploads_post: {
         parameters: {
             query?: never;
@@ -49864,6 +60679,57 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["ChatUploadResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    attach_chat_upload_api_chat_uploads__upload_id__attach_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                upload_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["AttachUploadRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["AttachUploadResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -50643,6 +61509,58 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    publish_collection_file_api_collections__collection_id__files__file_id__publish_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                collection_id: string;
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PublishFileBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ArtifactOut"];
                 };
             };
             /** @description Not authenticated */
@@ -52153,9 +63071,11 @@ export interface operations {
             };
         };
     };
-    list_corrections_api_facts_corrections_get: {
+    list_design_systems_api_design_systems_get: {
         parameters: {
-            query?: never;
+            query?: {
+                owner?: string | null;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -52170,9 +63090,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["DesignSystemsListResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -52200,21 +63118,116 @@ export interface operations {
             };
         };
     };
-    upsert_correction_api_facts_corrections__subject_kind___subject_id__put: {
+    create_design_system_api_design_systems_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["DesignSystemCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesignSystemOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_design_system_api_design_systems__ref__get: {
         parameters: {
             query?: never;
             header?: {
                 authorization?: string | null;
             };
             path: {
-                subject_kind: string;
-                subject_id: string;
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesignSystemDetail"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_design_system_api_design_systems__ref__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                ref: string;
             };
             cookie?: never;
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["FactsCorrectionRequest"];
+                "application/json": components["schemas"]["DesignSystemUpdate"];
             };
         };
         responses: {
@@ -52224,9 +63237,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["DesignSystemOut"];
                 };
             };
             /** @description Not authenticated */
@@ -52254,15 +63265,14 @@ export interface operations {
             };
         };
     };
-    delete_correction_api_facts_corrections__subject_kind___subject_id__delete: {
+    delete_design_system_api_design_systems__ref__delete: {
         parameters: {
             query?: never;
             header?: {
                 authorization?: string | null;
             };
             path: {
-                subject_kind: string;
-                subject_id: string;
+                ref: string;
             };
             cookie?: never;
         };
@@ -52300,368 +63310,211 @@ export interface operations {
             };
         };
     };
-    facts_edges_api_facts_edges_post: {
+    fork_design_system_api_design_systems__ref__fork_post: {
         parameters: {
             query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FactsEdgesRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    facts_facets_api_facts_facets_get: {
-        parameters: {
-            query?: {
-                /** @description Comma-separated fact types to facet on. Defaults to the Library's four. */
-                types?: string | null;
-                limit_per_type?: number;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    facts_ingest_api_facts_ingest_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FactsIngestRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    list_ingest_runs_api_facts_ingest_runs_get: {
-        parameters: {
-            query?: {
-                limit?: number;
-            };
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    facts_neighbors_api_facts_neighbors_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FactsNeighborsRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    facts_search_api_facts_search_post: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody: {
-            content: {
-                "application/json": components["schemas"]["FactsSearchRequest"];
-            };
-        };
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    facts_type_map_api_facts_type_map_get: {
-        parameters: {
-            query?: never;
-            header?: {
-                authorization?: string | null;
-            };
-            path?: never;
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description Successful Response */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
-                };
-            };
-            /** @description Not authenticated */
-            401: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Insufficient permissions */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content?: never;
-            };
-            /** @description Validation Error */
-            422: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["HTTPValidationError"];
-                };
-            };
-        };
-    };
-    facts_claims_api_facts__subject_id__claims_get: {
-        parameters: {
-            query?: {
-                /** @description Max claims returned, newest first (TCRD-295 cap). `limit_applied` says whether more exist. */
-                limit?: number;
-            };
             header?: {
                 authorization?: string | null;
             };
             path: {
-                subject_id: string;
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ForkRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesignSystemOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    submit_bundle_version_api_design_systems__ref__versions_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BundleSubmit"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DesignSystemVersionCreated"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_bundle_version_api_design_systems__ref__versions__number__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                ref: string;
+                number: number;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_documentation_api_documentation_get: {
+        parameters: {
+            query?: {
+                /** @description Search terms; omit to list every page */
+                q?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentationList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_documentation_page_api_documentation__slug__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
             };
             cookie?: never;
         };
@@ -52673,9 +63526,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["DocumentationPage"];
                 };
             };
             /** @description Not authenticated */
@@ -52819,6 +63670,556 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_corrections_api_graph_corrections_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    upsert_correction_api_graph_corrections__subject_kind___subject_id__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                subject_kind: string;
+                subject_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GraphCorrectionRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_correction_api_graph_corrections__subject_kind___subject_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                subject_kind: string;
+                subject_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    facts_edges_api_graph_edges_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GraphEdgesRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    facts_facets_api_graph_facets_get: {
+        parameters: {
+            query?: {
+                /** @description Comma-separated fact types to facet on. Defaults to the Library's four. */
+                types?: string | null;
+                limit_per_type?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    facts_ingest_api_graph_ingest_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GraphIngestRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_ingest_runs_api_graph_ingest_runs_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    facts_neighbors_api_graph_neighbors_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GraphNeighborsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    facts_search_api_graph_search_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["GraphSearchRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    facts_type_map_api_graph_type_map_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    facts_claims_api_graph__subject_id__claims_get: {
+        parameters: {
+            query?: {
+                /** @description Max claims returned, newest first (TCRD-295 cap). `limit_applied` says whether more exist. */
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                subject_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
                 };
             };
             /** @description Not authenticated */
@@ -53183,6 +64584,54 @@ export interface operations {
             };
         };
     };
+    get_comment_attachment_api_issues__issue_id__attachments__attachment_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                issue_id: string;
+                attachment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     add_comment_api_issues__issue_id__comments_post: {
         parameters: {
             query?: never;
@@ -53196,9 +64645,60 @@ export interface operations {
         };
         requestBody: {
             content: {
-                "application/json": components["schemas"]["CommentCreate"];
+                "application/json": components["schemas"]["app__api__issues__CommentCreate"];
             };
         };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    post_comment_upload_api_issues__issue_id__comments__comment_id__uploads_post: {
+        parameters: {
+            query: {
+                filename: string;
+                media_type?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                issue_id: string;
+                comment_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
         responses: {
             /** @description Successful Response */
             201: {
@@ -53289,6 +64789,100 @@ export interface operations {
             };
             path: {
                 issue_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_comment_upload_api_issues__issue_id__uploads__upload_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                issue_id: string;
+                upload_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_comment_upload_api_issues__issue_id__uploads__upload_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                issue_id: string;
+                upload_id: string;
             };
             cookie?: never;
         };
@@ -53782,6 +65376,216 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_library_api_library_get: {
+        parameters: {
+            query?: {
+                /** @description knowledge | capabilities */
+                tab?: string | null;
+                /** @description Section key, e.g. data_package */
+                section?: string | null;
+                /** @description Server-side search over the caller's rows */
+                query?: string;
+                filter?: string[];
+                sort?: string | null;
+                in_stack?: boolean;
+                limit?: number;
+                cursor?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_library_item_api_library__kind___item_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                kind: string;
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    add_library_membership_api_library__kind___item_id__membership_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                kind: string;
+                item_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Row was already a member — returned unchanged (idempotent) */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            /** @description Row added to the caller's default agent's stack */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    remove_library_membership_api_library__kind___item_id__membership_delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                kind: string;
+                item_id: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -55412,6 +67216,333 @@ export interface operations {
             };
         };
     };
+    get_me_api_me_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_watch_channels_api_me_artifact_watch_channels_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchChannelsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_watch_channel_api_me_artifact_watch_channels_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WatchChannelCreate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchChannel"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_watch_channel_api_me_artifact_watch_channels__channel_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_watch_channel_api_me_artifact_watch_channels__channel_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WatchChannelUpdate"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WatchChannel"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    test_watch_channel_api_me_artifact_watch_channels__channel_id__test_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                channel_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DeliveryTestResult"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_my_watches_api_me_artifact_watches_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MyWatchesResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     patch_display_name_api_me_display_name_patch: {
         parameters: {
             query?: never;
@@ -55792,6 +67923,8 @@ export interface operations {
                 limit?: number;
                 cursor_ts?: string | null;
                 cursor_id?: string | null;
+                /** @description Only events in the last N days */
+                days?: number | null;
             };
             header?: {
                 authorization?: string | null;
@@ -55842,6 +67975,8 @@ export interface operations {
             query?: {
                 limit?: number;
                 offset?: number;
+                /** @description Only sessions started in the last N days */
+                days?: number | null;
             };
             header?: {
                 authorization?: string | null;
@@ -55893,6 +68028,8 @@ export interface operations {
                 limit?: number;
                 cursor_ts?: string | null;
                 cursor_id?: string | null;
+                /** @description Only events in the last N days */
+                days?: number | null;
             };
             header?: {
                 authorization?: string | null;
@@ -61709,6 +73846,53 @@ export interface operations {
             };
         };
     };
+    ingest_web_journeys_api_telemetry_web_journeys_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebJourneySamplesIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     upload_artifact_api_upload_artifacts_post: {
         parameters: {
             query?: never;
@@ -62809,6 +74993,249 @@ export interface operations {
             };
         };
     };
+    list_agent_credentials_api_v1_agents__agent_id__credentials_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CredentialListResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_agent_credential_api_v1_agents__agent_id__credentials__kind___ref__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+                kind: string;
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SetCredentialBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_agent_credential_api_v1_agents__agent_id__credentials__kind___ref__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+                kind: string;
+                ref: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_execution_profile_api_v1_agents__agent_id__execution_profile_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutionProfileResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_execution_profile_api_v1_agents__agent_id__execution_profile_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ExecutionProfileBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ExecutionProfileResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_agent_memories_api_v1_agents__agent_id__memories_get: {
         parameters: {
             query?: {
@@ -63031,6 +75458,104 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_tool_approvals_api_v1_agents__agent_id__tool_approvals_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolApprovalsResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    put_tool_approvals_api_v1_agents__agent_id__tool_approvals_put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                agent_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ToolApprovalsRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ToolApprovalsResponse"];
                 };
             };
             /** @description Not authenticated */
@@ -63318,6 +75843,58 @@ export interface operations {
             };
         };
     };
+    record_agent_run_outcome_api_v1_agents__slug__runs__run_id__outcome_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                run_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["RunOutcomeRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["RunOutcomeResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_schedules_api_v1_agents__slug__schedules_get: {
         parameters: {
             query?: never;
@@ -63540,6 +76117,304 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_triggers_api_v1_agents__slug__triggers_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TriggerListResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    create_trigger_api_v1_agents__slug__triggers_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreateTriggerRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TriggerWithSecretOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_trigger_api_v1_agents__slug__triggers__trigger_id__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                trigger_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    update_trigger_api_v1_agents__slug__triggers__trigger_id__patch: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                trigger_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UpdateTriggerRequest"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TriggerOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_trigger_deliveries_api_v1_agents__slug__triggers__trigger_id__deliveries_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                trigger_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TriggerDeliveryListResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    rotate_trigger_secret_api_v1_agents__slug__triggers__trigger_id__rotate_secret_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                trigger_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["RotateSecretRequest"] | null;
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TriggerWithSecretOut"];
                 };
             };
             /** @description Not authenticated */
@@ -63909,9 +76784,67 @@ export interface operations {
             };
         };
     };
-    list_session_artifacts_api_v1_sessions__session_id__artifacts_get: {
+    answer_session_approval_api_v1_sessions__session_id__approvals__request_id__post: {
         parameters: {
             query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ApprovalDecisionBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_session_artifacts_api_v1_sessions__session_id__artifacts_get: {
+        parameters: {
+            query?: {
+                limit?: number;
+                /** @description Opaque token from a prior page's next_cursor. */
+                cursor?: string | null;
+            };
             header?: {
                 authorization?: string | null;
             };
@@ -64150,6 +77083,91 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    answer_session_question_api_v1_sessions__session_id__questions__request_id__post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                session_id: string;
+                request_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QuestionAnswerBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    fire_trigger_api_v1_triggers__trigger_id__fire_post: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                trigger_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TriggerFireResponse"];
+                };
             };
             /** @description Validation Error */
             422: {
@@ -64642,6 +77660,56 @@ export interface operations {
             };
         };
     };
+    api_whats_new_api_whats_new_get: {
+        parameters: {
+            query?: {
+                /** @description Number of versions to return. Omitted: every version newer than `since` when it is given (so a long upgrade gap is never cut short), otherwise the 5 newest. */
+                limit?: number | null;
+                /** @description Only versions strictly newer than this one (e.g. the version you upgraded from). */
+                since?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["WhatsNewResponse"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     data_apps_list_page_apps_get: {
         parameters: {
             query?: never;
@@ -64724,6 +77792,171 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    artifacts_list_page_artifacts_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    artifacts_design_systems_page_artifacts_design_systems_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    artifacts_handoff_artifacts_handoff_get: {
+        parameters: {
+            query?: {
+                share?: string;
+                n?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    artifact_detail_page_artifacts__artifact_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    artifact_ask_page_artifacts__artifact_id__ask_get: {
+        parameters: {
+            query?: {
+                /** @description A published version to ask about (default: the head) */
+                v?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                artifact_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
                 };
             };
             /** @description Validation Error */
@@ -66344,6 +79577,70 @@ export interface operations {
             };
         };
     };
+    data_packages_listing_data_packages_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    documentation_index_documentation_get: {
+        parameters: {
+            query?: {
+                q?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     documentation_api_documentation_api_get: {
         parameters: {
             query?: never;
@@ -66351,6 +79648,39 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    documentation_page_documentation__slug__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
             cookie?: never;
         };
         requestBody?: never;
@@ -66638,7 +79968,7 @@ export interface operations {
             };
         };
     };
-    library_facts_section_library__slug__facts_get: {
+    library_graph_section_library__slug__facts_get: {
         parameters: {
             query?: {
                 facts_page?: number;
@@ -67438,6 +80768,37 @@ export interface operations {
             };
         };
     };
+    me_artifact_watches_page_me_artifact_watches_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     me_connections_page_me_connections_get: {
         parameters: {
             query?: never;
@@ -67649,6 +81010,37 @@ export interface operations {
                 };
                 content: {
                     "text/html": string;
+                };
+            };
+        };
+    };
+    memory_listing_memory_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
                 };
             };
         };
@@ -68262,6 +81654,39 @@ export interface operations {
                     "application/json": {
                         [key: string]: unknown;
                     };
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    whats_new_page_whats_new_get: {
+        parameters: {
+            query?: {
+                page?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
                 };
             };
             /** @description Validation Error */

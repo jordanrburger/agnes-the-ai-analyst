@@ -11,13 +11,12 @@ Covers the auto-membership stack model:
   override, then global item.is_required
 """
 
-import duckdb
 import pytest
 from fastapi import HTTPException
 
 from app.resource_types import ResourceType
 from app.services.stack_resolver import ResourceEntry, StackResolver
-from src.db import _ensure_schema
+from tests._system_db import migrated_system_db
 
 
 # -------- Fixtures ---------------------------------------------------------
@@ -34,8 +33,7 @@ def _auto_membership_mode(monkeypatch):
 
 @pytest.fixture
 def conn():
-    c = duckdb.connect(":memory:")
-    _ensure_schema(c)
+    c = migrated_system_db()
     # Seed two groups
     c.execute("INSERT INTO user_groups(id, name) VALUES ('g_sales', 'Sales')")
     c.execute("INSERT INTO user_groups(id, name) VALUES ('g_eng', 'Engineering')")

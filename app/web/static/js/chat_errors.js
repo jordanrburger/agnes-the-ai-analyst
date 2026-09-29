@@ -12,6 +12,15 @@
 // runnable under plain `node` (which is how the guards in
 // tests/test_chat_upstream_rate_limit_copy.py exercise them).
 
+// A static file has no server templating, so the instance's configurable
+// product brand (see app.instance_config.get_instance_brand_short) is not
+// otherwise reachable here — a hardcoded "Agnes" in this module leaks into
+// a white-labeled deployment's own transcripts. chat.html sets this global
+// (`window.AGNES_BRAND_SHORT`) before loading this module; a module-scope
+// read is fine because a browser tab does not need to observe a live config
+// change mid-session — a page reload already refreshes it.
+export const BRAND = (typeof window !== "undefined" && window.AGNES_BRAND_SHORT) || "Agnes";
+
 /** The sentences themselves, named once.
  *
  *  Three functions in this module answer overlapping questions, and each of
@@ -64,8 +73,8 @@ export const SAY = {
   // grant is fine, the MODE is what stops the send. Said as "no access", an
   // admin read it as a missing group grant and went looking for one.
   viewAsReadOnly:
-    "You're viewing Agnes as another user, and view-as is read-only. Exit view-as to do this as yourself.",
-  serverFault: "Agnes couldn't process that. Try again in a moment.",
+    `You're viewing ${BRAND} as another user, and view-as is read-only. Exit view-as to do this as yourself.`,
+  serverFault: `${BRAND} couldn't process that. Try again in a moment.`,
   // TEAG-126: the server told us this exact submit never made it into the
   // conversation — an exception between receiving it and persisting it,
   // answered as a frame instead of just dropping the socket (chat.js's
@@ -77,7 +86,7 @@ export const SAY = {
   undeliveredSubmit: "Your last message did not reach Agnes. It is marked as not sent — use Resend to try again, or Discard it.",
   // The row was saved but the hand-off to the agent failed: no refill, a
   // resend would be a second copy of a message that is already on screen.
-  undeliveredSubmitPersisted: "Your message was saved, but Agnes did not receive it. Send it again if you still want an answer.",
+  undeliveredSubmitPersisted: `Your message was saved, but ${BRAND} did not receive it. Send it again if you still want an answer.`,
 };
 
 /** The cap sentence WITH the numbers, when the refusal carried them.
@@ -255,7 +264,7 @@ export function requestErrorTone(status, code) {
  *  what was reported on it. So the words that describe a control live with
  *  the control, and the server keeps authoring the text-only version. */
 export const NO_ANSWER_STOP_WITH_ACTION =
-  "No answer provided, so Agnes stopped here. Reply with your answer, or pick up from this point.";
+  `No answer provided, so ${BRAND} stopped here. Reply with your answer, or pick up from this point.`;
 
 /** `opts.canResume` says a Continue control is being rendered beside this
  *  sentence — see NO_ANSWER_STOP_WITH_ACTION. Every other caller passes
@@ -288,7 +297,7 @@ export function chatErrorCopy(raw, kind, opts) {
      wording belongs with the control (NO_ANSWER_STOP_WITH_ACTION). */
   if (/human_input_timeout/i.test(k)) {
     if (opts && opts.canResume) return NO_ANSWER_STOP_WITH_ACTION;
-    return msg || "No answer provided, so Agnes stopped here. " +
+    return msg || `No answer provided, so ${BRAND} stopped here. ` +
       "Reply and it will pick up from this point.";
   }
   // ws_stream's reader_loop (app/api/chat.py): an exception between
@@ -299,8 +308,16 @@ export function chatErrorCopy(raw, kind, opts) {
   if (/delivery_failed/i.test(k)) {
     return opts && opts.persisted ? SAY.undeliveredSubmitPersisted : SAY.undeliveredSubmit;
   }
+  /* A message refused for the artifacts attached to it ("+ → Artifact",
+     app/api/chat.py `_ARTIFACT_ATTACH_MESSAGES`): the server's sentence is
+     authored copy that already says what to do and names no artifact, so it
+     is shown verbatim — the generic fallback would frame a refused
+     attachment as the engine breaking. */
+  if (/^artifact/i.test(k) && msg) {
+    return msg;
+  }
   if (/not_configured|no_provider|provider_unavailable|integration/i.test(both)) {
-    return "Agnes needs a chat engine to answer, and none is configured on this " +
+    return `${BRAND} needs a chat engine to answer, and none is configured on this ` +
       "instance yet. An admin sets that up — your message was not lost.";
   }
   if (/concurrency_cap/i.test(both)) {
@@ -363,6 +380,6 @@ export function chatErrorCopy(raw, kind, opts) {
   // Unrecognised: say plainly that it failed and keep the detail visible
   // rather than inventing a cause we do not know.
   return msg
-    ? `Agnes could not finish that answer. The engine reported: ${msg}`
-    : "Agnes could not finish that answer. Try again, or ask an admin to check the chat engine.";
+    ? `${BRAND} could not finish that answer. The engine reported: ${msg}`
+    : `${BRAND} could not finish that answer. Try again, or ask an admin to check the chat engine.`;
 }

@@ -346,7 +346,7 @@ def test_the_section_now_teaches_a_documents_only_worked_example_too():
         r"however you reached it",
         checked,
     ), "the section must say plainly that a file the prose names is a document: claim regardless of how it was found"
-    assert "fact_search" not in section, (
+    assert "graph_search" not in section, (
         "facts is off by default (app/instance_config.py) — naming the specific tool here would "
         "steer every default instance at a tool call that does not exist for it"
     )
@@ -616,6 +616,31 @@ def test_the_sandbox_image_carries_slide_rendering_tools():
         "glyphs have different widths, so the preview can wrap or overflow differently than "
         "the delivered deck actually will in Office, defeating the review it exists for "
         "(Devin review on PR #2740)"
+    )
+
+
+def test_the_sandbox_image_carries_document_conversion_tools():
+    """TEAG-220: the image installed `libreoffice-impress` for the slide
+    self-review loop (TEAG-26) but never `libreoffice-writer`/
+    `libreoffice-calc` — so an agent authoring a `.docx`/`.xlsx` has no
+    `soffice` component able to convert it and silently skips the same
+    visual self-check a `.pptx` gets, even though the packages are cheap
+    additions to an image that already carries the LibreOffice apt
+    dependencies.
+
+    Asserted on the install instruction itself, same reason as the
+    `libreoffice-impress` guard above: a comment naming the packages would
+    otherwise satisfy a substring check even after they were dropped from
+    the actual `apt-get install` line.
+    """
+    body = _read(DOCKER_SANDBOX)
+    assert re.search(r"apt-get install[^\n]*\blibreoffice-writer\b", body), (
+        f"{DOCKER_SANDBOX} must install libreoffice-writer: it converts an agent's own "
+        "`.docx` to PDF so it can be rendered to PNG for self-review before delivery (TEAG-220)"
+    )
+    assert re.search(r"apt-get install[^\n]*\blibreoffice-calc\b", body), (
+        f"{DOCKER_SANDBOX} must install libreoffice-calc: it converts an agent's own "
+        "`.xlsx` to PDF so it can be rendered to PNG for self-review before delivery (TEAG-220)"
     )
 
 

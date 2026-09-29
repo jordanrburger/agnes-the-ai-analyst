@@ -11,6 +11,7 @@ import time
 from typing import Any
 
 from connectors.llm.deadline import call_with_deadline
+
 from .exceptions import (
     LLMAuthError,
     LLMFormatError,
@@ -389,7 +390,14 @@ class AnthropicExtractor:
             )
         try:
             return json.loads(text)
-        except json.JSONDecodeError as e:
+        # `text` is the model's own output, steerable by whoever writes the
+        # prompt. CPython's C JSON scanner raises a bare RecursionError on
+        # deep nesting and a bare ValueError past
+        # sys.get_int_max_str_digits() on an oversized numeric literal —
+        # neither is `json.JSONDecodeError`, so both used to escape this
+        # function untyped. VertexExtractor inherits this method wholesale
+        # (no override), so the fix covers it too.
+        except (json.JSONDecodeError, RecursionError, ValueError) as e:
             raise LLMFormatError(
                 f"Failed to parse Anthropic response as JSON for schema {schema_name} ({type(e).__name__})"
             ) from e

@@ -1,0 +1,207 @@
+---
+title: The {{ brand }} CLI and Claude Code
+summary: Install the agnes command-line tool, work with your data from Claude Code, and keep your workspace up to date.
+section: Using Agnes in your tools
+order: 20
+---
+
+The `agnes` command-line tool (the CLI) sets up a folder on your computer, a
+*workspace*, where Claude Code can work with {{ brand }}. It copies the data
+you have access to onto your computer so analysis runs quickly on real rows.
+It also installs your skills and plugins and keeps everything up to date for
+you.
+
+Use the CLI if you do hands-on analysis in Claude Code or a terminal. If you
+only want to ask questions from an assistant you already use, the
+[connector](/documentation/connect-your-tools) is quicker to set up.
+
+## Setting it up
+
+The guided setup is on [How it works](/how-it-works#cli), under the
+**Terminal & data agent** tab. It takes about five minutes:
+
+1. **Log this computer in.** Click **Copy the command**, paste it into a
+   terminal and press Enter. Run it from the folder where you want
+   {{ brand }} to keep its files. The command saves a login token on your
+   computer. It is copied straight to your clipboard and never shown on
+   screen. The token lasts 90 days.
+2. **Let Claude set everything up.** On most instances the step 1 command
+   also starts Claude Code in that window. If it doesn't, type `claude`. Paste
+   in the install script from step 2 and answer Claude's questions. The script installs the CLI, prepares your folder and
+   downloads your data. It contains no password or token, so it's safe to copy
+   again.
+3. **Check it worked.** Type `/exit` to leave Claude, then run
+   `agnes catalog`. If you see a list of your tables, you're set up.
+
+Don't have Claude Code yet? The same tab has a walkthrough for installing it
+first.
+
+### Technical detail: manual install
+
+On macOS or Linux you can install the CLI yourself:
+
+```bash
+curl -fsSL {{ server_url }}/cli/install.sh | bash
+```
+
+There is no one-line installer for Windows. Install `uv` first
+(`winget install --id=astral-sh.uv`), then use step 2 of the guided setup.
+If `agnes` isn't found in a new terminal, add `~/.local/bin` to your `PATH`.
+
+To sign in and set up a workspace by hand:
+
+```bash
+agnes auth login --server {{ server_url }}    # opens your browser to sign in
+agnes onboard --server-url {{ server_url }} --workspace .
+```
+
+`agnes onboard` does the whole setup in one go: it prepares the folder,
+downloads your data, installs your marketplace plugins and checks everything
+works. It's safe to run again if something was interrupted. On a machine with
+no browser, use `agnes auth login --no-browser` to get a link you can open
+somewhere else.
+
+Afterwards, restart Claude Code in the workspace folder. Your plugins, hooks
+and tools only load in a new session.
+
+## Everyday commands
+
+| Command | What it does |
+|---|---|
+| `agnes catalog` | Lists the tables you can use, and how each one is queried |
+| `agnes catalog --metrics` | Lists your organization's metric definitions |
+| `agnes catalog --metrics --show revenue/mrr` | Shows one metric's official SQL and business rules |
+| `agnes schema <table>` | Shows a table's columns and types |
+| `agnes describe <table> -n 5` | Shows the columns plus five sample rows |
+| `agnes query "SELECT …"` | Runs SQL and prints the result |
+| `agnes search "<term>"` | Searches everything: documents, knowledge, tables, metrics, glossary, plugins |
+| `agnes pull` | Downloads fresh copies of your data |
+| `agnes update` | Brings the CLI, your workspace, plugins and data up to date |
+| `agnes status` | Shows whether your workspace is set up and when data last synced |
+| `agnes auth status` | Shows who you're signed in as and when your token expires |
+| `agnes docs list [TERM]` | Lists these documentation pages, or searches them |
+| `agnes docs show <slug>` | Reads one documentation page in the terminal |
+
+Add `--json` to most commands to get output that scripts and agents can read.
+
+### Reading this documentation from the terminal
+
+The pages you're reading now are also available in the CLI:
+
+```bash
+agnes docs list                  # every page
+agnes docs list tokens           # pages mentioning "tokens"
+agnes docs show troubleshooting  # read one page
+```
+
+The slug is the last part of the page address. This page's slug, for
+example, is `cli-and-claude-code`.
+
+## Querying data well
+
+These are the same rules {{ brand }} gives Claude Code in your workspace.
+They're worth following yourself too.
+
+**Look before you query.** Before writing SQL against a table, run:
+
+```bash
+agnes catalog                  # what's available
+agnes schema orders            # the columns and their types
+agnes describe orders -n 5     # what the values actually look like
+```
+
+Don't run `SELECT *` on a table you haven't looked at. Name the columns you
+need.
+
+**Know where the data lives.** `agnes catalog` shows each table's *query
+mode*:
+
+- **local:** the data is copied to your computer by `agnes pull`. Queries run
+  on your machine.
+- **remote:** the data stays in the source warehouse and can be very large.
+  Nothing is copied to your computer.
+- Some tables are marked **server only**. They're kept on the server and not
+  copied to your computer.
+
+`agnes query` works this out for you. It runs on your computer when the data
+is there and on the server when it isn't, and prints a note saying where it
+ran. `--local` or `--remote` forces one or the other.
+
+**Use snapshots for big remote tables.** Rather than querying a huge remote
+table over and over, copy just the part you need to your computer:
+
+```bash
+# 1. Check the size first
+agnes snapshot create web_sessions \
+    --select event_date,country_code,session_id \
+    --where "event_date >= DATE_SUB(CURRENT_DATE(), INTERVAL 30 DAY)" \
+    --estimate
+
+# 2. If the estimate looks reasonable, fetch it under a clear name
+agnes snapshot create web_sessions \
+    --select event_date,country_code,session_id \
+    --where "event_date >= DATE_SUB(CURRENT_DATE(), INTERVAL 30 DAY)" \
+    --as sessions_last_30d
+
+# 3. Query the local copy as often as you like
+agnes query "SELECT event_date, COUNT(*) FROM sessions_last_30d GROUP BY 1"
+```
+
+- Always list columns in `--select`, and always add a `--where` (or at least
+  a `--limit`).
+- Run `--estimate` first when you're unsure how big the result will be.
+- Check `agnes snapshot list` before fetching again. You may already have
+  what you need.
+- Clean up with `agnes snapshot drop <name>` when you're done. `agnes
+  disk-info` shows how much space your local data uses.
+
+A single total, such as a count, doesn't need a snapshot. Just run it
+server-side: `agnes query --remote "SELECT COUNT(*) FROM web_sessions"`.
+Very expensive remote queries are stopped by a cost limit. If you hit it,
+narrow the `--where` or switch to a snapshot.
+
+**Use the official metric definitions.** Before calculating a business
+metric, look it up with `agnes catalog --metrics` and use its SQL. Don't
+invent your own formula. See
+[Metrics, definitions and the glossary](/documentation/metrics-and-definitions).
+
+## What runs automatically
+
+Setting up a workspace adds a few *hooks* to Claude Code. These run
+automatically when a Claude Code session starts or ends in that folder:
+
+- **When a session starts,** `agnes update` runs in the background. It
+  upgrades the CLI, refreshes your workspace files and plugins, uploads
+  anything from earlier sessions that didn't get sent, and downloads fresh
+  data. It never delays your session. A new CLI version takes effect in the
+  next session.
+- **Also at session start,** {{ brand }} checks how the last update went. If
+  something needs attention, such as a failed step or a token that's about
+  to expire, Claude tells you. Otherwise it stays quiet.
+- **When a session ends,** `agnes push` uploads that session's conversation
+  and your personal notes file (`.claude/CLAUDE.local.md`) to {{ brand }}.
+
+The hooks only run in your {{ brand }} workspace folder, not in your other
+projects. To keep a particular session from being uploaded, type
+`/agnes-private` in that session. What is uploaded and why is explained in
+[Privacy and your data](/documentation/privacy-and-your-data).
+
+Put your personal instructions for Claude in `.claude/CLAUDE.local.md`. The
+workspace's main `CLAUDE.md` is rewritten by updates, but your local file is
+kept.
+
+## Keeping it healthy
+
+- **Something seems broken or out of date?** Run `agnes update`. It is the
+  standard repair command and is safe to run as often as you like.
+- **Token expired?** Run `agnes auth login` to get a new one, or repeat
+  step 1 on [How it works](/how-it-works#cli).
+- **Were you just given access to something that doesn't show up?** Run
+  `agnes pull`. If your instance signs you in with Google, group changes
+  made in Google reach {{ brand }} on their own within about 15 minutes of
+  your next request; run `agnes auth refresh-groups` first if you can't wait.
+- **Want {{ brand }} in all your projects, not just this one?**
+  `agnes global enable` makes your skills and data tools available in every
+  folder on this computer.
+
+More fixes are in [Troubleshooting and getting help](/documentation/troubleshooting).

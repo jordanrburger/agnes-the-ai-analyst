@@ -1,7 +1,8 @@
 # Single-source configuration — design proposal
 
 **Status:** proposal — not yet approved; migration not designed.
-**Date:** 2026-09-21, against `main` at `e58050e15`.
+**Date:** 2026-09-21, against `main` at `e58050e15`; the lock sections
+(*Locks*, *Before the store*) added 2026-09-25 against `5cbc18487`.
 **Builds on:** [configuration surface map](../../planning/configuration-surface-map.md) (current state and findings).
 **Drawing:** [`2026-09-21-single-source-config.html`](2026-09-21-single-source-config.html).
 
@@ -18,7 +19,7 @@ shadow a YAML key — which drift independently. The
 fleet ships plain configuration through Secret Manager because the module
 offers no other channel into the app environment, and values such as the
 instance brand have two writers, one of which silently stops working after
-day 1. The map lists the 29 findings this produces.
+day 1. The map lists the 32 findings this produces.
 
 The problem is not that there are two places. It is that **both places can say
 the same thing, and one silently wins.**
@@ -137,6 +138,48 @@ session in use by a live request is not torn down underneath it.
 
 **Default in code < override in the store.** Two levels, no exceptions.
 
+### Locks
+
+Today "locked" means "something other than the overlay decides this value and
+the editor knows it". Four mechanisms implement that, for 9 distinct leaves in total
+(map → *Locked fields*): the credential-endpoint pin
+`AGNES_CONFIG_ENDPOINT_LOCKS`, two per-section env-lock tables (`extraction`,
+`support`) and one endpoint-local check (artifacts summaries). Every other
+env-decided value — the 39 editable switches included — is silently shadowed instead
+(F18). In the target state a lock is not a precedence rule but **ownership**:
+the registry says who may write a key, the write path refuses everyone else,
+and there is only ever one value, so nothing needs overriding at read time.
+
+Today's implementation is the prototype and fixes four requirements the store
+must keep:
+
+1. **One refusal contract.** `GET` marks the key `env_var` + `env_locked`; the
+   panel renders it read-only; a write answers `409 field_locked_by_deployment`
+   even when the value is unchanged. The admin panel renders from that shape
+   and the 409 body is a public API response, so the store keeps it for every
+   write to a key the caller does not own, with `env_var` replaced by the
+   owner.
+2. **A security lock is only as strong as whoever can clear it.** The endpoint
+   pin exists so that an *admin* cannot redirect a server-held credential they
+   never see in clear. The earlier wording here — "a lock is a flag on the
+   row" — would let that admin clear the flag through the same API. The five
+   endpoint keys therefore have to be `fleet-managed`, written by a credential
+   the admin role cannot read or use, which makes open question 4 a
+   prerequisite rather than a detail. On a self-hosted install without a fleet
+   the pin needs another owner (open question 5); until one is chosen it stays
+   in tier 0.
+3. **The lock follows the credential, not the key.** An endpoint also lives in
+   `source_connections` rows, which are not registry keys; a pin that governed
+   only the config key would protect a value nothing reads once a connection
+   row exists (the lesson of PR #2636). The pin is enforced today in the
+   Keboola and Databricks client constructors and refused on write in
+   `src/connection_specs.py`, and both checks stay, reading the pin from the
+   store. The registry needs a way to declare that a key constrains rows of
+   another table.
+4. **URL-typed keys compare normalized.** `normalize_endpoint` exists; the
+   lock parser does not use it (F6). The registry's validation for a URL type
+   applies it on write and on comparison.
+
 ### SDK environment contracts
 
 A library that wants an environment variable (the Anthropic SDK reading
@@ -198,7 +241,8 @@ fleet without re-applying every instance.
 |---|---|---|
 | `${VAR}` interpolation, `AGNES_CONFIG_OVERLAY_ENV_REFS` | secrets are referenced by vault key | — |
 | six `*_env` allowlists | the "field holds an env var name" class disappears | S3 |
-| `AGNES_CONFIG_ENDPOINT_LOCKS` | no env tier to pin against; a lock is a row flag | F6 |
+| `AGNES_CONFIG_ENDPOINT_LOCKS` and the three other lock mechanisms (`_EXTRACTION_ENV_LOCKS`, `_SUPPORT_ENV_LOCKS`, `_SUMMARIES_ENV`) | a lock is the key's owner in the registry; the endpoint keys become `fleet-managed` (see *Locks* — not a flag an admin can clear) | F6, F18, F20 |
+| `_overlay_write_lock` (per process) and `MigrationLock` on the overlay file | one write path, one database transaction per write | F19 |
 | static base + admin overlay files, deep-merge, file fingerprint | default in code + override in the store; writes validated before they land | F2, F3, F8, F17 |
 | `.env_overlay` and keyless mode | one secret store; the key state at write time no longer matters | F7 |
 | first-boot seed | Terraform does not state application configuration | F10, L2 |
@@ -226,6 +270,32 @@ fleet without re-applying every instance.
 - **Rebuild hooks are new machinery** and need the request-boundary swap.
 - **Lane C needs a running instance and a valid bootstrap token**, so
   provisioning is apply plus seed, not apply alone.
+- **Moving the endpoint pin weakens it if ownership is wrong.** Today it sits
+  in the environment, out of an admin's reach by construction. In the store it
+  is only as strong as the fleet credential (open question 4); the pin must not
+  move before that credential exists.
+
+## Before the store
+
+The migration is not designed, and TEAG-52's reasoning applies: resolution
+work done under the file overlay is rewritten once the store lands. Three lock
+fixes are exceptions, because each derives from something that survives the
+move or corrects a behaviour that is wrong today. Recommended, not decided:
+
+1. **Extend the existing lock contract to the switch registry (F18).** A pass
+   beside `_apply_extraction_env_locks` marks every editable switch whose
+   `env_var` is set, and the save path refuses it with the same 409. It is
+   derived from `Switch.env_var`, so it needs no new table and becomes the
+   registry's ownership check later. It turns 39 silent no-op saves into
+   visible refusals. The ~35 hand-rolled env/YAML pairs stay out of scope:
+   each would need declaring first, which is the registry work itself.
+2. **Compare lock entries through `normalize_endpoint` (F6).** One line in
+   `get_config_endpoint_locks`; a trailing slash stops unpinning a credential
+   endpoint.
+3. **Make overlay writes exclusive across processes (F19)** — one `flock`
+   shared by `_overlay_write_lock`'s holders and `write_backend_state`, and a
+   per-writer temp name. Only if a multi-worker API or a migration during
+   normal operation is actually run; otherwise the store removes it.
 
 ## Relation to existing work
 
@@ -260,6 +330,8 @@ fleet without re-applying every instance.
    cleaner option.
 3. **Registry shape.** Extend `app/switches.py` in place, or introduce a new
    module and migrate the 40 switches into it.
-4. **What the bootstrap token may do.** Today `AGNES_BOOTSTRAP_TOKEN` only unlocks the one-time bootstrap (`app/auth/router.py`). Lane C would have it authorize ongoing writes to fleet-managed keys — a wider grant for a credential the seed admin can also read. The alternative is a dedicated fleet credential, scoped to fleet-managed keys only.
+4. **What the bootstrap token may do.** Today `AGNES_BOOTSTRAP_TOKEN` only unlocks the one-time bootstrap (`app/auth/router.py`). Lane C would have it authorize ongoing writes to fleet-managed keys — a wider grant for a credential the seed admin can also read. The alternative is a dedicated fleet credential, scoped to fleet-managed keys only. Because the credential-endpoint pins become fleet-managed (see *Locks*), a credential the seed admin can read would let the admin lift the pin — the dedicated credential is the only option that keeps it a lock.
 5. **Self-hosted installs without Terraform.** Tier 0 is then a hand-written
-   `.env`; the first-run flow covers the rest. Confirm that is sufficient.
+   `.env`; the first-run flow covers the rest. Confirm that is sufficient, and
+   decide who owns the fleet-managed keys there — for the endpoint pins, a
+   tier-0 variable is the current answer.

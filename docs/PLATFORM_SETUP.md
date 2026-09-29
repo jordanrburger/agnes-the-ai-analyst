@@ -4,7 +4,7 @@ Operator playbook for bootstrapping and running an Agnes instance with full tele
 
 ## 1. First-time bootstrap
 
-- Clone the OSS image (`ghcr.io/keboola/agnes-the-ai-analyst:stable`) or pin a `:keboola-deploy-*` tag (see `docs/DEPLOYMENT.md` for release-train discipline).
+- Clone the OSS image (`ghcr.io/keboola/agnes-the-ai-analyst:stable`) or pin a CalVer tag (see `docs/DEPLOYMENT.md` for release-train discipline).
 - `config/instance.yaml` — copy from `config/instance.yaml.example`. The fields worth setting on
   every instance: `instance.name` (branding), `server.public_url` (the absolute base URL
   request-less surfaces build links from; add `server.hostname` too if you run the Telegram

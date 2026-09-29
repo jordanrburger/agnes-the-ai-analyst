@@ -143,9 +143,8 @@ def test_query_run_local_none_raises_missing(tmp_path, monkeypatch):
 
 def test_pull_refuses_to_scaffold_foreign_cwd(tmp_path, monkeypatch):
     """No workspace anywhere -> typed error, NOTHING written into cwd (§5.2 + §8 guard)."""
-    from typer.testing import CliRunner
-
     from cli.commands.pull import pull_app
+    from tests._cli import CliRunner
 
     monkeypatch.delenv("AGNES_LOCAL_DIR", raising=False)
     monkeypatch.setattr("cli.lib.workspace_resolve.get_workspace_root", lambda: None)
@@ -163,9 +162,8 @@ def test_pull_refuses_to_scaffold_foreign_cwd(tmp_path, monkeypatch):
 
 
 def test_pull_workspace_flag_wins(tmp_path, monkeypatch):
-    from typer.testing import CliRunner
-
     from cli.commands import pull as pull_module
+    from tests._cli import CliRunner
 
     target = tmp_path / "explicit-ws"
     target.mkdir()

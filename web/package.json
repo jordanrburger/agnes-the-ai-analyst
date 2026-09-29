@@ -19,6 +19,7 @@
     "check": "pnpm lint && pnpm format && pnpm typecheck && pnpm test && pnpm build",
     "gates": "playwright test",
     "gates:parity": "playwright test parity",
+    "gates:structure": "playwright test structure",
     "gates:a11y": "playwright test a11y",
     "gates:record-a11y": "AGNES_A11Y_RECORD=1 playwright test a11y"
   },
@@ -44,6 +45,7 @@
     "@types/react": "19.3.0",
     "@types/react-dom": "19.3.0",
     "@vitejs/plugin-react": "6.1.1",
+    "axe-core": "^4.10.0",
     "eslint": "10.11.0",
     "eslint-plugin-react-hooks": "7.1.1",
     "globals": "17.12.0",

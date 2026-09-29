@@ -9,27 +9,98 @@
 // Additionally, you should also exclude this file from your linter and/or formatter to prevent it from being checked or modified.
 
 import { Route as rootRouteImport } from './routes/__root'
+import { Route as AdminKnowledgeDigestsRouteImport } from './routes/admin/knowledge-digests'
+import { Route as AdminDataPackagesIndexRouteImport } from './routes/admin/data-packages/index'
+import { Route as AdminDataPackagesPackage_idRouteImport } from './routes/admin/data-packages/$package_id'
 
-export interface FileRoutesByFullPath {}
-export interface FileRoutesByTo {}
+const AdminKnowledgeDigestsRoute = AdminKnowledgeDigestsRouteImport.update({
+  id: '/admin/knowledge-digests',
+  path: '/admin/knowledge-digests',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminDataPackagesIndexRoute = AdminDataPackagesIndexRouteImport.update({
+  id: '/admin/data-packages/',
+  path: '/admin/data-packages/',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const AdminDataPackagesPackage_idRoute =
+  AdminDataPackagesPackage_idRouteImport.update({
+    id: '/admin/data-packages/$package_id',
+    path: '/admin/data-packages/$package_id',
+    getParentRoute: () => rootRouteImport,
+  } as any)
+
+export interface FileRoutesByFullPath {
+  '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
+  '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
+  '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
+}
+export interface FileRoutesByTo {
+  '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
+  '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
+  '/admin/data-packages': typeof AdminDataPackagesIndexRoute
+}
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
+  '/admin/knowledge-digests': typeof AdminKnowledgeDigestsRoute
+  '/admin/data-packages/$package_id': typeof AdminDataPackagesPackage_idRoute
+  '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: never
+  fullPaths:
+    | '/admin/knowledge-digests'
+    | '/admin/data-packages/$package_id'
+    | '/admin/data-packages/'
   fileRoutesByTo: FileRoutesByTo
-  to: never
-  id: '__root__'
+  to:
+    | '/admin/knowledge-digests'
+    | '/admin/data-packages/$package_id'
+    | '/admin/data-packages'
+  id:
+    | '__root__'
+    | '/admin/knowledge-digests'
+    | '/admin/data-packages/$package_id'
+    | '/admin/data-packages/'
   fileRoutesById: FileRoutesById
 }
-export interface RootRouteChildren {}
-
-declare module '@tanstack/react-router' {
-  interface FileRoutesByPath {}
+export interface RootRouteChildren {
+  AdminKnowledgeDigestsRoute: typeof AdminKnowledgeDigestsRoute
+  AdminDataPackagesPackage_idRoute: typeof AdminDataPackagesPackage_idRoute
+  AdminDataPackagesIndexRoute: typeof AdminDataPackagesIndexRoute
 }
 
-const rootRouteChildren: RootRouteChildren = {}
+declare module '@tanstack/react-router' {
+  interface FileRoutesByPath {
+    '/admin/knowledge-digests': {
+      id: '/admin/knowledge-digests'
+      path: '/admin/knowledge-digests'
+      fullPath: '/admin/knowledge-digests'
+      preLoaderRoute: typeof AdminKnowledgeDigestsRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/data-packages/': {
+      id: '/admin/data-packages/'
+      path: '/admin/data-packages'
+      fullPath: '/admin/data-packages/'
+      preLoaderRoute: typeof AdminDataPackagesIndexRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+    '/admin/data-packages/$package_id': {
+      id: '/admin/data-packages/$package_id'
+      path: '/admin/data-packages/$package_id'
+      fullPath: '/admin/data-packages/$package_id'
+      preLoaderRoute: typeof AdminDataPackagesPackage_idRouteImport
+      parentRoute: typeof rootRouteImport
+    }
+  }
+}
+
+const rootRouteChildren: RootRouteChildren = {
+  AdminKnowledgeDigestsRoute: AdminKnowledgeDigestsRoute,
+  AdminDataPackagesPackage_idRoute: AdminDataPackagesPackage_idRoute,
+  AdminDataPackagesIndexRoute: AdminDataPackagesIndexRoute,
+}
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)
   ._addFileTypes<FileRouteTypes>()

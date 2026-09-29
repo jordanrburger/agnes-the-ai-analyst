@@ -17,8 +17,7 @@ name: Tag release
 #
 # Semver tags deliberately do NOT trigger release.yml (its `on:` has no tag
 # events — the stable-* image build rides the main-branch push), so
-# creating the tag here queues no duplicate build. keboola-deploy.yml
-# reacts to infra tags only, not vX.Y.Z.
+# creating the tag here queues no duplicate build.
 
 #
 # It also fires ITSELF when a release cut lands on main. Dispatching it by

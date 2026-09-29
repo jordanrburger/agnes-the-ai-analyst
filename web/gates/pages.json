@@ -1,0 +1,565 @@
+{
+  "viewport": {
+    "width": 1280,
+    "height": 800
+  },
+  "globalMasks": [
+    "#toast-stack",
+    ".site-footer__build",
+    ".version-badge"
+  ],
+  "pages": [
+    {
+      "path": "/",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Never renders a page: `/` is the redirect dispatcher (app/web/router.py::index). A signed-out visitor goes to /login; a signed-in one to resolve_post_login_redirect() \u2014 the operator's home_route, or /how-it-works#connect while the account is not yet onboarded. Every target it can choose is gated here under its own path.",
+      "redirectOnly": true
+    },
+    {
+      "path": "/_debug/error-surfaces",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Only mounted when DEBUG=1, the same as the throw routes beside it; 404 under the gate server's default env."
+    },
+    {
+      "path": "/_debug/throw/exc",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Deliberately raises to exercise the error surface; only mounted when DEBUG=1."
+    },
+    {
+      "path": "/activity",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Never renders a page: `/activity` is an unconditional 302 alias to `/me/activity` (app/web/router.py::activity_alias), meeting a guess by whoever types the rail's label rather than following its link. It redirects in EITHER `named_browse_destinations` state, so no switch makes it render, and its target is gated here under its own path.",
+      "redirectOnly": true
+    },
+    {
+      "path": "/admin",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/access",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/activity",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Self-referential: this is the audit log of the instance's own activity, and every page view the gate makes is audited. The table gains rows between the two renders \u2014 from this page's own visits and from the other pages rendering in parallel workers \u2014 so the capture changes HEIGHT, which a mask cannot stabilise. Comparable only against a frozen audit store."
+    },
+    {
+      "path": "/admin/adoption",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/agent-prompt",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Permanent (308) alias for /admin/prompts; no page of its own. /admin/prompts is gated directly.",
+      "redirectOnly": true
+    },
+    {
+      "path": "/admin/agents",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/contribute-skill",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/corporate-memory",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/data-packages",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/data-packages/new",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/data-sources",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/database",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/datasource-credentials",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/extraction",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/grants",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Permanent (308) alias for /admin/access; no page of its own. /admin/access is gated directly.",
+      "redirectOnly": true
+    },
+    {
+      "path": "/admin/groups",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Permanent (308) alias for /admin/access; no page of its own. /admin/access is gated directly.",
+      "redirectOnly": true
+    },
+    {
+      "path": "/admin/initial-workspace",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Permanent (308) alias for /admin/prompts?tab=repo; no page of its own. /admin/prompts is gated directly.",
+      "redirectOnly": true
+    },
+    {
+      "path": "/admin/issues",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Same Postgres-only gate as /me/issues (A3 PG-first ratchet): the gate server's app-state is DuckDB, so the queue redirects home. Unblocked by running the gate server against Postgres."
+    },
+    {
+      "path": "/admin/knowledge-digests",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/linked-apps",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Raises 404 unless data_apps.enabled is on; the gate server runs the default config."
+    },
+    {
+      "path": "/admin/marketplaces",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/mcp-sources",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/mcp-sources/new",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/news",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/ontology",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/prompts",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/semantic-layer",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/semantic-sources",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/server-config",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/session-analysis",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/sessions",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/store",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/store/lint",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/store/submissions",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/studio",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/studio/suggestions",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/sync",
+      "maxDiffRatio": 0.001,
+      "masks": [
+        "#last-refresh"
+      ],
+      "reason": "`#last-refresh` prints `Updated <wall clock>` from `new Date().toLocaleTimeString()` (admin_sync.html). The gate clock is installed, not frozen, so it runs on from 2026-01-01T12:00:00Z and the seconds digit ticks between the two renders whenever they straddle a second boundary. `waitFor` holds the capture until the registry read has rendered: the table starts as a `Loading\u2026` row filled by `GET /api/admin/registry`, which on a loaded runner can outlast the fixed settle (and answers 503 to a concurrent poll, deferring the fill to the next 5 s status tick), so one of the two renders was captured half-loaded. `#sync-count` gets its text in the same tick as the rows and the summary tiles.",
+      "waitFor": "#sync-count:not(:empty)"
+    },
+    {
+      "path": "/admin/tables",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/telemetry",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/tokens",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/users",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/workspace-prompt",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Permanent (308) alias for /admin/prompts; no page of its own. /admin/prompts is gated directly.",
+      "redirectOnly": true
+    },
+    {
+      "path": "/agents",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/apps",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/artifacts",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Behind a feature switch the gate server cannot turn on. validate_artifacts() (app/startup_guards.py) refuses startup unless `artifacts.host` and `artifacts.object_store.bucket` are configured AND the app-state backend is Postgres (artifacts is a PG-only feature under the A3 ratchet), so AGNES_ARTIFACTS_ENABLED=1 in web/gates/serve.sh would fail the DuckDB-backed gate server's own startup rather than render this page. With the switch off the route 302s to `/`, the redirect dispatcher, which lands on /how-it-works. Unblocked by a gate server on Postgres with a reader host and an object-store bucket configured."
+    },
+    {
+      "path": "/artifacts/design-systems",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Behind the same artifacts feature switch as /artifacts, which the gate server cannot enable: validate_artifacts() requires Postgres app-state plus `artifacts.host` and `artifacts.object_store.bucket`. Redirects with the switch off, and is unblocked together with /artifacts."
+    },
+    {
+      "path": "/artifacts/handoff",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Not a page: step 2 of the reader-host session handoff, whose only HTML is a `<meta refresh>` continuation stub for an admin arriving cross-site (the rest of its branches redirect or raise). It answers 404 whenever artifacts is disabled \u2014 which the gate server cannot change, see /artifacts \u2014 and even enabled it needs `share` and `n` query parameters that this manifest's bare router paths cannot express, the same limit that keeps /skills out."
+    },
+    {
+      "path": "/auth/logout",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/catalog",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Retired name kept as a redirect to /library?scope=available; no page of its own. /library is gated directly.",
+      "redirectOnly": true
+    },
+    {
+      "path": "/catalog/semantics",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Permanent (308) alias for /semantic-layer?tab=all_metrics; no page of its own. /semantic-layer is gated directly.",
+      "redirectOnly": true
+    },
+    {
+      "path": "/chat",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/chats",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/corporate-memory",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Never renders a page under this gate's switches: with `named_browse_destinations` on (set in web/gates/serve.sh so /memory and /data-packages render at all), `/corporate-memory` 302s to `/memory` unconditionally (app/web/router.py::corporate_memory) \u2014 the per-domain Browse it used to show moved there. The content is still gated, under /memory. Unskip if the gate ever runs with that switch off."
+    },
+    {
+      "path": "/dashboard",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Alias for whatever the operator configured as home_route (AGNES_HOME_ROUTE > instance.home_route), so it redirects and the target varies with the instance's own config. The concrete home pages are gated under their own paths.",
+      "redirectOnly": true
+    },
+    {
+      "path": "/data-packages",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "seed": "library-connected"
+    },
+    {
+      "path": "/documentation",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/documentation/api",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skipParity": "Renders correctly, but cannot be photographed deterministically: the rendered API reference is ~120,000 px tall, and at that size Chromium drops a raster tile from `fullPage` at random \u2014 one of the two renders comes back with a blank rectangle, in a different place each run (observed at y=29-280 and again at y=0-510 and y=116,525-117,882). That is a capture artifact, not a live element, so no `masks` entry can stabilise it; `maxDiffRatio` is not the answer either, because the selftest tolerates zero by design. Only the pixel comparison is waived \u2014 the axe audit below still runs on this page. Unblocked by a capture that does not rasterise the whole document at once."
+    },
+    {
+      "path": "/first-time-setup",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "The setup wizard renders only on an instance with zero users; LOCAL_DEV_MODE=1 seeds the dev admin at startup, so it always redirects to /login. Unblocked only by a gate server with no dev user \u2014 which is what makes every other page renderable."
+    },
+    {
+      "path": "/home",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/how-it-works",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/install",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Alias for /setup; no page of its own. /setup is gated directly.",
+      "redirectOnly": true
+    },
+    {
+      "path": "/library",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "seed": "library-connected"
+    },
+    {
+      "path": "/login",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "LOCAL_DEV_MODE=1 seeds an authenticated admin session, so /login bounces to the post-login target and never renders. Unblocked only by a signed-out gate server \u2014 the same dev-mode session every other page depends on. /login/email and /login/password do render and are gated directly."
+    },
+    {
+      "path": "/login/email",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/login/password",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/marketplace",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "seed": "library-connected"
+    },
+    {
+      "path": "/marketplace/format-guide",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/marketplace/guide/curated",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/marketplace/guide/flea",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/mcp-connect",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/me/activity",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/me/ai-connector",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Consolidated into /how-it-works#connect and redirects there unconditionally (app/web/router.py::me_ai_connector_page); no page of its own. /how-it-works is gated directly.",
+      "redirectOnly": true
+    },
+    {
+      "path": "/me/artifact-watches",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/me/connections",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/me/cowork",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Legacy alias for /me/ai-connector; no page of its own.",
+      "redirectOnly": true
+    },
+    {
+      "path": "/me/issues",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Issue reports are a Postgres-only table pair (A3 PG-first ratchet), so a DuckDB-backed instance redirects home instead of rendering a shell that would 501 on load. Unblocked by running the gate server against Postgres."
+    },
+    {
+      "path": "/me/mcp",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Legacy alias for /me/ai-connector; no page of its own.",
+      "redirectOnly": true
+    },
+    {
+      "path": "/me/memory-mining",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/me/profile",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/me/stats",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Permanent (301) alias for /me/activity; no page of its own. /me/activity is gated directly.",
+      "redirectOnly": true
+    },
+    {
+      "path": "/memory",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "seed": "library-connected"
+    },
+    {
+      "path": "/news",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/privacy",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/profile/sessions",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Permanent (301) alias for /me/activity?tab=sessions; no page of its own. /me/activity is gated directly.",
+      "redirectOnly": true
+    },
+    {
+      "path": "/semantic-layer",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/semantic-layer/new",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/setup",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/setup-advanced",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/skills",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Answers 200 but bounces client-side: the builder's type picker was removed, so skills.html's boot block runs window.location.replace('/library') whenever there is no ?type= and no single resumable draft in localStorage. The page itself is now a deep-link target (/skills?type=skill|plugin|agent), which this manifest cannot express \u2014 every entry is a bare router path. Unblocked by a per-entry render query (keeping /skills as the entry's identity for the freshness test) or by a seed module that plants a draft in localStorage before the first navigation."
+    },
+    {
+      "path": "/slack/bind",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/stack",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "skip": "Retired name kept as a redirect to /library?stack=in_stack; no page of its own. /library is gated directly.",
+      "redirectOnly": true
+    },
+    {
+      "path": "/store/examples",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/store/new",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/whats-new",
+      "maxDiffRatio": 0.001,
+      "masks": []
+    },
+    {
+      "path": "/admin/data-packages/{package_id}",
+      "maxDiffRatio": 0.001,
+      "masks": [],
+      "seed": "data-package"
+    }
+  ]
+}

@@ -15,17 +15,17 @@ from datetime import UTC, datetime, timedelta
 import pytest
 import sqlalchemy as sa
 
+from tests.db_pg._schema_replay import migrate_to_head
 from tests.db_pg.test_issue_reports_pg import REPO_ROOT  # same alembic bootstrap helper
 
 
 def _upgrade(pg_engine) -> None:
-    from alembic import command
     from alembic.config import Config
 
     cfg = Config(str(REPO_ROOT / "alembic.ini"))
     cfg.set_main_option("script_location", str(REPO_ROOT / "migrations"))
     cfg.attributes["sqlalchemy.url"] = str(pg_engine.url)
-    command.upgrade(cfg, "head")
+    migrate_to_head(cfg)
 
 
 @pytest.fixture
@@ -122,6 +122,29 @@ def test_update_settings_whitelists_fields(repo):
     assert updated["reader_menu"] is False
     with pytest.raises(ValueError):
         repo.update_settings(row["id"], next_version=99)
+
+
+def test_reader_menu_hidden_defaults_to_empty_list(repo):
+    row = _mk(repo)
+    assert row["reader_menu_hidden"] == []
+
+
+def test_create_accepts_an_explicit_reader_menu_hidden(repo):
+    # The repository stores the list verbatim (canonicalization is the
+    # service's job via ``normalize_reader_menu_hidden``, not the repo's).
+    row = _mk(repo, reader_menu_hidden=["markdown", "versions"])
+    assert row["reader_menu_hidden"] == ["markdown", "versions"]
+    assert repo.get(row["id"])["reader_menu_hidden"] == ["markdown", "versions"]
+
+
+def test_update_settings_round_trips_reader_menu_hidden(repo):
+    row = _mk(repo)
+    updated = repo.update_settings(row["id"], reader_menu_hidden=["chat", "about"])
+    assert updated["reader_menu_hidden"] == ["chat", "about"]
+    assert repo.get(row["id"])["reader_menu_hidden"] == ["chat", "about"]
+    # Clearing back to the empty list (show everything) round-trips too.
+    cleared = repo.update_settings(row["id"], reader_menu_hidden=[])
+    assert cleared["reader_menu_hidden"] == []
 
 
 def test_setting_a_password_bumps_the_epoch(repo):

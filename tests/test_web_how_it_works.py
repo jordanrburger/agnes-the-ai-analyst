@@ -461,27 +461,42 @@ def test_rail_orientation_entry_takes_no_row_and_is_not_on_the_brand(seeded_app,
     body = seeded_app["client"].get("/how-it-works", headers=_auth(seeded_app["analyst_token"])).text
     rail = body.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
 
-    # None of the three retired treatments.
+    # None of the retired treatments. `rail-help` used to be on this list — it
+    # named the "`?` glyph welded to the wordmark" attempt, where a help icon
+    # beside the lockup read as an annotation on the product name. The class now
+    # belongs to the Help ROW in the foot, which is a different object in a
+    # different place, so the entry it names is asserted below rather than
+    # banned here. (The corner-button spelling, `rail-help-btn`, IS retired and
+    # the guard on that lives in tests/test_ui_layout_theme.py.)
     assert "rail-meta" not in rail
-    assert "rail-help" not in rail
     assert "rail-head" not in rail
+    assert 'id="railHelpTrigger"' in rail, "the Help row is the shelf this entry lives on"
 
     pos = rail.find('href="/how-it-works"')
     assert pos > -1
     tag = rail[rail.rfind("<a", 0, pos) : pos]
-    assert "app-user-menu-item" in tag
-    assert "rail-i" not in tag
+    # A menu item, not a nav row — still the property this test was written to
+    # defend; only the menu changed. It is a `?`-menu item now, because a
+    # product explainer is help, not a fact about the caller's account.
+    assert "rail-help-item" in tag
+    assert "rail-i " not in tag
 
-    # Inside the account menu panel, which lives in the foot — outside
+    # Inside the `?` menu panel, which lives in the foot — outside
     # `.rail-collapsible`, so it survives the ≤1024px bar with the nav closed.
-    assert -1 < rail.find('id="userMenuPanel"') < pos
+    assert -1 < rail.find('id="railHelpPanel"') < pos
     assert rail.find('id="rail-collapsible"') < rail.find('class="rail-foot"') < pos
+    # …and NOT in the account menu, which is account and identity only now.
+    assert '/how-it-works' not in rail[rail.index('id="userMenuPanel"') :]
 
 
 def test_rail_orientation_entry_is_grouped_with_restart_onboarding(seeded_app, monkeypatch):
-    """The two bearings items form their own group: personal items first
-    (Profile, My activity), separator, then How Agnes works + Start over
-    onboarding, separator, then Logout.
+    """The two bearings items form their own group, and that group is the `?`
+    menu's second half: support first (Report a problem, My reports), separator,
+    then How Agnes works + Start over onboarding.
+
+    They used to be the tail of the ACCOUNT menu, grouped behind a separator
+    from Profile and My activity — which is what made that menu a shelf for four
+    unrelated jobs. The grouping survived the move; the shelf changed.
 
     Uses the admin fixture because "Start over onboarding" is `can_chat`-gated
     while the orientation link deliberately is not.
@@ -489,18 +504,23 @@ def test_rail_orientation_entry_is_grouped_with_restart_onboarding(seeded_app, m
     monkeypatch.setenv("AGNES_UI_LAYOUT", "rail")
     body = seeded_app["client"].get("/how-it-works", headers=_auth(seeded_app["admin_token"])).text
     rail = body.split('<nav class="rail"', 1)[1].split("</nav>", 1)[0]
-    panel = rail[rail.index('id="userMenuPanel"') :]
+    panel = rail[rail.index('id="railHelpPanel"') : rail.index('id="userMenu"')]
 
-    profile = panel.index('href="/me/profile"')
-    activity = panel.index('href="/me/activity"')
     hiw = panel.index('href="/how-it-works"')
-    logout = panel.index("Logout")
+    restart = panel.find('id="rail-restart-onboarding"')
 
-    # Personal pair, then the bearings pair, then Logout last.
-    assert profile < activity < hiw < logout
-    # A separator opens the bearings group — i.e. one falls between the personal
-    # items and the orientation link.
-    assert activity < panel.index("app-user-menu-sep") < hiw
+    # The orientation link leads the bearings group and the restart follows it.
+    assert restart == -1 or hiw < restart
+
+    # A separator opens the group — i.e. one falls between the support items and
+    # the orientation link. Conditional on the support pair being there at all:
+    # it renders only with a Postgres app-state backend (`can_report_issue`), and
+    # the divider is inside that same `{% if %}` precisely so it can never be
+    # left standing over nothing.
+    if 'id="rail-report-issue"' in panel:
+        assert panel.index('class="rail-help-sep"') < hiw
+    else:
+        assert "rail-help-sep" not in panel, "an orphan divider with no group above it"
 
 
 # The chat dashboard's own first-run orientation link ("See how Agnes works",

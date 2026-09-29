@@ -271,22 +271,18 @@ def _saved_credential_email_for(server_url: str) -> str | None:
     perfectly valid override and fall through to a browser login that has no
     business happening in that context.
     """
-    from cli.config import load_config
+    from cli.config import _read_token_file, _same_server, _token_server
 
-    if not get_token():
+    token = get_token()
+    if not token:
         return None
-    token_file = Path(os.path.expanduser(os.environ.get("AGNES_CONFIG_DIR", "~/.config/agnes"))) / "token.json"
-    try:
-        saved = json.loads(token_file.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        saved = None
-    if saved is None:
-        # No on-disk token — get_token() found AGNES_TOKEN instead. Nothing
-        # to cross-check it against; the operator supplied it for this
-        # explicit server_url.
+    saved = _read_token_file()
+    if saved is None or saved.get("access_token") != token:
+        # get_token() answered from AGNES_TOKEN (or an override), not the
+        # file — the operator supplied it for this explicit server_url.
         return "you"
-    saved_server = str((load_config() or {}).get("server") or "").rstrip("/")
-    if saved_server and saved_server != server_url.rstrip("/"):
+    token_server = _token_server(saved)
+    if token_server and not _same_server(token_server, server_url):
         return None
     email = saved.get("email")
     return str(email) if email else "you"
@@ -835,6 +831,10 @@ def _render_summary(
         typer.echo('  Set one up: ask in the next Claude Code session (e.g. "set up Jira"),')
         typer.echo("  or read the steps yourself with: agnes tools show <slug>")
 
+    # The tip goes BEFORE the handoff: the handoff (fresh session, or how to
+    # repair a degraded setup) must stay the last thing the user reads.
+    typer.echo("")
+    typer.echo("Tip: enable tab completion with `agnes --install-completion` (restart your shell afterwards).")
     typer.echo("")
     typer.echo(_handoff_text(workspace, overall, rows))
 

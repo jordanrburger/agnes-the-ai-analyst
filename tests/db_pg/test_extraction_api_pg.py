@@ -613,7 +613,7 @@ def test_fleet_totals_sum_across_connections(tmp_path, monkeypatch, pg_engine):
 
 
 # ---------------------------------------------------------------------------
-# Fleet cost tile — attributing `facts_ingest_runs` spend to a connection
+# Fleet cost tile — attributing `graph_ingest_runs` spend to a connection
 # (the standalone `sharepoint-facts-extraction` job's own persisted ledger,
 # distinct from the crawl run's own inline `usage` block).
 # ---------------------------------------------------------------------------
@@ -622,7 +622,7 @@ def test_fleet_totals_sum_across_connections(tmp_path, monkeypatch, pg_engine):
 def test_fleet_row_cost_includes_facts_ingest_runs_attributable_spend(tmp_path, monkeypatch, pg_engine):
     """A connection whose facts stage runs as a SEPARATE
     `sharepoint-facts-extraction` job never touches its own `extraction_runs`
-    row's `usage` block — it spends through `facts_ingest_runs.llm_usage`
+    row's `usage` block — it spends through `graph_ingest_runs.llm_usage`
     instead, attributed back to the connection by `corpus_ids` overlap with
     its own scope collections. Before this fix the fleet's cost figure read
     only the crawl run's own (empty) usage, so a connection that had
@@ -630,7 +630,7 @@ def test_fleet_row_cost_includes_facts_ingest_runs_attributable_spend(tmp_path, 
     client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
     conn_id = _connection(client, token, name="sp-facts-ledger-cost")
 
-    from src.repositories import facts_ingest_runs_repo, source_connections_repo
+    from src.repositories import graph_ingest_runs_repo, source_connections_repo
 
     source_connections_repo().update(
         conn_id, config={"scopes": [{"source_scope_id": "s1", "collection_id": "col_ledger"}]}
@@ -640,7 +640,7 @@ def test_fleet_row_cost_includes_facts_ingest_runs_attributable_spend(tmp_path, 
     run_id = repo.start(connection_id=conn_id)
     repo.finish(run_id, status="done", report={"new": 3})  # facts NEVER ran inline for this run
 
-    facts_ingest_runs_repo().create(
+    graph_ingest_runs_repo().create(
         corpus_ids=["col_ledger"],
         caller="scheduler@system.local",
         documents_seen=500,
@@ -684,12 +684,12 @@ def test_fleet_row_cost_status_is_unpriced_when_facts_ledger_tokens_have_no_pric
     client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
     conn_id = _connection(client, token, name="sp-unpriceable")
 
-    from src.repositories import facts_ingest_runs_repo, source_connections_repo
+    from src.repositories import graph_ingest_runs_repo, source_connections_repo
 
     source_connections_repo().update(
         conn_id, config={"scopes": [{"source_scope_id": "s1", "collection_id": "col_unpriced"}]}
     )
-    facts_ingest_runs_repo().create(
+    graph_ingest_runs_repo().create(
         corpus_ids=["col_unpriced"],
         caller="scheduler@system.local",
         documents_seen=5,
@@ -713,7 +713,7 @@ def test_fleet_row_cost_sums_crawl_run_and_facts_ingest_without_double_counting(
     client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
     conn_id = _connection(client, token, name="sp-both-sources")
 
-    from src.repositories import facts_ingest_runs_repo, source_connections_repo
+    from src.repositories import graph_ingest_runs_repo, source_connections_repo
 
     source_connections_repo().update(
         conn_id, config={"scopes": [{"source_scope_id": "s1", "collection_id": "col_both"}]}
@@ -729,7 +729,7 @@ def test_fleet_row_cost_sums_crawl_run_and_facts_ingest_without_double_counting(
             "facts": {"estimated_cost_usd": 2.0, "input_tokens": 100, "output_tokens": 20, "model": "claude-haiku-4-5"}
         },
     )
-    facts_ingest_runs_repo().create(
+    graph_ingest_runs_repo().create(
         corpus_ids=["col_both"],
         caller="scheduler@system.local",
         documents_seen=10,
@@ -755,7 +755,7 @@ def test_fleet_total_de_duplicates_a_run_shared_by_two_connections_own_collectio
     """The exact configuration the whole cost-truth fix came from: a site
     split into siblings (`POST .../split/apply`) — or a bulk-add's shared-
     collection option — can legitimately route more than one connection's
-    scope at the SAME collection. A `facts_ingest_runs` run touching that
+    scope at the SAME collection. A `graph_ingest_runs` run touching that
     collection is honestly attributed in FULL to both connections' own
     rows (neither row understates what it can see), but the fleet-wide
     TOTAL must count that run's cost exactly once, not once per connection
@@ -765,7 +765,7 @@ def test_fleet_total_de_duplicates_a_run_shared_by_two_connections_own_collectio
     conn_a = _connection(client, token, name="sp-shared-a")
     conn_b = _connection(client, token, name="sp-shared-b")
 
-    from src.repositories import facts_ingest_runs_repo, source_connections_repo
+    from src.repositories import graph_ingest_runs_repo, source_connections_repo
 
     source_connections_repo().update(
         conn_a, config={"scopes": [{"source_scope_id": "s1", "collection_id": "col_shared_ab"}]}
@@ -774,7 +774,7 @@ def test_fleet_total_de_duplicates_a_run_shared_by_two_connections_own_collectio
         conn_b, config={"scopes": [{"source_scope_id": "s2", "collection_id": "col_shared_ab"}]}
     )
 
-    facts_ingest_runs_repo().create(
+    graph_ingest_runs_repo().create(
         corpus_ids=["col_shared_ab"],
         caller="scheduler@system.local",
         documents_seen=500,
@@ -818,7 +818,7 @@ def test_fleet_response_never_serializes_the_facts_ingest_runs_id_list(tmp_path,
     """Payload-size regression: the fleet response must carry only the
     AGGREGATE facts-ingest figures per connection, never the underlying
     per-run id list `llm_usage_rollup_by_corpus_ids` returns internally to
-    let the server de-duplicate the page total. `facts_ingest_runs` is
+    let the server de-duplicate the page total. `graph_ingest_runs` is
     append-only and only grows, a single connection's own collection can
     match a large share of it, and the fleet page polls every 5s —
     serializing that list on every poll would ship ids the browser never
@@ -826,13 +826,13 @@ def test_fleet_response_never_serializes_the_facts_ingest_runs_id_list(tmp_path,
     client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
     conn_id = _connection(client, token, name="sp-many-runs")
 
-    from src.repositories import facts_ingest_runs_repo, source_connections_repo
+    from src.repositories import graph_ingest_runs_repo, source_connections_repo
 
     source_connections_repo().update(
         conn_id, config={"scopes": [{"source_scope_id": "s1", "collection_id": "col_many"}]}
     )
     for _ in range(25):
-        facts_ingest_runs_repo().create(
+        graph_ingest_runs_repo().create(
             corpus_ids=["col_many"],
             caller="scheduler@system.local",
             documents_seen=1,
@@ -851,7 +851,7 @@ def test_fleet_response_never_serializes_the_facts_ingest_runs_id_list(tmp_path,
 
     assert row["facts"]["facts_ingest_usage"]["runs_with_usage"] == 25
     assert "runs" not in row["facts"]["facts_ingest_usage"]
-    # Belt and braces: no `ir_`-prefixed facts_ingest_runs id anywhere in
+    # Belt and braces: no `ir_`-prefixed graph_ingest_runs id anywhere in
     # the raw response body — proves the list is gone, not just renamed
     # or nested one level deeper.
     assert "ir_" not in resp.text
@@ -868,7 +868,7 @@ def test_fleet_row_cost_shared_is_not_marked_when_the_shared_run_is_unpriced(tmp
     conn_a = _connection(client, token, name="sp-unpriced-shared-a")
     conn_b = _connection(client, token, name="sp-unpriced-shared-b")
 
-    from src.repositories import facts_ingest_runs_repo, source_connections_repo
+    from src.repositories import graph_ingest_runs_repo, source_connections_repo
 
     source_connections_repo().update(
         conn_a, config={"scopes": [{"source_scope_id": "s1", "collection_id": "col_unpriced_shared"}]}
@@ -876,7 +876,7 @@ def test_fleet_row_cost_shared_is_not_marked_when_the_shared_run_is_unpriced(tmp
     source_connections_repo().update(
         conn_b, config={"scopes": [{"source_scope_id": "s2", "collection_id": "col_unpriced_shared"}]}
     )
-    facts_ingest_runs_repo().create(
+    graph_ingest_runs_repo().create(
         corpus_ids=["col_unpriced_shared"],
         caller="scheduler@system.local",
         documents_seen=5,
@@ -909,7 +909,7 @@ def test_fleet_total_does_not_deduplicate_two_genuinely_different_runs(tmp_path,
     conn_a = _connection(client, token, name="sp-distinct-a")
     conn_b = _connection(client, token, name="sp-distinct-b")
 
-    from src.repositories import facts_ingest_runs_repo, source_connections_repo
+    from src.repositories import graph_ingest_runs_repo, source_connections_repo
 
     source_connections_repo().update(
         conn_a, config={"scopes": [{"source_scope_id": "s1", "collection_id": "col_distinct_a"}]}
@@ -917,7 +917,7 @@ def test_fleet_total_does_not_deduplicate_two_genuinely_different_runs(tmp_path,
     source_connections_repo().update(
         conn_b, config={"scopes": [{"source_scope_id": "s2", "collection_id": "col_distinct_b"}]}
     )
-    facts_ingest_runs_repo().create(
+    graph_ingest_runs_repo().create(
         corpus_ids=["col_distinct_a"],
         caller="scheduler@system.local",
         documents_seen=10,
@@ -929,7 +929,7 @@ def test_fleet_total_does_not_deduplicate_two_genuinely_different_runs(tmp_path,
         review_items=[],
         llm_usage={"input_tokens": 1000, "output_tokens": 100, "models": ["claude-haiku-4-5"]},
     )
-    facts_ingest_runs_repo().create(
+    graph_ingest_runs_repo().create(
         corpus_ids=["col_distinct_b"],
         caller="scheduler@system.local",
         documents_seen=10,
@@ -958,16 +958,16 @@ def test_fleet_total_does_not_deduplicate_two_genuinely_different_runs(tmp_path,
 
 
 def test_fleet_response_carries_the_instance_wide_cumulative_llm_usage_totals(tmp_path, monkeypatch, pg_engine):
-    """The SAME cumulative rollup GET /api/facts/ingest-runs already exposes
+    """The SAME cumulative rollup GET /api/graph/ingest-runs already exposes
     (`llm_usage_totals`) must also ride on the fleet response, so the
     summary strip can show an instance-wide total distinct from any one
     connection's own attributed figure."""
     client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
     _connection(client, token, name="sp-cumulative")
 
-    from src.repositories import facts_ingest_runs_repo
+    from src.repositories import graph_ingest_runs_repo
 
-    facts_ingest_runs_repo().create(
+    graph_ingest_runs_repo().create(
         corpus_ids=["col_x"],
         caller="scheduler@system.local",
         documents_seen=1,
@@ -1002,14 +1002,14 @@ def test_fleet_facts_ingest_cost_lookup_is_batched_not_one_query_per_connection(
 
     client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
 
-    from src.repositories import facts_ingest_runs_repo, source_connections_repo
+    from src.repositories import graph_ingest_runs_repo, source_connections_repo
 
     for i in range(8):
         conn_id = _connection(client, token, name=f"sp-cost-batch-{i}")
         source_connections_repo().update(
             conn_id, config={"scopes": [{"source_scope_id": "s1", "collection_id": f"col_batch_{i}"}]}
         )
-        facts_ingest_runs_repo().create(
+        graph_ingest_runs_repo().create(
             corpus_ids=[f"col_batch_{i}"],
             caller="scheduler@system.local",
             documents_seen=1,
@@ -1038,7 +1038,7 @@ def test_fleet_facts_ingest_cost_lookup_is_batched_not_one_query_per_connection(
     # `llm_usage IS NOT NULL` is the distinguishing clause of the two
     # constant-count queries this feature adds (the per-connection batched
     # rollup, and the instance-wide cumulative one) — deliberately NOT a
-    # bare "facts_ingest_runs" substring match, which would also catch the
+    # bare "graph_ingest_runs" substring match, which would also catch the
     # pre-existing, unrelated per-connection `documents_done_since` calls
     # `_facts_throughput_and_eta` already makes for the throughput/ETA line.
     usage_queries = [s for s in statements if "llm_usage IS NOT NULL" in s]
@@ -1781,7 +1781,7 @@ def test_status_reports_every_partition_job_and_throughput_eta(tmp_path, monkeyp
     client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
     conn_id = _connection(client, token, name="sp-partitioned")
 
-    from src.repositories import facts_ingest_runs_repo, jobs_repo, source_connections_repo
+    from src.repositories import graph_ingest_runs_repo, jobs_repo, source_connections_repo
 
     source_connections_repo().update(conn_id, config={"scopes": [{"source_scope_id": "s1", "collection_id": "col_a"}]})
 
@@ -1795,7 +1795,7 @@ def test_status_reports_every_partition_job_and_throughput_eta(tmp_path, monkeyp
         {"connection_id": conn_id, "partition": {"index": 1, "count": 2}},
         idempotency_key=f"sharepoint-facts-extraction:{conn_id}:1/2",
     )
-    run_id = facts_ingest_runs_repo().create(
+    run_id = graph_ingest_runs_repo().create(
         corpus_ids=["col_a"],
         caller="scheduler@system.local",
         documents_seen=20,
@@ -1812,7 +1812,7 @@ def test_status_reports_every_partition_job_and_throughput_eta(tmp_path, monkeyp
         from datetime import datetime, timezone
 
         conn.execute(
-            sa.text("UPDATE facts_ingest_runs SET created_at = :ts WHERE id = :id"),
+            sa.text("UPDATE graph_ingest_runs SET created_at = :ts WHERE id = :id"),
             {"ts": datetime.now(timezone.utc) - timedelta(minutes=1), "id": run_id},
         )
 
@@ -2169,3 +2169,128 @@ def test_breakdown_needs_review_is_its_own_column_and_counts_as_accounted_for(tm
     assert row["needs_review"] == {"count": 1, "bytes": 500}
     assert body["reconciliation"]["accounted_for"] >= 1
     assert body["reconciliation"]["unexplained"] == 0
+
+
+def test_cancelling_a_sharded_parent_cancels_its_live_shard_jobs(tmp_path, monkeypatch, pg_engine):
+    """A shard hung on one file keeps heartbeating, so its job stays
+    `running` forever — and while any shard job is live the next trigger is
+    refused (`_PreviousRunStillDraining`). Cancelling the parent run must
+    therefore also cancel ITS shard jobs (queued and running) and close their
+    open run rows, without touching another run's shards (#2954)."""
+    from connectors.sharepoint.crawler import _shard_children_still_live
+    from src.repositories import jobs_repo
+
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    conn_id = _connection(client, token, name="sp-cancel-sharded")
+    jobs, repo = jobs_repo(), _repo()
+
+    planner = jobs.enqueue("corpus-extraction", {"connection_id": conn_id})
+    parent_id = repo.start(connection_id=conn_id, job_id=planner["id"], phase="plan", shards_total=2)
+
+    def _shard_job(index, parent):
+        return jobs.enqueue(
+            "corpus-extraction-shard",
+            {"connection_id": conn_id, "parent_run_id": parent, "shard_index": index},
+            idempotency_key=f"corpus-extraction-shard:{conn_id}:7:{index}",
+        )
+
+    hung = _shard_job(1, parent_id)
+    claimed = jobs.claim_next(kinds=["corpus-extraction-shard"], worker_id="w1", lease_seconds=600)
+    assert claimed["id"] == hung["id"]
+    hung_run = repo.start(connection_id=conn_id, job_id=hung["id"], parent_run_id=parent_id, shard_key="d:1")
+    queued = _shard_job(2, parent_id)
+    other_parent = repo.start(connection_id=conn_id, phase="plan", shards_total=1)
+    other = jobs.enqueue(
+        "corpus-extraction-shard",
+        {"connection_id": conn_id, "parent_run_id": other_parent, "shard_index": 1},
+        idempotency_key=f"corpus-extraction-shard:{conn_id}:8:1",
+    )
+
+    r = client.post(f"{CANCEL_URL}/{parent_id}/cancel", headers=_auth(token))
+
+    assert r.status_code == 200, r.text
+    assert jobs.get(hung["id"])["status"] == "failed"
+    assert jobs.get(queued["id"])["status"] == "failed"
+    assert jobs.get(other["id"])["status"] == "queued"  # another run's shard is untouched
+    assert repo.get(hung_run)["status"] == "interrupted"
+    jobs.cancel(other["id"])
+    assert _shard_children_still_live(conn_id) is False
+
+
+def test_cancel_cascades_even_before_the_planner_set_shards_total(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import jobs_repo
+
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    conn_id = _connection(client, token, name="sp-cancel-planning")
+    jobs, repo = jobs_repo(), _repo()
+    planner = jobs.enqueue("corpus-extraction", {"connection_id": conn_id})
+    parent_id = repo.start(connection_id=conn_id, job_id=planner["id"], phase="planning")  # no shards_total yet
+    early = jobs.enqueue(
+        "corpus-extraction-shard",
+        {"connection_id": conn_id, "parent_run_id": parent_id, "shard_index": 1},
+        idempotency_key=f"corpus-extraction-shard:{conn_id}:3:1",
+    )
+
+    r = client.post(f"{CANCEL_URL}/{parent_id}/cancel", headers=_auth(token))
+
+    assert r.status_code == 200, r.text
+    assert jobs.get(early["id"])["status"] == "failed"
+
+
+def test_a_partial_shard_cancel_leaves_the_parent_open_for_a_retry(tmp_path, monkeypatch, pg_engine):
+    from src.repositories import jobs_repo
+
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    conn_id = _connection(client, token, name="sp-cancel-partial")
+    planner = jobs_repo().enqueue("corpus-extraction", {"connection_id": conn_id})
+    parent_id = _repo().start(connection_id=conn_id, job_id=planner["id"], phase="plan", shards_total=2)
+    monkeypatch.setattr(
+        "connectors.sharepoint.crawler.cancel_shard_children",
+        lambda cid, pid: {"jobs_cancelled": 1, "jobs_failed": 1, "child_runs_closed": 0},
+    )
+
+    r = client.post(f"{CANCEL_URL}/{parent_id}/cancel", headers=_auth(token))
+
+    assert r.status_code == 503, r.text
+    assert r.json()["detail"]["error"] == "shard_cancel_incomplete"
+    assert _repo().get(parent_id)["status"] == "running"  # still cancellable
+
+
+def test_a_late_finalize_cannot_overwrite_a_cancelled_row(tmp_path, monkeypatch, pg_engine):
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    conn_id = _connection(client, token, name="sp-late-finish")
+    repo = _repo()
+    run_id = repo.start(connection_id=conn_id)
+    repo.finish(run_id, status="interrupted", error="cancelled by admin")
+
+    wrote = repo.finish(run_id, status="done", expected_status="running")
+
+    assert wrote is False
+    row = repo.get(run_id)
+    assert row["status"] == "interrupted" and row["error"] == "cancelled by admin"
+
+
+def test_cancelling_a_closed_parent_still_sweeps_its_leftover_shard_jobs(tmp_path, monkeypatch, pg_engine):
+    """An earlier cancel answered 503 for a shard job it could not reach and
+    the planner then closed the parent itself on the stop flag: a retry must
+    finish the sweep, not answer 409 while that job blocks every trigger."""
+    from src.repositories import jobs_repo
+
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    conn_id = _connection(client, token, name="sp-cancel-leftover")
+    jobs, repo = jobs_repo(), _repo()
+    parent_id = repo.start(connection_id=conn_id, phase="plan", shards_total=1)
+    leftover = jobs.enqueue(
+        "corpus-extraction-shard",
+        {"connection_id": conn_id, "parent_run_id": parent_id, "shard_index": 1},
+        idempotency_key=f"corpus-extraction-shard:{conn_id}:4:1",
+    )
+    repo.finish(parent_id, status="interrupted", error="stopped")
+
+    r = client.post(f"{CANCEL_URL}/{parent_id}/cancel", headers=_auth(token))
+
+    assert r.status_code == 200, r.text
+    assert jobs.get(leftover["id"])["status"] == "failed"
+
+    again = client.post(f"{CANCEL_URL}/{parent_id}/cancel", headers=_auth(token))
+    assert again.status_code == 409  # nothing left to sweep: the old contract holds

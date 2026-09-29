@@ -99,10 +99,19 @@ def test_a_view_as_session_is_not(reader, reader_state):
 
 
 def test_the_menu_script_gates_the_comment_row_on_may_comment():
+    """Redesign (spec §8.5 v2): "Comment" is now a primary-actions button,
+    not the old "Comment on this document" row -- still gated on
+    `mayComment`, and it renders before the "Read" group's rows (which now
+    say "Version history", not "Versions and history")."""
     js = (STATIC / "artifacts" / "reader-menu.js").read_text()
     assert 'var mayComment = script.getAttribute("data-may-comment") === "1";' in js
-    gate = js.index("if (mayComment) {")
-    assert gate < js.index('"Comment on this document"') < js.index("Versions and history")
+    gate = js.index('if (mayComment && !isHidden("comment")) {')
+    comment_row = js.index('el("a", "pubmenu-action", "Comment")')
+    # `js.index("Version history", gate)`: the header comment names "Version
+    # history" too (as part of describing the "Read" group), well before the
+    # code that builds the row -- only the CODE occurrence matters here.
+    version_row = js.index('el("a", "pubmenu-row-title", "Version history")', gate)
+    assert gate < comment_row < version_row
 
 
 # -- 2. sign-in returns to the path the reader opened -------------------------

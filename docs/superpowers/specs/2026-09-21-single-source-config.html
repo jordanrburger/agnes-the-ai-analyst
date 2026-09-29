@@ -389,7 +389,8 @@ footer{margin-top:58px;padding-top:20px;border-top:1px solid var(--line);font-si
       <tbody>
         <tr><td class="k"><b>${VAR} interpolation</b></td><td>Secrets are referenced by key; there is nothing to substitute from the environment.</td><td class="k">AGNES_CONFIG_OVERLAY_ENV_REFS</td></tr>
         <tr><td class="k"><b>6 <code>*_env</code> allowlists</b></td><td>The whole class of "a field holds the name of an env variable" disappears.</td><td class="k">S3</td></tr>
-        <tr><td class="k"><b>endpoint locks</b></td><td>There is no env tier left to pin against. A lock is a flag on the row.</td><td class="k">F6</td></tr>
+        <tr><td class="k"><b>four lock mechanisms</b></td><td>A lock becomes the key's owner in the registry. The credential-endpoint pins become fleet-managed, written by a credential the admin cannot use — not a flag an admin could clear.</td><td class="k">F6, F18, F20</td></tr>
+        <tr><td class="k"><b>overlay write locks</b></td><td>One write path, one database transaction per write.</td><td class="k">F19</td></tr>
         <tr><td class="k"><b>static base + overlay</b></td><td>Collapses into "default in code + value in the store"; writes are validated before they land.</td><td class="k">deep-merge, fingerprint, F2, F17</td></tr>
         <tr><td class="k"><b>.env_overlay, keyless mode</b></td><td>One secret store; the state of the key at write time no longer matters.</td><td class="k">F7</td></tr>
         <tr><td class="k"><b>first-boot seed</b></td><td>Terraform no longer supplies application configuration.</td><td class="k">F10</td></tr>

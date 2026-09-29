@@ -661,6 +661,7 @@ from app.api.query import router as query_router
 from app.api.users import router as users_router
 from app.api.memory import router as memory_router
 from app.api.upload import router as upload_router
+from app.api.web_telemetry import router as web_telemetry_router
 from app.api.scripts import router as scripts_router
 from app.api.settings import router as settings_router
 from app.api.catalog import router as catalog_router
@@ -677,6 +678,7 @@ from app.api.attachments import router as attachments_router
 from app.api.jira_webhooks import router as jira_webhooks_router
 from app.api.metrics import router as metrics_router
 from app.api.glossary import router as glossary_router
+from app.api.documentation import router as documentation_router
 from app.api.semantic_models import router as semantic_models_router
 from app.api.metadata import router as metadata_router
 from app.api.query_hybrid import router as query_hybrid_router
@@ -685,6 +687,7 @@ from app.api.artifact_comments import router as artifact_comments_router
 from app.api.artifact_watches import router as artifact_watches_router
 from app.api.artifacts_admin import router as artifacts_admin_router
 from app.api.artifacts_gc import router as artifacts_gc_router
+from app.api.artifacts_usage_telemetry_admin import router as artifacts_usage_telemetry_admin_router
 from app.api.design_systems import router as design_systems_router, admin_router as design_systems_admin_router
 from app.api.cli_artifacts import router as cli_artifacts_router
 from app.api.llms_txt import router as llms_txt_router
@@ -717,7 +720,9 @@ from app.api.admin_datasource_secrets import router as admin_datasource_secrets_
 from app.api.admin_sharepoint import router as admin_sharepoint_router
 from app.api.sharepoint_webhooks import router as sharepoint_webhooks_router
 from app.api.admin_extraction import router as admin_extraction_router
-from app.api.admin_facts import router as admin_facts_router
+from app.api.admin_processes import router as admin_processes_router
+from app.api.admin_graph import legacy_router as admin_graph_legacy_router
+from app.api.admin_graph import router as admin_graph_router
 from app.api.admin_slack_secrets import router as admin_slack_secrets_router
 from app.api.admin_support_secrets import router as admin_support_secrets_router
 from app.api.admin_sso import router as admin_sso_router
@@ -756,7 +761,8 @@ from app.api.entity_builder import router as entity_builder_router  # /skills bu
 from app.api.package_builder import router as package_builder_router  # data-package builder turns
 from app.api.mcp_builder import router as mcp_builder_router  # MCP-source builder turns
 from app.api.semantic_model_builder import router as semantic_model_builder_router  # semantic-model builder turns
-from app.api.facts import router as facts_router  # fact graph over Collections read surface
+from app.api.graph import legacy_router as graph_legacy_router
+from app.api.graph import router as graph_router  # fact graph over Collections read surface
 from app.api.ontology import router as ontology_router  # ontology builder (fact-graph §13.2)
 from app.api.sharing import router as sharing_router  # owner-initiated Library sharing
 from app.api.share_requests_admin import router as share_requests_admin_router  # C6: agent-share approval queue
@@ -774,6 +780,7 @@ from app.api.connectors import router as connectors_router
 from app.api.claude_md import router as claude_md_router
 from app.api.prompts import router as prompts_router
 from app.api.news import router as news_router
+from app.api.whats_new import router as whats_new_router
 from app.api.cowork_bundle import (
     user_router as cowork_user_router,
     auth_router as cowork_auth_router,
@@ -814,7 +821,7 @@ from app.api.data_apps_git import router as data_apps_git_router
 from app.api.data_apps_proxy import router as data_apps_proxy_router
 from app.web.router import router as web_router
 from app.web.router import apps_web_router as data_apps_web_router
-from app.web.spa import spa_router
+from app.web.spa import anchor_param_routes, spa_router
 from app.api.chat import router as chat_router
 from app.api.chat_citation import router as chat_citation_router
 from app.api.chat_session_files import router as chat_session_files_router
@@ -2352,6 +2359,13 @@ async def lifespan(app):
 
     _canary_task = asyncio.create_task(canary_loop(), name="readiness-canary")
 
+    # Admin-triggered restart watcher (spec 2026-09-29) — every process, any
+    # role, like the canary: a restart request addresses processes by role, so
+    # each one decides for itself. Returns at once on the DuckDB backend.
+    from app.process_restart_watch import restart_watch_loop
+
+    _restart_watch_task = asyncio.create_task(restart_watch_loop(), name="process-restart-watch")
+
     # Worker runtime loop (wave-2B job queue, spec §3.3) — claims and runs
     # jobs off the `jobs` table (src/repositories/jobs.py) via heavy/light
     # lanes (app/worker/runtime.py). Role-gated like the seeds/rebuild-on-boot
@@ -2404,6 +2418,9 @@ async def lifespan(app):
         _canary_task.cancel()
         with contextlib.suppress(asyncio.CancelledError):
             await _canary_task
+        _restart_watch_task.cancel()
+        with contextlib.suppress(asyncio.CancelledError):
+            await _restart_watch_task
         # Drain cloud-chat sessions (#2480): pause them (on_detach='pause')
         # so they survive the restart with memory + running processes
         # intact, or kill them with a user-facing "server restarting" notice
@@ -3312,6 +3329,7 @@ def create_app() -> FastAPI:
     app.include_router(users_router)
     app.include_router(memory_router)
     app.include_router(upload_router)
+    app.include_router(web_telemetry_router)
     app.include_router(scripts_router)
     app.include_router(settings_router)
     app.include_router(catalog_router)
@@ -3329,6 +3347,7 @@ def create_app() -> FastAPI:
     app.include_router(jira_webhooks_router)
     app.include_router(metrics_router)
     app.include_router(glossary_router)
+    app.include_router(documentation_router)
     app.include_router(semantic_models_router)
     app.include_router(metadata_router)
     app.include_router(query_hybrid_router)
@@ -3368,7 +3387,9 @@ def create_app() -> FastAPI:
     app.include_router(admin_sharepoint_router)
     app.include_router(sharepoint_webhooks_router)
     app.include_router(admin_extraction_router)
-    app.include_router(admin_facts_router)
+    app.include_router(admin_processes_router)
+    app.include_router(admin_graph_router)
+    app.include_router(admin_graph_legacy_router)  # retired /api/admin/facts/* — one release
     app.include_router(source_discovery_admin_router)
     app.include_router(mcp_passthrough_router)
     app.include_router(mcp_user_secrets_router)
@@ -3391,7 +3412,8 @@ def create_app() -> FastAPI:
     app.include_router(package_builder_router)
     app.include_router(mcp_builder_router)
     app.include_router(semantic_model_builder_router)
-    app.include_router(facts_router)
+    app.include_router(graph_router)
+    app.include_router(graph_legacy_router)  # retired /api/facts/* — one release
     app.include_router(ontology_router)
     app.include_router(sharing_router)
     app.include_router(share_requests_admin_router)
@@ -3409,6 +3431,7 @@ def create_app() -> FastAPI:
     app.include_router(claude_md_router)
     app.include_router(prompts_router)
     app.include_router(news_router)
+    app.include_router(whats_new_router)
     app.include_router(cowork_user_router)
     app.include_router(cowork_auth_router)
     app.include_router(mcp_connect_router)
@@ -3494,6 +3517,7 @@ def create_app() -> FastAPI:
     app.include_router(design_systems_router)
     app.include_router(design_systems_admin_router)
     app.include_router(artifacts_admin_router)
+    app.include_router(artifacts_usage_telemetry_admin_router)
     # Inbound receiver for the external support tracker. Sits beside
     # `issues_router` because it writes the same two tables; gated by the
     # push secret in its own handler, never by a session or PAT.
@@ -3611,6 +3635,13 @@ def create_app() -> FastAPI:
 
     # Web UI router (must be last — has catch-all routes)
     app.include_router(web_router)
+
+    # A parameterized SPA route (e.g. `/admin/data-packages/{package_id}`) was
+    # just mounted ahead of every literal web_router route, including a
+    # sibling like `/admin/data-packages/new` — see anchor_param_routes'
+    # docstring in app/web/spa.py for why this reorders rather than reordering
+    # the include_router calls above.
+    anchor_param_routes(app)
 
     # Paths served as API responses (JSON / ZIP / git smart-HTTP) — never
     # redirect a 401 here to the HTML login page; clients expect the raw 401.
