@@ -1,0 +1,3 @@
+### Fixed
+
+- **Publishing or reading an artifact with certain ordinary-looking content — an unclosed HTML tag, a long run of spaces, a component with many `on`-prefixed words — could stall the whole server for seconds at a time.** Five regexes over an artifact author's own text (title/heading extraction, comment-anchor text, the head-snippet insertion point, a design-system component's executable-content check, and Markdown export's trailing-whitespace cleanup) went quadratic to cubic on that kind of input instead of scaling with its size, and Python's `re` holds the GIL for the whole match, so no other request could make progress meanwhile. All five are now linear-time; every input the old patterns accepted still produces the same result.
