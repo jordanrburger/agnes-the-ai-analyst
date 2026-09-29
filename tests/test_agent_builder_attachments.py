@@ -615,6 +615,8 @@ class TestALongPasteBecomesNotes:
             "var BuilderShell = { MAX_MSG_CHARS: 4000 };\n"
             f"var convFile = {json.dumps(conv_file)};\n"
             + _page_const("MAX_ATTACH_CHARS")
+            + _page_const("MAX_CHAT_FILE_BYTES")
+            + "function fmtSize(n) { return Math.round(n / 1024) + ' KB'; }\n"
             + _page_const("PASTED_NAME")
             + _page_fn("fileFromText")
             + _page_fn("longTextToFile")
@@ -642,9 +644,26 @@ class TestALongPasteBecomesNotes:
         assert "a file is already attached" in r["toasts"][0]
 
     def test_both_the_paste_and_the_send_path_convert(self):
-        paste = PAGE[PAGE.index("document.addEventListener('paste'") :][:1800]
-        assert "BuilderShell.MAX_MSG_CHARS" in paste and "longTextToFile(pasted)" in paste
+        paste = PAGE[PAGE.index("document.addEventListener('paste'") :][:2600]
+        assert "BuilderShell.MAX_MSG_CHARS" in paste and "longTextToFile(asNotes)" in paste
         send = _page_fn("sendBuilderTurn")
         assert "text.length > BuilderShell.MAX_MSG_CHARS" in send and "longTextToFile(text)" in send
         # The conversion runs BEFORE the one-shot path's own 4,000 refusal.
         assert send.index("longTextToFile(text)") < send.index("sendOneShotTurn(text, file)")
+
+
+def test_text_over_the_file_ceiling_is_refused_not_sent_to_fail():
+    """Devin #3: a 600k-character paste kept its full length in totalChars,
+    which the one-shot contract rejects (le=524288)."""
+    r = TestALongPasteBecomesNotes()._run("longTextToFile('y'.repeat(600000))")
+    assert r["ok"] is False and r["convFile"] is None
+    assert "too long to attach" in r["toasts"][0]
+
+
+def test_a_long_paste_drops_the_selection_and_attaches_an_oversized_box_whole():
+    paste = PAGE[PAGE.index("document.addEventListener('paste'") :][:2600]
+    # The selection the paste replaces does not survive into the note (#1)…
+    assert "var kept = box.value.slice(0, start) + box.value.slice(end);" in paste
+    assert "convDraft = fits ? kept : '';" in paste
+    # …and a box already past the limit goes in whole, paste in place (#2).
+    assert "var asNotes = fits ? pasted : box.value.slice(0, start) + pasted + box.value.slice(end);" in paste

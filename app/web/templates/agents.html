@@ -2763,6 +2763,15 @@
      model fenced, fills only empty fields, offers the rest, and the
      transcript shows a marker rather than the wall of text. */
   function longTextToFile(text) {
+    /* The same ceiling a file gets. Past it the one-shot contract refuses the
+       claimed length outright, and only the first 20,000 characters would be
+       read on either transport anyway. */
+    if (text.length > MAX_CHAT_FILE_BYTES) {
+      toast('That text is over ' + fmtSize(MAX_CHAT_FILE_BYTES) + ', too long to attach. Only the first ' +
+            MAX_ATTACH_CHARS.toLocaleString() + ' characters would be read anyway \u2014 paste the part that matters.',
+            'error', 9000);
+      return false;
+    }
     if (convFile) {
       toast('That is too long for a message, and a file is already attached. Send or remove the file first, ' +
             'or shorten the text to ' + BuilderShell.MAX_MSG_CHARS.toLocaleString() + ' characters.', 'error', 9000);
@@ -3654,11 +3663,21 @@
        box as the note that goes with it. */
     if (pasted && !convBusy && !llmUnavailable) {
       var box = t.closest('[data-ag-comp="create"]');
-      var sel = (box.selectionEnd || 0) - (box.selectionStart || 0);
-      if (box.value.length - sel + pasted.length > BuilderShell.MAX_MSG_CHARS) {
+      var start = box.selectionStart || 0, end = box.selectionEnd || 0;
+      /* What the box holds once the paste replaces the selection — the
+         selected words were meant to go, and cancelling the browser's own
+         replacement must not bring them back. */
+      var kept = box.value.slice(0, start) + box.value.slice(end);
+      if (kept.length + pasted.length > BuilderShell.MAX_MSG_CHARS) {
         e.preventDefault();
-        if (longTextToFile(pasted)) {
-          convDraft = box.value;
+        /* The typed part is a note only while it fits in a message. A box
+           already over the limit goes into the attachment WHOLE, paste in
+           place — attaching just a short paste would leave an oversized note
+           that nothing can send. */
+        var fits = kept.length <= BuilderShell.MAX_MSG_CHARS;
+        var asNotes = fits ? pasted : box.value.slice(0, start) + pasted + box.value.slice(end);
+        if (longTextToFile(asNotes)) {
+          convDraft = fits ? kept : '';
           renderConvPane();
           var again = builderView.querySelector('[data-ag-comp="create"]');
           if (again) again.focus();
