@@ -994,3 +994,4 @@ body.ag-building #pkg-builder-view { display: flex; flex-direction: column; min-
    approvals list, and the one line above the list saying why it is marked. */
 .aa-appr--focus { background: var(--ds-accent-warn-bg); border-radius: 8px; box-shadow: inset 3px 0 0 var(--ds-accent-warn-ink); padding-left: 12px; padding-right: 8px; }
 .aa-appr-focusnote { margin: 0 0 10px; padding: 8px 12px; border-radius: 9px; background: var(--ds-accent-warn-bg); border: 1px solid var(--ds-accent-warn-line); color: var(--ds-text-primary); }
+.aa-appr-focusnote--done { background: var(--ds-accent-success-bg); border-color: var(--ds-accent-success-line); }

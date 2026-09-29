@@ -2618,7 +2618,14 @@
       '<button type="button" class="cc-btn" data-ag-status' + markOff + '>' +
         (a.status === 'ready' ? 'Revert to draft' : 'Mark ready') + '</button>' +
       '<button type="button" class="cc-btn cc-btn--primary" data-ag-save' +
-        (saving || !dirty ? ' disabled' : '') + '>' + (saving ? 'Saving…' : 'Save') + '</button>';
+        (saving || !dirty ? ' disabled' : '') +
+        // Which Save saves what: this one is the agent's own fields; the
+        // sections with a Save of their own (schedules, approvals, credentials,
+        // execution) saved already, and a disabled Save beside them read as
+        // "your change was not kept".
+        ' title="' + (dirty ? 'Save your changes to this agent' :
+          'Nothing to save here. Schedules, Unattended approvals, Credentials and Execution save with their own buttons.') + '"' +
+        '>' + (saving ? 'Saving…' : 'Save') + '</button>';
   }
 
   /* Repaint ONLY the header actions. Called on every keystroke (via touch()),
@@ -3250,6 +3257,19 @@
     });
   }
 
+  /* A PATCH answers with the schedule itself, not how its runs went: the
+     outcome fields (`last_run`, the counts) come from the list read. Replacing
+     the row with the bare answer made a schedule that had run show "Hasn't run
+     yet" until the next reload. An edit does not change the runs, so they are
+     carried over from the row being replaced. */
+  function withOutcome(updated, prev) {
+    var out = Object.assign({}, updated);
+    ['last_run', 'attention_count', 'run_count'].forEach(function (k) {
+      if (!(k in updated) && prev && k in prev) out[k] = prev[k];
+    });
+    return out;
+  }
+
   function toggleSchedule(a, id, btn) {
     var row = (schedules || []).find(function (s) { return s.id === id; });
     if (!row) return;
@@ -3264,7 +3284,7 @@
       // in flight — `loadSchedules` resets `schedules` to null, and mapping
       // over that throws into the catch arm below as "Could not update".
       if (!Array.isArray(schedules)) return;
-      schedules = schedules.map(function (s) { return s.id === id ? updated : s; });
+      schedules = schedules.map(function (s) { return s.id === id ? withOutcome(updated, s) : s; });
     }).catch(function (err) {
       console.error('agents: schedule toggle failed', err);
       if (window.appToast) window.appToast({ kind: 'error', msg: 'Could not update the schedule: ' + err.message });
@@ -3422,7 +3442,7 @@
       body: JSON.stringify(body)
     }).then(function (updated) {
       if (gen !== schedGen) return;
-      schedules = schedules.map(function (s) { return s.id === id ? updated : s; });
+      schedules = schedules.map(function (s) { return s.id === id ? withOutcome(updated, s) : s; });
       schedForm = blankSchedForm();
       renderBuilder();
       if (window.appToast) window.appToast({ kind: 'success', msg: 'Schedule saved.' });

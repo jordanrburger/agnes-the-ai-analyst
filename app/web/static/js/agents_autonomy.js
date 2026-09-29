@@ -909,7 +909,13 @@
     var focusNote = '';
     if (p.focusKey) {
       var fi = (p.data.available || []).filter(function (i) { return i.key === p.focusKey; })[0];
-      if (fi) focusNote = '<p class="ag-hint aa-appr-focusnote">A scheduled run was refused <strong>' + esc(fi.label) +
+      var saved = (p.data.approvals || []).indexOf(fi && fi.key) >= 0;
+      if (fi && saved) {
+        // Done: say so, and what happens to the run that asked.
+        focusNote = '<p class="ag-hint aa-appr-focusnote aa-appr-focusnote--done"><strong>' + esc(fi.label) +
+          '</strong> can now run without asking in unattended runs. The flagged run stays on the ' +
+          '<a href="/agents/schedules?show=attention">Schedules tab</a> until you dismiss it or a later run succeeds.</p>';
+      } else if (fi) focusNote = '<p class="ag-hint aa-appr-focusnote">A scheduled run was refused <strong>' + esc(fi.label) +
         '</strong> because nobody was there to approve it. Switch it to <em>Without asking</em> below, then save.</p>';
     } else if (p.focusMissing) {
       focusNote = '<p class="ag-hint aa-appr-focusnote">A scheduled run was refused <strong>' + esc(p.focusMissing) +
