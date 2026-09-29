@@ -24,6 +24,11 @@ from app.artifacts.reader_auth import HANDOFF_NONCE_COOKIE, VIEWER_COOKIE
 from src.artifacts.secrets import handoff_key, nonce_hash
 from tests.artifacts import reader_fixtures as _fx
 
+# The reader host is served over https in these tests, where every reader-host
+# cookie travels under its `__Host-` name (see reader_auth.cookie_name).
+HANDOFF_NONCE_COOKIE = "__Host-" + HANDOFF_NONCE_COOKIE
+VIEWER_COOKIE = "__Host-" + VIEWER_COOKIE
+
 HOST = _fx.HOST
 BASE_URL = _fx.BASE_URL
 MAIN_URL = _fx.MAIN_URL
@@ -379,3 +384,53 @@ def test_the_reader_session_never_outlives_the_main_session(hosts):
     main = verify_token(hosts["token"])
     assert cookie["exp"] <= main["exp"]
     assert cookie["org"] == {"k": "session", "iat": main["iat"], "exp": main["exp"]}
+
+
+# -- __Host- cookies: a sibling subdomain cannot plant a reader-host cookie ------
+
+
+def _cookie_headers(response) -> list[str]:
+    return response.headers.get_list("set-cookie")
+
+
+def test_reader_cookies_are_host_prefixed_over_https(hosts):
+    reader, signed_in = hosts["reader"], hosts["signed_in"]
+    first = reader.get(f"/p/{SHARE}", headers=_browser(), follow_redirects=False)
+    location = _sign_in_url(first)
+    for header in _cookie_headers(first):
+        assert header.startswith("__Host-pub_"), header
+        assert "Secure" in header and "Path=/;" in header and "Domain" not in header
+    code_url = signed_in.get(location, follow_redirects=False).headers["location"]
+    third = reader.get(_path_of(code_url), follow_redirects=False)
+    session = [h for h in _cookie_headers(third) if h.startswith("__Host-pub_session=")]
+    assert session and "Secure" in session[0] and "Path=/;" in session[0] and "Domain" not in session[0]
+    # The spent nonce is expired with the attributes a __Host- delete needs.
+    spent = [h for h in _cookie_headers(third) if h.startswith("__Host-pub_hs=")]
+    assert spent and "Secure" in spent[0] and "Path=/;" in spent[0]
+
+
+def test_unprefixed_planted_cookies_are_ignored_over_https(hosts):
+    from src.artifacts.secrets import mint_viewer_cookie
+
+    reader = hosts["reader"]
+    # A sibling-subdomain app plants the bare names with Domain=<parent>.
+    reader.cookies.set("pub_session", mint_viewer_cookie(OWNER, HOST), domain=HOST)
+    reader.cookies.set("pub_hs", "attacker-known-nonce", domain=HOST)
+    response = reader.get(f"/p/{SHARE}", headers=_browser(), follow_redirects=False)
+    assert response.status_code == 401  # not signed in: the planted session counts for nothing
+    # ...and a fresh nonce was minted rather than the planted one adopted.
+    assert reader.cookies.get("__Host-pub_hs") not in (None, "", "attacker-known-nonce")
+
+
+def test_bare_cookie_names_still_work_over_plain_http(
+    shared_app, seeded_app, artifacts_on, reader_state, instance_artifact
+):
+    from src.artifacts.secrets import mint_viewer_cookie
+
+    client = TestClient(shared_app, base_url=BASE_URL.replace("https://", "http://"))
+    client.cookies.set("pub_session", mint_viewer_cookie(OWNER, HOST), domain=HOST)
+    assert client.get(f"/p/{SHARE}").status_code == 200
+    first = TestClient(shared_app, base_url=BASE_URL.replace("https://", "http://")).get(
+        f"/p/{SHARE}", headers=_browser(), follow_redirects=False
+    )
+    assert any(h.startswith("pub_hs=") for h in _cookie_headers(first))

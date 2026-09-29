@@ -20,6 +20,17 @@ from app.artifacts.reader_auth import (
 from src.artifacts.secrets import hash_secret, mint_unlock_cookie
 from tests.artifacts import reader_fixtures as _fx
 
+# The reader host is served over https in these tests, where every reader-host
+# cookie travels under its `__Host-` name (see reader_auth.cookie_name).
+CSRF_COOKIE = "__Host-" + CSRF_COOKIE
+VIEWER_COOKIE = "__Host-pub_session"
+_unlock_cookie_base = unlock_cookie_name
+
+
+def unlock_cookie_name(share_id):
+    return "__Host-" + _unlock_cookie_base(share_id)
+
+
 HOST = _fx.HOST
 BASE_URL = _fx.BASE_URL
 artifact = _fx.artifact
@@ -106,13 +117,15 @@ def _unlock(client: TestClient, password: str = SECRET, **kwargs):
     return client.post(f"/p/{SHARE}/unlock", data=data, follow_redirects=False, **kwargs)
 
 
-def test_unlock_sets_a_path_scoped_epoch_bound_cookie(locked_client):
+def test_unlock_sets_a_host_prefixed_epoch_bound_cookie(locked_client):
     response = _unlock(locked_client)
     assert response.status_code == 303
     assert response.headers["location"] == f"/p/{SHARE}"
     cookie = unlock_cookie_name(SHARE)
     assert cookie in response.cookies
-    assert f"Path=/p/{SHARE}" in response.headers["set-cookie"]
+    set_cookie = response.headers["set-cookie"]
+    assert set_cookie.startswith("__Host-pub_unlock_")
+    assert "Path=/;" in set_cookie and "Secure" in set_cookie and "Domain" not in set_cookie
     assert locked_client.get(f"/p/{SHARE}").status_code == 200
 
 
@@ -299,7 +312,6 @@ def test_unlock_refuses_origin_null_even_with_a_valid_csrf_token(locked_client):
 
 @pytest.fixture
 def signed_in_reader(shared_app, seeded_app, artifacts_on, reader_state):
-    from app.artifacts.reader_auth import VIEWER_COOKIE
     from app.coordination.factory import reset_coordination_for_tests
     from src.artifacts.secrets import mint_viewer_cookie
 
