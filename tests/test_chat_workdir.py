@@ -292,7 +292,7 @@ def test_run_init_overwrites_claude_md_with_rendered_prompt(tmp_path: Path):
         return f"# Rendered for {email}"
 
     ws = _mgr_with_render(tmp_path, render).ensure_user_workdir("u@x")
-    assert (ws / "CLAUDE.md").read_text() == "# Rendered for u@x"
+    assert (ws / "CLAUDE.md").read_text().startswith("# Rendered for u@x")
     assert seen == ["u@x"]  # called with the user's email for RBAC context
 
 
@@ -310,12 +310,8 @@ def test_run_init_keeps_static_claude_md_when_render_raises(tmp_path: Path):
     assert (ws / "CLAUDE.md").read_text() == "default"
 
 
-def test_run_init_git_template_keeps_repo_claude_md_not_rendered(tmp_path: Path):
-    """Override mode: when an admin git initial-workspace template is active,
-    the repo's CLAUDE.md is authoritative (verbatim) — the Workspace Prompt
-    render must NOT overwrite it. Mirrors `agnes init`, which skips
-    /api/welcome in override mode. (The two are mutually exclusive by design.)
-    """
+def _override_mgr(tmp_path: Path, repo_claude_md: str) -> WorkdirManager:
+    """A manager in OVERRIDE MODE whose git template carries ``repo_claude_md``."""
     import io
     import zipfile
 
@@ -323,7 +319,7 @@ def test_run_init_git_template_keeps_repo_claude_md_not_rendered(tmp_path: Path)
 
     buf = io.BytesIO()
     with zipfile.ZipFile(buf, "w") as zf:
-        zf.writestr("CLAUDE.md", "# FROM GIT REPO")
+        zf.writestr("CLAUDE.md", repo_claude_md)
         zf.writestr(".claude/settings.json", "{}")
     zip_bytes = buf.getvalue()
 
@@ -335,7 +331,7 @@ def test_run_init_git_template_keeps_repo_claude_md_not_rendered(tmp_path: Path)
     (bundled / ".claude").mkdir()
     (bundled / ".claude" / "settings.json").write_text("{}")
 
-    mgr = WorkdirManager(
+    return WorkdirManager(
         data_dir=tmp_path / "data",
         repo=repo,
         bundled_template_dir=bundled,
@@ -351,8 +347,52 @@ def test_run_init_git_template_keeps_repo_claude_md_not_rendered(tmp_path: Path)
         fetch_template_zip=lambda: zip_bytes,
         render_workspace_prompt=lambda email: "RENDERED WORKSPACE PROMPT",  # must NOT win
     )
+
+
+def test_run_init_git_template_keeps_repo_claude_md_not_rendered(tmp_path: Path):
+    """Override mode: when an admin git initial-workspace template is active,
+    the repo's CLAUDE.md is authoritative (verbatim) — the Workspace Prompt
+    render must NOT overwrite it. Mirrors `agnes init`, which skips
+    /api/welcome in override mode. (The two are mutually exclusive by design.)
+    """
+    ws = _override_mgr(tmp_path, "# FROM GIT REPO").ensure_user_workdir("u@x")
+    text = (ws / "CLAUDE.md").read_text()
+    assert text.startswith("# FROM GIT REPO")
+    assert "RENDERED WORKSPACE PROMPT" not in text
+
+
+def test_run_init_git_template_gains_the_sources_contract_it_lacks(tmp_path: Path):
+    """An operator's CLAUDE.md that never mentions the ```sources block got
+    "Sources — none declared" under every answer with a table in it: the
+    renderer is platform chrome, the instruction lived only in text the
+    platform authors. The contract is appended after the operator's text."""
+    from app.chat.agent_profile import PROVENANCE_RAILS
+
+    ws = _override_mgr(tmp_path, "# FROM GIT REPO\n").ensure_user_workdir("u@x")
+    text = (ws / "CLAUDE.md").read_text()
+    assert text.startswith("# FROM GIT REPO")
+    assert text.endswith(PROVENANCE_RAILS)
+    assert text.count("```sources") == PROVENANCE_RAILS.count("```sources")
+
+
+def test_run_init_git_template_that_already_asks_for_sources_is_verbatim(tmp_path: Path):
+    """An operator who copied the section keeps exactly their own text — no
+    second copy of the contract."""
+    own = "# FROM GIT REPO\n\nEnd with:\n\n    ```sources\n    table: t\n    ```\n"
+    ws = _override_mgr(tmp_path, own).ensure_user_workdir("u@x")
+    assert (ws / "CLAUDE.md").read_text() == own
+
+
+def test_run_init_editor_prompt_without_sources_gains_the_contract(tmp_path: Path):
+    """Default mode with an admin's editor-mode prompt: the render replaces
+    the shipped template, and with it the ```sources section."""
+    from app.chat.agent_profile import PROVENANCE_RAILS
+
+    mgr = _mgr_with_render(tmp_path, lambda email: "# ADMIN PROMPT")
     ws = mgr.ensure_user_workdir("u@x")
-    assert (ws / "CLAUDE.md").read_text() == "# FROM GIT REPO"
+    text = (ws / "CLAUDE.md").read_text()
+    assert text.startswith("# ADMIN PROMPT")
+    assert text.endswith(PROVENANCE_RAILS)
 
 
 def test_regular_session_symlinks_scaffolds(workdir_mgr: WorkdirManager):

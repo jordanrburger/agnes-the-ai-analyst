@@ -1886,6 +1886,20 @@ def _build_workspace_archive(
     # convergence, and "server-managed" has to mean the same thing here.
     paths = {k: v for k, v in paths.items() if not k.startswith(f"{RULES_SUBDIR}/km_")}
     synthesized.update(_memory_rule_members(session, conn, owner))
+    if session is not None and _WORKSPACE_PROMPT_ARCNAME not in agent_members:
+        # Whatever the CLAUDE.md is — the render, or the template's own file
+        # shipped verbatim in override mode — it must ask for the ```sources
+        # block the chat renders, or every answer with a figure reads
+        # "Sources — none declared". Native parity: `WorkdirManager.run_init`.
+        from app.chat.agent_profile import ensure_provenance_rails
+
+        if claude_md is None and (template_md := paths.get(_WORKSPACE_PROMPT_ARCNAME)) is not None:
+            try:
+                claude_md = template_md.read_text(encoding="utf-8")
+            except (OSError, UnicodeDecodeError):
+                logger.warning("kai workspace: template CLAUDE.md unreadable", exc_info=True)
+        if claude_md:
+            claude_md = ensure_provenance_rails(claude_md)
     if claude_md:
         synthesized[_WORKSPACE_PROMPT_ARCNAME] = claude_md.encode("utf-8")
     settings_additions: dict[str, Any] = dict(hooks)
