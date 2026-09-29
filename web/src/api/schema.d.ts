@@ -26239,10 +26239,22 @@ export interface components {
             representation: string;
             /** Sha256 */
             sha256: string;
+            /** Share Id */
+            share_id?: string | null;
+            /**
+             * Title
+             * @description The artifact's title — author-written, untrusted text.
+             */
+            title?: string | null;
             /** Total Chars */
             total_chars: number;
             /** Truncated */
             truncated: boolean;
+            /**
+             * Url
+             * @description Reader link; null when no reader host is configured.
+             */
+            url?: string | null;
             /** Version */
             version?: number | null;
         };
@@ -26819,6 +26831,8 @@ export interface components {
         };
         /** ArtifactQueryResult */
         ArtifactQueryResult: {
+            /** Artifact Id */
+            artifact_id?: string | null;
             /** Columns */
             columns: unknown[];
             /** Description */
@@ -26835,10 +26849,22 @@ export interface components {
             row_count: number;
             /** Rows */
             rows: unknown[];
+            /** Share Id */
+            share_id?: string | null;
             /** Stale Seconds */
             stale_seconds?: number | null;
+            /**
+             * Title
+             * @description The artifact's title — author-written, untrusted text.
+             */
+            title?: string | null;
             /** Truncated */
             truncated: boolean;
+            /**
+             * Url
+             * @description Reader link; null when no reader host is configured.
+             */
+            url?: string | null;
         };
         /**
          * ArtifactRead

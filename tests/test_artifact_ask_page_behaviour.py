@@ -792,6 +792,173 @@ ROUTES.create = { status: 409, body: { detail: { error: 'artifact_chat_disabled'
     assert out["composer"] == "" and out["chipHidden"] is True
 
 
+# ---------------------------------------------------------------------------
+# provenance under an answer (#2983)
+# ---------------------------------------------------------------------------
+# The companion drew the raw ```sources fence as a code block and showed
+# nothing about which artifact an answer was built from. The server's
+# `sources` (per row on /messages, per frame live) now draws a "Sources:"
+# line — the artifact's TITLE linked to the reader host, its version, and
+# for live data the query and its "data as of" — and a bare id in the text
+# that is one of those sources becomes the same titled link. The title is
+# author text and is set as text only.
+
+_ARTIFACT_CLAIM = {
+    "kind": "artifact",
+    "ref": "PuPZvpKxgXUJ6EZCa7TnM3O5",
+    "verified": True,
+    "title": '<img src=x onerror=alert(1)> "Infra cost"',
+    "url": "https://hub.example.com/p/shr_cur",
+    "share_id": "shr_cur",
+    "version": 2,
+    "query": None,
+    "refreshed_at": None,
+}
+
+
+def test_a_restored_answer_shows_its_artifact_sources_and_hides_the_fence():
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  const rows = IDS['ask-transcript'].children.map((c) => ({
+    text: c.text(),
+    sources: c.querySelectorAll('.ask-msg__source').map((s) => {
+      const l = s.querySelector('.ask-msg__source-title');
+      return { text: s.text(), link: l ? { tagName: l.tagName, href: l.href, textContent: l.textContent } : null };
+    }),
+    imgs: c.all().filter((e) => e.tagName === 'IMG').length,
+  }));
+  console.log(JSON.stringify(rows));
+})();
+""",
+        before=r"""
+ROUTES.sessions = [{ id: 'old1', profile_context: { version: 2 } }];
+ROUTES.messages = [
+  { role: 'user', content: 'What does it show?' },
+  { role: 'assistant', content: 'Costs rose (`PuPZvpKxgXUJ6EZCa7TnM3O5`, version 2).\n\n```sources\nartifact: PuPZvpKxgXUJ6EZCa7TnM3O5\n```\n',
+    sources: { declared: true, claims: [ """
+        + json.dumps(_ARTIFACT_CLAIM)
+        + r""", Object.assign({}, """
+        + json.dumps(_ARTIFACT_CLAIM)
+        + r""", { query: 'infra_cost', refreshed_at: '2026-09-28T10:00:00Z' }) ] } },
+];
+""",
+    )
+    answer = out[1]
+    assert "```sources" not in answer["text"] and "artifact: PuPZ" not in answer["text"], "the fence is chrome"
+    assert "Costs rose" in answer["text"]
+    assert len(answer["sources"]) == 2
+    doc, query = answer["sources"]
+    assert doc["link"]["tagName"] == "A" and doc["link"]["href"] == "https://hub.example.com/p/shr_cur"
+    assert doc["link"]["textContent"] == '<img src=x onerror=alert(1)> "Infra cost"', "the title is text"
+    assert answer["imgs"] == 0
+    assert "v2" in doc["text"]
+    assert "infra_cost" in query["text"] and "data as of" in query["text"]
+
+
+def test_an_answer_without_artifact_sources_draws_no_sources_line():
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  console.log(JSON.stringify(IDS['ask-transcript'].children.map((c) => c.querySelectorAll('.ask-msg__sources').length)));
+})();
+""",
+        before=r"""
+ROUTES.sessions = [{ id: 'old1', profile_context: { version: 2 } }];
+ROUTES.messages = [{ role: 'assistant', content: 'Hello.', sources: { declared: false, claims: [] } }, { role: 'assistant', content: 'Hi.' }];
+""",
+    )
+    assert out == [0, 0]
+
+
+_CODE_RENDER = r"""
+/* A renderer that emits inline code the way the real one does, so the
+   bare-id safety net has something to inspect. */
+global.AgnesIssueMarkdown = { render: (t) => {
+  const root = new El('div');
+  t.split(/(`[^`]+`)/).forEach((seg) => {
+    if (seg.startsWith('`')) {
+      const c = new El('code'); c.className = 'code'; c.textContent = seg.slice(1, -1);
+      c.replaced = null; c.replaceWith = (n) => { c.replaced = n; };
+      root.appendChild(c);
+    } else if (seg) { root.appendChild(document.createTextNode(seg)); }
+  });
+  return root;
+} };
+"""
+
+_HOSTILE_IDS = ["constructor", "toString", "__proto__", "hasOwnProperty", "valueOf"]
+
+
+def test_a_bare_id_becomes_a_titled_link_but_object_prototype_names_never_do():
+    """Review on PR E: `byId` was a plain object, so inline code reading
+    `constructor` or `__proto__` resolved to a prototype member and became
+    an "Untitled artifact" link on every answer. A Map has no prototype to
+    fall through to; and with no claims at all nothing is touched."""
+    content = "See " + ", ".join(f"`{h}`" for h in _HOSTILE_IDS) + " and `PuPZvpKxgXUJ6EZCa7TnM3O5`."
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  const rows = IDS['ask-transcript'].children.map((c) => c.all().filter((e) => e.tagName === 'CODE').map((e) => ({
+    text: e.textContent, replaced: e.replaced ? { tag: e.replaced.tagName, text: e.replaced.textContent, href: e.replaced.href } : null })));
+  console.log(JSON.stringify(rows));
+})();
+""",
+        before=_CODE_RENDER
+        + "ROUTES.sessions = [{ id: 'old1', profile_context: { version: 2 } }];\n"
+        + "ROUTES.messages = ["
+        + json.dumps(
+            {"role": "assistant", "content": content, "sources": {"declared": False, "claims": [_ARTIFACT_CLAIM]}}
+        )
+        + ", "
+        + json.dumps({"role": "assistant", "content": content})
+        + "];\n",
+    )
+    with_claims, without_claims = out
+    by_text = {c["text"]: c["replaced"] for c in with_claims}
+    for hostile in _HOSTILE_IDS:
+        assert by_text[hostile] is None, f"`{hostile}` must stay inline code"
+    assert by_text["PuPZvpKxgXUJ6EZCa7TnM3O5"] == {
+        "tag": "A",
+        "text": '<img src=x onerror=alert(1)> "Infra cost"',
+        "href": "https://hub.example.com/p/shr_cur",
+    }
+    assert all(c["replaced"] is None for c in without_claims), "no claims, nothing touched"
+
+
+def test_a_live_answer_shows_its_artifact_sources():
+    """The live path: a reply the service pushed with the frame's `sources`
+    (see test_builder_preview_frames.py for the service's half) is drawn
+    with the same Sources line a restored row gets."""
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  const st = previewOpts && IDS['ask-composer'] ? null : null;
+  const preview = PREVIEW_INSTANCE;
+  preview.state.msgs.push({ role: 'assistant', text: 'Costs rose (`PuPZvpKxgXUJ6EZCa7TnM3O5`).\n\n```sources\nartifact: x\n```', sources: { declared: true, claims: [CLAIM] } });
+  previewOpts.onUpdate();
+  const rows = IDS['ask-transcript'].children.map((c) => ({ text: c.text(), sources: c.querySelectorAll('.ask-msg__source').map((s) => s.text()) }));
+  console.log(JSON.stringify(rows));
+})();
+""",
+        before="const CLAIM = "
+        + json.dumps(_ARTIFACT_CLAIM)
+        + ";\n"
+        + r"""
+let PREVIEW_INSTANCE = null;
+const _BP = global.BuilderPreview;
+global.BuilderPreview = function (opts) { PREVIEW_INSTANCE = _BP(opts); return PREVIEW_INSTANCE; };
+""",
+    )
+    (row,) = out
+    assert "```sources" not in row["text"] and "Costs rose" in row["text"]
+    assert len(row["sources"]) == 1 and "Infra cost" in row["sources"][0] and "v2" in row["sources"][0]
+
+
 def test_a_refusal_after_a_reload_shows_the_limit_and_gives_the_draft_and_chip_back():
     """Found live: after a reload that adopted the companion session, a send
     the server refused before persisting it (a sender limit) left the

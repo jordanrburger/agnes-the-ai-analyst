@@ -353,6 +353,115 @@
     });
   }
 
+  /* ---- provenance (#2983) ------------------------------------------ */
+
+  /* The answer without its wire-format trailers. The workspace prompt asks
+     the agent to end an answer with fenced ```sources / ```next_actions
+     blocks; /chat lifts both into chrome. This pane drew them as code
+     blocks. Same linear scan as chat.js's stripSourcesFence: the body is
+     found with indexOf, and an unterminated opener is not a block. */
+  var TRAILER_OPEN = /```(?:sources|next_actions)[ \t]*\r?\n/i;
+  function stripTrailers(markdown) {
+    var out = markdown || "";
+    for (;;) {
+      var open = TRAILER_OPEN.exec(out);
+      if (!open) break;
+      var bodyStart = open.index + open[0].length;
+      var close = out.indexOf("```", bodyStart);
+      if (close === -1) break;
+      out = out.slice(0, open.index) + out.slice(close + 3);
+    }
+    return out.trimEnd();
+  }
+
+  /* A reader-host link the server built, or "" — http(s) only. */
+  function artifactHref(url) {
+    return typeof url === "string" && /^https?:\/\//.test(url) ? url : "";
+  }
+
+  /* The artifact claims of one answer — SERVER-derived from the turn's own
+     artifact_read / artifact_query calls (app/chat/artifact_sources.py),
+     never from the model's text. */
+  function artifactClaims(sources) {
+    var claims = sources && Array.isArray(sources.claims) ? sources.claims : [];
+    return claims.filter(function (c) { return c && c.kind === "artifact"; });
+  }
+
+  function artifactName(c) {
+    var title = typeof c.title === "string" ? c.title.trim() : "";
+    return title || c.ref || "Untitled artifact";
+  }
+
+  function asOf(iso) {
+    var d = new Date(iso);
+    if (isNaN(d.getTime())) return iso;
+    return d.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+  }
+
+  /* "Sources: <title> v2 · query · data as of …" under an answer. Titles are
+     author text: textContent only. */
+  function sourcesLine(claims) {
+    var line = document.createElement("div");
+    line.className = "ask-msg__sources";
+    var label = document.createElement("span");
+    label.className = "ask-msg__sources-label";
+    label.textContent = "Sources:";
+    line.appendChild(label);
+    claims.forEach(function (c) {
+      var chip = document.createElement("span");
+      chip.className = "ask-msg__source";
+      var href = artifactHref(c.url);
+      var name = document.createElement(href ? "a" : "span");
+      name.className = "ask-msg__source-title";
+      if (href) { name.href = href; name.target = "_blank"; name.rel = "noopener"; }
+      name.textContent = artifactName(c);
+      chip.appendChild(name);
+      var bits = [];
+      if (typeof c.version === "number") bits.push("v" + c.version);
+      if (typeof c.query === "string" && c.query) bits.push(c.query);
+      if (typeof c.refreshed_at === "string" && c.refreshed_at) bits.push("data as of " + asOf(c.refreshed_at));
+      if (bits.length) {
+        var meta = document.createElement("span");
+        meta.className = "ask-msg__source-meta";
+        meta.textContent = " " + bits.join(" · ");
+        chip.appendChild(meta);
+      }
+      line.appendChild(chip);
+    });
+    return line;
+  }
+
+  /* The safety net for the answer text: a bare artifact id in inline code
+     that IS one of this answer's artifact sources becomes a link carrying
+     the title. Only those ids — no guessing — and never inside a code
+     block. */
+  function linkArtifactIds(root, claims) {
+    if (!claims.length) return;
+    /* A Map, never a plain object: inline code reading `constructor` or
+       `__proto__` would otherwise resolve to a prototype member and turn
+       into an "Untitled artifact" link on every answer. */
+    var byId = new Map();
+    claims.forEach(function (c) {
+      if (!artifactHref(c.url)) return;
+      if (c.ref) byId.set(c.ref, c);
+      if (typeof c.share_id === "string" && c.share_id) byId.set(c.share_id, c);
+    });
+    if (!byId.size) return;
+    var codes = root.querySelectorAll("code");
+    Array.prototype.forEach.call(codes, function (code) {
+      if (code.closest && code.closest("pre, a")) return;
+      var claim = byId.get((code.textContent || "").trim());
+      if (!claim) return;
+      var a = document.createElement("a");
+      a.className = "ask-msg__artifact-ref";
+      a.href = artifactHref(claim.url);
+      a.target = "_blank";
+      a.rel = "noopener";
+      a.textContent = artifactName(claim);
+      if (code.replaceWith) code.replaceWith(a);
+    });
+  }
+
   function bubble(m, index) {
     var row = document.createElement("div");
     row.className = "ask-msg" + (m.role === "user" ? " ask-msg--me" : "") + (m.busy ? " ask-msg--busy" : "");
@@ -392,8 +501,11 @@
     } else if (m.busy || m.note) {
       text.textContent = m.text || "";
     } else {
-      text.appendChild(window.AgnesIssueMarkdown.render(m.text || ""));
+      var claims = artifactClaims(m.sources);
+      text.appendChild(window.AgnesIssueMarkdown.render(stripTrailers(m.text || "")));
+      linkArtifactIds(text, claims);
       revealLinks(text);
+      if (claims.length) text.appendChild(sourcesLine(claims));
     }
     row.appendChild(text);
     return row;
@@ -748,7 +860,9 @@
           msgs.forEach(function (m) {
             var text = String((m && m.content) || "");
             if (!text || (m.role !== "user" && m.role !== "assistant")) return;
-            rows_.push(m.role === "user" ? restoredUserRow(text) : { role: m.role, text: text });
+            /* An assistant row carries the server's provenance (`sources`),
+               the same field the live frame has. */
+            rows_.push(m.role === "user" ? restoredUserRow(text) : { role: m.role, text: text, sources: m.sources || null });
           });
           restored = rows_;
           preview.adopt({ id: row.id });

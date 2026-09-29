@@ -611,3 +611,60 @@ def test_next_offset_is_computed_on_the_original_text_not_on_the_fenced_page():
     assert page["content"] == text[10:40]
     assert page["next_offset"] == 40
     assert page["next_offset"] < 10 + len(agent_access.fence_untrusted(page["content"]))
+
+
+# ---------------------------------------------------------------------------
+# the artifact's identity rides every read (#2983)
+# ---------------------------------------------------------------------------
+# An agent handed only an id cited the artifact as that id in inline code.
+# Both reads now carry the title and the reader link, so the model can write
+# `[title](url)` and the chat can show what was read — the title as author
+# data (`untrusted` covers it), the URL server-built from the share id.
+
+
+@pytest.fixture
+def reader_host(monkeypatch):
+    monkeypatch.setattr(
+        "app.instance_config.artifacts_config",
+        lambda: {"host": "artifacts.example.com", "external_access": "allow"},
+    )
+
+
+def test_read_content_names_the_artifact_and_links_it(reader_host):
+    svc = FakeService(export=("a.md", "text/markdown", "Hello", SOURCE_ORIGINAL))
+    artifact = _artifact(title="Infra cost, last 6 months", share_id="shr_1", head_version=2)
+
+    result = agent_access.read_content(svc, artifact, "read", version=None)
+
+    assert result["title"] == "Infra cost, last 6 months"
+    assert result["share_id"] == "shr_1"
+    assert result["url"] == "https://artifacts.example.com/p/shr_1"
+    assert result["version"] == 2
+
+
+def test_read_query_names_the_artifact_and_links_it(reader_host, monkeypatch):
+    monkeypatch.setattr("src.artifacts.audience.require_audience", lambda artifact, **kwargs: None)
+    artifact = _artifact(title="Infra cost, last 6 months", share_id="shr_1")
+    live = FakeLive()
+    live.snapshots["revenue"] = _row()
+
+    result = agent_access.read_query(artifact, "revenue", level="read", viewer={"id": "u1"}, live=live)
+
+    assert result["artifact_id"] == "art-1"
+    assert result["title"] == "Infra cost, last 6 months"
+    assert result["share_id"] == "shr_1"
+    assert result["url"] == "https://artifacts.example.com/p/shr_1"
+
+
+def test_the_link_is_absent_without_a_reader_host(monkeypatch):
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: {"host": ""})
+    svc = FakeService(export=("a.md", "text/markdown", "Hello", SOURCE_ORIGINAL))
+
+    result = agent_access.read_content(svc, _artifact(title="T", share_id="shr_1"), "read", version=1)
+
+    assert result["title"] == "T" and result["url"] is None
+
+
+def test_the_notices_say_the_title_is_the_authors_too():
+    assert "title" in agent_access.UNTRUSTED_CONTENT_NOTICE
+    assert "title" in agent_access.UNTRUSTED_QUERY_NOTICE
