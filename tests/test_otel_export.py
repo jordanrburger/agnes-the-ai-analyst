@@ -104,7 +104,7 @@ def runtime_otel(monkeypatch):
     """The production pipeline (endpoint-gated sampler, per-batch resolving
     exporter) with the collector settings and the OTLP exporter swapped for
     test doubles, and the global API provider left untouched."""
-    settings = {"endpoint": "", "headers": ""}
+    settings = {"endpoint": "", "headers": None}
     factory = _RecordingExporterFactory()
     otel.shutdown_otel()
     for var in (otel.ENDPOINT_VAR, otel.TRACES_ENDPOINT_VAR, otel.HEADERS_VAR):
@@ -1175,3 +1175,98 @@ def test_a_batch_goes_to_the_target_resolved_for_it():
     second.join(5)
     assert [endpoint for _, endpoint, _ in factory.built] == ["https://old.example", "https://new.example"]
     assert exporter._target.endpoint == "https://new.example"
+
+
+@pytest.fixture
+def fast_backoff(monkeypatch):
+    from src.observability import otel_export
+
+    monkeypatch.setattr(otel_export.random, "uniform", lambda a, b: 0.001)
+
+
+def _guarded_exporter_answering(monkeypatch, answers):
+    import httpx
+
+    calls = []
+
+    def handler(request):
+        calls.append(request)
+        answer = answers[min(len(calls), len(answers)) - 1]
+        if isinstance(answer, Exception):
+            raise answer
+        return httpx.Response(answer)
+
+    _mock_guarded_client(monkeypatch, handler)
+    exporter = otel._otlp_trace_exporter(otel.ExportTarget("instance", "https://collector.example"))
+    return exporter, calls
+
+
+def test_a_transient_collector_failure_is_retried(monkeypatch, fast_backoff):
+    import httpx
+    from opentelemetry.sdk.trace.export import SpanExportResult
+
+    exporter, calls = _guarded_exporter_answering(monkeypatch, [503, 429, httpx.ConnectError("refused"), 408, 200])
+    try:
+        assert exporter.export(_one_span()) == SpanExportResult.SUCCESS
+    finally:
+        exporter.shutdown()
+    assert len(calls) == 5
+
+
+@pytest.mark.parametrize("status", [400, 401, 403, 404])
+def test_a_permanent_collector_refusal_is_not_retried(monkeypatch, fast_backoff, status):
+    from opentelemetry.sdk.trace.export import SpanExportResult
+
+    exporter, calls = _guarded_exporter_answering(monkeypatch, [status, 200])
+    try:
+        assert exporter.export(_one_span()) == SpanExportResult.FAILURE
+    finally:
+        exporter.shutdown()
+    assert len(calls) == 1
+
+
+def test_retries_stop_at_the_attempt_cap(monkeypatch, fast_backoff):
+    from opentelemetry.sdk.trace.export import SpanExportResult
+
+    from src.observability import otel_export
+
+    exporter, calls = _guarded_exporter_answering(monkeypatch, [503])
+    try:
+        assert exporter.export(_one_span()) == SpanExportResult.FAILURE
+    finally:
+        exporter.shutdown()
+    assert len(calls) == otel_export._MAX_ATTEMPTS
+
+
+def test_retries_stop_when_the_export_timeout_runs_out(monkeypatch):
+    from opentelemetry.sdk.trace.export import SpanExportResult
+
+    exporter, calls = _guarded_exporter_answering(monkeypatch, [503])
+    exporter._timeout_seconds = 0.5
+    try:
+        assert exporter.export(_one_span()) == SpanExportResult.FAILURE
+    finally:
+        exporter.shutdown()
+    assert len(calls) == 1
+
+
+def test_a_blank_vault_row_pauses_export(runtime_otel):
+    runtime_otel[0]["endpoint"] = "https://collector.example"
+    runtime_otel[0]["headers"] = "   "
+    assert otel.collector() is None
+
+
+@pytest.mark.parametrize("endpoint", ["http://new-collector.example", "https://[invalid", None])
+def test_a_refused_or_unreadable_instance_endpoint_never_falls_back_to_the_environment(
+    runtime_otel, monkeypatch, endpoint
+):
+    settings, factory = runtime_otel
+    monkeypatch.setenv(otel.ENDPOINT_VAR, "https://env-collector.example")
+    monkeypatch.setenv(otel.HEADERS_VAR, "Authorization=from-env")
+    settings["endpoint"] = endpoint
+    assert otel.export_target() is None
+    assert otel.collector() is None
+    assert not otel.is_enabled()
+    assert not _open_and_close()
+    _flush()
+    assert factory.built == []

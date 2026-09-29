@@ -18,7 +18,9 @@ reaches a running process without a restart:
 from __future__ import annotations
 
 import logging
+import random
 import threading
+import time
 from collections.abc import Callable, Hashable, Sequence
 from typing import Any
 
@@ -106,45 +108,74 @@ class ConfiguredSpanExporter(SpanExporter):
             self._retire()
 
 
+#: Retryable per the OTLP/HTTP spec and the SDK's own exporter: request
+#: timeout, throttling, and every server-side error.
+_RETRYABLE_STATUS = frozenset({408, 429})
+_MAX_ATTEMPTS = 6
+
+
 class GuardedOtlpSpanExporter(SpanExporter):
     """OTLP/HTTP protobuf to a collector an admin set, through the SSRF-safe
     client: https only, public addresses only, the connection pinned to the
-    address it validated, no redirects. A failure is logged by exception
-    class or status code, never by message, so a header value the client
-    refuses is never quoted."""
+    address it validated, no redirects. A transient failure (a transport
+    error, 408, 429 or 5xx) is retried with exponential backoff until the
+    export timeout runs out, like the SDK's own exporter; a refusal by the
+    egress guard never is. A failure is logged by exception class or status
+    code, never by message, so a header value the client refuses is never
+    quoted."""
 
     def __init__(self, url: str, headers: dict[str, str], timeout_seconds: float) -> None:
         from src.net.ssrf_safe_client import build_client
 
         self._url = url
         self._headers = {**headers, "Content-Type": "application/x-protobuf"}
+        self._timeout_seconds = timeout_seconds
         self._client = build_client(timeout=timeout_seconds, https_only=True, follow_redirects=False)
+        self._shutdown = threading.Event()
 
     def export(self, spans: Sequence[Any]) -> SpanExportResult:
+        import httpx
         from opentelemetry.exporter.otlp.proto.common.trace_encoder import encode_spans
 
         from src.net.ssrf_safe_client import SSRFRejected
 
         body = encode_spans(spans).SerializePartialToString()
-        try:
-            response = self._client.post(self._url, content=body, headers=self._headers)
-        except SSRFRejected as exc:
-            logger.warning(
-                "otel: the egress guard refused the collector (%s); dropped %d span(s)", exc.reason, len(spans)
-            )
-            return SpanExportResult.FAILURE
-        except Exception as exc:  # noqa: BLE001 - see the class docstring
-            logger.warning("otel: exporting %d span(s) failed: %s", len(spans), type(exc).__name__)
-            return SpanExportResult.FAILURE
-        if 200 <= response.status_code < 300:
-            return SpanExportResult.SUCCESS
-        logger.warning("otel: the collector answered %s for %d span(s)", response.status_code, len(spans))
+        deadline = time.monotonic() + self._timeout_seconds
+        failure = ""
+        for attempt in range(_MAX_ATTEMPTS):
+            remaining = deadline - time.monotonic()
+            if remaining <= 0 or self._shutdown.is_set():
+                break
+            try:
+                response = self._client.post(self._url, content=body, headers=self._headers, timeout=remaining)
+            except SSRFRejected as exc:
+                logger.warning(
+                    "otel: the egress guard refused the collector (%s); dropped %d span(s)", exc.reason, len(spans)
+                )
+                return SpanExportResult.FAILURE
+            except httpx.TransportError as exc:
+                failure = type(exc).__name__
+            except Exception as exc:  # noqa: BLE001 - see the class docstring
+                logger.warning("otel: exporting %d span(s) failed: %s", len(spans), type(exc).__name__)
+                return SpanExportResult.FAILURE
+            else:
+                status = response.status_code
+                if 200 <= status < 300:
+                    return SpanExportResult.SUCCESS
+                failure = str(status)
+                if status not in _RETRYABLE_STATUS and not 500 <= status <= 599:
+                    break
+            backoff = 2**attempt * random.uniform(0.8, 1.2)
+            if backoff >= deadline - time.monotonic() or self._shutdown.wait(backoff):
+                break
+        logger.warning("otel: exporting %d span(s) failed: %s", len(spans), failure or "timed out")
         return SpanExportResult.FAILURE
 
     def force_flush(self, timeout_millis: int = 30000) -> bool:
         return True
 
     def shutdown(self) -> None:
+        self._shutdown.set()
         self._client.close()
 
 

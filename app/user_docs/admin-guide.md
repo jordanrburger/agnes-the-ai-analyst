@@ -178,8 +178,10 @@ restarts`.
 To send the instance's traces (model calls, agent turns) to your own
 OpenTelemetry collector, enter its address under **Trace export (OTLP)**
 and store the collector's credential with `agnes admin telemetry
-otlp-headers set`. Both take effect within seconds, without a restart;
-clearing the address stops the export.
+otlp-headers set`. Both take effect within seconds, without a restart.
+Clearing the address stops the export, unless the server was set up with
+the older `OTEL_EXPORTER_OTLP_*` variables: the export then returns to
+their collector.
 
 Several features are off until you turn them on here, for example row and
 column access policies, conversation analysis and some content pages. If a

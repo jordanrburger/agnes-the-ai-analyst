@@ -954,7 +954,9 @@ process's own spans but which is no base for the engine relay below) with
 `OTEL_EXPORTER_OTLP_HEADERS`. Once the endpoint is set in the instance, its
 headers come from the vault only; a credential from the environment is never
 sent to an endpoint set in the instance, and a missing vault row is not
-papered over by one. A process running on the fallback logs a one-time
+papered over by one. An endpoint set in the instance that is refused (not
+https, say) or cannot be read stops the export; it never hands it back to
+the environment. A process running on the fallback logs a one-time
 warning. The fallback will be removed, so move an instance off it:
 
 1. Set the headers: `agnes admin telemetry otlp-headers set`.
@@ -971,8 +973,11 @@ state); they reach a running VM only through a recreate. The module also
 writes `AGNES_DEPLOYMENT_ENV` for every VM (the VM's name unless
 `deployment_env` says otherwise). Its `otlp_capture_content` boolean no
 longer enables content export on its own. The SDK's transport settings
-(`OTEL_EXPORTER_OTLP_TIMEOUT`, `_COMPRESSION`, `_CERTIFICATE`) apply on both
-paths.
+(`OTEL_EXPORTER_OTLP_TIMEOUT`, `_COMPRESSION`, `_CERTIFICATE`) apply to the
+fallback only. An instance-set collector is sent uncompressed protobuf with
+the SDK's default 10-second export timeout, verified against the system CA
+bundle, and a transient failure (a transport error, 408, 429 or 5xx) is
+retried with exponential backoff within that timeout, as the SDK does.
 
 ### What is exported
 

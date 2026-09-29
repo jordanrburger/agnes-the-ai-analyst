@@ -163,7 +163,9 @@ def _warn_once(key: str, message: str, *args: Any) -> None:
     logger.warning(message, *args)
 
 
-def _config_endpoint() -> str:
+def _config_endpoint() -> str | None:
+    """``observability.otlp.endpoint`` as written (``""`` when unset), or
+    ``None`` when the config cannot be read."""
     try:
         from app.instance_config import get_value
 
@@ -172,13 +174,20 @@ def _config_endpoint() -> str:
         _warn_once(
             "endpoint_unreadable", "otel: could not read %s; trace export is off", ".".join(ENDPOINT_CONFIG_PATH)
         )
-        return ""
+        return None
 
 
-def _vault_headers() -> str:
+def _vault_headers() -> str | None:
+    """The ``otlp/headers`` row, or ``None`` when there is none. Raises when a
+    row exists but does not decrypt: the repository answers that with ``None``
+    too, and it must not read as "no credential configured"."""
     from src.repositories import system_secrets_repo
 
-    return system_secrets_repo().get(HEADERS_SECRET_NAME) or ""
+    repo = system_secrets_repo()
+    value = repo.get(HEADERS_SECRET_NAME)
+    if value is None and repo.has(HEADERS_SECRET_NAME):
+        raise RuntimeError("the vault row does not decrypt")
+    return value
 
 
 def endpoint_refusal(url: str) -> str | None:
@@ -201,22 +210,32 @@ def endpoint_refusal(url: str) -> str | None:
     return None
 
 
-def configured_endpoint() -> str | None:
-    """The instance's collector BASE URL (``/v1/<signal>`` is appended per
-    signal), or ``None`` when it is unset or refused by :func:`endpoint_refusal`."""
-    raw = _config_endpoint().strip().rstrip("/")
+def _instance_endpoint() -> tuple[bool, str | None]:
+    """``(set, endpoint)``. ``set`` when the instance names an endpoint or its
+    config cannot be read, which rules out the environment fallback either
+    way; ``endpoint`` only when that endpoint passes :func:`endpoint_refusal`."""
+    raw = _config_endpoint()
+    if raw is None:
+        return True, None
+    raw = raw.strip().rstrip("/")
     if not raw:
-        return None
+        return False, None
     if endpoint_refusal(raw) is not None:
         _warn_once("endpoint_invalid", "otel: %s is refused; trace export is off", ".".join(ENDPOINT_CONFIG_PATH))
-        return None
-    return raw
+        return True, None
+    return True, raw
+
+
+def configured_endpoint() -> str | None:
+    """The instance's collector BASE URL (``/v1/<signal>`` is appended per
+    signal), or ``None`` when it is unset, unreadable or refused."""
+    return _instance_endpoint()[1]
 
 
 def configured_headers() -> dict[str, str] | None:
     """The collector's auth headers from the vault: ``{}`` when there is no
-    row, ``None`` when a row exists but cannot be read or is not a safe
-    header set. ``None`` stops the export rather than sending it without the
+    row, ``None`` when a row exists but cannot be read, holds no header, or
+    is not a safe header set. ``None`` stops the export rather than sending it without the
     credential the operator configured. Never raises."""
     try:
         raw = _vault_headers()
@@ -225,7 +244,7 @@ def configured_headers() -> dict[str, str] | None:
             "headers_unreadable", "otel: could not read the %s vault row; trace export is paused", HEADERS_SECRET_NAME
         )
         return None
-    if not raw.strip():
+    if raw is None:
         return {}
     from src.artifacts.usage_telemetry import InvalidHeaders, validate_headers
 
@@ -273,12 +292,15 @@ def _warn_environment_fallback() -> None:
 
 def endpoint_configured() -> bool:
     """Whether this process's exporter has somewhere to send: the instance's
-    endpoint, else the environment's base or per-signal traces endpoint."""
-    return configured_endpoint() is not None or _environment_configured()
+    endpoint when it names one, else the environment's base or per-signal
+    traces endpoint."""
+    is_set, endpoint = _instance_endpoint()
+    if is_set:
+        return endpoint is not None
+    return _environment_configured()
 
 
-def _instance_target() -> ExportTarget | None:
-    endpoint = configured_endpoint()
+def _instance_target(endpoint: str | None) -> ExportTarget | None:
     if endpoint is None:
         return None
     headers = configured_headers()
@@ -289,9 +311,12 @@ def _instance_target() -> ExportTarget | None:
 
 def export_target() -> ExportTarget | None:
     """This process's export target, read per batch. The instance endpoint
-    wins over the environment, and its headers come from the vault only."""
-    if configured_endpoint() is not None:
-        return _instance_target()
+    wins over the environment, and its headers come from the vault only. An
+    instance endpoint that is refused or unreadable stops the export; it
+    never hands it back to the environment."""
+    is_set, endpoint = _instance_endpoint()
+    if is_set:
+        return _instance_target(endpoint)
     if _environment_configured():
         _warn_environment_fallback()
         return ExportTarget("environment")
@@ -322,8 +347,9 @@ def collector() -> ExportTarget | None:
     ``/v1/metrics`` or ``/v1/logs``, so it is not a collector in this sense.
     Read per call, and the ``kai_otlp`` ticket is minted from it, so a
     ticket can never exist for a route that would answer 503."""
-    if configured_endpoint() is not None:
-        return _instance_target()
+    is_set, endpoint = _instance_endpoint()
+    if is_set:
+        return _instance_target(endpoint)
     env_endpoint = os.environ.get(ENDPOINT_VAR, "").strip().rstrip("/")
     if not env_endpoint:
         return None

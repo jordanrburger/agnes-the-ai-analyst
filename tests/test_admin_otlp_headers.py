@@ -63,6 +63,20 @@ def test_delete_clears(seeded_app, monkeypatch):
     assert otel.collector() == otel.ExportTarget("instance", "https://collector.example")
 
 
+def test_a_row_that_no_longer_decrypts_pauses_export(seeded_app, monkeypatch):
+    """A rotated or wrong ``AGNES_VAULT_KEY`` makes the repository answer
+    ``None`` for a row that exists; that must not read as "no credential"."""
+    monkeypatch.setattr(otel, "_config_endpoint", lambda: "https://collector.example")
+    admin = _auth(seeded_app["admin_token"])
+    assert seeded_app["client"].put(PATH, headers=admin, json={"value": "Authorization=tok"}).status_code == 204
+    assert otel.collector() is not None
+
+    monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+    _reset_ephemeral_key_for_tests()
+    assert seeded_app["client"].get(PATH, headers=admin).json() == {"has_value": True}
+    assert otel.collector() is None
+
+
 def test_an_empty_value_is_refused(seeded_app):
     r = seeded_app["client"].put(PATH, headers=_auth(seeded_app["admin_token"]), json={"value": "  "})
     assert r.status_code == 400
