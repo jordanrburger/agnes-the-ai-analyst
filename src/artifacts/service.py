@@ -86,6 +86,7 @@ from src.artifacts.secrets import hash_secret, new_signing_key, password_active
 from src.artifacts.selectors import (
     MAX_REPLIES_PER_THREAD,
     MAX_THREAD_BYTES,
+    Selector,
     anchor_present,
     parse_selector,
     text_of_html,
@@ -311,6 +312,30 @@ def reader_urls_for(artifact: dict, config: dict) -> dict:
     }
 
 
+def comment_url_for(artifact: dict, config: dict, thread_id: str) -> str | None:
+    """The most direct link to one comment thread that actually resolves:
+    the HEAD's review page, focused on the thread (``review.js`` honours the
+    ``#rv-thread-<id>`` fragment once the threads have loaded; every thread
+    is listed there, an older version's badged with its number). Empty for
+    the same reason :func:`reader_urls_for` is.
+
+    Deliberately NOT ``?v=<the thread's version>``: the review page's
+    composer posts to the head whatever version its frame shows, so a link
+    that opened an older version would have readers comment on a version
+    they were not looking at. And the head's page is the one that outlives
+    a deletion — a version the thread names may be deleted later (only open
+    passage comments pin one); a stale ``?v=N`` link is redirected there.
+
+    A write's result carries it so the chat agent can say WHERE the comment
+    landed — "thread pct_…, status open" sent a reader looking on the wrong
+    document (#2983).
+    """
+    base = reader_urls_for(artifact, config).get("url")
+    if not base or not thread_id:
+        return None
+    return f"{base}/review#rv-thread-{thread_id}"
+
+
 def _md5(data: bytes) -> str:
     """Content md5 for the object store's own integrity metadata (not a
     security digest — ``html_sha256`` is the one that attests content)."""
@@ -409,7 +434,8 @@ class ArtifactsService:
     # ------------------------------------------------------------------
     # content
     # ------------------------------------------------------------------
-    def _build(self, content: Any, title: str | None) -> tuple[BuiltDocument, bytes | None, str | None]:
+    @classmethod
+    def _build(cls, content: Any, title: str | None) -> tuple[BuiltDocument, bytes | None, str | None]:
         """``(document, source bytes, source object name)`` from the input.
 
         Exactly one of ``html`` / ``markdown``. HTML published WITHOUT a
@@ -418,28 +444,134 @@ class ArtifactsService:
         storage of every HTML artifact to hold the same 30 MiB twice —
         :meth:`read_source` serves ``index.html`` for that case instead.
         """
-        if not isinstance(content, dict):
-            raise InvalidContent("content must be an object with either 'html' or 'markdown'")
-        has_html, has_markdown = "html" in content, "markdown" in content
-        if has_html == has_markdown:
-            raise InvalidContent("send exactly one of html or markdown")
+        kind = cls._content_kind(content)
         try:
-            if has_html:
-                html = content["html"]
-                if not isinstance(html, str) or not html.strip():
-                    raise InvalidContent("html must be a non-empty string")
-                document = build_from_html(html, title)
+            if kind == "html":
+                document = build_from_html(content["html"], title)
                 source = content.get("markdown_source")
                 if isinstance(source, str) and source.strip():
                     return document, source.encode("utf-8"), "source.md"
                 return document, None, None
             markdown = content["markdown"]
-            if not isinstance(markdown, str) or not markdown.strip():
-                raise InvalidContent("markdown must be a non-empty string")
             document = build_from_markdown(markdown, title)
             return document, markdown.encode("utf-8"), "source.md"
         except BuildError as exc:
             raise BuildFailed(str(exc)) from exc
+
+    @staticmethod
+    def _content_kind(content: Any) -> str:
+        """``"html"`` or ``"markdown"`` — the shape rule :meth:`_build` and
+        the dry run share: exactly one of the two, a non-empty string."""
+        if not isinstance(content, dict):
+            raise InvalidContent("content must be an object with either 'html' or 'markdown'")
+        has_html, has_markdown = "html" in content, "markdown" in content
+        if has_html == has_markdown:
+            raise InvalidContent("send exactly one of html or markdown")
+        key = "html" if has_html else "markdown"
+        value = content[key]
+        if not isinstance(value, str) or not value.strip():
+            raise InvalidContent(f"{key} must be a non-empty string")
+        return key
+
+    # ------------------------------------------------------------------
+    # dry runs — the input checks a write applies, with no side effect
+    # ------------------------------------------------------------------
+    # ONE validator, TWO callers: the write path runs these first, and the
+    # chat approval card (``app/chat/approval_preview.py``) runs the same
+    # ones on the effective payload at preview time, so the card refuses
+    # exactly what the write would and the two cannot drift. Only the
+    # checks that need no artifact live here — authority, the version's
+    # existence, the anchor's presence and the quotas are still the write's.
+
+    @classmethod
+    def validate_comment_input(
+        cls, *, body: Any, selector: dict | None, version_number: int | None, title: Any
+    ) -> dict:
+        """The input checks of :meth:`create_comment`: a passage comment's
+        body cap and selector, a document comment's byte cap, NUL rule and
+        title. Raises the ``ArtifactError`` the write would; returns the
+        NORMALISED effective input as the write stores it — ``{"body",
+        "title", "selector"}`` (the title whitespace-collapsed, the selector
+        as its stored dict) — which is what the approval card shows."""
+        if selector is not None:
+            if version_number is None:
+                raise InvalidContent("a passage comment needs the version it quotes")
+            cls._check_body(body, "comment")
+            return {"body": body, "title": None, "selector": cls._parse_selector_or_refuse(selector).to_dict()}
+        return {"body": cls._check_document_body(body), "title": cls._check_comment_title(title), "selector": None}
+
+    @classmethod
+    def validate_reply_input(cls, *, body: Any) -> None:
+        """The input check of :meth:`reply` (the per-thread caps need the thread)."""
+        cls._check_body(body, "reply")
+
+    @classmethod
+    def validate_version_input(
+        cls,
+        *,
+        title: Any,
+        note: Any,
+        summary: Any,
+        keywords: Any,
+        content: Any,
+        queries: Any = None,
+        remote_allowed: bool = False,
+        require_head: bool = False,
+        base_version: int | None = None,
+        latest_version: int | None = None,
+        design_system_ref: Any = None,
+        design_systems: Any = None,
+    ) -> dict:
+        """The input checks of :meth:`submit_version`: title, note, the
+        content's shape, the summary / keyword normalisers, the FULL
+        live-data bundle validation (``validate_manifest`` — structure, SQL
+        rules, remote-table rule against the catalog; ``remote_allowed`` is
+        the artifact's setting), and the ``require_head`` rule against the
+        ``latest_version`` the caller knows (the write re-checks it inside
+        its transaction, where it is authoritative). Raises the
+        ``ArtifactError`` the write would; returns the NORMALISED effective
+        input as the write stores it — ``{"summary", "keywords", "queries":
+        Manifest | None, "built": (document, source bytes, source name)}`` —
+        which is what the approval card shows and what the write then
+        stores. (The design system, ``base_version``'s existence and the
+        inherited bundle are checked against the artifact by the write.)"""
+        cls._check_title(title)
+        cls._check_note(note)
+        cls._check_design_system_ref(design_system_ref, design_systems)
+        if require_head and base_version is not None and latest_version is not None:
+            cls._refuse_stale_base(int(base_version), int(latest_version))
+        return {
+            "summary": normalize_summary(summary),
+            "keywords": normalize_keywords(keywords),
+            "queries": cls._validate_queries(queries, remote_allowed=remote_allowed),
+            # The document as the write stores it: the built page (its
+            # title cleaned by the builder), the retained source, its name.
+            "built": cls._build(content, title),
+        }
+
+    @staticmethod
+    def _refuse_stale_base(base_version: int, newest: int) -> None:
+        """The ``require_head`` refusal, in ONE place for the dry run and the
+        write's transactional check."""
+        if newest > base_version:
+            raise BaseNotHead(
+                f"base_version v{base_version} is no longer the latest: v{newest} was published meanwhile",
+                hint="re-read the current head, re-apply your change on it and publish against that version",
+                extra={"head_version": newest, "base_version": base_version},
+            )
+
+    def _latest_version_number(self, artifact_id: str) -> int | None:
+        """The newest live or in-flight version number — the pre-transaction
+        view a dry run can check ``require_head`` against."""
+        numbers = [int(v["number"]) for v in self.repo.list_versions(artifact_id, states=("live", "reserved"))]
+        return max(numbers) if numbers else None
+
+    @staticmethod
+    def _parse_selector_or_refuse(selector: Any) -> Selector:
+        try:
+            return parse_selector(selector)
+        except ValueError as exc:
+            raise InvalidContent(str(exc)) from exc
 
     def _write_version(
         self,
@@ -507,12 +639,8 @@ class ArtifactsService:
                 # publish has either committed (its row is visible, live or
                 # still reserved) or waits behind this transaction.
                 newest = self.repo.newest_version_number(conn, artifact_id, states=("live", "reserved"))
-                if newest is not None and newest > int(base_version):
-                    raise BaseNotHead(
-                        f"base_version v{base_version} is no longer the latest: v{newest} was published meanwhile",
-                        hint="re-read the current head, re-apply your change on it and publish against that version",
-                        extra={"head_version": newest, "base_version": int(base_version)},
-                    )
+                if newest is not None:
+                    self._refuse_stale_base(int(base_version), newest)
             html_key = f"artifacts/{artifact_id}/v{number}/index.html"
             source_key = f"artifacts/{artifact_id}/v{number}/{source_name}" if source_name else None
             queries_key = f"artifacts/{artifact_id}/v{number}/queries.json" if queries else None
@@ -788,16 +916,29 @@ class ArtifactsService:
                 "only an Editor publishes versions of this artifact",
                 hint="send a document comment instead (it may carry your complete suggested text)",
             )
-        self._require_design_system(design_system_ref)
-        self._check_title(title)
-        self._check_note(note)
-        summary, keywords = normalize_summary(summary), normalize_keywords(keywords)
+        checked = self.validate_version_input(
+            title=title,
+            note=note,
+            summary=summary,
+            keywords=keywords,
+            content=content,
+            queries=queries,
+            remote_allowed=bool(artifact.get("remote_allowed")),
+            require_head=require_head,
+            base_version=base_version,
+            latest_version=self._latest_version_number(artifact_id) if require_head else None,
+            design_system_ref=design_system_ref,
+            # Resolved only when there is a reference to check: the repo is
+            # Postgres-only, and a version without a design system must
+            # publish on a DuckDB-backed instance as it always has.
+            design_systems=self.design_systems if design_system_ref is not None else None,
+        )
         # ONE read of the base row: the row that passed validation is the row
         # whose bundle is inherited below. A second lookup could miss a
         # non-head base deleted in between and take that for "no bundle".
         base = self._check_base_version(artifact_id, base_version)
-        built = self._build(content, title)
-        manifest = self._validate_queries(queries, remote_allowed=bool(artifact.get("remote_allowed")))
+        built = checked["built"]
+        manifest = checked["queries"]
         if manifest is None:
             manifest = self._inherited_queries(base)
         # An explicit title renames the artifact too — the same Editor could
@@ -813,8 +954,8 @@ class ArtifactsService:
             design_system_ref=design_system_ref,
             state="live",
             queries=manifest,
-            summary=summary,
-            keywords=keywords,
+            summary=checked["summary"],
+            keywords=checked["keywords"],
             rename_to=title.strip() if title is not None else None,
             require_head=require_head,
         )
@@ -1489,14 +1630,17 @@ class ArtifactsService:
         try:
             manifest = parse_manifest(json.loads(text))
         except ValueError as exc:
-            raise ArtifactError("invalid_queries", 422, f"v{number}'s queries.json could not be read", hint=hint) from exc
+            raise ArtifactError(
+                "invalid_queries", 422, f"v{number}'s queries.json could not be read", hint=hint
+            ) from exc
         if not manifest:
             raise ArtifactError(
                 "invalid_queries", 422, f"v{number}'s queries.json is recorded but declares no queries", hint=hint
             )
         return manifest
 
-    def _validate_queries(self, queries: Any, *, remote_allowed: bool) -> Manifest | None:
+    @staticmethod
+    def _validate_queries(queries: Any, *, remote_allowed: bool) -> Manifest | None:
         """Validate a bundle's ``queries.json``, or ``None`` when it has none.
 
         ``None`` and ``[]`` are different: no manifest at all means "as the
@@ -1652,15 +1796,11 @@ class ArtifactsService:
         user_id = self._user_id(actor, required=False)
         if not user_id:
             raise InsufficientLevel("commenting needs a signed-in reader")
+        checked = self.validate_comment_input(body=body, selector=selector, version_number=version_number, title=title)
         if selector is not None:
-            if version_number is None:
-                raise InvalidContent("a passage comment needs the version it quotes")
-            self._check_body(body, "comment")
+            assert version_number is not None  # the dry run refused it otherwise
             version = self._require_version(artifact_id, int(version_number), servable=True)
-            try:
-                anchor = parse_selector(selector)
-            except ValueError as exc:
-                raise InvalidContent(str(exc)) from exc
+            anchor = self._parse_selector_or_refuse(selector)
             if not anchor_present(anchor, text_of_html(self.read_html_text(artifact_id, version["number"]))):
                 raise AnchorNotFound(
                     "that quote does not occur in this version's text",
@@ -1669,8 +1809,7 @@ class ArtifactsService:
             stored_selector: dict | None = anchor.to_dict()
             clean_title = None
         else:
-            body = self._check_document_body(body)
-            clean_title = self._check_comment_title(title)
+            body, clean_title = checked["body"], checked["title"]
             version = self._require_version(artifact_id, version_number, servable=True)
             stored_selector = None
         self._charge_comment(artifact_id, actor)
@@ -1760,7 +1899,7 @@ class ArtifactsService:
             raise InsufficientLevel("commenting needs a signed-in reader")
         thread = self._require_thread(artifact_id, thread_id)
         self._require_thread_visible(actor, artifact, thread)
-        self._check_body(body, "reply")
+        self.validate_reply_input(body=body)
         if len(thread.get("replies") or []) >= MAX_REPLIES_PER_THREAD:
             raise QuotaExceeded(f"this thread already has {MAX_REPLIES_PER_THREAD} replies")
         if self.comments.thread_bytes(thread_id) + len(body.encode("utf-8")) > MAX_THREAD_BYTES:
@@ -2038,6 +2177,11 @@ class ArtifactsService:
         """The five reader-host URLs for one artifact — see
         :func:`reader_urls_for`."""
         return reader_urls_for(artifact, self.config)
+
+    def comment_url(self, artifact: dict, thread_id: str) -> str | None:
+        """The review-page link focused on one thread — see
+        :func:`comment_url_for`."""
+        return comment_url_for(artifact, self.config, thread_id)
 
     # ------------------------------------------------------------------
     # readership (wave 2 Task 5, spec §3)
@@ -2860,13 +3004,27 @@ class ArtifactsService:
         than rewriting history or breaking the version that used it.
         """
         if ref is None:
+            return  # no reference: the Postgres-only repository is never touched
+        self._check_design_system_ref(ref, self.design_systems)
+
+    @staticmethod
+    def _check_design_system_ref(ref: Any, design_systems: Any) -> None:
+        """The design-system rule, against the given repository — shared by
+        :meth:`_require_design_system` (the write) and
+        :meth:`validate_version_input` (the approval card's dry run), so a
+        blank or unknown reference is refused in both the same way. ``None``
+        is "no design system"; a repository of ``None`` skips the existence
+        check (a caller with nothing to check against)."""
+        if ref is None:
             return
         if not isinstance(ref, str) or not (match := _DS_REF_RE.match(ref.strip())):
             raise DesignSystemInvalid(f"{ref!r} is not a '<design-system>@<version>' reference")
-        design_system = self.design_systems.get(match.group("ref"))
+        if design_systems is None:
+            return
+        design_system = design_systems.get(match.group("ref"))
         if design_system is None:
             raise DesignSystemInvalid(f"no such design system: {match.group('ref')}")
-        if self.design_systems.get_version(design_system["id"], int(match.group("number"))) is None:
+        if design_systems.get_version(design_system["id"], int(match.group("number"))) is None:
             raise DesignSystemInvalid(f"{ref} has no version {match.group('number')}")
 
     @staticmethod

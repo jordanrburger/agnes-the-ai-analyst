@@ -504,6 +504,11 @@ class ArtifactCommentReply(_Out):
     author_user_id: str | None = None
     author_name: str | None = None
     created_at: Stamp | None = None
+    # On the CREATED reply only (``POST .../replies``): which document it
+    # landed on and the review-page link focused on its thread, so an agent
+    # can confirm the write by title and link rather than by a bare id.
+    artifact_title: str | None = None
+    url: str | None = None
 
 
 class ArtifactCommentThread(_Out):
@@ -524,6 +529,10 @@ class ArtifactCommentThread(_Out):
     kind: str | None = None
     replies: list[ArtifactCommentReply] | None = None
     mine: bool | None = None
+    # On the CREATED thread only (``POST .../comments``) — see
+    # ``ArtifactCommentReply``.
+    artifact_title: str | None = None
+    url: str | None = None
 
 
 class ArtifactCommentCounts(_Out):

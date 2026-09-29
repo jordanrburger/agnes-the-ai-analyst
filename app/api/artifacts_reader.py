@@ -2477,7 +2477,23 @@ def review(request: Request, v: int | None = None, ctx: ReaderContext = _READ) -
         # Same visibility gate as the frame, the version page and the
         # exports: readership rows carry no version foreign key, so without
         # it a guessed or hidden ``v`` was counted (and webhooked) as a read.
-        _require_version_visibility(ctx, int(number))
+        try:
+            _require_version_visibility(ctx, int(number))
+        except NotFound:
+            if v is None:
+                raise
+            # A ``?v=N`` that is not live any more — a link saved while a
+            # comment's ``url`` still carried ``?v=<its version>`` (#2983;
+            # it now points at the head's page), or any hand-made one —
+            # and an Editor may have deleted that version since (only OPEN
+            # PASSAGE comments pin one). The thread is still listed on the
+            # head's review page, so send the reader there;
+            # browsers carry the fragment across a redirect whose Location
+            # has none, so the thread stays focused. Nothing is recorded
+            # for the number asked for.
+            redirect = RedirectResponse(f"/p/{ctx.share_id}/review", status_code=302)
+            apply_chrome_headers(redirect)
+            return redirect
         _record_read(ctx, int(number), source="review")
     token = mint_csrf(request)
     response = HTMLResponse(

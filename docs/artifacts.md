@@ -1233,6 +1233,22 @@ everyone else comments. Two kinds of comment, one object:
   200 KB (UTF-8 bytes), with an optional one-line title — what an assistant
   sends, e.g. its complete suggested text or a long structured reply.
 
+The created thread (and a created reply) also carries `artifact_title` and
+`url` — the HEAD's review page opened on that thread,
+`https://<reader host>/p/<share_id>/review#rv-thread-<id>`, a fragment the
+review page focuses once the threads have loaded (every thread is listed
+there; an older version's is badged with its number) — so whoever posted it
+(the CLI, an MCP tool, the chat agent) can say WHICH document it landed on,
+by title and link, rather than by a thread id (#2983). Deliberately not
+`?v=<the thread's version>`: the review page's composer posts to the head
+whatever version its frame shows, so a link opening an older version would
+have readers comment on a version they were not looking at. A stale
+`/review?v=N` (a hand-made link, or one saved while the link still carried
+the version) for a version that is no longer live — only OPEN PASSAGE
+comments pin a version against deletion — redirects (302) to the head's
+review page, and browsers carry the `#rv-thread-<id>` fragment across a
+redirect whose Location has none, so the thread stays focused.
+
 The loop:
 
 1. The author publishes v1 and sends a colleague the reader link.
@@ -1989,6 +2005,180 @@ a first question. With `&comment=<thread_id>` (the detail page's *Incorporate
 into a new version* on an open comment, see [Comments](#comments)) the
 pre-filled text is that request instead, built on the page from the comment
 it fetches — the URL carries only the id.
+
+**Approving a write from chat.** A comment, a reply or a new version still
+goes through the ordinary approval card, but the card is written for the
+person deciding, not for the tool (#2983): one plain sentence — "Agnes wants
+to **post a comment** on *<title>* (version N)" — then the text it is about
+to post: a comment rendered as Markdown, a Markdown version rendered, an HTML
+version shown as source (never rendered on the card), with the title, quoted
+passage, note and a compact what-changes line for a version, a link to the
+current version, and the raw arguments behind a "Technical details"
+disclosure. The title and link
+are resolved by the SERVER for the session's **effective** identity — the
+same `content_principal` the delivered content and the broker's tool calls
+resolve for, so a co-session or a scoped agent sees its intersection, never
+the owner's whole authority — through `resolve_agent_artifact` and the write
+route's own predicate, `effective_level` (what `require_artifact_level("read")`
+applies to `POST …/comments` and `POST …/versions`; NOT `agent_read_level`,
+which opens a public artifact by its share id for reading and would preview a
+write the run then refuses); never taken from the model's arguments, which can
+say anything. An artifact the session cannot
+open is named "an artifact you cannot open", gets no link, and contributes
+nothing else from the registry (no head version, no size of the current
+version, no title comparison). Every bound the card cuts text at is the
+SERVER'S OWN validation limit, imported — `preview_limits(kind)`: a
+comment body up to `CommentCreate.body`'s 200 KiB, a reply up to the
+selector module's `MAX_BODY_CHARS`, a comment title / a version title and
+note at the pydantic `max_length`, a quote at `MAX_QUOTE_CHARS`, its
+context at `MAX_CONTEXT_CHARS` (512), a summary and keywords at
+`src/artifacts/summaries.py`'s, a query's SQL at `MAX_SQL_CHARS` — never a
+number of the card's own (`test_preview_limits_are_the_servers_own_
+validation_limits` pins each), so every comment or reply the route accepts
+is shown WHOLE and a cut always means the run would refuse the input; a
+cut is still said (`title_truncated` / `quote_truncated` / …), never shown
+as if whole. The one excerpt is a version body (and the Markdown source
+beside an HTML one), which can be far larger than a card:
+`PREVIEW_TEXT_MAX_CHARS` (20 000), and the notice says exactly how many
+characters are not shown and that they cannot be inspected on the card —
+the raw `command` is itself truncated, so it does not hold the rest. The
+card previews the EFFECTIVE payload, built by the very functions the MCP
+tools send (`_artifact_content_payload`, `_artifact_comment_payload` in
+`app/api/mcp/foundation_tools.py`), not the raw arguments: a
+`markdown_source` sent with `markdown` is dropped by the tool (the
+retained source is the body itself) and the card says "Ignored:
+markdown_source (not used for a Markdown version)" instead of promising an
+export that never publishes; `prefix`/`suffix` without a `quote` are never
+sent and are said as ignored the same way. A `markdown_source` beside
+`html` is shown whenever the effective payload carries one — the service
+retains any non-blank source as `source.md`, equal to the page or not — and
+equality only changes the block's label ("Markdown export (same text as the
+page)"). And the card runs the SERVER'S OWN validators on that effective
+payload at preview time — the routes' pydantic request models
+(`CommentCreate`, `ReplyCreate`, `VersionSubmit`), `parse_selector`, the
+passage-body cap, `normalize_summary` / `normalize_keywords` — and when the
+write would be refused says so plainly at the top ("This comment will be
+refused: the text around the quote is longer than 512 characters"), while
+every cut field (`title_truncated`, `quote_truncated`,
+`quote_prefix_truncated` / `quote_suffix_truncated`, `note_truncated`) is
+named in the notice — cut input is never presented as complete only for
+the run to fail after the approval. The service-level checks are the
+SERVICE'S OWN, not a re-implementation: `ArtifactsService.validate_comment_
+input` / `validate_reply_input` / `validate_version_input` are
+side-effect-free dry runs that `create_comment`, `reply` and
+`submit_version` run FIRST and the card runs on the effective payload — one
+validator, two callers, so they cannot drift (a 70 000-emoji comment is
+under the route's character cap and over the service's 200 KB UTF-8 byte
+cap, and is refused on the card exactly as it would be by the write).
+Likewise the live-data comparison is over the bundle validator's own
+published form — `_shape`'s `Query.as_dict()` on both sides, no
+normalisation of the card's own, so `description: ''` and an absent one
+differ as they do in the stored manifest. The version dry run runs
+EVERYTHING the write runs on its input, the FULL `validate_manifest`
+included (structure, the SQL rules, the remote-table rule against the
+catalog, the artifact's `remote_allowed`): a disallowed statement or a
+bundle over 50 queries is a refusal on the card, per query or bundle-wide,
+never swallowed, and a catalog that cannot be read is said as "could not be
+checked" rather than passed. And what passes is shown NORMALISED, as the
+write stores it — the dry run returns the effective input (a
+whitespace-collapsed comment title, the selector as stored, the trimmed
+summary, the lower-cased de-duplicated keywords, the validated manifest)
+and the card renders that; raw input is shown only alongside a refusal.
+`tests/artifacts/test_service.py::test_the_approval_card_agrees_with_the_
+real_*_write` pins the two on the REAL write path over a table of accepted
+and refused payloads: refusals exactly when the write raises, and every
+shown value equal to the stored one. The publish rules from #3020 are in
+the same dry run: `require_head` is checked against the newest version the
+registry knows (`_refuse_stale_base`, the one function the write's
+transactional check also calls) and a stale base is a refusal on the card;
+a version submitted WITHOUT `queries` shows the BASE version's bundle
+carried forward (`live_data.inherited_from`, through the service's own
+`_inherited_queries`, whose refusals for a missing or unreadable bundle
+reach the card too), compared with the head by name and per field exactly
+like a sent bundle, and the card says when the `require_head` rule is on.
+Nothing on the card is DERIVED by the card itself where the write has a
+function for it: the version dry run also runs the builder
+(`ArtifactsService._build`, whose output `submit_version` then stores), so
+the title shown is the builder's cleaned one, the rename verdict is the
+write's own rule (`title.strip()` against the artifact's title), the sizes
+are the bytes `_write_version` records (the built page and the retained
+source, against the head's stored `html_bytes` / `source_bytes`), and
+`require_head` is checked against `_latest_version_number` (live or
+reserved — a deleted newest version does not count, as it does not for the
+write). `test_the_approval_card_derives_nothing_the_write_does_not` pins each
+of these on the real write path. A version
+also says what it does to **live data** and the **design system**, because
+both are published with it and the truncated raw `command` hides them after
+a long body: the submitted `queries` are compared BY NAME with the head's
+`queries.json` (read through the service's store as the same principal), a
+same-named query over every field `_shape` publishes — SQL, description,
+`max_rows` (normalised as stored: SQL stripped, the limit defaulted) — with
+what changed said per query ("changes revenue (row limit 10 → 50,000)",
+"SQL changed", "description changed"), so a version that only raises a limit
+never reads as unchanged — "adds the query x; removes y; changes z (SQL
+changed)", "Removes live data: …" when `queries` is `[]` over a head that
+has some (an omitted or `null` bundle keeps the base version's — shown as
+carried forward), and each submitted query's SQL is listed under the
+card, bounded (`QUERY_SQL_MAX_CHARS`, at most `LIVE_DATA_MAX_QUERIES` listed,
+the rest counted, each with its description and "Up to N rows"). When the
+head's bundle cannot be read the card does not
+guess: "could not be compared — review before allowing". `design_system` is
+compared with the artifact's `design_system_ref` and an omitted reference
+over a branded artifact is said as clearing it (a blank or unknown reference
+is a refusal: the dry run runs the write's own `_check_design_system_ref`
+against the same design-systems repository). A Markdown update over an
+HTML-only head (which keeps no source, `source_bytes` 0) is sized against
+the HTML page and says so, never "0 B". `ChatManager._pump_frames` derives
+the `preview` in one place for both providers (`app/chat/approval_preview.py`),
+and the pending registry a reconnect replays carries it too; the AG-UI
+stream (`app/api/agent_sse.py`) forwards a fixed field set, so an `agnes
+chat` client gets the plain reason and the truncated `command` only. The
+seam understands both tool namings (`mcp__agnes__<tool>` for the native
+runner, `mcp__host__<tool>` for the kai engine), but today only the kai
+engine's `/api/kai/mcp` — the HTTP foundation surface — exposes the three
+tools: the native runner's stdio `agnes mcp` server (`cli/mcp/server.py`)
+does not register `artifact_comment`, `artifact_comment_reply` or
+`artifact_update`, so an agent on the native runner reaches artifacts
+through the `agnes artifact` CLI in Bash and gets the plain Bash card.
+Registering the tools on the stdio server would light the card there
+without a change here. Exactly three tools are previewed — `artifact_comment`,
+`artifact_comment_reply`, `artifact_update`; a share, unshare, password,
+rotate-link, trash, purge or version-delete call keeps the engine's reason and
+its visible arguments, because the recipients, level and confirm flags are
+the decision there. A new version is described by the artifact's own numbers
+(`head_version` / `next_version` — the service publishes the next number
+whatever `base_version` the model built on), and a base that is not the head
+is said: "Built on version 3; the current version is 5." A pinned head is
+said too — "readers keep seeing pinned version 3" — because publishing then
+replaces nothing a reader sees; an `html` + `markdown_source` submission
+previews the HTML that is published AND the source as its own bounded
+"Markdown export" text block (it is what the Markdown export returns
+verbatim, so a boolean "source kept" would let an approver publish text
+they never saw); `summary` and `keywords` — the listing metadata the
+artifacts list and search show — are one "Listing: summary … · keywords …"
+line, bounded at the route's limits and said when cut; a passage comment's
+`prefix` / `suffix` context is said ("Found after … and before …"). The
+rule behind all of this, and what ends the field-by-field review loop: for
+each previewed tool the card represents EVERY argument the tool accepts.
+`PREVIEWED_ARGUMENTS` (a rendering of its own) and `GENERIC_ARGUMENTS`
+(deliberately shown as "Also sets <name>: <bounded value>") together must
+equal the tool's MCP input schema — `tests/test_chat_approval_preview.py::
+test_every_parameter_of_each_previewed_tool_has_a_rendering` introspects
+the schema and fails on a parameter in neither, so a parameter added later
+cannot ship unrendered — and at runtime any argument outside both is still
+listed generically (`extra`), so a newer server's argument is never silent;
+a reply
+names the comment it answers (the thread's title or first words, resolved
+through the service's own visibility rule). The arguments remain the truth of what runs; the preview is a
+reading aid derived from them. The companion chat draws the same card. After
+the write, the result's `artifact_title` and `url` (see [Comments](#comments))
+let the agent confirm "Your comment is on [<title>](<url>) (version 1)" — the
+`artifact-discuss` persona instructs it to answer with that link (in another
+chat the link is in the tool result, which the transcript's tool row shows,
+and whether the answer repeats it is up to the model); the persona also tells
+it to write the comment itself for the document's readers: short title, conclusion first, numbers with unit and
+period, sources in words with a link by title, no ids, tool names or
+boilerplate, no signature (the author is recorded).
 
 **Attaching an artifact to the conversation you are in** (#2983 PR D) is the
 other direction: the chat composer's "+" menu has an **Artifact** item

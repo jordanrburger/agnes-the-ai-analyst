@@ -468,7 +468,7 @@ def test_html_without_a_markdown_source_stores_no_second_copy(svc, store):
 
 @pytest.mark.parametrize("kind", ["agent", "co-session", "viewer"])
 def test_a_restricted_principal_never_chooses_the_reminder_agent_even_as_owner(svc, monkeypatch, kind):
-    """Devin 4113370452: the reminder agent later runs as the HUMAN owner, so
+    """review 4113370452: the reminder agent later runs as the HUMAN owner, so
     only that person (or an admin) may set or change it. A restricted
     principal — even one at ``owner`` level on an artifact it published —
     gets ``403 agent_owner_only``; re-sending the stored value stays open."""
@@ -2115,6 +2115,288 @@ def test_a_share_and_a_data_settings_change_cannot_both_pass_against_the_old_sta
     assert outcomes == {first: "ok", second: "audience_exceeded"}
     stored = svc.repo.get(pub["id"])
     assert audience_covers(stored, [r["group_id"] for r in grants.rows])
+
+
+# -- card ⟺ write parity (#3018, review rounds 5–8) --------------------------
+#
+# The approval card in chat previews an artifact write from the same dry run
+# the write itself runs first. This table pins the two together on the REAL
+# write path: for each payload, (a) the card lists refusals exactly when the
+# write raises, and (b) every value the card shows is the value the write
+# stored. Input-level cases only: what needs the artifact's own state (the
+# anchor's presence in the version text, quotas, authority) is the write's
+# alone, and the card cannot — and does not claim to — know it.
+
+_EMOJI = "\U0001f600"
+
+_COMMENT_CASES = {
+    "document-messy-title": ({"body": "Looks right.", "title": "  Round   1 "}, True),
+    "passage-with-context": (
+        {"body": "?", "quote": "Revenue grew", "version": 1, "prefix": "", "suffix": " 12%"},
+        True,
+    ),
+    "passage-context-too-long": ({"body": "?", "quote": "Revenue grew", "version": 1, "prefix": "p" * 513}, False),
+    "passage-without-version": ({"body": "?", "quote": "Revenue grew"}, False),
+    "passage-body-too-long": ({"body": "b" * 10_001, "quote": "Revenue grew", "version": 1}, False),
+    "document-over-byte-cap": ({"body": _EMOJI * 70_000}, False),
+    "document-nul": ({"body": "a\x00b"}, False),
+    "document-blank": ({"body": "   "}, False),
+    "document-title-too-long": ({"body": "b", "title": "t" * 201}, False),
+}
+
+_VERSION_CASES = {
+    "case-variant-keywords-whitespace-summary": (
+        {"markdown": "# v2", "summary": "  S  ", "keywords": ["Budget", "budget", " Q3 "]},
+        True,
+    ),
+    "valid-queries": ({"markdown": "# v2", "queries": [{"name": "a", "sql": " SELECT 1 ", "max_rows": 7}]}, True),
+    "too-many-queries": (
+        {"markdown": "# v2", "queries": [{"name": f"q{i}", "sql": "SELECT 1"} for i in range(51)]},
+        False,
+    ),
+    "disallowed-sql": ({"markdown": "# v2", "queries": [{"name": "f", "sql": "SELECT * FROM read_csv('x')"}]}, False),
+    "bad-query-name": ({"markdown": "# v2", "queries": [{"name": "Bad-Name", "sql": "SELECT 1"}]}, False),
+    "note-too-long": ({"markdown": "# v2", "note": "n" * 501}, False),
+    "summary-too-long": ({"markdown": "# v2", "summary": "s" * 2001}, False),
+    "too-many-keywords": ({"markdown": "# v2", "keywords": [f"k{i}" for i in range(21)]}, False),
+    "both-bodies": ({"markdown": "# v2", "html": "<p>x</p>"}, False),
+    "html-with-source": ({"html": "<p>x</p>", "markdown_source": "# src"}, True),
+}
+
+
+def _card(monkeypatch, svc, pub, tool, args):
+    from app.artifacts import access
+    from app.chat import approval_preview as ap
+
+    monkeypatch.setattr(access, "resolve_agent_artifact", lambda ref: svc.repo.get(pub["id"]))
+    monkeypatch.setattr(access, "effective_level", lambda user, artifact: "manage")
+    monkeypatch.setattr("app.instance_config.artifacts_config", lambda: _config())
+    monkeypatch.setattr("src.artifacts.service.service", lambda: svc)
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: svc.repo)
+    monkeypatch.setattr("src.repositories.table_registry_repo", list)
+    return ap.build_artifact_preview(f"mcp__agnes__{tool}", {"artifact_id": pub["id"], **args}, {"id": "u1"})
+
+
+@pytest.mark.parametrize("case", sorted(_COMMENT_CASES), ids=sorted(_COMMENT_CASES))
+def test_the_approval_card_agrees_with_the_real_comment_write(svc, monkeypatch, case):
+    args, accepted = _COMMENT_CASES[case]
+    pub = _create(svc, content={"html": "<p>Revenue grew 12% in Q3</p>"})
+    card = _card(monkeypatch, svc, pub, "artifact_comment", args)
+
+    selector = (
+        {"exact": args["quote"], "prefix": args.get("prefix", ""), "suffix": args.get("suffix", "")}
+        if "quote" in args
+        else None
+    )
+    write = {
+        "actor": U1,
+        "artifact_id": pub["id"],
+        "body": args["body"],
+        "selector": selector,
+        "version_number": args.get("version"),
+        "title": args.get("title"),
+    }
+    if not accepted:
+        assert card["refusals"], f"{case}: the write refuses but the card shows nothing"
+        with pytest.raises(ArtifactError):
+            svc.create_comment(**write)
+        return
+    assert card["refusals"] == [], f"{case}: the card refuses what the write accepts"
+    thread = svc.create_comment(**write)
+    stored = svc.get_comment(actor=U1, artifact_id=pub["id"], thread_id=thread["id"])
+    assert card["body"] == stored["body"]
+    assert card["title"] == stored.get("title")
+    stored_selector = stored.get("selector") or {}
+    assert card["quote"] == (stored_selector.get("exact") or None)
+    assert card["quote_prefix"] == (stored_selector.get("prefix") or None)
+    assert card["quote_suffix"] == (stored_selector.get("suffix") or None)
+
+
+@pytest.mark.parametrize("case", sorted(_VERSION_CASES), ids=sorted(_VERSION_CASES))
+def test_the_approval_card_agrees_with_the_real_version_write(svc, monkeypatch, case):
+    args, accepted = _VERSION_CASES[case]
+    pub = _create(svc)
+    card = _card(monkeypatch, svc, pub, "artifact_update", {"base_version": 1, **args})
+
+    content = {k: args[k] for k in ("html", "markdown", "markdown_source") if k in args}
+    write = {
+        "actor": U1,
+        "artifact_id": pub["id"],
+        "content": content,
+        "note": args.get("note"),
+        "base_version": 1,
+        "title": None,
+        "design_system_ref": None,
+        "queries": args.get("queries"),
+        "summary": args.get("summary"),
+        "keywords": args.get("keywords"),
+    }
+    if not accepted:
+        assert card["refusals"], f"{case}: the write refuses but the card shows nothing"
+        with pytest.raises(ArtifactError):
+            svc.submit_version(**write)
+        return
+    assert card["refusals"] == [], f"{case}: the card refuses what the write accepts"
+    version = svc.submit_version(**write)
+    stored = svc.repo.get_version(pub["id"], version["number"])
+    assert card["summary"] == stored.get("summary")
+    assert card["keywords"] == (stored.get("keywords") or [])
+    stored_queries = (svc._stored_queries(stored) or {}).get("queries") if stored.get("queries_key") else None
+    shown = [
+        {"name": q["name"], "sql": q["sql"], "description": q["description"], "max_rows": q["max_rows"]}
+        for q in (card["live_data"] or {}).get("queries", [])
+    ]
+    assert shown == (stored_queries or [])
+    if "markdown_source" in args:
+        assert card["markdown_source"] == svc._source_markdown(stored)
+
+
+def test_the_approval_card_agrees_with_the_real_write_on_require_head_and_the_inherited_bundle(svc, monkeypatch):
+    """#3020 folded into the parity rule: a stale base under `require_head`
+    is refused on the card exactly as by the write, and a version submitted
+    without `queries` shows — and stores — the base version's bundle."""
+    pub = _create(svc, content={"html": "<p>a</p>"}, queries=[{"name": "a", "sql": "SELECT 1", "max_rows": 7}])
+    _submit(svc, pub, content={"html": "<p>b</p>"})  # v2: the head moves past v1
+    stale = _card(
+        monkeypatch, svc, pub, "artifact_update", {"base_version": 1, "markdown": "# x", "require_head": True}
+    )
+    assert stale["refusals"] == ["base_version v1 is no longer the latest: v2 was published meanwhile"]
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub, content={"markdown": "# x"}, base_version=1, require_head=True)
+    assert exc.value.code == "base_not_head"
+
+    carried = _card(
+        monkeypatch, svc, pub, "artifact_update", {"base_version": 2, "markdown": "# y", "require_head": True}
+    )
+    assert carried["refusals"] == []
+    assert carried["live_data"]["inherited_from"] == 2
+    assert [q["name"] for q in carried["live_data"]["queries"]] == ["a"]
+    version = _submit(svc, pub, content={"markdown": "# y"}, base_version=2, require_head=True)
+    stored = svc.repo.get_version(pub["id"], version["number"])
+    stored_queries = (svc._stored_queries(stored) or {}).get("queries")
+    shown = [
+        {"name": q["name"], "sql": q["sql"], "description": q["description"], "max_rows": q["max_rows"]}
+        for q in carried["live_data"]["queries"]
+    ]
+    assert shown == stored_queries == [{"name": "a", "sql": "SELECT 1", "description": None, "max_rows": 7}]
+
+
+def test_the_approval_card_derives_nothing_the_write_does_not(svc, monkeypatch):
+    """Every DERIVED statement on the card comes from the function the write
+    uses (review round 9): the rename verdict from the write's `title.strip()`
+    rule and the builder's `_clean`, the sizes from the builder's output as
+    `_write_version` stores them, `require_head` from the service's own
+    newest-live-or-reserved number (a deleted newest version does not
+    count), and a carried-forward bundle's diff by name."""
+    pub = _create(
+        svc, title="Report", content={"markdown": "# one"}, queries=[{"name": "revenue", "sql": "SELECT 2024"}]
+    )
+
+    # A title that only has surrounding whitespace renames nothing; the
+    # version stores the builder's cleaned title.
+    card = _card(
+        monkeypatch, svc, pub, "artifact_update", {"base_version": 1, "markdown": "# two", "title": "  Report  "}
+    )
+    assert card["title"] == "Report" and card["title_changed"] is False
+    v2 = _submit(svc, pub, content={"markdown": "# two"}, title="  Report  ")
+    assert svc.repo.get(pub["id"])["title"] == "Report"
+    stored = svc.repo.get_version(pub["id"], v2["number"])
+    assert stored["title"] == "Report"
+    # Sizes: exactly the bytes the write recorded.
+    assert card["change"]["new_html_bytes"] == stored["html_bytes"]
+    assert card["change"]["new_source_bytes"] == stored["source_bytes"]
+    first = svc.repo.get_version(pub["id"], 1)
+    assert card["change"]["base_html_bytes"] == first["html_bytes"]
+    assert card["change"]["base_source_bytes"] == first["source_bytes"]
+
+    # A collapsed-whitespace title IS a rename (strip keeps inner spaces).
+    card = _card(
+        monkeypatch, svc, pub, "artifact_update", {"base_version": 2, "markdown": "# three", "title": "Report   Q3"}
+    )
+    assert card["title"] == "Report Q3" and card["title_changed"] is True
+    v3 = _submit(svc, pub, content={"markdown": "# three"}, base_version=2, title="Report   Q3")
+    assert svc.repo.get(pub["id"])["title"] == "Report   Q3"
+    assert svc.repo.get_version(pub["id"], v3["number"])["title"] == "Report Q3"
+
+    # A carried-forward bundle from an OLDER base that differs from the
+    # head's: v4 from base 1 with new SQL, then v5 from base 3 (queries
+    # omitted) carries v3's — which the card compares with the head by name.
+    _submit(
+        svc,
+        pub,
+        content={"markdown": "# four"},
+        base_version=3,
+        queries=[{"name": "revenue", "sql": "SELECT 2026"}, {"name": "new_q", "sql": "SELECT 1"}],
+    )
+    card = _card(monkeypatch, svc, pub, "artifact_update", {"base_version": 3, "markdown": "# five"})
+    assert card["live_data"]["inherited_from"] == 3
+    assert card["live_data"]["removed"] == ["new_q"]
+    assert card["live_data"]["changed"] == [{"name": "revenue", "sql": True, "description": False, "max_rows": None}]
+    v5 = _submit(svc, pub, content={"markdown": "# five"}, base_version=3)
+    stored_queries = (svc._stored_queries(svc.repo.get_version(pub["id"], v5["number"])) or {}).get("queries")
+    assert [q["sql"] for q in stored_queries] == ["SELECT 2024"] == [q["sql"] for q in card["live_data"]["queries"]]
+
+    # The newest version deleted: v5 gone, v4 the newest live row while
+    # next_version stays 6 — `require_head` from base 4 is accepted by
+    # both, and refused by both from base 3.
+    svc.set_head(actor=U1, artifact_id=pub["id"], mode="pinned", number=4)
+    svc.delete_live_version(actor=U1, artifact_id=pub["id"], number=5)
+    assert svc.repo.get(pub["id"])["next_version"] == 6
+    ok = _card(monkeypatch, svc, pub, "artifact_update", {"base_version": 4, "markdown": "# six", "require_head": True})
+    assert ok["refusals"] == []
+    stale = _card(
+        monkeypatch, svc, pub, "artifact_update", {"base_version": 3, "markdown": "# six", "require_head": True}
+    )
+    assert stale["refusals"] == ["base_version v3 is no longer the latest: v4 was published meanwhile"]
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub, content={"markdown": "# six"}, base_version=3, require_head=True)
+    assert exc.value.code == "base_not_head"
+    _submit(svc, pub, content={"markdown": "# six"}, base_version=4, require_head=True)
+
+
+@pytest.mark.parametrize(
+    ("ref", "accepted"),
+    [("", False), ("  ", False), ("nope@1", False), ("valid-ds@7", False), (None, True)],
+    ids=["blank", "whitespace", "unknown", "unknown-version", "none"],
+)
+def test_the_approval_card_agrees_with_the_real_write_on_the_design_system(svc, monkeypatch, ref, accepted):
+    """The design-system reference is checked by the write's own rule against
+    the same repository, in the shared dry run — refused on the card exactly
+    when the write refuses it."""
+    pub = _create(svc)
+    args = {"base_version": 1, "markdown": "# x"}
+    if ref is not None:
+        args["design_system"] = ref
+    card = _card(monkeypatch, svc, pub, "artifact_update", args)
+    if not accepted:
+        assert card["refusals"], f"{ref!r}: the write refuses but the card shows nothing"
+        with pytest.raises(ArtifactError) as exc:
+            _submit(svc, pub, content={"markdown": "# x"}, design_system_ref=ref)
+        assert exc.value.code == "design_system_invalid"
+        return
+    assert card["refusals"] == []
+    _submit(svc, pub, content={"markdown": "# x"}, design_system_ref=ref)
+
+
+def test_the_approval_card_agrees_with_the_real_write_on_a_valid_design_system(svc, monkeypatch):
+    ds_repo = svc.design_systems
+    ds = ds_repo.create(slug="parity-ds", name="Parity", description=None, owner_user_id="u1")
+    with ds_repo._engine.begin() as conn:
+        ds_repo.add_version(
+            conn,
+            ds["id"],
+            1,
+            bundle_key="ds/parity/v1.zip",
+            bundle_sha256="0" * 64,
+            bundle_bytes=1,
+            author_user_id="u1",
+        )
+    ref = f"{ds['id']}@1"
+    pub = _create(svc)
+    card = _card(monkeypatch, svc, pub, "artifact_update", {"base_version": 1, "markdown": "# x", "design_system": ref})
+    assert card["refusals"] == [] and card["design_system"] == {"new": ref, "current": None, "changed": True}
+    version = _submit(svc, pub, content={"markdown": "# x"}, design_system_ref=ref)
+    assert svc.repo.get_version(pub["id"], version["number"])["design_system_ref"] == ref
 
 
 # -- Suggested questions (migration 0176, issue #2983) ---------------------

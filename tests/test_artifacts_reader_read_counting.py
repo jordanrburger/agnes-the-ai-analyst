@@ -62,19 +62,56 @@ def test_the_review_page_records_a_read_of_a_visible_version(reader_client, read
 
 def test_the_review_page_does_not_record_a_nonexistent_version(reader_client, reads):
     """Ninth review: ``/review?v=N`` used to record a read for any integer —
-    readership rows carry no version foreign key — while its frame 404s."""
-    response = reader_client.get(f"/p/{SHARE}/review?v=99")
-    assert response.status_code == 404
+    readership rows carry no version foreign key — while its frame 404s.
+    Since #2983 a version that is not there sends the reader to the head's
+    review page instead (a saved comment link outlives its version); still
+    no read is recorded for the number asked for."""
+    response = reader_client.get(f"/p/{SHARE}/review?v=99", follow_redirects=False)
+    assert response.status_code == 302
+    assert response.headers["location"] == f"/p/{SHARE}/review"
     assert reads == []
 
 
 def test_the_review_page_does_not_record_a_hidden_proposal(reader_client, reader_state, reads):
+    """A hidden proposal's ``?v=N`` gets the SAME stale-link fallback as a
+    deleted or never-existing version — the redirect lands on the head's
+    page the viewer can already open — and is indistinguishable from it:
+    same status, same Location, same body, so the response reveals nothing
+    about the proposal's existence (review round 8)."""
     from tests.artifacts.reader_fixtures import make_version
 
     reader_state["repo"].versions.append(make_version(2, state="proposed", author_user_id="someone-else"))
-    response = reader_client.get(f"/p/{SHARE}/review?v=2")
-    assert response.status_code == 404
+    hidden = reader_client.get(f"/p/{SHARE}/review?v=2", follow_redirects=False)
+    missing = reader_client.get(f"/p/{SHARE}/review?v=99", follow_redirects=False)
+    assert hidden.status_code == 302 == missing.status_code
+    assert hidden.headers["location"] == f"/p/{SHARE}/review" == missing.headers["location"]
+    assert hidden.content == missing.content
+    varying = ("date", "set-cookie", "x-request-id")
+    assert {k: v for k, v in hidden.headers.items() if k.lower() not in varying} == {
+        k: v for k, v in missing.headers.items() if k.lower() not in varying
+    }
     assert reads == []
+
+
+def test_a_comment_link_to_a_deleted_version_lands_on_the_head_review_page(reader_client, reader_state, reads):
+    """A comment's link used to be ``/review?v=N#rv-thread-<id>`` (the
+    version it was made on; it is now the head's page); an Editor may later
+    delete that version — only OPEN PASSAGE comments pin one — and such a
+    saved link used to 404 although the thread is still listed. The reader
+    host now redirects a stale ``?v=N`` to the head's review page (no ``v``);
+    browsers carry the ``#rv-thread-…`` fragment across a redirect whose
+    Location has none, so the thread is still focused. A live version keeps
+    its own page."""
+    from tests.artifacts.reader_fixtures import make_version
+
+    reader_state["repo"].versions.append(make_version(2))
+    reader_state["artifact"]["head_version"] = 2
+    gone = reader_client.get(f"/p/{SHARE}/review?v=7", follow_redirects=False)
+    assert gone.status_code == 302 and gone.headers["location"] == f"/p/{SHARE}/review"
+    assert reads == []
+    live = reader_client.get(f"/p/{SHARE}/review?v=1", follow_redirects=False)
+    assert live.status_code == 200
+    assert [r["version_number"] for r in reads] == [1]
 
 
 def test_the_primed_stream_still_closes_the_store_iterator(reader_client, reader_state):

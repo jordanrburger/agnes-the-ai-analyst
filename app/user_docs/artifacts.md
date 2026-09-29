@@ -85,6 +85,15 @@ comments.**
   a full suggested rewrite. This is also what a reader's own AI assistant
   posts.
 
+When you ask {{ brand }} in a [chat](/documentation/chats) to comment,
+reply or publish a version for you, it first asks for your approval;
+nothing lands until you allow it. When it uses its built-in artifact tools,
+the card names the document and shows the text it is about to post; when it
+runs the `agnes artifact` command instead, you approve that command as
+shown. The result carries a link to the comment or version:
+in a conversation opened from the artifact, {{ brand }} answers with it; in
+any other chat you find it in the tool's result in the conversation.
+
 On the review page, where you comment, links in the document open in a new
 tab so you keep your place and any comment you are writing. Links to a
 section of the same document still scroll to it.

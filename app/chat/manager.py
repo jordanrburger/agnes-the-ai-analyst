@@ -24,6 +24,7 @@ from uuid import uuid4
 # not import back into this module.
 from app.chat import agent_profile, inbound, routing, runner
 from app.chat.agent_run_chat import ChatRun, chat_run_outcome, close_chat_run, open_chat_run
+from app.chat import approval_preview
 from app.chat.artifact_companion import (
     ARTIFACT_COMPANION_SLUG,
     CompanionRefused,
@@ -4728,6 +4729,43 @@ class ChatManager:
                 # kind of interactive web card, so a sink that can draw one
                 # can draw the other.
                 frame["attended"] = _approval_attended(live)
+            if frame.get("type") == "approval_request":
+                # A readable card for an artifact write (#2983): the ONE seam
+                # both providers pass through, so the native runner and the
+                # kai engine draw the same card. Resolved for the session's
+                # EFFECTIVE identity (a co-session's or scoped agent's
+                # intersection, not the owner's whole authority) — the title
+                # and link on the card are what the server vouches for,
+                # never what the model put in its arguments —
+                # and BEFORE the fan-out, so the live card, the pending
+                # registry a reconnect replays and every other sink carry one
+                # envelope (the AG-UI stream forwards a fixed field set and
+                # carries no preview). Off the event loop: it reads the
+                # registry. A failing preview is a plain card, never a lost
+                # approval.
+                # The engine names the host server `host`, the native
+                # runner `agnes` — told apart the way `_maybe_auto_allow`
+                # tells them apart for session grants.
+                engine = getattr(self._provider, "provides_own_credentials", False) is True
+                if approval_preview.artifact_write_kind(frame.get("tool"), engine=engine) is None:
+                    # Not a previewed write: no identity lookups at all (two
+                    # thread hops before the card is even registered — pure
+                    # cost on every Bash approval, and enough under CI load
+                    # to stall a waiting test). Just drop the raw arguments.
+                    frame.pop("arguments", None)
+                else:
+                    try:
+                        principal = await asyncio.to_thread(
+                            lambda: approval_preview.lookup_principal(
+                                self._repo.get_session(live.chat_id), live.user_email
+                            )
+                        )
+                        await asyncio.to_thread(
+                            approval_preview.attach_artifact_preview, frame, principal, engine=engine
+                        )
+                    except Exception:
+                        logger.warning("approval preview failed for session %s", live.chat_id, exc_info=True)
+                        frame.pop("arguments", None)
             if frame.get("type") == "confirmation_required":
                 # Same "is a human actually watching" question as the
                 # approval/question gate above: the runner's tool-budget note

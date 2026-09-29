@@ -1182,6 +1182,7 @@
      also loaded by _app_rail.html; the component self-guards against running
      twice. Classic + defer so it is defined before chat.js builds any row. #}
   <script src="{{ static_url('js/components/chat_row_menu.js') }}" defer></script>
+  <script src="{{ static_url('js/components/approval_preview.js') }}" defer></script>
   {# window.openFilePreview — classic + defer so it is defined before the
      session-files drawer wires a row's Preview action. #}
   <script src="{{ static_url('js/file_preview.js') }}" defer></script>

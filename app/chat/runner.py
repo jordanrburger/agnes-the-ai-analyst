@@ -900,6 +900,12 @@ class _ApprovalRequest:
     #: `tool_call` on exactly this id, and `appr-…` request ids match
     #: nothing (#2161 fixed the engine path only).
     tool_use_id: str = ""
+    #: The call's raw arguments (MCP and unknown-builtin classes; a Bash
+    #: command has none beyond `command`). The manager derives the card's
+    #: readable preview from them server-side (app/chat/approval_preview.py)
+    #: and drops the key before the fan-out — `command` stays the truncated
+    #: text every older client renders.
+    arguments: dict | None = None
 
 
 class ApprovalGate:
@@ -1270,6 +1276,7 @@ class ApprovalGate:
                 session_key=f"{tool_name} {arguments}",
                 copy=_UNKNOWN_COPY,
                 tool_use_id=tool_use_id,
+                arguments=tool_input if isinstance(tool_input, dict) else None,
             )
         )
 
@@ -1301,6 +1308,7 @@ class ApprovalGate:
                 session_key=f"{tool_name} {arguments}",
                 copy=_MCP_COPY,
                 tool_use_id=tool_use_id,
+                arguments=tool_input if isinstance(tool_input, dict) else None,
             )
         )
 
@@ -1373,8 +1381,13 @@ class ApprovalGate:
             # id have none, and a null would make the manager's "did this
             # pair with a tool row" check meaningless.
             "tool_use_id": req.tool_use_id,
+            # The raw arguments, for the manager's server-side preview of an
+            # artifact write (app/chat/approval_preview.py) — same literal-
+            # then-delete shape; the manager removes the key before any
+            # sink sees the frame.
+            "arguments": req.arguments,
         }
-        for optional in ("plan", "tool_use_id"):
+        for optional in ("plan", "tool_use_id", "arguments"):
             if not frame[optional]:
                 del frame[optional]
         # REGISTER BEFORE EMIT (Devin review round 3). The emitted frame is

@@ -608,13 +608,41 @@
     card.setAttribute("aria-label", "Approval needed");
     var head = document.createElement("div");
     head.className = "ask-card__head";
-    head.textContent = "Allow " + String(frame_.tool || "this tool") + "?";
+    /* An artifact write carries a server-resolved `preview` (#2983): the
+       same readable block /chat draws (components/approval_preview.js),
+       the body through the page's AST-based Markdown renderer, the raw
+       arguments behind a disclosure. Anything else keeps the plain card. */
+    var previewApi = window.ArtifactApprovalPreview;
+    /* `preview` (module scope) is the BuilderPreview controller the buttons
+       below decide through — the frame's payload gets its own name. */
+    var writePreview = previewApi && frame_.preview && typeof frame_.preview === "object" && frame_.preview.kind
+      ? frame_.preview : null;
+    head.textContent = writePreview
+      ? "Allow: " + previewApi.headline(writePreview) + "?"
+      : "Allow " + String(frame_.tool || "this tool") + "?";
     card.appendChild(head);
+    if (writePreview) {
+      card.appendChild(previewApi.render(writePreview, {
+        classPrefix: "ask-preview",
+        brand: window.AGNES_BRAND_SHORT,
+        renderMarkdownNode: window.AgnesIssueMarkdown ? window.AgnesIssueMarkdown.render : null,
+      }));
+    }
     if (frame_.command) {
       var cmd = document.createElement("pre");
       cmd.className = "ask-card__cmd";
       cmd.textContent = String(frame_.command);
-      card.appendChild(cmd);
+      if (writePreview) {
+        var details = document.createElement("details");
+        details.className = "ask-card__details";
+        var summary = document.createElement("summary");
+        summary.textContent = "Technical details";
+        details.appendChild(summary);
+        details.appendChild(cmd);
+        card.appendChild(details);
+      } else {
+        card.appendChild(cmd);
+      }
     }
     if (frame_.reason) {
       var why = document.createElement("div");
