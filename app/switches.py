@@ -204,7 +204,12 @@ SWITCHES: tuple[Switch, ...] = (
     Switch(
         name="issue_reports",
         config_keys=("features", "issue_reports_enabled"),
-        env_var="AGNES_ISSUE_REPORTS_ENABLED",
+        # No environment override: a NEW knob is changed by an admin on the
+        # running instance (CLAUDE.md → "New configuration values"), so the
+        # overlay and instance.yaml are its only sources — an env var here
+        # would let a fleet-wide export outrank the admin-editable switch
+        # this exists to be.
+        env_var="",
         kind="bool",
         default=False,
         effect="live",

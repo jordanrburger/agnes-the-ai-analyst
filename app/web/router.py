@@ -446,9 +446,9 @@ def _issue_reporting_available() -> bool:
     render.
 
     Off by default (TCRD-396): the feature shipped ahead of an agreed support
-    channel and was never finished, so it went out to every instance —
-    Cuesta included — with no way to withhold it. `issue_reports` (the
-    switch, `app/switches.py`) follows the same shape as `news` /
+    channel and was never finished, so it went out to every instance with no
+    way to withhold it. `issue_reports` (the switch, `app/switches.py`)
+    follows the same shape as `news` /
     `store_moderation` / the other admin-cleanup switches: OFF everywhere
     until an admin opts an instance in via `/admin/server-config`, live, no
     restart. Issue reports (``issue_reports``/``issue_comments``, the TABLES)

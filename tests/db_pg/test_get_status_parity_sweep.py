@@ -279,12 +279,18 @@ _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
 
 # `/me/issues` and `/admin/issues` used to be a different shape of the same
 # A3 divergence (PG-only feature, redirects home on DuckDB instead of 501ing)
-# and needed their own exemption here. TCRD-396 made
-# `_issue_reporting_available()` return False unconditionally, so both pages
-# now redirect home on EITHER backend — no divergence left to exempt, so the
-# purpose-built mechanism that used to carry them (`_PG_ONLY_PAGE_REDIRECT_
-# EXEMPTIONS` / `_assert_page_redirect_exemptions_fail_clean`) was removed
-# rather than left empty.
+# and needed their own exemption here. TCRD-396 added the `issue_reports`
+# switch (`app/switches.py`) to `_issue_reporting_available()`, requiring
+# BOTH it and Postgres — neither this sweep nor its `build_seeded_client`
+# fixture sets the switch, so it resolves to its OFF default on both the
+# DuckDB and the Postgres client built below, and both pages redirect home
+# identically for that reason, not because the predicate is unconditional.
+# The purpose-built exemption mechanism that used to carry these two routes
+# (`_PG_ONLY_PAGE_REDIRECT_EXEMPTIONS` / `_assert_page_redirect_exemptions_
+# fail_clean`) was removed rather than left empty. If a future change makes
+# this sweep exercise the switch ON, the PG/DuckDB divergence this comment
+# describes reappears and needs its exemption back — `diff_statuses` below
+# will say so plainly (a real, un-exempted mismatch), not fail silently.
 
 
 def test_get_status_is_identical_across_backends(tmp_path, monkeypatch, pg_engine):
