@@ -10,7 +10,8 @@ table is the persisted, replica-shared clock that decision reads.
 One row per user. ``attempted_at`` is stamped on every attempt whatever the
 outcome (it is also the claim that keeps two replicas from calling the Admin
 SDK for the same user at once); ``synced_at`` only when the sync applied.
-Deleting the row is harmless: the next request simply resyncs.
+Deleting the row is harmless: the next request simply resyncs. Deleting the
+user deletes the row (``ON DELETE CASCADE``).
 
 PG-ONLY (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend discipline"):
 no ``src/db.py`` step, no DuckDB repository sibling. On the DuckDB backend the
@@ -37,7 +38,7 @@ depends_on: str | Sequence[str] | None = None
 def upgrade() -> None:
     op.create_table(
         "google_group_sync_state",
-        sa.Column("user_id", sa.String(), primary_key=True),
+        sa.Column("user_id", sa.String(), sa.ForeignKey("users.id", ondelete="CASCADE"), primary_key=True),
         sa.Column("attempted_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("synced_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("last_outcome", sa.String(), nullable=True),

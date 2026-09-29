@@ -100,29 +100,29 @@ def _state(user_id: str):
 # --- repository -------------------------------------------------------------
 
 
-def test_claim_wins_once_per_window(pg_instance):
+def test_claim_wins_once_per_window(alice, pg_instance):
     from src.repositories import google_group_sync_state_repo
 
     repo = google_group_sync_state_repo()
-    assert repo.claim("u1", INTERVAL) is True
-    assert repo.claim("u1", INTERVAL) is False, "a second claim inside the window must lose"
-    _age_clock(pg_instance, "u1", INTERVAL + 5)
-    assert repo.claim("u1", INTERVAL) is True
+    assert repo.claim(alice["id"], INTERVAL) is True
+    assert repo.claim(alice["id"], INTERVAL) is False, "a second claim inside the window must lose"
+    _age_clock(pg_instance, alice["id"], INTERVAL + 5)
+    assert repo.claim(alice["id"], INTERVAL) is True
 
 
-def test_record_moves_synced_at_only_when_applied(pg_instance):
+def test_record_moves_synced_at_only_when_applied(alice):
     from src.repositories import google_group_sync_state_repo
 
     repo = google_group_sync_state_repo()
-    repo.record("u1", "soft_failed", applied=False)
-    row = repo.get("u1")
+    repo.record(alice["id"], "soft_failed", applied=False)
+    row = repo.get(alice["id"])
     assert row["attempted_at"] is not None and row["synced_at"] is None
     assert row["last_outcome"] == "soft_failed"
-    repo.record("u1", "applied", applied=True)
-    first_synced = repo.get("u1")["synced_at"]
+    repo.record(alice["id"], "applied", applied=True)
+    first_synced = repo.get(alice["id"])["synced_at"]
     assert first_synced is not None
-    repo.record("u1", "soft_failed", applied=False)
-    assert repo.get("u1")["synced_at"] == first_synced, "a failure must not erase the last good sync"
+    repo.record(alice["id"], "soft_failed", applied=False)
+    assert repo.get(alice["id"])["synced_at"] == first_synced, "a failure must not erase the last good sync"
 
 
 # --- apply_user_groups stamps the clock (OAuth callback / refresh endpoint) --
@@ -336,3 +336,46 @@ def test_background_resync_uses_the_current_email(alice, google, pg_instance, mo
     _age_clock(pg_instance, alice["id"], INTERVAL + 5)
     resync_user(alice["id"], "alice@example.com", min_age_seconds=INTERVAL, trigger="freshness")
     assert seen == ["alice.new@example.com"]
+
+
+def test_self_heal_never_syncs_a_non_google_account(alice, google):
+    """A password / other-IdP account whose email exists in Workspace must not
+    pick up that Workspace user's groups on a denial."""
+    import app.auth.access as access_mod
+
+    google.groups = ["admins@example.com"]
+    assert access_mod._maybe_resync_google_groups(alice["id"], alice["email"]) is True
+    assert google.calls == 0
+    assert _synced(alice["id"]) == set()
+
+
+def test_self_heal_fetches_when_the_recent_attempt_has_not_landed(alice, google, pg_instance):
+    """A background attempt claimed the clock but has not applied yet (or
+    failed): the denial must not be answered from the old snapshot."""
+    import app.auth.access as access_mod
+    from app.auth.group_sync import apply_user_groups
+    from src.repositories import google_group_sync_state_repo
+
+    google.groups = ["analysts@example.com"]
+    apply_user_groups(alice["id"], alice["email"], None)
+    _age_clock(pg_instance, alice["id"], INTERVAL + 5)
+    # Background task claims (attempted_at = now, synced_at older): in flight.
+    assert google_group_sync_state_repo().claim(alice["id"], INTERVAL) is True
+
+    google.groups = ["analysts@example.com", "finance@example.com"]
+    calls = google.calls
+    assert access_mod._maybe_resync_google_groups(alice["id"], alice["email"]) is True
+    assert google.calls == calls + 1
+    assert _synced(alice["id"]) == {"analysts@example.com", "finance@example.com"}
+
+
+def test_deleting_the_user_deletes_the_clock(alice, google, pg_instance):
+    from app.auth.group_sync import apply_user_groups
+
+    google.groups = ["analysts@example.com"]
+    apply_user_groups(alice["id"], alice["email"], None)
+    assert _state(alice["id"]) is not None
+    with pg_instance.begin() as conn:
+        conn.execute(sa.text("DELETE FROM user_group_members WHERE user_id = :u"), {"u": alice["id"]})
+        conn.execute(sa.text("DELETE FROM users WHERE id = :u"), {"u": alice["id"]})
+    assert _state(alice["id"]) is None

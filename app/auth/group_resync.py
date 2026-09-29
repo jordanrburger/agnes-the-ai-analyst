@@ -159,10 +159,10 @@ def resync_user(user_id: str, email: str, *, min_age_seconds: float, trigger: st
     ``"not_google"``, ``"inactive"``, or ``"unsupported"`` (DuckDB backend).
 
     ``trigger`` is ``"freshness"`` (background, from :func:`schedule_if_stale`)
-    or ``"self_heal"`` (synchronous, on an access denial). The background path
-    additionally requires the account to be an active human Google account;
-    the self-heal keeps its historical behaviour and only needs Google sync
-    configured.
+    or ``"self_heal"`` (synchronous, on an access denial). Both require an
+    active human account whose groups come from Google: syncing a password
+    or other-IdP account whose email happens to exist in Workspace would hand
+    it that user's Workspace groups (Admin included, via the admin mapping).
     """
     from src.repositories import RequiresPostgresBackend, google_group_sync_state_repo
 
@@ -171,21 +171,27 @@ def resync_user(user_id: str, email: str, *, min_age_seconds: float, trigger: st
     except RequiresPostgresBackend:
         return "unsupported"
 
-    if trigger == "freshness":
-        from src.repositories import users_repo
+    from src.repositories import users_repo
 
-        row = users_repo().get_by_id(user_id)
-        if not row or row.get("active") is False or (row.get("kind") or "human") != "human":
-            return "inactive"
-        # The task may have waited in the queue: fetch for the account's
-        # CURRENT email, never the one captured at request time.
-        email = row.get("email") or ""
-        if not email:
-            return "inactive"
-        if not _is_google_user(user_id, state_repo.get(user_id)):
-            return "not_google"
+    row = users_repo().get_by_id(user_id)
+    if not row or row.get("active") is False or (row.get("kind") or "human") != "human":
+        return "inactive"
+    # A background task may have waited in the queue: fetch for the account's
+    # CURRENT email, never the one captured at request time.
+    email = row.get("email") or ""
+    if not email:
+        return "inactive"
+    if not _is_google_user(user_id, state_repo.get(user_id)):
+        return "not_google"
 
-    if not state_repo.claim(user_id, min_age_seconds):
+    # Losing the claim means someone attempted within the window. The
+    # self-heal still fetches when that attempt has not SUCCEEDED (still in
+    # flight, or failed): its result is not in the membership table yet, so
+    # skipping would deny a request whose grant is on its way. The in-process
+    # 60 s cooldown in access.py bounds that to one call a minute.
+    if not state_repo.claim(user_id, min_age_seconds) and (
+        trigger != "self_heal" or _last_attempt_succeeded(state_repo.get(user_id))
+    ):
         _defer_until_window_ends(user_id, state_repo)
         return "fresh"
 
@@ -229,6 +235,15 @@ def resync_user(user_id: str, email: str, *, min_age_seconds: float, trigger: st
     else:
         logger.info("google-group resync (%s): user=%s outcome=%s", trigger, user_id, outcome)
     return outcome
+
+
+def _last_attempt_succeeded(state_row: dict | None) -> bool:
+    """Whether the latest attempt applied: ``synced_at`` is stamped by the
+    same write as ``attempted_at`` on success, and lags it while an attempt is
+    running or after one failed."""
+    if not state_row or state_row.get("synced_at") is None or state_row.get("attempted_at") is None:
+        return False
+    return state_row["synced_at"] >= state_row["attempted_at"]
 
 
 def _defer_until_window_ends(user_id: str, state_repo: Any) -> None:

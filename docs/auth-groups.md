@@ -115,8 +115,12 @@ What the OAuth callback does with the list returned by `fetch_user_groups`:
      the snapshot is kept;
    - on an access **denial** (`require_resource_access` and friends), which
      resyncs synchronously and re-checks — at most once a minute per user,
-     and not at all when the background path synced the user within that
-     minute (same clock);
+     and not at all when the background path *successfully* synced the user
+     within that minute (same clock; an attempt still in flight or one that
+     failed does not count, so a pending grant is not denied). Like the
+     background path it only syncs active human accounts whose groups come
+     from Google, so a password or other-IdP account never picks up the
+     Workspace groups of the same email;
    - on demand via `POST /auth/refresh-groups` (CLI: `agnes auth
      refresh-groups`).
 

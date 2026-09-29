@@ -197,9 +197,9 @@ kept.
 - **Token expired?** Run `agnes auth login` to get a new one, or repeat
   step 1 on [How it works](/how-it-works#cli).
 - **Were you just given access to something that doesn't show up?** Run
-  `agnes pull`. If your instance signs you in with Google, run
-  `agnes auth refresh-groups` first so your new group memberships are picked
-  up.
+  `agnes pull`. If your instance signs you in with Google, group changes
+  made in Google reach {{ brand }} on their own within about 15 minutes of
+  your next request; run `agnes auth refresh-groups` first if you can't wait.
 - **Want {{ brand }} in all your projects, not just this one?**
   `agnes global enable` makes your skills and data tools available in every
   folder on this computer.
