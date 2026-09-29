@@ -16,7 +16,7 @@
 
 {% block title %}Chat — {{ config.INSTANCE_NAME or (instance_brand or 'Agnes') }}{% endblock %}
 
-{% block body_attrs %}class="chat-page-body" data-user-email="{{ current_user.email }}" data-initial-session="{{ initial_session_id or '' }}" data-stream-block-sealing="{{ '0' if chat_stream_block_sealing is defined and not chat_stream_block_sealing else '1' }}"{% endblock %}
+{% block body_attrs %}class="chat-page-body" data-user-email="{{ current_user.email }}" data-initial-session="{{ initial_session_id or '' }}" data-stream-block-sealing="{{ '0' if chat_stream_block_sealing is defined and not chat_stream_block_sealing else '1' }}" data-web-journey-metrics="{{ '1' if web_journey_metrics is defined and web_journey_metrics else '0' }}"{% endblock %}
 
 {% block head_extra %}
   <link rel="stylesheet" href="{{ static_url('css/chat.css') }}" />
@@ -165,6 +165,17 @@
       <a id="chat-subject-link" class="cloud-chat-subject-link" target="_blank" rel="noopener"></a>
       <span id="chat-subject-version" class="cloud-chat-subject-version"></span>
     </p>
+    {# "Artifacts in this conversation" (#2983): every artifact the
+       conversation touched, once, with what happened to it — the server's
+       list (derived from the session's own tool calls, never the model's
+       text), drawn by _syncArtifactsStrip in chat.js. Titles are
+       author-written and set with textContent only. Hidden until the
+       conversation touches an artifact. #}
+    <div id="chat-artifacts" class="cloud-chat-artifacts" hidden>
+      <span class="cloud-chat-artifacts-label" title="What the agent read, commented on or published, from this conversation's most recent 500 messages (the server's ARTIFACTS_WINDOW).">Artifacts in this conversation:</span>
+      <span id="chat-artifacts-list" class="cloud-chat-artifacts-list"></span>
+      <button type="button" id="chat-artifacts-more" class="cloud-chat-artifacts-more" aria-expanded="false" hidden></button>
+    </div>
 
     {# Empty-state capability panel. JS hides this as soon as the first
        user message is sent or a previous session is opened from the
@@ -582,6 +593,12 @@
          never innerHTML). #}
       <div id="chat-attachments" class="cloud-chat-attachments" hidden
            aria-live="polite" aria-label="Attachments"></div>
+      {# Artifacts staged for the NEXT message ("+ → Artifact", #2983 PR D):
+         the same strip geometry as the attachments above; chips are built by
+         chat_artifact_picker.js with createElement + textContent (titles are
+         author-written strings, never innerHTML). #}
+      <div id="chat-artifact-chips" class="cloud-chat-attachments" hidden
+           aria-live="polite" aria-label="Attached artifacts"></div>
       {# Agnes-branded placeholder + an inner .cloud-chat-composer wrapper
          so the green pill can live INSIDE the form while the form itself
          acts as the hero box's middle row in the dashboard empty state
@@ -620,6 +637,17 @@
             <span class="cloud-chat-plus-menu-item-text">
               <span class="cloud-chat-plus-menu-item-label">Image / Document</span>
               <span class="cloud-chat-plus-menu-item-hint">{{ upload_hint }} &mdash; or just paste or drag one into the box</span>
+            </span>
+          </li>
+          {# Ask Agnes in Artifacts (#2983 PR D): attach a published artifact
+             the reader can read to their NEXT message. Staged as a chip
+             (#chat-artifact-chips) and sent as `artifacts` on the user_msg
+             frame; the server resolves it as the sender. #}
+          <li class="cloud-chat-plus-menu-item" role="menuitem" tabindex="0"
+              data-upload-action="artifact">
+            <span class="cloud-chat-plus-menu-item-text">
+              <span class="cloud-chat-plus-menu-item-label">Artifact</span>
+              <span class="cloud-chat-plus-menu-item-hint">Attach a document you can read &mdash; {{ instance_brand_short or 'Agnes' }} reads it with your next message</span>
             </span>
           </li>
           <li class="cloud-chat-plus-menu-item" role="menuitem" tabindex="0"
@@ -1002,6 +1030,38 @@
       </div>
     </div>
 
+    {# Dialog 5: Attach an artifact (Ask Agnes in Artifacts, #2983 PR D).
+       A searchable picker over the artifacts the reader can read (the same
+       list as /artifacts); the search box also takes a pasted artifact link.
+       Picking stages a chip above the composer — nothing is read or charged
+       until the message is sent, and the server resolves every reference as
+       the sender then. #}
+    <div id="chat-artifact-overlay" class="cloud-chat-upload-overlay" hidden
+         role="dialog" aria-modal="true" aria-labelledby="chat-artifact-title">
+      <div class="cloud-chat-upload-panel">
+        <div class="cloud-chat-upload-panel-head">
+          <h2 id="chat-artifact-title" class="cloud-chat-upload-panel-title">Attach an artifact</h2>
+          <button type="button" class="cloud-chat-upload-close" data-close-upload aria-label="Close">&#x2715;</button>
+        </div>
+        <p class="cloud-chat-upload-desc">
+          {{ instance_brand_short or 'Agnes' }} reads the document with your next message. Up to five per message.
+        </p>
+        <label class="cloud-chat-artifact-search-label" for="chat-artifact-search">Search by title or owner, or paste an artifact link</label>
+        <input type="search" id="chat-artifact-search" class="cloud-chat-artifact-search"
+               autocomplete="off" placeholder="Search artifacts or paste a link">
+        <div id="chat-artifact-status" class="cloud-chat-upload-desc" hidden>Loading&hellip;</div>
+        <div id="chat-artifact-empty" class="cloud-chat-upload-desc" hidden>
+          No artifacts you can read match. Paste a link to one you were given instead.
+        </div>
+        <ul id="chat-artifact-list" class="cloud-chat-existing-uploads-list"></ul>
+        <div id="chat-artifact-error" class="cloud-chat-upload-error" hidden></div>
+        <div class="cloud-chat-upload-actions">
+          <button type="button" id="chat-artifact-paste-submit" class="btn btn-secondary" hidden>Attach the pasted link</button>
+          <button type="button" class="btn btn-secondary" data-close-upload>Close</button>
+        </div>
+      </div>
+    </div>
+
     {# ── The one contextual offer, BELOW the composer ────────────────────────
        Placed after #chat-form in the DOM; flex order (chat.css) renders it
        under the composer and the agent selector. Auto-hides once a
@@ -1112,6 +1172,7 @@
      carries the server's grounded selection block; chat.js shows it as the
      quote chip + the question. Classic script, defined before the module. #}
   <script src="{{ static_url('js/grounded_selection.js') }}"></script>
+  <script src="{{ static_url('js/chat_artifact_picker.js') }}"></script>
   <script type="module" src="{{ static_url('js/chat.js') }}"></script>
   {{ spa_island_tags('src/islands/deck-preview/main.tsx') }}
 {% endblock %}

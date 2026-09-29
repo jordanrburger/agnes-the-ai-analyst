@@ -53,11 +53,11 @@ import time
 from collections import defaultdict
 from datetime import date, datetime
 from typing import Any, Dict, Iterator, List, Mapping, Optional, Sequence, Set, Tuple
-from urllib.parse import urlsplit
 
 import sqlalchemy as sa
 from sqlalchemy.engine import Connection, Engine
 
+from src import url_safety
 from src.ingest.member_identity import is_reserved_member_stable_id
 
 logger = logging.getLogger(__name__)
@@ -6919,17 +6919,16 @@ def _validate_source_url(value: Any) -> Tuple[Optional[str], Optional[str]]:
     s = str(value).strip()
     if not s:
         return None, None
-    if len(s) > _MAX_SOURCE_URL_LEN:
-        return None, "too_long"
-    try:
-        parsed = urlsplit(s)
-    except ValueError:
-        return None, "unparseable"
-    if parsed.scheme.lower() != "https":
-        return None, "not_https"
-    if not parsed.netloc:
-        return None, "no_host"
-    return s, None
+    result = url_safety.classify(s, url_safety.SOURCE_CITATION, max_length=_MAX_SOURCE_URL_LEN)
+    if result.ok:
+        return result.value, None
+    reason = {
+        url_safety.UrlReason.TOO_LONG: "too_long",
+        url_safety.UrlReason.UNPARSEABLE: "unparseable",
+        url_safety.UrlReason.BAD_SCHEME: "not_https",
+        url_safety.UrlReason.NO_HOST: "no_host",
+    }[result.reason]
+    return None, reason
 
 
 def _parse_document_date(value: Any) -> Optional[date]:

@@ -26,6 +26,7 @@ import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put
 from cli.query_hints import artifact_not_found_hint
+from src.artifacts.reader_menu import READER_MENU_ITEMS
 
 artifact_app = typer.Typer(help="Publish and manage self-contained HTML/Markdown artifacts", no_args_is_help=True)
 
@@ -676,6 +677,21 @@ def diff(
     typer.echo(resp.text)
 
 
+def _echo_artifact_header(body: dict, *, version: int | None = None, err: bool = False) -> None:
+    """``Artifact: <title> (vN)`` and ``Link: <url>`` — only what the server
+    sent (an older server sends neither, and prints nothing extra). One line
+    each so a model reading the stream can lift the pair into a Markdown
+    link; the title is author-written text, labelled untrusted by the notice
+    that follows it."""
+    title = body.get("title")
+    url = body.get("url")
+    if title:
+        suffix = f" (v{version})" if version is not None else ""
+        typer.echo(f"Artifact: {title}{suffix}", err=err)
+    if url:
+        typer.echo(f"Link: {url}", err=err)
+
+
 @artifact_app.command("read")
 def read(
     artifact_id: str = _ARTIFACT_REF_AS_GIVEN,
@@ -735,7 +751,11 @@ def read(
         typer.echo(content, nl=False)
     else:
         # The docker chat runtime reads this stdout, so what the model sees
-        # is labelled: the notice, then the page inside a per-call nonce fence.
+        # is labelled: which artifact this is and where it lives (so the
+        # answer can cite `[title](url)` instead of the id it was handed,
+        # #2983), the notice, then the page inside a per-call nonce fence.
+        # The title is the author's — the notice says so.
+        _echo_artifact_header(body, version=body.get("version"))
         typer.echo(UNTRUSTED_CONTENT_NOTICE)
         typer.echo(fence_untrusted(content))
     if body.get("truncated"):
@@ -772,6 +792,9 @@ def query(
         if body.get("error") and not body.get("rows"):
             raise typer.Exit(1)
         return
+    # Which artifact the rows belong to, on stderr with the notice and the
+    # "as of" line, so stdout stays the parseable TSV (#2983).
+    _echo_artifact_header(body, err=True)
     error = body.get("error")
     if error:
         typer.echo(f"Error: {error}", err=True)
@@ -1096,6 +1119,14 @@ def settings(
     reader_menu: bool | None = typer.Option(
         None, "--reader-menu/--no-reader-menu", help="Show the menu on the reader page"
     ),
+    reader_menu_hide: str | None = typer.Option(
+        None,
+        "--reader-menu-hide",
+        help="Comma-separated reader-menu item keys to hide, or '' to show all again. Hiding a "
+        "shortcut is discoverability only: it does NOT restrict access — /versions, "
+        "/export/markdown and /review stay reachable by URL for anyone the artifact's own "
+        f"grants admit. Keys: {', '.join(READER_MENU_ITEMS)}",
+    ),
     readership: bool | None = typer.Option(
         None, "--readership/--no-readership", help="Record who opens the artifact (see `artifact reads`)"
     ),
@@ -1169,6 +1200,11 @@ def settings(
         )
         if v is not None
     }
+    if reader_menu_hide is not None:
+        # '' clears back to the full menu (sent as an explicit empty list);
+        # any other value is split on commas — the server does the actual
+        # validation (unknown key -> 422 invalid_reader_menu_item).
+        fields["reader_menu_hidden"] = [p.strip() for p in reader_menu_hide.split(",") if p.strip()]
     if remind_editors is not None:
         fields["expiry_remind_editors"] = remind_editors
     if chat is not None:
@@ -1225,6 +1261,7 @@ def settings(
         "comments_open",
         "comments_visible",
         "reader_menu",
+        "reader_menu_hidden",
         "readership_enabled",
         "presentation",
         "has_password",

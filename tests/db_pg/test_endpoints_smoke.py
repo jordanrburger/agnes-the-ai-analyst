@@ -1090,6 +1090,33 @@ class TestGlossarySmoke:
 
 
 # ---------------------------------------------------------------------------
+# User documentation (app/user_docs/) — shipped files, no app-state; behaviour
+# is in tests/test_user_docs.py.
+# ---------------------------------------------------------------------------
+
+
+class TestUserDocumentationSmoke:
+    COVERED_ROUTES = {
+        "GET /api/documentation",
+        "GET /api/documentation/{slug}",
+        "GET /documentation",
+        "GET /documentation/{slug}",
+    }
+
+    def test_api_list_and_get(self, seeded_app_both):
+        client, headers = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        r = client.get("/api/documentation", headers=headers)
+        assert r.status_code == 200 and r.json()["count"] > 0
+        assert client.get("/api/documentation/getting-started", headers=headers).status_code == 200
+        assert client.get("/api/documentation/does-not-exist", headers=headers).status_code == 404
+
+    def test_web_index_and_page(self, seeded_app_both):
+        client, headers = seeded_app_both["client"], _admin_headers(seeded_app_both)
+        assert client.get("/documentation", headers=headers).status_code == 200
+        assert client.get("/documentation/getting-started", headers=headers).status_code == 200
+
+
+# ---------------------------------------------------------------------------
 # Memory
 # ---------------------------------------------------------------------------
 
@@ -4067,6 +4094,16 @@ KNOWN_UNTESTED = {
     # not the actual grouping/paging/filtering. Behaviourally covered in
     # tests/db_pg/test_admin_llm_cost_pg.py (grouping, paging, 400s) and
     # tests/test_admin_llm_cost_api.py (admin gate, typed 501).
+    # Web chat journey metrics (#2951 phase 1): the ingest takes a JSON body
+    # and the admin read a `window`, and both resolve the Postgres-only
+    # web_journeys repo (A3) before anything else, so this sweep's DuckDB
+    # instance would only see the typed 501. Behaviourally covered on Postgres
+    # in tests/db_pg/test_web_journeys_api_pg.py (round trip, the five-sample
+    # floor, a smuggled key refused) and on DuckDB in
+    # tests/test_web_telemetry_api.py (501 before validation, 422s, switch off,
+    # restricted principal).
+    "POST /api/telemetry/web-journeys",
+    "GET /api/admin/telemetry/web-journeys",
     "GET /api/admin/telemetry/llm-cost",
     "GET /api/admin/telemetry/llm-calls",
     "GET /api/admin/telemetry/feedback",
@@ -5315,7 +5352,44 @@ class TestDataPackageOverviewSmoke:
     reconciles naive (DuckDB) and aware (Postgres) timestamps for a table's last
     sync and a member's last pull, and a mismatch would raise, not differ."""
 
-    COVERED_ROUTES = {"GET /api/admin/data-packages/{pkg_id}/overview"}
+    COVERED_ROUTES = {
+        "GET /api/admin/data-packages/{pkg_id}/overview",
+        "GET /api/admin/data-packages/overview",
+    }
+
+    def test_index_overview_lists_a_shared_package(self, seeded_app_both):
+        """The admin index read model: grants and memory domains are read
+        through different repositories on Postgres, so the happy path runs on
+        both backends."""
+        s = seeded_app_both
+        client = s["client"]
+        headers = _admin_headers(s)
+        pkg = client.post(
+            "/api/admin/data-packages", json={"name": "Index Smoke", "slug": "index-smoke"}, headers=headers
+        )
+        assert pkg.status_code == 201, pkg.text
+        grp = client.post("/api/admin/groups", json={"name": "IndexSmokeGroup"}, headers=headers)
+        assert grp.status_code == 201, grp.text
+        rg = client.post(
+            "/api/admin/grants",
+            json={
+                "group_id": grp.json()["id"],
+                "resource_type": "data_package",
+                "resource_id": pkg.json()["id"],
+                "requirement": "required",
+            },
+            headers=headers,
+        )
+        assert rg.status_code in (200, 201), rg.text
+
+        r = client.get("/api/admin/data-packages/overview", headers=headers)
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert set(body) == {"packages", "domains", "unpackaged_tables"}
+        row = next(p for p in body["packages"] if p["id"] == pkg.json()["id"])
+        assert [sh["group_name"] for sh in row["sharing"]] == ["IndexSmokeGroup"]
+        assert row["sharing"][0]["requirement"] == "required"
+        assert client.get("/api/admin/data-packages/overview", headers=_analyst_headers(s)).status_code == 403
 
     def test_overview_with_a_synced_table_and_a_member_who_pulled(self, seeded_app_both, registered_table_both):
         from datetime import UTC, datetime

@@ -217,16 +217,18 @@ class Run:
         return page
 
     def anonymous(self) -> Page:
-        """A private window signed out of the reader host the plan's way:
-        open a reader link (the sign-in handoff signs it in), then reader
-        menu "?" -> Sign out of the reader host -> confirm."""
+        """A private window signed out of the reader host: open a reader
+        link (the sign-in handoff signs it in), then navigate straight to
+        the reader host's own `/_signout` page and confirm. The reader menu
+        no longer carries a sign-out row (spec §8.5 v2 redesign, product
+        decision) -- `/_signout` itself remains reachable directly."""
         ctx = self._new_context()
         self.extra.append(ctx)
         page = ctx.new_page()
         self.page = page
         goto(page, self.reader_url("01"))
-        menu = open_reader_menu(page)
-        menu.get_by_role("link", name="Sign out of the reader host").click()
+        host_base = self.reader_url("01").split("/p/")[0]
+        goto(page, host_base + "/_signout")
         page.get_by_role("button", name="Sign out").click()
         page.get_by_role("heading", name="You are signed out here").wait_for()
         return page
@@ -293,8 +295,11 @@ def text(page: Page) -> str:
 
 
 def open_reader_menu(page: Page):
-    page.get_by_role("button", name="What can I do with this document?").click()
-    dialog = page.get_by_role("dialog", name="What can I do with this document?")
+    """Spec §8.5 v2 redesign: the trigger is a hamburger labelled "Open
+    document menu" (was a "?" labelled "What can I do with this
+    document?"), and the panel's own label is "Document menu"."""
+    page.get_by_role("button", name="Open document menu").click()
+    dialog = page.get_by_role("dialog", name="Document menu")
     dialog.wait_for()
     return dialog
 

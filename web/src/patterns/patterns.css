@@ -30,6 +30,12 @@
   color: var(--ds-text-muted);
 }
 
+/* Sections mode: the rhythm between stacked `IndexSection`s, as the legacy
+   `.adp-section + .adp-section` (admin_data_packages.html). */
+.index-section + .index-section {
+  margin-top: 28px;
+}
+
 /* Mirrors the Jinja `.apg-back` (app/web/static/css/admin_page.css): the arrow
    and the label are separate flex items, so the page reads the same. Scoped
    under `.page-header--plain` to outrank style-custom.css's

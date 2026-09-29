@@ -91,7 +91,7 @@ class TestTheComponentExists:
 class TestThePackagesLensSendsYouToTheBuilder:
     def test_new_package_goes_to_the_builder_and_says_where_it_came_from(self, seeded_app) -> None:
         c = seeded_app["client"]
-        html = c.get("/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get("/_legacy/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
         assert "/admin/data-packages/new?from=admin" in html
         # The bug this replaced twice over: creating a package moved you to the
         # Tables lens, and then it opened a second chrome for the same form.
@@ -118,7 +118,7 @@ class TestThePackagesLensSendsYouToTheBuilder:
         c = seeded_app["client"]
         # A row to carry the control — the grid renders none on a bare instance.
         pkg_id = seeded_app_package_id(seeded_app)
-        html = c.get("/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get("/_legacy/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
         assert f"/admin/data-packages/{pkg_id}/edit?from=admin" in html
         assert "data-adp-edit-package" not in html
 
@@ -126,7 +126,7 @@ class TestThePackagesLensSendsYouToTheBuilder:
         """Not just the entry points: the component and its two sheets are ~50 kB
         this page has no use for once both verbs leave."""
         c = seeded_app["client"]
-        html = c.get("/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get("/_legacy/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
         assert "js/components/package_drawer.js" not in html
         assert "css/package_drawer.css" not in html
         assert "css/drawer.css" not in html
@@ -135,7 +135,7 @@ class TestThePackagesLensSendsYouToTheBuilder:
         """Not every cross-lens link was a slip: that flow reads the table
         registry and assigns rows, so the table list IS its subject."""
         c = seeded_app["client"]
-        html = c.get("/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
+        html = c.get("/_legacy/admin/data-packages", headers=_auth(seeded_app["admin_token"])).text
         assert "/admin/tables?group_by_bucket=1" in html
 
 
@@ -466,14 +466,23 @@ class TestThePickerKeptWhatTheRetiredDrawerHad:
         assert "(o.controls || '')" in shell, "the slot must be optional, not required"
 
 
+def _page_src() -> str:
+    """The page's markup and its rules together. The `<style>` block moved to
+    `css/admin_data_packages.css`, shared with the React twin; these guards
+    pin the colgroup and the rules that size it, which now sit in two files."""
+    return (TEMPLATES / "admin_data_packages.html").read_text(encoding="utf-8") + (
+        STATIC / "css" / "admin_data_packages.css"
+    ).read_text(encoding="utf-8")
+
+
 def _decommented() -> str:
-    """The template's <style> text with CSS comments stripped.
+    """The page source (markup + sheet) with CSS comments stripped.
 
     Not cosmetic: the narrow block's own comment explains why `display: none`
     is wrong there, and a naive substring check reads that prose as the
     declaration it warns about.
     """
-    src = (TEMPLATES / "admin_data_packages.html").read_text(encoding="utf-8")
+    src = _page_src()
     return re.sub(r"/\*.*?\*/", "", src, flags=re.DOTALL)
 
 
@@ -505,7 +514,7 @@ class TestTheGridsTableStaysInsideThePage:
     def test_the_table_is_sized_by_its_colgroup_not_by_its_longest_sentence(
         self,
     ) -> None:
-        src = (TEMPLATES / "admin_data_packages.html").read_text(encoding="utf-8")
+        src = _page_src()
         assert "table-layout: fixed" in src
         # The floor: fixed layout divides whatever width it is given, so
         # without one a narrow window shrinks Actions below its own button
@@ -526,7 +535,7 @@ class TestTheGridsTableStaysInsideThePage:
         column the table sits in — the viewport minus a 200px sidebar that
         itself disappears at 820px. A viewport breakpoint would be a guess at
         that arithmetic, wrong on both sides of the sidebar's collapse."""
-        src = (TEMPLATES / "admin_data_packages.html").read_text(encoding="utf-8")
+        src = _page_src()
         assert "container-type: inline-size" in src
         assert "@container adp-table (max-width: 900px)" in src
 
@@ -561,7 +570,7 @@ class TestTheGridsTableStaysInsideThePage:
     def test_the_chip_is_capped_by_its_cell_not_by_a_fraction_of_it(self) -> None:
         """`max-width: 60%` of a ~100px column was 41px of pill around 58px of
         text, so the words hung outside their own tint."""
-        src = (TEMPLATES / "admin_data_packages.html").read_text(encoding="utf-8")
+        src = _page_src()
         chip = src[src.index("  .adp-chip {") : src.index("  .adp-chip svg")]
         assert "max-width: 100%" in chip
         assert "max-width: 60%" not in chip

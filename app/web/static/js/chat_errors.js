@@ -308,6 +308,14 @@ export function chatErrorCopy(raw, kind, opts) {
   if (/delivery_failed/i.test(k)) {
     return opts && opts.persisted ? SAY.undeliveredSubmitPersisted : SAY.undeliveredSubmit;
   }
+  /* A message refused for the artifacts attached to it ("+ → Artifact",
+     app/api/chat.py `_ARTIFACT_ATTACH_MESSAGES`): the server's sentence is
+     authored copy that already says what to do and names no artifact, so it
+     is shown verbatim — the generic fallback would frame a refused
+     attachment as the engine breaking. */
+  if (/^artifact/i.test(k) && msg) {
+    return msg;
+  }
   if (/not_configured|no_provider|provider_unavailable|integration/i.test(both)) {
     return `${BRAND} needs a chat engine to answer, and none is configured on this ` +
       "instance yet. An admin sets that up — your message was not lost.";
