@@ -8,10 +8,11 @@
   while the agent works; Stop actually stops the preview (it was wired to
   nothing); a Restart control starts a fresh session; and once you edit the
   configuration the pane says so and offers that restart, instead of quietly
-  answering as the agent you had before the edit. Restart also archives the
-  conversation it leaves behind, so repeated restarts no longer fill the
-  per-user session cap and the preview no longer refuses to start after
-  three of them. The skills builder's
+  answering as the agent you had before the edit. Restart — and leaving or
+  reloading the builder page — archives the preview conversation left
+  behind, so repeated restarts and reloads no longer fill the per-user
+  session cap and the preview no longer refuses to start after a few of
+  them. The skills builder's
   preview and the builder conversation get the same phases, markdown and
   focus behaviour. Design and decision record:
   `docs/superpowers/specs/2026-09-25-agent-builder-preview-pane-design.md`.

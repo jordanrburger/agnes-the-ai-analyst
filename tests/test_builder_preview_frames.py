@@ -45,6 +45,11 @@ class FakeSocket {
 }
 FakeSocket.OPEN = 1;
 global.WebSocket = FakeSocket;
+// A window that records its listeners, so a test can see how many were
+// registered and dispatch an event to them.
+const LISTENERS = {};
+global.addEventListener = (type, fn) => { (LISTENERS[type] = LISTENERS[type] || []).push(fn); };
+const dispatch = (type) => (LISTENERS[type] || []).forEach((fn) => fn({ type }));
 global.fetch = async () => ({ ok: true, status: 201, json: async () => ({ id: 's1', ws_url: '/api/chat/sessions/s1/stream?ticket=t' }) });
 const tick = () => new Promise((r) => setTimeout(r, 0));
 // The two options every caller must pass; a test that cares overrides them.
@@ -952,6 +957,92 @@ def test_reset_never_archives():
 """
     )
     assert not any(c.startswith("DELETE") for c in out["calls"])
+
+
+# ── Leaving the page archives a preview ───────────────────────────────────
+# Only Restart archived: a reload or a navigation left the preview live, and
+# on a concurrency cap of 2 the third page load was refused (429).
+
+_FETCH_INIT_LOG = r"""
+const DELETES = [];
+global.fetch = async (url, init) => {
+  if (init && init.method === 'DELETE') { DELETES.push({ url, keepalive: init.keepalive === true }); return { ok: true, status: 200 }; }
+  const id = 's' + (SOCKETS.length + 1);
+  return { ok: true, status: 201, json: async () => ({ id, ws_url: '/api/chat/sessions/' + id + '/stream?ticket=t' }) };
+};
+"""
+
+
+def _live_preview(options: str) -> str:
+    return (
+        _FETCH_INIT_LOG
+        + "(async () => {\n  const p = P(Object.assign({ resolveSlug: () => '' }, "
+        + options
+        + "));\n  const sent = p.send('hello'); await tick(); await tick();\n"
+        + "  SOCKETS[0].open(); await sent; await tick();\n"
+    )
+
+
+def test_leaving_the_page_archives_the_live_preview_with_keepalive():
+    out = _run(
+        _live_preview("{ archiveOnLeave: true }")
+        + r"""
+  dispatch('pagehide'); await tick();
+  console.log(JSON.stringify({ deletes: DELETES, session: p.state.session, msgs: p.state.msgs,
+    socket: p.state.socket, busy: p.state.busy }));
+})();
+"""
+    )
+    assert out["deletes"] == [{"url": "/api/chat/sessions/s1", "keepalive": True}]
+    # Blanked like a restart: a back/forward-cache restore shows an empty
+    # preview, not a transcript over an archived session.
+    assert out["session"] is None and out["msgs"] == [] and out["socket"] is None and out["busy"] is False
+
+
+def test_leaving_the_page_with_no_live_session_archives_nothing():
+    out = _run(
+        _live_preview("{ archiveOnLeave: true }")
+        + r"""
+  p.restart(); await tick();
+  const afterRestart = DELETES.length;
+  dispatch('pagehide'); await tick();
+  console.log(JSON.stringify({ afterRestart, total: DELETES.length }));
+})();
+"""
+    )
+    assert out["afterRestart"] == 1, "Restart archives the session it replaces"
+    assert out["total"] == 1, "nothing is live when the page leaves — nothing more to archive"
+
+
+def test_without_the_option_leaving_the_page_archives_nothing():
+    """The builder conversation is re-adopted later — it must outlive the page."""
+    out = _run(
+        _live_preview("{}")
+        + r"""
+  dispatch('pagehide'); await tick();
+  console.log(JSON.stringify({ deletes: DELETES, listeners: (LISTENERS.pagehide || []).length }));
+})();
+"""
+    )
+    assert out["deletes"] == [] and out["listeners"] == 0
+
+
+def test_the_leave_listener_is_registered_once_and_archives_the_current_session():
+    out = _run(
+        _live_preview("{ archiveOnLeave: true }")
+        + r"""
+  p.restart(); await tick();
+  const sent2 = p.send('again'); await tick(); await tick(); SOCKETS[1].open(); await sent2; await tick();
+  p.restart(); await tick();
+  const sent3 = p.send('third'); await tick(); await tick(); SOCKETS[2].open(); await sent3; await tick();
+  DELETES.length = 0;
+  dispatch('pagehide'); await tick();
+  console.log(JSON.stringify({ listeners: LISTENERS.pagehide.length, deletes: DELETES.map((d) => d.url) }));
+})();
+"""
+    )
+    assert out["listeners"] == 1
+    assert out["deletes"] == ["/api/chat/sessions/s3"]
 
 
 def test_a_concurrency_refusal_reads_as_a_sentence_not_the_log_line():

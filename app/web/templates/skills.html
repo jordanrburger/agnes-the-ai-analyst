@@ -828,6 +828,9 @@
      Preview stays the card. */
   var preview = BuilderPreview({
     label: 'skills',
+    /* Nothing picks a preview session up again, so a reload or a navigation
+       archives it like Restart does. */
+    archiveOnLeave: true,
     /* Nothing is saved here — a skill is materialized into the session, a
        template points the scratch agent at the draft. */
     resolveLabel: 'Preparing the preview…',

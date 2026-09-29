@@ -1579,6 +1579,10 @@
   var preview = BuilderPreview({
     label: 'agents',
     resolveLabel: 'Saving configuration…',
+    /* Nothing picks a preview session up again, so a reload or a navigation
+       archives it like Restart does. Not the builder conversation below: its
+       session is re-adopted when this agent is reopened. */
+    archiveOnLeave: true,
     resolveSlug: function () {
       var a = current(); if (!a) return null;
       return saveAgent().then(function () {

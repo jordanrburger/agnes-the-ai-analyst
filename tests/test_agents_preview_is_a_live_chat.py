@@ -287,6 +287,17 @@ class TestStopAndRestart:
         assert "preview.restart();" in body and "previewConfigKey = null;" in body
         assert "confirm" not in body.lower(), "a preview conversation is disposable — no dialog"
 
+    def test_leaving_the_page_archives_the_preview_but_not_the_conversation(self, markup):
+        """A reload or a navigation left the preview session live, holding a
+        concurrency slot until its idle timeout — the third page load on a cap
+        of 2 was refused. The builder conversation is re-adopted when the
+        agent is reopened, so it must survive the page leaving."""
+        preview = re.search(r"var preview = BuilderPreview\(\{(.*?)\n  \}\);", markup, re.DOTALL)
+        engine = re.search(r"var builderEngine = BuilderPreview\(\{(.*?)\n  \}\);", markup, re.DOTALL)
+        assert preview and engine
+        assert "archiveOnLeave: true," in preview.group(1)
+        assert "archiveOnLeave" not in engine.group(1)
+
 
 class TestTheStaleBanner:
     def test_the_fingerprint_is_the_fields_that_reach_the_persona(self, markup):

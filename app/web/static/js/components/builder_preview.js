@@ -289,6 +289,14 @@
        its trailers and returns the patch; a turn is not over until that has
        happened, so the service stays busy until the promise settles. */
     var onAssistant = opts.onAssistant || null;
+    /* `archiveOnLeave: true` archives the live session when the page goes
+       away (reload, navigation, tab close) — the preview panes pass it,
+       because nothing picks a preview session up again and a live one held
+       a concurrency slot until its idle timeout: two reloads on a cap of 2
+       and the third page load was refused. The builder conversation must
+       NOT pass it — its session is re-adopted when the draft is reopened. */
+    var archiveOnLeave = opts.archiveOnLeave === true;
+    var leaveListening = false;
 
     /* The open in flight, if any: `{fail}` settles the `send` that started
        it. Kept outside the pane state so `reset()` — which swaps that state —
@@ -350,10 +358,33 @@
       var sid = state.session && state.session.id;
       reset();
       onUpdate();
-      if (!sid) return;
-      fetch('/api/chat/sessions/' + encodeURIComponent(sid), { method: 'DELETE', credentials: 'same-origin' })
+      if (sid) archive(sid);
+    }
+
+    /* The one archive request, shared by `restart()` and the page leaving.
+       `keepalive` is what lets it outlive an unloading page; it costs a
+       restart nothing (no body, so no keepalive size limit to hit). */
+    function archive(sid) {
+      fetch('/api/chat/sessions/' + encodeURIComponent(sid), { method: 'DELETE', credentials: 'same-origin', keepalive: true })
         .then(function (r) { if (!r.ok) console.warn(label + ': could not archive the previous preview session', r.status); })
         .catch(function (e) { console.warn(label + ': could not archive the previous preview session', e); });
+    }
+
+    /* Registered once per service, on its first fresh session — a page that
+       never previews adds nothing. `pagehide`, not `beforeunload`/`unload`:
+       it fires on every way a page goes away and does not disqualify it
+       from the back/forward cache. The session is read when the page
+       leaves, so it archives whatever is live THEN (Restart may have
+       replaced the first one long ago), and nothing when none is. Leaving
+       IS a restart — the pane is blanked too, so a page restored from the
+       back/forward cache shows an empty preview rather than a transcript
+       over an archived session, and its next send opens a fresh one. */
+    function archiveWhenThePageLeaves() {
+      if (!archiveOnLeave || leaveListening) return;
+      leaveListening = true;
+      window.addEventListener('pagehide', function () {
+        if (state.session) restart();
+      });
     }
 
     /* Open (or reuse) a session, then run `then`. A session is reusable only
@@ -464,6 +495,7 @@
             if (gone()) throw cancelledError();
             state.session = session; state.slug = slug; state.key = key;
             onSession(session, { fresh: isFresh });
+            if (isFresh) archiveWhenThePageLeaves();
             var proto = location.protocol === 'https:' ? 'wss://' : 'ws://';
             var ws = new WebSocket(proto + location.host + session.ws_url);
             state.socket = ws;

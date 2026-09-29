@@ -317,6 +317,12 @@ class TestTheLivePreview:
         assert sel and "[data-ag-restart]" in sel.group(1)
         assert "function restartPreview()" in markup
 
+    def test_leaving_the_page_archives_the_preview(self, markup):
+        """A reload or a navigation left the preview session live, holding a
+        concurrency slot until its idle timeout."""
+        block = re.search(r"var preview = BuilderPreview\(\{(.*?)\n  \}\);", markup, re.DOTALL)
+        assert block and "archiveOnLeave: true," in block.group(1)
+
     def test_the_pane_says_the_template_has_no_data_access(self, markup):
         """The most important thing to know about a template preview: it runs
         with nothing, and so will whoever installs it. A preview that implied

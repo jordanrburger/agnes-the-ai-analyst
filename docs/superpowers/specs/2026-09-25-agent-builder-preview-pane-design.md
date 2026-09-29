@@ -192,6 +192,13 @@ announced — streamed text is never hidden to make room for a label.
   then lingers until the idle timeout, as before).
 - After Restart the transcript is empty, the greeting shows again, and the
   stale banner is gone.
+- Leaving the builder page — a reload, a link away, a closed tab — archives
+  the live preview session the same way (`pagehide`, a keepalive `DELETE`),
+  and blanks the pane so a back/forward-cache restore shows a fresh preview
+  rather than the old transcript over an archived session. Without this,
+  every reload left a session holding a per-user slot for the idle timeout,
+  and the third reload was refused. The builder conversation is not
+  archived on leave: it is re-adopted when the agent's builder reopens.
 
 ### 6. Stale-configuration banner
 
