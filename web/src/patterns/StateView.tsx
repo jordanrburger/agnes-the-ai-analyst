@@ -1,3 +1,4 @@
+import { EmptyState } from '@keboola/design'
 import type { ReactNode } from 'react'
 
 // The UI vocabulary (tests/test_ui_vocabulary_contract.py) plus loading/not_found,
@@ -24,10 +25,13 @@ function tone(state: ViewState): 'neutral' | 'warn' | 'danger' {
 export function StateView({ state, message, action, asRow }: StateViewProps) {
   const panel = (
     <div className={`state-panel state-panel--${tone(state)}`} data-state-kind={state}>
-      <div className="state-panel__body">
-        <p className="state-panel__text">{message}</p>
-        {action && <div className="state-panel__cta">{action}</div>}
-      </div>
+      <EmptyState variant="compact" className="state-panel__body">
+        {/* `Description` (a `<p>`), not `Title` (an `<h3>`) — this status
+            message can land anywhere (a table row, a page body) and must
+            never inject a heading into a page's heading order. */}
+        <EmptyState.Description className="state-panel__text">{message}</EmptyState.Description>
+        {action && <EmptyState.Actions className="state-panel__cta">{action}</EmptyState.Actions>}
+      </EmptyState>
     </div>
   )
   if (!asRow) return panel
