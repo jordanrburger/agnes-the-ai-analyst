@@ -26540,6 +26540,8 @@ export interface components {
             chat_available?: boolean | null;
             /** Chat Enabled */
             chat_enabled?: boolean | null;
+            /** Chat Suggested Questions */
+            chat_suggested_questions?: string[] | null;
             /** Comments Open */
             comments_open?: boolean | null;
             /** Comments Visible */
@@ -26691,6 +26693,8 @@ export interface components {
             chat_available?: boolean | null;
             /** Chat Enabled */
             chat_enabled?: boolean | null;
+            /** Chat Suggested Questions */
+            chat_suggested_questions?: string[] | null;
             /** Comments Open */
             comments_open?: boolean | null;
             /** Comments Visible */
@@ -26843,6 +26847,8 @@ export interface components {
             chat_available?: boolean | null;
             /** Chat Enabled */
             chat_enabled?: boolean | null;
+            /** Chat Suggested Questions */
+            chat_suggested_questions?: string[] | null;
             /** Comments Open */
             comments_open?: boolean | null;
             /** Comments Visible */
@@ -33084,6 +33090,8 @@ export interface components {
             chat_agent_id?: string | null;
             /** Chat Enabled */
             chat_enabled?: boolean | null;
+            /** Chat Suggested Questions */
+            chat_suggested_questions?: string[] | null;
             /** Comments Open */
             comments_open?: boolean | null;
             /** Comments Visible */

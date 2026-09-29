@@ -95,6 +95,29 @@
   var openFullBtn = $("ask-open-full-btn");
   var newConversationBtn = $("ask-new-conversation");
 
+  /* Suggested questions (issue #2983): the Editor's chips, from the JSON
+     on #ask-page, shown above the composer only while the conversation is
+     empty (see render). A click PUTS the question into the composer and
+     focuses it, caret at the end — never sends: the reader sees and edits
+     it before it costs a turn, and presses Send themselves (the same rule
+     the web chat's `fillComposer` states). The chips stay until the
+     conversation has a message, so another one can be picked instead. */
+  var suggestedBox = $("ask-suggested");
+  var suggested = [];
+  try { suggested = JSON.parse(page.dataset.suggestedQuestions || "[]"); } catch (_) { suggested = []; }
+  if (!Array.isArray(suggested)) suggested = [];
+  function pickSuggested(text) {
+    if (!composer || preview.state.busy) return;
+    composer.value = text;
+    composer.focus();
+    try { composer.setSelectionRange(text.length, text.length); } catch (_) { /* focus is enough */ }
+  }
+  function syncSuggested(conversationEmpty) {
+    if (!suggestedBox || !window.suggestedQuestionChips) return;
+    if (conversationEmpty && suggested.length) window.suggestedQuestionChips.render(suggestedBox, suggested, pickSuggested);
+    else window.suggestedQuestionChips.clear(suggestedBox);
+  }
+
   /* Mode, validation, the staged selection and its chip description live
      in the shared panel module (the caps it applies are the helper's and
      the server's; a message over them is dropped, never trimmed). Text by
@@ -732,7 +755,9 @@
     if (!transcript) return;
     var atBottom = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 40;
     transcript.replaceChildren();
-    if (!restored.length && !st.msgs.length && !st.stream && !st.busy) {
+    var conversationEmpty = !restored.length && !st.msgs.length && !st.stream && !st.busy;
+    syncSuggested(conversationEmpty);
+    if (conversationEmpty) {
       var empty = document.createElement("p");
       empty.className = "ask-empty";
       empty.textContent = "Ask about what you see. Highlight a passage in the document and it rides along with your next question; Select: Pick clicks an element or a chart, Region drags a box around part of the document, Off turns staging off.";

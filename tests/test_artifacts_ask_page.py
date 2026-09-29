@@ -14,6 +14,7 @@ on DuckDB, exactly as `tests/test_artifacts_agent_routes.py` does).
 
 from __future__ import annotations
 
+import json
 import re
 from pathlib import Path
 
@@ -470,3 +471,85 @@ def test_page_js_goes_back_to_the_pages_own_back_url():
     js = _code(PAGE_JS)
     assert "page.dataset.backUrl" in js
     assert 'back.href = "/artifacts/" + encodeURIComponent(artifactId)' not in js
+
+
+# ---------------------------------------------------------------------------
+# Suggested questions (issue #2983): the page carries the Editor's list as
+# JSON for js/artifact_ask.js, plus the chips container and the component
+# ---------------------------------------------------------------------------
+
+
+def test_the_ask_page_carries_the_suggested_questions_as_json(web_client, viewer_headers, fake_service, chat_on):
+    pub = _ask_pub(fake_service, "Questions doc")
+    fake_service.repo.update_settings(pub["id"], chat_suggested_questions=["Why <b>this</b>?", "How much?"])
+    r = web_client.get(f"/artifacts/{pub['id']}/ask", headers=viewer_headers)
+    assert r.status_code == 200, r.text
+    from bs4 import BeautifulSoup
+
+    page = BeautifulSoup(r.text, "html.parser").select_one("#ask-page")
+    assert json.loads(page["data-suggested-questions"]) == ["Why <b>this</b>?", "How much?"]
+    assert page.find("b", string="this") is None  # data, not markup (the empty-state note has its own <b>)
+    assert 'id="ask-suggested"' in r.text and "sq-chips" in r.text
+    assert "js/suggested_questions.js" in r.text and "css/suggested_questions.css" in r.text
+
+
+def test_the_ask_page_carries_an_empty_list_without_questions(web_client, viewer_headers, fake_service, chat_on):
+    pub = _ask_pub(fake_service, "Plain doc")
+    r = web_client.get(f"/artifacts/{pub['id']}/ask", headers=viewer_headers)
+    from bs4 import BeautifulSoup
+
+    page = BeautifulSoup(r.text, "html.parser").select_one("#ask-page")
+    assert page["data-suggested-questions"] == "[]"
+    # Attributes stay separated — a whitespace-stripping Jinja comment once
+    # glued this one onto `data-brand`.
+    assert 'data-brand="Agnes"\n' in r.text or 'data-brand="Agnes" ' in r.text
+
+
+HOSTILE_QUESTIONS = [
+    'He said "hi" onmouseover=alert(document.domain) x',
+    'x" onmouseover="alert(1)',
+    "</script><b>bold</b><img src=x onerror=alert(1)>",
+    "it's 'quoted' & <escaped>",
+    "'/><script>alert(1)</script>",
+]
+
+
+def test_hostile_questions_stay_data_and_never_become_markup(web_client, viewer_headers, fake_service, chat_on):
+    """Review round (XSS): the questions are author text carried in an
+    attribute. Parsed with an HTML parser — not substring checks — the
+    attribute must give back the EXACT list, and no element on the page may
+    carry an event handler or any attribute the markup did not write."""
+    from bs4 import BeautifulSoup
+
+    pub = _ask_pub(fake_service, "Hostile doc")
+    fake_service.repo.update_settings(pub["id"], chat_suggested_questions=list(HOSTILE_QUESTIONS))
+    r = web_client.get(f"/artifacts/{pub['id']}/ask", headers=viewer_headers)
+    assert r.status_code == 200, r.text
+    soup = BeautifulSoup(r.text, "html.parser")
+
+    pages = soup.select("#ask-page")
+    assert len(pages) == 1
+    page = pages[0]
+    assert json.loads(page["data-suggested-questions"]) == HOSTILE_QUESTIONS
+    # The attribute did not terminate early: every other data-* the markup
+    # writes is still there, and nothing else was added.
+    assert set(page.attrs) == {
+        "id",
+        "class",
+        "data-artifact-id",
+        "data-ref",
+        "data-share-id",
+        "data-back-url",
+        "data-version",
+        "data-head-version",
+        "data-reader-url",
+        "data-reader-origin",
+        "data-brand",
+        "data-suggested-questions",
+    }
+    handlers = [(el.name, a) for el in soup.find_all(True) for a in el.attrs if a.lower().startswith("on")]
+    assert handlers == []
+    # No script or image the questions could have smuggled in.
+    assert not [el for el in soup.find_all("script") if "alert" in (el.string or "")]
+    assert soup.find("img", src="x") is None
+    assert soup.find("b", string="bold") is None

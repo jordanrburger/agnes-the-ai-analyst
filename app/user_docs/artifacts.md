@@ -224,6 +224,27 @@ menu next to the message box has **Artifact**: pick a document you can
 read (or paste its link) and it goes with your next message, as a chip. See
 [Chats, files and sharing](/documentation/chats#attaching-files).
 
+## Suggested questions
+
+When readers open an artifact in a chat, an Editor can give them a head
+start: up to **five suggested questions** — short, concrete questions a
+reader would ask about this document. Readers see them as **one-click
+chips** on the artifact's **Ask {{ brand }}** page and in a
+**Discuss in {{ brand }}** conversation, while the conversation is still
+empty. Clicking a chip **fills the question into the message box** — nothing
+is sent until the reader presses Send, so they can edit it first. The chips
+disappear once the conversation has its first message. With no questions
+set, nothing changes for readers.
+
+To set them, open the artifact from [Artifacts](/artifacts) and use the
+**Suggested questions** field in its **Ask {{ brand }}** section — one
+question per line. Each question is one line of at most **200 characters**;
+blank lines and duplicates are dropped. Editors and the owner can change the
+list at any time; it is not tied to a version. If your admins have turned the
+artifact chat off for the whole instance, readers are offered no questions
+anywhere and new ones cannot be set until it is on again; the list you wrote
+is kept, and you can still clear it.
+
 ## Best practices
 
 - **Summarise at the top.** Lead with the answer, then the detail. Many
@@ -255,6 +276,9 @@ agnes artifact share <id> --user someone@example.com --level reader
 agnes artifact comments <id> --status open
 agnes artifact comment-status <id> <thread_id> --addressed-in 4
 agnes artifact settings <id> --status final
+agnes artifact settings <id> --chat-question "What changed since last quarter?" \
+    --chat-question "Which region drove the growth?"   # replaces the list, up to 5
+agnes artifact settings <id> --no-chat-questions        # clear them
 agnes artifact links <id>          # the reader link and friends
 ```
 

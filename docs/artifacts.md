@@ -1514,9 +1514,10 @@ and `.enforce` are the instance-wide default in `/admin/server-config`.
 | *Also remind editors* (`expiry_remind_editors`) | on/off, default off | Editors and the owner, even while enforced |
 | *Send to agent* (`expiry_reminder_agent_id`) | an agent the owner may run, or none | The human owner (or an admin) only, even while enforced — the agent runs as the owner, so an Editor, and any agent, co-session or data-app principal (even one that published the artifact), gets `403 agent_owner_only` (the field is disabled for them); re-checked when the reminder is sent |
 
-The **Ask Agnes** panel (`chat_enabled`, `chat_agent_id`; `agnes artifact
-settings --chat/--no-chat --chat-agent <slug|id|none>`) is documented under
-[Companion chat ("Ask Agnes")](#companion-chat-ask-agnes).
+The **Ask Agnes** panel (`chat_enabled`, `chat_agent_id`,
+`chat_suggested_questions`; `agnes artifact settings --chat/--no-chat
+--chat-agent <slug|id|none> --chat-question … / --no-chat-questions`) is
+documented under [Companion chat ("Ask Agnes")](#companion-chat-ask-agnes).
 
 With `enforce` on every final artifact uses `default_days`, whatever it
 stored. Expiry marks the content as out of date; it does not remove access
@@ -2074,6 +2075,40 @@ for everyone who can read it; `chat_agent_id` and `chat_agent_name` (the
 pinned agent's display name, resolved server-side because another Editor
 cannot look up an agent they do not own; `null` when unpinned or the agent
 is gone) are manager-only, like the expiry-reminder recipient.
+
+**Suggested questions** (issue #2983, migration `0176`, Postgres-only). An
+Editor can write a few questions a reader would ask about the artifact —
+`chat_suggested_questions`, a list of at most five one-line questions of at
+most 200 characters each (trimmed, blank lines dropped, duplicates dropped
+case-insensitively, and a line separator anywhere in an item — leading or
+trailing too — is refused; anything else is `422 invalid_chat_questions`; an
+empty list or an explicit `null` clears them; setting a non-empty list answers
+the same `409 artifact_chat_disabled` while the instance switch is off, while
+clearing is always allowed, so an Editor can take back what readers would be
+offered again the moment the switch is on). On all four surfaces: `PATCH
+/api/artifacts/{id}` (`chat_suggested_questions`), MCP `artifact_settings`
+(`chat_suggested_questions=[...]`), `agnes artifact settings --chat-question
+"…"` (repeatable, replaces the list) / `--no-chat-questions`, and a
+one-question-per-line field in the detail page's **Ask Agnes** panel. Every
+reader's artifact row carries the list (`chat_suggested_questions`, possibly
+empty) — empty for everyone while the instance switch is off, when no
+surface renders chat and none offers questions either (the stored list is
+kept): the companion page and a "Discuss in Agnes" conversation
+(`/chat?artifact=…`, through the session's `subject.suggested_questions`)
+offer them as one-click chips above the composer while the conversation is
+empty — a click puts the question in the box, focused, for the reader to edit
+and send as their own message (never sent on the click, and no special
+treatment by the agent) — and hide them once the conversation has a message
+or the conversation is reset. With none defined the Ask page shows no chips
+and `/chat` keeps pre-filling its fixed starter question. The text is
+author-controlled and rendered as text only (`textContent`), never as HTML.
+The list does not depend on the artifact's `chat_enabled` opt-in (a Discuss
+conversation offers the questions without it) but it does follow the
+instance switch: while `artifacts.chat.enabled` is off every reader — over
+the API, on the detail and Ask pages, and in a Discuss conversation's
+subject — gets an empty list, the stored list is kept, setting a non-empty
+list answers `409 artifact_chat_disabled`, and clearing (`[]` / `null`) is
+allowed.
 
 Two entry points open the companion page, `<main origin>/artifacts/<share
 id>/ask` (`app.artifacts.pages.ask_page_path` — one builder, so the reader
