@@ -80,6 +80,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -620,6 +621,13 @@ you cannot name — when no tool call backs a figure, say so in the answer.
 """
 
 
+#: A line that OPENS a ```sources fence — what a prompt teaching the block
+#: shows the model. A passing mention ("never write ```sources here") is not
+#: the contract, so an inline occurrence does not count. Anchored per line,
+#: no nested quantifiers: linear over operator-authored text.
+_SOURCES_FENCE_LINE = re.compile(r"^[ \t]*```sources[ \t]*$", re.MULTILINE)
+
+
 def ensure_provenance_rails(claude_md: str) -> str:
     """``claude_md`` with :data:`PROVENANCE_RAILS` appended when it does not
     already ask for the ```sources block.
@@ -635,7 +643,7 @@ def ensure_provenance_rails(claude_md: str) -> str:
     an operator who copied the section) is returned unchanged, so no carrier
     ends up with the contract twice.
     """
-    if "```sources" in claude_md:
+    if _SOURCES_FENCE_LINE.search(claude_md):
         return claude_md
     return claude_md.rstrip("\n") + "\n" + PROVENANCE_RAILS
 

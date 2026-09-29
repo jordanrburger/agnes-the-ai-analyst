@@ -868,3 +868,15 @@ def test_unprofiled_session_still_sees_workspace_skills(workdir_mgr: WorkdirMana
     sdir = workdir_mgr.prepare_session_dir("u@x", "chat_plain")
 
     assert (sdir / ".claude" / "skills" / "agnes-web-guide" / "SKILL.md").exists()
+
+
+def test_a_passing_mention_of_the_fence_is_not_the_contract():
+    """Only a line that OPENS a ```sources fence counts as teaching the block;
+    a prohibition or an inline quote must not suppress the rails."""
+    from app.chat.agent_profile import PROVENANCE_RAILS, ensure_provenance_rails
+
+    mention = "# Ops\n\nNever paste a ```sources block into Slack.\n"
+    assert ensure_provenance_rails(mention).endswith(PROVENANCE_RAILS)
+    taught = "# Ops\n\nEnd with:\n\n```sources\ntable: t\n```\n"
+    assert ensure_provenance_rails(taught) == taught
+    assert ensure_provenance_rails("").endswith(PROVENANCE_RAILS)

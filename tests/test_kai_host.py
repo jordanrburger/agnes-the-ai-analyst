@@ -2191,6 +2191,10 @@ def test_a_template_claude_md_without_sources_gains_the_contract(seeded_app, kai
     got = _claude_md_from(seeded_app["client"].get("/api/kai/workspace", headers=headers).content)
     assert got == own, "a template that already asks for the block ships verbatim"
 
+    claude_md.write_text("", encoding="utf-8")
+    got = _claude_md_from(seeded_app["client"].get("/api/kai/workspace", headers=headers).content)
+    assert got.endswith(PROVENANCE_RAILS), "a zero-byte template gets the contract, as natively"
+
 
 def test_a_deleted_conversation_cannot_spend_budget_with_an_issued_llm_ticket(seeded_app, kai_env):
     """The deletion hole must close without depending on a chat manager.
