@@ -698,8 +698,6 @@ def _strip_dollar_quotes(sql: str) -> str:
         i += 1
         while i < total and tokens[i][0] < match_end:
             i += 1
-    if not out:
-        return sql
     out.append(sql[copied:])
     return "".join(out)
 
