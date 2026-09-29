@@ -14,6 +14,7 @@ from urllib.parse import urlparse
 import httpx
 
 from connectors.llm.deadline import call_with_deadline
+
 from .exceptions import (
     LLMAuthError,
     LLMFormatError,
@@ -66,6 +67,17 @@ def _extract_json_from_text(text: str) -> dict:
     Tries direct parsing first, then strips markdown code fences,
     then falls back to finding content between first { and last }.
 
+    ``text`` is the model's own output, and whoever writes the prompt
+    steers it — so each attempt below catches not only a syntax error
+    (``json.JSONDecodeError``, itself a ``ValueError``) but also the two
+    other bare exceptions CPython's C JSON scanner can raise on
+    pathological-but-plausible input: ``RecursionError`` on deep nesting
+    (a ``RuntimeError``, not a ``ValueError``, so it needs its own name
+    here) and a bare ``ValueError`` when a numeric literal exceeds
+    ``sys.get_int_max_str_digits()`` (3.11+, default 4300 digits).
+    Neither is a parsing outcome this function's caller should see as
+    anything other than "could not extract JSON".
+
     Raises:
         LLMFormatError: If no valid JSON can be extracted.
     """
@@ -73,7 +85,7 @@ def _extract_json_from_text(text: str) -> dict:
     stripped = text.strip()
     try:
         return json.loads(stripped)
-    except json.JSONDecodeError:
+    except (json.JSONDecodeError, RecursionError, ValueError):
         pass
 
     # Try stripping markdown code fences
@@ -81,7 +93,7 @@ def _extract_json_from_text(text: str) -> dict:
     if fence_match:
         try:
             return json.loads(fence_match.group(1).strip())
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, RecursionError, ValueError):
             pass
 
     # Fallback: find JSON between first { and last }
@@ -90,7 +102,7 @@ def _extract_json_from_text(text: str) -> dict:
     if first_brace != -1 and last_brace > first_brace:
         try:
             return json.loads(stripped[first_brace : last_brace + 1])
-        except json.JSONDecodeError:
+        except (json.JSONDecodeError, RecursionError, ValueError):
             pass
 
     raise LLMFormatError("Could not extract valid JSON from model response")
@@ -420,7 +432,12 @@ class OpenAICompatExtractor:
 
         try:
             return json.loads(content)
-        except json.JSONDecodeError as e:
+        # Same three-way catch as `_extract_json_from_text` above, and for
+        # the same reason: `content` is the model's own text, steerable by
+        # whoever writes the prompt, and CPython's C JSON scanner raises a
+        # bare RecursionError or ValueError on pathological-but-plausible
+        # input that `except json.JSONDecodeError` alone does not catch.
+        except (json.JSONDecodeError, RecursionError, ValueError) as e:
             raise LLMFormatError(
                 f"Failed to parse response as JSON for schema {schema_name} at {self._safe_url} ({type(e).__name__})"
             ) from e

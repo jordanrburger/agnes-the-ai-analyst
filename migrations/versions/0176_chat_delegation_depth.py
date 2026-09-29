@@ -28,8 +28,8 @@ from __future__ import annotations
 import sqlalchemy as sa
 from alembic import op
 
-revision: str = "0175_chat_delegation_depth"
-down_revision: str | None = "0174_process_restart_requests"
+revision: str = "0176_chat_delegation_depth"
+down_revision: str | None = "0175_google_group_sync_state"
 branch_labels = None
 depends_on = None
 

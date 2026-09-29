@@ -9,6 +9,7 @@ import {
 } from "./chat_onboarding.js";
 import { initChatDashboard, showSuggestionFailure, updateDashboardSuggestions } from "./chat_dashboard.js";
 import { applyInlineIcons, iconEl } from "./chat_icons.js";
+import { loadFoldCommentPrefill } from "./chat_fold_comment.js";
 import {
   chatErrorCopy,
   chatErrorTone,
@@ -534,6 +535,35 @@ const currentUserEmail = document.body.dataset.userEmail || "";
 // in an empty/error state, which is acceptable and RBAC-safe.)
 let _initialSessionId = (document.body.dataset.initialSession || "").trim() || null;
 
+// TEAG-205: the composer's text is mirrored into this tab's sessionStorage on
+// every change, so a reload — or a sign-in round trip, or a detour to another
+// page and back — gives back what the reader was typing. One key per tab, not
+// per conversation: the composer keeps its text across conversation switches,
+// so its draft does too. Separate from the 401 stash below
+// (`agnes-chat-draft:<id>`), which also carries what was already lost and
+// would otherwise be restored twice. Keyed by the signed-in user as well, so a
+// sign-out and someone else's sign-in in the same tab starts with an empty box.
+const COMPOSER_DRAFT_KEY = `agnes-chat-composer:${currentUserEmail}`;
+
+/** Write `value` as this tab's composer draft; an empty value removes it. */
+function _saveComposerDraft(value) {
+  try {
+    if (value && value.trim()) sessionStorage.setItem(COMPOSER_DRAFT_KEY, value);
+    else sessionStorage.removeItem(COMPOSER_DRAFT_KEY);
+  } catch (_) {
+    /* storage unavailable (private browsing, quota) — the draft lives on screen only */
+  }
+}
+
+/** This tab's saved composer draft, or "" when there is none. */
+function _readComposerDraft() {
+  try {
+    return sessionStorage.getItem(COMPOSER_DRAFT_KEY) || "";
+  } catch (_) {
+    return "";
+  }
+}
+
 // Gap C (TEAG-126, minimal): the composer refill a 401 mid-submit wrote is
 // about to die with the page `handleExpiredSession` is navigating to — see
 // the sessionStorage write in `submitUserMessage`'s catch block. Recovered
@@ -570,13 +600,35 @@ if (_initialSessionId) {
     const _draftTa = $("chat-input");
     if (_draftTa && !_draftTa.value && _draft.text) {
       _draftTa.value = _draft.text;
-      autosizeComposer();
+      // Deferred until the module has finished evaluating: autosizing reaches
+      // `let`s declared further down (the scroll bookkeeping), and touching
+      // one this early throws from the temporal dead zone and kills the page.
+      queueMicrotask(autosizeComposer);
     }
     // The chips are rebuilt once `ChatAttachments` exists — it is defined
     // further down this module, after this boot-time block has run.
     _recoveredDraftAttachments = _draft.attachments;
     // ...and the artifact chips once the picker strip is bound (same reason).
     _recoveredDraftArtifacts = _draft.artifacts;
+  }
+}
+// TEAG-205: then the ordinary draft — what the composer held when this tab
+// last left the page. After the sign-in recovery above, and never instead of
+// it: when that refilled the box, a draft it does not already hold is the
+// question typed while the refused send was waiting, so it is appended the way
+// the stash joins its own parts (its deferred autosize, queued above, then
+// mirrors both). Into an empty composer, not under a `/chat?q=…` link:
+// following an "Ask Agnes" link is a new question, and the prefill further
+// down fills only an empty composer.
+{
+  const _draftTa = $("chat-input");
+  const _savedDraft = _readComposerDraft();
+  const _linkedQuestion = new URLSearchParams(window.location.search).get("q");
+  if (_draftTa && _savedDraft && _draftTa.value) {
+    if (!_draftTa.value.includes(_savedDraft.trim())) _draftTa.value += `\n\n${_savedDraft}`;
+  } else if (_draftTa && _savedDraft && !_linkedQuestion) {
+    _draftTa.value = _savedDraft;
+    queueMicrotask(autosizeComposer); // deferred for the reason given just above
   }
 }
 
@@ -1214,6 +1266,8 @@ function _syncSubjectLine(subject) {
   const link = $("chat-subject-link");
   const version = $("chat-subject-version");
   if (!line || !link || !version) return;
+  // The fold-request note rides on this line and is pinned per session.
+  _syncFoldCommentNote();
   if (!subject || subject.kind !== "artifact" || typeof subject.title !== "string") {
     line.hidden = true;
     return;
@@ -1346,16 +1400,104 @@ function _artifactsFromHistory(history) {
 //: The first question a Discuss conversation is pre-filled with.
 const ARTIFACT_STARTER_PROMPT = "Summarize this artifact and its key numbers.";
 
-/** Pre-fill — never send — the composer of a conversation opened by
- *  `/chat?artifact=`, and focus it. A GET never sends a message on the
- *  reader's behalf; the reader decides. A composer already holding text (a
- *  recovered draft) is left alone. */
-function _prefillArtifactStarter() {
+/** Pre-fill — never send — the composer of the conversation `sessionId`
+ *  opened by `/chat?artifact=`, and focus it. A GET never sends a message on
+ *  the reader's behalf; the reader decides. A composer already holding text
+ *  (a recovered draft) is left alone.
+ *
+ *  `sessionId` is the session `newChat` created — captured before its first
+ *  await, and what it resolves with. `newChat` goes on to await the agent
+ *  list and a sidebar refresh AFTER the session is open, and the reader can
+ *  click another conversation meanwhile; reading `currentChatId` here would
+ *  then name THAT one, and the starter (and the request below) would land
+ *  in a conversation about something else. If the created session is no
+ *  longer current, nothing is touched.
+ *
+ *  With `&comment=<thread id>` (the detail page's "Incorporate into a new
+ *  version" on an open comment, #2983) the prefill is that request instead,
+ *  built by chat_fold_comment.js from the comment it fetches as the current
+ *  user — the URL never carries the text. The starter goes in first so the
+ *  page is never blank while the comment loads; the request replaces it
+ *  only if the person has not typed meanwhile — counted from the moment the
+ *  starter went in (`_composerInputGen`), because the text alone cannot
+ *  tell an untouched starter from a draft edited and undone back to the
+ *  same words. A comment that cannot be read yields no request, and the
+ *  starter simply stays. */
+function _prefillArtifactStarter(artifactRef, commentId, sessionId, inputGenAtStart) {
+  if (!sessionId || currentChatId !== sessionId) return;
+  // `newChat` awaited the agent list and a sidebar refresh with the
+  // composer live: a conversation that already has a turn, a send in
+  // flight, or a composer touched since `newChat` started (its input
+  // generation moved past `inputGenAtStart`, captured before the call) is
+  // the person's — nothing is pre-filled over it.
+  if (_sessionHasTurns || _turnInFlight) return;
+  if (Number.isInteger(inputGenAtStart) && _composerInputGen !== inputGenAtStart) return;
   const ta = $("chat-input");
   if (!ta || ta.value.trim()) return;
   _setComposerText(ta, ARTIFACT_STARTER_PROMPT);
   autosizeComposer();
   ta.focus();
+  if (!commentId) return;
+  const untouched = _composerInputGen;
+  loadFoldCommentPrefill(artifactRef, commentId).then((fold) => {
+    // Still the conversation the request was asked for, still untouched,
+    // still not under way.
+    if (!fold || currentChatId !== sessionId) return;
+    if (_sessionHasTurns || _turnInFlight) return;
+    if (_composerInputGen !== untouched) return;
+    if (ta.value.trim() !== ARTIFACT_STARTER_PROMPT) return;
+    _setComposerText(ta, fold.text);
+    autosizeComposer();
+    ta.focus();
+    _setFoldCommentNote(sessionId, fold.label, fold.text);
+  });
+}
+
+//: Which comment the fold request in the composer is about — `{chatId,
+//: label, text}` — for the reader's eyes only. The label is a commenter's
+//: text: it is shown as a text-only note in the "Discussing:" line and is
+//: never part of the request itself (chat_fold_comment.js explains why).
+//: `text` is the request as pre-filled: the note describes THAT text, and
+//: lives exactly as long as the composer still holds it.
+let _foldCommentNote = null;
+
+function _setFoldCommentNote(chatId, label, text) {
+  _foldCommentNote =
+    chatId && typeof label === "string" && label && typeof text === "string" && text
+      ? { chatId, label, text: text.trim(), inputGen: _composerInputGen }
+      : null;
+  _syncFoldCommentNote();
+}
+
+/** Draw the note — or drop it for good. It is kept only while the
+ *  conversation it was pinned to is still current, the person has not typed
+ *  in the composer since the request was pre-filled (`inputGen`, the
+ *  composer's input-event count when the note was set — an edit undone back
+ *  to the same words is still their text now), AND the composer holds the
+ *  pre-filled request verbatim (a programmatic replacement fires no input
+ *  event). Once the request is sent (the composer is emptied), edited,
+ *  replaced, or another conversation is opened, the note is gone and does
+ *  not come back. Called from every path that changes the composer's text
+ *  or the open session. textContent only. */
+function _syncFoldCommentNote() {
+  const note = $("chat-subject-comment");
+  const pinned = _foldCommentNote;
+  if (!pinned) {
+    if (note) note.textContent = "";
+    return;
+  }
+  const ta = $("chat-input");
+  const typed = _composerInputGen !== pinned.inputGen;
+  const holdsRequest = !!ta && ta.value.trim() === pinned.text;
+  if (pinned.chatId !== currentChatId || typed || !holdsRequest) {
+    _foldCommentNote = null;
+    if (note) note.textContent = "";
+    return;
+  }
+  if (!note) return;
+  let label = pinned.label.trim();
+  if (label.length > SUBJECT_TITLE_MAX) label = label.slice(0, SUBJECT_TITLE_MAX - 1) + "…";
+  note.textContent = `· incorporating comment “${label}”`;
 }
 
 // ---------- Mermaid diagrams ----------------------------------------------
@@ -2637,13 +2779,53 @@ function renderFactsScopeLine(bubble) {
 //: suggestion.
 let _composerSeed = null;
 
+//: How many `input` events the composer has seen — bumped by its listener,
+//: never by a programmatic assignment. A deferred prefill compares it with
+//: the value it captured to learn whether the person typed meanwhile,
+//: which the text alone cannot say (edit, undo: same words, but theirs).
+let _composerInputGen = 0;
+
 /** Replace the composer's text programmatically — history recall, a slash
  *  pick, a landing starter. None of these came from a suggestion chip, so
  *  whatever seed the composer held is dropped: sending the recalled prompt
  *  must not record an accept for a chip the reader did not send. */
 function _setComposerText(ta, value) {
+  // A held composer's text is the message waiting to go out (TEAG-205).
+  if (_composerHeld) return;
   ta.value = value;
   _composerSeed = null;
+  // A fold request replaced by anything else takes its note with it.
+  _syncFoldCommentNote();
+}
+
+//: True while a submit is waiting for an existing conversation's socket to come
+//: back with the reader's text still in the composer (TEAG-205). The form's
+//: submit handler reads it so a second Enter cannot send the same text twice.
+let _composerHeld = false;
+
+/** Keep the text in the composer, locked, while the submit waits for the
+ *  socket. Clearing it up front read as "sent" and, when the reconnect then
+ *  failed seconds later, as "your message was thrown away" — even though the
+ *  catch refilled it. */
+function _holdComposer(ta) {
+  _composerHeld = true;
+  ta.readOnly = true;
+  ta.setAttribute("aria-busy", "true");
+}
+
+/** Unlock a held composer. `sentText` is the text the submit has now handed
+ *  to the socket: the composer is emptied only while it still holds exactly
+ *  that, so nothing the page put there meanwhile is lost. On a failure pass
+ *  null and the text simply stays for the retry. */
+function _releaseComposer(ta, sentText) {
+  if (!_composerHeld) return;
+  _composerHeld = false;
+  ta.readOnly = false;
+  ta.removeAttribute("aria-busy");
+  if (sentText != null && ta.value.trim() === sentText) {
+    ta.value = "";
+    autosizeComposer();
+  }
 }
 
 /** Ask memory for a follow-up under the turn `article` carries and, if one
@@ -3522,6 +3704,24 @@ function _takeArtifactIdFromUrl() {
     const id = url.searchParams.get("artifact");
     if (!id) return null;
     url.searchParams.delete("artifact");
+    window.history.replaceState({}, "", url.toString());
+    return id;
+  } catch (_) {
+    return null;
+  }
+}
+
+/** `&comment=<thread id>` next to `?artifact=` — the detail page's
+ * "Incorporate into a new version" on an open comment (#2983). Only the ID is
+ * read; the request it pre-fills is built from the comment the page fetches
+ * (chat_fold_comment.js), never from anything else in the URL. Consumed and
+ * stripped the same way as `?artifact=`, so a reload never re-seeds it. */
+function _takeFoldCommentIdFromUrl() {
+  try {
+    const url = new URL(window.location.href);
+    const id = url.searchParams.get("comment");
+    if (!id) return null;
+    url.searchParams.delete("comment");
     window.history.replaceState({}, "", url.toString());
     return id;
   } catch (_) {
@@ -4801,6 +5001,10 @@ async function newChat(agentSlug, artifactId) {
   } catch (err) {
     console.warn("chat: sidebar refresh failed after opening new session", err);
   }
+  // The session this call created — NOT `currentChatId`, which the reader
+  // may have re-pointed during the two awaits above. A caller that wants to
+  // act on the new conversation (the `/chat?artifact=` prefill) pins to this.
+  return created.id;
 }
 
 /** A chat_id for an upload that may fire before any session exists (paste,
@@ -5326,6 +5530,9 @@ async function openSession(chatId, wsUrlOverride, { restoring = false, reconnect
   // every time the socket drops, and closing on those took the panel away
   // mid-read on a reconnect the reader never saw.
   if (_switchingSession) closeCitationPanel(false);
+  // A composer held for the conversation being left must not stay locked in
+  // the next one; the held submit notices the switch and sends nothing.
+  if (_switchingSession) _releaseComposer($("chat-input"), null);
   // The retry budget belongs to a conversation, the way kai-chat's lives in
   // one chat instance's hook state: a different conversation starts fresh,
   // and a reconnect of THIS one (currentChatId already equals chatId) keeps
@@ -10341,8 +10548,12 @@ function renderDataAppCredentials(directive) {
  */
 export function fillComposer(text, opts) {
   const el = $("chat-input");
-  if (!el) return;
-  el.value = text;
+  // A held composer's text is the message waiting to go out (TEAG-205).
+  if (!el || _composerHeld) return;
+  // Through the one setter every programmatic assignment uses: it drops a
+  // chip seed the reader did not send and the fold-request note, which
+  // otherwise kept describing a request this text has just replaced.
+  _setComposerText(el, text);
   autosizeComposer();
   el.focus();
   // `select` is the span of a starter's blank — "…in [period]" — so the next
@@ -10543,6 +10754,9 @@ function _lastPersistedMessageId() {
  *  whatever the reader has typed into it, left alone. Everything else is a
  *  new message from the composer. */
 async function submitUserMessage(text, { echo = true, submitId: givenId = null, el: givenEl = null, keepComposer = false } = {}) {
+  // One composer send at a time while the composer is held (TEAG-205): Enter,
+  // a chip or a starter would otherwise start a second submit beside it.
+  if (_composerHeld && !keepComposer) return;
   const submitId = givenId || _newSubmitId();
   // Attachments pasted into the composer (§5b) ride along with this turn. They
   // are TAKEN synchronously — the chips clear with the text, in the same tick,
@@ -10585,6 +10799,9 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // the eagerly-created session already had. Order is the bug; capturing here
   // is the fix.
   const swapAgent = !!currentChatId && !_sessionHasTurns && _pendingPickChangesAgent();
+  // Captured for the same reason: whether this is a conversation that already
+  // has turns decides below whether the composer is held or cleared.
+  const hadTurns = _sessionHasTurns;
   // …and the PROOF that the session a swap abandons is safe to archive,
   // captured here for the same reason: `_markConversationStarted` resets
   // `_sessionEmptyConfirmed` along with setting `_sessionHasTurns`, so the
@@ -10597,9 +10814,23 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // what keeps an empty "+ New chat" showing its selector.
   _markConversationStarted();
   const ta = $("chat-input");
-  if (ta && !keepComposer) {
+  // A conversation with turns whose socket is not open waits in
+  // `ensureWsReady` for up to six seconds to get it back, and may fail at the
+  // end of it: keep the text on screen, locked, until the socket is really
+  // there (TEAG-205). A conversation's first message — a new chat, an empty
+  // session, an agent swap — still clears at once: its wait is the runner
+  // booting, and the cleared box is the feedback that the send registered.
+  const holdComposer = !!(ta && !keepComposer && currentChatId && hadTurns && !(ws && ws.readyState === 1));
+  if (holdComposer) {
+    _holdComposer(ta);
+  } else if (ta && !keepComposer) {
     ta.value = "";
     autosizeComposer();
+    // The box is empty but the message has not left the tab yet: keep the
+    // draft until the socket settles, so a reload in that window loses nothing.
+    _saveComposerDraft(text);
+    // A sent fold request is done with: its note goes with it.
+    _syncFoldCommentNote();
   }
   //    Part of that same synchronous feedback: if the newcomer coach-mark is
   //    up over this composer, take it down now. It sits BEFORE the socket
@@ -10632,11 +10863,29 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // with the conversation, not later — the transcript on screen after the
   // awaits below may be another conversation's (round 16).
   let afterMessageId = null;
+  // What the reader typed, as the draft holds it until the message leaves.
+  const draftText = text;
+  // The conversation a held composer's text was written for.
+  const heldChatId = currentChatId;
   try {
     _resetWsReconnect();
     await ensureWsReady(swapAgent, releaseLeaving);
     submitChatId = currentChatId;
     afterMessageId = _lastPersistedMessageId();
+    if (holdComposer && submitChatId !== heldChatId) {
+      // The reader opened another conversation while this one reconnected:
+      // the text was not written for it, so nothing is sent — it stays in the
+      // composer, unlocked, with what was attached, for the reader to decide.
+      _releaseComposer(ta, null);
+      ChatAttachments.restore(pendingAttachments);
+      _restoreArtifacts();
+      return;
+    }
+    if (holdComposer) _releaseComposer(ta, text);
+    // The socket is up but the message has not left the tab: the runner may
+    // still be booting. The draft keeps it until the send, or a not-sent row,
+    // takes over — unless the reader has typed something new since.
+    if (ta && !keepComposer && !ta.value.trim()) _saveComposerDraft(draftText);
     hideCapabilities();
     // Re-asserted for exactly the reason hideCapabilities() is, one line up.
     // For a brand-new chat this submit created the session itself, so
@@ -10645,6 +10894,8 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // mid-send. The session is new; the conversation is not.
     _markConversationStarted();
   } catch (err) {
+    // A held composer still has the text: unlock it and leave it for the retry.
+    if (holdComposer) _releaseComposer(ta, null);
     // An expired or refused login is not a broken chat, and it is the one
     // failure here whose answer is not "try again": 401 shows its own sentence
     // and redirects to sign-in, 403 says the reader has no chat access at all.
@@ -10683,7 +10934,8 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // try again.
     console.warn("chat: could not start a conversation", err);
     showCapabilities();
-    // Step 1 cleared the composer optimistically, but no turn ever started:
+    // Step 1 cleared the composer optimistically (a new chat or an agent
+    // swap — a held composer still has the text), but no turn ever started:
     // give the text back rather than destroying what they typed. A chat
     // backend that is down must cost a retry, not the message — otherwise
     // the only record of a long prompt is the user's memory of it.
@@ -10734,6 +10986,13 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // itself — that line is how the agent learns a file is there at all, and
   // rendering it means the reader can see it too.
   const rawText = text;
+  // The message is on screen now; once it leaves — or a not-sent row, the
+  // resolver card or another conversation's queue takes it over — the draft
+  // has done its job. Only while it is still this message's: anything the
+  // reader typed since is theirs.
+  const _dropDraft = () => {
+    if (!keepComposer && _readComposerDraft() === draftText) _saveComposerDraft("");
+  };
   if (pendingAttachments.length) {
     const { ready, failed } = await ChatAttachments.settle(pendingAttachments);
     if (failed.length) {
@@ -10779,6 +11038,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // it (round 16). Kept for its own conversation's next open instead, as
   // waiting on the reader; there is no bubble to keep, it was never drawn.
   if (currentChatId !== submitChatId) {
+    _dropDraft();
     _pendingUndeliveredSubmits.set(submitId, { chatId: submitChatId, text, el: null, afterMessageId, unsent: true });
     _persistPendingSubmits(submitChatId);
     _attachSubmitArtifacts(submitId, pendingArtifacts);
@@ -10815,6 +11075,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // is still the one on screen, kept for that conversation's next open
   // (its reconciliation) when the reader has moved on.
   const _neverLeft = () => {
+    _dropDraft();
     _pendingUndeliveredSubmits.set(submitId, { chatId: submitChatId, text, el: echoedBubble, afterMessageId });
     _persistPendingSubmits(submitChatId);
     _attachSubmitArtifacts(submitId, pendingArtifacts);
@@ -10848,6 +11109,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // the text a second time, and two cards open at once each keep their
     // own (review on #2701, rounds 12-13).
     if (await onboardingOnUserMessage(rawText, { composedText: text, bubble: echoedBubble, artifacts: pendingArtifacts })) {
+      _dropDraft();
       setTurnInFlight(false);
       return;
     }
@@ -10910,6 +11172,7 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // (an `error` frame naming this submit) when one is not readable — see
     // `_takeBackRefusedArtifacts`.
     ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId, ..._artifactsField(picker, pendingArtifacts) }));
+    _dropDraft();
   } catch (_) {
     // Closed between the readiness check and the send: nothing left.
     setStatus("WebSocket dropped before the message could be sent.", "error");
@@ -11107,6 +11370,10 @@ function _syncComposerHeightVar() {
 function autosizeComposer() {
   const ta = $("chat-input");
   if (!ta) return;
+  // Every write to the composer — typing, a chip, history, a refill — ends
+  // here, which makes this the one place the tab's draft stays in step with
+  // what is on screen (TEAG-205).
+  _saveComposerDraft(ta.value);
   ta.style.height = "auto";
   // Empty composer → keep the CSS height (rows / min-height). In the
   // centered empty-state column a textarea's scrollHeight comes back as
@@ -11185,6 +11452,8 @@ $("new-chat")?.addEventListener("click", (e) => {
 
 $("chat-form").onsubmit = async (e) => {
   e.preventDefault();
+  // The text on screen is already on its way — see `_holdComposer`.
+  if (_composerHeld) return;
   const text = $("chat-input").value.trim();
   await submitUserMessage(text);
 };
@@ -11228,7 +11497,7 @@ $("chat-input").addEventListener("keydown", (e) => {
   // same as a shell only recalling once you're on the top line); once
   // browsing is underway either key keeps cycling regardless of caret
   // position so Up/Down chain smoothly like a real history stack.
-  if (e.key === "ArrowUp" || e.key === "ArrowDown") {
+  if ((e.key === "ArrowUp" || e.key === "ArrowDown") && !_composerHeld) {
     const ta = e.target;
     const atStart = ta.selectionStart === 0 && ta.selectionEnd === 0;
     if (e.key === "ArrowUp" && (_historyBrowsing || atStart) && _historyPos > 0) {
@@ -11267,6 +11536,7 @@ $("chat-input").addEventListener("keydown", (e) => {
   }
 });
 $("chat-input").addEventListener("input", () => {
+  _composerInputGen += 1;
   // A composer emptied by hand no longer holds a suggestion: whatever the
   // reader types next is theirs, not an edit of a chip (spec 2026-09-16 §1.1).
   if (_composerSeed && !$("chat-input").value.trim()) _composerSeed = null;
@@ -11277,6 +11547,8 @@ $("chat-input").addEventListener("input", () => {
   _historyBrowsing = false;
   autosizeComposer();
   _onSlashInputChanged();
+  // An edited fold request is the reader's own text now; drop its note.
+  _syncFoldCommentNote();
 });
 
 // ---------- Slash menu (skills/commands) ----------------------------------
@@ -14551,12 +14823,21 @@ if (_recoveredDraftAttachments.length) {
   // conversation.
   const _agentSlug = _takeAgentSlugFromUrl();
   const _artifactId = _takeArtifactIdFromUrl();
+  // `&comment=<thread id>` — "Incorporate into a new version" on an open
+  // comment: the same session, a different pre-filled (never sent) request.
+  const _foldCommentId = _takeFoldCommentIdFromUrl();
   if ((_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession) {
     hideCapabilities();
+    // Captured before `newChat` starts: anything typed or sent during its
+    // awaits moves the composer's input generation, and the prefill below
+    // then stands down instead of overwriting the person's conversation.
+    const _composerGenAtStart = _composerInputGen;
     newChat(_artifactId ? null : _agentSlug || null, _artifactId || null)
       // The conversation is open and its "Discussing" line drawn (from the
       // created row); offer the first question without sending it.
-      .then(() => { if (_artifactId && currentChatId) _prefillArtifactStarter(); })
+      // Pinned to the session `newChat` created, not to whatever is current
+      // once its awaits settle — the reader may have opened another chat.
+      .then((sessionId) => { if (_artifactId && sessionId) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId, _composerGenAtStart); })
       .catch((err) => {
         console.error("chat: could not start a session for this deep link", err);
         if (!handleExpiredSession(err) && window.appToast) {

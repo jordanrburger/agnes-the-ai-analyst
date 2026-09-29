@@ -2679,7 +2679,21 @@ loop on its own, the next `heartbeat()` call re-checks `status = 'running'`,
 finds it false, and stops extending, no separate worker-side mechanism
 required; (3) closes the `extraction_runs` row immediately as `interrupted`
 with `interrupted_reason: "cancelled"` — never waiting on the crawl to
-notice. A zombie handler thread may keep running a while longer (Python
+notice; (4) for a top-level run, including a planner that has not yet
+recorded its shard count, also force-finalizes every queued/running
+`corpus-extraction-shard` job whose payload names this run and closes its
+still-running child rows the same way. The planner's own enqueue loop stops
+at the next shard once the parent is no longer running and sweeps anything
+it created after the cancel. A late finalize from a handler the worker
+could not kill never overwrites the cancelled row. If any shard job cannot
+be cancelled, the call answers `503 shard_cancel_incomplete` and leaves the
+parent open, so repeating the cancel finishes the job. A repeat against a
+parent that has meanwhile closed (for example, the planner stopped on the
+flag) still sweeps any shard jobs it left live and answers `200`. `409
+run_not_active` is returned only when nothing is left to sweep. Without this, one shard stuck in a
+single file kept heartbeating, and the next trigger for the connection
+(webhook-driven ones included) was refused as "previous run still draining"
+until the worker was restarted. A zombie handler thread may keep running a while longer (Python
 cannot force-kill a thread): its eventual `complete()`/`fail()` call carries
 the now-stale lease token and is a guaranteed no-op, so it can never
 resurrect the state this call just wrote — and its *crawl-side* side effects
@@ -2696,7 +2710,8 @@ run_not_found` for an unknown run id; `409 run_not_active` when the run's
 stored status is not `running` (already finished, or already cancelled).
 Audited as `sharepoint_extraction_run.cancel` — the handler writes its own
 row (the connection id, the job id, whether a job was actually
-force-finalized). CLI: `agnes admin sharepoint runs cancel <run_id> [--json]`.
+force-finalized, and how many shard jobs and child runs were cancelled with
+it). CLI: `agnes admin sharepoint runs cancel <run_id> [--json]`.
 Web: a "Cancel run" button on `/admin/extraction`'s fleet table for every
 `running`/`stalled` row, and on the SharePoint source card's Run row once a
 run reads `stalled` (a merely `running` one offers Stop first) — both behind
@@ -3728,7 +3743,15 @@ document comment); comments need `read` plus the service's own
 retained alongside an HTML publish so `/export/markdown` on the reader host
 can return the author's own source instead of a converted one.
 `base_version` is **required** on `POST …/versions` (the version the
-edit was made against). Every response that returns an
+edit was made against). `queries` on `POST …/versions`: omitted or `null`
+keeps the base version's bundle (carried forward unchanged, re-serialized
+canonically); `[]` removes it; a list replaces it — the same rule as
+`agnes artifact update` and MCP `artifact_update`. `require_head: true`
+(opt-in, also `agnes artifact update --require-head` and MCP
+`artifact_update(require_head=True)`) refuses the publish with `409
+base_not_head` when `base_version` is no longer the latest version, for
+edits built on an earlier read that must not overwrite a publish that
+landed meanwhile; without it a non-head base is accepted as before. Every response that returns an
 artifact carries `url`/`raw_url`/`meta_url`/`versions_url`/`review_url`
 built from `artifacts.host` — callers never compose reader URLs by hand;
 they are omitted (`{}`) when the host is unset. `PATCH
@@ -3760,7 +3783,13 @@ translation every surface (REST, reader host, CLI, MCP) shares:
 `quota_exceeded` 429, `too_large` 413, `anchor_not_found` 422,
 `invalid_state` 409, `external_access_denied` 403, `password_required` 401,
 `password_wrong` 403, `design_system_invalid` 422, `invalid_content` 400,
-`build_failed` 422, `storage_failed` 503, `insufficient_level` 403. An
+`build_failed` 422, `base_not_head` 409 (`POST …/versions` with
+`require_head: true` and a `base_version` that is no longer the latest;
+the body's `head_version` names the current head), `storage_failed` 503,
+`queries_unavailable` 503 (a
+version published without `queries` inherits its base version's bundle,
+and that bundle could not be read from the object store — retry, or send
+one), `insufficient_level` 403. An
 unconfigured object store on an otherwise-Postgres instance answers a clean
 `503 storage_unavailable` rather than crashing — the startup guard already
 refuses `artifacts.enabled: true` without a bucket, so this only fires

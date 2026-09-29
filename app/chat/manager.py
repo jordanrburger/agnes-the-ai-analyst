@@ -35,6 +35,9 @@ from app.chat.artifact_sources import (
     ArtifactResolver,
     attach_artifact_sources,
     conversation_artifacts,
+    declares_artifacts,
+    derivation_guard,
+    drop_artifact_claims,
     has_artifact_uses,
     strip_prior_parts,
 )
@@ -63,6 +66,7 @@ from app.chat.workdir import WorkdirManager
 from app.coordination.base import CoordinationUnavailable
 from app.coordination.factory import coordination
 from app.coordination.leases import default_holder_id
+from app.services.journey import mark_journey_by_email
 from src.agent_runs import summarize_answer
 from src.audit_helpers import log_safe
 from src.llm_pricing import cost_usd
@@ -4790,7 +4794,7 @@ class ChatManager:
                 # than the verdict fold: the strip's window is
                 # ARTIFACTS_WINDOW rows INCLUDING this frame, which is how a
                 # reload counts it (`_artifact_history`), so the live path
-                # takes the newest window-1 prior rows (Devin on #3017).
+                # takes the newest window-1 prior rows (review on #3017).
                 recent_messages = self._repo.list_recent_messages(live.chat_id)
                 prior_parts: list[Any] = strip_prior_parts(recent_messages)
                 for earlier_message in reversed(recent_messages):
@@ -4799,6 +4803,7 @@ class ChatManager:
                     frame.get("content", "") or "",
                     prior_tool_calls + (frame.get("tool_calls") or []),
                     prior_tool_results + (parts_to_tool_results(frame.get("parts")) or []),
+                    chat_id=live.chat_id,
                 ).to_dict()
                 # A `document:` claim's ref is a filename, not a stable id
                 # (see app/chat/document_links.py) — resolving it to a real
@@ -4824,7 +4829,7 @@ class ChatManager:
                 # draws the identical strip.
                 #
                 # Resolved for the SESSION'S IDENTITY, not for the owner
-                # (review on PR E, Devin on #3017): one stamped frame goes
+                # (review on PR E and #3017): one stamped frame goes
                 # to every sink and into the replay stream, so the
                 # artifacts resolve for whatever authority this session's
                 # content is delivered under — the participants' grant
@@ -4835,27 +4840,50 @@ class ChatManager:
                 # returns the owner only for a plain solo session. A
                 # participant (or an agent) that cannot read artifact X
                 # never learns its title from the owner's frame. An
-                # unresolvable identity is the fail-closed `None`: nothing
-                # is stamped, and each reader's own reload (per caller)
-                # fills the chips in.
+                # unresolvable identity is the fail-closed `None`: the
+                # model's own `artifact:` claims are dropped, `[]` is
+                # stamped, and each reader's own reload (per caller) fills
+                # the chips in.
+                #
+                # Two rules hold whether or not the turn ran an artifact
+                # tool. The model's declared `artifact:` claims NEVER leave
+                # raw: a reader sees one only after the reader-scoped
+                # resolution in `attach_artifact_sources` (which also drops
+                # what the reader cannot open) — so a turn with declared
+                # claims and no tool use is resolved too, and a failure
+                # drops them. And the strip is ALWAYS stamped, an empty
+                # list included: the client clears it on `[]`, so an
+                # artifact whose last use left the window disappears live
+                # exactly as it does on reload. The derivation is fail-soft
+                # (`derivation_guard`): a parsing bug costs this frame its
+                # chips, never the answer.
                 turn_parts = frame.get("parts")
                 subject_ref = None
                 session_row = None
-                if live.profile in (ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG):
-                    session_row = self._repo.get_session(live.chat_id)
-                    subject_ref = getattr(session_row, "profile_subject_id", None)
-                if subject_ref or has_artifact_uses(turn_parts) or any(has_artifact_uses(p) for p in prior_parts):
-                    if owner is None:
-                        owner = users_repo().get_by_email(live.user_email)
-                    if session_row is None:
+                frame["artifacts"] = []
+                with derivation_guard(live.chat_id, "live frame", sources=frame["sources"]):
+                    if live.profile in (ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG):
                         session_row = self._repo.get_session(live.chat_id)
-                    identity: Any = content_principal(session_row, owner) if owner else None
-                    if identity is not None:
-                        cache = ArtifactResolver(identity)
-                        attach_artifact_sources(frame["sources"], turn_parts, identity, cache=cache)
-                        frame["artifacts"] = conversation_artifacts(
-                            [*prior_parts, turn_parts], identity, subject_ref=subject_ref, cache=cache
-                        )
+                        subject_ref = getattr(session_row, "profile_subject_id", None)
+                    if (
+                        subject_ref
+                        or declares_artifacts(frame["sources"])
+                        or has_artifact_uses(turn_parts)
+                        or any(has_artifact_uses(p) for p in prior_parts)
+                    ):
+                        if owner is None:
+                            owner = users_repo().get_by_email(live.user_email)
+                        if session_row is None:
+                            session_row = self._repo.get_session(live.chat_id)
+                        identity: Any = content_principal(session_row, owner) if owner else None
+                        if identity is not None:
+                            cache = ArtifactResolver(identity)
+                            attach_artifact_sources(frame["sources"], turn_parts, identity, cache=cache)
+                            frame["artifacts"] = conversation_artifacts(
+                                [*prior_parts, turn_parts], identity, subject_ref=subject_ref, cache=cache
+                            )
+                        else:
+                            drop_artifact_claims(frame["sources"])
             # REGISTER BEFORE PUBLISH (Devin review round 3). A card becomes
             # answerable the instant the fan-out below hands it to a sink, and
             # the answer routes refuse an id this registry does not hold — so
@@ -7373,6 +7401,18 @@ class ChatManager:
                 turn_id=turn_id,
                 client_msg_id=client_msg_id,
             )
+            # "A question was asked" — recorded HERE, at the persist, because
+            # this is where it is true regardless of who asked or from what.
+            # It used to be written only by the browser
+            # (chat_onboarding.js's onUserMessage), which made it the one
+            # milestone in the journey that was NOT surface-agnostic: a
+            # question asked from Slack, the CLI, MCP or the agent API left
+            # the checklist saying "Ask your first question" forever, and so
+            # did any page where the onboarding module was not loaded. The
+            # module's own contract says milestones belong on the endpoint
+            # that carries out the action; this one had drifted off it.
+            # Best-effort by construction — `mark_journey_by_email` swallows.
+            mark_journey_by_email(sender_email or live.user_email, first_asked=True)
         except DuplicateClientMessage:
             # The row's own unique index (migration 0133) says this submit
             # was persisted already — the claim above had forgotten it (its
@@ -9246,6 +9286,11 @@ async def produce_inbound_user_message(
             turn_id=turn_id,
             client_msg_id=client_msg_id,
         )
+        # Same milestone, the forwarded half of the same ingress — see the note
+        # on the direct-owner path above. Both persists, or a role-split
+        # deployment records the step only when the session happens to be
+        # hosted in the process the message arrived at.
+        mark_journey_by_email(sender, first_asked=True)
     except DuplicateClientMessage:
         # Same as the local path: the row exists (the claim had forgotten
         # it), so nothing is published and the caller acknowledges a

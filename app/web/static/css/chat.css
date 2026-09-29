@@ -453,6 +453,17 @@ body.chat-page-body main { margin: 0; padding: 0; }
 }
 a.cloud-chat-subject-link[href] { color: var(--ds-primary); }
 .cloud-chat-subject-version { flex: 0 0 auto; color: var(--ds-text-muted); }
+/* "· incorporating comment “…”" — the fold request's reader-facing note;
+   commenter text, so it truncates like the title does. */
+.cloud-chat-subject-comment {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ds-text-muted);
+}
+.cloud-chat-subject-comment:empty { display: none; }
 html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden])) > .cloud-chat-subject {
   align-self: center;
   width: var(--rdb-col);
@@ -2436,6 +2447,9 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
   outline: none;
 }
 .cloud-chat-input::placeholder { color: var(--ds-text-muted); }
+/* A send waiting for its conversation's socket to come back keeps the text on
+   screen, locked (TEAG-205): dimmed so it reads as "on its way", not editable. */
+.cloud-chat-input[aria-busy="true"] { color: var(--ds-text-muted); cursor: progress; }
 .cloud-chat-form-actions {
   display: flex;
   align-items: center;

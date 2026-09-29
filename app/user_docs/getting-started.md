@@ -41,25 +41,31 @@ Depending on how your instance is configured, your first sign-in lands you
 either in the chat or on the [How {{ brand }} works](/how-it-works) page. You
 can always go straight to [a new chat](/chat).
 
-### 2. Follow the setup checklist
+### 2. Follow the Getting started checklist
 
-Most instances show a short **Set up {{ brand }}** checklist while you are
-new. Each step links to the place where you do it, and it ticks itself off
-when you actually do the thing — you do not need to tick boxes by hand:
+Most instances show a **Getting started** row in the navigation, with the
+number of steps you have left. Open it to see them. Each
+step links to the place where you do it, and it ticks itself off when you
+actually do the thing — you do not need to tick boxes by hand:
 
 | Step | What it means |
 |---|---|
 | Ask your first question | Start a conversation in [chat](/chat). |
-| Explore your Library | See what data, documents and tools you can use, in the [Library](/library). |
-| Add knowledge to your agents | Add something from the Library so {{ brand }} can use it. |
-| Add or share something | Upload a file of your own, or share something you built with your team. |
+| Add knowledge to your agents | Add something from the [Library](/library) so {{ brand }} can use it. |
 | Take {{ brand }} to your tools | Connect an AI tool you already use — see [How {{ brand }} works](/how-it-works#connect). |
-| Create your first agent | Build a named assistant focused on one job, on the [Agents](/agents) page. |
 
-The checklist disappears once everything is done. To see it again, choose
-**Start over onboarding** from the account menu. Your admin can turn the
-checklist off for the whole instance, in which case you will not see it at
-all.
+The row disappears once everything is done. To see it again, choose **Start
+over onboarding** from the **Help** menu. **Skip onboarding** inside the
+checklist hides it for this browser without marking anything done; the same
+Help entry brings it back. Your admin can turn the checklist off for the whole
+instance, in which case you will not see it at all.
+
+If you are an admin and your instance is not fully set up yet, the row reads
+**Finish setup** instead, with the number of setup steps left. Open it to see
+the steps — connect a source, choose tables, invite people and so on — each
+leading to the admin page where you do it; the panel's **Open setup on
+Admin** link takes you to the full setup checklist. Getting started takes its place
+once setup is complete.
 
 ### 3. Ask a first question
 
@@ -94,6 +100,21 @@ its address.
 | [How {{ brand }} works](/how-it-works) | A tour of the product, plus step-by-step setup for connecting your own AI tools and the command-line tool. |
 | [What's new](/whats-new) | What changed in the version your instance runs. |
 
+### The Help menu
+
+The **Help** row in the navigation opens a menu with everything for getting
+unstuck. Press `?` anywhere to open it (except while you
+are typing):
+
+- **Report a problem** and **My reports**, if your instance has issue
+  reporting turned on — see
+  [Troubleshooting and getting help](/documentation/troubleshooting).
+- [How {{ brand }} works](/how-it-works) and [Documentation](/documentation)
+  — the product tour and this user guide.
+- **What's new**, and **News** if your instance has news turned on.
+- **Start over onboarding** — or, for an admin whose instance is not set up
+  yet, **Show setup steps**.
+
 ### The account menu
 
 Your account menu (your name or picture) holds your personal pages:
@@ -106,13 +127,8 @@ Your account menu (your name or picture) holds your personal pages:
   access.
 - [Change password](/auth/password/change) — only if your instance uses
   password sign-in.
-- [How {{ brand }} works](/how-it-works) and [Documentation](/documentation)
-  — the product tour and this user guide.
-- **What's new**, **Start over onboarding** and **Logout**.
-- **My watches**, if your instance has artifacts turned on, and **News**, if
-  your instance has news turned on.
-- **Report a problem** and **My reports**, if your instance has issue
-  reporting turned on.
+- **My watches**, if your instance has artifacts turned on.
+- **Logout**.
 
 ## Tips for your first week
 
