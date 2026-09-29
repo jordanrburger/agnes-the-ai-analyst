@@ -115,22 +115,24 @@
 
   /** A compact "what changes" line for a new version, or null. Bounded by
    *  construction: counts the server already computed, never the content. */
+  /** The sizes the write will STORE — the built page's bytes and the
+   *  retained source's, as the server computed them with its own builder —
+   *  against what the current version stores. */
   function changeSummary(preview) {
     var change = preview && preview.change;
-    if (!change || typeof change !== "object" || !isInt(change.new_chars)) { return null; }
-    var text = "The new version has " + formatCount(change.new_chars, "character", "characters");
-    if (isInt(change.new_lines)) { text += " on " + formatCount(change.new_lines, "line", "lines"); }
-    var base = formatBytes(change.base_bytes);
-    if (base) {
-      text += "; the current one is " + base;
-      // An HTML-only version keeps no Markdown source: the server sized the
-      // HTML page instead of calling the document 0 B, and the card says
-      // which representation the number is.
-      if (change.base_format === "html" && preview.body_format === "markdown") {
-        text += " of HTML (it keeps no Markdown source)";
-      }
+    if (!change || typeof change !== "object") { return null; }
+    var page = formatBytes(change.new_html_bytes);
+    if (!page) { return null; }
+    var text = "The new version's page is " + page;
+    var basePage = formatBytes(change.base_html_bytes);
+    if (basePage) { text += "; the current one's is " + basePage; }
+    text += ".";
+    var source = formatBytes(change.new_source_bytes);
+    if (source) {
+      var baseSource = isInt(change.base_source_bytes) && change.base_source_bytes > 0 ? formatBytes(change.base_source_bytes) : null;
+      text += " Its Markdown source is " + source + (baseSource ? "; the current one's is " + baseSource + "." : " (the current version keeps none).");
     }
-    return text + ".";
+    return text;
   }
 
   var MAX_NAMES = 10;
@@ -184,31 +186,30 @@
         " — review before allowing.";
     }
     var current = isInt(ld.current) ? ld.current : 0;
+    // A bundle carried forward from the base version (queries omitted): the
+    // SAME field-level comparison with the head as for a sent bundle — a
+    // base older than the head can carry different SQL — with its origin said.
     var carried = isInt(ld.inherited_from) ? "Live data is carried forward from version " + ld.inherited_from + ": " : null;
     var added = Array.isArray(ld.added) ? ld.added : [];
     var removed = Array.isArray(ld.removed) ? ld.removed : [];
     var changed = Array.isArray(ld.changed) ? ld.changed : [];
     if (submitted === 0 && current > 0) {
-      return "Removes live data: the current version's " + formatCount(current, "query", "queries") +
-        " (" + names(removed) + ") are not carried by this one.";
+      return (carried ? carried + "none; " : "Removes live data: ") + "the current version's " +
+        formatCount(current, "query", "queries") + " (" + names(removed) + ") are not carried by this one.";
     }
     if (current === 0 && submitted > 0) {
-      return "Adds live data: " + formatCount(submitted, "query", "queries") + " (" + names(added) +
+      return (carried ? carried : "Adds live data: ") + formatCount(submitted, "query", "queries") + " (" + names(added) +
         "); the current version has none.";
     }
     if (!added.length && !removed.length && !changed.length) {
-      if (carried) { return carried + "the same " + formatCount(submitted, "query", "queries") + " as the current version."; }
-      return "Live data is unchanged: the same " + formatCount(submitted, "query", "queries") + " as the current version.";
-    }
-    if (carried) {
-      // A carried bundle that differs from the head's: the base was not the head.
-      return carried + formatCount(submitted, "query", "queries") + "; the current version has " + current + ".";
+      return (carried ? carried : "Live data is unchanged: ") + "the same " + formatCount(submitted, "query", "queries") +
+        " as the current version.";
     }
     var parts = [];
     if (added.length) { parts.push("adds " + (added.length === 1 ? "the query " : "the queries ") + names(added)); }
     if (removed.length) { parts.push("removes " + names(removed)); }
     if (changed.length) { parts.push("changes " + changedNames(changed)); }
-    return "Changes live data: " + parts.join("; ") + ". The version carries " +
+    return (carried ? carried : "Changes live data: ") + parts.join("; ") + ". The version carries " +
       formatCount(submitted, "query", "queries") + "; the current one has " + current + ".";
   }
 

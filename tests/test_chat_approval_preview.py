@@ -314,7 +314,11 @@ def test_version_numbers_are_the_artifacts_not_the_models(readable, monkeypatch)
     assert preview["note"] == "Added September numbers"
     assert preview["title"] == "Infra cost review — October" and preview["title_changed"] is True
     assert preview["body_format"] == "markdown" and preview["body"].startswith("# New")
-    assert preview["change"] == {"new_chars": 26, "new_lines": 4, "base_bytes": 1200, "base_format": "markdown"}
+    # Sizes are what the write will STORE — the builder's page bytes and the
+    # retained source — against the head's stored bytes.
+    assert preview["change"]["new_source_bytes"] == len(b"# New\n\nline two\nline three")
+    assert preview["change"]["new_html_bytes"] > preview["change"]["new_source_bytes"]
+    assert preview["change"]["base_html_bytes"] == 4000 and preview["change"]["base_source_bytes"] == 1200
     # The head row once (sizes, the comparison), and — because `queries` is
     # omitted and the base is NOT the head — the base row once, for the
     # bundle the write carries forward (#3020).
@@ -341,7 +345,12 @@ def test_version_with_html_only_is_not_rendered_as_markdown(readable, monkeypatc
         USER,
     )
     assert preview["body_format"] == "html" and preview["body"] == "<h1>x</h1>"
-    assert preview["change"] == {"new_chars": 10, "new_lines": 1, "base_bytes": None, "base_format": None}
+    assert preview["change"] == {
+        "new_html_bytes": 10,
+        "new_source_bytes": None,
+        "base_html_bytes": None,
+        "base_source_bytes": None,
+    }
     assert preview["title_changed"] is None, "no new title → nothing to compare"
 
 
@@ -681,7 +690,8 @@ def test_a_denied_artifact_leaks_no_metadata(unreadable, monkeypatch):
     assert version["version"] is None and version["new_version"] is None
     assert version["base_version"] == 3 and version["base_stale"] is None, "the model's own argument, unjudged"
     assert version["title"] == "Guess" and version["title_changed"] is None, "unknown, not compared"
-    assert version["change"] == {"new_chars": 3, "new_lines": 1, "base_bytes": None, "base_format": None}
+    assert version["change"]["new_source_bytes"] == 3, "the submitted text's own size is not registry data"
+    assert version["change"]["base_html_bytes"] is None and version["change"]["base_source_bytes"] is None
     repo.get_version.assert_not_called()
 
 
@@ -833,7 +843,8 @@ def test_html_with_markdown_source_previews_the_html_that_is_published(readable,
     )
     assert preview["body_format"] == "html" and preview["body"] == "<h1>Published</h1>"
     assert preview["markdown_source_provided"] is True
-    assert preview["change"]["new_chars"] == len("<h1>Published</h1>")
+    assert preview["change"]["new_html_bytes"] == len("<h1>Published</h1>")
+    assert preview["change"]["new_source_bytes"] == len("# Source")
     md_only = ap.build_artifact_preview(
         "mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "markdown": "# Only"}, USER
     )
@@ -994,25 +1005,29 @@ def _store_with(bundle: dict | None, *, raises: bool = False):
 
 def test_a_markdown_update_over_an_html_only_head_sizes_the_html_page(readable, monkeypatch):
     """An HTML-only version retains no source (``source_bytes`` 0), but the
-    page is there: the card must size THAT and say which representation it
-    measured, never call a 4 KB document 0 B (Devin round 2, #3)."""
+    page is there: the card sizes what the write will STORE — the BUILT
+    page (the builder's own output) and the retained source — against the
+    head's stored bytes, so a 4 KB document is never called 0 B (Devin
+    round 2, #3; round 9: the builder, not a count over the arguments)."""
+    from src.artifacts.builder import build_from_markdown
+
     repo = MagicMock()
     repo.get_version.return_value = _head_row(source_bytes=0, html_bytes=4000, source_key=None)
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: repo)
     preview = ap.build_artifact_preview(
         "mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "base_version": 5, "markdown": "# x"}, USER
     )
-    assert preview["change"] == {"new_chars": 3, "new_lines": 1, "base_bytes": 4000, "base_format": "html"}
-    repo.get_version.return_value = _head_row(source_bytes=1200, html_bytes=4000)
-    preview = ap.build_artifact_preview(
-        "mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "base_version": 5, "markdown": "# x"}, USER
-    )
-    assert preview["change"]["base_bytes"] == 1200 and preview["change"]["base_format"] == "markdown"
+    assert preview["change"] == {
+        "new_html_bytes": len(build_from_markdown("# x", None).html.encode()),
+        "new_source_bytes": 3,
+        "base_html_bytes": 4000,
+        "base_source_bytes": 0,
+    }
     preview = ap.build_artifact_preview(
         "mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], "base_version": 5, "html": "<p>x</p>"}, USER
     )
-    assert preview["change"]["base_bytes"] == 4000 and preview["change"]["base_format"] == "html"
-    assert repo.get_version.call_count == 3, "one registry lookup per preview"
+    assert preview["change"]["new_html_bytes"] == 8 and preview["change"]["new_source_bytes"] is None
+    assert repo.get_version.call_count == 2, "one registry lookup per preview"
 
 
 def test_a_version_without_queries_over_a_head_without_queries_says_nothing_about_live_data(readable, monkeypatch):
@@ -1694,9 +1709,15 @@ def test_the_service_dry_run_refuses_what_the_write_refuses():
         ArtifactsService.validate_version_input(
             title="t", note=None, summary=None, keywords=None, content={"html": "h", "markdown": "m"}
         )
-    assert ArtifactsService.validate_version_input(
+    checked = ArtifactsService.validate_version_input(
         title=None, note=None, summary=" S ", keywords=["B", "b"], content={"markdown": "m"}
-    ) == {"summary": "S", "keywords": ["b"], "queries": None}
+    )
+    assert {k: checked[k] for k in ("summary", "keywords", "queries")} == {
+        "summary": "S",
+        "keywords": ["b"],
+        "queries": None,
+    }
+    assert checked["built"][0].source_type == "markdown" and checked["built"][1] == b"m"
     from src.artifacts.errors import BaseNotHead
 
     with pytest.raises(BaseNotHead):
@@ -1873,6 +1894,9 @@ def test_require_head_refuses_a_stale_base_on_the_card(readable, monkeypatch):
     newest version the registry knows, so the card says so BEFORE the
     approval — and says the rule is on when the base is current."""
     monkeypatch.setattr("src.repositories.artifacts_repo", lambda: MagicMock(get_version=lambda *a: _head_row()))
+    svc = MagicMock()
+    svc._latest_version_number.return_value = 5
+    monkeypatch.setattr("src.artifacts.service.service", lambda: svc)
 
     def version(**args):
         return ap.build_artifact_preview(
@@ -1882,8 +1906,19 @@ def test_require_head_refuses_a_stale_base_on_the_card(readable, monkeypatch):
     stale = version(base_version=3, require_head=True)
     assert stale["require_head"] is True
     assert stale["refusals"] == ["base_version v3 is no longer the latest: v5 was published meanwhile"]
+    svc._latest_version_number.assert_called_with(ARTIFACT["id"])
     assert version(base_version=5, require_head=True)["refusals"] == []
     assert version(base_version=3)["refusals"] == [] and version(base_version=3)["require_head"] is False
+    # The newest version was DELETED (v5 gone, v4 the newest live row while
+    # `next_version` stays 6): the service's own live-or-reserved number
+    # decides, so a publish from v4 is NOT refused (Devin round 9).
+    svc._latest_version_number.return_value = 4
+    assert version(base_version=4, require_head=True)["refusals"] == []
+    assert version(base_version=3, require_head=True)["refusals"] == [
+        "base_version v3 is no longer the latest: v4 was published meanwhile"
+    ]
+    svc._latest_version_number.side_effect = RuntimeError("down")
+    assert version(base_version=3, require_head=True)["refusals"] == [], "unknown: left to the write's own check"
 
 
 def test_an_omitted_bundle_shows_the_base_versions_queries_carried_forward(readable, monkeypatch):
@@ -1929,3 +1964,28 @@ def test_an_omitted_bundle_shows_the_base_versions_queries_carried_forward(reada
     )
     svc._inherited_queries.assert_not_called()
     assert explicit["live_data"]["inherited_from"] is None and explicit["live_data"]["removed"] == ["revenue"]
+
+
+def test_the_title_is_the_builders_cleaned_one_and_the_rename_verdict_is_the_writes(readable, monkeypatch):
+    """The builder collapses a title's whitespace (`_clean`) before storing
+    it on the version, and the write renames the artifact to `title.strip()`
+    — so `"  Infra cost review — September  "` renames nothing. The card
+    shows the cleaned title and judges the rename by the write's rule,
+    never a raw comparison (Devin round 9)."""
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: MagicMock(get_version=lambda *a: _head_row()))
+
+    def version(title):
+        return ap.build_artifact_preview(
+            "mcp__agnes__artifact_update",
+            {"artifact_id": ARTIFACT["id"], "base_version": 5, "markdown": "m", "title": title},
+            USER,
+        )
+
+    same = version("  Infra cost review — September  ")
+    assert same["title"] == "Infra cost review — September" and same["title_changed"] is False
+    spaced = version("Infra   cost review — October")
+    assert spaced["title"] == "Infra cost review — October" and spaced["title_changed"] is True
+    assert version("   ")["title"] is None, "blank: no new title given"
+    refused = version("t" * 501)
+    assert refused["refusals"] == ["the title is longer than 500 characters"]
+    assert refused["title"] == "t" * 500 and refused["title_truncated"] is True and refused["title_changed"] is None

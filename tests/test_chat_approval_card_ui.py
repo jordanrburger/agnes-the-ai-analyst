@@ -133,7 +133,12 @@ def test_reply_and_version_and_generic_writes():
                 "title_changed": True,
                 "body": "# New",
                 "body_format": "markdown",
-                "change": {"new_chars": 26, "new_lines": 4, "base_bytes": 1200},
+                "change": {
+                    "new_html_bytes": 3000,
+                    "new_source_bytes": 1200,
+                    "base_html_bytes": 2800,
+                    "base_source_bytes": 1100,
+                },
             },
             "html_version": {
                 "kind": "version",
@@ -143,7 +148,12 @@ def test_reply_and_version_and_generic_writes():
                 "new_version": 2,
                 "body": "<h1>x</h1>",
                 "body_format": "html",
-                "change": {"new_chars": 10, "new_lines": 1, "base_bytes": None},
+                "change": {
+                    "new_html_bytes": 10,
+                    "new_source_bytes": None,
+                    "base_html_bytes": None,
+                    "base_source_bytes": None,
+                },
             },
         }
     )
@@ -175,12 +185,15 @@ def test_reply_and_version_and_generic_writes():
     assert v["baseNote"] == "Built on version 3; the current version is 5.", "a stale base is said, not hidden"
     assert v["note"] == "Added September numbers"
     assert v["title"] == "Infra cost review — October" and v["titleLabel"] == "New title"
-    assert v["change"] == "The new version has 26 characters on 4 lines; the current one is 1.2 KB."
+    assert (
+        v["change"]
+        == "The new version's page is 2.9 KB; the current one's is 2.7 KB. Its Markdown source is 1.2 KB; the current one's is 1.1 KB."
+    )
     assert v["linkLabel"] == "Open current version"
 
     h = res["html_version"]
     assert h["bodyFormat"] == "html", "HTML content is shown as text, never rendered as Markdown"
-    assert h["change"] == "The new version has 10 characters on 1 line."
+    assert h["change"] == "The new version's page is 10 B."
     assert h["baseNote"] is None
     assert _sentence_text(h) == "Agnes wants to publish version 2 of an artifact you cannot open (replacing version 1)."
 
@@ -697,27 +710,56 @@ def _version(**over):
     return base
 
 
-def test_change_line_names_the_representation_it_measured():
-    """An HTML-only head keeps no Markdown source: the server sizes the HTML
-    page and says so, and the card repeats it instead of "0 B"."""
+def test_change_line_says_the_stored_sizes():
+    """The sizes are what the write will STORE — the builder's page bytes
+    and the retained source — against the head's stored bytes; an HTML-only
+    head (no source) is said as keeping none, never as 0 B."""
     res = _describe(
         {
-            "same": _version(change={"new_chars": 3, "new_lines": 1, "base_bytes": 1200, "base_format": "markdown"}),
-            "html_head": _version(change={"new_chars": 3, "new_lines": 1, "base_bytes": 4096, "base_format": "html"}),
-            "html_new": _version(
+            "md": _version(
+                change={
+                    "new_html_bytes": 3000,
+                    "new_source_bytes": 1200,
+                    "base_html_bytes": 2800,
+                    "base_source_bytes": 1100,
+                }
+            ),
+            "md_over_html": _version(
+                change={
+                    "new_html_bytes": 3000,
+                    "new_source_bytes": 1200,
+                    "base_html_bytes": 4096,
+                    "base_source_bytes": 0,
+                }
+            ),
+            "html": _version(
                 body="<p>x</p>",
                 body_format="html",
-                change={"new_chars": 8, "new_lines": 1, "base_bytes": 4096, "base_format": "html"},
+                change={"new_html_bytes": 8, "new_source_bytes": None, "base_html_bytes": 4096, "base_source_bytes": 0},
             ),
-            "unknown": _version(change={"new_chars": 3, "new_lines": 1, "base_bytes": None, "base_format": None}),
+            "first": _version(
+                change={
+                    "new_html_bytes": 3000,
+                    "new_source_bytes": 1200,
+                    "base_html_bytes": None,
+                    "base_source_bytes": None,
+                }
+            ),
+            "refused": _version(change=None),
         }
     )
-    assert res["same"]["change"] == "The new version has 3 characters on 1 line; the current one is 1.2 KB."
-    assert res["html_head"]["change"] == (
-        "The new version has 3 characters on 1 line; the current one is 4.0 KB of HTML (it keeps no Markdown source)."
+    assert res["md"]["change"] == (
+        "The new version's page is 2.9 KB; the current one's is 2.7 KB. Its Markdown source is 1.2 KB; the current one's is 1.1 KB."
     )
-    assert res["html_new"]["change"] == "The new version has 8 characters on 1 line; the current one is 4.0 KB."
-    assert res["unknown"]["change"] == "The new version has 3 characters on 1 line."
+    assert res["md_over_html"]["change"] == (
+        "The new version's page is 2.9 KB; the current one's is 4.0 KB. Its Markdown source is 1.2 KB (the current version keeps none)."
+    )
+    assert res["html"]["change"] == "The new version's page is 8 B; the current one's is 4.0 KB."
+    assert (
+        res["first"]["change"]
+        == "The new version's page is 2.9 KB. Its Markdown source is 1.2 KB (the current version keeps none)."
+    )
+    assert res["refused"]["change"] is None
 
 
 def test_live_data_changes_are_said_by_query_name_and_the_sql_is_listed():
@@ -1143,7 +1185,24 @@ def test_require_head_and_a_carried_forward_bundle_are_said():
         "Live data is carried forward from version 5: the same 2 queries as the current version."
     )
     assert res["carried_from_older"]["liveDataNote"] == (
-        "Live data is carried forward from version 3: 2 queries; the current version has 3."
+        "Live data is carried forward from version 3: removes x. The version carries 2 queries; the current one has 3."
+    )
+    changed_sql = _describe(
+        {
+            "c": _version(
+                live_data={
+                    **ld,
+                    "inherited_from": 3,
+                    "submitted": 1,
+                    "current": 1,
+                    "changed": [{"name": "revenue", "sql": True, "description": False, "max_rows": None}],
+                }
+            )
+        }
+    )["c"]
+    assert changed_sql["liveDataNote"] == (
+        "Live data is carried forward from version 3: changes revenue (SQL changed). "
+        "The version carries 1 query; the current one has 1."
     )
     src = _read(COMPONENT)
     assert 'el(doc, "p", prefix + "-meta", d.requireHeadNote)' in src

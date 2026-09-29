@@ -2079,7 +2079,19 @@ transactional check also calls) and a stale base is a refusal on the card;
 a version submitted WITHOUT `queries` shows the BASE version's bundle
 carried forward (`live_data.inherited_from`, through the service's own
 `_inherited_queries`, whose refusals for a missing or unreadable bundle
-reach the card too), and the card says when the `require_head` rule is on. A version
+reach the card too), compared with the head by name and per field exactly
+like a sent bundle, and the card says when the `require_head` rule is on.
+Nothing on the card is DERIVED by the card itself where the write has a
+function for it: the version dry run also runs the builder
+(`ArtifactsService._build`, whose output `submit_version` then stores), so
+the title shown is the builder's cleaned one, the rename verdict is the
+write's own rule (`title.strip()` against the artifact's title), the sizes
+are the bytes `_write_version` records (the built page and the retained
+source, against the head's stored `html_bytes` / `source_bytes`), and
+`require_head` is checked against `_latest_version_number` (live or
+reserved — a deleted newest version does not count, as it does not for the
+write). `test_the_approval_card_derives_nothing_the_write_does_not` pins each
+of these on the real write path. A version
 also says what it does to **live data** and the **design system**, because
 both are published with it and the truncated raw `command` hides them after
 a long body: the submitted `queries` are compared BY NAME with the head's

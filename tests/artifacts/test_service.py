@@ -2271,3 +2271,76 @@ def test_the_approval_card_agrees_with_the_real_write_on_require_head_and_the_in
         for q in carried["live_data"]["queries"]
     ]
     assert shown == stored_queries == [{"name": "a", "sql": "SELECT 1", "description": None, "max_rows": 7}]
+
+
+def test_the_approval_card_derives_nothing_the_write_does_not(svc, monkeypatch):
+    """Every DERIVED statement on the card comes from the function the write
+    uses (Devin round 9): the rename verdict from the write's `title.strip()`
+    rule and the builder's `_clean`, the sizes from the builder's output as
+    `_write_version` stores them, `require_head` from the service's own
+    newest-live-or-reserved number (a deleted newest version does not
+    count), and a carried-forward bundle's diff by name."""
+    pub = _create(
+        svc, title="Report", content={"markdown": "# one"}, queries=[{"name": "revenue", "sql": "SELECT 2024"}]
+    )
+
+    # A title that only has surrounding whitespace renames nothing; the
+    # version stores the builder's cleaned title.
+    card = _card(
+        monkeypatch, svc, pub, "artifact_update", {"base_version": 1, "markdown": "# two", "title": "  Report  "}
+    )
+    assert card["title"] == "Report" and card["title_changed"] is False
+    v2 = _submit(svc, pub, content={"markdown": "# two"}, title="  Report  ")
+    assert svc.repo.get(pub["id"])["title"] == "Report"
+    stored = svc.repo.get_version(pub["id"], v2["number"])
+    assert stored["title"] == "Report"
+    # Sizes: exactly the bytes the write recorded.
+    assert card["change"]["new_html_bytes"] == stored["html_bytes"]
+    assert card["change"]["new_source_bytes"] == stored["source_bytes"]
+    first = svc.repo.get_version(pub["id"], 1)
+    assert card["change"]["base_html_bytes"] == first["html_bytes"]
+    assert card["change"]["base_source_bytes"] == first["source_bytes"]
+
+    # A collapsed-whitespace title IS a rename (strip keeps inner spaces).
+    card = _card(
+        monkeypatch, svc, pub, "artifact_update", {"base_version": 2, "markdown": "# three", "title": "Report   Q3"}
+    )
+    assert card["title"] == "Report Q3" and card["title_changed"] is True
+    v3 = _submit(svc, pub, content={"markdown": "# three"}, base_version=2, title="Report   Q3")
+    assert svc.repo.get(pub["id"])["title"] == "Report   Q3"
+    assert svc.repo.get_version(pub["id"], v3["number"])["title"] == "Report Q3"
+
+    # A carried-forward bundle from an OLDER base that differs from the
+    # head's: v4 from base 1 with new SQL, then v5 from base 3 (queries
+    # omitted) carries v3's — which the card compares with the head by name.
+    _submit(
+        svc,
+        pub,
+        content={"markdown": "# four"},
+        base_version=3,
+        queries=[{"name": "revenue", "sql": "SELECT 2026"}, {"name": "new_q", "sql": "SELECT 1"}],
+    )
+    card = _card(monkeypatch, svc, pub, "artifact_update", {"base_version": 3, "markdown": "# five"})
+    assert card["live_data"]["inherited_from"] == 3
+    assert card["live_data"]["removed"] == ["new_q"]
+    assert card["live_data"]["changed"] == [{"name": "revenue", "sql": True, "description": False, "max_rows": None}]
+    v5 = _submit(svc, pub, content={"markdown": "# five"}, base_version=3)
+    stored_queries = (svc._stored_queries(svc.repo.get_version(pub["id"], v5["number"])) or {}).get("queries")
+    assert [q["sql"] for q in stored_queries] == ["SELECT 2024"] == [q["sql"] for q in card["live_data"]["queries"]]
+
+    # The newest version deleted: v5 gone, v4 the newest live row while
+    # next_version stays 6 — `require_head` from base 4 is accepted by
+    # both, and refused by both from base 3.
+    svc.set_head(actor=U1, artifact_id=pub["id"], mode="pinned", number=4)
+    svc.delete_live_version(actor=U1, artifact_id=pub["id"], number=5)
+    assert svc.repo.get(pub["id"])["next_version"] == 6
+    ok = _card(monkeypatch, svc, pub, "artifact_update", {"base_version": 4, "markdown": "# six", "require_head": True})
+    assert ok["refusals"] == []
+    stale = _card(
+        monkeypatch, svc, pub, "artifact_update", {"base_version": 3, "markdown": "# six", "require_head": True}
+    )
+    assert stale["refusals"] == ["base_version v3 is no longer the latest: v4 was published meanwhile"]
+    with pytest.raises(ArtifactError) as exc:
+        _submit(svc, pub, content={"markdown": "# six"}, base_version=3, require_head=True)
+    assert exc.value.code == "base_not_head"
+    _submit(svc, pub, content={"markdown": "# six"}, base_version=4, require_head=True)

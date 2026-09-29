@@ -334,21 +334,43 @@ def _head_version_row(artifact_id: str, number: int | None) -> dict | None:
     return row if isinstance(row, dict) else None
 
 
-def _version_bytes(row: dict | None, fmt: str | None) -> tuple[int | None, str | None]:
-    """``(size, representation)`` of the current version, in the same
-    representation the new content arrives in when it exists — the cheapest
-    honest "what changes" the server can give without reading the object
-    store. An HTML-only version retains no source (``source_bytes`` 0), so a
-    Markdown update over it is sized against the HTML page and SAYS so,
-    never "0 B"."""
-    if not row:
-        return None, None
-    if fmt == "markdown":
-        source = row.get("source_bytes")
-        if isinstance(source, int) and source > 0:
-            return source, "markdown"
-    html = row.get("html_bytes")
-    return (html, "html") if isinstance(html, int) else (None, None)
+def _latest_version(artifact: dict | None) -> int | None:
+    """The newest live-or-in-flight version number, through the service's
+    OWN :meth:`_latest_version_number` — what the write checks
+    ``require_head`` against (``next_version - 1`` would count deleted
+    numbers). ``None`` when unknown, and then the rule is left to the write."""
+    if not artifact:
+        return None
+    try:
+        from src.artifacts.service import service
+
+        value = service()._latest_version_number(str(artifact["id"]))
+    except Exception:
+        logger.debug("artifact approval preview: latest version lookup failed", exc_info=True)
+        return None
+    return value if isinstance(value, int) and not isinstance(value, bool) else None
+
+
+def _change(built: Any, head_row: dict | None) -> dict | None:
+    """What the write will store against what the head stores — the BUILT
+    page's bytes and the retained source's, as :meth:`_write_version`
+    records them (``html_bytes`` / ``source_bytes``), never a count over
+    the raw arguments."""
+    try:
+        document, source_bytes, _name = built
+        new_html = len(document.html.encode("utf-8"))
+    except (AttributeError, TypeError, ValueError):
+        return None
+    return {
+        "new_html_bytes": new_html,
+        "new_source_bytes": len(source_bytes) if source_bytes is not None else None,
+        "base_html_bytes": head_row.get("html_bytes")
+        if head_row and isinstance(head_row.get("html_bytes"), int)
+        else None,
+        "base_source_bytes": (
+            head_row.get("source_bytes") if head_row and isinstance(head_row.get("source_bytes"), int) else None
+        ),
+    }
 
 
 #: The fields of a query that are published with it — every one
@@ -809,12 +831,6 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         if preview["base_version"] is not None and head is not None:
             preview["base_stale"] = preview["base_version"] != head
         preview["note"], preview["note_truncated"] = _text(args.get("note"), limits["note"])
-        preview["title"], preview["title_truncated"] = _text(args.get("title"), limits["title"])
-        # Compared only against a title the session may read AND only when a
-        # new title is given; otherwise "unknown" (None), never a verdict
-        # computed from a private title.
-        if preview["title"] and artifact and artifact.get("title"):
-            preview["title_changed"] = preview["title"] != str(artifact["title"])
         # Preview what is PUBLISHED — the EFFECTIVE payload from the tool's
         # own builder, which sends `markdown_source` only beside `html`: for
         # a Markdown update the retained source is the body itself and the
@@ -863,16 +879,27 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         preview["require_head"] = args.get("require_head") is True
         if preview["require_head"]:
             full["require_head"] = True
-        # The newest version the registry knows (`next_version` is the next
-        # number to allocate, live or in flight) — what `require_head` is
-        # checked against here; the write re-checks inside its transaction.
-        next_number = _int(artifact.get("next_version")) if artifact else None
+        # `require_head` is checked against the service's own newest
+        # live-or-in-flight number (deleted numbers do not count); the write
+        # re-checks inside its transaction.
         checked, preview["refusals"] = _version_dry_run(
             full,
             remote_allowed=bool(artifact.get("remote_allowed")) if artifact else False,
-            latest_version=(next_number - 1) if next_number is not None else None,
+            latest_version=_latest_version(artifact) if preview["require_head"] else None,
         )
+        head_row = _head_version_row(str(artifact["id"]), head) if artifact else None
+        explicit_title = args.get("title") if isinstance(args.get("title"), str) and args["title"].strip() else None
         if checked is not None:
+            # The title as the BUILDER stores it on the version (`_clean`),
+            # and whether the artifact is renamed by the write's own rule
+            # (`rename_to = title.strip()`) — compared only against a title
+            # the session may read; otherwise unknown, never a verdict.
+            document, _source, _name = checked["built"]
+            if explicit_title is not None:
+                preview["title"], preview["title_truncated"] = _text(document.title, limits["title"])
+                if artifact and artifact.get("title"):
+                    preview["title_changed"] = explicit_title.strip() != str(artifact["title"])
+            preview["change"] = _change(checked["built"], head_row)
             preview["summary"], preview["summary_truncated"] = _text(checked["summary"], limits["summary"])
             preview["keywords"], preview["keywords_omitted"] = _keywords(checked["keywords"], limits["keywords"])
             manifest = checked["queries"]
@@ -882,18 +909,11 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
             preview["summary"], preview["summary_truncated"] = _text(args.get("summary"), limits["summary"])
             preview["keywords"], preview["keywords_omitted"] = _keywords(args.get("keywords"), limits["keywords"])
             submitted, invalid = _bundle_queries(args.get("queries"))
+            # Refused: the raw title is shown (with the refusal), no verdict.
+            preview["title"], preview["title_truncated"] = _text(explicit_title, limits["title"])
         preview["body"], preview["body_truncated"] = _text(content, limits["body"])
         preview["body_total_chars"] = len(content) if preview["body"] else None
         preview["body_format"] = fmt if preview["body"] else None
-        head_row = _head_version_row(str(artifact["id"]), head) if artifact else None
-        if content is not None:
-            base_bytes, base_format = _version_bytes(head_row, fmt)
-            preview["change"] = {
-                "new_chars": len(content),
-                "new_lines": content.count("\n") + 1,
-                "base_bytes": base_bytes,
-                "base_format": base_format,
-            }
         # Live data and the design system are published with the version
         # too, and the raw `command` (cut at 2 000 chars) hides them after a
         # long body: said here, by name, or flagged as unverifiable.

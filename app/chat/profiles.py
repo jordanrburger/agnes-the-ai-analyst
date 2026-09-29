@@ -431,7 +431,6 @@ _ARTIFACT_DISCUSS = ChatProfile(
         "`url`: `Your comment is on [<title>](<url>) (version N).` — never "
         "a bare thread or artifact id. The link opens the review page on "
         "that comment.\n"
-        "this conversation.\n"
         "- Asked to incorporate a comment into a new version (the request "
         "names it by id only: `Incorporate comment <thread id> into a new "
         "version…`): read that comment with `artifact_comment_get` (its text "

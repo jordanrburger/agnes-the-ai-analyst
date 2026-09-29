@@ -366,7 +366,8 @@ class ArtifactsService:
     # ------------------------------------------------------------------
     # content
     # ------------------------------------------------------------------
-    def _build(self, content: Any, title: str | None) -> tuple[BuiltDocument, bytes | None, str | None]:
+    @classmethod
+    def _build(cls, content: Any, title: str | None) -> tuple[BuiltDocument, bytes | None, str | None]:
         """``(document, source bytes, source object name)`` from the input.
 
         Exactly one of ``html`` / ``markdown``. HTML published WITHOUT a
@@ -375,7 +376,7 @@ class ArtifactsService:
         storage of every HTML artifact to hold the same 30 MiB twice —
         :meth:`read_source` serves ``index.html`` for that case instead.
         """
-        kind = self._content_kind(content)
+        kind = cls._content_kind(content)
         try:
             if kind == "html":
                 document = build_from_html(content["html"], title)
@@ -460,18 +461,21 @@ class ArtifactsService:
         its transaction, where it is authoritative). Raises the
         ``ArtifactError`` the write would; returns the NORMALISED effective
         input as the write stores it — ``{"summary", "keywords", "queries":
-        Manifest | None}`` — which is what the approval card shows. (The
-        design system, ``base_version``'s existence, the inherited bundle
-        and the build itself are checked against the artifact by the write.)"""
+        Manifest | None, "built": (document, source bytes, source name)}`` —
+        which is what the approval card shows and what the write then
+        stores. (The design system, ``base_version``'s existence and the
+        inherited bundle are checked against the artifact by the write.)"""
         cls._check_title(title)
         cls._check_note(note)
-        cls._content_kind(content)
         if require_head and base_version is not None and latest_version is not None:
             cls._refuse_stale_base(int(base_version), int(latest_version))
         return {
             "summary": normalize_summary(summary),
             "keywords": normalize_keywords(keywords),
             "queries": cls._validate_queries(queries, remote_allowed=remote_allowed),
+            # The document as the write stores it: the built page (its
+            # title cleaned by the builder), the retained source, its name.
+            "built": cls._build(content, title),
         }
 
     @staticmethod
@@ -853,7 +857,7 @@ class ArtifactsService:
         # whose bundle is inherited below. A second lookup could miss a
         # non-head base deleted in between and take that for "no bundle".
         base = self._check_base_version(artifact_id, base_version)
-        built = self._build(content, title)
+        built = checked["built"]
         manifest = checked["queries"]
         if manifest is None:
             manifest = self._inherited_queries(base)
