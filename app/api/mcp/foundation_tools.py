@@ -5709,11 +5709,15 @@ def register_foundation_tools(
 
         The owner is looking at a configuration panel next to the
         conversation; this is the one way to change it. ``patch`` holds ONLY
-        the fields you are changing: ``name``, ``role``, ``instructions``
-        (the agent's system prompt), ``tone`` (concise|friendly|formal|
-        playful), ``greeting``, ``knowledge`` (list of knowledge-source ids
-        from the session context), ``plugins`` (list of capability ids),
-        ``surfaces`` (object of web/slack/telegram/cli/mcp to booleans).
+        the fields you are changing: ``name``, ``role`` (a one-line
+        description for the people choosing the agent on cards and pickers —
+        the agent never sees it), ``instructions`` (the agent's system
+        prompt), ``tone`` (one of concise, friendly, formal, playful and is
+        passed to the agent), ``greeting`` (the agent's first line to its
+        users; the agent is told it opened with it), ``knowledge`` (list of
+        knowledge-source ids from the session context), ``plugins`` (list of
+        capability ids), ``surfaces`` (object of web/slack/telegram/cli/mcp
+        to booleans).
         Anything else — ``status``, scope modes, budgets — is the owner's
         decision and is dropped. Ids the owner cannot reach are dropped too.
 

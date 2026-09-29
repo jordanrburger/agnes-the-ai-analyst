@@ -46,7 +46,13 @@ a second, host-routed router answers `/p/{share_id}` and friends on
 
 - `google_storage_bucket.artifacts` — versioned, uniform bucket-level
   access, 30-day soft-delete, a lifecycle rule purging noncurrent object
-  versions after 30 days.
+  versions after 30 days. Named
+  `agnes-<customer_name>-artifacts-<8 random hex characters>` (read it from
+  the `artifacts_bucket_name` output): bucket names are one global namespace,
+  so a name derived from `customer_name` alone could already be held by
+  another deployment or a third party, and the apply would fail with `409`.
+  A bucket created before module `infra-v1.40.0` keeps its unsuffixed name —
+  the module ignores name changes on it rather than replacing it.
 - `google_storage_hmac_key.artifacts` — an S3-compatible (SigV4) key pair
   on the VM's own service account, scoped to that bucket only
   (`roles/storage.objectAdmin` on the bucket, nothing project-wide).
@@ -489,7 +495,10 @@ artifact's data. The content
 document's CSP `connect-src` is loosened from `'none'` to the reader host's
 own origin for exactly this one channel. The helper exposes
 `Agnes.data(name)`, `Agnes.refresh()`, `Agnes.freshness()`,
-`Agnes.onData(fn)` and `Agnes.live(seconds)`. It is appended after the
+`Agnes.onData(fn)`, `Agnes.live(seconds)` and `Agnes.bind(el, name, key?)`
+(sets `data-agnes-query` / `data-agnes-key` on an element so the
+companion's Pick and Region modes know which query — and row — fed it; the
+attributes are the whole contract and can be written by hand). It is appended after the
 author's own bytes, so a document must not touch `Agnes` before
 `DOMContentLoaded` — an inline script that calls it at the top level fails
 with `ReferenceError: Agnes is not defined`. In `viewer` mode a reader's
@@ -1455,7 +1464,12 @@ loop, and the reader host's `/context` (`comments` and `roles` sections) and
   once and accept the certificate.
 - The retention cap (`max_live_versions` 50) never evicts silently — a write past the cap is `409 retention_full` with a hint.
 - **Review**: `/p/{share_id}/review` embeds the requested version live,
-  scripts running, inside a sandboxed same-host iframe. Its side list shows
+  scripts running, inside a sandboxed same-host iframe
+  (`allow-scripts allow-popups allow-popups-to-escape-sandbox`, never
+  `allow-same-origin`). A link in the document opens in a new tab —
+  `review-helper.js` sends every http(s) link that is not a same-document
+  fragment there, because a link navigating the frame lands on a page that
+  refuses to be framed; the visual diff's two frames behave the same. Its side list shows
   both kinds of comment with their status (Editors get *Addressed in vN* /
   *Dismiss* / *Reopen*, an author *Withdraw*), plus a box for a document
   comment. Selecting text posts `{exact, prefix, suffix}` up to the parent
@@ -2185,10 +2199,12 @@ rule as "Discuss in Agnes" (`resolve_agent_artifact` + `agent_read_level`: a
 grant, or — by the CURRENT share id only — a public link a signed-in person
 may open; a restricted principal attaches nothing; an artifact with no
 published version cannot be attached), and refuses the whole message when
-one ref is not readable — an `error` frame naming the submit (so the text
-returns to the composer and the chips are re-staged) plus a
-`user_message_nack`, both `artifact_not_found`, naming nothing about the
-artifact. The same artifact reached by two refs is attached once. What is
+one ref is not readable — an `error` frame naming the submit (the page
+keeps the message as a *Not sent* row that owns its text, chips and files,
+with **Restore** — all or nothing, never over the caps beside what is
+staged since — and **Discard**; nothing moves into the composer on its own)
+plus a `user_message_nack`, both `artifact_not_found`, naming nothing about
+the artifact. The same artifact reached by two refs is attached once. What is
 persisted is ONE server-composed block ahead of the reader's own words: a
 fixed sentence listing each artifact as identifiers only — `artifact_id=<ref
 as given>, head version N`, with `artifact_read(artifact_id=…, version=N)`
@@ -2389,16 +2405,17 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   tail, no selection helper), exactly as a request that never asked for
   ask mode. The frame is `sandbox="allow-scripts"` (no `allow-same-origin`), so
   the author's document runs in an opaque origin.
-- *Selection.* The toolbar's *Select* mode is Text (default) or Off (pick
-  and region are phase 3): highlighting a passage stages it at once, and Off
-  is the toggle for a reader who wants to select text in the document
-  without staging it. Because the frame runs the author's code — which can
-  post an `ask-select` at any moment — staging is gated on a real gesture:
-  with `navigator.userActivation` supported (Chrome 72+, Firefox 120+,
-  Safari 16.4+; activation in the child frame propagates to the page) a
-  selection is staged, or replaces a staged one, only while activation is
-  active; where unsupported the first selection stages and a later one
-  never replaces it until the reader clears the chip. The page tells the frame the mode with a
+- *Selection.* The toolbar's *Select* mode is Text (default), Off, Pick or
+  Region: highlighting a passage stages it at once, Off is the toggle for a
+  reader who wants to select text in the document without staging it, and
+  Pick / Region are described under *Pick and Region* below. Because the
+  frame runs the author's code — which can post a selection at any moment
+  — staging is gated on a real gesture: with `navigator.userActivation`
+  supported (Chrome 72+, Firefox 120+, Safari 16.4+; activation in the
+  child frame propagates to the page) a selection is staged, or replaces a
+  staged one, only while activation is active; where unsupported the first
+  selection stages and a later one never replaces it until the reader
+  clears the chip. The page tells the frame the mode with a
   `postMessage` to target origin `"*"` — the sandboxed frame's origin is
   `null`, no named origin can address it, and the message carries only the
   mode. A frame message is accepted only when `event.source` is the frame's
@@ -2453,6 +2470,106 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   conversation's auto-title is derived from the reader's question behind
   the block, not from the block. The audit row `chat.companion_selection`
   records the verdict and lengths only, never the quote.
+- *Pick and Region (phase 3).* Two more selection kinds, same trust model.
+  **Pick**: with *Select: Pick* on, a click in the frame (captured before
+  the author's own handlers; `composedPath()[0]` so an open shadow root's
+  cell is the target) posts `ask-pick {text ≤ 2000, query ≤ 64 | null,
+  keys ≤ 20 × 200, chart, section ≤ 200}` — the
+  element's text (a card, row or cell's `innerText`; an SVG element's
+  `<title>`/`aria-label`/group text; a Chart.js or cartesian ECharts hit
+  rendered as `dataset: label = value`, with `chart: {kind, dataset, label,
+  value}` structured — an ECharts hit is REAL or nothing: the pointer is
+  converted to data coordinates on each cartesian series and the
+  candidate's own point converted back and compared, so a click on empty
+  grid answers the bare `{kind: "echarts"}` and never a fabricated nearest
+  point), the nearest `data-agnes-query` and `data-agnes-key`
+  ancestors (a chart hit's category label is the key when none is bound),
+  and the last preceding heading as `section`. **Region**: with *Select:
+  Region* on, the helper draws a fixed crosshair overlay inside the frame
+  (the page cannot paint over a cross-origin frame; Escape abandons a
+  drag, `off` removes the overlay) and a drag of at least 4 × 4 px posts
+  `ask-region {rect, text ≤ 4000, queries ≤ 10 + queries_omitted, keys ≤
+  20}` — from each text node whose rendered box intersects the rectangle,
+  only the WORDS whose own rectangles intersect it (word-level ranges; a
+  node that merely overlaps the box, a paragraph it clips one line of,
+  contributes that line, and a node needing more than the 2 000
+  measurements a capture may spend is left out rather than taken whole),
+  joined in document order, the intersecting `[data-agnes-query]` names
+  ranked by how much of each element the box covers (the first ten kept,
+  the rest counted as `queries_omitted`) and every intersecting
+  `[data-agnes-key]`. `rect` is frame-viewport pixels and informational
+  only. Both captures are ANNOUNCED first: the helper posts
+  `ask-capture-start {id}` synchronously inside the click / pointer-up
+  handler and the result carries the same `capture_id`.
+  **No image of any kind** is made or sent — a chart pick carries the
+  chart's series, label and value (a Chart.js / ECharts hit) and its
+  bound data; capturing the picture is a separate follow-up.
+  *The page* gates a message by its OWN mode and kind (a pick while Select
+  is Text stages nothing), re-checks the shape and every cap (dropped
+  whole, never trimmed), and stages one selection as a chip: an excerpt,
+  the chart hit, the query name(s) the document declared and, when the
+  excerpt cut the text, a *Show all* toggle with the whole of it — what
+  rides with the question is on screen before Send, never only 160
+  characters of it. Words are optional when something else was selected
+  (a canvas chart has none): a pick with a query binding or a chart hit, a
+  region with queries, is a selection and the chip says "chart element" /
+  "region with N queries". **Consent:** the same
+  user-activation gate as a text selection (above), checked at GESTURE
+  time: the page accepts an `ask-capture-start` only while the reader is
+  acting (and, with a chip staged, only then too) and remembers its id for
+  6 s — the helper's 5 s capture timeout plus a margin — and a
+  pick/region result is accepted only with a remembered, unused id, so a
+  slow capture that outlives the activation window is still the reader's
+  while author code posting on its own (no announced capture, a reused or
+  expired id, a start while the reader was idle) stages nothing. The mode control, validation, chip
+  description and Send payload are one reusable module,
+  `js/artifact_selection_panel.js`, shared with the unified chat pane. A
+  text selection still rides as `{exact, prefix, suffix}`; a pick or region
+  as `selection: {kind: "pick" | "region", …}`.
+  *The server* (`app/chat/artifact_selection_rich.py`, dispatched from
+  `compose_user_text` by `kind`; companion sessions only, the same
+  `selection_unsupported` / `selection_invalid` refusals) validates the
+  binding first, verifies the text against the BOUND version like a text
+  selection (a chart hit's rendered text is legitimately "unverified"),
+  and resolves `query`/`queries` itself through `read_query` AS THE VIEWER
+  — the reader's displayed snapshot (their viewer cache, or the shared
+  stored snapshot), under the reader's level and the same public-link
+  audience parity as `GET /api/artifacts/{ref}/data/{name}` — never the
+  frame's numbers and NEVER a fresh run: a `viewer` cache miss answers
+  "no result" instead of executing the queries, and the viewer security
+  hold is asked about the BOUND version the reader is looking at (ART-3 is
+  per version, never the head's) and read-only (`read_query(...,
+  hold_version=<bound>, schedule_review=False)`) so a frame message
+  requests no security review. An unknown name, an artifact without live
+  data, a hold or an audience miss drops that query with its error code
+  (`dropped_queries`), never the turn. `keys` only ORDER the rows (a row
+  with a cell equal to a key leads), bounded to 50 rows / ~8 KB per query
+  with `refreshed_at` — and per row too: a cell is cut at 400 characters
+  (`cells_truncated`) and a row still over 2 000 characters is dropped and
+  counted (`rows_dropped`), so one huge row cannot take the whole
+  allowance. **Which version's data:** what an older version's page
+  displays IS the head's live data — the reader host mints the data token
+  for the head's query set and every data route serves the head's snapshot
+  — so the rows are exactly what the reader sees, and when the companion
+  is bound to an older version the block says so (`live_data_version`, a
+  lead line "served from the current version (vN) … not version M's own
+  numbers") rather than calling them version M's; a query the head no
+  longer publishes is dropped as `no_snapshot`, the same 404 the page
+  itself gets. The query names and keys are the
+  DOCUMENT's own declarations (`data-agnes-query` / `data-agnes-key`,
+  author-controlled, never geometry-verified by the server): the fixed
+  preamble says so, the payload carries `bindings_declared_by:
+  "document"`, the chip shows the bound query names before Send, and the
+  reader only ever receives rows they can read themselves. What is
+  persisted is ONE block: the verdict line, the fixed server preamble,
+  then one JSON object inside the same nonce-fenced untrusted envelope —
+  `kind`, `quote` (the element text, so the transcript splitters show a
+  chip), `section`, `query`/`queries`, `queries_omitted`, `keys`,
+  `bindings_declared_by`, `chart`, `rect`, `data` (the resolved rows),
+  `dropped_queries` — then the question.
+  counts and lengths only (`kind`, `version`, `verified`, `text_chars`,
+  `queries` asked / `queries_resolved`, `rows`, `keys` — exactly
+  `GroundedRich.audit_params`), never a key or a row.
 - *The chat.* A `BuilderPreview` session created with
   `{profile: "artifact-companion", profile_context: {artifact_id: <ref as
   given>, version: <n>}}` on the web surface, no `agent_slug` (a pinned
@@ -2779,7 +2896,7 @@ reader response that carries author content (verbatim, `app/artifacts/
 headers.py::CONTENT_CSP`):
 
 ```
-Content-Security-Policy: sandbox allow-scripts allow-popups allow-downloads; default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
+Content-Security-Policy: sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads; default-src 'none'; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src data: blob:; font-src data:; media-src data: blob:; connect-src 'none'; worker-src 'none'; frame-src 'none'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'
 X-Frame-Options: DENY
 X-Content-Type-Options: nosniff
 X-DNS-Prefetch-Control: off
@@ -2802,16 +2919,32 @@ main session cookie is scoped to the parent domain, so a request the
 document causes towards the main origin does carry an Admin reader's
 `access_token` (`SameSite=Lax` treats a sibling sub-domain as same-site).
 It still cannot change anything: the document cannot submit a form
-(`sandbox` without `allow-forms`, `form-action 'none'`; popups inherit the
-sandbox) or `fetch` the main origin (`connect-src`), so the only request it
-can cause there is a top-level GET navigation, and main-origin GETs do not
+(`sandbox` without `allow-forms`, `form-action 'none'`) or `fetch` the main
+origin (`connect-src`), so the only request it can cause there is a GET
+navigation, and main-origin GETs do not
 mutate (logout is GET-confirm / POST-act; the MCP OAuth callback checks a
 signed, single-use, user-bound state). Every cookie-authenticated
 `POST`/`PUT`/`PATCH`/`DELETE` that a browser labels `Sec-Fetch-Site:
 same-site|cross-site` (or carries a foreign `Origin`) is refused by
 `CsrfOriginMiddleware` before any route runs, and HTML form POSTs also need
 the double-submit `web_csrf` token. Pinned by
-`tests/test_artifacts_reader_host_cannot_csrf_main_origin.py`. Keep the
+`tests/test_artifacts_reader_host_cannot_csrf_main_origin.py`, which sweeps
+every mutating route the app registers.
+
+A tab the document opens (`target="_blank"`, `window.open`) is an ordinary
+tab: `allow-popups-to-escape-sandbox` (2026-09-29). Before it the new tab
+inherited the opaque origin, so an Agnes page opened from an artifact could
+not reach its own API ("Couldn't load your conversations") and a reader-host
+page refused to open at all (its `Cross-Origin-Opener-Policy` against a
+sandboxed opener). The trade is deliberate: the 2026-09-24 audit's "not even
+a popup can submit a form" no longer holds, so a page opened from an artifact
+is exactly as capable as a link the reader follows from an e-mail, and the
+origin gate above is what refuses a cookie-borne state change from it. It
+widens no data channel — the sandboxed document could always navigate a tab
+to a URL carrying data. A separate registrable domain for author content
+(what claude.ai does with `*.claudeusercontent.com`) would make the browser
+itself keep the session cookie off such requests; it is the recorded target
+if artifacts ever gain write actions or forms. Keep the
 reader host out of `CORS_ORIGINS` and `AGNES_CSRF_ORIGIN_ENFORCE` on — either
 would reopen this.
 
@@ -2835,9 +2968,11 @@ the same logout, deactivation or view-as change that would have refused the
 code; viewer-mode data stays behind the approved-author and code-review
 gates exactly as on `/p/{s}`), `connect-src` naming the reader host as on
 the reading page, and `/_static/ask-helper.js` bound to the main origin,
-which posts the reader's text selections (`ask-select`, at most 2 000 +
-64 + 64 characters) to the companion page and nothing else, and only once
-the page has turned text mode on (`ask-mode`). It sends **no**
+which posts the reader's selections to the companion page and nothing
+else — a text selection (`ask-select`, at most 2 000 + 64 + 64
+characters), a picked element (`ask-pick`) or a dragged region
+(`ask-region`) — no image of any kind — and only in the mode the page has
+turned on (`ask-mode`); see *Pick and Region* under the companion page. It sends **no**
 `X-Frame-Options` (the header cannot name one other origin; the route marks
 itself so the app-wide security-header middleware does not default `DENY`
 onto it). The sandbox stays exactly as it is, access is the version view's

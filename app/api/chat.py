@@ -16,6 +16,7 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import exc as sa_exc
+from starlette.websockets import WebSocketState
 
 from app.auth.access import require_resource_access
 from app.auth.dependencies import _get_db
@@ -2822,7 +2823,9 @@ async def _compose_user_msg(
     frame carrying a ``selection`` on an ``artifact-companion`` session, the
     server-grounded block ahead of it (``app.chat.artifact_selection``:
     caps re-applied, the quote verified against the BOUND version as the
-    reader, rendered inside the untrusted-content fence), or, for a frame
+    reader, rendered inside the untrusted-content fence; a ``pick`` or
+    ``region`` kind — ``app.chat.artifact_selection_rich`` — also resolves
+    its bound queries as the reader), or, for a frame
     carrying ``artifacts`` (the composer's "+ → Artifact" chips, on ANY
     web session), the attached-artifacts block ahead of that
     (``app.chat.artifact_attachments``: every ref resolved as the sender
@@ -2922,18 +2925,13 @@ async def _compose_user_msg(
     if budget is not None:
         budget.note_accepted()
     if grounded is not None:
-        sel = grounded.selection
+        # Verdict, lengths and counts only — a text selection's quote, a
+        # pick's keys and rows are content and never enter ``params`` (each
+        # kind's ``audit_params`` keeps to that).
         log_safe(
             action="chat.companion_selection",
             resource=f"session:{chat_id}",
-            params={
-                "session_id": chat_id,
-                "version": grounded.version,
-                "verified": grounded.verified,
-                "occurrences": grounded.occurrences,
-                "exact_chars": len(sel.exact),
-                "context_chars": len(sel.prefix) + len(sel.suffix),
-            },
+            params=grounded.audit_params(chat_id),
         )
     if attached:
         log_safe(
@@ -3226,6 +3224,16 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                             pass
         except WebSocketDisconnect:
             return
+        except RuntimeError:
+            # A sink send failed first (the client closed right after a
+            # frame, e.g. `cancel` then close on a preview Restart), which
+            # flips Starlette's state to DISCONNECTED; the next receive then
+            # raises RuntimeError("WebSocket is not connected") instead of
+            # WebSocketDisconnect. Same disconnect, so the same exit — any
+            # other RuntimeError is a real fault and propagates.
+            if WebSocketState.DISCONNECTED in (ws.application_state, ws.client_state):
+                return
+            raise
 
     try:
         await mgr.attach(chat_id_v, gate)

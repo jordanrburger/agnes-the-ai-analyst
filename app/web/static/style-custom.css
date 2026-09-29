@@ -682,7 +682,7 @@ a.logo:hover h1 { color: var(--primary); }
 }
 
 .btn-primary:hover {
-    background-color: var(--ds-primary-dark);
+    background-color: var(--ds-primary-hover, var(--ds-primary-dark));
     box-shadow: 0 2px 8px color-mix(in srgb, var(--ds-primary) 30%, transparent);
 }
 
@@ -4655,8 +4655,8 @@ a.news-cta:hover { background: #0056A3; }
 .btn-primary:hover,
 .btn-primary-v2:hover,
 .modal-btn.primary:hover {
-    background-color: var(--ds-primary-dark);
-    border-color: var(--ds-primary-dark);
+    background-color: var(--ds-primary-hover, var(--ds-primary-dark));
+    border-color: var(--ds-primary-hover, var(--ds-primary-dark));
     box-shadow: 0 2px 8px color-mix(in srgb, var(--ds-primary) 30%, transparent);
 }
 

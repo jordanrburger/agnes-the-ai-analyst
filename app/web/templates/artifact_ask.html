@@ -7,8 +7,10 @@
   Trust boundary. The frame is the reader host's ask-mode embed, sandboxed
   with `allow-scripts` only, so the author's document runs in an opaque
   origin and reaches this page through `postMessage` alone. Everything it
-  posts is a CLAIM: js/artifact_ask.js checks `event.source`, the origin,
-  the shape and the caps, and renders a selection as a text-only chip. The
+  posts is a CLAIM: js/artifact_ask.js checks `event.source` and the
+  origin, then the shared js/artifact_selection_panel.js gates it by this
+  page's mode (Off / Text / Pick / Region), checks the shape and the caps,
+  and describes the staged selection as a text-only chip. The
   chat is a `BuilderPreview` session on the `artifact-companion` profile;
   assistant Markdown goes through `AgnesIssueMarkdown.render` (an AST built
   with createElement — no HTML string, no innerHTML). The page's own CSP
@@ -100,7 +102,11 @@
   .ask-error { padding: 8px 14px; font-size: 13px; color: var(--ds-accent-danger-ink);
     background: var(--ds-accent-danger-bg); border-top: 1px solid var(--ds-accent-danger-line); }
   .ask-selection { display: flex; align-items: flex-start; gap: 8px; padding: 8px 14px; font-size: 12.5px;
-    border-top: 1px solid var(--ds-border); background: var(--ds-bg); }
+    border-top: 1px solid var(--ds-border); background: var(--ds-bg); flex-wrap: wrap; }
+  .ask-selection__more { flex-shrink: 0; min-height: 24px; font-size: 12px; }
+  .ask-selection__full { flex-basis: 100%; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto;
+    font: inherit; color: var(--ds-text-primary); border-left: 3px solid var(--ds-border); padding: 4px 8px; }
+
   .ask-selection__label { flex-shrink: 0; font-weight: 600; color: var(--ds-text-muted); }
   .ask-selection__text { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ds-text-primary);
     max-height: 4.5em; overflow: hidden; }
@@ -149,9 +155,12 @@
       {# Text is the default: highlighting a passage stages it as a chip at
          once (still visible and removable before Send, still verified by
          the server); Off is the toggle, and while it is on the page ignores
-         every selection the frame posts. #}
+         every selection the frame posts. Pick and Region stage an element
+         or a dragged box the same way. #}
       <label><input type="radio" name="ask-mode" value="off"> Off</label>
       <label><input type="radio" name="ask-mode" value="text" checked> Text</label>
+      <label title="Click an element or a chart"><input type="radio" name="ask-mode" value="pick"> Pick</label>
+      <label title="Drag a box around part of the document"><input type="radio" name="ask-mode" value="region"> Region</label>
     </fieldset>
     <span class="ask-version">
       <span class="ask-version__chip">v{{ version }}</span>
@@ -181,13 +190,17 @@
     </section>
     <section class="ask-chat-pane" id="ask-chat" aria-label="Companion chat">
       <div id="ask-transcript" class="ask-transcript" aria-live="polite">
-        <p class="ask-empty">Ask about what you see. Turn on <b>Select: Text</b>, highlight a passage in the document, and it rides along with your next question.</p>
+        <p class="ask-empty">Ask about what you see. Highlight a passage in the document and it rides along with your next question; <b>Select: Pick</b> clicks an element or a chart, <b>Region</b> drags a box around part of the document, <b>Off</b> turns staging off.</p>
       </div>
       <div id="ask-error" class="ask-error" role="alert" hidden></div>
       <div id="ask-selection" class="ask-selection" hidden>
-        <span class="ask-selection__label">Selected</span>
+        <span class="ask-selection__label" id="ask-selection-label">Selected</span>
         <span id="ask-selection-text" class="ask-selection__text"></span>
+        <button type="button" class="btn btn-secondary btn-sm ask-selection__more" id="ask-selection-more" aria-expanded="false" hidden>Show all</button>
         <button type="button" class="btn btn-secondary btn-sm ask-selection__clear" id="ask-selection-clear" aria-label="Remove the selection">×</button>
+        {# What rides with the question, in full: the whole text when the
+           excerpt cut it. #}
+        <pre id="ask-selection-full" class="ask-selection__full" hidden></pre>
       </div>
       <form id="ask-form" class="ask-composer">
         <textarea id="ask-composer" rows="2" placeholder="Ask about this document…" aria-label="Your question"></textarea>
@@ -202,6 +215,7 @@
 {% if ask_available %}
 <script src="{{ static_url('js/issue_markdown.js') }}" defer></script>
 <script src="{{ static_url('js/grounded_selection.js') }}" defer></script>
+<script src="{{ static_url('js/artifact_selection_panel.js') }}" defer></script>
 <script src="{{ static_url('js/components/builder_preview.js') }}" defer></script>
 <script>window.AGNES_BRAND_SHORT = {{ (instance_brand_short or 'Agnes') | tojson }};</script>
 <script src="{{ static_url('js/components/approval_preview.js') }}" defer></script>

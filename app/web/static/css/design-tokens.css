@@ -757,6 +757,10 @@
     --ds-primary-dark: #2ea877;
     --ds-primary-light: rgba(78, 192, 150, 0.16);
     --ds-brand-accent: #76d6ad;
+    /* Label on a --ds-primary fill: white is ~2:1 on the lightened green
+       (and on the dark-blue variant's #4f9deb), so the label flips to the
+       dark canvas colour. The blue and paper dark variants inherit it. */
+    --ds-primary-ink: #0c1224;
 
     /* Light surface family flips to a navy-tinted dark stack so the
        page reads as a single tonal family with the existing hero. */

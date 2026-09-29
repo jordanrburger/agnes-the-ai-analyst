@@ -711,7 +711,7 @@ class TestUnmigratedRowsUnchanged:
         "store-lint-audit": ("/api/admin/store/lint-audit", "POST"),
         "bq-metadata-refresh": ("/api/admin/run-bq-metadata-refresh", "POST"),
         "semantic-sources-refresh": ("/api/admin/run-semantic-sources-refresh", "POST"),
-        "usage-prune": ("/api/admin/usage/prune", "POST"),
+        "usage-prune": ("/api/admin/telemetry/prune", "POST"),
         "jira-sla-poll": ("/api/admin/run-jira-sla-poll", "POST"),
         "jira-consistency-check": ("/api/admin/run-jira-consistency-check", "POST"),
         "knowledge-packaging": ("/api/admin/run-knowledge-packaging", "POST"),

@@ -64,7 +64,7 @@ class TestTheConversationWritesTheConfiguration:
         # `sendBuilderTurn` is the transport switch now; the one-shot body it
         # falls back to is `sendOneShotTurn`, and the engine transport is
         # pinned not to write by tests/test_agent_builder_engine_transport.py.
-        block = re.search(r"function sendOneShotTurn\(text\) \{(.*?)\n  \}\n", markup, re.DOTALL)
+        block = re.search(r"function sendOneShotTurn\(text, file\) \{(.*?)\n  \}\n", markup, re.DOTALL)
         assert block, "sendOneShotTurn not found"
         body = block.group(1)
         assert "apply: false" in body, "the turn is writing to the server again"
@@ -122,8 +122,20 @@ class TestPaneLifecycle:
         block = re.search(r"function closeBuilder\(opts\) \{(.*?)\}", markup, re.DOTALL)
         assert block and "resetBuilderPanes()" in block.group(1)
 
+    def test_an_agent_switch_archives_the_preview_but_keeps_the_conversation(self, markup):
+        """The preview session is never picked up again, so it is restarted
+        (archived — its concurrency slot freed); the builder conversation is
+        re-adopted when the agent is reopened, so it is only reset."""
+        block = re.search(r"function resetBuilderPanes\(\) \{(.*?)\n  \}", markup, re.DOTALL)
+        assert block, "resetBuilderPanes not found"
+        body = block.group(1)
+        assert "preview.restart();" in body and "preview.reset()" not in body
+        assert "builderEngine.reset();" in body and "builderEngine.restart" not in body
+
     def test_a_half_typed_message_survives_a_tab_switch(self, markup):
-        assert "convDraft = live.value" in markup
+        # Through the one per-tab table, whose Create setter is `convDraft`.
+        assert "if (live) paneFor(builderTab).setDraft(live.value);" in markup
+        assert "setDraft: function (v) { convDraft = v; }," in markup
 
     def test_a_half_typed_message_survives_a_config_rerender(self, markup):
         """The config pane re-renders whenever a turn lands; a draft that only

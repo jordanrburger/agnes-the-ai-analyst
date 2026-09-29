@@ -14613,7 +14613,7 @@ async def run_retention_prune(
     defaults to 90 days: its rows hold only timings, never content or a
     user id, so a bounded default is the safer one. ``audit_log`` has its own
     standalone job (``run-audit-prune`` above, unchanged); ``usage_events``
-    keeps its own standalone job (``POST /api/admin/usage/prune``) — see
+    keeps its own standalone job (``POST /api/admin/telemetry/prune``) — see
     ``src/audit_retention.py``'s module docstring for why those two aren't
     folded into this sweep. ``llm_calls`` is Postgres-only (the LLM
     observability ledger, design 2026-09-08); its pruner reports nothing

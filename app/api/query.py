@@ -1605,7 +1605,40 @@ _FILE_TABLE_EXTS = frozenset({"parquet", "parq", "csv", "tsv", "json", "ndjson",
 # ``TRIM(' ' FROM 'abc')`` — sqlglot models those correctly, so the primary
 # path never sees the false positive; an unparseable query is almost certainly
 # invalid anyway, so a conservative reject there is acceptable.
-_FROM_STRING_LITERAL_RE = re.compile(r"\b(?:from|join)\s*\(*\s*'")
+#
+# ReDoS note (security playbook section 5): the pattern used to be
+# ``\b(?:from|join)\s*\(*\s*'`` in full. ``QueryRequest.sql`` has no length
+# cap, so this runs on unbounded caller-supplied text. The keyword-plus-
+# boundary part has no unbounded quantifier and is kept as a regex below
+# (``_FROM_JOIN_RE``); the rest was quadratic, because the two ``\s*`` groups
+# with a ``\(*`` between them that matches nothing whenever there are no
+# parens admit O(k) ways to split a k-length whitespace run between them, and
+# the engine tries all of them before giving up on one keyword occurrence.
+# ``_has_from_string_literal`` below finds the same leftmost-existence answer
+# without backtracking: for each keyword occurrence, one forward pass skips
+# whitespace, then ``(``, then whitespace again, then checks for a quote —
+# work that is never repeated, because the scan for one occurrence always
+# stops at the next non-whitespace, non-``(`` character, which is exactly
+# where a later occurrence (if any) begins.
+_FROM_JOIN_RE = re.compile(r"\b(?:from|join)")
+
+
+def _has_from_string_literal(sql: str) -> bool:
+    """Equivalent to ``bool(_FROM_STRING_LITERAL_RE.search(sql.lower()))`` (the
+    pattern this replaced), but linear."""
+    lowered = sql.lower()
+    n = len(lowered)
+    for m in _FROM_JOIN_RE.finditer(lowered):
+        i = m.end()
+        while i < n and lowered[i].isspace():
+            i += 1
+        while i < n and lowered[i] == "(":
+            i += 1
+        while i < n and lowered[i].isspace():
+            i += 1
+        if i < n and lowered[i] == "'":
+            return True
+    return False
 
 
 def _name_looks_like_file(name: str) -> bool:
@@ -1637,7 +1670,7 @@ def _has_file_table_source(sql: str) -> bool:
 
         statements = sqlglot.parse(sql, read="duckdb")
     except Exception:
-        return bool(_FROM_STRING_LITERAL_RE.search(sql.lower()))
+        return _has_from_string_literal(sql)
     for statement in statements:
         if statement is None:
             continue
@@ -4099,22 +4132,14 @@ def _rewrite_bq_table_refs_to_native(
     the consequence — over-estimation for dry-run, fall-through-to-ATTACH
     via BQ parse error for execution.
 
-    TODO(durable fix): the residual cases — CTE shadowing and a non-keyword
-    name that collides with a *column* name (`SELECT revenue FROM revenue`
-    rewrites all three occurrences) — come from the same root cause: this is
-    a regex over unparsed SQL, so it cannot tell an identifier's SYNTACTIC
-    ROLE apart (a lexer, which the literal/comment fix above added, can only
-    tell DATA from CODE — it says nothing about which parsed node a bare name
-    occupies). `_sql_referenced_names` already asks DuckDB's own parser
-    (`json_serialize_sql`) which names are `BASE_TABLE` references and is the
-    right oracle here too, but it hands back a *set of names*, not source
-    positions, so position-accurate rewriting needs more than a call swap:
-    either a placeholder substitution round-tripped through
-    `json_deserialize_sql` (which reformats the statement and drops
-    comments) or a real tokenizer. It also declines on backtick-quoted BQ
-    paths — first-class input on this path — so the regex must survive as
-    the fallback either way. Left as a design task rather than smuggled into
-    the keyword fix below.
+    Syntactic role: a match is substituted only where sqlglot, parsing the
+    statement in the engine dialect, puts an unqualified table name or the
+    table half of a ``name.column`` reference — so ``SELECT id, CASE WHEN``
+    with a registered table named ``case``, or ``SELECT revenue FROM
+    revenue``, keeps its keyword / column. sqlglot hands back source offsets,
+    which is what DuckDB's ``json_serialize_sql`` (a set of names only) could
+    not. When the statement does not parse in that dialect the regex's
+    position rules remain the fallback (see ``rewrite_bare_names``).
 
     TODO: Pass 2 (`bq."ds"."tbl"`) — and the Databricks `dbx.` path pass in
     `connectors/databricks/remote.py::rewrite_to_native` — still run on

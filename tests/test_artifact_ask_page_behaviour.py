@@ -26,6 +26,7 @@ import pytest
 ROOT = Path(__file__).resolve().parents[1]
 PAGE = ROOT / "app" / "web" / "static" / "js" / "artifact_ask.js"
 SPLITTER = ROOT / "app" / "web" / "static" / "js" / "grounded_selection.js"
+PANEL = ROOT / "app" / "web" / "static" / "js" / "artifact_selection_panel.js"
 HELPER = ROOT / "app" / "web" / "static" / "artifacts" / "ask-helper.js"
 
 
@@ -40,6 +41,8 @@ def _node(script: str) -> dict:
 
 _HARNESS = r"""
 global.window = global;
+/* Node >= 21 ships a read-only `navigator`; define our own over it. */
+Object.defineProperty(globalThis, 'navigator', { value: { userActivation: { isActive: true } }, configurable: true, writable: true });
 global.location = { protocol: 'https:', host: 'agnes.test', assign(url) { NAV.push(url); } };
 const NAV = [];
 class El {
@@ -76,7 +79,8 @@ const layout = new El('div'); layout.className = 'ask-layout'; page.appendChild(
 const toolbar = new El('div'); toolbar.className = 'ask-toolbar'; page.appendChild(toolbar);
 const frame = el('ask-frame', 'iframe'); const POSTED = [];
 frame.contentWindow = { postMessage(m) { POSTED.push(m); } };
-['ask-frame-status', 'ask-transcript', 'ask-error', 'ask-selection', 'ask-selection-text', 'ask-selection-clear',
+['ask-frame-status', 'ask-transcript', 'ask-error', 'ask-selection', 'ask-selection-label', 'ask-selection-text', 'ask-selection-clear',
+ 'ask-selection-more', 'ask-selection-full',
  'ask-form', 'ask-composer', 'ask-send', 'ask-mode', 'ask-open-full', 'ask-open-full-btn', 'ask-new-conversation'].forEach((id) => el(id));
 /* As the template ships them: the chip and the full-chat slot start hidden. */
 IDS['ask-selection'].hidden = true; IDS['ask-open-full'].hidden = true;
@@ -91,6 +95,14 @@ global.addEventListener = (t, f) => { (LISTENERS[t] || (LISTENERS[t] = [])).push
 function message(data, over) {
   const ev = Object.assign({ source: frame.contentWindow, origin: 'null', data }, over || {});
   (LISTENERS.message || []).forEach((f) => f(ev));
+}
+/* A pick/region as the frame sends it: `ask-capture-start` during the
+   gesture, then the result with the same capture_id. */
+let CAP = 0;
+function capture(data, over) {
+  const id = 'cap' + (++CAP);
+  message({ type: 'ask-capture-start', id }, over);
+  message(Object.assign({ capture_id: id }, data), over);
 }
 function setMode(v) { IDS['ask-mode'].listeners.change.forEach((f) => f({ target: { name: 'ask-mode', value: v } })); }
 /* The fetch surface the page uses, routed by URL; tests override ROUTES. */
@@ -140,7 +152,9 @@ function transcriptText() { return IDS['ask-transcript'].children.map((c) => c.t
 
 
 def _run(body: str, *, before: str = "") -> dict:
-    return _node(_HARNESS + before + SPLITTER.read_text() + "\n" + PAGE.read_text() + "\n" + body)
+    return _node(
+        _HARNESS + before + SPLITTER.read_text() + "\n" + PANEL.read_text() + "\n" + PAGE.read_text() + "\n" + body
+    )
 
 
 def test_a_frame_selection_is_staged_only_while_select_mode_is_on():
@@ -176,6 +190,28 @@ def test_a_frame_selection_is_staged_only_while_select_mode_is_on():
     assert out["afterOff"] == "grew 12 %"
     # The `ask-ready` reply carries the default; then each toggle.
     assert out["modes"] == ["text", "off", "text", "off"]
+
+
+def test_an_over_cap_text_selection_is_dropped_whole_never_trimmed():
+    out = _run(
+        r"""
+(async () => {
+  await settle(); setMode('text');
+  message({ type: 'ask-select', exact: 'x'.repeat(2001) });
+  const overExact = IDS['ask-selection-text'].textContent;
+  message({ type: 'ask-select', exact: 'fine', prefix: 'p'.repeat(65) });
+  const overPrefix = IDS['ask-selection-text'].textContent;
+  message({ type: 'ask-select', exact: 'fine', suffix: 's'.repeat(65) });
+  const overSuffix = IDS['ask-selection-text'].textContent;
+  message({ type: 'ask-select', exact: '   ' });
+  const blank = IDS['ask-selection-text'].textContent;
+  message({ type: 'ask-select', exact: 'x'.repeat(2000), prefix: 'p'.repeat(64), suffix: 's'.repeat(64) });
+  console.log(JSON.stringify({ overExact, overPrefix, overSuffix, blank, atCap: IDS['ask-selection-text'].textContent.length }));
+})();
+"""
+    )
+    assert out["overExact"] == "" and out["overPrefix"] == "" and out["overSuffix"] == "" and out["blank"] == ""
+    assert out["atCap"] == 2000
 
 
 def test_a_message_from_another_window_or_origin_is_ignored():
@@ -217,6 +253,119 @@ def test_a_staged_selection_rides_on_the_next_send_only():
         ["send", "And then?", None],
     ]
     assert out["chip"] is True
+
+
+def test_a_pick_or_region_is_staged_only_in_its_own_mode_as_a_text_only_chip():
+    """Phase 3: the page's mode gates the KIND too — a pick while Select is
+    Text stages nothing — and the chip is the panel's text-only description
+    (excerpt, chart hit, query names)."""
+    out = _run(
+        r"""
+(async () => {
+  await settle();
+  const pick = { type: 'ask-pick', text: 'Revenue ($k): DE = 210', query: 'revenue_by_region', keys: ['DE'],
+    chart: { kind: 'chartjs', dataset: 'Revenue ($k)', label: 'DE', value: 210 }, section: 'Revenue' };
+  const region = { type: 'ask-region', rect: { x: 1, y: 2, width: 300, height: 200 }, text: 'Costs stayed flat.',
+    queries: ['kpis'], keys: [] };
+  setMode('text');
+  capture(pick); capture(region);
+  const whileText = IDS['ask-selection-text'].textContent;
+  setMode('pick');
+  capture(region);
+  const regionWhilePick = IDS['ask-selection-text'].textContent;
+  capture(pick);
+  const picked = { hidden: IDS['ask-selection'].hidden, label: IDS['ask-selection-label'].textContent, text: IDS['ask-selection-text'].textContent };
+  capture(Object.assign({}, pick, { text: 'x'.repeat(2001) }));
+  const overCap = IDS['ask-selection-text'].textContent;
+  setMode('region');
+  capture(region);
+  const regioned = { label: IDS['ask-selection-label'].textContent, text: IDS['ask-selection-text'].textContent };
+  IDS['ask-selection-clear'].click();
+  console.log(JSON.stringify({ whileText, regionWhilePick, picked, overCap, regioned, cleared: IDS['ask-selection'].hidden,
+    modes: POSTED.filter((m) => m.type === 'ask-mode').map((m) => m.mode) }));
+})();
+"""
+    )
+    assert out["whileText"] == "" and out["regionWhilePick"] == ""
+    assert out["picked"] == {
+        "hidden": False,
+        "label": "Picked",
+        "text": "Revenue ($k): DE = 210 · chart: Revenue ($k) · query: revenue_by_region · under “Revenue”",
+    }
+    # Over a cap: dropped whole, the earlier chip stays.
+    assert out["overCap"] == out["picked"]["text"]
+    assert out["regioned"] == {"label": "Region", "text": "Costs stayed flat. · queries: kpis"}
+    assert out["cleared"] is True
+    assert out["modes"] == ["text", "pick", "region"]
+
+
+def test_the_chip_shows_the_full_text_behind_a_toggle_and_never_swaps_without_a_gesture():
+    """Consent: what rides with the question is on screen before Send —
+    when the excerpt cuts the text, a toggle reveals all of it. A message
+    arriving while the reader is not acting cannot replace the chip, and a
+    result without an announced capture is refused."""
+    out = _run(
+        r"""
+(async () => {
+  await settle(); setMode('pick');
+  capture({ type: 'ask-pick', text: 'T'.repeat(500), query: null, keys: [], chart: null, section: '' });
+  const more = { hidden: IDS['ask-selection-more'].hidden, label: IDS['ask-selection-more'].textContent };
+  const fullHidden = IDS['ask-selection-full'].hidden;
+  IDS['ask-selection-more'].click();
+  const expanded = { fullHidden: IDS['ask-selection-full'].hidden, full: IDS['ask-selection-full'].textContent.length, label: IDS['ask-selection-more'].textContent };
+  IDS['ask-selection-more'].click();
+  const collapsed = IDS['ask-selection-full'].hidden;
+  navigator.userActivation.isActive = false;
+  capture({ type: 'ask-pick', text: 'swapped', query: null, keys: [], chart: null, section: '' });
+  const idleSwap = IDS['ask-selection-text'].textContent.slice(0, 5);
+  navigator.userActivation.isActive = true;
+  message({ type: 'ask-pick', text: 'unannounced', query: null, keys: [], chart: null, section: '' });
+  const unannounced = IDS['ask-selection-text'].textContent.slice(0, 5);
+  capture({ type: 'ask-pick', text: 'short', query: null, keys: [], chart: null, section: '' });
+  const shortMore = IDS['ask-selection-more'].hidden;
+  console.log(JSON.stringify({ more, fullHidden, expanded, collapsed, idleSwap, unannounced, shortMore }));
+})();
+"""
+    )
+    assert out["more"] == {"hidden": False, "label": "Show all"} and out["fullHidden"] is True
+    assert out["expanded"] == {"fullHidden": False, "full": 500, "label": "Show less"}
+    assert out["collapsed"] is True
+    assert out["idleSwap"] == "TTTTT" and out["unannounced"] == "TTTTT"
+    assert out["shortMore"] is True
+
+
+def test_a_staged_pick_rides_on_send_with_its_kind_then_shows_as_a_quote():
+    out = _run(
+        r"""
+(async () => {
+  await settle(); setMode('pick');
+  capture({ type: 'ask-pick', text: 'Plain card', query: null, keys: [], chart: null, section: '' });
+  IDS['ask-composer'].value = 'What is this?';
+  IDS['ask-form'].listeners.submit[0]({ preventDefault() {} });
+  await settle();
+  const quotes = IDS['ask-transcript'].all().filter((e) => e.has('ask-msg__quote')).map((e) => e.textContent);
+  console.log(JSON.stringify({ sends: CALLS.filter((c) => c[0] === 'send'), chip: IDS['ask-selection'].hidden, quotes }));
+})();
+"""
+    )
+    assert out["sends"] == [
+        [
+            "send",
+            "What is this?",
+            {
+                "selection": {
+                    "kind": "pick",
+                    "text": "Plain card",
+                    "query": None,
+                    "keys": [],
+                    "chart": None,
+                    "section": "",
+                }
+            },
+        ]
+    ]
+    assert out["chip"] is True
+    assert out["quotes"] == ["Plain card"]
 
 
 _SVC_BEFORE = r"""
@@ -471,6 +620,8 @@ def _run_real(body: str, *, before: str = "") -> dict:
         + "\n"
         + before
         + SPLITTER.read_text()
+        + "\n"
+        + PANEL.read_text()
         + "\n"
         + PAGE.read_text()
         + "\n"

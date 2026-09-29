@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import copy
+import dataclasses
 import json
 import logging
 from pathlib import Path
@@ -148,10 +150,76 @@ def test_default_brand_is_identity_over_paper_tokens():
     would emit already has that exact value in the paper theme."""
     overrides = branding.brand_to_ds_overrides(branding.get_brand())
     paper = _paper_tokens()
-    ds_vars = {k: v.lower() for k, v in overrides.items() if k.startswith("--ds-")}
-    assert ds_vars, "the default brand derives no --ds-* variables at all"
+    # Colours only: `_paper_tokens` reads hex values, and the font variables are
+    # checked against the paper stylesheet by the next test.
+    ds_vars = {k: v.lower() for k, v in overrides.items() if k.startswith("--ds-") and v.startswith("#")}
+    assert ds_vars, "the default brand derives no --ds-* colour variables at all"
     diverging = {k: (v, paper.get(k)) for k, v in ds_vars.items() if paper.get(k) != v}
     assert diverging == {}, f"default brand would repaint the paper theme: {diverging}"
+
+
+def _css_decl(path: str, block_re: str, var: str) -> str:
+    css = re.sub(r"/\*.*?\*/", "", (Path(__file__).parent.parent / path).read_text(encoding="utf-8"), flags=re.DOTALL)
+    block = re.search(block_re + r"\s*\{(.*?)\}", css, re.DOTALL).group(1)
+    return re.search(re.escape(var) + r"\s*:\s*([^;]+);", block).group(1).strip()
+
+
+def test_default_brand_font_and_radii_are_identity_over_paper():
+    """The default brand's typography and radii name exactly what the paper chrome
+    already renders (quote style aside), so a copy of it changes no shape."""
+    overrides = branding.brand_to_ds_overrides(branding.get_brand())
+    paper_font = _css_decl("app/web/static/css/design-tokens.css", r':root\[data-theme="paper"\]', "--ds-font")
+    assert overrides["--ds-font"].replace('"', "'") == paper_font.replace('"', "'")
+    assert overrides["--font-primary"] == overrides["--ds-font"]
+    base_mono = _css_decl("app/web/static/css/design-tokens.css", r":root", "--ds-font-mono")
+    assert overrides["--ds-font-mono"].replace('"', "'") == base_mono.replace('"', "'")
+    for step in ("sm", "md", "lg"):
+        assert overrides[f"--radius-{step}"] == _css_decl("app/web/static/style-custom.css", r":root", f"--radius-{step}")
+    assert overrides["--radius"] == overrides["--radius-lg"]
+
+
+def test_operator_brand_typography_and_radii_reach_the_chrome(tmp_path, monkeypatch):
+    doc = copy.deepcopy(VALID)
+    doc["theme"]["typography"] = {"fontFamily": "Georgia, 'Times New Roman', serif", "fontDisplay": "Georgia", "fontMono": "Menlo"}
+    doc["theme"]["radii"] = {"sm": "2px", "md": "16px", "lg": "24px"}
+    monkeypatch.setenv(branding.BRAND_FILE_ENV, str(_write(tmp_path, doc)))
+    overrides = branding.brand_css_overrides()
+    assert overrides["--ds-font"] == overrides["--font-primary"] == "Georgia, 'Times New Roman', serif"
+    assert overrides["--ds-font-mono"] == overrides["--font-mono"] == "Menlo"
+    assert not any("display" in k for k in overrides), "the chrome has no display-font variable"
+    assert (overrides["--radius-sm"], overrides["--radius-md"], overrides["--radius-lg"]) == ("2px", "16px", "24px")
+    assert overrides["--radius"] == "24px"
+    assert "--ds-radius-btn" not in overrides
+
+
+def test_a_quoted_brand_font_renders_unescaped_in_theme_html(tmp_path, monkeypatch):
+    """`_theme.html` writes into a `<style>` element, where an autoescaped `&#39;`
+    stays literal and invalidates the declaration."""
+    from types import SimpleNamespace
+
+    from app.instance_config import get_theme_css_overrides
+    from app.web.router import templates
+
+    doc = copy.deepcopy(VALID)
+    doc["theme"]["typography"] = {"fontFamily": "'Source Sans 3', sans-serif"}
+    doc["extensions"]["agnes"]["tokens"]["--ds-font-mono"] = "'JetBrains Mono', monospace"
+    monkeypatch.setenv(branding.BRAND_FILE_ENV, str(_write(tmp_path, doc)))
+    html = templates.env.get_template("_theme.html").render(config=SimpleNamespace(theme_overrides=get_theme_css_overrides))
+    assert "--ds-font: 'Source Sans 3', sans-serif;" in html
+    assert "--ds-font-mono: 'JetBrains Mono', monospace;" in html
+    assert "&#39;" not in html
+
+
+def test_brand_css_overrides_drops_a_value_that_is_not_plain_css(tmp_path, monkeypatch):
+    """The schema already refuses it; the render-time check is what the unescaped
+    output relies on, so it must hold on its own."""
+    monkeypatch.setenv(branding.BRAND_FILE_ENV, str(_write(tmp_path, VALID)))
+    brand = branding.get_brand()
+    evil = dataclasses.replace(brand, tokens={"--ds-hero-bg": "red</style><script>x</script>"})
+    monkeypatch.setattr(branding, "get_brand", lambda: evil)
+    overrides = branding.brand_css_overrides()
+    assert "--ds-hero-bg" not in overrides
+    assert overrides["--ds-primary"] == "#111827"
 
 
 def test_brand_css_overrides_is_empty_without_an_operator_brand():
@@ -192,6 +260,115 @@ def test_spa_tokens_are_kebab_case_rgb_triplets():
     assert css.endswith(" }")
 
 
+def test_brand_spa_theme_passes_through_the_registry_groups_the_spa_consumes():
+    doc = json.loads(json.dumps(VALID))
+    doc["theme"]["colorsDark"] = {"background": "0 0 0"}
+    doc["theme"]["typography"] = {"fontFamily": "Inter, sans-serif"}
+    doc["theme"]["radii"] = {"sm": "4px", "md": "6px", "lg": "8px"}
+    doc["theme"]["shadows"] = {"sm": "0 1px 2px rgba(0,0,0,0.1)"}
+    doc["theme"]["spacing"] = {"gutter": "16px"}  # not yet mapped to a var — passed through, unused
+    brand = branding.Brand.from_dict(doc, Path("/x/brand.json"))
+    theme = branding.brand_spa_theme(brand)
+    assert theme["colorsDark"] == {"background": "0 0 0"}
+    assert theme["typography"] == {"fontFamily": "Inter, sans-serif"}
+    assert theme["radii"] == {"sm": "4px", "md": "6px", "lg": "8px"}
+    assert theme["shadows"] == {"sm": "0 1px 2px rgba(0,0,0,0.1)"}
+    assert "spacing" not in theme
+
+
+def test_spa_theme_css_vars_maps_typography_radii_shadows():
+    theme = {
+        "colors": {"primary": "1 2 3"},
+        "typography": {"fontFamily": "Inter, sans-serif", "fontMono": "monospace"},
+        "radii": {"sm": "4px", "md": "6px", "lg": "8px"},
+        "shadows": {"sm": "0 1px 2px black", "lift": "0 2px 4px black"},
+    }
+    css_vars = branding.spa_theme_css_vars(theme)
+    assert css_vars["--primary"] == "1 2 3"
+    assert css_vars["--font-sans"] == "Inter, sans-serif"
+    assert css_vars["--font-mono"] == "monospace"
+    assert css_vars["--radius-sm"] == "4px"
+    assert css_vars["--radius-md"] == "6px"
+    assert css_vars["--radius-lg"] == "8px"
+    assert css_vars["--shadow-sm"] == "0 1px 2px black"
+    assert css_vars["--shadow-lift"] == "0 2px 4px black"
+
+
+def test_spa_theme_css_vars_dark_scheme_reads_colors_dark():
+    theme = {"colors": {"primary": "1 2 3"}, "colorsDark": {"primary": "9 9 9"}}
+    assert branding.spa_theme_css_vars(theme, "light")["--primary"] == "1 2 3"
+    assert branding.spa_theme_css_vars(theme, "dark")["--primary"] == "9 9 9"
+
+
+def test_spa_theme_css_vars_without_dark_colours_is_empty_for_dark_scheme():
+    theme = {"colors": {"primary": "1 2 3"}}
+    assert branding.spa_theme_css_vars(theme, "dark") == {}
+
+
+def test_brand_spa_tokens_css_emits_a_scoped_dark_block_when_colors_dark_is_set(tmp_path):
+    doc = json.loads(json.dumps(VALID))
+    doc["theme"]["colorsDark"] = {"primary": "9 9 9"}
+    brand = branding.Brand.from_dict(doc, Path("/x/brand.json"))
+    css = branding.brand_spa_tokens_css(brand)
+    dark_rule = next(line for line in css.splitlines() if "--primary: 9 9 9;" in line)
+    dark_selector = dark_rule.split("{", 1)[0]
+    # Every branch carries the dark condition — the portal one included, or it
+    # would take the dark palette in light mode too.
+    branches = [b.strip() for b in dark_selector.split(",")]
+    assert branches == [f'[data-theme="dark"] {b.strip()}' for b in branding.SPA_TOKEN_SELECTOR.split(",")]
+
+
+def test_default_brand_dark_fills_carry_a_readable_label():
+    """colorsDark's pale primary/destructive fills would otherwise inherit the
+    light palette's white label (~2:1)."""
+    dark = branding.get_brand().raw["theme"]["colorsDark"]
+    for fill, label in (("primary", "primaryForeground"), ("destructive", "destructiveForeground")):
+        assert branding.contrast_ratio(dark[fill], dark[label]) >= 4.5, (fill, dark[fill], dark[label])
+
+
+def test_jinja_dark_primary_fill_carries_a_readable_label():
+    """The server-rendered chrome's dark themes lighten --ds-primary for AA on
+    dark surfaces, so the label on that fill (.btn-primary) cannot stay the
+    light theme's white. Checked per dark variant, with each variant block
+    layered over the shared dark block the way the cascade does."""
+    css_path = Path(__file__).resolve().parent.parent / "app" / "web" / "static" / "css" / "design-tokens.css"
+    css = re.sub(r"/\*.*?\*/", "", css_path.read_text(encoding="utf-8"), flags=re.DOTALL)
+    block_re = re.compile(r':root\[data-theme="dark"\](?:\[data-theme-variant="(\w+)"\])?\s*\{(.*?)\}', re.DOTALL)
+    decl_re = re.compile(r"(--ds-primary(?:-ink)?)\s*:\s*(#[0-9a-fA-F]{6})\s*;")
+    shared: dict[str, str] = {}
+    variants: dict[str, dict[str, str]] = {}
+    for m in block_re.finditer(css):
+        target = shared if m.group(1) is None else variants.setdefault(m.group(1), {})
+        target.update(decl_re.findall(m.group(2)))
+    assert {"blue", "paper"} <= variants.keys()
+    for name, overlay in {"dark": {}, **variants}.items():
+        tokens = {**shared, **overlay}
+        fill, ink = (branding.hex_to_rgb_triplet(tokens[k]) for k in ("--ds-primary", "--ds-primary-ink"))
+        assert branding.contrast_ratio(fill, ink) >= 4.5, (name, tokens)
+
+
+def test_default_brand_spa_tokens_css_carries_a_dark_block():
+    """agnes-paper.json ships colorsDark, so the bundled default's SPA CSS
+    switches with <html data-theme="dark"> exactly like the Jinja chrome."""
+    css = branding.brand_spa_tokens_css(branding.get_brand())
+    assert '[data-theme="dark"]' in css
+    assert "--font-sans:" in css
+    assert "--radius-sm: 4px;" in css
+
+
+def test_spa_theme_css_vars_matches_the_shared_ds_contract_fixture():
+    """The other half of the contract: web/src/theme/spa-brand-css-vars.contract.
+    test.tsx mounts the real @keboola/design ThemeProvider on the SAME fixture
+    and asserts the same expected*Vars — proving this function is not a guess
+    at the design system's (unexported) internal tokensToCssVars."""
+    fixture_path = (
+        Path(__file__).resolve().parent.parent / "web" / "src" / "theme" / "spa-brand-theme.fixture.json"
+    )
+    fixture = json.loads(fixture_path.read_text(encoding="utf-8"))
+    assert branding.spa_theme_css_vars(fixture["theme"], "light") == fixture["expectedLightVars"]
+    assert branding.spa_theme_css_vars(fixture["theme"], "dark") == fixture["expectedDarkVars"]
+
+
 def _specificity(compound: str) -> tuple[int, int]:
     """``(ids, classes-and-attributes)`` — neither selector names an element type."""
     return (compound.count("#"), compound.count(".") + compound.count("["))
@@ -205,9 +382,16 @@ def test_spa_token_selector_outranks_the_design_systems_own_scope():
     compound is doubled to settle it by weight, wherever the tags end up."""
     mine = [c.strip() for c in branding.SPA_TOKEN_SELECTOR.split(",")]
     theirs = [c.strip() for c in branding.SPA_DESIGN_TOKEN_SELECTOR.split(",")]
-    assert len(mine) == len(theirs) == 2
-    for brand_compound, design_compound in zip(mine, theirs):
-        assert _specificity(brand_compound) > _specificity(design_compound)
+    assert theirs == ["#agnes-spa", ".tailwindcss-preflight"]
+    mount, mount_components, portal, portal_components = mine
+    assert _specificity(mount) > _specificity("#agnes-spa")
+    assert _specificity(portal) > _specificity(".tailwindcss-preflight")  # the portal div carries both
+    # Every @keboola/design component re-declares the stock tokens on its own
+    # `.tailwindcss-preflight` root, which beats anything inherited from the
+    # mount; the brand has to land on those roots too, by weight.
+    for components, scope in ((mount_components, mount), (portal_components, portal)):
+        assert components == f"{scope} .tailwindcss-preflight"
+        assert _specificity(components) > _specificity(".tailwindcss-preflight")
 
 
 def test_brand_nav_style_only_from_an_operator_brand(tmp_path, monkeypatch):

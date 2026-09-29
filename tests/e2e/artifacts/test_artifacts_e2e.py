@@ -201,7 +201,7 @@ def test_publish_markdown_and_open_on_host(artifacts_e2e, api, page):
     assert "Hello" in page.content()
     doc_response = next(r for r in responses if r.url == url)
     csp = doc_response.headers.get("content-security-policy", "")
-    assert "sandbox allow-scripts allow-popups allow-downloads" in csp
+    assert "sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-downloads" in csp
     assert "frame-ancestors 'none'" in csp
     assert doc_response.headers.get("x-robots-tag") == "noindex, nofollow"
     assert doc_response.headers.get("cache-control") == "private, no-store"
