@@ -4655,7 +4655,20 @@ a.news-cta:hover { background: #0056A3; }
 .btn-secondary {
     background-color: var(--surface);
     color: var(--text-primary);
-    border: 1px solid var(--border);
+    /* border split into longhands, not `border: 1px solid var(--border)` —
+       proven no-op for Jinja pages (same var(--border), same value, same
+       shorthand-vs-longhand rendering), but load this page's `.btn-secondary`
+       inside the React SPA mount (#agnes-spa) and `@keboola/design`'s own
+       compiled stylesheet re-scopes ITS OWN `--border` token to that same id
+       (an ID beats this file's `:root`), as a bare RGB triplet consumed
+       elsewhere as `rgb(var(--border) / <alpha>)` rather than this file's hex
+       colour. A shorthand referencing the shadowed name substitutes an
+       invalid <color> and drops the WHOLE shorthand — width and style too,
+       not just color (#3039). Longhands confine the fallout to
+       border-color alone. */
+    border-width: 1px;
+    border-style: solid;
+    border-color: var(--border);
 }
 .btn-secondary:hover,
 .btn-secondary-v2:hover,

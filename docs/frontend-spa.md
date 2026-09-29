@@ -274,3 +274,31 @@ the "SPA entry gzip" figure rather than the three-chunk formula alone.
   change, otherwise the parity comparison diverges for the wrong reason.
 - **Generated files fail CI when stale**: `git diff --exit-code --
   src/api/schema.d.ts src/routeTree.gen.ts` runs in the `web` job.
+- **A shared stylesheet must be reachable through `imports`, not just
+  `css`.** Vite hoists a stylesheet imported by more than one entry
+  (`src/main.tsx` and the `deck-preview` island both `import './styles.css'`)
+  onto its own shared chunk rather than listing it under either entry's own
+  `css`; `app/web/spa.py`'s `_collect_css` walks a manifest entry's `imports`
+  recursively for exactly this reason (#3039 — before this fix, no SPA page
+  or island linked the DS's compiled Tailwind stylesheet at all, and every DS
+  component was missing its own layout/spacing utility classes as a result).
+  A new entry point that imports a shared stylesheet needs no code change,
+  but a change to how the shell reads the manifest must keep walking
+  `imports`.
+- **DS design tokens can collide with legacy `--name` custom properties
+  inside `#agnes-spa`.** `web/src/build-plugins/scope-design-tokens.ts`
+  re-scopes the DS's own `:root` tokens to `#agnes-spa, .tailwindcss-preflight`
+  — an ID selector, which outranks a legacy `:root` declaration of the same
+  name (`styles.css`'s header names 13 such collisions). `--border` is one:
+  the DS's is an unprefixed RGB triplet, `style-custom.css`'s a hex colour. A
+  legacy shorthand referencing the shadowed name (`border: 1px solid
+  var(--border)`) goes invalid at computed-value time inside the SPA mount,
+  dropping width and style along with color — split into longhands so only
+  the actually-colliding longhand is at risk.
+- **`SearchInput`'s root wrapper has no intrinsic width.** It sizes to
+  content unless given one via its own `className` prop (`IndexSection.tsx`,
+  `IndexPage.tsx`) — do not reach for a legacy descendant selector to widen
+  it; scope any legacy CSS meant for the old bare `<input>` markup to a direct
+  child combinator (`.fbar__search > input`), since `SearchInput` nests its
+  input one level deeper and a plain descendant selector also matches (and
+  fights) its internals.

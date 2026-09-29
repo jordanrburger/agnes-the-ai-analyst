@@ -92,6 +92,7 @@ export function IndexSection<T>({
                   <div className="fbar__search" role="search">
                     <SearchInput
                       type="search"
+                      className="fbar__search-input"
                       placeholder={search.placeholder}
                       aria-label={search.label}
                       autoComplete="off"

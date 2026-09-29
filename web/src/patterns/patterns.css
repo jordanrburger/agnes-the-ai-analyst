@@ -15,19 +15,15 @@
   margin: 14px 0;
 }
 
+/* Passed as `@keboola/design`'s SearchInput's own `className` prop
+   (IndexPage.tsx), landing on its root wrapper. The wrapper has no intrinsic
+   width, so without this it collapses to content inside `.index-toolbar`'s
+   flex row; border/padding/background are the DS component's own and are
+   deliberately not repeated here (that used to style a bare `<input>` before
+   this archetype adopted SearchInput). */
 .index-toolbar__search {
   flex: 1 1 auto;
   max-width: 360px;
-  padding: 8px 12px;
-  border: 1px solid var(--ds-border);
-  border-radius: var(--ds-radius-btn);
-  background: var(--ds-surface);
-  color: var(--ds-text-primary);
-  font-size: 13.5px;
-}
-
-.index-toolbar__search::placeholder {
-  color: var(--ds-text-muted);
 }
 
 /* Sections mode: the rhythm between stacked `IndexSection`s, as the legacy
