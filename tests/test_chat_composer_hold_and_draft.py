@@ -147,25 +147,32 @@ def test_a_draft_typed_behind_a_refused_send_survives_the_sign_in_recovery():
     block = js[start : js.index("\n}\n", start) + 3]
     script = (
         "const out = [];\n"
-        "const autosizeComposer = () => {};\n"
         "for (const [box, draft] of [['What happened Monday?', 'And on Tuesday?'],\n"
         "                            ['What happened Monday?', 'What happened Monday?'],\n"
         "                            ['', 'half typed']]) {\n"
         "  const ta = { value: box };\n"
         "  const $ = () => ta;\n"
-        "  const _readComposerDraft = () => draft;\n"
-        "  const queueMicrotask = () => {};\n"
+        "  let stored = draft;\n"
+        "  const _readComposerDraft = () => stored;\n"
+        # The real autosizeComposer's effect that matters: it mirrors the box into the draft.
+        "  const autosizeComposer = () => { stored = ta.value; };\n"
+        "  const tasks = [];\n"
+        "  const queueMicrotask = (fn) => tasks.push(fn);\n"
+        # The sign-in recovery that refilled the box queued its own deferred autosize.
+        "  if (box) queueMicrotask(autosizeComposer);\n"
         "  const window = { location: { search: '' } };\n"
         + block
-        + "  out.push(ta.value);\n}\n"
+        + "  tasks.forEach((fn) => fn());\n"
+        "  out.push({ shown: ta.value, stored });\n}\n"
         "console.log(JSON.stringify(out));\n"
     )
     res = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
     assert res.returncode == 0, res.stderr
+    both = "What happened Monday?\n\nAnd on Tuesday?"
     assert json.loads(res.stdout) == [
-        "What happened Monday?\n\nAnd on Tuesday?",
-        "What happened Monday?",
-        "half typed",
+        {"shown": both, "stored": both},
+        {"shown": "What happened Monday?", "stored": "What happened Monday?"},
+        {"shown": "half typed", "stored": "half typed"},
     ]
 
 
