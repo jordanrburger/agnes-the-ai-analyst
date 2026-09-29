@@ -12,8 +12,8 @@ the column itself carries no constraint beyond the type.
 PG-ONLY (A3 PG-first ratchet — ``CLAUDE.md`` -> "Dual-backend discipline"):
 Alembic is the only schema step, no ``_vN_to_v(N+1)`` in ``src/db.py``.
 
-Revision ID: 0173_artifact_chat_questions
-Revises: 0172_web_journey_samples
+Revision ID: 0174_artifact_chat_questions
+Revises: 0173_artifact_reader_menu_hidden
 Create Date: 2026-09-28
 """
 
@@ -25,8 +25,8 @@ import sqlalchemy as sa
 from alembic import op
 from sqlalchemy.dialects import postgresql
 
-revision: str = "0173_artifact_chat_questions"
-down_revision: str | None = "0172_web_journey_samples"
+revision: str = "0174_artifact_chat_questions"
+down_revision: str | None = "0173_artifact_reader_menu_hidden"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

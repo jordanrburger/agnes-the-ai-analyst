@@ -158,6 +158,10 @@ class ArtifactCreate(BaseModel):
     comments_open: bool | None = None
     comments_visible: bool | None = None
     reader_menu: bool | None = None
+    # The per-item deny-list (``src/artifacts/reader_menu.py``): item keys to
+    # hide from the reader menu at creation. Omitted or ``null`` = the full
+    # menu.
+    reader_menu_hidden: list[str] | None = None
     password: str | None = None
     design_system: str | None = None
     queries: list[dict] | None = None
@@ -205,6 +209,11 @@ class SettingsUpdate(BaseModel):
     title: str | None = None
     status: Literal["draft", "final"] | None = None
     reader_menu: bool | None = None
+    # The per-item deny-list (``src/artifacts/reader_menu.py``): the item
+    # keys to hide from the reader menu. ``[]`` (falls through the ``v is
+    # not None`` filter below unharmed, since ``[]`` is not ``None``) clears
+    # it back to the full menu; an omitted key leaves it untouched.
+    reader_menu_hidden: list[str] | None = None
     instance_audience: Literal["everyone", "shared"] | None = None
     comments_open: bool | None = None
     comments_visible: bool | None = None
@@ -536,6 +545,7 @@ def create_artifact(body: ArtifactCreate, user: Any = Depends(get_current_user),
             comments_open=True if body.comments_open is None else body.comments_open,
             comments_visible=True if body.comments_visible is None else body.comments_visible,
             reader_menu=cfg["reader_menu_default"] if body.reader_menu is None else body.reader_menu,
+            reader_menu_hidden=body.reader_menu_hidden,
             password=body.password,
             design_system_ref=body.design_system,
             queries=body.queries,

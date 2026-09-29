@@ -15227,6 +15227,79 @@ def _summary_ai_available() -> bool:
     return bool(model_info()["configured"])
 
 
+#: One place for the "Menu shortcuts" fieldset's labels and grouping (For
+#: readers panel). `READER_MENU_ITEMS` (`src/artifacts/reader_menu.py`) is
+#: the vocabulary the API/CLI/reader menu share; this maps each of its keys
+#: onto how the settings UI groups and names it. `test_reader_menu_item_meta_
+#: covers_every_item` in `tests/test_artifacts_reader_menu_settings_ui.py`
+#: fails the moment a key here and in `READER_MENU_ITEMS` disagree.
+_READER_MENU_GROUP_LABELS: dict[str, str] = {
+    "primary": "Primary",
+    "read": "Read",
+    "ai": "AI",
+    "footer": "Footer",
+}
+
+#: (group, plain label) per item key. The label for `chat` is brand-aware
+#: (`_reader_menu_item_label` substitutes the instance's short brand name)
+#: since the reader-menu row itself reads "Ask Agnes" / "Agnes chat" only on
+#: an unbranded instance.
+_READER_MENU_ITEM_META: dict[str, tuple[str, str]] = {
+    "copy_link": ("primary", "Copy link"),
+    "comment": ("primary", "Comment"),
+    "present": ("read", "Present as slides"),
+    "versions": ("read", "Version history"),
+    "markdown": ("read", "Download Markdown"),
+    "chat": ("ai", "Ask {brand} / {brand} chat"),
+    "copy_for_ai": ("ai", "Copy for an AI assistant"),
+    "about": ("footer", "About artifacts"),
+}
+
+
+def _reader_menu_item_label(key: str, brand: str) -> str:
+    _, label = _READER_MENU_ITEM_META[key]
+    return label.format(brand=brand)
+
+
+def _reader_menu_item_hint(key: str, *, pub: dict, brand: str) -> str | None:
+    """Availability hints link a shortcut to its own feature switch instead
+    of duplicating it — unchecking a shortcut here never flips the switch."""
+    if key == "present":
+        if (pub.get("presentation") or "available") == "off":
+            return "Unavailable: presentation is off"
+        return None
+    if key == "comment":
+        return "Shown to readers who may comment"
+    if key == "chat":
+        return f"Ask {brand} when it is on for this document, otherwise Open in {brand} chat"
+    return None
+
+
+def _reader_menu_items_context(pub: dict, brand: str) -> list[dict]:
+    """One row per `READER_MENU_ITEMS` key for the Menu shortcuts fieldset:
+    checked = not in the artifact's `reader_menu_hidden` deny-list. Missing
+    or ``None`` (a backend that has not landed the column yet, or an
+    artifact predating it) means nothing is hidden."""
+    from src.artifacts.reader_menu import READER_MENU_ITEMS
+
+    hidden = set(pub.get("reader_menu_hidden") or [])
+    items = []
+    for key in READER_MENU_ITEMS:
+        group, _ = _READER_MENU_ITEM_META[key]
+        items.append(
+            {
+                "key": key,
+                "id": f"pd-menu-item-{key}",
+                "group": group,
+                "group_label": _READER_MENU_GROUP_LABELS[group],
+                "label": _reader_menu_item_label(key, brand),
+                "hint": _reader_menu_item_hint(key, pub=pub, brand=brand),
+                "checked": key not in hidden,
+            }
+        )
+    return items
+
+
 @router.get("/artifacts/{artifact_id}", response_class=HTMLResponse)
 async def artifact_detail_page(artifact_id: str, request: Request, user: dict = Depends(get_current_user)):
     """`/artifacts/{id}` — link block, versions, people & access,
@@ -15495,6 +15568,14 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             # The cadence select's fixed choices; a stored value outside them
             # is still offered (and selected) rather than silently replaced.
             "cadence_choices": _ARTIFACT_CADENCE_CHOICES,
+            # For readers → Menu shortcuts: one row per `READER_MENU_ITEMS`
+            # key, checked/hint/label/grouping precomputed here (single
+            # source, see `_reader_menu_items_context`) rather than in the
+            # template. `decorated` (not `pub`) so a Reader never receives a
+            # manager-only field through this list either — none of the
+            # current keys are manager-only, but the source is the same
+            # redacted dict the rest of the page reads.
+            "reader_menu_items": _reader_menu_items_context(decorated, get_instance_brand_short() or "Agnes"),
         },
     )
 

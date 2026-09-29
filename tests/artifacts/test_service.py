@@ -527,6 +527,39 @@ def test_update_settings_validates_and_refuses_unknown_fields(svc):
     assert exc.value.code == "invalid_content"
 
 
+# -- reader-menu per-item deny-list (migration 0173) ----------------------
+
+
+def test_create_defaults_reader_menu_hidden_to_empty(svc):
+    pub = _create(svc)
+    assert pub["reader_menu_hidden"] == []
+
+
+def test_create_accepts_reader_menu_hidden(svc):
+    pub = _create(svc, reader_menu_hidden=["markdown", "versions"])
+    # Canonical order (``READER_MENU_ITEMS`` order), not input order.
+    assert pub["reader_menu_hidden"] == ["versions", "markdown"]
+
+
+def test_update_settings_round_trips_reader_menu_hidden_in_canonical_order(svc):
+    pub = _create(svc)
+    updated = svc.update_settings(actor=U1, artifact_id=pub["id"], reader_menu_hidden=["markdown", "versions"])
+    assert updated["reader_menu_hidden"] == ["versions", "markdown"]
+    fetched = svc.repo.get(pub["id"])
+    assert fetched["reader_menu_hidden"] == ["versions", "markdown"]
+    # Clearing back to the empty list (show everything) round-trips too.
+    cleared = svc.update_settings(actor=U1, artifact_id=pub["id"], reader_menu_hidden=[])
+    assert cleared["reader_menu_hidden"] == []
+
+
+def test_update_settings_refuses_an_unknown_reader_menu_item(svc):
+    pub = _create(svc)
+    with pytest.raises(ArtifactError) as exc:
+        svc.update_settings(actor=U1, artifact_id=pub["id"], reader_menu_hidden=["not_a_real_item"])
+    assert exc.value.code == "invalid_reader_menu_item"
+    assert exc.value.status == 422
+
+
 # -- "Ask Agnes" chat settings (migration 0170, spec §5.2) ----------------
 
 
@@ -1871,7 +1904,7 @@ def test_a_share_and_a_data_settings_change_cannot_both_pass_against_the_old_sta
     assert audience_covers(stored, [r["group_id"] for r in grants.rows])
 
 
-# -- Suggested questions (migration 0172, issue #2983) ---------------------
+# -- Suggested questions (migration 0174, issue #2983) ---------------------
 
 
 def test_chat_questions_normalise_trim_blank_and_duplicates():

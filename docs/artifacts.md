@@ -955,8 +955,9 @@ else `json`/`auto`. See [`llm-routing.md`](llm-routing.md).
 
 Shown as **Access analytics** on the artifact's detail page (the API
 keeps the `reads`/`readership_enabled` names). Wave 2 (spec §3), off by default per artifact (`readership_enabled`,
-`PATCH /api/artifacts/{id}`, manage) — disclosed to readers via the reader
-menu's About row ("Reads are recorded") whenever it is on. Once enabled,
+`PATCH /api/artifacts/{id}`, manage) — disclosed to readers in the reader
+menu's status block ("Reads are recorded") whenever it is on, and by a small
+standalone notice when the owner turned the menu off. Once enabled,
 the reader host records at most one read per reader per artifact per
 **15-minute window** on `GET /p/{share_id}`, `/raw`, `/v/{number}`,
 `/review` and `/review/frame`: a signed-in reader by `user_id`, and a
@@ -1479,6 +1480,42 @@ title leaves; watchers are not notified. With workspace usage telemetry on,
 each delivered reminder is also an `agnes.artifact.lifecycle` event
 (`expiry.expiring`/`expiry.expired`).
 
+## The reader menu
+
+Every document served on the reader host (`/p/{s}`, `/v/{n}`) carries a small
+**document menu**: a round hamburger button in the bottom-right corner that
+opens a panel. It is appended to the response after the author's last byte
+(`reader-menu.js`, spec §8.5), runs inside the document's sandboxed origin,
+calls no API and never names the reader. Top to bottom:
+
+| Part | Content | Author can hide |
+|---|---|---|
+| Status | "Version {n} · Draft/Final", "Available until {date}", "Reads are recorded", "Viewing as another person · read-only", live-data freshness with **Refresh data** — each only when it applies | no |
+| Primary | **Copy link** (`copy_link`), **Comment** (`comment`, only for a reader who may comment now) | yes |
+| Read | **Present as slides** (`present`), **Version history** (`versions`), **Download Markdown** (`markdown`) | yes |
+| AI | one chat row (`chat`): **Ask Agnes** when it is on for the document, otherwise **Open in Agnes chat**; **Copy for an AI assistant** (`copy_for_ai` — the link plus a pointer to `/context`) | yes |
+| Footer | **Manage document** (someone who may manage, never in view-as), **About artifacts** (`about`) | only `about` |
+
+The owner or an Editor controls it in the **For readers** panel of the
+detail page: *Show document menu* turns the whole menu off (`reader_menu`),
+and *Menu shortcuts* hides individual items (`reader_menu_hidden`, a deny-list
+of the keys above — empty means the full menu, so a shortcut added in a later
+release appears on existing artifacts too). The same fields are on `PATCH
+/api/artifacts/{id}`, `agnes artifact settings <id> --reader-menu-hide
+versions,markdown` (`--reader-menu-hide ""` shows everything again) and the MCP
+`artifact_settings` tool; an unknown key is `422 invalid_reader_menu_item`.
+
+Hiding a shortcut is discoverability, **not** access control: `/versions`,
+`/export/markdown` and `/review` stay reachable by URL for everyone the
+artifact's grants admit. A row backed by its own feature switch is shown only
+when both allow it — `comment` also needs the reader to be allowed to comment,
+`present` needs `presentation` other than `off`, and the chat row needs chat
+for the reader (and `chat_enabled` for "Ask Agnes"); hiding the shortcut
+never flips the switch. The status block is not the author's to remove: with
+the menu off, "Reads are recorded" is still disclosed by `read-notice.js`.
+There is no sign-out entry: a reader-host session ends on its own (a view-as
+session with its ticket), and `/_signout` stays available by URL.
+
 ## Status bars
 
 Every reader-host document page (`/p/{share}`, `/v/{n}`, `/review/frame`;
@@ -1497,8 +1534,8 @@ change a bar without a reload:
 
 Outside the warning window (a `final` artifact with a distant expiry, or none
 at all), no bar shows for it at all — the expiry date, when there is one, is
-instead in the reader menu's About row ("Valid until {date}"), always shown
-regardless of the window. Both `artifacts.status_bars.expiry_warning_days`
+instead in the reader menu's status block ("Available until {date}"), always
+shown regardless of the window. Both `artifacts.status_bars.expiry_warning_days`
 (non-negative integer; `0` disables the pre-expiry warning only — the
 Expired bar still shows once the deadline is reached) and
 `artifacts.status_bars.draft` (`badge` | `full`) are editable in
@@ -1532,7 +1569,7 @@ finds at least two slides wins:
 Each artifact has a `presentation` setting (`agnes artifact settings
 <id> --presentation off|available|start`, the "Presentation" select in the
 **For readers** panel of the detail page (see *People & access*, above; the
-same panel also holds the reader menu on/off), `presentation` in
+same panel also holds the reader menu and its shortcuts — see *The reader menu*), `presentation` in
 `PATCH /api/artifacts/{id}` and the MCP
 `artifact_settings` tool): `available` (the default — today's behaviour, the
 reader menu offers "Present"), `off` (no "Present" item in the reader menu;
@@ -1758,7 +1795,8 @@ the live-data checks itself:
   cadence and daily cap a manual refresh is, and refuses while a security
   hold is on the version's data.
 
-**"Discuss in Agnes"** is the reader-menu entry point into this: every
+**"Open in Agnes chat"** is the reader-menu entry point into this (the menu's
+one chat row shows it when "Ask Agnes" is not on for the document): every
 signed-in, non-view-as reader the agent could read for (the same rule) who
 could also start a chat — chat is on for the instance and the reader holds the
 `chat` grant (the same `can_access` check the chat API gates on) — gets a
@@ -1842,10 +1880,11 @@ without the opt-in.
 Two entry points open the companion page, `<main origin>/artifacts/<share
 id>/ask` (`app.artifacts.pages.ask_page_path` — one builder, so the reader
 menu and the detail page never disagree on its shape; the share id, like
-"Discuss in Agnes", so a rotated link cuts the companion off with the link):
+"Open in Agnes chat", so a rotated link cuts the companion off with the link):
 
-- the reader menu's **"Ask Agnes"** item, offered under the same guard as
-  "Discuss in Agnes" (a signed-in, non-view-as reader the agent could read
+- the reader menu's **"Ask Agnes"** item — the menu's one chat row, which
+  replaces "Open in Agnes chat" when it applies — offered under the same guard
+  (a signed-in, non-view-as reader the agent could read
   for, who may start a chat) AND `chat_available` — in the same tab, for the
   same sandbox reason;
 - the artifact detail page's **Ask** button (header and sticky bar), under

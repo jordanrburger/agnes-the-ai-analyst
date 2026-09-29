@@ -79,6 +79,7 @@ from src.artifacts.errors import (
 from src.artifacts.export_markdown import head_source
 from src.artifacts.ids import prefixed
 from src.artifacts.queries import Manifest, validate_manifest
+from src.artifacts.reader_menu import normalize_reader_menu_hidden
 from src.artifacts.secrets import hash_secret, new_signing_key, password_active
 from src.artifacts.selectors import (
     MAX_REPLIES_PER_THREAD,
@@ -169,6 +170,7 @@ _SETTINGS_FIELDS = frozenset(
         "title",
         "status",
         "reader_menu",
+        "reader_menu_hidden",
         "instance_audience",
         "comments_open",
         "comments_visible",
@@ -183,7 +185,7 @@ _SETTINGS_FIELDS = frozenset(
         # per-artifact opt-in and the optional pinned agent.
         "chat_enabled",
         "chat_agent_id",
-        # Suggested questions for the companion chat (migration 0172,
+        # Suggested questions for the companion chat (migration 0174,
         # issue #2983): a short list an Editor writes for readers.
         "chat_suggested_questions",
     }
@@ -662,6 +664,7 @@ class ArtifactsService:
         keywords: list[str] | str | None = None,
         comments_open: bool = True,
         comments_visible: bool = True,
+        reader_menu_hidden: list[str] | str | None = None,
     ) -> dict:
         """Create an artifact and its first, ``live`` version."""
         self._check_visibility(visibility)
@@ -671,6 +674,7 @@ class ArtifactsService:
         if password is not None:
             self._require_public_for_password(visibility)
         summary, keywords = normalize_summary(summary), normalize_keywords(keywords)
+        hidden = normalize_reader_menu_hidden(reader_menu_hidden)
         built = self._build(content, title)
         # Validated BEFORE the artifact row exists: a bundle whose queries
         # do not validate must not leave a titled, empty artifact behind.
@@ -684,6 +688,7 @@ class ArtifactsService:
             comments_open=bool(comments_open),
             comments_visible=bool(comments_visible),
             reader_menu=bool(reader_menu),
+            reader_menu_hidden=hidden,
             created_by_agent_id=self._agent_id(actor),
             created_by_context=actor.get("context") if isinstance(actor, dict) else None,
             design_system_ref=design_system_ref,
@@ -924,6 +929,8 @@ class ArtifactsService:
                 patch["title"] = str(value).strip()
             elif name == "reader_menu":
                 patch["reader_menu"] = bool(value)
+            elif name == "reader_menu_hidden":
+                patch["reader_menu_hidden"] = normalize_reader_menu_hidden(value)
             elif name == "instance_audience":
                 patch["instance_audience"] = _one_of("instance_audience", value, ARTIFACT_AUDIENCES)
             elif name in ("comments_open", "comments_visible"):

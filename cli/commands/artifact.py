@@ -26,6 +26,7 @@ import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put
 from cli.query_hints import artifact_not_found_hint
+from src.artifacts.reader_menu import READER_MENU_ITEMS
 
 artifact_app = typer.Typer(help="Publish and manage self-contained HTML/Markdown artifacts", no_args_is_help=True)
 
@@ -1096,6 +1097,14 @@ def settings(
     reader_menu: bool | None = typer.Option(
         None, "--reader-menu/--no-reader-menu", help="Show the menu on the reader page"
     ),
+    reader_menu_hide: str | None = typer.Option(
+        None,
+        "--reader-menu-hide",
+        help="Comma-separated reader-menu item keys to hide, or '' to show all again. Hiding a "
+        "shortcut is discoverability only: it does NOT restrict access — /versions, "
+        "/export/markdown and /review stay reachable by URL for anyone the artifact's own "
+        f"grants admit. Keys: {', '.join(READER_MENU_ITEMS)}",
+    ),
     readership: bool | None = typer.Option(
         None, "--readership/--no-readership", help="Record who opens the artifact (see `artifact reads`)"
     ),
@@ -1177,6 +1186,11 @@ def settings(
         )
         if v is not None
     }
+    if reader_menu_hide is not None:
+        # '' clears back to the full menu (sent as an explicit empty list);
+        # any other value is split on commas — the server does the actual
+        # validation (unknown key -> 422 invalid_reader_menu_item).
+        fields["reader_menu_hidden"] = [p.strip() for p in reader_menu_hide.split(",") if p.strip()]
     if remind_editors is not None:
         fields["expiry_remind_editors"] = remind_editors
     if chat is not None:
@@ -1241,6 +1255,7 @@ def settings(
         "comments_open",
         "comments_visible",
         "reader_menu",
+        "reader_menu_hidden",
         "readership_enabled",
         "presentation",
         "has_password",

@@ -121,7 +121,7 @@ class ArtifactOut(ArtifactReaderUrls):
     chat_available: bool | None = None
     chat_agent_id: str | None = None
     chat_agent_name: str | None = None
-    # The Editor's suggested questions (migration 0172, issue #2983): a list
+    # The Editor's suggested questions (migration 0174, issue #2983): a list
     # (possibly empty) for every reader — the Ask page and a Discuss
     # conversation offer them as one-click chips.
     chat_suggested_questions: list[str] | None = None
@@ -131,6 +131,7 @@ class ArtifactOut(ArtifactReaderUrls):
     comments_open: bool | None = None
     comments_visible: bool | None = None
     reader_menu: bool | None = None
+    reader_menu_hidden: list[str] | None = None
     design_system_ref: str | None = None
     data_mode: str | None = None
     data_identity_user_id: str | None = None

@@ -36,7 +36,8 @@ from src.artifacts.grants import GrantDiff
 _PUB_COLS = (
     "id, share_id, owner_user_id, created_by_agent_id, created_by_context, title, visibility, instance_audience, "
     "password_hash, password_epoch, status, trashed_at, head_mode, head_version, next_version, comments_open, "
-    "comments_visible, reader_menu, design_system_ref, data_mode, data_identity_user_id, refresh_min_interval_s, "
+    "comments_visible, reader_menu, reader_menu_hidden, design_system_ref, data_mode, data_identity_user_id, "
+    "refresh_min_interval_s, "
     "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, expires_at, "
     "presentation, expiry_reminder_days, expiry_remind_editors, expiry_reminder_agent_id, expiry_revision, "
     "chat_enabled, chat_agent_id, chat_suggested_questions, created_at, updated_at"
@@ -76,6 +77,7 @@ _SETTINGS_WHITELIST = frozenset(
         "comments_open",
         "comments_visible",
         "reader_menu",
+        "reader_menu_hidden",
         "visibility",
         "instance_audience",
         "design_system_ref",
@@ -103,7 +105,7 @@ _SETTINGS_WHITELIST = frozenset(
         # until the reader-side surfaces ship.
         "chat_enabled",
         "chat_agent_id",
-        # Suggested questions (migration 0172): a JSON list the service has
+        # Suggested questions (migration 0174): a JSON list the service has
         # already normalised (bounded, trimmed, deduped) or ``None`` to clear.
         "chat_suggested_questions",
     }
@@ -170,7 +172,7 @@ _USER_LEVEL_RANK = {"read": 1, "contribute": 2, "manage": 3}
 
 #: Settings columns stored as jsonb: written through ``CAST(... AS jsonb)``
 #: and decoded on read (the driver may hand jsonb back as text).
-_JSON_SETTINGS = ("chat_suggested_questions",)
+_JSON_SETTINGS = ("chat_suggested_questions", "reader_menu_hidden")
 
 
 def _settings_update(fields: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
@@ -188,12 +190,14 @@ def _settings_update(fields: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
         raise ValueError(f"not a settings field: {sorted(unknown)}")
     params = dict(fields)
     assignments = [f"{name} = :{name}" for name in fields if name not in _JSON_SETTINGS]
-    # A jsonb column takes its value through a CAST of the serialised text,
-    # the way every other jsonb write in this module does.
+    # A Python list bound straight to a jsonb column is not adapted by the
+    # driver: encode it and CAST, same as ``created_by_context`` on insert.
+    # ``None`` (clearing the suggested questions) stays a NULL.
     for name in _JSON_SETTINGS:
         if name in fields:
+            value = fields[name]
             assignments.append(f"{name} = CAST(:{name} AS jsonb)")
-            params[name] = _json(fields[name])
+            params[name] = _json(None if value is None else list(value))
     # Setting AND clearing a password must invalidate every unlock cookie
     # already issued, so the epoch moves on both.
     if "password_hash" in fields:
@@ -238,6 +242,8 @@ def _row(mapping: Any) -> dict[str, Any] | None:
     ctx = row.get("created_by_context")
     if isinstance(ctx, str):
         row["created_by_context"] = json.loads(ctx)
+    if "reader_menu_hidden" in row:
+        row["reader_menu_hidden"] = _keywords(row["reader_menu_hidden"])
     questions = row.get("chat_suggested_questions")
     if isinstance(questions, str):
         row["chat_suggested_questions"] = json.loads(questions)
@@ -289,6 +295,7 @@ class ArtifactsPgRepository:
         comments_open: bool = True,
         comments_visible: bool = True,
         reader_menu: bool,
+        reader_menu_hidden: list[str] | None = None,
         created_by_agent_id: str | None = None,
         created_by_context: dict[str, Any] | None = None,
         design_system_ref: str | None = None,
@@ -307,9 +314,10 @@ class ArtifactsPgRepository:
                     INSERT INTO artifacts
                       (id, share_id, owner_user_id, created_by_agent_id, created_by_context, title,
                        visibility, instance_audience, comments_open, comments_visible, reader_menu,
-                       design_system_ref)
+                       reader_menu_hidden, design_system_ref)
                     VALUES
-                      (:id, :id, :owner, :agent, CAST(:ctx AS jsonb), :title, :vis, :aud, :avm, :cm, :rm, :ds)
+                      (:id, :id, :owner, :agent, CAST(:ctx AS jsonb), :title, :vis, :aud, :avm, :cm, :rm,
+                       CAST(:rmh AS jsonb), :ds)
                     """
                 ),
                 {
@@ -323,6 +331,7 @@ class ArtifactsPgRepository:
                     "avm": bool(comments_open),
                     "cm": bool(comments_visible),
                     "rm": reader_menu,
+                    "rmh": _json(list(reader_menu_hidden or [])),
                     "ds": design_system_ref,
                 },
             )

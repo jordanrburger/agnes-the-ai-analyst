@@ -1087,6 +1087,22 @@ _ROUTE_CASES = [
     (
         "artifact_settings",
         (REF,),
+        {"reader_menu_hidden": ["markdown", "versions"]},
+        "patch",
+        "/api/artifacts/P1",
+        {"reader_menu_hidden": ["markdown", "versions"]},
+    ),
+    (
+        "artifact_settings",
+        (REF,),
+        {"reader_menu_hidden": []},
+        "patch",
+        "/api/artifacts/P1",
+        {"reader_menu_hidden": []},
+    ),
+    (
+        "artifact_settings",
+        (REF,),
         {
             "comments_open": False,
             "comments_visible": True,

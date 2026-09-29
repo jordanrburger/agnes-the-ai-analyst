@@ -7026,7 +7026,7 @@ def register_foundation_tools(
 
         Returns ``{"id", "share_id", "title", "status", "visibility",
         "head_version", "comments_open", "comments_visible",
-        "reader_menu", "url", "raw_url", "meta_url", "versions_url",
+        "reader_menu", "reader_menu_hidden", "url", "raw_url", "meta_url", "versions_url",
         "review_url", "head_summary", "head_keywords", ...}``. ``status`` is the DOCUMENT's ``"draft"`` /
         ``"final"`` / ``"trashed"`` — read it before calling
         ``artifact_update``/``artifact_comment``, both of which 409 once
@@ -8259,6 +8259,7 @@ def register_foundation_tools(
         comments_open: bool | None = None,
         comments_visible: bool | None = None,
         reader_menu: bool | None = None,
+        reader_menu_hidden: list[str] | None = None,
         readership_enabled: bool | None = None,
         presentation: str | None = None,
         expires_at: str | None = None,
@@ -8292,6 +8293,16 @@ def register_foundation_tools(
                                    it" — off: each person sees only their own,
                                    Editors see all.
             reader_menu:          Show the reader-host menu on the page.
+            reader_menu_hidden:   Item keys to hide from the reader menu, e.g.
+                                   ``["versions", "markdown"]`` — ``[]`` shows
+                                   everything again. Hiding a shortcut is
+                                   discoverability only: it does NOT restrict
+                                   access — ``/versions``, ``/export/markdown``
+                                   and ``/review`` stay reachable by URL for
+                                   anyone the artifact's own grants admit. Keys:
+                                   ``copy_link``, ``comment``, ``present``,
+                                   ``versions``, ``markdown``, ``chat``,
+                                   ``copy_for_ai``, ``about``.
             readership_enabled:   Record who opens the artifact (``artifact_reads``).
             presentation:         ``"off"`` (no "Present" item in the reader menu; the
                                    ``#present`` link still works) | ``"available"``
@@ -8350,6 +8361,7 @@ def register_foundation_tools(
                 "comments_open": comments_open,
                 "comments_visible": comments_visible,
                 "reader_menu": reader_menu,
+                "reader_menu_hidden": reader_menu_hidden,
                 "readership_enabled": readership_enabled,
                 "presentation": presentation,
                 "expiry_remind_editors": expiry_remind_editors,
