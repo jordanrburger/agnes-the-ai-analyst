@@ -2580,6 +2580,13 @@ function renderAnswerMarkdown(content) {
   return renderMarkdownSafe(stripNextActionsFence(stripSourcesFence(content)));
 }
 
+/** The answer text `renderAnswerMarkdown` actually paints: the same two
+ *  trailers removed in the same order. What the first-token journey tests for readable text, so a turn
+ *  that is only a fence never counts as an answer the reader saw. */
+function _answerDisplayText(content) {
+  return stripNextActionsFence(stripSourcesFence(content));
+}
+
 // ---------- Copy transcript ----------------------------------------------
 // A chat session is private to its owner and live co-drive participants by
 // design: GET /api/chat/sessions/{id}/messages 404s for anyone else, admins
@@ -7587,7 +7594,7 @@ function _renderStreamingMarkdown() {
   // not the token frame's arrival, which can sit behind the throttle or a
   // withheld trailer. Bound to the socket the submit went down, so a paint
   // from a conversation switched to meanwhile is never taken for it.
-  _journeyMark("chat_first_token", ws, visible);
+  _journeyMark("chat_first_token", ws, _answerDisplayText(visible));
   // The chips do not have to wait for the turn to end. The trailer streams
   // inside THIS answer, so the moment its closing fence arrives the buttons
   // are already knowable — and what sits between that moment and the
@@ -7637,6 +7644,9 @@ function _flushStreamingTail() {
   } catch (_e) {
     currentAssistantBody.textContent = currentAssistantText;
   }
+  // A seal (a tool frame arriving before the painter's tick) paints the
+  // first text HERE, not in the painter — the mark is idempotent across both.
+  _journeyMark("chat_first_token", ws, _answerDisplayText(currentAssistantText));
 }
 
 /** Close out a streamed bubble that never got its assistant_message — flush
@@ -7742,7 +7752,7 @@ function finalizeAssistantMessage(frame) {
   const content = (frame && frame.content) || _turnSealedText + currentAssistantText;
   // A turn short enough to finish before the painter's first tick paints its
   // first text HERE; no-op when a streamed tick already marked it.
-  _journeyMark("chat_first_token", ws, content);
+  _journeyMark("chat_first_token", ws, _answerDisplayText(content));
   // Which text this bubble paints depends on whether the turn was SEGMENTED
   // (#1504 — an inline block sealed at least one earlier bubble).
   //
