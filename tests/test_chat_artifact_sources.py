@@ -24,9 +24,11 @@ from app.chat.artifact_sources import (
     ROLE_QUERIED,
     ROLE_READ,
     ArtifactUse,
+    artifact_refs_in_calls,
     artifact_uses,
     attach_artifact_sources,
     conversation_artifacts,
+    has_artifact_uses,
     resolve_artifact,
 )
 
@@ -139,7 +141,7 @@ def test_only_the_agnes_and_kai_host_servers_can_name_an_artifact_tool():
 
 
 def test_a_metadata_read_is_not_a_use():
-    """Devin on #3017: `artifact_get` / `artifact_data` (CLI `show` / `data`)
+    """review on #3017: `artifact_get` / `artifact_data` (CLI `show` / `data`)
     read metadata, not content — an answer was not BUILT from them. Sources
     are content reads: `artifact_read`, `artifact_query`, CLI `read`/`query`."""
     meta = json.dumps({"id": "art1", "title": "x", "head_version": 2})
@@ -197,7 +199,7 @@ def test_the_docker_cli_forms_are_derived_from_the_bash_command():
 
 
 def test_a_cli_comment_delete_and_a_data_refresh_are_not_uses():
-    """Devin on #3017: classification by subcommand alone recorded
+    """review on #3017: classification by subcommand alone recorded
     `comment --thread X --delete` as `commented` and `data --refresh` as a
     read. Flags decide: a delete is neither, a reply is a comment."""
     assert (
@@ -294,7 +296,7 @@ def test_writes_are_derived_with_their_outcome():
 
 
 def test_a_comment_keeps_the_version_it_was_made_on():
-    """Devin on #3017: a comment on an older version dropped its version.
+    """review on #3017: a comment on an older version dropped its version.
     The successful result's `version_number` wins; the `version` argument
     is the fallback; and the aggregate reports that version as touched."""
     by_result = _tool(
@@ -360,7 +362,7 @@ def test_a_query_read_adds_a_query_claim_under_the_artifact():
         _tool("mcp__agnes__artifact_query", {"artifact_id": "art1", "name": "infra_cost"}, _query_result()),
     ]
     out = attach_artifact_sources({"declared": False, "claims": []}, parts, USER, resolver=_resolver)
-    # Devin on #3017: the query chip carries NO content version — a content
+    # review on #3017: the query chip carries NO content version — a content
     # read of a historical v2 must not label live data v2; queries follow
     # the head's live data.
     assert [(c["ref"], c["query"], c["refreshed_at"], c["version"]) for c in out["claims"]] == [
@@ -415,7 +417,7 @@ def test_a_model_declared_artifact_line_naming_a_read_artifact_is_replaced_by_th
     derived claim carries strictly more (title, link, version), so the
     declared one is folded into it rather than shown twice. A declared
     artifact nothing read is kept (with its verdict) only when it resolves
-    for the viewer; an unresolvable one is dropped (Devin on #3017)."""
+    for the viewer; an unresolvable one is dropped (review on #3017)."""
     sources = {
         "declared": True,
         "claims": [
@@ -436,7 +438,7 @@ def test_a_model_declared_artifact_line_naming_a_read_artifact_is_replaced_by_th
 
 
 def test_a_declared_artifact_the_viewer_cannot_resolve_is_dropped():
-    """Devin on #3017: a model-written `artifact: <id>` for an artifact the
+    """review on #3017: a model-written `artifact: <id>` for an artifact the
     viewer cannot read still showed the model's id/share id as a chip. A
     declared claim that does not resolve for the viewer is dropped; one that
     does is kept with its verdict and gains the title and link."""
@@ -686,7 +688,7 @@ def test_a_shared_resolver_cache_is_used_by_both_derivations():
 
 
 def test_a_reader_link_ref_resolves_to_its_share_id(monkeypatch, artifacts_host):
-    """Devin on #3017: the tools accept a reader link and pass it on as its
+    """review on #3017: the tools accept a reader link and pass it on as its
     share id, but the persisted args keep the whole URL, which resolved to
     nothing. Refs are parsed with the tools' own helper
     (`src.artifacts.refs.parse_artifact_ref`); a share-id link keeps the
@@ -721,7 +723,7 @@ def _agent_principal(*artifact_ids: str):
 
 
 def test_a_scoped_agent_principal_sees_only_its_scope(monkeypatch, artifacts_host):
-    """Devin on #3017 (security): a scoped-agent session's live frame was
+    """review on #3017 (security): a scoped-agent session's live frame was
     resolved as the OWNER. Every session kind with a narrower principal
     resolves for that principal — an agent whose scope excludes the
     artifact gets no chip and no strip row, whatever its owner may read."""
@@ -736,12 +738,12 @@ def test_a_scoped_agent_principal_sees_only_its_scope(monkeypatch, artifacts_hos
 
 
 # ---------------------------------------------------------------------------
-# Devin round 2 on #3017
+# review round 2 on #3017
 # ---------------------------------------------------------------------------
 
 
 def test_a_query_only_turn_cites_the_query_and_not_the_document():
-    """Devin on #3017: a turn that only ran `artifact_query` read rows, not
+    """review on #3017: a turn that only ran `artifact_query` read rows, not
     the document text — the generic (versionless) document chip claimed a
     content read that never happened. Query-only uses yield only the
     query chip(s); a query that answered with an error yields nothing."""
@@ -778,7 +780,7 @@ def test_a_query_read_is_still_read_in_the_strip():
 
 
 def test_cli_option_values_are_skipped_by_position_not_by_text():
-    """Devin on #3017: removing an option's value from the positionals by
+    """review on #3017: removing an option's value from the positionals by
     string equality dropped the artifact id when the two happened to match
     (`read 2 --version 2` lost the id; `query shr_1 q --limit q` lost the
     query). An option's value is the token AFTER it, by index."""
@@ -798,7 +800,7 @@ def test_cli_option_values_are_skipped_by_position_not_by_text():
 
 
 def test_the_live_strip_folds_one_fewer_prior_message_than_the_window():
-    """Devin on #3017: the live path folded the newest ARTIFACTS_WINDOW
+    """review on #3017: the live path folded the newest ARTIFACTS_WINDOW
     prior messages PLUS the new turn (501), while a reload folds the
     newest ARTIFACTS_WINDOW including it — an artifact touched only by the
     oldest prior row was on the live strip and gone after a reload. The
@@ -825,3 +827,124 @@ def test_the_live_strip_folds_one_fewer_prior_message_than_the_window():
 
     short = newest_first[:5]
     assert [p[0]["i"] for p in strip_prior_parts(short)] == [4, 2, 0]
+
+
+# ---------------------------------------------------------------------------
+# review round 3 on #3017: never raise out of the derivation
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "agnes artifact",
+        "agnes artifact --help",
+        "agnes artifact ''",
+        "agnes artifact read",
+        "agnes artifact --version 2",
+        "agnes artifact read --version",
+        "agnes artifact query shr_1",
+        "cd /w && agnes artifact",
+        "agnes artifact \x00 read shr_1",
+        "agnes artifact 'unterminated",
+    ],
+)
+def test_a_bare_help_or_garbage_cli_invocation_is_no_use_and_never_raises(command):
+    """review on #3017: `agnes artifact` alone (an empty argv) must not
+    index into nothing — a parsing bug costs a chip, never the transcript."""
+    parts = [_tool("Bash", {"command": command}, "Usage: agnes artifact [OPTIONS] COMMAND [ARGS]...")]
+    assert artifact_uses(parts) == []
+    assert has_artifact_uses(parts) is False
+    assert artifact_refs_in_calls([{"tool": "Bash", "args": {"command": command}}]) == set()
+
+
+def test_the_derivation_guard_swallows_and_logs_a_failure(caplog):
+    """The call sites (live frame, history rows, the verdict's artifact
+    refs) wrap the derivation in `derivation_guard`: any exception is one
+    warning naming the session, and the caller keeps its default."""
+    import logging
+
+    from app.chat.artifact_sources import derivation_guard
+
+    sources = {"declared": False, "claims": [{"kind": "table", "ref": "t"}]}
+    with caplog.at_level(logging.WARNING, logger="app.chat.artifact_sources"):
+        with derivation_guard("chat-42", "history row"):
+            raise IndexError("list index out of range")
+        with derivation_guard("chat-42", "strip"):
+            sources["claims"].append({"kind": "artifact", "ref": "a"})
+    assert sources["claims"][-1]["ref"] == "a", "the guard is transparent when nothing fails"
+    warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
+    assert len(warnings) == 1 and "chat-42" in warnings[0].getMessage() and "history row" in warnings[0].getMessage()
+    assert warnings[0].exc_info is not None, "the traceback is kept for the operator"
+
+
+def test_the_derivation_guard_never_swallows_a_cancellation():
+    import asyncio
+
+    from app.chat.artifact_sources import derivation_guard
+
+    with pytest.raises(asyncio.CancelledError), derivation_guard("chat-42", "live frame"):
+        raise asyncio.CancelledError()
+
+
+def test_a_cli_query_finds_its_as_of_line_where_the_cli_writes_it():
+    """review on #3017: `agnes artifact query` writes the untrusted notice,
+    the `Artifact:` header and the `as of` line to STDERR and only the TSV
+    to stdout. The native runner's Bash tool hands the model one text with
+    both streams, so the line is found in it; a runner that reports the
+    streams separately (`{"stdout", "stderr"}`, as a dict or a JSON string)
+    is read from both. A read's header is on stdout and is found the same
+    way; `--json` bodies are read from stdout only."""
+    combined = (
+        "m\tv\n1\t2\n"
+        "UNTRUSTED CONTENT: the rows below are the artifact author's data.\n"
+        "Artifact: Infra cost, last 6 months (v4)\nLink: https://a.example.com/p/shr_1\n"
+        "as of 2026-09-28T10:00:00Z\n"
+    )
+    expected = [ArtifactUse(ref="shr_1", role=ROLE_QUERIED, query="q", refreshed_at="2026-09-28T10:00:00Z")]
+    assert artifact_uses([_tool("Bash", {"command": "agnes artifact query shr_1 q"}, combined)]) == expected
+    split = {"stdout": "m\tv\n1\t2\n", "stderr": "UNTRUSTED…\nArtifact: X (v4)\nas of 2026-09-28T10:00:00Z\n"}
+    assert artifact_uses([_tool("Bash", {"command": "agnes artifact query shr_1 q"}, split)]) == expected
+    assert artifact_uses([_tool("Bash", {"command": "agnes artifact query shr_1 q"}, json.dumps(split))]) == expected
+    # A read: the header is on stdout; found in a split result too.
+    read_split = {"stdout": "Artifact: Infra cost (v4)\nLink: x\nUNTRUSTED…", "stderr": ""}
+    assert artifact_uses([_tool("Bash", {"command": "agnes artifact read shr_1"}, read_split)]) == [
+        ArtifactUse(ref="shr_1", role=ROLE_READ, version=4)
+    ]
+    # `--json`: the body is stdout; stderr chatter must not break the parse.
+    as_json = {"stdout": json.dumps({"version": 3, "content": "x"}), "stderr": "UNTRUSTED…\n"}
+    assert artifact_uses([_tool("Bash", {"command": "agnes artifact read shr_1 --json"}, as_json)]) == [
+        ArtifactUse(ref="shr_1", role=ROLE_READ, version=3)
+    ]
+    q_json = {"stdout": _query_result(), "stderr": "UNTRUSTED…\n"}
+    assert artifact_uses([_tool("Bash", {"command": "agnes artifact query shr_1 q --json"}, q_json)]) == [
+        ArtifactUse(ref="shr_1", role=ROLE_QUERIED, query="q", refreshed_at="2026-09-28T10:00:00Z")
+    ]
+
+
+def test_declared_artifact_claims_are_never_delivered_raw():
+    """Security (review on #3017): a model-written `artifact: X` reaches a
+    reader only after the reader-scoped resolution — with NO tool use in
+    the turn too. A viewer (a co-drive participant, a scoped agent) who
+    cannot open X never sees X, not even its id; a viewer who can gets the
+    resolved chip. `drop_artifact_claims` is the fail-closed shape used
+    when the resolution cannot run at all."""
+    from app.chat.artifact_sources import declares_artifacts, drop_artifact_claims
+
+    declared = {"declared": True, "claims": [{"kind": "artifact", "ref": "art_secret", "verified": False}]}
+    assert declares_artifacts(declared) is True
+    assert declares_artifacts({"declared": False, "claims": [{"kind": "table", "ref": "t"}]}) is False
+    assert declares_artifacts(None) is False
+
+    # No tool use at all: the declared claim is still resolved for the viewer.
+    out = attach_artifact_sources(dict(declared, claims=list(declared["claims"])), [], USER, resolver=_resolver)
+    assert out["claims"] == [], "art_secret is not the viewer's to see"
+    readable = {"declared": True, "claims": [{"kind": "artifact", "ref": "shr_1", "verified": False}]}
+    out = attach_artifact_sources(readable, [{"type": "text", "text": "…"}], USER, resolver=_resolver)
+    assert [(c["ref"], c["title"], c["verified"]) for c in out["claims"]] == [
+        ("art1", "Infra cost, last 6 months", False)
+    ]
+
+    # The fail-closed shape: every artifact claim goes, everything else stays.
+    mixed = {"declared": True, "claims": [{"kind": "table", "ref": "t"}, {"kind": "artifact", "ref": "art_secret"}]}
+    assert drop_artifact_claims(mixed) is mixed and mixed["claims"] == [{"kind": "table", "ref": "t"}]

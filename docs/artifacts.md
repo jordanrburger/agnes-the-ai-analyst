@@ -1850,7 +1850,21 @@ when the document text WAS read — a query-only turn gets query chips
 alone, since it read rows, not the document (in the strip both count as
 `read`). The live path folds the newest `ARTIFACTS_WINDOW - 1` prior
 messages plus the frame, the reload the newest `ARTIFACTS_WINDOW`
-including that turn — one constant, the same rows. In
+including that turn — one constant, the same rows. Two rules hold on both
+paths whether or not the turn ran an artifact tool: a model-declared
+`artifact:` claim is NEVER delivered raw — it reaches a reader only through
+the reader-scoped resolution (a turn with declared claims and no tool use
+is resolved too; an unresolvable session identity drops them) — and the
+strip is always stamped, `[]` included, so the client clears it when the
+last use leaves the window exactly as a reload would show. The derivation
+is fail-soft (`derivation_guard`): a parsing failure is one warning naming
+the session, that frame or row loses its artifact chips (and its declared
+`artifact:` claims — never raw), and the answer and the transcript are
+delivered. The CLI writes a query's notice, `Artifact:` header and `as of`
+line to stderr; the native runner's Bash tool hands the model both streams
+as one text, and a runner that reports `{stdout, stderr}` apart is read
+from both (a `--json` body from stdout). Without a configured reader host
+`url` is null, and the personas then cite `title (vN)` as text. In
 `/chat` the chip shows the title (text, never markup) linked to the reader
 host, and a bare artifact id the model wrote in inline code is turned into
 the same titled link when — and only when — it is one of that turn's
