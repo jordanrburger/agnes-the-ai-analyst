@@ -76,9 +76,13 @@ worktrees) and note it.
 
 ## Gate 3 — the tests for the behavior you changed
 
-A worktree the Claude Code harness creates under `.claude/worktrees/` has no
-`.venv` (only `scripts/dev/worktree-spawn.sh` symlinks one). Create it with the
-Setup commands in `CLAUDE.md` before running a lane. The post-edit quality hook
+A worktree the Claude Code harness creates under `.claude/worktrees/` gets the
+main checkout's `.venv` symlinked by the `SessionStart` hook
+(`scripts/dev/worktree-link-shared.sh`). If it is still missing — the main
+checkout has no `.venv` either, or the worktree predates the hook — run that
+script on the worktree, or create the venv with the Setup commands in
+`CLAUDE.md`, before running a lane. A stub `.venv` with no `bin/` (left by an
+earlier `uv run`) blocks the link: `rm -rf .venv` in the worktree first. The post-edit quality hook
 runs `ruff --fix` and format over the whole edited file, so check `git diff` for
 changes you did not make before committing.
 

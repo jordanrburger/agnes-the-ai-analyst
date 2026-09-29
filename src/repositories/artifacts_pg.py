@@ -36,7 +36,8 @@ from src.artifacts.grants import GrantDiff
 _PUB_COLS = (
     "id, share_id, owner_user_id, created_by_agent_id, created_by_context, title, visibility, instance_audience, "
     "password_hash, password_epoch, status, trashed_at, head_mode, head_version, next_version, comments_open, "
-    "comments_visible, reader_menu, design_system_ref, data_mode, data_identity_user_id, refresh_min_interval_s, "
+    "comments_visible, reader_menu, reader_menu_hidden, design_system_ref, data_mode, data_identity_user_id, "
+    "refresh_min_interval_s, "
     "remote_allowed, readership_enabled, share_generation, data_generation, public_snapshot_allowed, expires_at, "
     "presentation, expiry_reminder_days, expiry_remind_editors, expiry_reminder_agent_id, expiry_revision, "
     "chat_enabled, chat_agent_id, created_at, updated_at"
@@ -76,6 +77,7 @@ _SETTINGS_WHITELIST = frozenset(
         "comments_open",
         "comments_visible",
         "reader_menu",
+        "reader_menu_hidden",
         "visibility",
         "instance_audience",
         "design_system_ref",
@@ -178,7 +180,17 @@ def _settings_update(fields: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
     unknown = set(fields) - _SETTINGS_WHITELIST
     if unknown:
         raise ValueError(f"not a settings field: {sorted(unknown)}")
-    assignments = [f"{name} = :{name}" for name in fields]
+    params = dict(fields)
+    assignments = []
+    for name in fields:
+        if name == "reader_menu_hidden":
+            # A Python list bound straight to a jsonb column is not adapted
+            # by the driver; encode it and CAST, same as ``created_by_context``
+            # on insert.
+            assignments.append(f"{name} = CAST(:{name} AS jsonb)")
+            params[name] = _json(list(params[name]))
+        else:
+            assignments.append(f"{name} = :{name}")
     # Setting AND clearing a password must invalidate every unlock cookie
     # already issued, so the epoch moves on both.
     if "password_hash" in fields:
@@ -186,7 +198,7 @@ def _settings_update(fields: dict[str, Any]) -> tuple[Any, dict[str, Any]]:
     statement = sa.text(
         f"UPDATE artifacts SET {', '.join(assignments)}, updated_at = current_timestamp WHERE id = :__id"
     )
-    return statement, dict(fields)
+    return statement, params
 
 
 #: The head version of ``p`` — where the list reads the summary it shows and
@@ -223,6 +235,8 @@ def _row(mapping: Any) -> dict[str, Any] | None:
     ctx = row.get("created_by_context")
     if isinstance(ctx, str):
         row["created_by_context"] = json.loads(ctx)
+    if "reader_menu_hidden" in row:
+        row["reader_menu_hidden"] = _keywords(row["reader_menu_hidden"])
     return row
 
 
@@ -271,6 +285,7 @@ class ArtifactsPgRepository:
         comments_open: bool = True,
         comments_visible: bool = True,
         reader_menu: bool,
+        reader_menu_hidden: list[str] | None = None,
         created_by_agent_id: str | None = None,
         created_by_context: dict[str, Any] | None = None,
         design_system_ref: str | None = None,
@@ -289,9 +304,10 @@ class ArtifactsPgRepository:
                     INSERT INTO artifacts
                       (id, share_id, owner_user_id, created_by_agent_id, created_by_context, title,
                        visibility, instance_audience, comments_open, comments_visible, reader_menu,
-                       design_system_ref)
+                       reader_menu_hidden, design_system_ref)
                     VALUES
-                      (:id, :id, :owner, :agent, CAST(:ctx AS jsonb), :title, :vis, :aud, :avm, :cm, :rm, :ds)
+                      (:id, :id, :owner, :agent, CAST(:ctx AS jsonb), :title, :vis, :aud, :avm, :cm, :rm,
+                       CAST(:rmh AS jsonb), :ds)
                     """
                 ),
                 {
@@ -305,6 +321,7 @@ class ArtifactsPgRepository:
                     "avm": bool(comments_open),
                     "cm": bool(comments_visible),
                     "rm": reader_menu,
+                    "rmh": _json(list(reader_menu_hidden or [])),
                     "ds": design_system_ref,
                 },
             )

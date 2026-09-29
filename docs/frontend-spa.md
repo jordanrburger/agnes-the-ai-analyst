@@ -22,7 +22,7 @@ entry is still `spa: false` and React ships unflipped.
 
 | Path | What lives there |
 |---|---|
-| `web/spa-routes.json` | The route list. One entry per SPA-capable path: `path`, `spa` (flag), `title`, `chrome`, `guard`, `admin`, `stylesheets`. Read by `app/web/spa.py` at import. |
+| `web/spa-routes.json` | The route list. One entry per SPA-capable path: `path`, `spa` (flag), `title`, `chrome`, `guard`, `admin`, `stylesheets`, `section_tabs` (opt-in bool; the server resolves the section's tab strip into the bootstrap for that entry's own path). Read by `app/web/spa.py` at import. |
 | `app/web/spa.py` | Shell router: `/path` (when `spa: true`), bootstrap JSON, Vite manifest → `<script>`/`<link>` tags. |
 | `app/web/templates/spa_shell_admin.html`, `spa_shell.html` | The two shells. Never put page copy here. |
 | `web/src/routes/**` | TanStack file routes. `web/src/routeTree.gen.ts` is generated — commit it, never edit it. |
@@ -72,6 +72,81 @@ entry is still `spa: false` and React ships unflipped.
    the Jinja twin already gives); and a `seed` plus a template `path` entry in
    `web/gates/pages.json` so the gates have a concrete id to render against.
 
+## `IndexPage`: sections and facets
+
+`IndexPage` has two modes, chosen by its props (a discriminated union):
+
+- **Single list** — `query`, `search?`, `primaryAction?`, `body`. One table
+  under the page header; the pilot `/admin/knowledge-digests` is the example.
+- **Sections** — `sections`, a fragment of `<IndexSection>` elements, and no
+  `query`/`body`. Use it when one index inventories **more than one kind of
+  row** (packages and memory domains on one page). Elements rather than an
+  array of props, so each section keeps its own row type.
+
+Both modes take `notice?`, a page-level strip (a `Note` warning) rendered
+under the header, above the list(s), and `tabs?`, rendered directly after
+`PageHeader` — a `SectionTabs` fed by `sectionTabsFor(bootstrap, path)`, for a
+page whose Jinja twin includes `_admin_tabs.html`. A page below its section's
+lenses (a detail page) does not opt in: its route entry carries no
+`section_tabs`, `sectionTabsFor` returns `[]`, and `SectionTabs` renders
+nothing for an empty list, same as `_admin_tabs.html` does.
+
+An `IndexSection` is one titled list: an `.apg-sechead` head (`title`,
+`meta`, `actions`), then an `.fbar` toolbar — search, the `FacetFilter` menu
+and a "V of N <noun>" count — the `FacetChips` row, and an `IndexBody`. The
+head always renders; when the query returns no rows, `empty` replaces the
+toolbar and table, as the legacy `{% if … %}{% else %}<div class="empty-state">`
+does. Facets follow `filter_toolbar.js`: AND across facets, OR within one,
+chips collapse past three values, and a facet with no values is left out of
+the menu. A selected value the rows no longer carry (the query refreshed) stays
+among its facet's options, so its chip still opens an editor. A chip's edit button opens the menu in single-category mode
+(`.fbar-menu--single`, `data-single-cat`, the category `is-single`, focus on
+its first option), as `openCategory(key, true)` does; closing drops the mode,
+so the Filter button always opens the full menu. A category with more than
+ten options grows its own search field (`.fbar-cat__search`), which narrows the
+options and never the rows; Escape with a query clears the query rather than
+closing the menu. The menu's height is clamped to the room below its button, so
+Clear/Done stay on screen, and the Filter button takes `is-active` while any
+facet is applied. The pure logic lives in `web/src/patterns/facets.ts`.
+
+`Facet` models the legacy toolbar's basic multi-select only. Its exclusive,
+default-selection, search-spanning and toggle modes are not there yet; the
+first page that needs one adds it to `web/src/patterns/` as a pattern change.
+
+When search or facets match nothing, the body's `messages.nothingFound` fills
+a row inside the table by default. Pass `nothingFound` instead to keep the
+header row and render the message under the table, inside `.data-table-wrap`,
+as the legacy `.adp-noresults` does; it takes
+the place of `body.footer` only while it shows.
+
+A page whose legacy table has its own classes passes them through the body
+rather than restyling: `tableExtraClassName` joins `data-table`, a column's
+`col` (`className`, `width`) emits a `<colgroup>`, and `headClassName` /
+`headTitle` land on its `<th>`. The row-actions column takes the same hooks
+through `actionsColumn`; without it that column stays `num`. `IndexSection`'s own `className` joins `index-section`, for CSS keyed on the legacy wrapper (`.adp-section`).
+
+```tsx
+<IndexPage
+  header={{ title: 'Data Packages & Memory Domains' }}
+  notice={orphans > 0 && <Note tone="warn">…</Note>}
+  sections={
+    <>
+      <IndexSection<Pkg>
+        title="Data Packages"
+        actions={<a href="/admin/data-packages/new">+ New package</a>}
+        query={packages}
+        search={{ label: 'Search data packages', value, onChange, matches }}
+        facets={{ label: 'Filter data packages', list: PACKAGE_FACETS, selection, onChange: setSelection }}
+        count={{ noun: 'package' }}
+        empty={<div className="empty-state">…</div>}
+        body={{ columns, rowKey: (p) => p.id, messages }}
+      />
+      <IndexSection<Domain> title="Memory Domains" … />
+    </>
+  }
+/>
+```
+
 ## Dev loop
 
 ```bash
@@ -88,9 +163,28 @@ talked into setting. With both set the shell loads the bundle from Vite (HMR);
 with the dev server unset it serves the last `pnpm build`.
 
 Only a `spa: true` entry gets a shell handler — a `spa: false` path is still the
-Jinja page, and every entry in the repo is `spa: false` today. To see a React
-page at its own URL locally, flip its entry in your working copy and restart
-uvicorn; `web/spa-routes.json` is read once at import.
+Jinja page. `/admin/data-packages/{package_id}` is the first `spa: true` entry,
+so it renders in React at its own URL with no extra step. To preview a page whose
+entry is still `spa: false`, flip it in your working copy and restart uvicorn;
+`web/spa-routes.json` is read once at import.
+
+## Pilot scorecard
+
+What each flipped page cost, so the decision gates in the frontend plan are
+decided on measured numbers rather than estimates.
+
+| Gate | Page | Calendar days / PRs | Review rounds / findings | Tests added | axe (React vs. legacy) | SPA entry gzip |
+|---|---|---|---|---|---|---|
+| **Decision gate #2** | `/admin/data-packages/{package_id}` | 1 day (2026-09-25), 1 PR for Tasks 5–8, stacked on 2 prerequisite PRs (param routes + structural gate, `IndexPage` archetype) | 1 local `/agnes-review` round before the PR opened: 0 blocking, 1 non-blocking (a Postgres happy-path test, added), 1 nit (inherited, no action) | 56 Vitest `it` + 16 pytest functions, counted as the diff over the two prerequisite PRs merged | 5 vs. 5, the same rules on the same elements | `main` 45.13 kB + shared styles chunk 70.97 kB; the page's own lazy chunk 3.31 kB |
+| **Decision gate #2** | `/admin/data-packages` | 2 calendar days (2026-09-28–29), 1 PR for Tasks 8–9 (route + flip), stacked on the same 2 prerequisite PRs plus `FacetFilter`/`IndexSection` (#3011) and the overview API/columns module (#3013) | fill at merge | 15 Vitest `it` (route test) + 1 Playwright gate spec (`data-packages-filters.spec.ts`, filtered/nothing-found states); ~87 existing pytest assertions re-pointed to `/_legacy/admin/data-packages` | 12 vs. 12, the same rules on the same elements (baseline re-keyed by the React shell's DOM, not regressed) | `main` 44.98 kB + shared styles chunk 70.97 kB; the page's own lazy chunk 2.88 kB |
+
+The number includes building `DetailPage` once. The next single-record page
+composes it instead of building it, so it should cost less. The prerequisite
+PRs for the reference chain — #3011 (`IndexPage`/`FacetFilter` patterns),
+#3013 (data-packages overview API + feature module), #3019 (section tab
+strip) — merged in 1 day each with 11, 5 and 2 commits respectively, one
+`github-actions` auto-approval and a handful of `devin-ai-integration` /
+author review comments apiece, no blocking findings.
 
 ## Gotchas
 

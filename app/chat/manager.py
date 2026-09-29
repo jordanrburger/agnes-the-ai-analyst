@@ -31,6 +31,13 @@ from app.chat.artifact_companion import (
     is_companion_session,
 )
 from app.chat.artifact_companion import validate_session as validate_companion_session
+from app.chat.artifact_sources import (
+    ArtifactResolver,
+    attach_artifact_sources,
+    conversation_artifacts,
+    has_artifact_uses,
+    strip_prior_parts,
+)
 from app.chat.audit import hash_args, write_audit
 from app.chat.config import ChatConfig, concurrency_cap, sandbox_rails_url
 from app.chat.document_links import attach_document_urls
@@ -43,8 +50,10 @@ from app.chat.message_parts import (
 )
 from app.chat.persistence import ChatRepository
 from app.chat.profile_context import PROFILE_KV_PREFIX
+from app.chat.profiles import ARTIFACT_DISCUSS_SLUG
 from app.chat.provider import SandboxCapacityError, SandboxHandle, SandboxProvider
 from app.chat.replay import append_frame
+from app.chat.session_identity import content_principal
 from app.chat.session_status import build_status, derive_state, publish_session_status
 from app.chat.sources import verdict as sources_verdict
 from app.chat.turn_context import TurnRecord, publish_turn, read_turn, workload_for_surface
@@ -1987,8 +1996,16 @@ class ChatManager:
         profile_context: str | None = None,
         delegation_depth: int = 0,
         profile_context_json: dict | None = None,
+        keep_session_ids: set[str] | None = None,
     ) -> ChatSession:
-        """``profile_context`` is the RENDERED context text (spawn-time only,
+        """``keep_session_ids``: sessions the empty-session sweep below must
+        spare for THIS create even though they are neither live nor the
+        new row — open-in-full-chat names the companion it is copying,
+        whose runner it may just have released (an empty companion would
+        otherwise be archived under the reader by the very create that
+        copies it).
+
+        ``profile_context`` is the RENDERED context text (spawn-time only,
         shared through the KV); ``profile_context_json`` is the companion's
         durable binding, persisted on the row (0171) and authoritative over
         the former for that profile — see ``app/chat/artifact_companion.py``."""
@@ -2126,7 +2143,7 @@ class ChatManager:
                 self._repo.archive_empty_user_sessions(
                     user_email,
                     surface=Surface.WEB,
-                    exclude_ids={created.id, *open_ids},
+                    exclude_ids={created.id, *open_ids, *(keep_session_ids or ())},
                 )
             except Exception:
                 logger.exception(
@@ -4767,7 +4784,16 @@ class ChatManager:
                 # about presence, not position.
                 prior_tool_calls: list[Any] = []
                 prior_tool_results: list[Any] = []
-                for earlier_message in reversed(self._repo.list_recent_messages(live.chat_id)):
+                # Every earlier assistant turn's ordered `parts` too, for the
+                # conversation-level artifact roles below (#2983) — off the
+                # same read, no second repository call, but ONE ROW FEWER
+                # than the verdict fold: the strip's window is
+                # ARTIFACTS_WINDOW rows INCLUDING this frame, which is how a
+                # reload counts it (`_artifact_history`), so the live path
+                # takes the newest window-1 prior rows (Devin on #3017).
+                recent_messages = self._repo.list_recent_messages(live.chat_id)
+                prior_parts: list[Any] = strip_prior_parts(recent_messages)
+                for earlier_message in reversed(recent_messages):
                     extend_tool_history(earlier_message, prior_tool_calls, prior_tool_results)
                 frame["sources"] = sources_verdict(
                     frame.get("content", "") or "",
@@ -4782,10 +4808,54 @@ class ChatManager:
                 # Skipped entirely when there is no document claim to resolve
                 # (`attach_document_urls`'s own guard) and again here when the
                 # owner row is gone (a deleted account mid-session).
+                owner: dict | None = None
                 if any(c.get("kind") == "document" for c in frame["sources"].get("claims", [])):
                     owner = users_repo().get_by_email(live.user_email)
                     if owner:
                         attach_document_urls(frame["sources"], owner)
+                # The artifacts this answer was BUILT from, and what the whole
+                # conversation has done to which artifact (#2983) — both
+                # derived from the tool record, never from the model's text
+                # (see app/chat/artifact_sources.py). `has_artifact_uses` is
+                # pure, so a turn (and a conversation) that never touched an
+                # artifact pays no lookup. `artifacts` is the aggregate AS OF
+                # this message; `GET /sessions/{id}/messages` stamps the same
+                # list on the conversation's last assistant row so a reload
+                # draws the identical strip.
+                #
+                # Resolved for the SESSION'S IDENTITY, not for the owner
+                # (review on PR E, Devin on #3017): one stamped frame goes
+                # to every sink and into the replay stream, so the
+                # artifacts resolve for whatever authority this session's
+                # content is delivered under — the participants' grant
+                # INTERSECTION for a co-drive session, a scoped agent's
+                # authority for an agent session — the same answer every
+                # other content-delivery seam takes from
+                # `app.chat.session_identity.content_principal`, which
+                # returns the owner only for a plain solo session. A
+                # participant (or an agent) that cannot read artifact X
+                # never learns its title from the owner's frame. An
+                # unresolvable identity is the fail-closed `None`: nothing
+                # is stamped, and each reader's own reload (per caller)
+                # fills the chips in.
+                turn_parts = frame.get("parts")
+                subject_ref = None
+                session_row = None
+                if live.profile in (ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG):
+                    session_row = self._repo.get_session(live.chat_id)
+                    subject_ref = getattr(session_row, "profile_subject_id", None)
+                if subject_ref or has_artifact_uses(turn_parts) or any(has_artifact_uses(p) for p in prior_parts):
+                    if owner is None:
+                        owner = users_repo().get_by_email(live.user_email)
+                    if session_row is None:
+                        session_row = self._repo.get_session(live.chat_id)
+                    identity: Any = content_principal(session_row, owner) if owner else None
+                    if identity is not None:
+                        cache = ArtifactResolver(identity)
+                        attach_artifact_sources(frame["sources"], turn_parts, identity, cache=cache)
+                        frame["artifacts"] = conversation_artifacts(
+                            [*prior_parts, turn_parts], identity, subject_ref=subject_ref, cache=cache
+                        )
             # REGISTER BEFORE PUBLISH (Devin review round 3). A card becomes
             # answerable the instant the fan-out below hands it to a sink, and
             # the answer routes refuse an id this registry does not hold — so
@@ -7586,8 +7656,18 @@ class ChatManager:
         await self.harvest_session_now(chat_id)
         await self.kill(chat_id, reason=reason)
 
-    async def kill(self, chat_id: str, *, reason: str) -> None:
+    def is_live_here(self, chat_id: str) -> bool:
+        """Whether THIS process holds ``chat_id``'s runner — the one case a
+        release from here frees the session's concurrency slot."""
+        return chat_id in self._live
+
+    async def kill(self, chat_id: str, *, reason: str, revoke_preview_tokens: bool = True) -> None:
         """Tear ``chat_id`` down (or forward a control:kill to its owner).
+
+        ``revoke_preview_tokens=False`` is the narrow release a caller uses
+        when the reader is only LEAVING this session for another (open-in-
+        full-chat): the runner goes, but the reader's ``data-app-preview:*``
+        grants — minted across their chats — are left alone.
 
         Locking (wave-2F final review F2): the whole body runs under
         ``self._get_session_lock(chat_id)`` — the same per-chat_id lock
@@ -7613,7 +7693,7 @@ class ChatManager:
         holders) never call kill() while holding it.
         """
         async with self._get_session_lock(chat_id):
-            await self._kill_locked(chat_id, reason=reason)
+            await self._kill_locked(chat_id, reason=reason, revoke_preview_tokens=revoke_preview_tokens)
 
     def _persist_interrupted_message(self, live: LiveSession, *, reason: str, content: str) -> bool:
         """Persist one assistant row for a turn that did not end normally:
@@ -7744,7 +7824,7 @@ class ChatManager:
         # this session may still hold belong to a runner that is gone.
         self._publish_status(live, outcome="error", state="idle")
 
-    async def _kill_locked(self, chat_id: str, *, reason: str) -> None:
+    async def _kill_locked(self, chat_id: str, *, reason: str, revoke_preview_tokens: bool = True) -> None:
         # Spawn-time profile is no longer needed once the session is torn down;
         # drop it so the map doesn't grow unboundedly with studio usage.
         self._session_profiles.pop(chat_id, None)
@@ -7767,7 +7847,7 @@ class ChatManager:
         # real backstop (a failure here just means the window stays open a
         # little longer, never a hang or an error surfaced to the caller).
         try:
-            session_for_preview = self._repo.get_session(chat_id)
+            session_for_preview = self._repo.get_session(chat_id) if revoke_preview_tokens else None
             if session_for_preview is not None:
                 from app.api.data_apps import revoke_preview_tokens_for_user
                 from src.repositories import users_repo

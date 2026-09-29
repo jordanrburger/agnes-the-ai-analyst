@@ -2769,6 +2769,26 @@ def get_llm_calls_retention_days() -> int:
         return 0
 
 
+def get_web_journey_retention_days() -> int:
+    """How many days to keep ``web_journey_samples`` rows (client-measured
+    web-chat journey timings, #2951 phase 1) before the daily
+    ``retention-prune`` scheduler job deletes them.
+
+    Reads ``retention.web_journeys_days``. Default **90** — unlike the
+    opt-in-only knobs above, these rows carry no content and no user id (a
+    duration, a journey label, a long-task/layout-shift figure), so keeping
+    a bounded default window rather than forever is the safer default
+    without needing an admin to opt in first. Postgres-only table — on a
+    DuckDB-backed instance the pruner resolves no repo and reports nothing
+    pruned rather than raising.
+    """
+    val = get_value("retention", "web_journeys_days", default=90)
+    try:
+        return max(0, int(val))
+    except (TypeError, ValueError):
+        return 90
+
+
 def get_collections_search_max_chunks() -> int:
     """Server-side cap on how many chunks ``GET /api/collections/search`` (and
     the ``/api/knowledge/search`` chunk leg) may rank per request (#2151).

@@ -127,6 +127,7 @@ class ArtifactOut(ArtifactReaderUrls):
     comments_open: bool | None = None
     comments_visible: bool | None = None
     reader_menu: bool | None = None
+    reader_menu_hidden: list[str] | None = None
     design_system_ref: str | None = None
     data_mode: str | None = None
     data_identity_user_id: str | None = None
@@ -453,6 +454,9 @@ class ArtifactCodeReview(_Out):
 # ---------------------------------------------------------------------------
 class ArtifactContentResponse(_Out):
     artifact_id: str
+    title: str | None = Field(default=None, description="The artifact's title — author-written, untrusted text.")
+    share_id: str | None = None
+    url: str | None = Field(default=None, description="Reader link; null when no reader host is configured.")
     version: int | None = None
     representation: str
     sha256: str
@@ -470,6 +474,10 @@ class ArtifactContentResponse(_Out):
 
 
 class ArtifactQueryResult(_Out):
+    artifact_id: str | None = None
+    title: str | None = Field(default=None, description="The artifact's title — author-written, untrusted text.")
+    share_id: str | None = None
+    url: str | None = Field(default=None, description="Reader link; null when no reader host is configured.")
     name: str
     mode: str
     columns: list[Any]

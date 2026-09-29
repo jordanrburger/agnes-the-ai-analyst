@@ -2,7 +2,7 @@ import { readFileSync, readdirSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import ts from 'typescript'
 import { describe, expect, it } from 'vitest'
-import { ARCHETYPES } from './IndexPage'
+import { ARCHETYPES } from './index'
 import bespoke from './bespoke.json'
 
 const ROUTES = join(__dirname, '..', 'routes')
@@ -11,7 +11,9 @@ function routeFiles(dir = ROUTES): string[] {
   return readdirSync(dir).flatMap((name) => {
     const full = join(dir, name)
     if (statSync(full).isDirectory()) return routeFiles(full)
-    return name.endsWith('.tsx') && name !== '__root.tsx' ? [full] : []
+    return name.endsWith('.tsx') && !name.endsWith('.test.tsx') && name !== '__root.tsx'
+      ? [full]
+      : []
   })
 }
 

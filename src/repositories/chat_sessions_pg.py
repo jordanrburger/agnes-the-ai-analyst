@@ -248,6 +248,13 @@ class ChatSessionPgRepository:
         behind this query. The ordering is the belt under that — a row
         predating that rule, or written by another writer, still resolves to
         the most recent rather than an arbitrary one.
+
+        A row WITH a message outranks a newer EMPTY one: "New conversation"
+        on the companion page drops the adoption and the next Send creates
+        a fresh session, and a fresh session the server refused before its
+        first message is empty and newer — on reload the reader must get the
+        conversation they were having back, not an empty row hiding it. An
+        only-empty row is still found (there is nothing else to continue).
         """
         params: dict = {"user_email": user_email, "profile": profile, "subject": profile_subject_id}
         version_clause = ""
@@ -261,7 +268,8 @@ class ChatSessionPgRepository:
                         "SELECT * FROM chat_sessions "
                         "WHERE user_email = :user_email AND profile = :profile "
                         "AND profile_subject_id = :subject AND archived = FALSE" + version_clause + " "
-                        "ORDER BY started_at DESC, id DESC LIMIT 1"
+                        "ORDER BY EXISTS (SELECT 1 FROM chat_messages m WHERE m.session_id = chat_sessions.id) DESC, "
+                        "started_at DESC, id DESC LIMIT 1"
                     ),
                     params,
                 )

@@ -1514,7 +1514,7 @@ def _reader_may_chat(ctx: ReaderContext, request: Request) -> bool:
     return user_may_start_chat(request.app, ctx.user)
 
 
-def _menu_tail(ctx: ReaderContext, request: Request) -> bytes | None:
+def _menu_tail(ctx: ReaderContext, request: Request, number: int | None = None) -> bytes | None:
     """The reader-menu tag, when this artifact has the menu on.
 
     Appended to the RESPONSE, after the last byte. Browsers execute a trailing
@@ -1525,8 +1525,13 @@ def _menu_tail(ctx: ReaderContext, request: Request) -> bytes | None:
     With the menu off, reads are still recorded when readership is on, so the
     menu's "Reads are recorded" disclosure is appended on its own instead --
     the owner may hide the menu, not the fact that reads are tracked.
+
+    ``number`` is the version being shown (``None`` for the head route),
+    forwarded as ``version`` — the status block always names a version, and
+    reading it off ``ctx`` alone would show the head version even on a
+    numbered ``/v/{n}`` route.
     """
-    from app.instance_config import artifact_chat_enabled
+    from app.instance_config import artifact_chat_enabled, get_instance_brand_short
 
     pub = ctx.artifact
     if not pub.get("reader_menu"):
@@ -1556,6 +1561,26 @@ def _menu_tail(ctx: ReaderContext, request: Request) -> bytes | None:
             # same share-id addressing as Discuss.
             if pub.get("chat_enabled") and artifact_chat_enabled():
                 ask_url = origin + pages.ask_page_path(str(pub["share_id"]))
+    # The per-artifact deny-list (spec §8.5 v2): read tolerantly -- an
+    # unknown key (a row retired since the row was saved, or a stray value
+    # from direct DB access) is simply never matched by the menu script, not
+    # a reason to fail the whole document response.
+    from src.artifacts.reader_menu import READER_MENU_ITEMS
+
+    stored_hidden = pub.get("reader_menu_hidden") or []
+    hidden = [key for key in stored_hidden if isinstance(key, str) and key in READER_MENU_ITEMS]
+    # "Manage document": offered only to a caller who may actually manage
+    # this artifact right now -- the same ``at_least(..., "manage")`` rule
+    # the status bar's own "may_finalize" resolves through -- and never for
+    # a view-as (read-only) session, same as Discuss/Ask above.
+    manage_url: str | None = None
+    if ctx.actor is not None and not ctx.read_only:
+        from app.artifacts.access import at_least
+
+        if at_least(ctx.level, "manage"):
+            origin = main_origin()
+            if origin:
+                manage_url = origin + "/artifacts/" + quote(str(pub["id"]), safe="")
     tag = pages.reader_menu_script_tag(
         str(pub["share_id"]),
         readership_enabled=bool(pub.get("readership_enabled")),
@@ -1567,6 +1592,10 @@ def _menu_tail(ctx: ReaderContext, request: Request) -> bytes | None:
         expires_at=_iso_expiry(pub.get("expires_at")),
         discuss_url=discuss_url,
         ask_url=ask_url,
+        version=number if number is not None else pub.get("head_version"),
+        hidden=hidden,
+        manage_url=manage_url,
+        brand=get_instance_brand_short(),
     )
     return ("\n" + tag).encode("utf-8")
 
@@ -1861,7 +1890,7 @@ def _tail(ctx: ReaderContext, request: Request, number: int | None = None, *, he
     parts = [
         part
         for part in (
-            _menu_tail(ctx, request),
+            _menu_tail(ctx, request, number),
             _present_tail(ctx, head=head),
             _status_tail(ctx, number),
             _data_tail(ctx, number),

@@ -10,14 +10,15 @@ export interface PageHeaderProps {
 
 /** The shared page-header markup every Jinja page already renders — see
     app/web/static/style-custom.css `.page-header` family. `back`, when given,
-    is a plain link placed above the title, not a new class. */
+    is a plain link placed above the title, not a new class; its arrow is
+    decoration (`aria-hidden`), so the link's name is the label alone. */
 export function PageHeader({ eyebrow, title, subtitle, back, actions }: PageHeaderProps) {
   return (
     <section className="page-header page-header--plain">
       <div className="page-header__main">
         {back && (
           <a className="page-header__back" href={back.href}>
-            {back.label}
+            <span aria-hidden="true">←</span> {back.label}
           </a>
         )}
         {eyebrow && <div className="page-header__eyebrow">{eyebrow}</div>}

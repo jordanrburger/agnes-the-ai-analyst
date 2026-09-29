@@ -5124,3 +5124,182 @@ finishWizard().then(() => {{ console.log(JSON.stringify(calls)); }});
         calls = self._run("https://example.com/admin/data-sources?add=1", "keboola")
         assert calls["reload"] == 0
         assert calls["replace"] == []
+
+
+class TestSharePointTestConnectionSitesSelected:
+    """#2952: "Test connection" on a SharePoint connection whose app
+    registration holds only `Sites.Selected` showed a red failure — Graph
+    403s every site enumeration for that permission, and `testSpConn` read
+    the unscoped tree's `sharepoint_discovery_forbidden` as a broken
+    connection although the token exchange (what the test proves) had
+    succeeded. Executed for real via `node` with a stubbed `fetch`."""
+
+    @staticmethod
+    def _extract_function(tpl: str, signature: str) -> str:
+        start = tpl.index(signature)
+        depth = 0
+        started = False
+        for i in range(start, len(tpl)):
+            ch = tpl[i]
+            if ch == "{":
+                depth += 1
+                started = True
+            elif ch == "}":
+                depth -= 1
+                if started and depth == 0:
+                    return tpl[start : i + 1]
+        raise AssertionError(f"unbalanced braces extracting {signature!r}")
+
+    _FORBIDDEN = {
+        "detail": {
+            "error": "sharepoint_discovery_forbidden",
+            "message": "Graph refused to list sites (HTTP 403).",
+        }
+    }
+
+    def _run(self, *, manual_sites: list, responses: dict) -> dict:
+        """`responses` maps a URL suffix (after the connection base) to
+        `[status, json]`; returns the result element and the URLs fetched."""
+        import json
+        import subprocess
+        import tempfile
+        from pathlib import Path
+
+        tpl = _ds_page_source.page_source()
+        fns = "\n".join(
+            self._extract_function(tpl, sig)
+            for sig in (
+                "async function testSpConn(id) {",
+                "async function _testSpSitesSelected(id, base, resultEl) {",
+            )
+        )
+        script = f"""
+{fns}
+
+const resultEl = {{ className: "", textContent: "" }};
+global.document = {{ getElementById: () => resultEl }};
+function setSourceOpen() {{}}
+let _connections = [{{ id: "sp-1", config: {{ manual_sites: {json.dumps(manual_sites)} }} }}];
+const responses = {json.dumps(responses)};
+const base = "/api/admin/sharepoint/connections/sp-1";
+const fetched = [];
+global.fetch = async (url) => {{
+  fetched.push(url);
+  const [status, body] = responses[url.slice(base.length)] || [500, {{}}];
+  return {{ ok: status < 400, status, json: async () => body }};
+}};
+
+(async () => {{
+  await testSpConn("sp-1");
+  console.log(JSON.stringify({{ cls: resultEl.className, text: resultEl.textContent, fetched }}));
+}})();
+"""
+        with tempfile.NamedTemporaryFile("w", suffix=".mjs", delete=False) as f:
+            f.write(script)
+            path = f.name
+        try:
+            proc = subprocess.run(["node", path], capture_output=True, text=True)
+        finally:
+            Path(path).unlink(missing_ok=True)
+        if proc.returncode == 127:
+            pytest.skip("node unavailable")
+        assert proc.returncode == 0, proc.stdout + proc.stderr
+        return json.loads(proc.stdout)
+
+    _CERT_OK = [200, {"certificate": {"thumbprint": "abc"}}]
+    _NO_SCOPES = [200, {"items": []}]
+    _DRIVES_OK = [200, {"level": "drives", "items": []}]
+    _NOT_GRANTED = [502, {"detail": {"error": "sharepoint_site_not_granted", "message": "no grant"}}]
+
+    def _base(self, **extra):
+        return {"/certificate": self._CERT_OK, "/tree": [502, self._FORBIDDEN], "/scopes": self._NO_SCOPES, **extra}
+
+    def test_discovery_forbidden_without_saved_sites_is_a_success(self):
+        out = self._run(manual_sites=[], responses=self._base())
+        assert out["cls"] == "ds-conn-test-result show ok"
+        assert out["text"].startswith("✓ Connected — token authenticated")
+        assert "Sites.Selected" in out["text"]
+
+    def test_discovery_forbidden_probes_each_saved_site(self):
+        out = self._run(
+            manual_sites=[{"id": "host,a,b", "name": "Finance"}, {"id": "host,c,d", "name": "HR"}],
+            responses=self._base(**{
+                "/tree?site_id=host%2Ca%2Cb": self._DRIVES_OK,
+                "/tree?site_id=host%2Cc%2Cd": self._DRIVES_OK,
+            }),
+        )
+        assert out["cls"] == "ds-conn-test-result show ok"
+        assert "2 of 2 saved sites reachable" in out["text"]
+        assert len(out["fetched"]) == 5
+
+    def test_site_scopes_are_probed_too_and_deduplicated(self):
+        """Devin on #2955: a site confirmed as a scope while discovery still
+        worked is in `config.scopes`, not `manual_sites` — a revoked grant on
+        it must not pass as green. Folder/library scopes carry no site id and
+        are reported as not checked, never silently counted."""
+        out = self._run(
+            manual_sites=[{"id": "host,a,b", "name": "Finance"}],
+            responses=self._base(**{
+                "/scopes": [200, {"items": [
+                    {"source_scope_id": "host,a,b", "display_path": "Finance"},
+                    {"source_scope_id": "host,e,f", "display_path": "Legal"},
+                    {"source_scope_id": "01ABCFOLDER", "display_path": "Legal/Contracts"},
+                ]}],
+                "/tree?site_id=host%2Ca%2Cb": self._DRIVES_OK,
+                "/tree?site_id=host%2Ce%2Cf": self._NOT_GRANTED,
+            }),
+        )
+        assert out["cls"] == "ds-conn-test-result show warn"
+        assert "1 of 2 saved sites reachable" in out["text"]
+        assert "No grant on: Legal." in out["text"]
+        assert "1 folder/library scope not checked" in out["text"]
+        assert sum("site_id=host%2Ca%2Cb" in u for u in out["fetched"]) == 1
+
+    def test_an_ungranted_saved_site_is_a_warning_naming_it(self):
+        out = self._run(
+            manual_sites=[{"id": "host,a,b", "name": "Finance"}, {"id": "host,c,d", "name": "HR"}],
+            responses=self._base(**{
+                "/tree?site_id=host%2Ca%2Cb": self._DRIVES_OK,
+                "/tree?site_id=host%2Cc%2Cd": self._NOT_GRANTED,
+            }),
+        )
+        assert out["cls"] == "ds-conn-test-result show warn"
+        assert "1 of 2 saved sites reachable" in out["text"]
+        assert "HR" in out["text"] and "Finance" not in out["text"]
+
+    def test_an_outage_on_a_saved_site_fails_rather_than_warning(self):
+        """Devin on #2955: only a typed missing grant is a warning — a 429 or
+        an outage while listing a site's drives must fail the test."""
+        out = self._run(
+            manual_sites=[{"id": "host,a,b", "name": "Finance"}],
+            responses=self._base(**{
+                "/tree?site_id=host%2Ca%2Cb": [502, {"detail": {
+                    "error": "sharepoint_graph_error", "message": "HTTP 429 throttled"}}],
+            }),
+        )
+        assert out["cls"] == "ds-conn-test-result show fail"
+        assert out["text"] == "✗ Checking Finance failed: HTTP 429 throttled"
+
+    def test_unreadable_scopes_fail(self):
+        out = self._run(manual_sites=[], responses=self._base(**{"/scopes": [500, {}]}))
+        assert out["cls"] == "ds-conn-test-result show fail"
+        assert "Could not read saved scopes" in out["text"]
+
+    def test_other_tree_errors_still_fail(self):
+        out = self._run(
+            manual_sites=[],
+            responses={
+                "/certificate": self._CERT_OK,
+                "/tree": [502, {"detail": {"error": "sharepoint_graph_error", "message": "token rejected"}}],
+            },
+        )
+        assert out["cls"] == "ds-conn-test-result show fail"
+        assert out["text"] == "✗ token rejected"
+
+    def test_enumerable_tenant_is_unchanged(self):
+        out = self._run(
+            manual_sites=[],
+            responses={"/certificate": self._CERT_OK, "/tree": [200, {"level": "sites", "items": [{}, {}]}]},
+        )
+        assert out["cls"] == "ds-conn-test-result show ok"
+        assert out["text"] == "✓ Connected — 2 sites reachable"

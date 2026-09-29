@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { ConfirmAction } from './ConfirmAction'
 import { IndexPage } from './IndexPage'
 import { PageHeader } from './PageHeader'
+import { SectionTabs } from './SectionTabs'
 import type { QueryLike } from './IndexPage'
 
 interface Row {
@@ -223,5 +224,60 @@ describe('ConfirmAction', () => {
     const dialog = screen.getByRole('dialog', { name: 'Delete row?' })
     await user.click(within(dialog).getByRole('button', { name: 'Delete' }))
     expect(onConfirm).toHaveBeenCalledTimes(1)
+  })
+})
+
+describe('IndexPage with sections', () => {
+  it('renders the notice before the sections and no page toolbar', () => {
+    const { container } = render(
+      <IndexPage
+        header={{ title: 'Data Packages & Memory Domains' }}
+        notice={<div className="apg-strip">2 tables in no package</div>}
+        sections={
+          <>
+            <section className="index-section">
+              <h2>Data Packages</h2>
+            </section>
+            <section className="index-section">
+              <h2>Memory Domains</h2>
+            </section>
+          </>
+        }
+      />,
+    )
+    const notice = container.querySelector('.apg-strip')!
+    const firstSection = container.querySelector('.index-section')!
+    expect(
+      notice.compareDocumentPosition(firstSection) & Node.DOCUMENT_POSITION_FOLLOWING,
+    ).toBeTruthy()
+    expect(container.querySelector('.index-toolbar')).toBeNull()
+    expect(screen.getAllByRole('heading', { level: 2 })).toHaveLength(2)
+  })
+
+  it('stays in sections mode while sections is undefined', () => {
+    const { container } = render(
+      <IndexPage header={{ title: 'Data Packages & Memory Domains' }} sections={undefined} />,
+    )
+    expect(screen.getByRole('heading', { level: 1 })).toBeTruthy()
+    expect(container.querySelector('.data-table-wrap')).toBeNull()
+  })
+})
+
+describe('IndexPage — tabs', () => {
+  it('renders the section tab strip as the header’s next sibling', () => {
+    const TABS = [
+      { label: 'Sources', href: '/admin/data-sources', active: false, chain: true },
+      { label: 'Data packages', href: '/admin/data-packages', active: true, chain: true },
+    ]
+    const { container } = render(
+      <IndexPage
+        header={{ title: 'Data Packages & Memory Domains' }}
+        tabs={<SectionTabs items={TABS} />}
+        sections={<section className="index-section" />}
+      />,
+    )
+    const header = container.querySelector('section.page-header')!
+    const tabs = container.querySelector('.admin-tabs')!
+    expect(header.nextElementSibling).toBe(tabs)
   })
 })

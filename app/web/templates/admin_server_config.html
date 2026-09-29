@@ -873,6 +873,10 @@ const SECTION_META = {
     title: "Chat access",
     help: "Expose the cloud chat surface, whether an agent's tool calls need explicit approval, and the three per-sender limits: the daily USD spend cap (per person, resets at midnight UTC — the one an eval run or a heavy day hits first), the cumulative per-conversation token budget, and the message rate. The limits are read once at startup, so saving them takes effect after the app process restarts. Separate from the Cloud chat card below, which holds the provider keys chat needs to actually start.",
   },
+  retention: {
+    title: "Retention",
+    help: "web_journeys_days: how many days to keep web_journey_samples rows (client-measured web-chat journey timings, #2951) before the daily retention-prune sweep deletes them. Default 90; 0 keeps them forever. Read fresh by the sweep, so a save applies at the next run without a restart. The other opt-in retention windows (sync_history_days, llm_usage_days, ...) predate this section and stay instance.yaml/env-only.",
+  },
 };
 // Danger-zone sections (extra confirmation dialog before saving) — driven
 // by the server-shipped `danger_sections` field on GET
@@ -1468,7 +1472,7 @@ function renderSection(section, payload, knownForSection) {
 
 const SECTION_GROUPS = [
   { label: "General",      sections: ["instance", "data_source", "email", "theme", "features"] },
-  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "session_analysis", "sharepoint", "acl_sync", "extraction", "mcp", "studio"] },
+  { label: "Integrations", sections: ["telegram", "ai", "corporate_memory", "materialize", "guardrails", "marketplace", "connectors", "library", "access_policies", "graph", "session_analysis", "sharepoint", "acl_sync", "extraction", "mcp", "studio", "retention"] },
   // `sections: ["chat"]` alongside `bespoke` — the two aren't mutually
   // exclusive (buildSidenav()/renderAll() read them independently). "Chat
   // access" is a real registry section (SECTION_META above) that belongs in
@@ -1649,7 +1653,7 @@ function renderFeatureFlags(flags) {
             : (f.effective ? '<span style="color: #2a8c4a;">&#10003; on</span>' : '<span style="color: #888;">&#10007; off</span>')}</td>
       <td>${flagSourceBadge(f.source)}</td>
       <td>${flagEffectBadge(f.effect)}</td>
-      <td><code>${escHtml(f.env_var)}</code></td>
+      <td>${f.env_var ? `<code>${escHtml(f.env_var)}</code>` : "—"}</td>
       <td style="color: var(--text-secondary, #6b7280);">${escHtml(f.description)}</td>
     </tr>`;
   }).join("");

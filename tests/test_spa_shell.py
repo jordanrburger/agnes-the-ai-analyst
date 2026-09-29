@@ -74,6 +74,7 @@ def test_load_spa_routes_parses_and_defaults(tmp_path: Path) -> None:
         ({"path": "/x", "spa": True, "guard": 7}, "guard must be str or null"),
         ({"path": "/x", "spa": True, "stylesheets": "a.css"}, "stylesheets must be list"),
         ({"path": "/x", "spa": True, "stylesheets": [7]}, "stylesheets must be a list of str"),
+        ({"path": "/x", "spa": True, "section_tabs": "yes"}, "section_tabs must be bool"),
         ({"path": "/x", "spa": True, "stylesheet": "a.css"}, r"unknown field\(s\) \['stylesheet'\]"),
         # The field the frontend plan discusses but nothing implements: a React page that keeps
         # no Jinja twin at /_legacy<path>. Accepting the key silently would leave the twin
@@ -364,6 +365,19 @@ def test_build_bootstrap_carries_literal_siblings_for_a_param_route(monkeypatch:
     assert "literal_siblings" not in by_path["/me"]
 
 
+def test_route_entry_carries_section_tabs_only_when_opted_in() -> None:
+    index = spa.SpaRoute(path="/admin/data-packages", spa=True, section_tabs=True)
+    detail = spa.SpaRoute(path="/admin/data-packages/{package_id}", spa=True, entity="data_package")
+    boot = spa.build_bootstrap(PLAIN_USER, "tok", index, [index, detail])
+    by_path = {r["path"]: r for r in boot["routes"]}
+    tabs = by_path["/admin/data-packages"]["section_tabs"]
+    assert [t["label"] for t in tabs] == ["Sources", "Tables", "Data packages", "Semantic sources"]
+    assert [t["active"] for t in tabs] == [False, False, True, False]
+    assert [bool(t.get("chain")) for t in tabs] == [True, True, True, False]
+    # The detail page leaves the strip out on purpose (admin_package_detail.html).
+    assert "section_tabs" not in by_path["/admin/data-packages/{package_id}"]
+
+
 # ---------------------------------------------------------------- shell rendering
 
 
@@ -504,6 +518,67 @@ def test_real_app_keeps_every_literal_sibling_ahead_of_its_param_route(seeded_ap
             assert not route.path_regex.fullmatch(later_path), (
                 f"literal route {later_path!r} comes after the spa: route {path!r} that would swallow it"
             )
+
+
+def _real_package(name: str = "Shell Probe") -> str:
+    import uuid
+
+    from src.repositories import data_packages_repo
+
+    return data_packages_repo().create(
+        slug=f"shell-{uuid.uuid4().hex[:8]}",
+        name=name,
+        description="",
+        icon=None,
+        color=None,
+        created_by="test",
+    )
+
+
+class TestFlippedPackageDetailOnTheRealApp:
+    """`/admin/data-packages/{package_id}` is `spa: true`. The shell answers for an
+    id that exists and the Jinja 404 for one that does not, and the two literal
+    and deeper siblings under the same prefix keep their own handlers."""
+
+    def _get(self, seeded_app, path: str):
+        return seeded_app["client"].get(
+            path, headers={"Authorization": f"Bearer {seeded_app['admin_token']}"}, follow_redirects=False
+        )
+
+    def test_an_existing_id_serves_the_shell(self, seeded_app) -> None:
+        r = self._get(seeded_app, f"/admin/data-packages/{_real_package()}")
+        assert r.status_code == 200
+        assert '<div id="agnes-spa"></div>' in r.text
+
+    def test_a_missing_id_answers_404(self, seeded_app) -> None:
+        r = self._get(seeded_app, "/admin/data-packages/pkg_does_not_exist")
+        assert r.status_code == 404
+        assert '<div id="agnes-spa"></div>' not in r.text
+
+    def test_new_still_serves_the_builder(self, seeded_app) -> None:
+        r = self._get(seeded_app, "/admin/data-packages/new")
+        assert r.status_code == 200
+        assert '<div id="agnes-spa"></div>' not in r.text
+
+    def test_edit_still_serves_jinja(self, seeded_app) -> None:
+        r = self._get(seeded_app, f"/admin/data-packages/{_real_package()}/edit")
+        assert r.status_code == 200
+        assert '<div id="agnes-spa"></div>' not in r.text
+
+    def test_the_bootstrap_tells_the_client_new_is_not_a_package(self, seeded_app) -> None:
+        """The client router matches the template too. Without the server's literal
+        siblings in the bootstrap, a client-side transition to `/new` would render
+        package "new" instead of handing off to the builder."""
+        import json
+        import re
+
+        r = self._get(seeded_app, f"/admin/data-packages/{_real_package()}")
+        raw = re.search(r'<script id="agnes-bootstrap" type="application/json">(.*?)</script>', r.text, re.DOTALL)
+        assert raw is not None
+        routes = {e["path"]: e for e in json.loads(raw.group(1))["routes"]}
+        entry = routes["/admin/data-packages/{package_id}"]
+        assert entry["spa"] is True
+        assert "/admin/data-packages/new" in entry["literal_siblings"]
 
 
 def test_dev_server_is_ignored_outside_local_dev_mode(shell_app: TestClient, monkeypatch: pytest.MonkeyPatch) -> None:
