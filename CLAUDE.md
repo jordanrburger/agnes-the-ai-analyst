@@ -154,7 +154,9 @@ Running the app locally: [`docs/local-development.md`](docs/local-development.md
 
 1. Open it ready, not draft, once the change, its changelog fragment and your
    lane are done; ready is what starts the automated review.
-2. Arm autofix and auto-merge (`gh pr merge <N> --merge --auto`).
+2. Arm autofix and auto-merge (`gh pr merge <N> --merge --auto`); on a PR that
+   keeps an approval from an earlier head, arm auto-merge only once Devin's
+   status is on the current head.
 3. Address the review comments; a clean verdict approves an organization
    member's PR, and an outside collaborator's needs a human approval.
 4. The merge queue tests `main` + the PR and merges it; never merge `main`

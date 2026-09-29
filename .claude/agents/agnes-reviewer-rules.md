@@ -49,8 +49,11 @@ repositories (`keboola/agnes-fleet`, the infra repos) and to Linear issues are
 fine anywhere — never flag them. What must stay clean is everything the Docker
 image carries to every customer: every path `.dockerignore` does not exclude —
 code, comments, config defaults, templates, and root files such as `README.md`,
-`CLAUDE.md`, `CHANGELOG.md` and `changelog.d/` fragments. `docs/`, `dev_docs/`,
-`.claude/`, `infra/`, `tests/` and `.github/` do not ship, so the greps below skip them;
+`CLAUDE.md`, `CHANGELOG.md` and `changelog.d/` fragments, plus the three
+`docs/` paths `.dockerignore` re-includes (`docs/api-reference.md`,
+`docs/curated-marketplace-format.md`, `docs/examples/design-systems/`). The rest
+of `docs/`, and `dev_docs/`, `.claude/`, `infra/`, `tests/` and `.github/`, do
+not ship, so the greps below skip them;
 read their diff instead and flag only a secret or a real customer instance slug
 (it should read `<instance>`).
 
@@ -59,8 +62,8 @@ operator's `CLAUDE.local.md`** (gitignored, never shipped):
 
     # Both greps below scan only ADDED lines (`-U0` plus a plain-BRE `^+` filter), so a
     # PR that removes a token is not flagged for the line it deleted; and only
-    # shipped paths — the pathspec excludes every tracked path .dockerignore
-    # excludes. Keep it literal: an unquoted variable would not word-split
+    # shipped paths — the first pathspec excludes every tracked path
+    # .dockerignore excludes, the second adds back the docs it re-includes. Keep it literal: an unquoted variable would not word-split
     # under zsh.
 
     # 1. Extract the token alternation from CLAUDE.local.md if present.
@@ -72,7 +75,8 @@ operator's `CLAUDE.local.md`** (gitignored, never shipped):
     # 2. Pattern-match the added lines. This agent file, which lists the
     #    regex literal, is already outside the pathspec (.claude/ does not ship).
     if [ -n "$tokens" ]; then
-        git diff -U0 <base>...HEAD -- . ':(exclude)docs' ':(exclude)dev_docs' ':(exclude).claude' ':(exclude)infra' ':(exclude)tests' ':(exclude).github' \
+        { git diff -U0 <base>...HEAD -- . ':(exclude)docs' ':(exclude)dev_docs' ':(exclude).claude' ':(exclude)infra' ':(exclude)tests' ':(exclude).github'
+          git diff -U0 <base>...HEAD -- docs/api-reference.md docs/curated-marketplace-format.md docs/examples/design-systems; } \
             | grep '^+' | grep -v '^+++' \
             | grep -i -E "$tokens"
     fi
@@ -81,7 +85,8 @@ operator's `CLAUDE.local.md`** (gitignored, never shipped):
     #    operator's list — these are always wrong in a shipped file:
     #    cloud project IDs (`prj-…`, `gcp-…`), internal hostnames
     #    (`*.corp`, `*.internal`), specific SA emails.
-    git diff -U0 <base>...HEAD -- . ':(exclude)docs' ':(exclude)dev_docs' ':(exclude).claude' ':(exclude)infra' ':(exclude)tests' ':(exclude).github' \
+    { git diff -U0 <base>...HEAD -- . ':(exclude)docs' ':(exclude)dev_docs' ':(exclude).claude' ':(exclude)infra' ':(exclude)tests' ':(exclude).github'
+          git diff -U0 <base>...HEAD -- docs/api-reference.md docs/curated-marketplace-format.md docs/examples/design-systems; } \
         | grep '^+' | grep -v '^+++' \
         | grep -i -E 'prj-[a-z0-9-]+|gcp-[a-z0-9-]+|\.internal[: /]|\.corp[: /]|[a-z0-9._-]+\.iam\.gserviceaccount\.com'
 
