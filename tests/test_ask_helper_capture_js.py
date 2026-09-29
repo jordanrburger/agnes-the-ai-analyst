@@ -30,11 +30,7 @@ _PURE = (
     "pickMessage",
     "regionMessage",
     "echartsHitFor",
-    "safeValue",
-    "safeId",
-    "clipPathRef",
-    "attrOf",
-    "allowlistTree",
+    "captureScale",
     "wordSpans",
     "wordsInRect",
     "rankQueries",
@@ -43,16 +39,8 @@ _PURE = (
 _CAPS = r"""
 var MAX_PICK_TEXT = 2000, MAX_REGION_TEXT = 4000, MAX_QUERY = 64, MAX_KEYS = 20, MAX_KEY = 200,
     MAX_QUERIES = 10, MAX_SECTION = 200, MAX_CHART_FIELD = 200, MAX_CHART_VALUE = 64, MAX_REGION_IMAGES = 3, HIT_PX = 12;
-var IMAGE_ERRORS = ["blank", "tainted", "too_large", "failed", "external_refs"];
-var SVG_ELEMENTS = { svg: 1, g: 1, path: 1, rect: 1, circle: 1, ellipse: 1, line: 1, polyline: 1, polygon: 1,
-  text: 1, tspan: 1, title: 1, clippath: 1, defs: 1 };
-var TEXT_ELEMENTS = { text: 1, tspan: 1, title: 1 };
-var GEOMETRY_ATTRS = ["d", "points", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry", "width", "height",
-  "dx", "dy", "transform", "viewBox"];
-var STYLE_PROPS = ["fill", "stroke", "stroke-width", "stroke-dasharray", "opacity", "fill-opacity", "stroke-opacity",
-  "font-size", "font-family", "font-weight", "text-anchor", "dominant-baseline"];
-var SAFE_CALLS = { rgb: 1, rgba: 1, matrix: 1, translate: 1, scale: 1, rotate: 1 };
-var MAX_SVG_NODES = 5000, MAX_SVG_DEPTH = 64, MAX_ATTR_VALUE = 20000;
+var IMAGE_ERRORS = ["blank", "tainted", "too_large", "failed", "svg_not_captured"];
+var MAX_SIDE = 2048, MAX_PIXELS = 2048 * 2048;
 """
 
 
@@ -154,7 +142,7 @@ console.log(JSON.stringify(m));
         ("{ error: 'tainted' }", None, "tainted"),
         ("{ error: 'too_large' }", None, "too_large"),
         ("{ error: 'failed' }", None, "failed"),
-        ("{ error: 'external_refs' }", None, "external_refs"),
+        ("{ error: 'svg_not_captured' }", None, "svg_not_captured"),
         ("{ error: 'SecurityError: whatever' }", None, "failed"),
         ("null", None, None),
         ("undefined", None, None),
@@ -284,190 +272,24 @@ console.log(JSON.stringify(echartsHitFor(chart, [10, 10])));
     assert out == {"kind": "echarts"}
 
 
-_SVG_SHIM = r"""
-/* A scripted SVG tree: elements with attributes, child nodes and a computed style. */
-function el(tag, attrs, children, text, computed) {
-  const attributes = Object.keys(attrs || {}).map((k) => ({ name: k, value: attrs[k] }));
-  const node = { tagName: tag, nodeType: 1, attributes, computed: computed || {},
-    childNodes: (children || []).slice(), getAttribute(k) { const a = attributes.find((x) => x.name === k); return a ? a.value : null; } };
-  if (text) node.childNodes.push({ nodeType: 3, nodeValue: text });
-  return node;
-}
-const computedFor = (n) => ({ getPropertyValue: (p) => (n.computed && n.computed[p]) || '' });
-function flat(t) { if (!t) return null; return { tag: t.tag, attrs: t.attrs, text: t.text, children: t.children.map(flat) }; }
-"""
-
-
-def test_a_normal_bar_chart_is_rebuilt_with_computed_presentation():
-    out = _node(
-        _SVG_SHIM
-        + r"""
-const chart = el('svg', { viewBox: '0 0 600 240', 'aria-label': 'Orders', class: 'chart' }, [
-  el('title', {}, [], 'Orders by month'),
-  el('line', { class: 'axis', x1: '40', y1: '200', x2: '580', y2: '200' }, [], '', { stroke: 'rgb(51, 51, 51)', 'stroke-width': '1px' }),
-  el('g', { 'data-agnes-key': '2026-01' }, [
-    el('rect', { class: 'bar', x: '60', y: '80', width: '60', height: '120' }, [], '', { fill: 'rgb(79, 70, 229)', opacity: '1' }),
-    el('text', { x: '90', y: '220', 'text-anchor': 'middle' }, [], 'Jan', { fill: 'rgb(34, 34, 34)', 'font-size': '12px', 'font-family': 'sans-serif', 'text-anchor': 'middle' }),
-  ]),
-]);
-console.log(JSON.stringify(flat(allowlistTree(chart, computedFor))));
-"""
-    )
-    assert out["tag"] == "svg" and out["attrs"] == {"viewBox": "0 0 600 240"}
-    assert out["children"][0] == {"tag": "title", "attrs": {}, "text": "Orders by month", "children": []}
-    assert out["children"][1]["attrs"] == {
-        "x1": "40",
-        "y1": "200",
-        "x2": "580",
-        "y2": "200",
-        "stroke": "rgb(51, 51, 51)",
-        "stroke-width": "1px",
-    }
-    g = out["children"][2]
-    assert g["tag"] == "g" and g["attrs"] == {}
-    assert g["children"][0]["attrs"] == {
-        "x": "60",
-        "y": "80",
-        "width": "60",
-        "height": "120",
-        "fill": "rgb(79, 70, 229)",
-        "opacity": "1",
-    }
-    assert g["children"][1]["text"] == "Jan" and g["children"][1]["attrs"]["font-family"] == "sans-serif"
-    # No class, aria-label, data-* or style attributes survive the rebuild.
-    assert "class" not in json.dumps(out) and "data-agnes-key" not in json.dumps(out)
-
-
-@pytest.mark.parametrize(
-    "tree, gone, kept",
-    [
-        # the escaped `url()` that walks past a regex: the style attribute is never copied at all
-        (
-            "el('svg', {}, [el('rect', { x: '1', style: 'fill:u\\72l(https://evil.example/x.png)' })])",
-            ["style", "evil"],
-            ["rect"],
-        ),
-        (
-            "el('svg', {}, [el('rect', { x: '1', style: 'background:url(https://evil.example/x.png)' })])",
-            ["style", "url"],
-            ["rect"],
-        ),
-        (
-            "el('svg', {}, [el('style', {}, [], '@import url(https://fonts.example/f.css);'), el('rect', { x: '1' })])",
-            ["style", "@import"],
-            ["rect"],
-        ),
-        (
-            "el('svg', {}, [el('image', { href: 'https://hub.example.com/_static/logo.png', x: '1' }), el('rect', { x: '2' })])",
-            ["image", "href"],
-            ["rect"],
-        ),
-        (
-            "el('svg', {}, [el('use', { href: '#star' }), el('use', { 'xlink:href': 'sprites.svg#star' }), el('rect', { x: '2' })])",
-            ["use", "href"],
-            ["rect"],
-        ),
-        (
-            "el('svg', {}, [el('foreignObject', { x: '1' }, [el('rect', { x: '9' })]), el('circle', { cx: '1', cy: '1', r: '2' })])",
-            ["foreignObject", '"x":"9"'],
-            ["circle"],
-        ),
-        (
-            "el('svg', {}, [el('a', { href: 'https://x.example/' }, [el('rect', { x: '9' })])])",
-            ['"a"', "href", '"x":"9"'],
-            [],
-        ),
-        (
-            "el('svg', {}, [el('rect', { x: '1' }, [], '', { fill: 'url(https://evil.example/p.svg#g)' })])",
-            ["url", "fill"],
-            ["rect"],
-        ),
-        (
-            "el('svg', {}, [el('rect', { x: '1', fill: 'url(\"https://evil.example/p.svg#g\")' })])",
-            ["url", "fill"],
-            ["rect"],
-        ),
-        ("el('svg', {}, [el('rect', { x: '1', fill: 'u\\72l(#g)' })])", ["fill"], ["rect"]),
-        (
-            "el('svg', {}, [el('rect', { x: '1', transform: 'translate(10 20) rotate(45)' })])",
-            [],
-            ["translate(10 20) rotate(45)"],
-        ),
-        (
-            "el('svg', {}, [el('rect', { x: '1', transform: 'translate(10) calc(1)' })])",
-            ["calc", "transform"],
-            ["rect"],
-        ),
-        ("el('svg', {}, [el('rect', { x: '1', transform: 'expression(alert(1))' })])", ["expression"], ["rect"]),
-        ("el('svg', {}, [el('text', { x: '1' }, [], '<script>x</script>')])", [], ["<script>x</script>"]),
-        ("el('svg', {}, [el('rect', { x: '1', 'clip-path': 'url(#clip1)' })])", [], ["url(#clip1)"]),
-        (
-            "el('svg', {}, [el('rect', { x: '1', 'clip-path': 'url(https://x.example/c.svg#clip1)' })])",
-            ["clip-path"],
-            ["rect"],
-        ),
-        ("el('svg', {}, [el('rect', { x: '1', 'clip-path': 'url(#clip1) url(#c2)' })])", ["clip-path"], ["rect"]),
-        (
-            "el('svg', {}, [el('defs', {}, [el('clipPath', { id: 'clip1' }, [el('rect', { x: '0', width: '5', height: '5' })])])])",
-            [],
-            ["clipPath", "clip1"],
-        ),
-        (
-            "el('svg', {}, [el('defs', {}, [el('clipPath', { id: 'x\"y' }, [el('image', { href: 'https://e/x' })])])])",
-            ["image", 'x"y'],
-            ["clipPath"],
-        ),
-        (
-            "el('svg', {}, [el('rect', { x: '1', id: 'ok_1' }, [], '', { fill: 'rgba(0, 0, 0, 0.5)' })])",
-            [],
-            ["ok_1", "rgba(0, 0, 0, 0.5)"],
-        ),
-    ],
-)
-def test_the_allowlist_rebuild_keeps_nothing_that_could_name_a_resource(tree, gone, kept):
-    out = _node(_SVG_SHIM + f"console.log(JSON.stringify(flat(allowlistTree({tree}, computedFor))));")
-    text = json.dumps(out)
-    for needle in gone:
-        assert needle not in text, needle
-    for needle in kept:
-        assert needle in text, needle
-
-
-def test_the_rebuild_is_bounded_and_drops_unknown_elements_with_their_subtrees():
-    out = _node(
-        _SVG_SHIM
-        + r"""
-const many = Array.from({ length: 6000 }, (_, i) => el('rect', { x: String(i) }));
-const wide = allowlistTree(el('svg', {}, many), computedFor);
-let deep = el('rect', { x: '1' });
-for (let i = 0; i < 80; i++) deep = el('g', {}, [deep]);
-const nested = allowlistTree(el('svg', {}, [deep]), computedFor);
-function depth(t) { return t.children.length ? 1 + depth(t.children[0]) : 0; }
-const unknown = allowlistTree(el('svg', {}, [el('marker', {}, [el('rect', { x: '7' })]), el('rect', { x: '8' })]), computedFor);
-console.log(JSON.stringify({ wide: wide.children.length, deep: depth(nested), unknown: unknown.children.map((c) => c.attrs.x), notSvg: allowlistTree(el('div', {}, []), computedFor) }));
-"""
-    )
-    assert out["wide"] == 4999  # MAX_SVG_NODES including the root
-    assert out["deep"] <= 65
-    assert out["unknown"] == ["8"] and out["notSvg"] is None
-
-
-def test_safe_value_rejects_every_call_but_the_allowlisted_ones():
+def test_capture_scale_bounds_every_copy_canvas_by_side_and_by_area():
+    """No copy canvas is ever allocated above MAX_SIDE a side or MAX_PIXELS
+    in area: the copy is pre-sized to the scaled dimensions and drawImage
+    scales while drawing (the same guard the removed SVG path lacked)."""
     out = _node(
         r"""
 console.log(JSON.stringify([
-  safeValue('rgb(1, 2, 3)'), safeValue('rgba(1,2,3,.5)'), safeValue('matrix(1 0 0 1 0 0)'), safeValue('translate(1,2) scale(2)'),
-  safeValue('url(#a)'), safeValue('u\72l(#a)'), safeValue('var(--x)'), safeValue('calc(1px)'), safeValue('attr(x)'), safeValue('(1)'),
-  safeValue('a<b'), safeValue('a"b'), safeValue("a'b"), safeValue('a&b'), safeValue('a\\b'), safeValue(''), safeValue('x'.repeat(20001)),
-  safeId('ok-1.2:x'), safeId('1bad'), safeId('a b'), clipPathRef('url(#c)'), clipPathRef("url('#c')"), clipPathRef('url(#c) inset(1px)'), clipPathRef('url(c.svg#c)'),
+  captureScale(600, 320), captureScale(2048, 2048), captureScale(10000, 100), captureScale(3000, 3000),
+  captureScale(4096, 1024), captureScale(0, 10), captureScale(-5, 10), captureScale(20000, 20000),
 ]));
 """
     )
-    assert out[:4] == ["rgb(1, 2, 3)", "rgba(1,2,3,.5)", "matrix(1 0 0 1 0 0)", "translate(1,2) scale(2)"]
-    assert out[4:10] == [None] * 6
-    assert out[10:17] == [None] * 7
-    assert out[17:20] == ["ok-1.2:x", None, None]
-    assert out[20:24] == ["url(#c)", "url(#c)", None, None]
+    assert out[0] == 1 and out[1] == 1
+    assert abs(out[2] - 2048 / 10000) < 1e-9
+    assert 3000 * out[3] <= 2048 + 1e-6 and (3000 * out[3]) ** 2 <= 2048 * 2048 + 1
+    assert 4096 * out[4] <= 2048 + 1e-6 and (4096 * out[4]) * (1024 * out[4]) <= 2048 * 2048 + 1
+    assert out[5] == 0 and out[6] == 0
+    assert (20000 * out[7]) * (20000 * out[7]) <= 2048 * 2048 + 1
 
 
 def test_words_in_rect_keeps_only_intersecting_words_and_respects_the_budget():

@@ -46,6 +46,9 @@ def test_the_guide_says_what_a_chip_shows_and_how_an_image_reaches_the_model():
     )
     assert "answers figures printed in that version from the document text" in flat
     assert "too large to send" in section and "unavailable" in section
+    flat = " ".join(section.split())
+    assert "A chart drawn as an SVG (d3 and the like) is not sent as a picture" in flat
+    assert "An image that does not fit this question is sent with the next one" in flat
 
 
 def test_the_guide_promises_nothing_is_staged_without_the_readers_own_gesture():

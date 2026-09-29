@@ -1732,17 +1732,24 @@ def test_ask_helper_bounds_every_field_it_posts():
     assert "ask-error" not in js and "spike" not in js
 
 
-def test_ask_helper_makes_images_only_from_the_documents_own_pixels():
-    """The SVG path serialises a CLONE into a ``data:`` image (inside the
-    reader host's ``img-src data: blob:``) and never loads a URL; the
-    overlay is a fixed div in this frame; Escape abandons a drag."""
+def test_ask_helper_makes_images_only_from_canvases():
+    """Canvas charts capture via ``toDataURL``; an inline SVG is not
+    rasterised at all; the overlay is a fixed div in this frame; Escape
+    abandons a drag."""
     js = _code(STATIC / "ask-helper.js")
-    assert 'var url = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml);' in js
-    # The picture is REBUILT from an allowlist, never the author's markup serialised as it stands.
-    assert "new XMLSerializer().serializeToString(built)" in js
-    assert "allowlistTree(svg, function (el) { return window.getComputedStyle(el); })" in js
-    for forbidden in ("cloneNode(true)", "inlineUseTargets", "inlineSvgStyles"):
+    # An inline SVG is never rasterised here — no serialiser, no data: SVG
+    # image, no clone; it ships text + bindings and says so.
+    for forbidden in (
+        "XMLSerializer",
+        "data:image/svg+xml",
+        "cloneNode(true)",
+        "encodeSvg",
+        "allowlistTree",
+        "new Image(",
+    ):
         assert forbidden not in js, forbidden
+    assert 'return Promise.resolve({ error: "svg_not_captured" });' in js
+    assert "function captureScale(w, h)" in js and "var MAX_PIXELS = 2048 * 2048;" in js
     assert "position:fixed;inset:0;z-index:2147483647;cursor:crosshair" in js
     assert 'if (e.key === "Escape" && dragFrom) { cancelDrag(); }' in js
 

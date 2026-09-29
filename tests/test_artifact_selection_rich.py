@@ -87,6 +87,7 @@ class _Uploads:
 
     def delete_by_filename(self, owner_email, filename):
         self.deleted.append((owner_email, filename))
+        self.recorded = [r for r in self.recorded if not (r[0] == owner_email and r[2] == filename)]
 
     def visible_filenames(self, owner_email, chat_id):
         return {f for (e, c, f) in self.recorded if e == owner_email and c == chat_id}
@@ -228,11 +229,9 @@ def test_parse_accepts_an_image_only_pick_and_a_chart_only_region():
     [
         {"kind": "pick", "text": ""},
         {"kind": "pick", "text": "  ", "keys": ["DE"]},
-        {"kind": "pick", "text": "", "image_error": "blank"},
         {"kind": "pick", "text": "", "section": "Revenue"},
         {"kind": "region", "rect": {"x": 0, "y": 0, "width": 5, "height": 5}, "text": ""},
         {"kind": "region", "rect": {"x": 0, "y": 0, "width": 5, "height": 5}, "text": "", "keys": ["mrr"]},
-        {"kind": "region", "rect": {"x": 0, "y": 0, "width": 5, "height": 5}, "text": "", "image_errors": ["blank"]},
     ],
 )
 def test_a_selection_with_neither_text_nor_image_nor_binding_is_refused(raw):
@@ -912,12 +911,68 @@ def test_staged_images_are_visible_to_a_running_session_on_both_providers(world)
     ) == ([], [])
 
 
-def test_a_selection_may_report_external_refs_as_an_image_error(world):
+def test_a_selection_that_is_only_an_uncaptured_chart_is_still_a_selection(world):
+    """A region around an SVG chart with no text and no binding, or a pick
+    on one: the frame reports ``svg_not_captured`` and nothing else, and
+    that is a selection — the block says a chart was selected but not
+    captured, rather than the page and the server refusing it."""
     from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection, render_rich
 
-    g = ground_rich(USER, BINDING, parse_rich_selection(_pick(query=None, image_error="external_refs")))
-    _, payload, _ = _fenced_payload(render_rich(g, "q", image_paths=[]))
-    assert payload["image_errors"] == ["external_refs"]
+    pick = parse_rich_selection({"kind": "pick", "text": "", "image_error": "svg_not_captured"})
+    assert pick.image_errors == ("svg_not_captured",)
+    head, payload, _ = _fenced_payload(
+        render_rich(ground_rich(USER, BINDING, pick), "What is this chart?", image_paths=[])
+    )
+    assert payload["quote"] == "(chart image, not captured)" and payload["image_errors"] == ["svg_not_captured"]
+    assert "no text" in head
+    region = parse_rich_selection(
+        {
+            "kind": "region",
+            "rect": {"x": 0, "y": 0, "width": 5, "height": 5},
+            "text": "",
+            "image_errors": ["svg_not_captured", "blank"],
+        }
+    )
+    _, payload2, _ = _fenced_payload(render_rich(ground_rich(USER, BINDING, region), "q", image_paths=[]))
+    assert payload2["quote"] == "(region with 2 charts, not captured)" and payload2["image_errors"] == [
+        "svg_not_captured",
+        "blank",
+    ]
+    # The preamble tells the model an image may only arrive with the next turn.
+    assert "arrives with the next turn" in head
+
+
+def test_an_unwritable_uploads_dir_drops_every_image_and_the_question_still_goes(world, tmp_path):
+    from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection, stage_images
+
+    blocker = tmp_path / "blocker"
+    blocker.write_text("not a directory")
+    world["uploads_dir"] = blocker / "uploads"  # mkdir under a FILE fails
+    g = ground_rich(USER, BINDING, parse_rich_selection(_region(images=[_png(), _png()])))
+    staged = stage_images(g, user_email=USER["email"], chat_id="chat-1")
+    assert staged.paths == [] and staged.failed == 2
+    assert world["uploads"].recorded == []
+
+
+def test_images_a_running_session_cannot_be_given_are_withdrawn_and_reported_failed(world, monkeypatch):
+    """The question must never name a file the sandbox cannot open: when
+    the sync into the running docker session fails, the files just written
+    are taken back (file + scoping row) and counted as failed."""
+    from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection, render_rich, stage_images
+
+    (world["sessions_dir"] / "chat-1" / "uploads").mkdir(parents=True)
+
+    def _boom(*a, **k):
+        raise OSError("link failed")
+
+    monkeypatch.setattr("app.chat.workdir.WorkdirManager._sync_visible_uploads", staticmethod(_boom))
+    g = ground_rich(USER, BINDING, parse_rich_selection(_region(images=[_png(), _png()])))
+    staged = stage_images(g, user_email=USER["email"], chat_id="chat-1")
+    assert staged.paths == [] and staged.failed == 2
+    assert list(world["uploads_dir"].glob("*.png")) == []
+    assert len(world["uploads"].deleted) == 2 and world["uploads"].visible_filenames(USER["email"], "chat-1") == set()
+    _, payload, _ = _fenced_payload(render_rich(g, "q", image_paths=staged.paths, image_failures=staged.failed))
+    assert payload["image_errors"] == ["failed", "failed"] and "images" not in payload
 
 
 # ---------------------------------------------------------------------------

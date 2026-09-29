@@ -176,10 +176,12 @@ document on one side, a conversation about it on the other. On that page:
   current version's data, read on the server, never the picture. When you
   are looking at an older version, {{ brand }} is told that those numbers
   belong to the current version and answers figures printed in that
-  version from the document text. A chart that could not be captured
-  (some 3D scenes, a drawing that loads something from outside the
-  document) or that is too large to send with one question is reported as
-  unavailable, and the rest of the selection still goes.
+  version from the document text. A chart drawn as an SVG (d3 and the
+  like) is not sent as a picture — its text and its bound data go instead
+  and the chip says the image is unavailable; the same happens for a chart
+  that could not be captured (some 3D scenes) or that is too large to send
+  with one question, and the rest of the selection still goes. An image
+  that does not fit this question is sent with the next one.
 - The page brings back your latest conversation for the version you are
   viewing. **New conversation** starts a fresh one; the old one is kept as
   it is, and is the one you find again until the new one has a message.

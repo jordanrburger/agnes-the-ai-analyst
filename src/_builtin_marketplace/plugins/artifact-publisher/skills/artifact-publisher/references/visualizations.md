@@ -57,13 +57,13 @@ which is why pages with per-reader live data get an extra security review
   `preserveDrawingBuffer: true` (Three.js's default) reads back blank and
   the reader gets "image unavailable". Pass `{ preserveDrawingBuffer: true }`
   to the renderer/context when the scene is something a reader might ask
-  about. Inline SVG (d3, class-styled) captures as is; `<use>` sprites and
-  web fonts are fine (fonts render in the system fallback in the capture).
-  The capture REBUILDS an SVG from plain shapes and text with their
-  computed colours and fonts: `<image>`, `<use>`, `<foreignObject>`,
-  `<style>` rules, links and any `url(…)` reference are left out, so a
-  chart that depends on them captures without those parts. Draw bars,
-  lines and labels as `<rect>`/`<path>`/`<text>` for a faithful capture.
+  about. **Inline SVG charts are not captured as images** (d3, ECharts'
+  `renderer: 'svg'`, hand-drawn SVG): the reader's question carries their
+  text and their binding, and the chip says "image unavailable". For a
+  chart the reader may want to show to Agnes, use a canvas renderer
+  — Chart.js, or ECharts' default `renderer: 'canvas'` — or bind the SVG
+  to its query (`data-agnes-query`) so the numbers ride even without a
+  picture.
 - **Verify after publishing.** Open the published link and confirm the
   visualization rendered with no CSP error in the browser console — a wrong
   `/_static/` name or a stray `https://` URL fails silently for the author

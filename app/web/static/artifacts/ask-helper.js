@@ -55,22 +55,12 @@
  *
  * Images are made here because only this frame can read its own canvases:
  * a `<canvas>` via `toDataURL` (shrunk until the PNG fits MAX_IMAGE_BYTES),
- * an `<svg>` by REBUILDING it from an allowlist of shapes and text with
- * their computed presentation (see the SVG allowlist below — `<use>`,
- * `<image>`, `<style>` and every reference are left out, so a sprite-based
- * chart is captured WITHOUT its reused shapes) on the nearest painted
- * ancestor's background as a ground, into a `data:` image drawn on a
- * canvas. All of it stays inside the reader host's own CSP
+ * never an inline `<svg>` — an SVG chart ships its text and its binding
+ * only and is reported as `image_error: "svg_not_captured"` (rasterising
+ * author SVG is not done here at all). All of it stays inside the reader host's own CSP
  * (`img-src data: blob:`); nothing is fetched. A WebGL canvas drawn without
  * `preserveDrawingBuffer` reads back fully transparent, which is reported
- * as `image_error: "blank"` rather than sent as an empty rectangle; an SVG
- * that references anything outside the document (an `href` that is not a
- * fragment or a `data:` URI, a `url(...)` in an attribute or a `<style>`,
- * an `@import`) cannot survive the capture: the picture is REBUILT from an
- * allowlist of elements and attributes (values from the computed style,
- * rejected if they carry any call but rgb/rgba/matrix/translate/scale/
- * rotate) — no style, href, use, image or foreignObject at all — so the
- * standalone image can name nothing for the rasteriser to fetch.
+ * as `image_error: "blank"` rather than sent as an empty rectangle.
  *
  * Data binding: an element carrying `data-agnes-query="<name>"` (optionally
  * `data-agnes-key="<row key>"`) declares which live query fed it; the
@@ -107,7 +97,8 @@
   var MAX_REGION_IMAGES = 3;
   var MAX_SIDE = 2048;                       /* longest side of a captured PNG, px */
   var MIN_DRAG = 4;                          /* px; a smaller drag is a click, not a region */
-  var SVG_TIMEOUT_MS = 5000;                 /* how long an SVG rasterisation may take */
+  var CAPTURE_TIMEOUT_MS = 5000;             /* the parent's capture window is this plus a margin */
+  var MAX_PIXELS = 2048 * 2048;              /* area of any copy canvas this helper allocates */
   var MAX_RANGE_MEASURES = 2000;             /* word rectangles measured per region capture */
   var MODES = ["off", "text", "pick", "region"];
   var captureSeq = 0;
@@ -278,7 +269,7 @@
     return r.width > 0 && r.height > 0 && r.left < rect.x + rect.width && r.right > rect.x && r.top < rect.y + rect.height && r.bottom > rect.y;
   }
 
-  var IMAGE_ERRORS = ["blank", "tainted", "too_large", "failed", "external_refs"];
+  var IMAGE_ERRORS = ["blank", "tainted", "too_large", "failed", "svg_not_captured"];
 
   /* An image result ({image} | {error}) -> the two fields a message
      carries. Only the closed error vocabulary goes out. */
@@ -339,116 +330,6 @@
   }
 
   /* ---------------------------------------------------------------------
-   * SVG allowlist: the picture is REBUILT from the chart's elements, never
-   * serialised as it stands. Only these element names, only these
-   * attributes, values from the computed style where presentation is
-   * concerned, and a value is rejected outright if it contains a call
-   * other than rgb()/rgba()/matrix()/translate()/scale()/rotate(). No
-   * `style` attribute, no `<style>`, no `<image>`, no `<use>`, no
-   * `<foreignObject>`, no href of any kind — so nothing in the rebuilt
-   * document can name a resource for the rasteriser to fetch, whatever
-   * escaping the author used (a denylist over `url(` is what an escaped
-   * `u\72l(` walks past). Pure over the tree, node-tested.
-   * ------------------------------------------------------------------- */
-  var SVG_ELEMENTS = { svg: 1, g: 1, path: 1, rect: 1, circle: 1, ellipse: 1, line: 1, polyline: 1, polygon: 1,
-    text: 1, tspan: 1, title: 1, clippath: 1, defs: 1 };
-  var TEXT_ELEMENTS = { text: 1, tspan: 1, title: 1 };
-  var GEOMETRY_ATTRS = ["d", "points", "x", "y", "x1", "y1", "x2", "y2", "cx", "cy", "r", "rx", "ry", "width", "height",
-    "dx", "dy", "transform", "viewBox"];
-  var STYLE_PROPS = ["fill", "stroke", "stroke-width", "stroke-dasharray", "opacity", "fill-opacity", "stroke-opacity",
-    "font-size", "font-family", "font-weight", "text-anchor", "dominant-baseline"];
-  var SAFE_CALLS = { rgb: 1, rgba: 1, matrix: 1, translate: 1, scale: 1, rotate: 1 };
-  var MAX_SVG_NODES = 5000;
-  var MAX_SVG_DEPTH = 64;
-  var MAX_ATTR_VALUE = 20000; /* a long path `d` */
-
-  /* A value is kept only when every "(" it contains is the opening of an
-     allowlisted call, and it carries nothing that could start markup or
-     an escape. */
-  function safeValue(value) {
-    var v = String(value === undefined || value === null ? "" : value).trim();
-    if (!v || v.length > MAX_ATTR_VALUE) { return null; }
-    if (/[<>&\\"'\u0000-\u001f]/.test(v)) { return null; }
-    var re = /([A-Za-z_-]*)\(/g;
-    var m;
-    while ((m = re.exec(v))) {
-      if (!SAFE_CALLS[m[1].toLowerCase()]) { return null; }
-    }
-    return v;
-  }
-
-  function safeId(value) {
-    var v = String(value === undefined || value === null ? "" : value).trim();
-    return /^[A-Za-z_][\w.:-]{0,127}$/.test(v) ? v : null;
-  }
-
-  /* A clip-path is kept only as `url(#id)` BUILT here from a same-document id. */
-  function clipPathRef(value) {
-    var m = /^\s*url\(\s*["']?#([A-Za-z_][\w.:-]{0,127})["']?\s*\)\s*$/.exec(String(value || ""));
-    return m ? "url(#" + m[1] + ")" : null;
-  }
-
-  function attrOf(el, name) {
-    return el.getAttribute ? el.getAttribute(name) : null;
-  }
-
-  /* The allowlisted picture of `el` as a plain tree {tag, attrs, children,
-     text}, or null when `el` is not an allowlisted element (its whole
-     subtree is dropped). `computedFor(el)` answers the computed style
-     (`getPropertyValue`), or null. */
-  function allowlistTree(el, computedFor, state) {
-    state = state || { nodes: 0, depth: 0 };
-    var tag = String(el.tagName || "").toLowerCase();
-    if (!SVG_ELEMENTS[tag] || state.nodes >= MAX_SVG_NODES || state.depth > MAX_SVG_DEPTH) { return null; }
-    state.nodes += 1;
-    var out = { tag: tag === "clippath" ? "clipPath" : tag, attrs: {}, children: [], text: "" };
-    var cs = null;
-    try { cs = computedFor ? computedFor(el) : null; } catch (err) { cs = null; }
-    for (var g = 0; g < GEOMETRY_ATTRS.length; g++) {
-      var raw = attrOf(el, GEOMETRY_ATTRS[g]);
-      if (raw === null || raw === undefined) { continue; }
-      var gv = safeValue(raw);
-      if (gv !== null) { out.attrs[GEOMETRY_ATTRS[g]] = gv; }
-    }
-    for (var p = 0; p < STYLE_PROPS.length; p++) {
-      var prop = STYLE_PROPS[p];
-      var from = cs && cs.getPropertyValue ? cs.getPropertyValue(prop) : "";
-      if (!from) { from = attrOf(el, prop); }
-      if (from === null || from === undefined || from === "") { continue; }
-      var sv = safeValue(from);
-      if (sv !== null) { out.attrs[prop] = sv; }
-    }
-    var id = safeId(attrOf(el, "id"));
-    if (id) { out.attrs.id = id; }
-    var clip = clipPathRef((cs && cs.getPropertyValue ? cs.getPropertyValue("clip-path") : "") || attrOf(el, "clip-path"));
-    if (clip) { out.attrs["clip-path"] = clip; }
-    var kids = el.childNodes || el.children || [];
-    for (var i = 0; i < kids.length; i++) {
-      var kid = kids[i];
-      if (kid.nodeType === 3) {
-        if (TEXT_ELEMENTS[tag]) { out.text += String(kid.nodeValue || ""); }
-        continue;
-      }
-      if (kid.nodeType !== 1 && kid.nodeType !== undefined) { continue; }
-      state.depth += 1;
-      var sub = allowlistTree(kid, computedFor, state);
-      state.depth -= 1;
-      if (sub) { out.children.push(sub); }
-    }
-    return out;
-  }
-
-  /* The plain tree as SVG DOM nodes (browser only). */
-  function buildSvg(tree) {
-    var node = document.createElementNS("http://www.w3.org/2000/svg", tree.tag);
-    var names = Object.keys(tree.attrs);
-    for (var a = 0; a < names.length; a++) { node.setAttribute(names[a], tree.attrs[names[a]]); }
-    if (tree.text) { node.appendChild(document.createTextNode(tree.text)); }
-    for (var c = 0; c < tree.children.length; c++) { node.appendChild(buildSvg(tree.children[c])); }
-    return node;
-  }
-
-  /* ---------------------------------------------------------------------
    * Images
    * ------------------------------------------------------------------- */
 
@@ -472,11 +353,20 @@
   /* toDataURL of a canvas, shrunk until the PNG fits MAX_IMAGE_BYTES.
      Returns {image} or {error}. A tainted canvas throws SecurityError on the
      first toDataURL. */
+  /* The scale a copy of a w×h source is drawn at: never a side over
+     MAX_SIDE, never an area over MAX_PIXELS — the copy canvas is
+     pre-sized to the scaled dimensions and `drawImage` scales while
+     drawing, so a huge source never gets a huge copy allocated. */
+  function captureScale(w, h) {
+    if (!w || !h || w < 0 || h < 0) { return 0; }
+    return Math.min(1, MAX_SIDE / Math.max(w, h), Math.sqrt(MAX_PIXELS / (w * h)));
+  }
+
   function encodeCanvas(source) {
     var w = source.width, h = source.height;
     if (!w || !h) { return { error: "failed" }; }
     if (isBlank(source)) { return { error: "blank" }; }
-    var scale = Math.min(1, MAX_SIDE / Math.max(w, h));
+    var scale = captureScale(w, h);
     var attempts = 0;
     while (attempts++ < 6) {
       var out;
@@ -501,64 +391,6 @@
     return { error: "too_large" };
   }
 
-  function groundOf(el) {
-    var node = el;
-    while (node && node.nodeType === 1) {
-      var bg = window.getComputedStyle(node).backgroundColor;
-      if (bg && bg !== "transparent" && !/^rgba\(\s*\d+,\s*\d+,\s*\d+,\s*0\s*\)$/.test(bg)) { return bg; }
-      node = node.parentNode;
-    }
-    return "#fff";
-  }
-
-  /* An <svg> element -> PNG data URL, via serialisation -> data: URL ->
-     <img> -> canvas -> toDataURL. Async (image decode). Resolves to the same
-     shape as encodeCanvas. */
-  function encodeSvg(svg) {
-    return new Promise(function (resolve) {
-      var box = svg.getBoundingClientRect();
-      var w = Math.max(1, Math.round(box.width)), h = Math.max(1, Math.round(box.height));
-      /* Rebuilt from the allowlist — never the author's markup as it
-         stands: no style/href/use/image/foreignObject can survive, so the
-         standalone image can name nothing for the rasteriser to fetch. */
-      var tree;
-      try { tree = allowlistTree(svg, function (el) { return window.getComputedStyle(el); }); } catch (err) { tree = null; }
-      if (!tree) { resolve({ error: "failed" }); return; }
-      tree.attrs.width = String(w);
-      tree.attrs.height = String(h);
-      if (!tree.attrs.viewBox) { tree.attrs.viewBox = "0 0 " + w + " " + h; }
-      var built;
-      try { built = buildSvg(tree); built.setAttribute("xmlns", "http://www.w3.org/2000/svg"); } catch (err) { resolve({ error: "failed" }); return; }
-      var xml;
-      try { xml = new XMLSerializer().serializeToString(built); } catch (err) { resolve({ error: "failed" }); return; }
-      var url = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(xml);
-      var img = new Image();
-      var dpr = Math.min(2, window.devicePixelRatio || 1);
-      var settled = false;
-      var timer = window.setTimeout(function () { if (!settled) { settled = true; resolve({ error: "failed" }); } }, SVG_TIMEOUT_MS);
-      img.onload = function () {
-        if (settled) { return; }
-        settled = true; window.clearTimeout(timer);
-        var c = document.createElement("canvas");
-        c.width = Math.round(w * dpr); c.height = Math.round(h * dpr);
-        var ctx = c.getContext("2d");
-        /* A solid ground: SVG charts are usually transparent, and a
-           transparent PNG on a dark viewer is unreadable. The page's own
-           background (nearest painted ancestor) keeps light-on-dark text
-           legible; white is the fallback. */
-        ctx.fillStyle = groundOf(svg); ctx.fillRect(0, 0, c.width, c.height);
-        try { ctx.drawImage(img, 0, 0, c.width, c.height); } catch (err) { resolve({ error: "failed" }); return; }
-        resolve(encodeCanvas(c));
-      };
-      img.onerror = function () {
-        if (settled) { return; }
-        settled = true; window.clearTimeout(timer);
-        resolve({ error: "failed" });
-      };
-      img.src = url;
-    });
-  }
-
   function chartRoot(el) {
     /* The nearest chart the element belongs to: a canvas, or the OUTERMOST
        svg (a bar is an element inside it). */
@@ -574,7 +406,12 @@
     /* -> Promise of {image} | {error} | null when `el` is not a chart. */
     if (!el) { return Promise.resolve(null); }
     if (el.tagName === "CANVAS") { return Promise.resolve(encodeCanvas(el)); }
-    if (el.tagName && el.tagName.toLowerCase() === "svg") { return encodeSvg(el); }
+    /* An inline SVG chart is NOT captured as an image: its text and its
+       `data-agnes-query` binding ride, and the parent's chip says "image
+       unavailable" (rasterising author SVG kept producing security and
+       memory findings; canvas charts — Chart.js, ECharts' default
+       renderer — capture as before). */
+    if (el.tagName && el.tagName.toLowerCase() === "svg") { return Promise.resolve({ error: "svg_not_captured" }); }
     return Promise.resolve(null);
   }
 

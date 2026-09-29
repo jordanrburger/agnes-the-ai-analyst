@@ -2220,32 +2220,20 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   *Images* are made only from the document's own pixels, inside the
   reader host's existing CSP (`img-src data: blob:` — no change): a canvas
   via `toDataURL`, shrunk until the PNG is ≤ 1.5 MB and ≤ 2048 px a side;
-  an SVG by REBUILDING it from the allowlist below (shapes and text with
-  their computed presentation — a sprite-based chart, one drawn with
-  `<use>`, is captured WITHOUT its reused shapes; a chart that is only
-  `<use>`/`<image>` captures as an empty ground) on the nearest painted
-  ancestor's background, into a `data:` image drawn on a canvas. Nothing
+  NEVER an inline `<svg>`: an SVG chart (d3, ECharts' svg renderer, a
+  hand-drawn one) ships its text and its `data-agnes-query` binding only
+  and is reported as `image_error: "svg_not_captured"` — rasterising
+  author-controlled SVG in the frame kept producing security and memory
+  findings and was taken out of scope. Nothing
   is fetched. A WebGL canvas drawn without
   `preserveDrawingBuffer` reads back fully transparent and is reported as
   `image_error: "blank"`; a tainted canvas (unreachable under this CSP,
   kept as a guard) as `"tainted"`; a PNG that will not shrink under the cap
   as `"too_large"`; anything else as `"failed"` — the chip then says
-  "image unavailable" and the text and data still go. An SVG is never
-  serialised as it stands: the picture is REBUILT from an allowlist —
-  elements `svg g path rect circle ellipse line polyline polygon text
-  tspan title clipPath defs`, geometry attributes (`d points x y x1 y1 x2
-  y2 cx cy r rx ry width height dx dy transform viewBox`), presentation
-  taken from the computed style (`fill stroke stroke-width
-  stroke-dasharray opacity fill-opacity stroke-opacity font-size
-  font-family font-weight text-anchor dominant-baseline`), a safe `id`,
-  and `clip-path` only as a `url(#id)` built by the helper — with a value
-  rejected outright when it carries any call but `rgb()`/`rgba()`/
-  `matrix()`/`translate()`/`scale()`/`rotate()` or any markup/escape
-  character. No `style` attribute, no `<style>`, no `<image>`, `<use>`,
-  `<foreignObject>` or `<a>`, no `href` of any kind survives (their
-  subtrees are dropped), so the standalone image can name nothing for the
-  rasteriser to fetch — a denylist over `url(` is what an escaped
-  `u\72l(` walks past, which is why there is none.
+  "image unavailable" and the text and data still go. A pick or region
+  that carries ONLY such an error (a box around an uncapturable, textless,
+  unbound chart) is still a selection — the chip and the block say a chart
+  was selected but could not be captured.
   *The page* gates a message by its OWN mode and kind (a pick while Select
   is Text stages nothing), re-checks the shape and every cap (dropped
   whole, never trimmed; images are only prefix- and length-checked here),
@@ -2317,13 +2305,18 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   what those bytes leave, and one that cannot fit is dropped and reported as
   `image_error: "too_large"` — the block never names an image the model
   will not get (uploads already pending from earlier turns are not known
-  here and ride later turns). Survivors go through the EXISTING chat
+  here and share the same per-turn channel, so a named image may only
+  arrive with the NEXT turn — the fenced block's preamble says so).
+  Survivors go through the EXISTING chat
   upload path — the reader's workspace `uploads/` plus
   `chat_uploads_repo().record_upload` scoped to this chat, the two steps
   `POST /api/chat/uploads` takes — best effort like that route: an image
   the repository cannot scope (or a PG-only uploads repo on the frozen
-  DuckDB app-state backend, decided up front) is removed again and reported
-  as `image_error: "failed"`, the turn proceeds. The persisted text names
+  DuckDB app-state backend, decided up front, or an uploads directory that
+  cannot be created) is removed again and reported as `image_error:
+  "failed"`, the turn proceeds; so are the files a running docker session
+  could not be given (the sync below failing), because the question must
+  never name a file the sandbox cannot open. The persisted text names
   each staged file under `images` INSIDE the fence only — nothing derived
   from the frame, not a filename, not "open this image", sits outside it;
   the fixed, server-authored preamble says that the paths listed under

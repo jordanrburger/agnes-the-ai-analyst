@@ -85,8 +85,8 @@ console.log(JSON.stringify(r));
 @pytest.mark.parametrize(
     "over",
     [
-        "{ text: '', image: null, query: null, chart: null }",
-        "{ text: '   ', image: null, query: null, chart: null }",
+        "{ text: '', image: null, query: null, chart: null, image_error: null }",
+        "{ text: '   ', image: null, query: null, chart: null, image_error: null }",
         "{ text: 'x'.repeat(2001) }",
         "{ text: 5 }",
         "{ query: 'q'.repeat(65) }",
@@ -133,7 +133,7 @@ console.log(JSON.stringify({{ ok, bad, staged: panel.staged() }}));
         "{ rect: { x: -1, y: 2, width: 3, height: 4 } }",
         "{ rect: { x: 1.5, y: 2, width: 3, height: 4 } }",
         "{ rect: { x: 1, y: 2, width: 70000, height: 4 } }",
-        "{ text: '', images: [], queries: [] }",
+        "{ text: '', images: [], queries: [], image_errors: [] }",
         "{ text: 'x'.repeat(4001) }",
         "{ queries: Array(11).fill('q') }",
         "{ queries: ['q'.repeat(65)] }",
@@ -158,18 +158,40 @@ console.log(JSON.stringify({{ ok, bad, staged: panel.staged() }}));
     assert out["ok"] is True and out["bad"] is None and out["staged"] is None
 
 
-def test_external_refs_is_an_image_error_the_panel_accepts_and_describes():
+def test_svg_not_captured_is_an_image_error_the_panel_accepts_and_describes():
     out = _node(
         r"""
 panel.setMode('pick');
-const p = panel.accept(pick({ image: null, image_error: 'external_refs' }));
+const p = panel.accept(pick({ image: null, image_error: 'svg_not_captured' }));
 panel.setMode('region');
-const r = panel.accept(region({ images: [], image_errors: ['external_refs', 'blank'] }));
+const r = panel.accept(region({ images: [], image_errors: ['svg_not_captured', 'blank'] }));
 console.log(JSON.stringify({ p: p && p.image_error, pText: panel.describe(p).text, r: r && r.image_errors, rText: panel.describe().text }));
 """
     )
-    assert out["p"] == "external_refs" and "image unavailable (external_refs)" in out["pText"]
-    assert out["r"] == ["external_refs", "blank"] and "2 images unavailable" in out["rText"]
+    assert out["p"] == "svg_not_captured" and "image unavailable (svg_not_captured)" in out["pText"]
+    assert out["r"] == ["svg_not_captured", "blank"] and "2 images unavailable" in out["rText"]
+
+
+def test_a_selection_that_is_only_an_uncaptured_chart_is_accepted_and_says_so():
+    out = _node(
+        r"""
+panel.setMode('pick');
+const p = panel.accept(pick({ text: '', image: null, query: null, chart: null, keys: [], section: '', image_error: 'svg_not_captured' }));
+const pText = p && panel.describe().text;
+panel.clear();
+const nothing = panel.accept(pick({ text: '', image: null, query: null, chart: null, keys: [], section: '', image_error: null }));
+panel.setMode('region');
+const r = panel.accept(region({ text: '', images: [], queries: [], keys: [], image_errors: ['svg_not_captured'] }));
+const rText = r && panel.describe().text;
+panel.clear();
+const empty = panel.accept(region({ text: '', images: [], queries: [], keys: [], image_errors: [] }));
+console.log(JSON.stringify({ pText, nothing, rText, empty }));
+"""
+    )
+    assert out["pText"] == "chart image (not captured) · image unavailable (svg_not_captured)"
+    assert out["nothing"] is None
+    assert out["rText"] == "region with 1 chart (not captured) · 1 image unavailable"
+    assert out["empty"] is None
 
 
 def test_omitted_queries_are_accepted_bounded_and_said_in_the_chip():
@@ -291,11 +313,11 @@ console.log(JSON.stringify(r));
     assert out["startReturnsNothing"] is None and out["badId"] is None
 
 
-def test_the_capture_window_is_the_svg_timeout_plus_a_margin():
+def test_the_capture_window_is_the_helpers_capture_timeout_plus_a_margin():
     js = PANEL.read_text()
     helper = (ROOT / "app" / "web" / "static" / "artifacts" / "ask-helper.js").read_text()
     assert "var CAPTURE_WINDOW_MS = 6000;" in js
-    assert "var SVG_TIMEOUT_MS = 5000;" in helper
+    assert "var CAPTURE_TIMEOUT_MS = 5000;" in helper
     assert "var MAX_RANGE_MEASURES = 2000;" in helper
 
 

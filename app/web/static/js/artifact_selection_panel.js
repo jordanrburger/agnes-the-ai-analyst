@@ -60,7 +60,7 @@
      not acted. */
   var CAPTURE_WINDOW_MS = 6000;
   var MAX_PENDING_CAPTURES = 8;
-  var IMAGE_ERRORS = ["blank", "tainted", "too_large", "failed", "external_refs"];
+  var IMAGE_ERRORS = ["blank", "tainted", "too_large", "failed", "svg_not_captured"];
   var CHART_KINDS = ["chartjs", "echarts", "svg", "canvas"];
   var EXCERPT = 160;
 
@@ -164,7 +164,9 @@
     /* Words are optional when something else was selected — a canvas
        chart has none. Keys, a section or an image ERROR alone are not a
        selection. Same rule as the server's parser. */
-    if (!text.replace(/\s+/g, "") && !image && !query && !chart.value) return null;
+    /* A chart that could not be captured is still a selection: the chip
+       says so ("image unavailable") and the server renders the error. */
+    if (!text.replace(/\s+/g, "") && !image && !query && !chart.value && !error) return null;
     return {
       kind: "pick", text: text, query: query, keys: keys, chart: chart.value,
       image: image, image_error: image ? null : error, section: section
@@ -188,7 +190,7 @@
     for (var e = 0; e < errors.length; e++) { if (IMAGE_ERRORS.indexOf(errors[e]) < 0) return null; }
     var omitted = data.queries_omitted === undefined || data.queries_omitted === null ? 0 : data.queries_omitted;
     if (typeof omitted !== "number" || !isFinite(omitted) || omitted < 0 || omitted > CAPS.queriesOmitted || Math.floor(omitted) !== omitted) return null;
-    if (!text.replace(/\s+/g, "") && !images.length && !queries.length) return null;
+    if (!text.replace(/\s+/g, "") && !images.length && !queries.length && !errors.length) return null;
     return { kind: "region", rect: rect, text: text, queries: queries, queries_omitted: omitted, keys: keys, images: images.slice(), image_errors: errors.slice() };
   }
 
@@ -206,8 +208,12 @@
   /* What a selection without words is: the description that stands in
      for its text (the server renders the same as the block's `quote`). */
   function wordless(sel) {
-    if (sel.kind === "pick") return sel.image || (sel.chart && sel.chart.kind) ? "chart image" : "picked element";
+    if (sel.kind === "pick") {
+      if (sel.image || (sel.chart && sel.chart.kind)) return "chart image";
+      return sel.image_error ? "chart image (not captured)" : "picked element";
+    }
     if (sel.images.length) return "region with " + plural(sel.images.length, "chart");
+    if (!sel.queries.length && sel.image_errors.length) return "region with " + plural(sel.image_errors.length, "chart") + " (not captured)";
     var n = sel.queries.length;
     return "region with " + n + (n === 1 ? " query" : " queries");
   }
