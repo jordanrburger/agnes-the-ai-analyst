@@ -614,7 +614,7 @@ def test_a_late_nack_for_an_earlier_submit_does_not_retract_the_current_one():
 
 
 def test_the_nack_after_an_artifact_refusal_keeps_the_error_frames_sentence():
-    """Devin (round 3): a refused attachment arrives as an `error` frame
+    """a refused attachment arrives as an `error` frame
     carrying the authored sentence ("remove that attachment and send
     again") followed by a `user_message_nack` carrying only the reason; the
     nack overwrote the sentence with the generic "could not answer:

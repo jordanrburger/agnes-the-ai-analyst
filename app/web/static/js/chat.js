@@ -10909,7 +10909,9 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
       // the text was not written for it, so nothing is sent — it stays in the
       // composer, unlocked, with what was attached, for the reader to decide.
       _releaseComposer(ta, null);
-      ChatAttachments.restore(pendingAttachments);
+      // Only what was TAKEN from the composer goes back: a resend's files and
+      // chips came from its not-sent row, which still owns them.
+      if (!keepComposer) ChatAttachments.restore(pendingAttachments);
       _restoreArtifacts();
       return;
     }
@@ -10978,7 +10980,11 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     }
     // Same reasoning for what was attached: the turn never started, so the
     // screenshot belongs to the retry, not to the void.
-    ChatAttachments.restore(pendingAttachments);
+    // Only what was TAKEN from the composer goes back: a resend's files and
+    // chips came from its not-sent row (`_resendAttachments`,
+    // `_resendArtifacts`), which still owns them — put on the strip they
+    // rode along with the next, unrelated message while the row kept them.
+    if (!keepComposer) ChatAttachments.restore(pendingAttachments);
     _restoreArtifacts();
     // The turn never started, so nothing is settled — hand the empty state
     // back with the dashboard. Otherwise a chat backend that is down strands
@@ -11335,7 +11341,7 @@ function _decorateArtifactChips(el, items) {
  *  composer holds. Nothing moves into the composer on its own: text put back
  *  there merged with a draft typed since, chips put back there evicted the
  *  reader's newer picks under the cap, and a one-time note offering them
- *  back was retired by the next user bubble (Devin on #3021, rounds 1–3).
+ *  back was retired by the next user bubble — three ways the message was lost.
  *  The row owns the message — its text, its artifact chips and its uploaded
  *  files — durable across a reload, spared by the nack that follows the
  *  error frame (`_settlePendingSubmit`), and the reader's to settle: Restore

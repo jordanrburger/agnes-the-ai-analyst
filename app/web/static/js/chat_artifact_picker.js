@@ -212,7 +212,7 @@
      whole or not at all: true when every item is now staged, false (and
      nothing changed) when they would not fit under the cap. Restoring
      under the cap by re-staging used to evict the reader's newer picks
-     silently (Devin on #3021, round 3); a refused message's Restore keeps
+     silently; a refused message's Restore keeps
      the message and says so instead. `{ overCap: true }` is for the chips
      of a submit whose connection failed before it left: there is no row to
      keep them on, so they are NEVER dropped — the list goes over the cap,

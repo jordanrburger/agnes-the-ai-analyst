@@ -165,7 +165,7 @@ console.log(JSON.stringify({{ before, composer: _composer.value, restored, stage
 
 
 def test_restore_is_all_or_nothing_when_the_rows_chips_would_not_fit_beside_the_staged_ones():
-    """Devin (round 3, red): restoring five refused chips over a newer pick
+    """restoring five refused chips over a newer pick
     silently evicted the pick. Restore now refuses to restore partially: the
     row stays, its button is usable again and a short note on the row says
     what to do; the composer and the staged chips are untouched. Once the
@@ -337,7 +337,7 @@ console.log(JSON.stringify({ chipClass: chips.className, labels: chips.children.
 
 
 def test_an_artifact_only_submit_survives_a_reload_as_not_sent_with_its_chips():
-    """Devin (red): `_markUnsent` dropped a pending entry whose text is empty,
+    """`_markUnsent` dropped a pending entry whose text is empty,
     so an artifact-only message vanished after a reconnect/reload with no
     Resend. An entry that carries artifacts is kept and drawn with its
     chips; one with neither text nor artifacts is still dropped."""
@@ -380,7 +380,7 @@ UPLOAD = [{"uploadName": "a.png", "path": "/uploads/a.png", "kind": "image", "st
 
 
 def test_restore_of_a_refused_submit_returns_its_files_as_chips_and_strips_their_lines_all_or_nothing():
-    """Devin (#3028, round 6): Restore put back the text and the artifact
+    """Restore put back the text and the artifact
     chips but not the FILE chips — the upload stayed as a raw path line in
     the text. Restore now strips the files' lines (the inverse of
     `composeText`) and re-adds them to the attachment strip as chips — all
@@ -434,7 +434,7 @@ console.log(JSON.stringify({{ live, reload: q.attachments.map((a) => [a.uploadNa
 
 
 def test_a_never_started_submit_puts_its_chips_back_only_where_main_puts_its_files_back():
-    """Source pins (Devin on #3021, 4130600439): a Resend that failed before
+    """Source pins: a Resend that failed before
     the socket used to put its chips into the shared composer, so the next
     unrelated message carried them too. The chips follow exactly the path
     the attached FILES take on the same branches — restored when an ordinary
@@ -480,7 +480,7 @@ console.log(JSON.stringify({ blocked, afterBlock, allowed, none: _refuseOverCapA
 
 
 def test_a_resend_hands_the_rows_files_in_beside_its_chips_and_composes_their_lines_once():
-    """Devin (#3028 narrowed): a resend took no files (`keepComposer`), so
+    """a resend took no files (`keepComposer`), so
     the replacement tracker entry lost the row's files and a later refusal
     could restore only raw path lines. `_resendUnsentSubmit` hands the row's
     files in through `_resendAttachments` exactly as it hands its chips
@@ -508,3 +508,101 @@ console.log(JSON.stringify({{ calls, compose: [composeText(composed, {json.dumps
     body = body[: body.index("\n}\n")]
     assert "const pendingAttachments = _resendAttachments.get(submitId) || (!keepComposer && ChatAttachments.count() ? ChatAttachments.take() : []);" in body
     assert "_resendAttachments.delete(submitId);" in body
+
+
+def _submit_fn() -> str:
+    js = _read()
+    start = js.index("async function submitUserMessage(")
+    return js[start : js.index("\n}\n", start) + 3]
+
+
+def _free_identifiers(src: str) -> list[str]:
+    """Every identifier `submitUserMessage` reaches for outside itself — the
+    harness defines the ones under test and stubs the rest as no-ops."""
+    code = re.sub(r"//.*", "", src)
+    code = re.sub(r"`(?:[^`\\]|\\.)*`", "``", code)
+    code = re.sub(r'"(?:[^"\\]|\\.)*"', '""', code)
+    code = re.sub(r"'(?:[^'\\]|\\.)*'", "''", code)
+    ids = set(re.findall(r"(?<![\w$.])([A-Za-z_$][\w$]*)\b", code))
+    kw = set("async function await const let var if else return try catch for of new true false null undefined typeof void this throw while break continue in instanceof switch case default class finally".split())
+    return sorted(i for i in ids - kw if not i.isdigit())
+
+
+_SUBMIT_STUBS = r"""
+// Values the function reads as such (a no-op function would be truthy).
+let _composerHeld = false, _sessionEmptyConfirmed = false, _localSubmitPending = false, _reattachGuessedTurn = false;
+_sessionHasTurns = false; // the harness's own: an empty existing session, so the composer is cleared, not held
+let _historyRecheckInFlight = null, _historyPos = 0, _historyDraft = '', _historyBrowsing = false, lastUserText = '';
+const _promptHistory = [];
+const serverReadyPromise = Promise.resolve();
+let _ids = 0;
+function _newSubmitId() { return 's-' + (++_ids); }
+function _lastPersistedMessageId() { return null; }
+function _readComposerDraft() { return ''; }
+async function onboardingOnUserMessage() { return false; }
+function _submitFailureNotice() { return { message: 'x', tone: 'error', items: [] }; }
+Object.assign(ChatAttachments, {
+  take() { const t = this._items; this._items = []; return t; },
+  restore(items) { this._items = (items || []).concat(this._items); },
+  settle: async (items) => ({ ready: items.filter((i) => i.status === 'ready'), failed: [] }),
+  composeText,
+});
+const fakeWs = { readyState: 1, sent: [], send(s) { this.sent.push(JSON.parse(s)); } };
+let ws = null;
+const gate = { fail: true };
+async function ensureWsReady() { await new Promise((r) => setTimeout(r, 0)); if (gate.fail) throw new Error('WebSocket did not open within 6 s'); ws = fakeWs; }
+"""
+
+
+def _run_submit(body: str) -> dict:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    fn = _submit_fn()
+    head = _HARNESS + _PICKER_JS.read_text() + "\n" + _undelivered_submit_block() + _helpers_block() + _compose_text_fn() + _PICKER + _SUBMIT_STUBS
+    noop = "".join(f'if (typeof {n} === "undefined") globalThis.{n} = () => {{}};\n' for n in _free_identifiers(fn))
+    script = head + noop + fn + body
+    out = subprocess.run([node, "-e", script], capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
+
+def test_a_resend_that_never_started_leaves_the_strip_alone_and_its_row_keeps_its_files():
+    """Introduced by the files handoff: a Resend whose connection wait failed
+    reached the catch, whose `ChatAttachments.restore(pendingAttachments)`
+    ran for the ROW's files (handed in through `_resendAttachments`) — they
+    landed on the shared strip and rode the next, unrelated message while
+    the row still owned them. Only what was TAKEN from the composer goes
+    back: for a resend nothing is (the row keeps files and chips, strip and
+    picker untouched); for an ordinary submit the strip gets its file and
+    the picker its chip back, as before. The real `submitUserMessage` runs
+    here against a wait that fails."""
+    out = _run_submit(
+        f"""
+(async () => {{
+  const composed = 'q\\n\\n[Attached image: /uploads/a.png — open it with the Read tool before answering.]';
+  _pendingUndeliveredSubmits.set('s1', {{ chatId: 'c1', text: composed, el: null, afterMessageId: null, unsent: true }});
+  _attachSubmitArtifacts('s1', {json.dumps(ARTS)});
+  _attachSubmitAttachments('s1', {json.dumps(UPLOAD)});
+  _composer.value = 'my next question';
+  await _resendUnsentSubmit('s1');
+  const p = _pendingUndeliveredSubmits.get('s1');
+  const resend = {{ strip: ChatAttachments._items.map((f) => f.uploadName), picker: window.ChatArtifactPicker.count(), composer: _composer.value,
+    row: {{ files: p.attachments.map((f) => f.uploadName), chips: p.artifacts.map((a) => a.ref), unsent: !!p.unsent }}, handoffs: [_resendAttachments.size, _resendArtifacts.size] }};
+  ChatAttachments._items = [{{ uploadName: 'b.pdf', path: '/uploads/b.pdf', kind: 'file', status: 'ready' }}];
+  window.ChatArtifactPicker.stage({{ ref: 'artB', id: 'artB', title: 'B', version: 1 }});
+  _composer.value = 'hello';
+  await submitUserMessage('hello');
+  console.log(JSON.stringify({{ resend, ordinary: {{ strip: ChatAttachments._items.map((f) => f.uploadName), picker: window.ChatArtifactPicker.list().map((i) => i.ref), composer: _composer.value }} }}));
+  process.exit(0);
+}})();
+"""
+    )
+    assert out["resend"] == {
+        "strip": [], "picker": 0, "composer": "my next question",
+        "row": {"files": ["a.png"], "chips": ["art1"], "unsent": True}, "handoffs": [0, 0],
+    }
+    assert out["ordinary"] == {"strip": ["b.pdf"], "picker": ["artB"], "composer": "hello"}
+    body = _submit_fn()
+    sites = re.findall(r"^\s*(.*ChatAttachments\.restore\(pendingAttachments\);)$", body, re.M)
+    assert sites and all(line.startswith("if (!keepComposer) ") for line in sites), sites

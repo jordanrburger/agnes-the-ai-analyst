@@ -81,7 +81,7 @@ def test_chip_label_is_title_and_version_never_markup():
 
 
 def test_rows_from_a_server_query_are_shown_as_is_only_while_they_answer_the_current_input():
-    """Devin (round 1): the server searches summary, keywords and tags too;
+    """the server searches summary, keywords and tags too;
     re-filtering its answer by title/owner hid valid hits. Devin (round 2):
     treating ANY loaded query as the answer kept stale results — "sales"
     rows while "finance" is typed — clickable until the new request
@@ -198,7 +198,7 @@ def test_the_chip_classes_have_css_rules():
 
 
 def test_restore_is_all_or_nothing_and_can_stage_says_so_first():
-    """Devin (round 3, red): `restore` merged a refused submit's chips ahead
+    """`restore` merged a refused submit's chips ahead
     of what was staged since and re-staged under the cap — five old chips
     silently evicted the reader's newer pick. Now `canStage(items)` answers
     whether the union (same de-duplication as `stage`) fits, and `restore`
@@ -226,7 +226,7 @@ console.log(JSON.stringify({ before, cannot, refused, untouched, dupFits, ok, af
 
 
 def test_restore_over_the_cap_keeps_every_chip_and_blocks_only_the_send():
-    """Devin (#3028 narrowed, red): a submit whose connection failed while
+    """a submit whose connection failed while
     the reader had staged new chips lost its original chips when the union
     did not fit under the cap. A pre-send-failure restore NEVER drops
     anything: `restore(items, { overCap: true })` takes every returning
