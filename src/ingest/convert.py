@@ -646,9 +646,24 @@ def _bracket_close_positions(text: str) -> list[int]:
     return positions
 
 
-def _image_link_markers(text: str) -> list[_Marker]:
+def _image_link_markers(text: str, claimed_spans: list[tuple[int, int]]) -> list[_Marker]:
     """Every ``![...](...)`` occurrence whose parenthesized part is the base64-loss shape or
-    the bare ``name.jpg`` shape, as :class:`_Marker`\\ s in document order.
+    the bare ``name.jpg`` shape, as :class:`_Marker`\\ s in document order, none of them
+    STARTING inside one of ``claimed_spans`` (every slide/heading span,
+    :func:`_slide_heading_markers`, sorted and non-overlapping by construction — see
+    :func:`_all_markers`).
+
+    That exclusion is why this takes ``claimed_spans`` at all: an unfinished ``![`` on a
+    heading/slide LINE (``# ![x`` with no closing ``]`` before the newline) is not a match by
+    itself, but a candidate started there can still find a ``]`` further down and swallow a
+    REAL image link after it into one wrong, oversized span — the old combined regex never
+    had this problem, because once ``.finditer`` matched the heading it resumed scanning from
+    the heading's own end, so a ``![`` earlier than that was never tried fresh (Devin review
+    finding on this PR: ``# ![x\\n![y](data:x;base64...)`` lost its real, later image entirely
+    this way). A candidate whose start falls inside a claimed span is skipped by jumping the
+    search straight to that span's end — not by re-deriving it position-by-position, which
+    would cost an `O(n)` `str.find` scan per skip and reintroduce the same quadratic risk the
+    bisection below exists to avoid.
 
     This used to be two alternatives of one combined regex sharing ``[^\\]]*`` (any character
     but ``]``) between the alt-text brackets. Every OTHER unbounded piece this module matches
@@ -701,10 +716,17 @@ def _image_link_markers(text: str) -> list[_Marker]:
     out: list[_Marker] = []
     pos = 0
     n = len(text)
+    claimed_idx = 0
+    num_claimed = len(claimed_spans)
     while True:
         start = text.find("![", pos)
         if start == -1:
             return out
+        while claimed_idx < num_claimed and claimed_spans[claimed_idx][1] <= start:
+            claimed_idx += 1  # this span ended at or before `start`; it can't matter again
+        if claimed_idx < num_claimed and claimed_spans[claimed_idx][0] <= start:
+            pos = claimed_spans[claimed_idx][1]  # `start` is claimed: resume past it, like finditer would
+            continue
         alt_start = start + 2
         idx = bisect.bisect_left(close_positions, alt_start)
         if idx == len(close_positions):
@@ -738,9 +760,21 @@ def _all_markers(text: str) -> list[_Marker]:
     start first. A candidate that starts inside the span the previous one just claimed is
     dropped — exactly what ``finditer`` on one pattern always did too, by resuming the scan
     from a match's own end and so never considering a position already inside it — regardless
-    of which of the two sources either match came from."""
+    of which of the two sources either match came from.
+
+    Slide/heading matches are computed first and their spans passed to
+    :func:`_image_link_markers` so it can apply that same rule to itself, not just have it
+    applied to its output afterward: an image candidate STARTING inside a slide/heading span
+    is a position the real scan would never try fresh either, and unlike a slide/heading
+    match's own span (fixed by where ``^``/``<!--`` occur in the text, independent of scan
+    history), an image candidate's span depends on where its search started — one starting
+    inside claimed territory can swallow a real, later image into itself and then get dropped
+    whole (Devin review finding on this PR). A slide/heading match never has the reverse
+    problem: its span is the same match wherever the scan resumes, so being dropped when it
+    starts inside an earlier IMAGE match's span costs nothing but itself.
+    """
     sh = _slide_heading_markers(text)
-    img = _image_link_markers(text)
+    img = _image_link_markers(text, [(mk.start, mk.end) for mk in sh])
     merged: list[_Marker] = []
     i = j = 0
     scan_pos = 0

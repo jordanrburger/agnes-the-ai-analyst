@@ -280,6 +280,15 @@ _EDGE_CASES = [
     "text\n# Heading 1\nmore\n## Heading 2\n![](data:image/png;base64...)\n",
     "<!-- Slide number: 1 -->\n# Slide Title\n![](Picture1.jpg)\n<!-- Slide number: 2 -->\n![](Picture2.jpg)",
     "x" * 100 + "\n# " + "y" * 100 + "\n![](data:image/png;base64...)",
+    # An unfinished `![` inside a heading/slide line: the heading/slide match claims that
+    # line first, so the REAL image link after it must still be found (Devin review finding
+    # on this PR: an independent image scan starting at the unfinished `![` swallowed the
+    # real link into one wrong, oversized match instead).
+    "# ![x\n![y](data:x;base64...)",
+    "# ![x\n![y](y.jpg)",
+    "<!-- Slide number: 1 -->\n![x\n![y](y.jpg)",
+    "# a ![b\nc\n![d](e.jpg)",
+    "## ![x](\n![y](data:z;base64...)",
 ]
 
 _ALPHABET = [
@@ -370,6 +379,34 @@ class TestDiscloseImagePlaceholdersReadsMarkersExactlyAsTheRegexDid:
             expected = [(m.start(), m.end(), _old_kind(m), _old_value(m)) for m in _OLD_IMAGE_MARKER_RE.finditer(case)]
             got = [(mk.start, mk.end, mk.kind, mk.value) for mk in convert._all_markers(case)]
             assert got == expected, repr(case)
+
+
+class TestAnImageAfterAnUnfinishedMarkerLineIsStillFound:
+    """Devin review finding on this PR: an unfinished `![` inside a heading/slide line let
+    `_image_link_markers` start a candidate INSIDE territory the heading/slide match already
+    claims. The old combined regex never had this problem — once `.finditer` matches the
+    heading, it resumes scanning from the heading's own end, so a `![` earlier than that is
+    never tried fresh. Computing image candidates over the whole text independently of where
+    the heading/slide matches fall can start one at a position the real scan would never
+    revisit, and following `[^\\]]*`'s bisected closer from THERE can swallow a real, later
+    image link into one wrong, oversized, non-matching span — losing it and its disclosure
+    entirely rather than just misplacing it."""
+
+    def test_a_real_image_after_an_unfinished_marker_in_a_heading_is_disclosed(self):
+        text = "# ![x\n![y](data:x;base64...)"
+        rewritten, count = convert._disclose_image_placeholders(text)
+        assert count == 1
+        assert "base64" not in rewritten
+        # the heading text is "![x"; disclosure escaping turns its own '[' into '(' so the
+        # location clause can never look like a second image marker
+        assert '[image 1 of 1 in this document — not indexed, in section "!(x"]' in rewritten
+
+    def test_a_real_image_after_an_unfinished_marker_in_a_slide_comment_is_disclosed(self):
+        text = "<!-- Slide number: 1 -->\n![x\n![y](y.jpg)"
+        rewritten, count = convert._disclose_image_placeholders(text)
+        assert count == 1
+        assert "y.jpg" not in rewritten
+        assert "[image 1 of 1 in this document — not indexed, slide 1]" in rewritten
 
 
 def _old_kind(m: re.Match[str]) -> str:
