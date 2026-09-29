@@ -848,7 +848,7 @@ project/billing pair → `USER_PROJECT_DENIED` on every BigQuery call.
 | 2 | `PUT` with `"cover_image_url": null` does NOT clear the field | Treated as no-change. Send `""` (empty string) to clear. |
 | 3 | PATs are per-instance | Using a token from one instance against another → `HTTP 401 "User not found"` |
 | 4 | `bucket` on a BigQuery `remote` table is display-only | Renaming `bucket` does not affect SQL path resolution; safe to rebrand freely |
-| 5 | `restart_required` in the server-config response is **per-save, not constant** — it used to be a hardcoded `true` | The same response carries `sections_effect`, a `{section: "live" / "restart" / "deploy"}` map: `restart_required` is `true` iff some patched section is not `live`. Read `sections_effect` to see which one forced it. Sections resolved per request (`instance`, `theme`, `ai`, `mcp`, …) report `live` and need no bounce; sections built once at boot (`auth`, `chat`, `server`, `email`) or read by a separate process (`telegram`, `data_source` — the scheduler and workers keep the pre-save coordinates) report `restart`. Registry PUTs (description/bucket) are a different endpoint and always take effect immediately. |
+| 5 | `restart_required` in the server-config response is **per-save, not constant** — it used to be a hardcoded `true` | The same response carries `sections_effect`, a `{section: "live" / "restart" / "deploy"}` map: `restart_required` is `true` iff some patched section is not `live`. Read `sections_effect` to see which one forced it. Sections resolved per request (`instance`, `theme`, `ai`, `mcp`, …) report `live` and need no bounce; sections built once at boot (`auth`, `chat`, `server`, `email`) or read by a separate process (`telegram`, `data_source` — the scheduler and workers keep the pre-save coordinates) report `restart`. `restart_targets` lists the processes those `restart` sections need bounced (`scheduler`, `worker`, `api`, `gateway` — the targets of `POST /api/admin/processes/restart`), empty when none of them can be restarted from here (`telegram`). Registry PUTs (description/bucket) are a different endpoint and always take effect immediately. |
 | 6 | OpenAPI spec lives at `/openapi.json`, NOT `/api/openapi.json` | The latter returns 404 |
 | 7 | **Package IDs are per-instance** (server-generated `pkg_*`). The same slug may have different IDs on dev vs prod. | Always look up the destination package by **slug**, never reuse a source-instance ID. Table IDs ARE stable across instances. |
 | 8 | `POST /api/admin/data-packages` create response may omit fields that were persisted (`icon`, `color`, `cover_image_url` returned as `null` even though saved). | Don't trust the POST echo — `GET /api/admin/data-packages/{pkg_id}` to verify. |
@@ -1055,6 +1055,32 @@ fabricated one is dropped rather than corrected.
 - /api/admin/server-config
 - /api/admin/server-config/overlay
 - /api/admin/configure
+
+### `/api/admin/processes` — Restart Agnes's own processes (spec 2026-09-29)
+
+- /api/admin/processes/restart
+- /api/admin/processes/restarts
+- /api/admin/processes/restart-signal
+- /api/admin/processes/restarts/{request_id}/ack
+
+  `POST /api/admin/processes/restart` `{target, lane?}` asks every process
+  serving `target` (`scheduler`, `worker`, `api`, `gateway`; `lane` =
+  `heavy`/`light`/`extraction`, only with `worker`) to restart itself. It only
+  records the request and answers `202 {request, affects_serving_process}`;
+  each addressed app process sees it within ~10 s, acks it in the row and
+  shuts down the way `docker stop` does (graceful SIGTERM, worker drain, a
+  hard exit 60 s later by default), and its container's restart policy
+  starts it again. The scheduler polls `GET /api/admin/processes/restart-signal?target=scheduler&after=<id>`
+  once per tick and acks through `POST /api/admin/processes/restarts/{request_id}/ack`.
+  A process that is not its container's main process (PID 1) declines, and
+  acks `skipped_unsupervised`. On a single-process instance `worker`, `api`
+  and `gateway` all address the one app process. One request per
+  `(target, lane)` per 120 s: `429 restart_cooldown` with `Retry-After`.
+  `GET /api/admin/processes/restarts?limit=` returns recent requests with each
+  process's ack and the answering process's roles. All four are admin-only,
+  Postgres-only (typed `501` on the frozen DuckDB backend). CLI: `agnes admin
+  process restart <target> [--lane] [--yes]`, `agnes admin process restarts`.
+  Audit: `process.restart.request`, `process.restart.ack`. No MCP tool.
 
 ### `/api/admin/uploads` — File uploads
 

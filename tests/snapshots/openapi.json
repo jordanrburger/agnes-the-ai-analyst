@@ -1,6 +1,59 @@
 {
   "components": {
     "schemas": {
+      "AckBody": {
+        "properties": {
+          "lanes": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Lanes",
+            "type": "array"
+          },
+          "outcome": {
+            "enum": [
+              "restarting",
+              "skipped_unsupervised"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "process_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Process Id",
+            "type": "string"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Roles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "process_id",
+          "outcome"
+        ],
+        "title": "AckBody",
+        "type": "object"
+      },
+      "AckResult": {
+        "properties": {
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "AckResult",
+        "type": "object"
+      },
       "AclSiteGroupMapBody": {
         "description": "``PATCH \u2026/acl-site-group-map`` \u2014 the whole SharePoint SITE GROUP \u2192\nAgnes group(s) mapping for this connection (see\n:func:`set_acl_site_group_map`). Replaces\n``config.acl_site_group_map`` wholesale (not a merge) \u2014 the admin\ncontrol this backs (module docstring's \"Site group mapping\") always\nsubmits the complete map, same \"PUT the whole resource\" contract as\n``ConfirmScopeBody.group_ids``' per-collection sibling. Keys are the\nSharePoint site group's exact ``displayName`` (as classification sees\nit \u2014 ``connectors.sharepoint.acl_sync.classify_permissions``'\n``site_group_map`` parameter); values are one or more existing Agnes\n``user_groups.id``.",
         "properties": {
@@ -18719,6 +18772,225 @@
         "title": "ResolveRequest",
         "type": "object"
       },
+      "RestartAck": {
+        "properties": {
+          "acknowledged_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acknowledged At"
+          },
+          "lanes": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Lanes",
+            "type": "array"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
+          "process_id": {
+            "title": "Process Id",
+            "type": "string"
+          },
+          "roles": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Roles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "process_id",
+          "outcome"
+        ],
+        "title": "RestartAck",
+        "type": "object"
+      },
+      "RestartBody": {
+        "properties": {
+          "lane": {
+            "anyOf": [
+              {
+                "enum": [
+                  "heavy",
+                  "light",
+                  "extraction"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with target=worker: restart only workers running it.",
+            "title": "Lane"
+          },
+          "target": {
+            "enum": [
+              "scheduler",
+              "worker",
+              "api",
+              "gateway"
+            ],
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "title": "RestartBody",
+        "type": "object"
+      },
+      "RestartCreated": {
+        "properties": {
+          "affects_serving_process": {
+            "description": "True when the process that answered this call is itself a target and will restart.",
+            "title": "Affects Serving Process",
+            "type": "boolean"
+          },
+          "request": {
+            "$ref": "#/components/schemas/RestartRequestOut"
+          }
+        },
+        "required": [
+          "request",
+          "affects_serving_process"
+        ],
+        "title": "RestartCreated",
+        "type": "object"
+      },
+      "RestartList": {
+        "properties": {
+          "cooldown_seconds": {
+            "title": "Cooldown Seconds",
+            "type": "integer"
+          },
+          "requests": {
+            "items": {
+              "$ref": "#/components/schemas/RestartRequestOut"
+            },
+            "title": "Requests",
+            "type": "array"
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
+          "this_process": {
+            "$ref": "#/components/schemas/ServingProcess"
+          },
+          "worker_lanes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Worker Lanes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "requests",
+          "this_process",
+          "targets",
+          "worker_lanes",
+          "cooldown_seconds"
+        ],
+        "title": "RestartList",
+        "type": "object"
+      },
+      "RestartRequestOut": {
+        "properties": {
+          "acks": {
+            "items": {
+              "$ref": "#/components/schemas/RestartAck"
+            },
+            "title": "Acks",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "lane": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lane"
+          },
+          "requested_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested At"
+          },
+          "requested_by": {
+            "title": "Requested By",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "target",
+          "lane",
+          "requested_by",
+          "requested_at",
+          "acks"
+        ],
+        "title": "RestartRequestOut",
+        "type": "object"
+      },
+      "RestartSignal": {
+        "properties": {
+          "latest_id": {
+            "title": "Latest Id",
+            "type": "integer"
+          },
+          "pending": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RestartRequestOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "latest_id",
+          "pending"
+        ],
+        "title": "RestartSignal",
+        "type": "object"
+      },
       "RotateSecretRequest": {
         "properties": {
           "secret": {
@@ -19656,6 +19928,45 @@
           "created_at"
         ],
         "title": "ServiceAccountResponse",
+        "type": "object"
+      },
+      "ServingProcess": {
+        "properties": {
+          "all_in_one": {
+            "title": "All In One",
+            "type": "boolean"
+          },
+          "lanes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Lanes",
+            "type": "array"
+          },
+          "process_id": {
+            "title": "Process Id",
+            "type": "string"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Roles",
+            "type": "array"
+          },
+          "supervised": {
+            "title": "Supervised",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "process_id",
+          "roles",
+          "lanes",
+          "all_in_one",
+          "supervised"
+        ],
+        "title": "ServingProcess",
         "type": "object"
       },
       "SessionFileEntry": {
@@ -41418,6 +41729,297 @@
         "summary": "Ontology Dry Run",
         "tags": [
           "ontology"
+        ]
+      }
+    },
+    "/api/admin/processes/restart": {
+      "post": {
+        "description": "Ask every process serving ``target`` to restart itself.\n\nAnswers at once; each targeted process restarts within about ten\nseconds (the scheduler within one tick) through its normal graceful\nshutdown. ``429 restart_cooldown`` when the same target was requested in\nthe last two minutes.",
+        "operationId": "request_restart_api_admin_processes_restart_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestartBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestartCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Request Restart",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/processes/restart-signal": {
+      "get": {
+        "description": "The scheduler's poll: the newest request for ``target`` after\n``after`` (its baseline), plus the newest id overall for a first\nbaseline.",
+        "operationId": "restart_signal_api_admin_processes_restart_signal_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "enum": [
+                "scheduler",
+                "worker",
+                "api",
+                "gateway"
+              ],
+              "title": "Target",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "After",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestartSignal"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restart Signal",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/processes/restarts": {
+      "get": {
+        "description": "Recent restart requests with each process's answer, newest first.",
+        "operationId": "list_restarts_api_admin_processes_restarts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestartList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Restarts",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/processes/restarts/{request_id}/ack": {
+      "post": {
+        "description": "Record a process's answer to a request (used by the scheduler, which\nhas no database connection of its own).",
+        "operationId": "ack_restart_api_admin_processes_restarts__request_id__ack_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AckBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AckResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ack Restart",
+        "tags": [
+          "admin"
         ]
       }
     },

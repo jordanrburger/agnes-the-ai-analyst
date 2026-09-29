@@ -2095,6 +2095,41 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
 #: as less disruptive than the truth.
 _EFFECT_RANK: dict[str, int] = {"live": 0, "restart": 1, "deploy": 2}
 
+#: Which of Agnes's own processes a `restart`-effect section needs bounced
+#: before a save applies — the targets POST /api/admin/processes/restart
+#: accepts (spec 2026-09-29). The save response lists them as
+#: `restart_targets` so /admin/server-config can offer "Restart scheduler
+#: now" instead of sending the admin to someone with VM access. A section
+#: whose stale reader is not a process that feature can restart (`telegram`:
+#: the bot container; `email`: nothing reads it, see above) maps to none and
+#: gets no button. Evidence per entry is the matching comment in
+#: `_SECTION_BASELINE_EFFECT` above.
+_SECTION_RESTART_TARGETS: dict[str, tuple[str, ...]] = {
+    "session_analysis": ("scheduler",),
+    "support": ("scheduler",),
+    # Only consulted while the section's effect is `restart`: the scheduler's
+    # build_jobs() reads extraction.schedule once, the same way it reads
+    # session_analysis.
+    "extraction": ("scheduler",),
+    "chat": ("api", "gateway"),
+    "auth": ("api",),
+    "server": ("api", "gateway"),
+    "data_source": ("scheduler", "worker"),
+    "corporate_memory": ("api", "worker"),
+    "email": (),
+    "telegram": (),
+}
+
+
+def _restart_targets(sections_effect: dict[str, str]) -> list[str]:
+    targets = {
+        target
+        for section, effect in sections_effect.items()
+        if effect == "restart"
+        for target in _SECTION_RESTART_TARGETS.get(section, ())
+    }
+    return [t for t in ("scheduler", "worker", "api", "gateway") if t in targets]
+
 
 def _switch_touched_by_patch(switch, patch: dict[str, Any]) -> bool:
     """True if `patch` (a single section's patch dict) sets the leaf this
@@ -5688,6 +5723,9 @@ async def update_server_config(
         "status": "ok",
         "restart_required": restart_required,
         "sections_effect": sections_effect,
+        # Processes to restart for the `restart` sections above to apply —
+        # /admin/server-config turns each into a "Restart … now" button.
+        "restart_targets": _restart_targets(sections_effect),
         "sections_updated": sorted(request.sections.keys()),
         "diff_count": len(diff),
         # The gated leaves this save treated as CHANGED (also in the audit row): a clearing or a resend of the
