@@ -631,8 +631,11 @@ function _resyncOpenSessionMeta() {
   if (!currentChatId) return;
   const meta = _sessionsCache.find(s => s.id === currentChatId);
   if (!meta) return;
-  // The early deep-link restore had no row to read the subject from either.
+  // The early deep-link restore had no row to read the subject from either
+  // — nor the Editor's suggested questions (issue #2983) an empty Discuss
+  // conversation offers as chips under it; both come from this same row.
   _syncSubjectLine(meta.subject);
+  _syncArtifactStarterChips(meta);
   if (meta.agent_id && !_currentAgentId) {
     _currentAgentId = meta.agent_id;
     _syncAgentIdentity();
@@ -1244,8 +1247,8 @@ const ARTIFACT_STARTER_PROMPT = "Summarize this artifact and its key numbers.";
  *  question into a context-less chat. Returns how many chips are showing,
  *  0 when none. */
 function _syncArtifactStarterChips(meta) {
-  const box = $("chat-suggested");
-  const chips = window.AgnesSuggestedQuestions;
+  const box = $("chat-artifact-questions");
+  const chips = window.suggestedQuestionChips;
   if (!box || !chips) return 0;
   const subject = meta && meta.subject;
   const questions = subject && subject.kind === "artifact" ? subject.suggested_questions : null;
@@ -1262,7 +1265,7 @@ function _syncArtifactStarterChips(meta) {
 }
 
 function _artifactStarterChipsShown() {
-  const box = $("chat-suggested");
+  const box = $("chat-artifact-questions");
   return !!box && !box.hidden;
 }
 

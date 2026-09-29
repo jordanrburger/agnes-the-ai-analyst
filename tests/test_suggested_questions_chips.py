@@ -68,7 +68,7 @@ def test_render_builds_one_button_per_question_with_text_only():
     got = _run(
         """
         const box = new El("div"); box.hidden = true;
-        const n = window.AgnesSuggestedQuestions.render(box, ["Why <b>this</b>?", "How much?"], () => {});
+        const n = window.suggestedQuestionChips.render(box, ["Why <b>this</b>?", "How much?"], () => {});
         process.stdout.write(JSON.stringify({
           n, hidden: box.hidden,
           chips: box.children.map((c) => ({ tag: c.tagName, type: c.type, cls: c.className, text: c.textContent })),
@@ -87,7 +87,7 @@ def test_a_click_hands_the_chip_text_to_on_pick():
         """
         const box = new El("div");
         const picked = [];
-        window.AgnesSuggestedQuestions.render(box, ["Why?", "How much?"], (t) => picked.push(t));
+        window.suggestedQuestionChips.render(box, ["Why?", "How much?"], (t) => picked.push(t));
         box.children[1].click();
         process.stdout.write(JSON.stringify({ picked }));
         """
@@ -100,7 +100,7 @@ def test_nothing_usable_empties_and_hides_the_container(questions):
     got = _run(
         f"""
         const box = new El("div"); box.hidden = false; box.children = [new El("button")];
-        const n = window.AgnesSuggestedQuestions.render(box, {questions}, () => {{}});
+        const n = window.suggestedQuestionChips.render(box, {questions}, () => {{}});
         process.stdout.write(JSON.stringify({{ n, hidden: box.hidden, count: box.children.length }}));
         """
     )
@@ -112,9 +112,9 @@ def test_clear_empties_and_hides_after_a_render():
     got = _run(
         """
         const box = new El("div");
-        window.AgnesSuggestedQuestions.render(box, ["Why?"], () => {});
+        window.suggestedQuestionChips.render(box, ["Why?"], () => {});
         const before = { hidden: box.hidden, count: box.children.length };
-        window.AgnesSuggestedQuestions.clear(box);
+        window.suggestedQuestionChips.clear(box);
         process.stdout.write(JSON.stringify({ before, hidden: box.hidden, count: box.children.length }));
         """
     )
@@ -124,8 +124,8 @@ def test_clear_empties_and_hides_after_a_render():
 def test_a_missing_container_is_a_no_op():
     got = _run(
         """
-        const n = window.AgnesSuggestedQuestions.render(null, ["Why?"], () => {});
-        window.AgnesSuggestedQuestions.clear(null);
+        const n = window.suggestedQuestionChips.render(null, ["Why?"], () => {});
+        window.suggestedQuestionChips.clear(null);
         process.stdout.write(JSON.stringify({ n }));
         """
     )
@@ -152,8 +152,8 @@ def test_the_ask_page_reads_the_json_and_shows_chips_only_while_empty():
     assert "var conversationEmpty = !restored.length && !st.msgs.length && !st.stream && !st.busy;" in render
     assert "syncSuggested(conversationEmpty);" in render
     sync = _slice(src, "function syncSuggested(", "\n  }\n")
-    assert "window.AgnesSuggestedQuestions.render(suggestedBox, suggested, pickSuggested)" in sync
-    assert "window.AgnesSuggestedQuestions.clear(suggestedBox)" in sync
+    assert "window.suggestedQuestionChips.render(suggestedBox, suggested, pickSuggested)" in sync
+    assert "window.suggestedQuestionChips.clear(suggestedBox)" in sync
 
 
 def _run_ask_pick(*, busy: bool = False) -> dict:
@@ -231,8 +231,8 @@ def test_chat_renders_the_subjects_questions_for_an_unstarted_session():
 
 _CHAT_STUBS = """
 const els = {};
-for (const id of ["chat-suggested", "chat-input", "chat-subject", "chat-subject-link", "chat-subject-version"]) els[id] = new El(id);
-els["chat-suggested"].hidden = true;
+for (const id of ["chat-artifact-questions", "chat-input", "chat-subject", "chat-subject-link", "chat-subject-version"]) els[id] = new El(id);
+els["chat-artifact-questions"].hidden = true;
 els["chat-input"].value = "";
 els["chat-subject-link"].removeAttribute = function () {};
 const $ = (id) => els[id] || null;
@@ -270,10 +270,10 @@ def test_a_chat_chip_prefills_the_composer_and_never_sends():
     got = _run_chat(
         f"""
         const n = _syncArtifactStarterChips({json.dumps(_META)});
-        els["chat-suggested"].children[1].click();
+        els["chat-artifact-questions"].children[1].click();
         process.stdout.write(JSON.stringify({{
           n, fills, sends, value: els["chat-input"].value, shown: _artifactStarterChipsShown(),
-          count: els["chat-suggested"].children.length, seed: _composerSeed,
+          count: els["chat-artifact-questions"].children.length, seed: _composerSeed,
         }}));
         """
     )
@@ -302,7 +302,7 @@ def test_chat_shows_no_chips_for_a_started_titled_or_question_less_session(meta)
         f"""
         _syncArtifactStarterChips({json.dumps(_META)});  // showing first
         const n = _syncArtifactStarterChips({json.dumps(meta)});
-        process.stdout.write(JSON.stringify({{ n, shown: _artifactStarterChipsShown(), count: els["chat-suggested"].children.length }}));
+        process.stdout.write(JSON.stringify({{ n, shown: _artifactStarterChipsShown(), count: els["chat-artifact-questions"].children.length }}));
         """
     )
     assert got == {"n": 0, "shown": False, "count": 0}
@@ -330,7 +330,7 @@ def test_resetting_the_subject_clears_the_chips_and_their_callbacks():
         _syncArtifactStarterChips({json.dumps(_META)});
         const before = _artifactStarterChipsShown();
         _syncSubjectLine(null);
-        process.stdout.write(JSON.stringify({{ before, shown: _artifactStarterChipsShown(), count: els["chat-suggested"].children.length, line: els["chat-subject"].hidden }}));
+        process.stdout.write(JSON.stringify({{ before, shown: _artifactStarterChipsShown(), count: els["chat-artifact-questions"].children.length, line: els["chat-subject"].hidden }}));
         """
     )
     assert got == {"before": True, "shown": False, "count": 0, "line": True}
@@ -364,12 +364,53 @@ def test_the_fixed_starter_prefill_stays_the_fallback():
 
 def test_the_chat_template_carries_the_container_and_loads_the_component_first():
     html = CHAT_HTML.read_text(encoding="utf-8")
-    container = _slice(html, 'id="chat-suggested"', ">")
+    container = _slice(html, 'id="chat-artifact-questions"', ">")
     assert "sq-chips" in container and "hidden" in container
+    # Its own element, not the dashboard's: the rail layout rules keyed on
+    # `.cloud-chat-suggested` (column flex, `order`) would re-lay the chips.
+    assert "cloud-chat-suggested" not in container
     # Under the "Discussing" line.
-    assert html.index('id="chat-subject"') < html.index('id="chat-suggested"')
+    assert html.index('id="chat-subject"') < html.index('id="chat-artifact-questions"')
     assert "css/suggested_questions.css" in html
     assert html.index("js/suggested_questions.js") < html.index("js/chat.js")
+
+
+def test_the_chat_template_ids_are_unique_and_the_dashboard_keeps_its_starters():
+    """Review round: the chips container first shipped as a second
+    `id="chat-suggested"` — the id of the dashboard's conversation-starter
+    block. `getElementById` returned the new, empty one, and the ordinary
+    starters vanished from every /chat visit."""
+    html = CHAT_HTML.read_text(encoding="utf-8")
+    ids = re.findall(r'\sid="([^"]+)"', html)
+    dupes = sorted({i for i in ids if ids.count(i) > 1})
+    assert not dupes, f"duplicate element ids in chat.html: {dupes}"
+    dashboard = _slice(html, 'id="chat-suggested"', 'id="chat-empty-extras"')
+    assert 'id="rdb-actions"' in dashboard, "the dashboard's starters no longer live under #chat-suggested"
+    assert 'id="chat-artifact-questions"' not in dashboard
+
+
+def test_reopening_an_empty_discuss_session_redraws_the_chips_from_the_sidebar_cache():
+    """Review round: a `?session=` deep link restores BEFORE the sidebar
+    cache is populated, so `openSession` had no subject to draw chips from.
+    `_resyncOpenSessionMeta` re-reads the cached row once it exists and
+    restores the subject line — the chips must come back with it."""
+    got = _run_chat(
+        f"""
+        let currentChatId = "c1";
+        let _sessionsCache = [{json.dumps(_META)}];
+        let _currentAgentId = null;
+        function _syncAgentIdentity() {{}}
+        function setThreadTitle() {{}}
+        {_fn("_resyncOpenSessionMeta")}
+        }}
+        _resyncOpenSessionMeta();
+        const after = {{ shown: _artifactStarterChipsShown(), count: els["chat-artifact-questions"].children.length, line: els["chat-subject"].hidden }};
+        _sessionHasTurns = true;
+        _resyncOpenSessionMeta();
+        process.stdout.write(JSON.stringify({{ after, started: _artifactStarterChipsShown() }}));
+        """
+    )
+    assert got == {"after": {"shown": True, "count": 2, "line": False}, "started": False}
 
 
 # ---------------------------------------------------------------------------

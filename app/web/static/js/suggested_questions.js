@@ -2,8 +2,8 @@
  * readers (issue #2983), shared by the Ask Agnes page (js/artifact_ask.js)
  * and the web chat's Discuss conversation (js/chat.js).
  *
- *   window.AgnesSuggestedQuestions.render(container, questions, onPick) -> n
- *   window.AgnesSuggestedQuestions.clear(container)
+ *   window.suggestedQuestionChips.render(container, questions, onPick) -> n
+ *   window.suggestedQuestionChips.clear(container)
  *
  * `render` fills `container` with one <button> per question and un-hides it;
  * with nothing to show it empties and hides the container instead (and
@@ -51,5 +51,5 @@
     return list.length;
   }
 
-  window.AgnesSuggestedQuestions = { render: render, clear: clear };
+  window.suggestedQuestionChips = { render: render, clear: clear };
 })();

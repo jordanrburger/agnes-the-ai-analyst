@@ -461,6 +461,16 @@ html[data-ui-layout="rail"] .cloud-chat-main:has(#chat-capabilities:not([hidden]
   justify-content: center;
 }
 /* end cloud-chat-subject */
+/* The Editor's suggested questions (issue #2983) under the subject line of an
+   empty Discuss conversation — js/suggested_questions.js chips (.sq-chips,
+   css/suggested_questions.css) on the subject line's horizontal inset. Its own
+   class on purpose: `.cloud-chat-suggested` is the dashboard's starter block
+   and its rail rules (column flex, `order`) would re-lay these. */
+.cloud-chat-main > .cloud-chat-artifact-questions {
+  flex: 0 0 auto;
+  padding: var(--space-2) var(--space-6);
+}
+/* end cloud-chat-artifact-questions */
 
 /* Status banner. Tone reflects the kind set by setStatus() in
    chat.js: ok = success palette, warn = amber, error = danger, info

@@ -172,8 +172,11 @@
        js/suggested_questions.js (textContent only); a click puts the
        question in the composer for the reader to send; cleared once the
        conversation has a turn or the subject is reset (chat.js
-       _syncArtifactStarterChips). #}
-    <div id="chat-suggested" class="sq-chips cloud-chat-suggested" hidden aria-label="Questions to start with"></div>
+       _syncArtifactStarterChips). Its OWN id and class: `#chat-suggested` /
+       `.cloud-chat-suggested` are the dashboard's starter block below, and a
+       second element with that id hid the dashboard's starters on every
+       visit (getElementById returned this empty one first). #}
+    <div id="chat-artifact-questions" class="sq-chips cloud-chat-artifact-questions" hidden aria-label="Questions to start with"></div>
 
     {# Empty-state capability panel. JS hides this as soon as the first
        user message is sent or a previous session is opened from the
@@ -1122,7 +1125,7 @@
      quote chip + the question. Classic script, defined before the module. #}
   <script src="{{ static_url('js/grounded_selection.js') }}"></script>
   {# Suggested-question chips for a Discuss conversation (issue #2983); a classic
-     script, before chat.js, which reads window.AgnesSuggestedQuestions. #}
+     script, before chat.js, which reads window.suggestedQuestionChips. #}
   <script src="{{ static_url('js/suggested_questions.js') }}" defer></script>
   <script type="module" src="{{ static_url('js/chat.js') }}"></script>
   {{ spa_island_tags('src/islands/deck-preview/main.tsx') }}

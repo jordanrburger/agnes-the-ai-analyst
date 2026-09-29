@@ -105,9 +105,9 @@
     try { composer.setSelectionRange(text.length, text.length); } catch (_) { /* focus is enough */ }
   }
   function syncSuggested(conversationEmpty) {
-    if (!suggestedBox || !window.AgnesSuggestedQuestions) return;
-    if (conversationEmpty && suggested.length) window.AgnesSuggestedQuestions.render(suggestedBox, suggested, pickSuggested);
-    else window.AgnesSuggestedQuestions.clear(suggestedBox);
+    if (!suggestedBox || !window.suggestedQuestionChips) return;
+    if (conversationEmpty && suggested.length) window.suggestedQuestionChips.render(suggestedBox, suggested, pickSuggested);
+    else window.suggestedQuestionChips.clear(suggestedBox);
   }
 
   /* The same caps the helper applies (ask-helper.js) and the server verifies
