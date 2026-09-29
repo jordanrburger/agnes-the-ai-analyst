@@ -136,12 +136,20 @@
     // A question with no conversation to answer it in: nothing can reply to
     // this run, so the step that helps is the schedule's prompt — say there
     // what the agent asked, and the next run has no need to.
-    if (run.status === "needs_input" && !run.session_id && run.agent_id && run.trigger_ref) {
+    // A question: the prompt is what answers every run after this one, so it
+    // is offered whether or not the run has a conversation (the transcript
+    // link beside it is where THIS run gets its answer) — the same pair the
+    // Needs-you card shows.
+    if (run.status === "needs_input" && run.asks_owner && run.agent_id && run.trigger_ref) {
       var edit = document.createElement("a");
       edit.className = "act-fix";
-      edit.href = "/agents?open=" + encodeURIComponent(run.agent_id) + "&section=schedules&schedule=" + encodeURIComponent(run.trigger_ref);
+      edit.href = "/agents?open=" + encodeURIComponent(run.agent_id) + "&section=schedules&schedule=" +
+        encodeURIComponent(run.trigger_ref) + "&focus=prompt";
       edit.textContent = "Edit the prompt →";
-      edit.title = "Nothing can answer this run now. Put the answer in the schedule’s prompt, so the next run doesn’t need to ask.";
+      edit.title = "Put the answer in the schedule’s prompt, so the next runs don’t need to ask.";
+      // After "Answer in chat" (appended later), as on the card: this run
+      // first, the runs after it second.
+      edit.style.order = "2";
       tail.appendChild(edit);
     } else if (run.asks_owner && fix && fix.kind !== "conversation" && fix.kind !== "agent") {
       // Only while the run still asks: once a later run succeeded (or someone
@@ -167,6 +175,15 @@
         go.textContent = fix.label.split(" — ")[0] + " →";
         go.title = fix.label;
         tail.appendChild(go);
+      } else if (viewerIsAdmin()) {
+        // An admin's to fix, and the reader is one: where to fix it, not
+        // "ask an admin".
+        var cfg = document.createElement("a");
+        cfg.className = "act-fix";
+        cfg.href = "/admin/server-config#cfg-s-chat";
+        cfg.textContent = (/daily AI budget/.test(fix.label) ? "Raise the daily budget" : "Open server settings") + " →";
+        cfg.title = fix.label;
+        tail.appendChild(cfg);
       } else {
         tail.appendChild(cell("act-fix act-fix--note", fix.label));
       }
@@ -175,7 +192,10 @@
       var a = document.createElement("a");
       a.className = "act-run-link";
       a.href = "/chat?session=" + encodeURIComponent(run.session_id);
-      a.textContent = "Open transcript →";
+      // A question still waiting is answered there, so the link says that.
+      var waiting = run.status === "needs_input" && run.asks_owner;
+      a.textContent = waiting ? "Answer in chat →" : "Open transcript →";
+      if (waiting) a.title = "Reply in this run’s conversation to get its result. Later runs will ask again unless the prompt answers it.";
       tail.appendChild(a);
     }
     // No Reconnect here on purpose. The connection warning belongs to the
@@ -941,6 +961,11 @@
         if (window.appToast) window.appToast({ msg: "Couldn’t start " + name + " — try again.", kind: "error" });
         settle(false);
       });
+  }
+
+  function viewerIsAdmin() {
+    var wrap = document.querySelector(".act-table-wrap");
+    return !!wrap && wrap.getAttribute("data-viewer-admin") === "1";
   }
 
   function runsAvailable() {

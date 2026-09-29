@@ -381,6 +381,14 @@ a.ag-addrow { display: block; box-sizing: border-box; text-align: center; text-d
 .ag-sch-acts { display: flex; align-items: center; gap: 4px; flex-shrink: 0; }
 .ag-sch-form { margin-top: 14px; border-top: 1px dashed var(--ds-border); }
 .ag-sch-form h4 { font-size: 13.5px; margin: 14px 0 0; color: var(--ds-text-primary); }
+/* The question the last run asked, over the prompt that can answer it. The
+   info tone the Schedules tab gives a question. */
+.ag-sch-asked {
+  margin: 12px 0 0; padding: 9px 12px; border-radius: 9px;
+  background: var(--ds-accent-info-bg); border: 1px solid var(--ds-accent-info-line);
+  font-size: 12.5px; line-height: 1.45; color: var(--ds-text-primary);
+}
+.ag-sch-asked span { display: block; margin-top: 2px; color: var(--ds-text-secondary); }
 .ag-field select { width: 100%; padding: 10px 13px;
   border: 1px solid color-mix(in srgb, var(--ds-border) 78%, transparent);
   border-radius: 10px; font: inherit; font-size: 14px; background: var(--ds-surface);

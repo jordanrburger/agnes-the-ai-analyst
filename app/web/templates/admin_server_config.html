@@ -1708,7 +1708,23 @@ function renderAll(data) {
     // may not be a valid CSS selector (e.g. #:foo or #test[bar).
     try {
       const target = document.querySelector(window.location.hash);
-      if (target) target.scrollIntoView({ behavior: "smooth", block: "start" });
+      if (target) {
+        target.scrollIntoView({ behavior: "smooth", block: "start" });
+        // Again once the page has settled: the sections above keep growing as
+        // their own status checks land, and the first scroll stopped short on
+        // an unrelated section. Not once the reader has scrolled themselves.
+        let moved = false;
+        const mark = () => { moved = true; };
+        ["wheel", "touchmove", "keydown"].forEach(ev => window.addEventListener(ev, mark, { once: true, passive: true }));
+        const follow = () => { if (!moved) target.scrollIntoView({ block: "start" }); };
+        if (window.ResizeObserver) {
+          const ro = new ResizeObserver(follow);
+          ro.observe(document.body);
+          setTimeout(() => ro.disconnect(), 3000);
+        } else {
+          [700, 1800].forEach(ms => setTimeout(follow, ms));
+        }
+      }
     } catch (_) { /* invalid hash — ignore */ }
   }
 

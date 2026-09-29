@@ -166,7 +166,12 @@
      a later task) and Dismiss. "Dismiss all" clears the lot in one request.
      The first five lines show; the rest wait behind "Show N more", so a bad
      morning does not push the table off the page. #}
-  {%- set _asking = schedules | selectattr('attention_summary') | list -%}
+  {#- Newest problem first: the line the badge just changed for is the one the
+      reader came to find. The table below keeps its own sort. -#}
+  {%- set _asking_all = schedules | selectattr('attention_summary') | list -%}
+  {%- set _dated = _asking_all | selectattr('attention_summary.last_at') | sort(attribute='attention_summary.last_at', reverse=True) | list -%}
+  {%- set _asking = _dated + (_asking_all | rejectattr('attention_summary.last_at') | list) -%}
+  {%- set _viewer_admin = session.user.is_admin and 'member' not in (dev_preview_on | default([])) -%}
   {% if _asking %}
   {%- set _na = _asking | length -%}
   <section class="act-needs" id="act-needs" aria-labelledby="act-needs-title">
@@ -194,6 +199,10 @@
           <p class="act-needs__line">
             <button type="button" class="act-needs__name" data-needs-open="{{ s.id }}" title="Show this schedule’s runs">{{ s.name }}</button>
             <span class="act-needs__agent">{{ agent_label(s.agent_kind, s.agent_name) }}</span>
+            {#- Whether it will run again on its own: Try again still works on
+                either, but the reader should not expect the next tick to. -#}
+            {%- if not s.enabled %}<span class="act-needs__tag" title="Paused: it won’t run again until you resume it.">Paused</span>
+            {%- elif s.agent_is_draft %}<span class="act-needs__tag" title="Its agent is a draft: schedules wait until the agent is marked ready.">Draft agent</span>{% endif %}
           </p>
           <p class="act-needs__what">
             {%- if a.count == 1 -%}
@@ -215,19 +224,28 @@
               twice; the full sentence stays the tooltip. -#}
           <span class="act-needs__fix" data-needs-fix>
             {%- if a.fix -%}{%- set _short = a.fix.label.split(' — ')[0] -%}{%- endif -%}
-            {%- if a.last_status == 'needs_input' and a.fix and a.fix.kind == 'agent' -%}
-            {#- A question with no conversation to answer it in: nothing can
-                reply to that run, so the useful step is the prompt — put the
-                answer there and the next run need not ask. -#}
-            <a class="act-fix" href="/agents?open={{ s.agent_id }}&amp;section=schedules&amp;schedule={{ s.id }}" title="Nothing can answer this run now. Put the answer in the schedule’s prompt, so the next run doesn’t need to ask."><svg aria-hidden="true"><use href="#pencil"/></svg>Edit the prompt</a>
+            {%- set _prompt_href = '/agents?open=' ~ s.agent_id ~ '&section=schedules&schedule=' ~ s.id ~ '&focus=prompt' -%}
+            {%- if a.last_status == 'needs_input' -%}
+            {#- A question has two answers, for two different runs. The chat
+                answers THIS run; the prompt answers every run after it, which
+                is what stops the same question coming back next week. Both are
+                offered — the chat only where the run has a conversation. -#}
+            {%- if a.fix and a.fix.kind == 'conversation' and a.fix.href -%}
+            <a class="act-fix" href="{{ a.fix.href }}" title="Reply in this run’s conversation to get its result, then dismiss it here. Later runs will ask again unless the prompt answers it.">Answer in chat<svg aria-hidden="true"><use href="#arrow-right"/></svg></a>
+            {%- endif -%}
+            <a class="act-fix" href="{{ _prompt_href }}" title="Put the answer in the schedule’s prompt, so the next runs don’t need to ask."><svg aria-hidden="true"><use href="#pencil"/></svg>Edit the prompt</a>
             {%- elif a.fix and a.fix.kind == 'agent' -%}
             {#- No specific fix known: the most useful place is this schedule's
                 own history, right here — not the builder's top section. -#}
             <button type="button" class="act-fix" data-needs-open="{{ s.id }}" title="Open this schedule’s runs below: what each one did, and what you can do about it."><svg aria-hidden="true"><use href="#history"/></svg>See runs</button>
             {%- elif a.fix and a.fix.kind == 'retry' -%}
-            <button type="button" class="act-fix act-fix--retry" data-needs-run-now="{{ s.id }}" title="{{ a.fix.label }}. Runs it once now; the next scheduled run is not moved."><svg aria-hidden="true"><use href="#refresh-cw"/></svg>{{ _short }}</button>
+            <button type="button" class="act-fix act-fix--retry" data-needs-run-now="{{ s.id }}" title="{{ a.fix.label }}. Runs it once now{% if not s.enabled %}; the schedule stays paused{% elif s.agent_is_draft %}, as a test: the agent stays a draft and the schedule keeps waiting for it{% else %}; the next scheduled run is not moved{% endif %}."><svg aria-hidden="true"><use href="#refresh-cw"/></svg>{{ _short }}{% if not s.enabled or s.agent_is_draft %} once{% endif %}</button>
             {%- elif a.fix and a.fix.href -%}
             <a class="act-fix" href="{{ a.fix.href }}" title="{{ a.fix.label }}">{{ _short }}<svg aria-hidden="true"><use href="#arrow-right"/></svg></a>
+            {%- elif a.fix and _viewer_admin -%}
+            {#- An admin's to fix — and the reader IS an admin, so "Needs an
+                admin" would send them looking for themselves. -#}
+            <a class="act-fix" href="/admin/server-config#cfg-s-chat" title="{{ a.fix.label }}">{{ 'Raise the daily budget' if 'daily AI budget' in a.fix.label else 'Open server settings' }}<svg aria-hidden="true"><use href="#arrow-right"/></svg></a>
             {%- elif a.fix -%}
             <span class="act-fix act-fix--note" title="{{ a.fix.label }}"><svg aria-hidden="true"><use href="#lock"/></svg>Needs an admin</span>
             {%- endif -%}
@@ -425,7 +443,7 @@
                  cta_label='Clear search and filters', cta_attrs='data-fbar-reset',
                  id='act-noresults', hidden=True) }}
 
-  <div class="data-table-wrap act-table-wrap" data-runs-available="{{ '1' if runs_available else '0' }}">
+  <div class="data-table-wrap act-table-wrap" data-runs-available="{{ '1' if runs_available else '0' }}" data-viewer-admin="{{ '1' if _viewer_admin else '0' }}">
     <table class="ds-table act-table">
       <thead>
         <tr>

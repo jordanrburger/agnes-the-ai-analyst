@@ -1002,7 +1002,9 @@
       if (opts && opts.schedule) focus = startScheduleEdit(opts.schedule);
       else if (opts && opts.newSchedule) focus = true;
       renderBuilder();
-      if (focus) pluginsLoaded.then(focusScheduleForm, focusScheduleForm);
+      var field = opts && opts.focus;
+      var focusIt = function () { focusScheduleForm(field); };
+      if (focus) pluginsLoaded.then(focusIt, focusIt);
     });
     // The autonomy sections refresh their own bodies as each load lands, so
     // no renderBuilder here — a full re-render would take the caret.
@@ -1022,14 +1024,23 @@
     if (pendingSection) {
       var want = pendingSection;
       pendingSection = null;
-      requestAnimationFrame(function () {
+      // Again after the autonomy sections have drawn: they load on their own,
+      // and a section below them (Boundaries) moved down past the fold after
+      // the first scroll. Not once the reader has scrolled themselves.
+      var moved = false;
+      var mark = function () { moved = true; };
+      ['wheel', 'touchmove', 'keydown'].forEach(function (ev) { window.addEventListener(ev, mark, { once: true, passive: true }); });
+      var bring = function (smooth) {
+        if (moved) return;
         var el = document.querySelector('[data-sec="' + want + '"]');
         if (!el) return;
         el.scrollIntoView({
           block: 'start',
-          behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+          behavior: smooth && !window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'smooth' : 'auto',
         });
-      });
+      };
+      requestAnimationFrame(function () { bring(true); });
+      [600, 1500].forEach(function (ms) { setTimeout(function () { bring(false); }, ms); });
     }
   }
   function closeBuilder(opts) {
@@ -1871,6 +1882,19 @@
     }
   }
 
+  /* The question this schedule's last run asked, over the prompt that can
+     answer it: "Edit the prompt" (Schedules tab) lands here, and editing a
+     prompt to answer a question you no longer see on screen means going back
+     to find it. Only while that run still asks. */
+  function askedHtml(editing) {
+    if (!editing) return '';
+    var row = (schedules || []).find(function (s) { return s.id === editing; });
+    var last = row && row.last_run;
+    if (!last || last.status !== 'needs_input' || !last.attention_reason || last.acknowledged_at) return '';
+    return '<div class="ag-sch-asked" role="note"><strong>Its last run asked:</strong> “' + esc(last.attention_reason) + '”' +
+      '<span>Answer it in the prompt, so the next run doesn’t need to ask. The question stops asking for you once a run succeeds.</span></div>';
+  }
+
   function scheduleFormHtml(a) {
     var editing = schedForm.editing;
     var atLimit = !editing && schedules && schedules.length >= 20;
@@ -1884,6 +1908,7 @@
       '<label class="ag-field"><span>Skill <em>— optional; picking one drafts the prompt for you</em></span>' +
         '<select id="ag-sch-skill" data-ag-sch-skill class="ds-dropdown-native">' + skillOptionsHtml(a) + '</select>' +
         '<div class="ds-dropdown" data-ds-dropdown-target="ag-sch-skill"></div></label>' +
+      askedHtml(editing) +
       '<label class="ag-field"><span>Prompt <em>— what the agent is asked on every run</em></span>' +
         '<textarea rows="3" data-ag-sch-field="prompt" placeholder="e.g. Prepare the morning briefing from the latest data.">' + esc(schedForm.prompt) + '</textarea></label>' +
       '<label class="ag-sch-en"><input type="checkbox" data-ag-sch-enabled' + (schedForm.enabled ? ' checked' : '') + '> Enabled</label>' +
@@ -3292,13 +3317,14 @@
      replaces the form, taking the caret with it. It only re-applies while
      nothing else has focus, so it never pulls the caret away from a field
      the owner has since clicked into. */
-  function focusScheduleForm() {
+  function focusScheduleForm(field) {
     var reduce = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    field = field === 'prompt' ? 'prompt' : 'name';
     function go(scroll) {
       var form = document.querySelector('.ag-sch-form');
       if (!form) return;
-      if (scroll) form.scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
-      var first = form.querySelector('[data-ag-sch-field="name"]');
+      var first = form.querySelector('[data-ag-sch-field="' + field + '"]');
+      if (scroll) (field === 'prompt' && first ? first : form).scrollIntoView({ block: 'center', behavior: reduce ? 'auto' : 'smooth' });
       if (first) first.focus({ preventScroll: true });
     }
     requestAnimationFrame(function () { go(true); });
@@ -3655,6 +3681,9 @@
        focuses the add form. Both imply the Schedules section. */
     var wantSchedule = params.get('schedule');
     var wantNewSchedule = params.get('new_schedule');
+    /* `&focus=prompt` — the Schedules tab's "Edit the prompt": the caret goes
+       to the Prompt, not the Name. */
+    var wantFocus = params.get('focus');
     if (!openId && !wantNew && !wantTemplate && !wantPicker) return false;
     params.delete('open');
     params.delete('new');
@@ -3663,6 +3692,7 @@
     params.delete('section');
     params.delete('schedule');
     params.delete('new_schedule');
+    params.delete('focus');
     var qs = params.toString();
     try {
       history.replaceState(null, '', window.location.pathname + (qs ? '?' + qs : ''));
@@ -3670,7 +3700,7 @@
     if (openId && agents.some(function (a) { return a.id === openId; })) {
       var openOpts = wantSection ? { section: wantSection } : undefined;
       if (wantSchedule || wantNewSchedule) {
-        openOpts = { section: 'schedules', schedule: wantSchedule || null, newSchedule: !!wantNewSchedule };
+        openOpts = { section: 'schedules', schedule: wantSchedule || null, newSchedule: !!wantNewSchedule, focus: wantFocus };
       }
       openBuilder(openId, openOpts);
       return true;

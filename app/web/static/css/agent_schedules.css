@@ -717,6 +717,12 @@
 .act-needs__name { font-weight: 700; color: var(--ds-text-primary); text-align: left; }
 .act-needs__name:hover, .act-needs__name:focus-visible { text-decoration: underline; }
 .act-needs__agent { color: var(--ds-text-muted); margin-left: 6px; font-size: 12.5px; }
+/* "Paused" / "Draft agent": whether it will run again on its own. */
+.act-needs__tag {
+    display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 999px;
+    font-size: 11px; font-weight: 600; line-height: 1.5; vertical-align: 1px;
+    background: var(--ds-surface-sunken); color: var(--ds-text-secondary); cursor: help;
+}
 /* What happened, then the newest run's own words after a middle dot — one
    line; the full text is the tooltip and the opened row shows every run's. */
 .act-needs__what {
@@ -730,6 +736,9 @@
 .act-needs__msg { color: var(--ds-text-muted); }
 .act-needs__msg::before { content: "·"; margin: 0 6px; color: var(--ds-text-muted); }
 .act-needs__acts { display: inline-flex; align-items: center; gap: 6px; }
+/* The next step can be two buttons (a question: the chat and the prompt);
+   they keep the same gap as Dismiss beside them, and wrap together. */
+.act-needs__fix { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .act-needs__fix:empty { display: none; }
 .act-needs__more {
     display: block; width: 100%; padding: 10px 16px; text-align: left;

@@ -2243,20 +2243,59 @@ class TestEveryFailureSaysWhatFixesIt:
             ),
         )
         html = _get(web_client, admin_cookie)
-        assert 'href="/agents?open=a1&amp;section=schedules&amp;schedule=s1"' in html and "Edit the prompt" in html
+        assert 'href="/agents?open=a1&amp;section=schedules&amp;schedule=s1&amp;focus=prompt"' in html
+        assert "Edit the prompt" in html and "Answer in chat" not in html, "no conversation, so no chat to answer in"
         assert 'act-needs__item--question' in html
 
     def test_the_history_shows_what_a_waiting_run_is_waiting_about(self):
         js = (Path(__file__).resolve().parents[1] / "app/web/static/js/agent_schedules.js").read_text(encoding="utf-8")
         assert "run.summary || run.error_message || run.attention_reason" in js
-        assert 'run.status === "needs_input" && !run.session_id' in js and "Edit the prompt →" in js
+        assert 'run.status === "needs_input" && run.asks_owner && run.agent_id' in js and "Edit the prompt →" in js
+        assert '"&focus=prompt"' in js and '"Answer in chat →"' in js
         assert "It stays failed." not in js
 
-    def test_an_admin_cause_is_said_without_a_link(self, web_client, admin_cookie, monkeypatch):
+    def test_an_admin_cause_links_an_admin_to_the_setting(self, web_client, admin_cookie, monkeypatch):
+        """The viewer IS an admin, so "Needs an admin" would be a dead end."""
         html = self._page(web_client, admin_cookie, monkeypatch, "daily_budget")
-        note = html[html.index('class="act-fix act-fix--note"') :]
-        note = note[: note.index("</span>")]
-        assert "Needs an admin" in note and "title=\"Ask an admin" in note
+        assert 'href="/admin/server-config#cfg-s-chat"' in html and "Raise the daily budget" in html
+        assert 'data-viewer-admin="1"' in html
+
+    def test_an_admin_cause_is_said_without_a_link_to_everyone_else(self):
+        tpl = (Path(__file__).resolve().parents[1] / "app/web/templates/agents_schedules.html").read_text(encoding="utf-8")
+        branch = tpl[tpl.index("{%- elif a.fix and _viewer_admin -%}") :]
+        branch = branch[: branch.index("{%- endif -%}")]
+        assert '<span class="act-fix act-fix--note" title="{{ a.fix.label }}">' in branch and "Needs an admin" in branch
+        assert "'member' not in (dev_preview_on | default([]))" in tpl, "the member preview must see the member view"
+
+    def test_a_question_with_a_conversation_offers_both_answers(self, web_client, admin_cookie, monkeypatch):
+        """The chat answers THIS run; the prompt answers every run after it."""
+        import app.services.agent_activity as svc
+
+        run = {
+            "id": "r1", "status": "needs_input", "acknowledged_at": None, "trigger_kind": "schedule",
+            "trigger_ref": "s1", "agent_id": "a1", "attention_reason": "EU or US?", "session_id": "chat_1",
+            "started_at": NOW - timedelta(hours=1),
+        }
+        base = {
+            "id": "s1", "agent_id": "a1", "agent_name": "Delivery Health", "agent_slug": "dh",
+            "agent_is_default": False, "name": "Morning", "schedule": "daily 06:00", "prompt": "p",
+            "enabled": False, "last_run_at": None,
+        }
+        monkeypatch.setattr(
+            svc, "owner_schedules",
+            lambda owner_user_id, *, now=None, connections=None: svc.OwnerSchedules(
+                rows=[svc._row(base, run, [run], (), now=NOW, attention_count=1,
+                               attention_span=(run["started_at"], run["started_at"]))],
+                runs_available=True, attention_total=1,
+            ),
+        )
+        html = _get(web_client, admin_cookie)
+        line = html[html.index('data-needs-schedule="s1"') :]
+        line = line[: line.index("</li>")]
+        assert 'href="/chat?session=chat_1"' in line and "Answer in chat" in line
+        assert "focus=prompt" in line and "Edit the prompt" in line
+        assert line.index("Answer in chat") < line.index("Edit the prompt")
+        assert '<span class="act-needs__tag"' in line and ">Paused<" in line, "a paused schedule says so"
 
 
 class TestRunNowOnlyWhereARunCanBeRecorded:

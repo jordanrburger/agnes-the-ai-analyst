@@ -73,7 +73,12 @@
   needed approval), **Try again** when the cause is usually temporary (the
   model was busy, a restart; on the panel the button shows the run starting
   and the line leaves when it succeeds), or "Needs an admin" when only an
-  admin can fix it (the instance's daily AI budget). Anything else opens its conversation or
+  admin can fix it (the instance's daily AI budget; an admin gets **Raise the
+  daily budget** instead). A question the agent asked offers two answers:
+  **Answer in chat** for that run, and **Edit the prompt** for the runs
+  after it, which opens the schedule's prompt with the question shown above
+  it. Newest problems come first, and a paused schedule or a draft agent is
+  marked as such. Anything else opens its conversation or
   the agent. Runs gain `fix`.
 - **A notification when a schedule starts needing you.** The first time a
   schedule's unattended run fails, asks a question or has a tool call

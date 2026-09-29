@@ -59,3 +59,21 @@ def test_the_running_filter_names_queued_too():
     """"Running" matched a row whose badge read Queued."""
     assert "('running', 'Running or queued', _st_running | length)" in SCHED_TPL
     assert "['running', 'queued']" in SCHED_TPL
+
+
+class TestEveryNextStepLeadsSomewhere:
+    def test_newest_problem_first(self):
+        assert "sort(attribute='attention_summary.last_at', reverse=True)" in SCHED_TPL
+
+    def test_edit_the_prompt_focuses_the_prompt_and_shows_the_question(self):
+        page = (ROOT / "app/web/templates/agents.html").read_text(encoding="utf-8")
+        assert "params.get('focus')" in page and "params.delete('focus')" in page
+        assert "focusScheduleForm(field)" in page and "field === 'prompt'" in page
+        asked = page[page.index("function askedHtml(editing)") :]
+        asked = asked[: asked.index("\n  }\n")]
+        assert "last.status !== 'needs_input'" in asked and "last.acknowledged_at" in asked
+
+    def test_a_named_section_is_brought_back_into_view_after_late_sections_draw(self):
+        page = (ROOT / "app/web/templates/agents.html").read_text(encoding="utf-8")
+        assert "[600, 1500].forEach(function (ms) { setTimeout(function () { bring(false); }, ms); });" in page
+        assert "if (moved) return;" in page, "never pull the page away from a reader who scrolled"

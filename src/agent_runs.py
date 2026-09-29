@@ -161,7 +161,7 @@ def asks_owner(row: Mapping[str, Any]) -> bool:
 #: sign-in) are deliberately NOT guessed from the message.
 FIX_ACTIONS: dict[str, tuple[str, str, str | None]] = {
     "run_budget_exhausted": ("section", "Raise the run budget", "execution"),
-    "budget_exhausted": ("section", "Check its token budget", "boundaries"),
+    "budget_exhausted": ("section", "See its monthly token cap", "boundaries"),
     "engine_approval_failed": ("section", "Allow the tool it needed", "approvals"),
     "daily_budget": ("admin", "Ask an admin: the instance's daily AI budget is used up", None),
     "max_session_tokens": ("retry", "Try again — the conversation hit its length limit", None),
