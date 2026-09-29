@@ -438,6 +438,9 @@ finding, which is how the missing `title` on the news preview was found.
 
 What the baseline is made of:
 
+The table is the historical baseline of 614 findings, recorded before the
+primary moved to `#0369a1`; the current allowlist is smaller (see below).
+
 | Cause | Entries |
 |---|---|
 | The paper theme's muted text token (the `#64748b`–`#888888` slate greys at 4.0–4.4:1 on near-white) | 308 |
