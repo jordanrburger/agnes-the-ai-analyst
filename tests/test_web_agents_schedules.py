@@ -2219,6 +2219,39 @@ class TestEveryFailureSaysWhatFixesIt:
         html = self._page(web_client, admin_cookie, monkeypatch, "rate_limit")
         assert 'class="act-needs__item act-needs__item--failed"' in html and 'href="#circle-x"' in html
 
+    def test_a_question_nothing_can_answer_is_not_a_dead_end(self, web_client, admin_cookie, monkeypatch):
+        """A `needs_input` run with no conversation has nowhere to be answered;
+        the card offers the schedule's prompt instead of only Dismiss."""
+        import app.services.agent_activity as svc
+
+        run = {
+            "id": "r1", "status": "needs_input", "acknowledged_at": None, "trigger_kind": "schedule",
+            "trigger_ref": "s1", "agent_id": "a1", "attention_reason": "Include archived sources?",
+            "started_at": NOW - timedelta(hours=1),
+        }
+        base = {
+            "id": "s1", "agent_id": "a1", "agent_name": "Delivery Health", "agent_slug": "dh",
+            "agent_is_default": False, "name": "Morning", "schedule": "daily 06:00", "prompt": "p",
+            "enabled": True, "last_run_at": None,
+        }
+        monkeypatch.setattr(
+            svc, "owner_schedules",
+            lambda owner_user_id, *, now=None, connections=None: svc.OwnerSchedules(
+                rows=[svc._row(base, run, [run], (), now=NOW, attention_count=1,
+                               attention_span=(run["started_at"], run["started_at"]))],
+                runs_available=True, attention_total=1,
+            ),
+        )
+        html = _get(web_client, admin_cookie)
+        assert 'href="/agents?open=a1&amp;section=schedules&amp;schedule=s1"' in html and "Edit the prompt" in html
+        assert 'act-needs__item--question' in html
+
+    def test_the_history_shows_what_a_waiting_run_is_waiting_about(self):
+        js = (Path(__file__).resolve().parents[1] / "app/web/static/js/agent_schedules.js").read_text(encoding="utf-8")
+        assert "run.summary || run.error_message || run.attention_reason" in js
+        assert 'run.status === "needs_input" && !run.session_id' in js and "Edit the prompt →" in js
+        assert "It stays failed." not in js
+
     def test_an_admin_cause_is_said_without_a_link(self, web_client, admin_cookie, monkeypatch):
         html = self._page(web_client, admin_cookie, monkeypatch, "daily_budget")
         note = html[html.index('class="act-fix act-fix--note"') :]

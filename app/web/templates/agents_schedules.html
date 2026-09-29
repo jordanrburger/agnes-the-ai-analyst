@@ -215,7 +215,12 @@
               twice; the full sentence stays the tooltip. -#}
           <span class="act-needs__fix" data-needs-fix>
             {%- if a.fix -%}{%- set _short = a.fix.label.split(' — ')[0] -%}{%- endif -%}
-            {%- if a.fix and a.fix.kind == 'agent' -%}
+            {%- if a.last_status == 'needs_input' and a.fix and a.fix.kind == 'agent' -%}
+            {#- A question with no conversation to answer it in: nothing can
+                reply to that run, so the useful step is the prompt — put the
+                answer there and the next run need not ask. -#}
+            <a class="act-fix" href="/agents?open={{ s.agent_id }}&amp;section=schedules&amp;schedule={{ s.id }}" title="Nothing can answer this run now. Put the answer in the schedule’s prompt, so the next run doesn’t need to ask."><svg aria-hidden="true"><use href="#pencil"/></svg>Edit the prompt</a>
+            {%- elif a.fix and a.fix.kind == 'agent' -%}
             {#- No specific fix known: the most useful place is this schedule's
                 own history, right here — not the builder's top section. -#}
             <button type="button" class="act-fix" data-needs-open="{{ s.id }}" title="Open this schedule’s runs below: what each one did, and what you can do about it."><svg aria-hidden="true"><use href="#history"/></svg>See runs</button>

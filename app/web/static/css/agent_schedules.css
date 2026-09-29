@@ -270,7 +270,8 @@
    to do with it. */
 .act-run {
     display: grid;
-    grid-template-columns: 96px 84px 60px 60px minmax(0, 1fr) auto;
+    /* Outcome fits the longest badge, "Needs attention", without touching When. */
+    grid-template-columns: 124px 84px 60px 60px minmax(0, 1fr) auto;
     gap: 0 14px;
     align-items: center;
     min-height: 36px;
@@ -418,6 +419,9 @@
     gap: 12px;
     white-space: nowrap;
 }
+/* Dismiss last, as on the Needs-you card: the next step first, putting it
+   down after it. */
+.act-run-tail .act-run-ack { order: 9; }
 
 /* "Dismiss" is not a primary action and must not look like one: the reader is
    putting a failure down, not resolving it. Quiet until hovered. */
@@ -570,6 +574,8 @@
 /* A page notice is the first thing under the strip and carries its own
    bottom margin (`.idx-band-inner > .pnote`); the toolbar does not add to it. */
 .pnote + .act-fbar { margin-top: 0; }
+/* With nothing above it, the toolbar sits where the Agents tab's first row does. */
+.act-fbar:first-child { margin-top: 0; }
 
 /* ── Empty state: which agent to put the first schedule on ──────────────
    One chip per agent, each a deep link into that agent's builder at its
@@ -604,8 +610,11 @@
    icon for the KIND of problem, the words, and a real button for the next
    step. Dismiss is quieter than the fix on purpose: fixing is the answer,
    dismissing is for what the reader already handled elsewhere. */
+/* Spaced like the Agents tab's notices: flush under the tab strip (the band
+   already pads it), and 20px to what follows (vertical margins collapse,
+   so this is the whole gap, not added to the toolbar's own 14px). */
 .act-needs {
-    margin: 14px 0 0;
+    margin: 0 0 20px;
     border: 1px solid var(--ds-accent-warn-line);
     border-radius: 12px;
     background: var(--ds-surface);

@@ -87,8 +87,10 @@
     // The agent's own sentence about what it did, else why it did not. A
     // failed run's error IS the summary as far as a reader is concerned, and
     // putting it here rather than only in the transcript matters — see below.
+    // …and for a run waiting on someone, what it is waiting about: the
+    // question it asked, or the tool call that was refused.
     var failed = run.status === "failed";
-    var text = run.summary || run.error_message || (failed ? "Failed with no message" : "");
+    var text = run.summary || run.error_message || run.attention_reason || (failed ? "Failed with no message" : "");
     row.appendChild(cell("act-run-sum", text));
 
     // A run that failed never got far enough to write a conversation, so
@@ -106,7 +108,7 @@
       ack.type = "button";
       ack.className = "act-run-ack";
       ack.textContent = "Dismiss";
-      ack.title = "Stop this run asking for attention. It stays failed.";
+      ack.title = "Stop this run asking for attention. It keeps its status.";
       ack.addEventListener("click", function () {
         ack.disabled = true;
         acknowledge(run).then(function (ok) {
@@ -124,14 +126,24 @@
       // stopped asking on its own. Said, so a failure that no longer lights
       // the badge does not look like one somebody forgot to deal with.
       var cleared = cell("act-run-nolink", "Cleared by a later run");
-      cleared.title = "A later run of this schedule succeeded, so this one stopped asking for attention. It stays failed.";
+      cleared.title = "A later run of this schedule succeeded, so this one stopped asking for attention. It keeps its status.";
       tail.appendChild(cleared);
     }
     // The one next step for a failed or waiting run (`fix` from the server,
     // `src.agent_runs.fix_for`). A link that is only "open the conversation"
     // is left to the transcript link beside it, which already says that.
     var fix = run.fix;
-    if (fix && fix.kind !== "conversation" && fix.kind !== "agent") {
+    // A question with no conversation to answer it in: nothing can reply to
+    // this run, so the step that helps is the schedule's prompt — say there
+    // what the agent asked, and the next run has no need to.
+    if (run.status === "needs_input" && !run.session_id && run.agent_id && run.trigger_ref) {
+      var edit = document.createElement("a");
+      edit.className = "act-fix";
+      edit.href = "/agents?open=" + encodeURIComponent(run.agent_id) + "&section=schedules&schedule=" + encodeURIComponent(run.trigger_ref);
+      edit.textContent = "Edit the prompt →";
+      edit.title = "Nothing can answer this run now. Put the answer in the schedule’s prompt, so the next run doesn’t need to ask.";
+      tail.appendChild(edit);
+    } else if (fix && fix.kind !== "conversation" && fix.kind !== "agent") {
       if (fix.kind === "retry") {
         var again = document.createElement("button");
         again.type = "button";
