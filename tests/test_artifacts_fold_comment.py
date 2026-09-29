@@ -545,8 +545,9 @@ def test_the_discuss_persona_pages_the_source_and_carries_the_version_forward():
     most 40 000 characters per call, so the source must be paged with
     `offset=next_offset` until `truncated` is false — publishing a partial
     page would truncate the document; and `artifact_update` stores only what
-    it is given, so the head's live-data queries, design system and
-    summary/keywords must be re-sent or they are dropped."""
+    it is given, so the head's design system and summary/keywords must be
+    re-sent or they are dropped — while the live-data queries are the one
+    thing the server carries forward when the call omits them."""
     from app.chat.profiles import get_profile
 
     p = get_profile("artifact-discuss")
@@ -555,11 +556,48 @@ def test_the_discuss_persona_pages_the_source_and_carries_the_version_forward():
         # Paging, and a refusal when the whole source cannot be assembled.
         assert "next_offset" in fold and "truncated" in fold
         assert "complete" in fold and "refuse" in fold
-        # Carry-forward, with the tool that exposes each piece.
-        assert "artifact_data" in fold and "queries" in fold
+        # Carry-forward, with the tool that exposes each piece; `queries` is
+        # omitted, never rebuilt (see the next test).
+        assert "queries" in fold and "carried forward" in fold
         assert "design_system_ref" in fold and "design_system" in fold
         assert "head_summary" in fold and "keywords" in fold
         assert "artifact_update" in fold
+
+
+def test_the_persona_never_rebuilds_the_bundle_from_what_it_can_see():
+    """`artifact_data` shows nothing while `data_mode` is `none`, so a bundle
+    rebuilt from it would erase queries the agent cannot see. The server
+    carries the base version's bundle forward when `queries` is omitted;
+    the persona says so and tells the agent to omit it — and never to send
+    `[]`, which is the explicit removal."""
+    from app.chat.profiles import get_profile
+
+    p = get_profile("artifact-discuss")
+    for text in (p.claude_md, p.skill_body):
+        assert "rebuild the bundle" not in text and "rebuild from `artifact_data`" not in text
+        assert "rebuild the live-data" not in text
+        assert "omit" in text.lower() and "queries" in text
+        assert "carried forward" in text or "carries it forward" in text
+        assert "queries=[]" in text or "`[]`" in text
+        assert "queries=…" not in text
+
+
+def test_the_persona_knows_a_pinned_head_keeps_the_link_on_the_old_version():
+    """Publishing does not move a PINNED head: the stable link keeps serving
+    the pinned version while the comment is marked addressed in a version
+    nobody sees. The persona checks `head_mode` before publishing, says so
+    plainly in its confirmation, and offers the pin move (`artifact_pin_head`,
+    an approval card) only if the person asks for it."""
+    from app.chat.profiles import get_profile
+
+    p = get_profile("artifact-discuss")
+    for text in (p.claude_md, p.skill_body):
+        assert "head_mode" in text and "pinned" in text
+        assert "artifact_pin_head" in text
+        assert "still shows" in text or "still serves" in text
+        assert "ask" in text.lower()
+        # Never moved on the agent's own initiative.
+        assert "do not move" in text.lower() or "never move" in text.lower() or "only if" in text.lower()
 
 
 def test_the_generic_publish_guidance_has_the_same_carry_forward():
@@ -573,7 +611,13 @@ def test_the_generic_publish_guidance_has_the_same_carry_forward():
     editor = p.skill_body[p.skill_body.index("- Editor:") : p.skill_body.index("- Reader:")]
     for text in (contribute, editor):
         assert "queries" in text and "design_system" in text and "summary" in text
-        assert "artifact_data" in text and "artifact_get" in text
+        assert "artifact_get" in text
+        # Queries are carried forward by the server when omitted — even while
+        # `artifact_data` shows none — never rebuilt from what the agent sees.
+        assert "carried forward" in text and "artifact_data" in text
+
+
+REQUEST_TEXT = "Incorporate comment pct_1 into a new version of this document."
 
 
 def _note_harness(steps: str) -> dict:
@@ -597,7 +641,7 @@ def _note_harness(steps: str) -> dict:
             "function autosizeComposer() {}",
             "let _foldCommentNote = null;",
             "let _composerInputGen = 0;",
-            "const REQUEST = 'Incorporate comment pct_1 into a new version of this document.';",
+            f"const REQUEST = {json.dumps(REQUEST_TEXT)};",
             "function loadFoldCommentPrefill() { return Promise.resolve({ text: REQUEST, label: 'Round 1' }); }",
             fn("_setComposerText"),
             fn("_setFoldCommentNote"),
@@ -642,6 +686,19 @@ def test_the_note_goes_when_a_dashboard_suggestion_replaces_the_request():
     out = _note_harness("fillComposer('How did revenue do in [period]?', { select: [23, 31] });")
     assert out["landed"]["pinned"] is True
     assert out["composer"] == "How did revenue do in [period]?"
+    assert out["note"] == "" and out["pinned"] is False
+
+
+def test_the_note_goes_on_the_first_edit_even_when_undone_back_to_the_request():
+    """Latched on input, not on text: the composer's `input` listener resyncs
+    the note, and a request edited and undone back to the same words is the
+    reader's own text now. `_composerInputGen` is what the listener bumps."""
+    out = _note_harness("_composerInputGen += 1; _syncFoldCommentNote();")
+    assert out["landed"]["pinned"] is True
+    assert out["composer"] == REQUEST_TEXT
+    assert out["note"] == "" and out["pinned"] is False
+    # …and it does not come back on a later resync with the same text.
+    out = _note_harness("_composerInputGen += 1; _syncFoldCommentNote(); _syncFoldCommentNote();")
     assert out["note"] == "" and out["pinned"] is False
 
 

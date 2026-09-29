@@ -105,7 +105,10 @@ see which one the request is about.
 {{ brand }} then reads the comment, edits the current source and asks for
 your **approval** before it publishes the new version and again before it
 marks the comment addressed — nothing is published or closed until you
-confirm each step. If a comment cannot be opened (for example, it was
+confirm each step. The version's live queries are kept as they were. If the
+link is **pinned** to an older version, {{ brand }} tells you that the new
+version is published but the link still shows the pinned one, and moves the
+pin only if you ask. If a comment cannot be opened (for example, it was
 withdrawn meanwhile), the chat simply opens with its usual starter question.
 
 When the document is agreed, set its lifecycle to **Final**: readers see a

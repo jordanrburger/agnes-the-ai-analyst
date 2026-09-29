@@ -315,7 +315,12 @@ def update(
         "Omitting it clears the artifact's design system, so resend its current one.",
     ),
     queries: Path | None = typer.Option(
-        None, "--queries", exists=True, dir_okay=False, help="queries.json — live-data bundle (spec §2.2)"
+        None,
+        "--queries",
+        exists=True,
+        dir_okay=False,
+        help="queries.json — live-data bundle (spec §2.2). Omitted, the base version's bundle is kept; "
+        'a file with "queries": [] removes it.',
     ),
     summary: str | None = typer.Option(None, "--summary", help=_SUMMARY_HELP),
     summary_file: Path | None = typer.Option(

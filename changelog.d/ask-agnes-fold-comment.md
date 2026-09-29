@@ -13,3 +13,13 @@
   can plant text; a comment the user cannot read leaves the ordinary starter
   question in place, and a request that arrives after the person has switched
   conversations is dropped. (#2983)
+
+### Changed
+- **A new artifact version published without `queries` keeps its base
+  version's live-data bundle.** `POST /api/artifacts/{id}/versions`,
+  `agnes artifact update` and MCP `artifact_update` used to store a version
+  with no `queries.json` when the field was omitted, so a text-only edit —
+  or an agent folding in a comment while live data was off, when the
+  manifest shows no queries to re-send — silently erased the queries.
+  Omitted now means "unchanged": the base version's bundle is carried
+  forward byte for byte; an explicit `[]` still removes it. (#2983)

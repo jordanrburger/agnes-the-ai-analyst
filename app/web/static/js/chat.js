@@ -1282,17 +1282,21 @@ let _foldCommentNote = null;
 function _setFoldCommentNote(chatId, label, text) {
   _foldCommentNote =
     chatId && typeof label === "string" && label && typeof text === "string" && text
-      ? { chatId, label, text: text.trim() }
+      ? { chatId, label, text: text.trim(), inputGen: _composerInputGen }
       : null;
   _syncFoldCommentNote();
 }
 
 /** Draw the note — or drop it for good. It is kept only while the
- *  conversation it was pinned to is still current AND the composer holds
- *  the pre-filled request verbatim; once the request is sent (the composer
- *  is emptied), edited, replaced, or another conversation is opened, the
- *  note is gone and does not come back. Called from every path that changes
- *  the composer's text or the open session. textContent only. */
+ *  conversation it was pinned to is still current, the person has not typed
+ *  in the composer since the request was pre-filled (`inputGen`, the
+ *  composer's input-event count when the note was set — an edit undone back
+ *  to the same words is still their text now), AND the composer holds the
+ *  pre-filled request verbatim (a programmatic replacement fires no input
+ *  event). Once the request is sent (the composer is emptied), edited,
+ *  replaced, or another conversation is opened, the note is gone and does
+ *  not come back. Called from every path that changes the composer's text
+ *  or the open session. textContent only. */
 function _syncFoldCommentNote() {
   const note = $("chat-subject-comment");
   const pinned = _foldCommentNote;
@@ -1301,8 +1305,9 @@ function _syncFoldCommentNote() {
     return;
   }
   const ta = $("chat-input");
+  const typed = _composerInputGen !== pinned.inputGen;
   const holdsRequest = !!ta && ta.value.trim() === pinned.text;
-  if (pinned.chatId !== currentChatId || !holdsRequest) {
+  if (pinned.chatId !== currentChatId || typed || !holdsRequest) {
     _foldCommentNote = null;
     if (note) note.textContent = "";
     return;

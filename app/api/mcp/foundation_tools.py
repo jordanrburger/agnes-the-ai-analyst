@@ -6978,8 +6978,12 @@ def register_foundation_tools(
                               send its current ``design_system`` again (from
                               ``artifact_get`` / its meta).
             queries:         Optional live-data bundle replacing this
-                              version's ``queries.json`` — omit to carry no
-                              queries in this version (see ``artifact_create``).
+                              version's ``queries.json`` (see
+                              ``artifact_create``). Omit it to carry the
+                              base version's bundle forward unchanged —
+                              also while ``data_mode`` is ``none`` and
+                              ``artifact_data`` shows no queries; send
+                              ``[]`` to remove the queries.
             summary:         One or two plain sentences saying what this
                               version is and who it is for (max 2000
                               characters). ALWAYS send it: it is what the

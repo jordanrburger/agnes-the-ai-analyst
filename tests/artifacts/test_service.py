@@ -1587,6 +1587,71 @@ def test_a_version_without_queries_carries_no_queries_object(svc, store, catalog
     assert not [k for k in store.objects if k.endswith("queries.json")]
 
 
+def _submit(svc, pub, **over):
+    kwargs = {
+        "actor": U1,
+        "artifact_id": pub["id"],
+        "content": {"html": "<p>b</p>"},
+        "note": None,
+        "base_version": 1,
+        "title": None,
+        "design_system_ref": None,
+    }
+    kwargs.update(over)
+    return svc.submit_version(**kwargs)
+
+
+def test_a_version_published_without_queries_keeps_the_base_versions_bundle(svc, store, catalog):
+    """Omitting ``queries`` means "unchanged", not "none": the base version's
+    ``queries.json`` is carried forward byte for byte. An Editor fixing a
+    typo — or an agent folding in a comment, which cannot even see the
+    bundle while ``data_mode`` is ``none`` — never erases the live data."""
+    pub = _create(svc, queries=_QUERIES)
+    v1 = svc.repo.get_version(pub["id"], 1)
+    v2 = _submit(svc, pub)
+    assert v2["queries_key"] and v2["queries_key"] != v1["queries_key"]
+    assert store.objects[v2["queries_key"]] == store.objects[v1["queries_key"]]
+    assert v2["queries_hash"] == v1["queries_hash"]
+    assert json.loads(store.objects[v2["queries_key"]])["queries"][0]["name"] == "revenue"
+
+
+def test_the_carry_forward_does_not_depend_on_the_data_mode(svc, store, catalog):
+    pub = _create(svc, queries=_QUERIES)
+    svc.repo.set_data_settings(pub["id"], data_mode="none")
+    v2 = _submit(svc, pub)
+    assert json.loads(store.objects[v2["queries_key"]])["queries"][0]["name"] == "revenue"
+
+
+def test_an_explicit_empty_bundle_still_removes_the_queries(svc, store, catalog):
+    """`[]` is the removal: no `queries.json` object for the new version."""
+    pub = _create(svc, queries=_QUERIES)
+    v2 = _submit(svc, pub, queries=[])
+    assert v2["queries_key"] is None
+    assert len([k for k in store.objects if k.endswith("queries.json")]) == 1  # v1's only
+
+
+def test_a_sent_bundle_replaces_the_base_versions(svc, store, catalog):
+    pub = _create(svc, queries=_QUERIES)
+    v2 = _submit(svc, pub, queries=[{"name": "other", "sql": "SELECT 2 AS n FROM orders"}])
+    assert [q["name"] for q in json.loads(store.objects[v2["queries_key"]])["queries"]] == ["other"]
+
+
+def test_a_base_version_without_queries_carries_none_forward(svc, store, catalog):
+    pub = _create(svc)
+    v2 = _submit(svc, pub)
+    assert v2["queries_key"] is None and v2["queries_hash"] is None
+    assert not [k for k in store.objects if k.endswith("queries.json")]
+
+
+def test_the_carry_forward_follows_the_base_version_not_the_latest(svc, store, catalog):
+    """``base_version`` is what the edit was built against; its bundle is the
+    one that is "unchanged"."""
+    pub = _create(svc, queries=_QUERIES)
+    _submit(svc, pub, queries=[{"name": "other", "sql": "SELECT 2 AS n FROM orders"}])
+    v3 = _submit(svc, pub, base_version=1)
+    assert json.loads(store.objects[v3["queries_key"]])["queries"][0]["name"] == "revenue"
+
+
 def test_invalid_queries_leave_no_artifact_behind(svc, catalog):
     with pytest.raises(ArtifactError) as exc:
         _create(svc, queries=[{"name": "Bad Name", "sql": "SELECT 1"}])

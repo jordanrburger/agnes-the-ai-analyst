@@ -1301,11 +1301,19 @@ publishes (`artifact_update`) and marks the comment addressed
 (`artifact_comment_status`) — each write through the chat's usual approval
 card. No new write path. The persona pages the source (`offset=next_offset`
 until `truncated` is false) and publishes only the complete text, and carries
-the head forward — the live-data `queries` bundle rebuilt from
-`artifact_data` (`name`, `sql`, `description`, `max_rows`; Editors see
-`sql`), `design_system` from `artifact_get`'s `design_system_ref`, and the
-summary/keywords — because a version stores only what `artifact_update` is
-given. One caveat the persona knows: for an HTML artifact
+the head forward — `design_system` from `artifact_get`'s `design_system_ref`
+and the summary/keywords, because a version stores only what
+`artifact_update` is given. The live-data `queries` bundle is the one thing
+the server carries forward by itself: a submit that OMITS `queries` inherits
+its base version's `queries.json` byte for byte
+(`ArtifactsService._inherited_queries`), so the persona never sends it —
+`artifact_data` shows nothing while `data_mode` is `none`, and a bundle
+rebuilt from that would have erased queries the agent could not see; `[]` is
+the explicit removal. A PINNED head does not move on publish
+(`head_mode`): the persona checks it first and, if pinned, says in its
+confirmation that the stable link still shows the pinned version, offering
+`artifact_pin_head` (its own approval card) only if the person asks. One
+caveat the persona knows: for an HTML artifact
 published with a `markdown_source`, the source representation is the
 Markdown companion (`representation: source_markdown` on a version whose
 `source_type` is `html`), not the page — the agent says so and asks before
@@ -1718,7 +1726,9 @@ readership summary; `artifact_webhook_add` registers a change webhook and
 returns its signing secret once; `admin_artifacts_audience` reads, sets or
 clears a service account's live-data audience. `artifact_create`/`artifact_update`
 also accept a `queries` argument for the `queries.json` bundle (see [Live
-data](#live-data)). The `artifact_comment*` tools write, list, read and
+data](#live-data)); an `artifact_update` that omits it carries the base
+version's bundle forward, and `[]` removes it — the same rule as
+`POST …/versions` and `agnes artifact update`. The `artifact_comment*` tools write, list, read and
 decide on [comments](#comments). Every tool that names one artifact accepts
 its id, its share id or the reader link.
 

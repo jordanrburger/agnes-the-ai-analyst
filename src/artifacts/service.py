@@ -690,6 +690,8 @@ class ArtifactsService:
         base = self._check_base_version(artifact_id, base_version)
         built = self._build(content, title)
         manifest = self._validate_queries(queries, remote_allowed=bool(artifact.get("remote_allowed")))
+        if manifest is None:
+            manifest = self._inherited_queries(artifact_id, base)
         # An explicit title renames the artifact too — the same Editor could
         # do it through settings, and an `update --title` that published the
         # version but left the old name was a silent no-op. A title derived
@@ -1318,13 +1320,35 @@ class ArtifactsService:
         """
         return sorted(self.repo.share_user_ids(artifact_id))
 
+    def _inherited_queries(self, artifact_id: str, base_version: int) -> Manifest | None:
+        """The bundle a version published WITHOUT ``queries`` carries: its
+        base version's, byte for byte, or ``None`` when that had none.
+
+        Omitting ``queries`` means "unchanged", not "none" — a text fix must
+        not erase the live data, and an Editor (or an agent folding in a
+        comment) cannot even see the bundle while ``data_mode`` is ``none``,
+        since the manifest hides it then. Removing the queries is explicit:
+        send ``[]``. Not re-validated here: the stored bytes were validated
+        when they were published, and the reader re-checks them against the
+        CURRENT catalog on every use (``live_data.manifest``) — a bundle that
+        turned invalid meanwhile is reported there, and does not block an
+        unrelated edit. An unreadable ``queries.json`` is ``invalid_queries``
+        (422): send a bundle to replace it.
+        """
+        from src.artifacts.queries import parse_manifest
+
+        base = self.repo.get_version(artifact_id, base_version)
+        raw = self._stored_queries(base) if base else None
+        return parse_manifest(raw) if raw is not None else None
+
     def _validate_queries(self, queries: Any, *, remote_allowed: bool) -> Manifest | None:
         """Validate a bundle's ``queries.json``, or ``None`` when it has none.
 
-        ``None`` and ``[]`` are different: no manifest at all leaves the
-        version's ``queries_key`` NULL, while an explicit empty list stores an
-        empty manifest — "this version deliberately has no queries", which is
-        how an author removes them.
+        ``None`` and ``[]`` are different: no manifest at all means "as the
+        base version" on a submit (``_inherited_queries``) and "none" on a
+        create, while an explicit empty list is an empty manifest — "this
+        version deliberately has no queries", which is how an author removes
+        them.
         """
         if queries is None:
             return None
