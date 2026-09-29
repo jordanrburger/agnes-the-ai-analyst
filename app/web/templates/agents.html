@@ -2360,8 +2360,11 @@
     var wrote = convUndo && convUndo.seq === turnSeq;
     var asked = convOffer && convOffer.seq === turnSeq;
     if (!wrote && !asked) {
-      convTurnNote = 'Nothing in the configuration changed from ' + turnFile +
-        '. Tell the builder what to take from it, or edit the configuration by hand.';
+      /* Appended, never replacing: a proposal withdrawn during this turn
+         (its field edited while the reply was coming) has already put its
+         reason here, and losing it makes the card vanish unexplained. */
+      convTurnNote = (convTurnNote ? convTurnNote + ' ' : '') + 'Nothing in the configuration changed from ' +
+        turnFile + '. Tell the builder what to take from it, or edit the configuration by hand.';
     }
   }
 

@@ -676,9 +676,9 @@ def test_a_file_turn_that_changes_nothing_says_so():
     if not node:
         pytest.skip("node not available")
 
-    def run(undo, offer, kept):
+    def run(undo, offer, kept, note=None):
         src = (
-            f"var turnFile = 'DESIGN-notion.md', turnSeq = 2, convTurnNote = null;\n"
+            f"var turnFile = 'DESIGN-notion.md', turnSeq = 2, convTurnNote = {json.dumps(note)};\n"
             f"var convUndo = {json.dumps(undo)}, convOffer = {json.dumps(offer)}, convKept = {json.dumps(kept)};\n"
             + _page_fn("noteIfFileTurnChangedNothing")
             + "noteIfFileTurnChangedNothing(); console.log(JSON.stringify(convTurnNote));"
@@ -692,5 +692,10 @@ def test_a_file_turn_that_changes_nothing_says_so():
     assert run(None, {"seq": 2}, []) is None  # it proposed something
     assert run({"seq": 1}, None, []) is not None  # an older turn's receipt does not count
     assert run(None, None, ["instructions"]) is None  # the kept note explains it
+    # A withdrawal reason set during the same turn survives (Devin, #3035).
+    both = run(
+        None, None, [], note="Withdrew the proposal for the instructions: that field has changed since it was made."
+    )
+    assert both.startswith("Withdrew the proposal") and "Nothing in the configuration changed" in both
     assert "noteIfFileTurnChangedNothing();" in _page_fn("sendOneShotTurn")
     assert "noteIfFileTurnChangedNothing();" in _page_fn("engineReplyText")
