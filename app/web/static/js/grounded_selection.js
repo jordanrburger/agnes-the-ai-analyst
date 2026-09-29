@@ -50,5 +50,57 @@
     return { quote: payload.quote, question: question };
   }
 
-  window.GroundedSelection = { split: split, BLOCK_LEAD: BLOCK_LEAD };
+  /* The attached-artifacts block (`app/chat/artifact_attachments.py::
+     render_attached`, the composer's "+ → Artifact" chips): a lead line
+     ("Attached artifacts — …"), one line per artifact by identifier, the
+     fixed reading instruction, then `{artifacts: [{ref, version, title}]}`
+     inside the same nonce-fenced envelope, a blank line, and the sender's
+     own words — which may themselves be a grounded selection block on a
+     companion turn, so a renderer applies `split` to `question` next.
+     Mirror of `split_attached`; the same parity test pins it. Titles are
+     author-controlled: a caller sets them as textContent only.
+     {artifacts: [{ref, version, title}], question} or null. */
+  var ATTACHED_LEAD = "Attached artifacts";
+
+  function _fenced(text, lead) {
+    if (typeof text !== "string" || text.indexOf(lead) !== 0) return null;
+    var open = text.indexOf("\n" + FENCE_BEGIN);
+    if (open < 0) return null;
+    var nonceStart = open + 1 + FENCE_BEGIN.length;
+    var nonceEnd = text.indexOf(">>>", nonceStart);
+    if (nonceEnd < 0) return null;
+    var nonce = text.slice(nonceStart, nonceEnd);
+    var closeLine = "\n" + FENCE_END + nonce + ">>>";
+    var close = text.indexOf(closeLine, nonceEnd);
+    if (close < 0) return null;
+    var payload;
+    try { payload = JSON.parse(text.slice(nonceEnd + 3 + 1, close)); } catch (_) { return null; }
+    if (!payload || typeof payload !== "object") return null;
+    return { payload: payload, question: text.slice(close + closeLine.length).replace(/^\n+/, "") };
+  }
+
+  function splitAttached(text) {
+    var parsed = _fenced(text, ATTACHED_LEAD);
+    /* An empty list is not a block (nothing to show; a forged lead must not
+       hide the text after it) — the server-side twin agrees. */
+    if (!parsed || !Array.isArray(parsed.payload.artifacts) || !parsed.payload.artifacts.length) return null;
+    var items = [];
+    for (var i = 0; i < parsed.payload.artifacts.length; i++) {
+      var raw = parsed.payload.artifacts[i];
+      if (!raw || typeof raw !== "object" || typeof raw.ref !== "string") return null;
+      items.push({
+        ref: raw.ref,
+        version: Number.isInteger(raw.version) ? raw.version : null,
+        title: typeof raw.title === "string" ? raw.title : "",
+      });
+    }
+    return { artifacts: items, question: parsed.question };
+  }
+
+  window.GroundedSelection = {
+    split: split,
+    splitAttached: splitAttached,
+    BLOCK_LEAD: BLOCK_LEAD,
+    ATTACHED_LEAD: ATTACHED_LEAD,
+  };
 })(window);
