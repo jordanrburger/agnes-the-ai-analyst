@@ -964,6 +964,15 @@ def test_a_fenced_svg_chart_renders_as_the_chart():
     assert "<h2>Závěr</h2>" in html, "the answer after the chart must still render"
 
 
+@pytest.mark.parametrize("close", ["</svg >", "</svg\n>", "</SVG>"])
+def test_any_valid_spelling_of_the_root_end_tag_renders(close):
+    """XML allows whitespace between an end tag's name and its ``>``, and the
+    HTML parser that finally reads the chart ignores case — a hand-written
+    chart ending in any of these is still one complete document."""
+    html = _render_answer(f'```svg\n<svg viewBox="0 0 10 10"><circle r="5"/>{close}\n```\n')
+    assert html.startswith('<svg viewBox="0 0 10 10">'), f"expected the chart, got:\n{html}"
+
+
 def test_a_matplotlib_file_fenced_as_xml_renders_without_its_prolog():
     """matplotlib's file opens with an XML prolog, a doctype and a comment —
     which is what makes a model fence it as ``xml``. Only the ``<svg>`` goes

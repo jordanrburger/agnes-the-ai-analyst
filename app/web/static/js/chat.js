@@ -361,7 +361,9 @@ const _SVG_FENCE_LANGS = new Set(["svg", "xml", "html"]);
 // backtracked across every way of splitting a comment run (22 comments took
 // 17 ms and each two more roughly tripled it).
 const _SVG_FENCE_PREAMBLE = [["<?xml", "?>"], ["<!doctype", ">"], ["<!--", "-->"]];
-const _SVG_CLOSE = "</svg>";
+// An end tag as XML spells it: whitespace may stand before the `>`. Linear —
+// `\s*` can only run to the next non-space, and a failed try moves on.
+const _SVG_CLOSE_RE = /<\/svg\s*>/;
 
 /** The SVG document a fenced code block holds, or null when it holds anything
  *  else. `infostring` is the fence's info string (`svg`, `xml title=…`). */
@@ -383,8 +385,9 @@ function svgFenceDocument(infostring, body) {
   // ONE document: its root's </svg> is the first in the fence and the last
   // thing in it. A second document, prose between two, or a nested <svg>
   // closes one earlier and stays code; one still streaming in has none yet.
-  const close = lower.indexOf(_SVG_CLOSE, at);
-  return close >= 0 && close === text.length - _SVG_CLOSE.length ? text.slice(at) : null;
+  const doc = lower.slice(at);
+  const close = _SVG_CLOSE_RE.exec(doc);
+  return close && close.index + close[0].length === doc.length ? text.slice(at) : null;
 }
 
 let _answerParseOptions = null;
