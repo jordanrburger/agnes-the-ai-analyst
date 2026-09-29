@@ -441,7 +441,7 @@ What the baseline is made of:
 | Cause | Entries |
 |---|---|
 | The paper theme's muted text token (the `#64748b`–`#888888` slate greys at 4.0–4.4:1 on near-white) | 308 |
-| The theme's primary `#0284c7` (4.1:1 on white) on button fills and links | 199 |
+| The theme's primary on button fills and links — `#0284c7` measured 4.1:1 under white; since the primary moved to `#0369a1` (5.9:1) the one entry left is the landing page's mock terminal, which paints the primary on a dark ground | 1 |
 | Semantic status colours (success/warning/danger) just under 4.5:1 on their tinted grounds | 42 |
 | Third-party CodeMirror internals | 18 |
 | Scrollable regions with no keyboard focus target | 11 |
@@ -450,7 +450,8 @@ What the baseline is made of:
 Nearly all of it is three design-token decisions and one third-party
 widget, not 582 page bugs: change the contrast of the primary, muted and
 status tokens once and the allowlist loses 549-odd entries in a single
-commit.
+commit. The primary went first — moving it to sky-700 took the allowlist
+from 614 entries to 409 in one re-record.
 
 ## Adding a page
 
