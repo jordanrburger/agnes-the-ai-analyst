@@ -527,9 +527,66 @@
     } catch (err) { return { kind: "chartjs" }; }
   }
 
-  /* ECharts (canvas renderer, cartesian): the instance lives on the
-     container the author passed to `echarts.init`; a pixel inside the grid
-     converts to a category index on the first series. */
+  /* ECharts, cartesian series only: a REAL hit or nothing. The pixel is
+     converted to data coordinates on each bar/line/scatter series in turn
+     (public API only: `containPixel`, `convertFromPixel`,
+     `convertToPixel`, `getOption`), and the candidate category's own
+     point is converted BACK to pixels and compared with the pointer: a
+     bar is a hit when the pointer is inside the bar's box (half a band
+     wide, from the baseline to the value), a line/scatter point when it
+     is within HIT_PX. An empty stretch of grid — the most common click —
+     answers the generic descriptor; nothing is ever fabricated from the
+     nearest index. Pie/map/treemap need `Agnes.bind`. Pure over the
+     chart object, so it runs under node against a scripted chart. */
+  var HIT_PX = 12;
+
+  function echartsHitFor(chart, px) {
+    var generic = { kind: "echarts" };
+    var opt;
+    try { opt = chart.getOption() || {}; } catch (err) { return generic; }
+    var series = opt.series || [];
+    var axis = (opt.xAxis || [])[0] || {};
+    for (var i = 0; i < series.length; i++) {
+      var s = series[i] || {};
+      if (s.type !== "bar" && s.type !== "line" && s.type !== "scatter") { continue; }
+      var data = s.data || [];
+      var finder = { seriesIndex: i };
+      var pt, here, base, next;
+      try {
+        if (!chart.containPixel(finder, px)) { continue; }
+        pt = chart.convertFromPixel(finder, px);
+      } catch (err) { continue; }
+      if (!pt || typeof pt[0] !== "number" || !isFinite(pt[0])) { continue; }
+      var idx = Math.round(pt[0]);
+      if (Math.abs(pt[0] - idx) > 0.5 || idx < 0 || idx >= data.length) { continue; }
+      var raw = data[idx];
+      var value = raw && typeof raw === "object" ? (raw.value !== undefined ? raw.value : null) : raw;
+      if (typeof value !== "number" || !isFinite(value)) { continue; }
+      try {
+        here = chart.convertToPixel(finder, [idx, value]);
+        base = chart.convertToPixel(finder, [idx, 0]);
+        next = chart.convertToPixel(finder, [idx + 1, 0]);
+      } catch (err) { continue; }
+      if (!here || !base) { continue; }
+      var hit = false;
+      if (s.type === "bar") {
+        var band = next && isFinite(next[0]) ? Math.abs(next[0] - base[0]) : 2 * HIT_PX;
+        var top = Math.min(here[1], base[1]) - 2, bottom = Math.max(here[1], base[1]) + 2;
+        hit = Math.abs(px[0] - base[0]) <= band * 0.4 && px[1] >= top && px[1] <= bottom;
+      } else {
+        var dx = px[0] - here[0], dy = px[1] - here[1];
+        hit = Math.sqrt(dx * dx + dy * dy) <= HIT_PX;
+      }
+      if (!hit) { continue; }
+      var label = axis.data && axis.data[idx] !== undefined ? axis.data[idx] : idx;
+      if (label && typeof label === "object") { label = label.value !== undefined ? label.value : idx; }
+      return { kind: "echarts", dataset: s.name || ("series " + i), label: label, value: value };
+    }
+    return generic;
+  }
+
+  /* The instance lives on the container the author passed to
+     `echarts.init`, an ancestor of the canvas. */
   function echartsHit(canvas, event) {
     var E = window.echarts;
     if (!E || typeof E.getInstanceByDom !== "function") { return null; }
@@ -541,17 +598,7 @@
     if (!chart) { return null; }
     try {
       var box = chart.getDom().getBoundingClientRect();
-      var px = [event.clientX - box.left, event.clientY - box.top];
-      if (!chart.containPixel("grid", px)) { return { kind: "echarts" }; }
-      var pt = chart.convertFromPixel({ seriesIndex: 0 }, px);
-      var opt = chart.getOption();
-      var series = (opt.series || [])[0] || {};
-      var axis = (opt.xAxis || [])[0] || {};
-      var idx = Math.round(pt[0]);
-      var label = axis.data && axis.data[idx] !== undefined ? axis.data[idx] : idx;
-      var value = series.data && series.data[idx] !== undefined ? series.data[idx] : null;
-      if (value && typeof value === "object") { value = value.value !== undefined ? value.value : null; }
-      return { kind: "echarts", dataset: series.name || "series 0", label: label, value: value };
+      return echartsHitFor(chart, [event.clientX - box.left, event.clientY - box.top]);
     } catch (err) { return { kind: "echarts" }; }
   }
 

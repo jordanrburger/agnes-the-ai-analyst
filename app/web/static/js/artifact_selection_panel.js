@@ -17,9 +17,18 @@
  *    staged. Images are only shape-checked (the PNG data-URL prefix and a
  *    string cap); the server decodes and re-encodes them;
  *  - the ONE staged selection (the protocol carries one per message) and
- *    the text-only description of it a chip shows — `textContent`
- *    material, never markup: an excerpt of what was picked, the bound
- *    query name(s), "chart image attached" or "image unavailable";
+ *    the description of it a chip shows — `textContent` material, never
+ *    markup: an excerpt of what was picked, the bound query name(s),
+ *    "chart image attached" or "image unavailable" — plus the FULL text
+ *    and every staged image data URL, because what rides with the question
+ *    must be on screen before Send (an excerpt hides what author code put
+ *    in the rest, an unseen image is an image the reader did not choose);
+ *  - CONSENT: a frame message stages — and replaces a staged chip — only
+ *    while the reader is acting (`navigator.userActivation.isActive`, the
+ *    click or drag that produced it). Author code posting on its own
+ *    cannot swap the chip under the reader's hand. Without the API the
+ *    fallback is stricter: a staged chip is never replaced until the
+ *    reader removes it;
  *  - the `selection` PAYLOAD the reader's next `user_msg` carries. Staging
  *    never sends: images sit in this page's memory until the reader
  *    presses Send, and a cleared chip drops them.
@@ -129,7 +138,8 @@
   }
 
   function readPick(data) {
-    if (!isText(data.text, CAPS.pickText, false)) return null;
+    var text = data.text === undefined || data.text === null ? "" : data.text;
+    if (!isText(text, CAPS.pickText, true)) return null;
     var query = data.query === undefined ? null : data.query;
     if (query !== null && !isText(query, CAPS.query, false)) return null;
     var keys = textList(data.keys, CAPS.keys, CAPS.key);
@@ -142,8 +152,12 @@
     if (!errorShape(error)) return null;
     var section = data.section === undefined || data.section === null ? "" : data.section;
     if (!isText(section, CAPS.section, true)) return null;
+    /* Words are optional when something else was selected — a canvas
+       chart has none. Keys, a section or an image ERROR alone are not a
+       selection. Same rule as the server's parser. */
+    if (!text.replace(/\s+/g, "") && !image && !query && !chart.value) return null;
     return {
-      kind: "pick", text: data.text, query: query, keys: keys, chart: chart.value,
+      kind: "pick", text: text, query: query, keys: keys, chart: chart.value,
       image: image, image_error: image ? null : error, section: section
     };
   }
@@ -151,7 +165,8 @@
   function readRegion(data) {
     var rect = readRect(data.rect);
     if (!rect) return null;
-    if (!isText(data.text, CAPS.regionText, false)) return null;
+    var text = data.text === undefined || data.text === null ? "" : data.text;
+    if (!isText(text, CAPS.regionText, true)) return null;
     var queries = textList(data.queries, CAPS.queries, CAPS.query);
     var keys = textList(data.keys, CAPS.keys, CAPS.key);
     if (queries === null || keys === null) return null;
@@ -161,7 +176,8 @@
     var errors = data.image_errors === undefined || data.image_errors === null ? [] : data.image_errors;
     if (!Array.isArray(errors) || errors.length > CAPS.regionImages) return null;
     for (var e = 0; e < errors.length; e++) { if (IMAGE_ERRORS.indexOf(errors[e]) < 0) return null; }
-    return { kind: "region", rect: rect, text: data.text, queries: queries, keys: keys, images: images.slice(), image_errors: errors.slice() };
+    if (!text.replace(/\s+/g, "") && !images.length && !queries.length) return null;
+    return { kind: "region", rect: rect, text: text, queries: queries, keys: keys, images: images.slice(), image_errors: errors.slice() };
   }
 
   /* The mode a message kind needs — the gate. */
@@ -175,25 +191,47 @@
 
   function plural(n, word) { return n + " " + word + (n === 1 ? "" : "s"); }
 
-  /* The chip's label and its text-only body for a staged selection. */
+  /* What a selection without words is: the description that stands in
+     for its text (the server renders the same as the block's `quote`). */
+  function wordless(sel) {
+    if (sel.kind === "pick") return sel.image || (sel.chart && sel.chart.kind) ? "chart image" : "picked element";
+    if (sel.images.length) return "region with " + plural(sel.images.length, "chart");
+    var n = sel.queries.length;
+    return "region with " + n + (n === 1 ? " query" : " queries");
+  }
+
+  /* The chip's label, its text-only body (an excerpt), the FULL text
+     behind it and every staged image data URL — all `textContent` / `src`
+     material, never markup. */
   function describe(sel) {
-    if (!sel) return { label: "", text: "" };
+    if (!sel) return { label: "", text: "", full: "", images: [] };
     if (sel.kind === "pick") {
-      var parts = [excerpt(sel.text) || "(no text)"];
+      var parts = [excerpt(sel.text) || wordless(sel)];
       if (sel.query) parts.push("query: " + sel.query);
       if (sel.image) parts.push("chart image attached");
       else if (sel.image_error) parts.push("image unavailable (" + sel.image_error + ")");
-      if (sel.section) parts.push("under “" + excerpt(sel.section) + "”");
-      return { label: "Picked", text: parts.join(" · ") };
+      if (sel.section) parts.push("under \u201C" + excerpt(sel.section) + "\u201D");
+      return { label: "Picked", text: parts.join(" \u00B7 "), full: sel.text, images: sel.image ? [sel.image] : [] };
     }
     if (sel.kind === "region") {
-      var bits = [excerpt(sel.text) || "(no text)"];
+      var bits = [excerpt(sel.text) || wordless(sel)];
       if (sel.queries.length) bits.push("queries: " + sel.queries.join(", "));
       if (sel.images.length) bits.push(plural(sel.images.length, "chart image") + " attached");
       if (sel.image_errors.length) bits.push(plural(sel.image_errors.length, "image") + " unavailable");
-      return { label: "Region", text: bits.join(" · ") };
+      return { label: "Region", text: bits.join(" \u00B7 "), full: sel.text, images: sel.images.slice() };
     }
-    return { label: "Selected", text: sel.exact || "" };
+    return { label: "Selected", text: sel.exact || "", full: sel.exact || "", images: [] };
+  }
+
+  /* Whether the reader is acting right now — the click or drag that made
+     the frame post. `navigator.userActivation` where the browser has it;
+     without it nothing can be known, so `replacing` decides (see above). */
+  function readerActing(replacing) {
+    var nav = typeof navigator !== "undefined" ? navigator : null;
+    if (nav && nav.userActivation && typeof nav.userActivation.isActive === "boolean") {
+      return nav.userActivation.isActive;
+    }
+    return !replacing;
   }
 
   /* What the `user_msg` frame carries as `selection`. */
@@ -231,6 +269,9 @@
         if (!data || typeof data !== "object") return null;
         var need = KIND_MODE[data.type];
         if (!need || need !== mode) return null;
+        /* Consent: only while the reader is acting; never a swap of a
+           staged chip behind their back. */
+        if (!readerActing(!!staged)) return null;
         var sel = READERS[data.type](data);
         if (!sel) return null;
         staged = sel;

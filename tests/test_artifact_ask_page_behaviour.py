@@ -41,6 +41,8 @@ def _node(script: str) -> dict:
 
 _HARNESS = r"""
 global.window = global;
+/* Node >= 21 ships a read-only `navigator`; define our own over it. */
+Object.defineProperty(globalThis, 'navigator', { value: { userActivation: { isActive: true } }, configurable: true, writable: true });
 global.location = { protocol: 'https:', host: 'agnes.test', assign(url) { NAV.push(url); } };
 const NAV = [];
 class El {
@@ -78,6 +80,7 @@ const toolbar = new El('div'); toolbar.className = 'ask-toolbar'; page.appendChi
 const frame = el('ask-frame', 'iframe'); const POSTED = [];
 frame.contentWindow = { postMessage(m) { POSTED.push(m); } };
 ['ask-frame-status', 'ask-transcript', 'ask-error', 'ask-selection', 'ask-selection-label', 'ask-selection-text', 'ask-selection-clear',
+ 'ask-selection-more', 'ask-selection-full', 'ask-selection-images',
  'ask-form', 'ask-composer', 'ask-send', 'ask-mode', 'ask-open-full', 'ask-open-full-btn'].forEach((id) => el(id));
 /* As the template ships them: the chip and the full-chat slot start hidden. */
 IDS['ask-selection'].hidden = true; IDS['ask-open-full'].hidden = true;
@@ -170,6 +173,28 @@ def test_a_frame_selection_is_staged_only_while_select_mode_is_on():
     assert out["modes"] == ["text", "off"]
 
 
+def test_an_over_cap_text_selection_is_dropped_whole_never_trimmed():
+    out = _run(
+        r"""
+(async () => {
+  await settle(); setMode('text');
+  message({ type: 'ask-select', exact: 'x'.repeat(2001) });
+  const overExact = IDS['ask-selection-text'].textContent;
+  message({ type: 'ask-select', exact: 'fine', prefix: 'p'.repeat(65) });
+  const overPrefix = IDS['ask-selection-text'].textContent;
+  message({ type: 'ask-select', exact: 'fine', suffix: 's'.repeat(65) });
+  const overSuffix = IDS['ask-selection-text'].textContent;
+  message({ type: 'ask-select', exact: '   ' });
+  const blank = IDS['ask-selection-text'].textContent;
+  message({ type: 'ask-select', exact: 'x'.repeat(2000), prefix: 'p'.repeat(64), suffix: 's'.repeat(64) });
+  console.log(JSON.stringify({ overExact, overPrefix, overSuffix, blank, atCap: IDS['ask-selection-text'].textContent.length }));
+})();
+"""
+    )
+    assert out["overExact"] == "" and out["overPrefix"] == "" and out["overSuffix"] == "" and out["blank"] == ""
+    assert out["atCap"] == 2000
+
+
 def test_a_message_from_another_window_or_origin_is_ignored():
     out = _run(
         r"""
@@ -258,6 +283,44 @@ def test_a_pick_or_region_is_staged_only_in_its_own_mode_as_a_text_only_chip():
     assert "data:image" not in out["picked"]["text"] and "data:image" not in out["regioned"]["text"]
     assert out["cleared"] is True
     assert out["modes"] == ["text", "pick", "region"]
+
+
+def test_the_chip_shows_the_staged_image_as_a_thumbnail_and_the_full_text_behind_a_toggle():
+    """Consent: what rides with the question is on screen before Send — a
+    thumbnail of every staged image (a data URL; the page CSP allows
+    `img-src data:`) and, when the excerpt cuts the text, a toggle that
+    reveals all of it. A message arriving while the reader is not acting
+    cannot replace the chip."""
+    out = _run(
+        r"""
+(async () => {
+  await settle(); setMode('pick');
+  const png = 'data:image/png;base64,' + 'A'.repeat(40);
+  message({ type: 'ask-pick', text: 'T'.repeat(500), query: null, keys: [], chart: null, image: png, image_error: null, section: '' });
+  const imgs = IDS['ask-selection-images'].children.map((c) => ({ tag: c.tagName, src: c.src, alt: c.attrs.alt }));
+  const more = { hidden: IDS['ask-selection-more'].hidden, label: IDS['ask-selection-more'].textContent };
+  const fullHidden = IDS['ask-selection-full'].hidden;
+  IDS['ask-selection-more'].click();
+  const expanded = { fullHidden: IDS['ask-selection-full'].hidden, full: IDS['ask-selection-full'].textContent.length, label: IDS['ask-selection-more'].textContent };
+  IDS['ask-selection-more'].click();
+  const collapsed = IDS['ask-selection-full'].hidden;
+  navigator.userActivation.isActive = false;
+  message({ type: 'ask-pick', text: 'swapped', query: null, keys: [], chart: null, image: null, image_error: null, section: '' });
+  const idleSwap = IDS['ask-selection-text'].textContent.slice(0, 5);
+  navigator.userActivation.isActive = true;
+  message({ type: 'ask-pick', text: 'short', query: null, keys: [], chart: null, image: null, image_error: null, section: '' });
+  const shortMore = IDS['ask-selection-more'].hidden;
+  const shortImgs = IDS['ask-selection-images'].children.length;
+  console.log(JSON.stringify({ imgs, more, fullHidden, expanded, collapsed, idleSwap, shortMore, shortImgs }));
+})();
+"""
+    )
+    assert out["imgs"] == [{"tag": "IMG", "src": "data:image/png;base64," + "A" * 40, "alt": "Staged chart image 1"}]
+    assert out["more"] == {"hidden": False, "label": "Show all"} and out["fullHidden"] is True
+    assert out["expanded"] == {"fullHidden": False, "full": 500, "label": "Show less"}
+    assert out["collapsed"] is True
+    assert out["idleSwap"] == "TTTTT"
+    assert out["shortMore"] is True and out["shortImgs"] == 0
 
 
 def test_a_staged_pick_rides_on_send_with_its_kind_and_image_then_shows_as_a_quote():

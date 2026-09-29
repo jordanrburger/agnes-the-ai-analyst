@@ -85,6 +85,9 @@
   var chip = $("ask-selection");
   var chipLabel = $("ask-selection-label");
   var chipText = $("ask-selection-text");
+  var chipMore = $("ask-selection-more");
+  var chipFull = $("ask-selection-full");
+  var chipImages = $("ask-selection-images");
   var chipClear = $("ask-selection-clear");
   var form = $("ask-form");
   var composer = $("ask-composer");
@@ -197,14 +200,48 @@
     frame.contentWindow.postMessage({ type: "ask-mode", mode: panel.mode() }, "*");
   }
 
-  /* The chip: text only, from the panel's description of what is staged. */
+  /* The chip: the panel's description of what is staged, as `textContent`
+     and `src` only. What rides with the question is on screen before
+     Send: every staged image as a thumbnail (a data URL — the page CSP
+     allows `img-src data:`), and the FULL text behind "Show all" when the
+     excerpt cut it. */
+  var chipExpanded = false;
+
   function renderChip() {
     var staged = panel.staged();
     if (!chip || !chipText) return;
     var d = panel.describe();
     chipText.textContent = staged ? d.text : "";
     if (chipLabel) chipLabel.textContent = staged ? d.label : "";
+    var cut = !!staged && d.full.length > 0 && d.text.indexOf(d.full) !== 0;
+    if (chipMore) {
+      chipMore.hidden = !cut;
+      chipMore.textContent = chipExpanded ? "Show less" : "Show all";
+      chipMore.setAttribute("aria-expanded", chipExpanded && cut ? "true" : "false");
+    }
+    if (chipFull) {
+      chipFull.textContent = cut ? d.full : "";
+      chipFull.hidden = !(cut && chipExpanded);
+    }
+    if (chipImages) {
+      chipImages.replaceChildren();
+      d.images.forEach(function (src, i) {
+        var img = document.createElement("img");
+        img.className = "ask-selection__thumb";
+        img.setAttribute("alt", "Staged chart image " + (i + 1));
+        img.setAttribute("src", src);
+        chipImages.appendChild(img);
+      });
+      chipImages.hidden = !d.images.length;
+    }
     chip.hidden = !staged;
+  }
+
+  if (chipMore) {
+    chipMore.addEventListener("click", function () {
+      chipExpanded = !chipExpanded;
+      renderChip();
+    });
   }
 
   function stage(selection) {
@@ -214,6 +251,7 @@
 
   function clearStaged() {
     panel.clear();
+    chipExpanded = false;
     renderChip();
   }
 

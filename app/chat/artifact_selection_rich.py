@@ -64,9 +64,15 @@ from typing import Any
 
 from app.chat.artifact_companion import CompanionBinding, validate_binding
 from app.chat.artifact_selection import BLOCK_LEAD, SelectionRefused, bound_version_text, squash
-from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES
+from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES, turn_upload_budget
 from src.artifacts.errors import ArtifactError
-from src.artifacts.selection_images import IMAGE_PREFIX, MAX_IMAGE_STRING_CHARS, ImageRejected, PreparedImage
+from src.artifacts.selection_images import (
+    IMAGE_PREFIX,
+    MAX_IMAGE_STRING_CHARS,
+    ImageRejected,
+    ImageTooLargeForTurn,
+    PreparedImage,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -86,7 +92,9 @@ __all__ = [
     "GroundedRich",
     "QueryData",
     "RichSelection",
+    "StagedImages",
     "compose_rich",
+    "discard_staged_images",
     "ground_rich",
     "parse_rich_selection",
     "render_rich",
@@ -112,10 +120,19 @@ MAX_RECT = 65535
 #: rows, and at most about this many characters of them.
 MAX_ROWS = 50
 MAX_ROWS_CHARS = 8000
-#: Each staged PNG is re-encoded to fit what one chat turn may carry to an
-#: engine sandbox (``app.chat.sandbox_uploads``), so a chart pasted
-#: mid-conversation reaches the model on both providers.
+#: The selection's images SHARE what one chat turn may carry to an engine
+#: sandbox (``app.chat.sandbox_uploads``): ``pending_turn_uploads`` ships
+#: what fits and silently defers the rest, and a block that names an image
+#: the model never receives is worse than a smaller image or an honest
+#: ``too_large``. Budgeted in order, each re-encoded to what is left; the
+#: question's own bytes and an allowance for the block come off the top
+#: (``turn_upload_budget``).
 IMAGE_DELIVERY_BYTES = MAX_TURN_UPLOAD_BYTES
+#: What the rendered block itself takes from the turn's request allowance
+#: beyond the question and the rows: the lead lines, the fence, the JSON.
+_BLOCK_OVERHEAD_BYTES = 4096
+#: Below this much room, no image is even attempted.
+_MIN_IMAGE_BUDGET = 2048
 
 IMAGE_ERRORS = frozenset({"blank", "tainted", "too_large", "failed"})
 _CHART_KINDS = frozenset({"chartjs", "echarts", "svg", "canvas"})
@@ -142,6 +159,24 @@ class RichSelection:
     @property
     def query_names(self) -> tuple[str, ...]:
         return (self.query,) if self.query else self.queries
+
+    @property
+    def has_text(self) -> bool:
+        return bool(self.text.strip())
+
+    def quote(self) -> str:
+        """What the block's ``quote`` — and the transcript chip — shows: the
+        text when there is one, else a description of what was selected
+        without words (a canvas chart, a box around charts)."""
+        if self.has_text:
+            return self.text
+        if self.kind == "pick":
+            return "(chart image)" if self.images or (self.chart and self.chart.get("kind")) else "(picked element)"
+        n_img = len(self.images)
+        if n_img:
+            return f"(region with {n_img} chart{'s' if n_img != 1 else ''})"
+        n_q = len(self.queries)
+        return f"(region with {n_q} quer{'ies' if n_q != 1 else 'y'})"
 
 
 @dataclasses.dataclass(frozen=True)
@@ -170,6 +205,12 @@ class GroundedRich:
     data: list[QueryData]
     dropped: list[dict[str, str]]
     images: list[PreparedImage]
+    #: ``image_error`` codes for frame images the SERVER could not keep —
+    #: today only ``too_large`` (would not fit the turn's shared budget).
+    image_drops: list[str] = dataclasses.field(default_factory=list)
+    #: Filenames :func:`stage_images` wrote under ``uploads/`` — what the
+    #: route discards again when the submit never lands.
+    staged_names: list[str] = dataclasses.field(default_factory=list)
 
     def audit_params(self, session_id: str) -> dict[str, Any]:
         """Counts and lengths only — nothing the reader or the author wrote."""
@@ -186,7 +227,7 @@ class GroundedRich:
             "keys": len(sel.keys),
             "images": len(self.images),
             "image_bytes": sum(len(i.png) for i in self.images),
-            "image_errors": len(sel.image_errors),
+            "image_errors": len(sel.image_errors) + len(self.image_drops),
         }
 
 
@@ -290,9 +331,9 @@ def parse_rich_selection(raw: Any) -> RichSelection:
         if not set(raw) <= _PICK_FIELDS:
             raise _refuse()
         image = _image(raw.get("image"))
-        return RichSelection(
+        sel = RichSelection(
             kind="pick",
-            text=_text(raw.get("text"), max_len=MAX_PICK_TEXT),
+            text=_text(raw.get("text", ""), max_len=MAX_PICK_TEXT, allow_empty=True),
             section=_text(raw.get("section", ""), max_len=MAX_SECTION, allow_empty=True),
             query=_optional_text(raw.get("query"), max_len=MAX_QUERY),
             keys=_text_list(raw.get("keys"), max_items=MAX_KEYS, max_len=MAX_KEY),
@@ -300,6 +341,13 @@ def parse_rich_selection(raw: Any) -> RichSelection:
             images=(image,) if image else (),
             image_errors=tuple(e for e in (_image_error(raw.get("image_error")),) if e),
         )
+        # Words are optional when something else was selected: a canvas
+        # chart has no text, and refusing it would drop exactly the charts
+        # Pick exists for. Keys, a section or an image ERROR alone are not
+        # a selection.
+        if not (sel.has_text or sel.images or sel.query or sel.chart):
+            raise _refuse()
+        return sel
     if kind == "region":
         if not set(raw) <= _REGION_FIELDS or "rect" not in raw:
             raise _refuse()
@@ -315,15 +363,18 @@ def parse_rich_selection(raw: Any) -> RichSelection:
         if not isinstance(errors, list) or len(errors) > MAX_REGION_IMAGES:
             raise _refuse()
         parsed_errors = tuple(e for e in (_image_error(v) for v in errors) if e)
-        return RichSelection(
+        sel = RichSelection(
             kind="region",
-            text=_text(raw.get("text"), max_len=MAX_REGION_TEXT),
+            text=_text(raw.get("text", ""), max_len=MAX_REGION_TEXT, allow_empty=True),
             rect=_rect(raw.get("rect")),
             queries=_text_list(raw.get("queries"), max_items=MAX_QUERIES, max_len=MAX_QUERY),
             keys=_text_list(raw.get("keys"), max_items=MAX_KEYS, max_len=MAX_KEY),
             images=parsed_images,
             image_errors=parsed_errors,
         )
+        if not (sel.has_text or sel.images or sel.queries):
+            raise _refuse()
+        return sel
     raise _refuse()
 
 
@@ -399,7 +450,7 @@ def _bound(rows: list[list[Any]]) -> tuple[list[list[Any]], bool]:
 
 
 def _resolve_queries(
-    user: Any, pub: dict, ref: str, sel: RichSelection
+    user: Any, pub: dict, binding: CompanionBinding, sel: RichSelection
 ) -> tuple[list[QueryData], list[dict[str, str]]]:
     from app.artifacts.access import agent_read_level
     from src.artifacts.agent_access import read_query
@@ -415,26 +466,25 @@ def _resolve_queries(
         _data_parity(user, pub)
     except ArtifactError as exc:
         return [], [{"name": n, "reason": exc.code} for n in names]
-    if pub.get("data_mode") == "viewer":
-        # Read-only: ``read_query`` asks ``viewer_hold`` with its default
-        # ``schedule=True``, which REQUESTS a security review when none
-        # exists — a mutation no frame message may cause. Ask first without
-        # scheduling; a held version drops the queries here and never
-        # reaches ``read_query``. A released one answers ``None`` there too,
-        # so nothing is scheduled on that path either.
-        from src.artifacts.code_review import hold_error, viewer_hold
-
-        hold = viewer_hold(pub, pub.get("head_version"), schedule=False)
-        if hold is not None:
-            code = hold_error(hold).code
-            return [], [{"name": n, "reason": code} for n in names]
-    level = agent_read_level(user, pub, ref)
+    level = agent_read_level(user, pub, binding.artifact_id)
     from src.artifacts.live_data import live_data_service
 
     live = _NoRefresh(live_data_service())
     for name in names:
         try:
-            result = read_query(pub, name, level=level or "none", viewer=user, live=live)
+            # The BOUND version's viewer hold (the one the reader is looking
+            # at — ART-3 is per version, never the head's), asked READ-ONLY:
+            # the default would REQUEST a security review when none exists,
+            # a mutation no frame message may cause.
+            result = read_query(
+                pub,
+                name,
+                level=level or "none",
+                viewer=user,
+                live=live,
+                hold_version=int(binding.version),
+                schedule_review=False,
+            )
         except ArtifactError as exc:
             dropped.append({"name": name, "reason": exc.code})
             continue
@@ -461,33 +511,66 @@ def _resolve_queries(
     return resolved, dropped
 
 
-def _prepare_images(sel: RichSelection) -> list[PreparedImage]:
+def _image_budget(question: str, sel: RichSelection) -> int:
+    """Raw image bytes this selection may add to the turn: the engine's
+    per-turn allowance after the question, the block and the rows it will
+    carry — never more than :data:`IMAGE_DELIVERY_BYTES`. Other uploads
+    already pending for the turn are not known here (the engine provider
+    decides per spawn what is still undelivered); they share the same
+    ceiling and ride later turns if this one is full."""
+    allowance = _BLOCK_OVERHEAD_BYTES + MAX_ROWS_CHARS * len(sel.query_names)
+    return min(IMAGE_DELIVERY_BYTES, turn_upload_budget(question + " " * allowance))
+
+
+def _prepare_images(sel: RichSelection, question: str) -> tuple[list[PreparedImage], list[str]]:
+    """Validate every frame image and fit them, in order, into ONE shared
+    budget. A forged or over-cap image refuses the frame; one that decodes
+    fine but will not shrink into what is left is DROPPED and reported as
+    ``too_large`` — the block never names an image the model cannot get."""
     from src.artifacts.selection_images import prepare_selection_image
 
     out: list[PreparedImage] = []
+    drops: list[str] = []
+    remaining = _image_budget(question, sel)
     for value in sel.images:
+        if remaining < _MIN_IMAGE_BUDGET:
+            drops.append("too_large")
+            continue
         try:
-            out.append(prepare_selection_image(value, max_bytes=IMAGE_DELIVERY_BYTES))
+            prepared = prepare_selection_image(value, max_bytes=remaining)
+        except ImageTooLargeForTurn:
+            drops.append("too_large")
+            continue
         except ImageRejected as exc:
             logger.info("selection grounding: image refused (%s)", exc.reason)
             raise _refuse() from exc
-    return out
+        out.append(prepared)
+        remaining -= len(prepared.png)
+    return out, drops
 
 
-def ground_rich(user: Any, binding: CompanionBinding, sel: RichSelection) -> GroundedRich:
+def ground_rich(user: Any, binding: CompanionBinding, sel: RichSelection, *, question: str = "") -> GroundedRich:
     """Verify, resolve and validate — as the reader, against the BOUND
     version. Raises :class:`CompanionRefused` (binding no longer valid —
     checked FIRST, before any read) or :class:`SelectionRefused` (a forged
     image). Images are validated into memory here and written by
-    :func:`stage_images`, so a refusal leaves nothing on disk."""
+    :func:`stage_images`, so a refusal leaves nothing on disk. ``question``
+    is the reader's text, whose bytes come out of the same per-turn
+    allowance the images share."""
     resolution = validate_binding(user, binding)
     pub = resolution.artifact
     text = bound_version_text(pub, binding)
-    verified = bool(squash(sel.text)) and squash(sel.text) in text
-    data, dropped = _resolve_queries(user, pub, binding.artifact_id, sel)
-    images = _prepare_images(sel)
+    verified = sel.has_text and squash(sel.text) in text
+    data, dropped = _resolve_queries(user, pub, binding, sel)
+    images, drops = _prepare_images(sel, question)
     return GroundedRich(
-        selection=sel, version=int(binding.version), verified=verified, data=data, dropped=dropped, images=images
+        selection=sel,
+        version=int(binding.version),
+        verified=verified,
+        data=data,
+        dropped=dropped,
+        images=images,
+        image_drops=drops,
     )
 
 
@@ -496,42 +579,88 @@ def ground_rich(user: Any, binding: CompanionBinding, sel: RichSelection) -> Gro
 # ---------------------------------------------------------------------------
 
 
-def stage_images(grounded: GroundedRich, *, user_email: str, chat_id: str) -> list[str]:
+@dataclasses.dataclass(frozen=True)
+class StagedImages:
+    #: Workspace-relative paths (``uploads/<name>``) the persisted text names.
+    paths: list[str]
+    #: Images that could not be staged — reported as ``image_error: failed``.
+    failed: int
+
+
+def stage_images(grounded: GroundedRich, *, user_email: str, chat_id: str) -> StagedImages:
     """Write each validated PNG into the reader's workspace ``uploads/`` and
-    scope it to this chat — the two steps ``POST /api/chat/uploads`` takes —
-    and return the workspace-relative paths the persisted text names.
-    A file the repository cannot scope is removed again and the frame is
-    refused (``selection_image_unavailable``): an unscoped upload is
-    delivered to no sandbox, and a message that promises an image the
-    model cannot open is worse than a refusal."""
+    scope it to this chat — the two steps ``POST /api/chat/uploads`` takes.
+    Best effort, like that route: a failure never fails the TURN. An image
+    the repository cannot scope is removed again (an unscoped upload is
+    delivered to no sandbox) and counted as ``failed`` so the block says
+    "image unavailable" instead of naming a path the model cannot open. A
+    repository that cannot be resolved at all (the PG-only uploads repo on
+    the frozen DuckDB app-state backend) is decided up front: nothing is
+    written, every image is ``failed``.
+
+    TODO(pre-existing gap, shared with ``POST /api/chat/uploads``): there is
+    no per-user quota on ``uploads/``; a reader can grow it one selection at
+    a time. A quota belongs on the workspace, not on this one writer.
+    """
     if not grounded.images:
-        return []
+        return StagedImages(paths=[], failed=0)
     from app.chat.workdir import UPLOADS_DIRNAME, user_uploads_dir
-    from src.repositories import chat_uploads_repo
+
+    try:
+        from src.repositories import chat_uploads_repo
+
+        repo = chat_uploads_repo()
+    except Exception:
+        logger.warning("selection grounding: chat uploads repo unavailable; selection images dropped", exc_info=True)
+        return StagedImages(paths=[], failed=len(grounded.images))
 
     uploads = user_uploads_dir(user_email)
     uploads.mkdir(parents=True, exist_ok=True)
     stamp = datetime.now(UTC).strftime("%Y%m%d-%H%M%S")
     token = secrets.token_hex(4)
     written: list[str] = []
-    try:
-        for index, image in enumerate(grounded.images, start=1):
-            name = f"artifact-selection-{stamp}-{token}-{index}.png"
+    failed = 0
+    for index, image in enumerate(grounded.images, start=1):
+        name = f"artifact-selection-{stamp}-{token}-{index}.png"
+        try:
             tmp = uploads / f".{name}.part"
             tmp.write_bytes(image.png)
             tmp.replace(uploads / name)
-            written.append(name)
-            chat_uploads_repo().record_upload(owner_email=user_email, chat_id=chat_id, filename=name)
-    except Exception as exc:
-        logger.warning("selection grounding: could not stage a selection image for chat %s", chat_id, exc_info=True)
-        for name in written:
+            repo.record_upload(owner_email=user_email, chat_id=chat_id, filename=name)
+        except Exception:
+            logger.warning("selection grounding: could not stage image %s for chat %s", name, chat_id, exc_info=True)
+            failed += 1
             try:
                 (uploads / name).unlink(missing_ok=True)
-                chat_uploads_repo().delete_by_filename(user_email, name)
-            except Exception:
+                (uploads / f".{name}.part").unlink(missing_ok=True)
+            except OSError:
                 logger.debug("selection grounding: cleanup of %s failed", name, exc_info=True)
-        raise SelectionRefused("selection_image_unavailable") from exc
-    return [f"{UPLOADS_DIRNAME}/{name}" for name in written]
+            continue
+        written.append(name)
+    return StagedImages(paths=[f"{UPLOADS_DIRNAME}/{name}" for name in written], failed=failed)
+
+
+def discard_staged_images(user_email: str, names: list[str]) -> None:
+    """Undo :func:`stage_images` for a submit that never landed (the WS
+    route answers ``delivery_failed`` with ``persisted: false``): the files
+    and their scoping rows go, so a retry stages afresh and nothing orphaned
+    is delivered to a later turn. Best effort, idempotent, never raises."""
+    if not names:
+        return
+    from app.chat.workdir import user_uploads_dir
+
+    uploads = user_uploads_dir(user_email)
+    for name in names:
+        try:
+            (uploads / name).unlink(missing_ok=True)
+        except OSError:
+            logger.debug("selection grounding: could not remove %s", name, exc_info=True)
+        try:
+            from src.repositories import chat_uploads_repo
+
+            chat_uploads_repo().delete_by_filename(user_email, name)
+        except Exception:
+            logger.debug("selection grounding: could not unscope %s", name, exc_info=True)
 
 
 # ---------------------------------------------------------------------------
@@ -557,15 +686,21 @@ def _data_payload(d: QueryData) -> dict[str, Any]:
     return out
 
 
-def render_rich(grounded: GroundedRich, question: str, *, image_paths: list[str]) -> str:
+def render_rich(grounded: GroundedRich, question: str, *, image_paths: list[str], image_failures: int = 0) -> str:
     """The persisted user text: verdict line → attachment lines → fenced
     JSON → the question. ``image_paths`` are what :func:`stage_images`
-    returned, in the same order as ``grounded.images``."""
+    returned, in the order it kept; ``image_failures`` how many it could
+    not stage (rendered as ``image_error: failed``)."""
     from src.artifacts.agent_access import fence_untrusted
 
     sel = grounded.selection
     what = "a picked element" if sel.kind == "pick" else "a dragged region"
-    if grounded.verified:
+    if not sel.has_text:
+        verdict = (
+            f"{BLOCK_LEAD} — {what}, no text: what the reader selected in version {grounded.version} of the "
+            "artifact is a chart image and/or bound data, described below."
+        )
+    elif grounded.verified:
         verdict = f"{BLOCK_LEAD} — {what}, verified: its text occurs in version {grounded.version} of the artifact."
     else:
         verdict = (
@@ -581,7 +716,9 @@ def render_rich(grounded: GroundedRich, question: str, *, image_paths: list[str]
         "queries' rows as this reader's displayed snapshot (resolved by the server, keys only order "
         "them), and the attached image paths."
     )
-    payload: dict[str, Any] = {"kind": sel.kind, "quote": sel.text}
+    payload: dict[str, Any] = {"kind": sel.kind, "quote": sel.quote()}
+    if not sel.has_text:
+        payload["text"] = sel.text
     if sel.section:
         payload["section"] = sel.section
     if sel.kind == "pick":
@@ -598,8 +735,9 @@ def render_rich(grounded: GroundedRich, question: str, *, image_paths: list[str]
         payload["dropped_queries"] = grounded.dropped
     if image_paths:
         payload["images"] = list(image_paths)
-    if sel.image_errors:
-        payload["image_errors"] = list(sel.image_errors)
+    image_errors = list(sel.image_errors) + list(grounded.image_drops) + ["failed"] * max(0, image_failures)
+    if image_errors:
+        payload["image_errors"] = image_errors
     body = fence_untrusted(json.dumps(payload, ensure_ascii=False, default=str))
     return "\n".join(lines) + f"\n{body}\n\n{question}"
 
@@ -612,7 +750,8 @@ def compose_rich(session: Any, user: Any, raw_selection: dict[str, Any], text: s
     the event loop."""
     sel = parse_rich_selection(raw_selection)
     binding = CompanionBinding.from_stored(getattr(session, "profile_context", None))
-    grounded = ground_rich(user, binding, sel)
+    grounded = ground_rich(user, binding, sel, question=text)
     email = user.get("email") if isinstance(user, dict) else None
-    paths = stage_images(grounded, user_email=str(email or session.user_email), chat_id=str(session.id))
-    return render_rich(grounded, text, image_paths=paths), grounded
+    staged = stage_images(grounded, user_email=str(email or session.user_email), chat_id=str(session.id))
+    grounded = dataclasses.replace(grounded, staged_names=[p.split("/", 1)[1] for p in staged.paths])
+    return render_rich(grounded, text, image_paths=staged.paths, image_failures=staged.failed), grounded

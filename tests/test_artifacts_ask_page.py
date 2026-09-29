@@ -293,19 +293,13 @@ def test_page_js_accepts_frame_messages_by_source_and_origin_only():
     assert 'event.origin !== "null" && event.origin !== readerOrigin' in js
 
 
-def test_page_js_caps_and_shape_checks_every_selection_field():
-    """The caps and the shape checks live in the shared panel module; the
-    page hands every frame message to it and stages only what it accepts."""
+def test_page_js_hands_every_frame_message_to_the_shared_panel():
+    """The caps, the shape checks and the mode gate live in the shared panel
+    module and are pinned as BEHAVIOUR (tests/test_artifact_selection_panel_js.py,
+    tests/test_artifact_ask_page_behaviour.py); the page only wires it."""
     js = _code(PAGE_JS)
-    panel = _code(PANEL_JS)
-    assert "exact: 2000, context: 64," in panel
-    assert "pickText: 2000, regionText: 4000, query: 64, queries: 10, keys: 20, key: 200, section: 200," in panel
-    assert "regionImages: 3, imageChars: 2100000" in panel
-    assert "isText(data.exact, CAPS.exact, false)" in panel
-    assert "prefix.length > CAPS.context || suffix.length > CAPS.context" in panel
-    assert 'data.type === "ask-select" || data.type === "ask-pick" || data.type === "ask-region"' in js
-    assert "if (panel.accept(data)) renderChip();" in js
     assert "window.ArtifactSelectionPanel.create({" in js
+    assert "if (panel.accept(data)) renderChip();" in js
 
 
 def test_page_js_renders_the_selection_chip_as_text_only():

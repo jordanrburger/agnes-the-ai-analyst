@@ -216,3 +216,26 @@ def test_reasons_form_a_closed_vocabulary():
             "image_decode",
         }
     )
+
+
+def test_the_re_encode_strips_every_ancillary_chunk_including_iccp_and_exif():
+    """Pillow re-emits ``im.info["icc_profile"]`` as an iCCP chunk on save
+    unless told not to; the fresh file must carry pixels only — no colour
+    profile, no text, no EXIF, no physical size, no time."""
+    im = Image.new("RGB", (16, 16), (1, 2, 3))
+    info = PngImagePlugin.PngInfo()
+    info.add_text("Comment", "tEXt payload")
+    info.add_text("Latin", "zTXt payload", zip=True)
+    info.add_itxt("Title", "iTXt payload", lang="en", tkey="Title")
+    exif = Image.Exif()
+    exif[0x010E] = "exif payload"
+    buf = io.BytesIO()
+    im.save(buf, format="PNG", pnginfo=info, icc_profile=b"\x00" * 64, exif=exif.tobytes(), dpi=(300, 300))
+    raw = buf.getvalue()
+    for chunk in (b"iCCP", b"tEXt", b"zTXt", b"iTXt", b"eXIf", b"pHYs"):
+        assert chunk in raw, chunk
+    prepared = si.prepare_selection_image(_url(raw), max_bytes=640 * 1024)
+    for chunk in (b"iCCP", b"tEXt", b"zTXt", b"iTXt", b"eXIf", b"pHYs", b"tIME", b"sRGB", b"gAMA", b"cHRM"):
+        assert chunk not in prepared.png, chunk
+    assert b"payload" not in prepared.png
+    assert Image.open(io.BytesIO(prepared.png)).getpixel((3, 3)) == (1, 2, 3)

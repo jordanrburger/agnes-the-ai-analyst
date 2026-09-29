@@ -66,7 +66,12 @@
   .ask-error { padding: 8px 14px; font-size: 13px; color: var(--ds-accent-danger-ink);
     background: var(--ds-accent-danger-bg); border-top: 1px solid var(--ds-accent-danger-line); }
   .ask-selection { display: flex; align-items: flex-start; gap: 8px; padding: 8px 14px; font-size: 12.5px;
-    border-top: 1px solid var(--ds-border); background: var(--ds-bg); }
+    border-top: 1px solid var(--ds-border); background: var(--ds-bg); flex-wrap: wrap; }
+  .ask-selection__more { flex-shrink: 0; min-height: 24px; font-size: 12px; }
+  .ask-selection__full { flex-basis: 100%; margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 40vh; overflow: auto;
+    font: inherit; color: var(--ds-text-primary); border-left: 3px solid var(--ds-border); padding: 4px 8px; }
+  .ask-selection__images { flex-basis: 100%; display: flex; gap: 8px; flex-wrap: wrap; }
+  .ask-selection__thumb { max-height: 120px; max-width: 240px; border: 1px solid var(--ds-border); border-radius: 4px; background: var(--ds-surface); }
   .ask-selection__label { flex-shrink: 0; font-weight: 600; color: var(--ds-text-muted); }
   .ask-selection__text { flex: 1; min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--ds-text-primary);
     max-height: 4.5em; overflow: hidden; }
@@ -144,7 +149,13 @@
       <div id="ask-selection" class="ask-selection" hidden>
         <span class="ask-selection__label" id="ask-selection-label">Selected</span>
         <span id="ask-selection-text" class="ask-selection__text"></span>
+        <button type="button" class="btn btn-secondary btn-sm ask-selection__more" id="ask-selection-more" aria-expanded="false" hidden>Show all</button>
         <button type="button" class="btn btn-secondary btn-sm ask-selection__clear" id="ask-selection-clear" aria-label="Remove the selection">×</button>
+        {# What rides with the question, in full: the whole text when the
+           excerpt cut it, and every staged image as a thumbnail (data URLs;
+           the page CSP allows img-src data:). #}
+        <pre id="ask-selection-full" class="ask-selection__full" hidden></pre>
+        <div id="ask-selection-images" class="ask-selection__images" hidden></div>
       </div>
       <form id="ask-form" class="ask-composer">
         <textarea id="ask-composer" rows="2" placeholder="Ask about this document…" aria-label="Your question"></textarea>

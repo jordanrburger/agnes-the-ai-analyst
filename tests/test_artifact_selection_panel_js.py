@@ -20,6 +20,10 @@ ROOT = Path(__file__).resolve().parents[1]
 PANEL = ROOT / "app" / "web" / "static" / "js" / "artifact_selection_panel.js"
 
 _HARNESS = r"""
+/* A reader who is acting: every accept below happens inside a user gesture
+   unless a test flips it. */
+/* Node >= 21 ships a read-only `navigator`; define our own over it. */
+Object.defineProperty(globalThis, 'navigator', { value: { userActivation: { isActive: true } }, configurable: true, writable: true });
 const EVENTS = [];
 const png = 'data:image/png;base64,' + 'A'.repeat(64);
 const P = window.ArtifactSelectionPanel;
@@ -73,8 +77,8 @@ console.log(JSON.stringify(r));
 @pytest.mark.parametrize(
     "over",
     [
-        "{ text: '' }",
-        "{ text: '   ' }",
+        "{ text: '', image: null, query: null, chart: null }",
+        "{ text: '   ', image: null, query: null, chart: null }",
         "{ text: 'x'.repeat(2001) }",
         "{ text: 5 }",
         "{ query: 'q'.repeat(65) }",
@@ -121,7 +125,7 @@ console.log(JSON.stringify({{ ok, bad, staged: panel.staged() }}));
         "{ rect: { x: -1, y: 2, width: 3, height: 4 } }",
         "{ rect: { x: 1.5, y: 2, width: 3, height: 4 } }",
         "{ rect: { x: 1, y: 2, width: 70000, height: 4 } }",
-        "{ text: '' }",
+        "{ text: '', images: [], queries: [] }",
         "{ text: 'x'.repeat(4001) }",
         "{ queries: Array(11).fill('q') }",
         "{ queries: ['q'.repeat(65)] }",
@@ -159,6 +163,98 @@ console.log(JSON.stringify({ p: !!p, pkeys: p && p.keys.length, r: !!r, rimgs: r
     assert out == {"p": True, "pkeys": 18, "r": True, "rimgs": 3}
 
 
+def test_a_frame_message_stages_only_while_the_reader_is_acting():
+    """Consent: a frame message stages — and REPLACES a staged chip — only
+    during a user gesture (`navigator.userActivation.isActive`); author code
+    firing messages on its own cannot swap what the reader is about to send.
+    Without the API the fallback is stricter: a staged chip is never
+    replaced until the reader removes it."""
+    out = _node(
+        r"""
+const r = {};
+panel.setMode('pick');
+navigator.userActivation.isActive = false;
+r.idleFirst = panel.accept(pick());
+navigator.userActivation.isActive = true;
+r.active = !!panel.accept(pick());
+navigator.userActivation.isActive = false;
+r.idleReplace = panel.accept(pick({ text: 'swapped by the author' }));
+r.stillStaged = panel.staged().text;
+navigator.userActivation.isActive = true;
+r.activeReplace = panel.accept(pick({ text: 'the reader clicked again' })).text;
+/* No API at all: first staging allowed, replacement refused until cleared. */
+Object.defineProperty(globalThis, 'navigator', { value: undefined, configurable: true, writable: true });
+panel.clear();
+r.noApiFirst = !!panel.accept(pick());
+r.noApiReplace = panel.accept(pick({ text: 'swap' }));
+panel.clear();
+r.noApiAfterClear = panel.accept(pick({ text: 'swap' })).text;
+console.log(JSON.stringify(r));
+"""
+    )
+    assert out["idleFirst"] is None and out["active"] is True
+    assert out["idleReplace"] is None and out["stillStaged"] == "Revenue ($k): DE = 210"
+    assert out["activeReplace"] == "the reader clicked again"
+    assert out["noApiFirst"] is True and out["noApiReplace"] is None and out["noApiAfterClear"] == "swap"
+
+
+def test_a_selection_without_text_is_accepted_when_it_carries_an_image_or_a_binding():
+    out = _node(
+        r"""
+const r = {};
+panel.setMode('pick');
+r.imageOnly = panel.accept(pick({ text: '', query: null, keys: [], chart: { kind: 'canvas' }, section: '' }));
+r.imageOnlyChip = panel.describe();
+panel.clear();
+r.queryOnly = !!panel.accept(pick({ text: '', image: null, chart: null, keys: [] }));
+panel.clear();
+r.nothing = panel.accept(pick({ text: '', image: null, chart: null, query: null, keys: ['DE'], section: 'S' }));
+panel.setMode('region');
+r.chartsOnly = panel.accept(region({ text: '', queries: [], keys: [] }));
+r.chartsOnlyChip = panel.describe();
+panel.clear();
+r.queriesOnly = !!panel.accept(region({ text: '', images: [], image_errors: [] }));
+r.queriesOnlyChip = panel.describe().text;
+panel.clear();
+r.emptyRegion = panel.accept(region({ text: '', images: [], image_errors: [], queries: [] }));
+console.log(JSON.stringify(r));
+"""
+    )
+    assert out["imageOnly"]["text"] == "" and out["imageOnly"]["image"].startswith("data:image/png")
+    assert out["imageOnlyChip"]["text"] == "chart image · chart image attached"
+    assert out["queryOnly"] is True and out["nothing"] is None
+    assert out["chartsOnly"]["text"] == "" and len(out["chartsOnly"]["images"]) == 2
+    assert out["chartsOnlyChip"]["text"] == "region with 2 charts · 2 chart images attached · 1 image unavailable"
+    assert (
+        out["queriesOnly"] is True
+        and out["queriesOnlyChip"] == "region with 2 queries · queries: kpis, revenue_by_region"
+    )
+    assert out["emptyRegion"] is None
+
+
+def test_the_description_carries_the_full_text_and_the_images_for_the_chip_to_show():
+    """The chip cannot be an excerpt alone: a 160-character excerpt hides
+    what author code may have put in the other 1 840, and an image the
+    reader never saw is an image they are about to send. The description
+    hands the page the full text and every staged image data URL."""
+    out = _node(
+        r"""
+panel.setMode('pick');
+panel.accept(pick({ text: 'A'.repeat(500) }));
+const d = panel.describe();
+panel.setMode('region');
+panel.accept(region());
+const r = panel.describe();
+console.log(JSON.stringify({ dText: d.text.length, dFull: d.full.length, dImages: d.images.length, dImg: d.images[0].slice(0, 22),
+  rFull: r.full, rImages: r.images.length, sameWhenShort: r.text.indexOf(r.full) === 0, none: P.describe(null) }));
+"""
+    )
+    assert out["dText"] < 300 and out["dFull"] == 500  # a 160-char excerpt plus the bindings, never the whole text
+    assert out["dImages"] == 1 and out["dImg"] == "data:image/png;base64,"
+    assert out["rFull"] == "Costs stayed flat." and out["rImages"] == 2 and out["sameWhenShort"] is True
+    assert out["none"] == {"label": "", "text": "", "full": "", "images": []}
+
+
 def test_the_chip_description_is_text_only_and_says_what_was_picked():
     out = _node(
         r"""
@@ -182,20 +278,23 @@ r.none = P.describe(null);
 console.log(JSON.stringify(r));
 """
     )
-    assert out["pick"] == {
-        "label": "Picked",
-        "text": "Revenue ($k): DE = 210 · query: revenue_by_region · chart image attached · under “Revenue by region”",
-    }
-    assert out["pickNoImage"] == {"label": "Picked", "text": "Revenue ($k): DE = 210 · image unavailable (blank)"}
+    assert (out["pick"]["label"], out["pick"]["text"]) == (
+        "Picked",
+        "Revenue ($k): DE = 210 · query: revenue_by_region · chart image attached · under “Revenue by region”",
+    )
+    assert (out["pickNoImage"]["label"], out["pickNoImage"]["text"]) == (
+        "Picked",
+        "Revenue ($k): DE = 210 · image unavailable (blank)",
+    )
     assert out["pickLong"]["text"].startswith("<b>bold</b> long long") and "…" in out["pickLong"]["text"]
-    assert "data:image" not in json.dumps(out)
-    assert out["region"] == {
-        "label": "Region",
-        "text": "Costs stayed flat. · queries: kpis, revenue_by_region · 2 chart images attached · 1 image unavailable",
-    }
-    assert out["regionPlain"] == {"label": "Region", "text": "Costs stayed flat."}
-    assert out["text"] == {"label": "Selected", "text": "grew 12 %"}
-    assert out["none"] == {"label": "", "text": ""}
+    assert "data:image" not in json.dumps({k: v["text"] for k, v in out.items() if v})
+    assert (out["region"]["label"], out["region"]["text"]) == (
+        "Region",
+        "Costs stayed flat. · queries: kpis, revenue_by_region · 2 chart images attached · 1 image unavailable",
+    )
+    assert (out["regionPlain"]["label"], out["regionPlain"]["text"]) == ("Region", "Costs stayed flat.")
+    assert out["text"]["label"] == "Selected" and out["text"]["text"] == "grew 12 %"
+    assert out["none"]["label"] == "" and out["none"]["text"] == ""
 
 
 def test_the_payload_is_the_protocols_shape_and_clearing_drops_the_image():

@@ -54,6 +54,7 @@ __all__ = [
     "MAX_IMAGE_SIDE",
     "MAX_IMAGE_STRING_CHARS",
     "ImageRejected",
+    "ImageTooLargeForTurn",
     "PreparedImage",
     "prepare_selection_image",
 ]
@@ -107,6 +108,17 @@ class ImageRejected(ValueError):
         assert reason in IMAGE_REJECTION_REASONS, reason
         self.reason = reason
         super().__init__(reason)
+
+
+class ImageTooLargeForTurn(ImageRejected):
+    """The image decoded fine and is within every protocol cap, but could
+    not be shrunk under the caller's ``max_bytes`` — what one turn has left
+    to carry. Same ``reason`` (``image_too_large``) as the decoded-size cap,
+    a distinct type so a caller can DROP this one (and say so) where the
+    cap violation is a forged message it refuses."""
+
+    def __init__(self) -> None:
+        super().__init__("image_too_large")
 
 
 @dataclasses.dataclass(frozen=True)
@@ -171,10 +183,16 @@ def _decode(raw: bytes, declared: tuple[int, int]) -> Image.Image:
 
 def _encode(image: Image.Image) -> bytes:
     buf = io.BytesIO()
-    # No ``pnginfo``: nothing of the source file's ancillary chunks is
-    # carried over. ``optimize`` costs CPU on a request path for a few
-    # percent of size; the halving loop below is the size control.
-    image.save(buf, format="PNG")
+    # Nothing of the source file's metadata is carried over. Pillow's PNG
+    # writer re-emits ``im.info["icc_profile"]`` as iCCP (and honours
+    # ``dpi``/``transparency`` from ``info``) unless told otherwise, so the
+    # saved image is a copy with an EMPTY ``info`` and every such keyword
+    # explicitly off: no ``pnginfo`` (tEXt/zTXt/iTXt), no ``icc_profile``,
+    # no ``exif``, no ``dpi``. ``optimize`` costs CPU on a request path for
+    # a few percent of size; the halving loop is the size control.
+    clean = image.copy()
+    clean.info = {}
+    clean.save(buf, format="PNG", icc_profile=None, exif=b"", pnginfo=None)
     return buf.getvalue()
 
 
@@ -207,7 +225,7 @@ def prepare_selection_image(
     while len(png) > max_bytes:
         width, height = image.size
         if halvings >= _MAX_HALVINGS or min(width, height) // 2 < _MIN_SIDE:
-            raise ImageRejected("image_too_large")
+            raise ImageTooLargeForTurn()
         image = image.resize((max(1, width // 2), max(1, height // 2)), Image.Resampling.LANCZOS)
         png = _encode(image)
         downscaled = True

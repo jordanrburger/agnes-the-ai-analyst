@@ -2020,7 +2020,11 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   element's text (a card, row or cell's `innerText`; an SVG element's
   `<title>`/`aria-label`/group text; a Chart.js or cartesian ECharts hit
   rendered as `dataset: label = value`, with `chart: {kind, dataset, label,
-  value}` structured), the nearest `data-agnes-query` and `data-agnes-key`
+  value}` structured — an ECharts hit is REAL or nothing: the pointer is
+  converted to data coordinates on each cartesian series and the
+  candidate's own point converted back and compared, so a click on empty
+  grid answers the bare `{kind: "echarts"}` and never a fabricated nearest
+  point), the nearest `data-agnes-query` and `data-agnes-key`
   ancestors (a chart hit's category label is the key when none is bound),
   the last preceding heading as `section`, and — for a `<canvas>` or an
   `<svg>` — ONE PNG. **Region**: with *Select: Region* on, the helper draws
@@ -2047,13 +2051,24 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   *The page* gates a message by its OWN mode and kind (a pick while Select
   is Text stages nothing), re-checks the shape and every cap (dropped
   whole, never trimmed; images are only prefix- and length-checked here),
-  and stages one selection as a text-only chip — an excerpt, the query
-  name(s), "chart image attached" / "image unavailable" — with the image
-  held in memory until Send. The mode control, validation, chip text and
-  Send payload are one reusable module, `js/artifact_selection_panel.js`,
-  shared with the unified chat pane. A text selection still rides as
-  `{exact, prefix, suffix}`; a pick or region as `selection: {kind:
-  "pick" | "region", …}`.
+  and stages one selection as a chip: an excerpt, the query name(s),
+  "chart image attached" / "image unavailable", every staged image as a
+  thumbnail (a data URL; the page CSP allows `img-src data:`) and, when
+  the excerpt cut the text, a *Show all* toggle with the whole of it — what
+  rides with the question is on screen before Send, never only 160
+  characters of it. Words are optional when something else was selected
+  (a canvas chart has none): a pick with an image, a query binding or a
+  chart hit, a region with images or queries, is a selection and the chip
+  says "chart image" / "region with N charts". **Consent:** a frame message
+  stages — and replaces a staged chip — only while the reader is acting
+  (`navigator.userActivation.isActive`, the click or drag that produced
+  it); author code posting on its own cannot swap the chip under the
+  reader's hand, and without that API a staged chip is never replaced
+  until the reader removes it. The mode control, validation, chip
+  description and Send payload are one reusable module,
+  `js/artifact_selection_panel.js`, shared with the unified chat pane. A
+  text selection still rides as `{exact, prefix, suffix}`; a pick or region
+  as `selection: {kind: "pick" | "region", …}`.
   *The server* (`app/chat/artifact_selection_rich.py`, dispatched from
   `compose_user_text` by `kind`; companion sessions only, the same
   `selection_unsupported` / `selection_invalid` refusals) validates the
@@ -2064,8 +2079,10 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   stored snapshot), under the reader's level and the same public-link
   audience parity as `GET /api/artifacts/{ref}/data/{name}` — never the
   frame's numbers and NEVER a fresh run: a `viewer` cache miss answers
-  "no result" instead of executing the queries, and a held viewer version
-  is asked read-only (`viewer_hold(schedule=False)`) so a frame message
+  "no result" instead of executing the queries, and the viewer security
+  hold is asked about the BOUND version the reader is looking at (ART-3 is
+  per version, never the head's) and read-only (`read_query(...,
+  hold_version=<bound>, schedule_review=False)`) so a frame message
   requests no security review. An unknown name, an artifact without live
   data, a hold or an audience miss drops that query with its error code
   (`dropped_queries`), never the turn. `keys` only ORDER the rows (a row
@@ -2075,19 +2092,35 @@ the left, the companion chat docked on the right, stacked on narrow screens.
   characters, ≤ 1.5 MB decoded, PNG magic and IHDR ≤ 2048 × 2048 read
   from the header before any decoder runs, a full Pillow decode with every
   decoder error (Pillow's own bomb guard included) a typed refusal, then a
-  RE-ENCODE from the pixels so no ancillary chunk or trailing payload
-  survives, halved until it fits the 640 KiB one turn may carry to an
-  engine sandbox; a failing image refuses the frame (`selection_invalid`)
-  because a page that honours the contract never sends one. Survivors go
-  through the EXISTING chat upload path — the reader's workspace
-  `uploads/` plus `chat_uploads_repo().record_upload` scoped to this
-  chat, the two steps `POST /api/chat/uploads` takes — and the persisted
-  text names each as `[Attached image: uploads/<name> — open it with the
+  RE-ENCODE from the pixels alone (an empty `info`, `icc_profile`/`exif`/
+  `pnginfo` explicitly off) so no ancillary chunk — iCCP, tEXt/zTXt/iTXt,
+  eXIf, pHYs — or trailing payload survives; a failing image refuses the
+  frame (`selection_invalid`) because a page that honours the contract
+  never sends one. The selection's images then SHARE one per-turn budget:
+  `MAX_TURN_UPLOAD_BYTES` (640 KiB) bounds the whole turn an engine sandbox
+  receives and `pending_turn_uploads` silently defers what does not fit,
+  so each image is shrunk, in order, to what is left after the question
+  and the block, and one that cannot fit is dropped and reported as
+  `image_error: "too_large"` — the block never names an image the model
+  will not get (uploads already pending from earlier turns are not known
+  here and ride later turns). Survivors go through the EXISTING chat
+  upload path — the reader's workspace `uploads/` plus
+  `chat_uploads_repo().record_upload` scoped to this chat, the two steps
+  `POST /api/chat/uploads` takes — best effort like that route: an image
+  the repository cannot scope (or a PG-only uploads repo on the frozen
+  DuckDB app-state backend, decided up front) is removed again and reported
+  as `image_error: "failed"`, the turn proceeds. The persisted text names
+  each staged file as `[Attached image: uploads/<name> — open it with the
   Read tool before answering.]` exactly as the chat composer names a pasted
   screenshot, so the docker provider's bind mount and the engine
   provider's per-turn `file` parts deliver it and the model reads it as an
-  image. The server fetches nothing: the only image bytes it ever sees are
-  the ones the frame posted. What is persisted is ONE block: the verdict
+  image. The files exist before the row can: a submit that never lands
+  (`delivery_failed` / `runner_not_ready` with `persisted: false`, or an
+  exception out of delivery) discards them and their scoping rows again
+  (`_deliver_with_selection_cleanup`), so a retry stages afresh. (Known
+  gap, shared with `POST /api/chat/uploads`: no per-user quota on
+  `uploads/`.) The server fetches nothing: the only image bytes it ever
+  sees are the ones the frame posted. What is persisted is ONE block: the verdict
   line, the attachment lines, then one JSON object inside the same
   nonce-fenced untrusted envelope — `kind`, `quote` (the element text, so
   the transcript splitters show a chip), `section`, `query`/`queries`,

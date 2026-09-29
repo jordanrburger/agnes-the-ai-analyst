@@ -1328,7 +1328,7 @@ def test_menu_tail_offers_discuss_only_to_a_reader_who_can_chat(monkeypatch, cha
 def test_menu_tail_offers_ask_agnes_under_the_discuss_guard_plus_the_chat_gates(
     monkeypatch, switch, chat_enabled, chat_grant, offered
 ):
-    """"Ask Agnes" (spec §5.7) is offered under the SAME guard as "Discuss in
+    """ "Ask Agnes" (spec §5.7) is offered under the SAME guard as "Discuss in
     Agnes" — a signed-in, non-view-as reader the agent could read for who may
     start a chat — AND the two chat gates: the instance switch
     ``artifacts.chat.enabled`` (read per call) and the artifact's own
@@ -1461,23 +1461,10 @@ def test_ask_helper_never_reads_a_credential_or_parses_markup():
         assert forbidden not in js, f"ask-helper.js must not touch {forbidden}"
 
 
-def test_ask_helper_sends_nothing_until_the_parent_turns_a_mode_on():
-    """Mode is ``"off"`` until the parent says otherwise, and each capture
-    runs only in its own mode: a text selection posts only in ``text``, a
-    click only in ``pick``, a drag only in ``region`` — and each re-checks
-    the mode once its (async) image work is done, so a mode turned off
-    mid-capture posts nothing."""
-    js = _code(STATIC / "ask-helper.js")
-    assert 'var mode = "off";' in js
-    assert 'var MODES = ["off", "text", "pick", "region"];' in js
-    assert 'if (mode !== "text") { return; }' in js
-    assert 'if (mode !== "pick") { return; }' in js
-    assert 'if (mode !== "region") { return; }' in js
-    assert 'data.type === "ask-mode"' in js
-    # The parent's mode message is shape-checked to the four known values.
-    assert 'mode = MODES.indexOf(next) >= 0 ? next : "off";' in js
-    # Region mode's overlay lives in THIS frame and goes away with the mode.
-    assert 'setRegionOverlay(mode === "region");' in js
+# Mode gating (Off posts nothing; a click posts only in Pick, a drag only in
+# Region; an unknown mode is Off; the overlay exists only in Region) and the
+# blank/tainted image errors are behaviour tests under node —
+# tests/test_ask_helper_behaviour_js.py.
 
 
 def test_ask_helper_bounds_every_field_it_posts():
@@ -1502,18 +1489,6 @@ def test_ask_helper_bounds_every_field_it_posts():
     # of the latter through a capping builder.
     assert js.count("post(") == 4 + 1  # the four sends + the function itself
     assert "ask-error" not in js and "spike" not in js
-
-
-def test_ask_helper_reports_a_blank_or_tainted_image_instead_of_sending_one():
-    """A WebGL canvas without ``preserveDrawingBuffer`` reads back fully
-    transparent; a tainted canvas throws on ``toDataURL``. Both become an
-    ``image_error`` from the closed vocabulary — never a white rectangle
-    and never an exception out of the capture."""
-    js = _code(STATIC / "ask-helper.js")
-    assert 'if (isBlank(source)) { return { error: "blank" }; }' in js
-    assert 'return { error: "tainted" };' in js
-    assert 'return { error: "too_large" };' in js
-    assert 'reason !== "blank" && reason !== "tainted" && reason !== "too_large"' in js
 
 
 def test_ask_helper_makes_images_only_from_the_documents_own_pixels():

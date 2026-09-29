@@ -121,7 +121,7 @@ def world(monkeypatch, tmp_path):
     state["holds"] = []
 
     def _hold(artifact, number, repo=None, *, schedule=True):
-        state["holds"].append(schedule)
+        state["holds"].append((number, schedule))
         return state.get("hold")
 
     monkeypatch.setattr("src.artifacts.code_review.viewer_hold", _hold)
@@ -182,6 +182,74 @@ def test_parse_accepts_a_pick_and_a_region():
     region = parse_rich_selection(_region())
     assert region.kind == "region" and region.queries == ("revenue_by_region", "kpis") and region.keys == ("mrr",)
     assert region.rect == {"x": 10, "y": 20, "width": 300, "height": 200}
+
+
+def test_parse_accepts_an_image_only_pick_and_a_chart_only_region():
+    """A canvas chart has no text; a region over a chart has none either.
+    A selection that carries an image, a query binding or a chart hit is a
+    selection with or without words — refusing it drops exactly the charts
+    Pick and Region exist for."""
+    from app.chat.artifact_selection_rich import parse_rich_selection
+
+    pick = parse_rich_selection(
+        {
+            "kind": "pick",
+            "text": "",
+            "query": None,
+            "keys": [],
+            "chart": {"kind": "canvas"},
+            "image": _png(),
+            "section": "",
+        }
+    )
+    assert pick.text == "" and len(pick.images) == 1
+    assert parse_rich_selection({"kind": "pick", "text": "", "query": "kpis"}).query == "kpis"
+    assert parse_rich_selection({"kind": "pick", "text": "", "chart": {"kind": "svg"}}).chart == {"kind": "svg"}
+    region = parse_rich_selection(
+        {"kind": "region", "rect": {"x": 0, "y": 0, "width": 5, "height": 5}, "text": "", "images": [_png(), _png()]}
+    )
+    assert region.text == "" and len(region.images) == 2
+    assert parse_rich_selection(
+        {"kind": "region", "rect": {"x": 0, "y": 0, "width": 5, "height": 5}, "text": "", "queries": ["kpis"]}
+    ).queries == ("kpis",)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        {"kind": "pick", "text": ""},
+        {"kind": "pick", "text": "  ", "keys": ["DE"]},
+        {"kind": "pick", "text": "", "image_error": "blank"},
+        {"kind": "pick", "text": "", "section": "Revenue"},
+        {"kind": "region", "rect": {"x": 0, "y": 0, "width": 5, "height": 5}, "text": ""},
+        {"kind": "region", "rect": {"x": 0, "y": 0, "width": 5, "height": 5}, "text": "", "keys": ["mrr"]},
+        {"kind": "region", "rect": {"x": 0, "y": 0, "width": 5, "height": 5}, "text": "", "image_errors": ["blank"]},
+    ],
+)
+def test_a_selection_with_neither_text_nor_image_nor_binding_is_refused(raw):
+    from app.chat.artifact_selection_rich import parse_rich_selection
+
+    with pytest.raises(SelectionRefused):
+        parse_rich_selection(raw)
+
+
+def test_an_image_only_selection_renders_a_description_as_its_quote(world):
+    from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection, render_rich
+
+    g = ground_rich(
+        USER, BINDING, parse_rich_selection({"kind": "pick", "text": "", "chart": {"kind": "canvas"}, "image": _png()})
+    )
+    text = render_rich(g, "What is this?", image_paths=["uploads/a.png"])
+    head, payload, _ = _fenced_payload(text)
+    assert payload["quote"] == "(chart image)" and payload["text"] == ""
+    assert "unverified" not in head and "no text" in head
+    assert split_grounded(text) == ("(chart image)", "What is this?")
+    g2 = ground_rich(USER, BINDING, parse_rich_selection(_region(text="", images=[_png(), _png()])))
+    _, payload2, _ = _fenced_payload(render_rich(g2, "q", image_paths=["uploads/a.png", "uploads/b.png"]))
+    assert payload2["quote"] == "(region with 2 charts)"
+    g3 = ground_rich(USER, BINDING, parse_rich_selection(_region(text="", images=[], queries=["kpis"])))
+    _, payload3, _ = _fenced_payload(render_rich(g3, "q", image_paths=[]))
+    assert payload3["quote"] == "(region with 1 query)"
 
 
 def test_parse_accepts_the_minimal_shapes():
@@ -336,10 +404,12 @@ def test_viewer_mode_reads_the_readers_own_snapshot_and_never_refreshes(world):
 def test_a_held_viewer_version_drops_its_queries_without_requesting_a_review(world):
     """``viewer_hold`` with ``schedule=True`` REQUESTS a security review when
     none exists — a mutation. Grounding a frame message asks read-only
-    (``schedule=False``) and drops the queries with the hold's own code."""
+    (``schedule=False``), about the BOUND version the reader is looking at
+    (never the head — ART-3 is per version), and drops the queries with the
+    hold's own code."""
     from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection
 
-    world["artifacts"] = _ArtifactsRepo(_pub(data_mode="viewer", head_version=2))
+    world["artifacts"] = _ArtifactsRepo(_pub(data_mode="viewer", head_version=3))
     world["hold"] = {"state": "pending", "error": "viewer_data_pending", "message": "awaiting review"}
     g = ground_rich(USER, BINDING, parse_rich_selection(_region()))
     assert g.data == []
@@ -347,8 +417,17 @@ def test_a_held_viewer_version_drops_its_queries_without_requesting_a_review(wor
         {"name": "revenue_by_region", "reason": "viewer_data_pending"},
         {"name": "kpis", "reason": "viewer_data_pending"},
     ]
-    assert world["holds"] == [False]
+    assert world["holds"] and all(h == (2, False) for h in world["holds"])
     assert world["live"].snapshots == []
+
+
+def test_a_released_viewer_version_is_still_asked_read_only_about_the_bound_version(world):
+    from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection
+
+    world["artifacts"] = _ArtifactsRepo(_pub(data_mode="viewer", head_version=3))
+    g = ground_rich(USER, BINDING, parse_rich_selection(_pick()))
+    assert [d.name for d in g.data] == ["revenue_by_region"]
+    assert world["holds"] == [(2, False)]
 
 
 def test_an_unknown_query_is_dropped_with_a_note_not_refused(world):
@@ -473,7 +552,9 @@ def test_images_are_staged_through_the_chat_upload_path(world):
     from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection, stage_images
 
     g = ground_rich(USER, BINDING, parse_rich_selection(_region(images=[_png(), _png(50, 50)])))
-    paths = stage_images(g, user_email=USER["email"], chat_id="chat-1")
+    staged = stage_images(g, user_email=USER["email"], chat_id="chat-1")
+    paths = staged.paths
+    assert staged.failed == 0
     assert len(paths) == 2 and all(p.startswith("uploads/artifact-selection-") and p.endswith(".png") for p in paths)
     names = [p.split("/", 1)[1] for p in paths]
     assert len(set(names)) == 2
@@ -482,18 +563,90 @@ def test_images_are_staged_through_the_chat_upload_path(world):
     assert world["uploads"].recorded == [(USER["email"], "chat-1", names[0]), (USER["email"], "chat-1", names[1])]
 
 
-def test_a_staged_image_the_repo_cannot_scope_is_removed_and_refused(world):
-    from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection, stage_images
+def test_a_staged_image_the_repo_cannot_scope_is_dropped_as_failed_and_the_turn_proceeds(world):
+    """Mirrors the REST upload path: a scoping failure never fails the
+    turn. The file is removed (an unscoped upload reaches no sandbox) and
+    the block says ``image_error: failed`` instead of naming a path the
+    model cannot open."""
+    from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection, render_rich, stage_images
 
     world["uploads"].fail = True
-    g = ground_rich(USER, BINDING, parse_rich_selection(_pick(image=_png())))
-    with pytest.raises(SelectionRefused) as exc:
-        stage_images(g, user_email=USER["email"], chat_id="chat-1")
-    assert exc.value.reason == "selection_image_unavailable"
+    g = ground_rich(USER, BINDING, parse_rich_selection(_region(images=[_png(), _png()])))
+    staged = stage_images(g, user_email=USER["email"], chat_id="chat-1")
+    assert staged.paths == [] and staged.failed == 2
     assert list(world["uploads_dir"].glob("*.png")) == []
+    _, payload, _ = _fenced_payload(render_rich(g, "q", image_paths=staged.paths, image_failures=staged.failed))
+    assert payload["image_errors"] == ["failed", "failed"] and "images" not in payload
 
 
-def test_staged_images_fit_the_per_turn_delivery_cap(world):
+def test_a_pg_only_uploads_repo_on_duckdb_is_decided_up_front(world, monkeypatch):
+    from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection, stage_images
+    from src.repositories import RequiresPostgresBackend
+
+    def _no_repo():
+        raise RequiresPostgresBackend("chat uploads")
+
+    monkeypatch.setattr("src.repositories.chat_uploads_repo", _no_repo)
+    g = ground_rich(USER, BINDING, parse_rich_selection(_pick(image=_png())))
+    staged = stage_images(g, user_email=USER["email"], chat_id="chat-1")
+    assert staged.paths == [] and staged.failed == 1
+    assert not world["uploads_dir"].exists()
+
+
+def test_staged_images_can_be_discarded_after_an_undelivered_submit(world):
+    from app.chat.artifact_selection_rich import discard_staged_images, ground_rich, parse_rich_selection, stage_images
+
+    g = ground_rich(USER, BINDING, parse_rich_selection(_region(images=[_png(), _png()])))
+    staged = stage_images(g, user_email=USER["email"], chat_id="chat-1")
+    names = [p.split("/", 1)[1] for p in staged.paths]
+    assert all((world["uploads_dir"] / n).exists() for n in names)
+    discard_staged_images(USER["email"], names)
+    assert not any((world["uploads_dir"] / n).exists() for n in names)
+    assert world["uploads"].deleted == [(USER["email"], names[0]), (USER["email"], names[1])]
+    # Idempotent and never raising: a second discard, or a repo failure, is logged only.
+    world["uploads"].fail = True
+    discard_staged_images(USER["email"], names)
+
+
+def test_the_images_share_one_per_turn_budget(world, monkeypatch):
+    """``MAX_TURN_UPLOAD_BYTES`` bounds the whole TURN, and
+    ``pending_turn_uploads`` silently defers what does not fit: three images
+    each just under the cap would ship one and leave the prompt naming two
+    the model never receives. One budget is shared across the selection's
+    images, in order — each is shrunk to what is left, and one that cannot
+    fit is dropped and reported as ``too_large``."""
+    import os
+
+    from app.chat import artifact_selection_rich as rich
+    from app.chat.artifact_selection_rich import ground_rich, parse_rich_selection, render_rich
+
+    def noisy(w, h):
+        im = Image.frombytes("RGB", (w, h), os.urandom(w * h * 3))
+        buf = io.BytesIO()
+        im.save(buf, format="PNG")
+        return "data:image/png;base64," + base64.b64encode(buf.getvalue()).decode("ascii")
+
+    monkeypatch.setattr(rich, "IMAGE_DELIVERY_BYTES", 120 * 1024)
+    g = ground_rich(
+        USER,
+        BINDING,
+        parse_rich_selection(_region(images=[noisy(300, 300), noisy(300, 300), noisy(300, 300)])),
+        question="q",
+    )
+    total = sum(len(i.png) for i in g.images)
+    assert total <= 120 * 1024
+    assert 1 <= len(g.images) <= 3
+    dropped = 3 - len(g.images)
+    assert g.image_drops == ["too_large"] * dropped
+    if dropped:
+        _, payload, _ = _fenced_payload(render_rich(g, "q", image_paths=["uploads/x.png"] * len(g.images)))
+        assert payload["image_errors"] == ["too_large"] * dropped
+    # The question's own bytes come out of the same allowance.
+    g_long = ground_rich(USER, BINDING, parse_rich_selection(_pick(image=noisy(200, 200))), question="x" * 1_100_000)
+    assert g_long.images == [] and g_long.image_drops == ["too_large"]
+
+
+def test_the_budget_is_the_engines_per_turn_budget(world):
     from app.chat.artifact_selection_rich import IMAGE_DELIVERY_BYTES
     from app.chat.sandbox_uploads import MAX_TURN_UPLOAD_BYTES
 
@@ -574,6 +727,7 @@ def test_compose_dispatches_a_pick_stages_its_image_and_audits_counts_only(world
     text, grounded = compose_user_text(_session(), USER, _pick(image=_png()), "Why?")
     assert text.startswith("Selection from the document") and text.rstrip().endswith("Why?")
     assert len(world["uploads"].recorded) == 1
+    assert grounded.staged_names == [world["uploads"].recorded[0][2]]
     params = grounded.audit_params("chat-1")
     assert params["session_id"] == "chat-1" and params["kind"] == "pick" and params["version"] == 2
     assert params["images"] == 1 and params["image_bytes"] > 0

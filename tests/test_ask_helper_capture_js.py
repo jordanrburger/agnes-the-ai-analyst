@@ -29,11 +29,12 @@ _PURE = (
     "chartField",
     "pickMessage",
     "regionMessage",
+    "echartsHitFor",
 )
 
 _CAPS = r"""
 var MAX_PICK_TEXT = 2000, MAX_REGION_TEXT = 4000, MAX_QUERY = 64, MAX_KEYS = 20, MAX_KEY = 200,
-    MAX_QUERIES = 10, MAX_SECTION = 200, MAX_CHART_FIELD = 200, MAX_CHART_VALUE = 64, MAX_REGION_IMAGES = 3;
+    MAX_QUERIES = 10, MAX_SECTION = 200, MAX_CHART_FIELD = 200, MAX_CHART_VALUE = 64, MAX_REGION_IMAGES = 3, HIT_PX = 12;
 """
 
 
@@ -201,3 +202,53 @@ console.log(JSON.stringify({
     assert (out["b0"], out["b1"], out["b3"], out["b2"], out["none"]) == (0, 1, 3, 2, 0)
     assert out["rect"] == {"x": 10, "y": 20, "width": 40, "height": 40}
     assert out["hit"] is True and out["miss"] is False and out["empty"] is False
+
+
+_ECHARTS_FAKE = r"""
+/* A cartesian bar+line chart, 4 categories centred at x=100/200/300/400
+   (band 100 px), baseline y=300, 1 px per unit of value: the US bar spans
+   y 180..300, DE 90..300, CZ 205..300, UK 120..300; the Target line sits
+   at y=150 on every category. */
+const opt = { xAxis: [{ type: 'category', data: ['US', 'DE', 'CZ', 'UK'] }],
+  series: [{ type: 'bar', name: 'Revenue', data: [120, 210, 95, 180] }, { type: 'line', name: 'Target', data: [150, 150, 150, 150] }] };
+const chart = {
+  getOption: () => opt,
+  containPixel: (finder, px) => px[0] >= 50 && px[0] <= 450 && px[1] >= 0 && px[1] <= 300,
+  convertFromPixel: (finder, px) => [(px[0] - 100) / 100, 300 - px[1]],
+  convertToPixel: (finder, pt) => [100 + pt[0] * 100, 300 - pt[1]],
+};
+"""
+
+
+@pytest.mark.parametrize(
+    "px, expected",
+    [
+        ("[200, 200]", {"kind": "echarts", "dataset": "Revenue", "label": "DE", "value": 210}),  # inside DE's bar
+        (
+            "[220, 100]",
+            {"kind": "echarts", "dataset": "Revenue", "label": "DE", "value": 210},
+        ),  # still inside the bar's box
+        ("[200, 40]", {"kind": "echarts"}),  # above DE's bar top (y=90): empty grid, no fabricated point
+        (
+            "[300, 152]",
+            {"kind": "echarts", "dataset": "Target", "label": "CZ", "value": 150},
+        ),  # on the line point, above CZ's bar
+        ("[300, 180]", {"kind": "echarts"}),  # between the line (150) and CZ's bar top (205): nothing
+        ("[150, 250]", {"kind": "echarts"}),  # between two bands: outside every bar's box
+        ("[20, 250]", {"kind": "echarts"}),  # outside the grid
+    ],
+)
+def test_an_echarts_hit_names_a_real_bar_or_point_and_never_fabricates_one(px, expected):
+    out = _node(_ECHARTS_FAKE + f"console.log(JSON.stringify(echartsHitFor(chart, {px})));")
+    assert out == expected
+
+
+def test_an_echarts_chart_without_a_cartesian_series_answers_the_generic_descriptor():
+    out = _node(
+        r"""
+const chart = { getOption: () => ({ series: [{ type: 'pie', data: [{ value: 1, name: 'a' }] }] }), containPixel: () => true,
+  convertFromPixel: () => { throw new Error('no grid'); }, convertToPixel: () => { throw new Error('no grid'); } };
+console.log(JSON.stringify(echartsHitFor(chart, [10, 10])));
+"""
+    )
+    assert out == {"kind": "echarts"}

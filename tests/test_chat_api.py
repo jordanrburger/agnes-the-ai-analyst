@@ -872,7 +872,6 @@ def test_compose_user_msg_grounds_a_companion_selection_and_audits_lengths_only(
         "context_chars": len("the US ") + len(" year"),
     }
     assert "grew 12" not in repr(row)
-
     # A bad shape on the companion row: nacked as `selection_invalid`, no
     # audit row, nothing composed.
     ws2 = _RecordingWs()
@@ -882,6 +881,21 @@ def test_compose_user_msg_grounds_a_companion_selection_and_audits_lengths_only(
     assert out is None
     assert ws2.sent == [{"type": "user_message_nack", "client_msg_id": "s2", "reason": "selection_invalid"}]
     assert len(audits) == 1
+
+    staged: list[str] = []
+    asyncio.run(
+        chat_mod._compose_user_msg(
+            _RecordingWs(),
+            _Repo(),
+            "chat-1",
+            USER["email"],
+            "Why?",
+            selection,
+            client_msg_id="s1b",
+            staged_images=staged,
+        )
+    )
+    assert staged == []  # a text selection stages no file
 
 
 def test_compose_user_msg_answers_a_lost_reader_as_a_companion_refusal(monkeypatch):
@@ -1049,6 +1063,93 @@ def test_runner_not_ready_names_the_submit_it_answers(monkeypatch):
     assert frame["client_msg_id"] == "submit-abc"
     assert frame["persisted"] is False
     assert "seq" not in frame, "private answers are never sequenced (round 9)"
+
+
+def test_deliver_reports_whether_a_row_exists_and_selection_images_follow_that(monkeypatch, tmp_path):
+    """Ask Agnes pick/region (review round): the images a selection staged
+    under ``uploads/`` exist BEFORE the row can. ``_deliver_user_msg``
+    answers whether a row exists (``True`` on an ack, fresh or duplicate;
+    ``False`` on every ``persisted: false`` answer) and the wrapper discards
+    the staged files exactly when it does not."""
+    import asyncio
+
+    from app.api import chat as chat_mod
+    from app.chat.manager import SessionNotFound
+
+    class _NeverReady:
+        async def send_user_message(self, *args, **kwargs):
+            raise SessionNotFound("still booting")
+
+    class _Lands:
+        async def send_user_message(self, *args, **kwargs):
+            return "msg-1"
+
+    class _Explodes:
+        async def send_user_message(self, *args, **kwargs):
+            raise ValueError("db down before persist")
+
+    async def _no_wait(_seconds):
+        return None
+
+    monkeypatch.setattr(chat_mod.asyncio, "sleep", _no_wait)
+    discarded: list[tuple[str, list[str]]] = []
+    monkeypatch.setattr(
+        "app.chat.artifact_selection_rich.discard_staged_images", lambda email, names: discarded.append((email, names))
+    )
+
+    ws = _RecordingWs()
+    ok = asyncio.run(
+        chat_mod._deliver_with_selection_cleanup(
+            ws,
+            _Lands(),
+            "chat-x",
+            "hello",
+            sender_email="alice@example.com",
+            client_msg_id="s1",
+            staged_images=["a.png"],
+        )
+    )
+    assert ok is True and discarded == []
+    assert ws.sent[-1]["type"] == "user_message_ack" and ws.sent[-1]["message_id"] == "msg-1"
+
+    ok = asyncio.run(
+        chat_mod._deliver_with_selection_cleanup(
+            _RecordingWs(),
+            _NeverReady(),
+            "chat-x",
+            "hello",
+            sender_email="alice@example.com",
+            client_msg_id="s2",
+            staged_images=["b.png", "c.png"],
+        )
+    )
+    assert ok is False and discarded == [("alice@example.com", ["b.png", "c.png"])]
+
+    ok = asyncio.run(
+        chat_mod._deliver_with_selection_cleanup(
+            _RecordingWs(),
+            _Explodes(),
+            "chat-x",
+            "hello",
+            sender_email="alice@example.com",
+            client_msg_id="s3",
+            staged_images=["d.png"],
+        )
+    )
+    assert ok is False and discarded[-1] == ("alice@example.com", ["d.png"])
+    # Nothing staged: nothing discarded, whatever happened.
+    asyncio.run(
+        chat_mod._deliver_with_selection_cleanup(
+            _RecordingWs(),
+            _NeverReady(),
+            "chat-x",
+            "hello",
+            sender_email="alice@example.com",
+            client_msg_id="s4",
+            staged_images=[],
+        )
+    )
+    assert len(discarded) == 2
 
 
 def test_ws_stream_acks_a_row_the_unique_index_refused_as_a_duplicate(fake_provider_client: TestClient, monkeypatch):
