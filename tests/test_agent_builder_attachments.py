@@ -225,6 +225,16 @@ class TestThePageHalf:
         preview = re.search(r"function previewPaneParts\(a\) \{(.*?)\n  \}", PAGE, re.DOTALL)
         assert create and "attach: createAttach()," in create.group(1)
         assert preview and "attach" not in preview.group(1)
+        # The Preview composer itself is built in the shared view, so the
+        # page-side check above cannot see it: pin the shell's call too.
+        shell = (Path(__file__).resolve().parents[1] / "app/web/static/js/components/builder_shell.js").read_text(
+            encoding="utf-8"
+        )
+        pane = re.search(r"function previewPane\(o\) \{(.*?)\n  \}", shell, re.DOTALL)
+        assert pane, "BuilderShell.previewPane not found"
+        call = re.search(r"composerHtml: composer\(\{(.*?)\}\)", pane.group(1), re.DOTALL)
+        assert call and "kind: 'preview'" in call.group(1)
+        assert "attach" not in call.group(1), "the Preview composer has no paperclip"
         assert 'id="ag-chat-file-input"' in PAGE
 
 
@@ -317,7 +327,7 @@ class TestTheCardReportsOnlyWhatHappened:
         assert "retirePreviousUndo();" in _page_fn("engineReplyText")
         assert (
             "retirePreviousUndo"
-            not in PAGE[PAGE.index(".catch(function (err) {\n      console.error('agents: builder turn failed'") :][
+            not in PAGE[PAGE.index("console.error('agents: builder turn failed'") :][
                 :900
             ]
         )
