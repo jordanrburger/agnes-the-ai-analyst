@@ -420,6 +420,66 @@ def test_truncated_body_says_how_much_cannot_be_previewed():
     assert 'el(doc, "p", prefix + "-truncated", d.truncatedNotice)' in code
 
 
+def test_a_cut_title_or_quote_is_said_never_silent():
+    """The server's title / quote caps are the routes' own input limits, so
+    a cut means the run will refuse the write — but the card must still say
+    the field is not shown whole rather than present the head as the whole
+    (Devin #4)."""
+    res = _describe(
+        {
+            "title": {
+                "kind": "version",
+                "tool": "artifact_update",
+                "readable": False,
+                "title": "t" * 500,
+                "title_truncated": True,
+                "body": "x",
+                "body_format": "markdown",
+            },
+            "quote": {
+                "kind": "comment",
+                "tool": "artifact_comment",
+                "readable": False,
+                "quote": "q" * 2000,
+                "quote_truncated": True,
+                "body": "x",
+                "body_format": "markdown",
+            },
+            "both": {
+                "kind": "comment",
+                "tool": "artifact_comment",
+                "readable": False,
+                "title": "t" * 500,
+                "title_truncated": True,
+                "quote": "q" * 2000,
+                "quote_truncated": True,
+                "body": "x",
+                "body_format": "markdown",
+            },
+            "whole": {
+                "kind": "comment",
+                "tool": "artifact_comment",
+                "readable": False,
+                "title": "short",
+                "title_truncated": False,
+                "quote": "q",
+                "quote_truncated": False,
+                "body": "x",
+                "body_format": "markdown",
+            },
+        }
+    )
+    assert res["title"]["fieldNotice"] == "The title is longer than shown here; the rest cannot be previewed."
+    assert res["quote"]["fieldNotice"] == "The quoted passage is longer than shown here; the rest cannot be previewed."
+    assert res["both"]["fieldNotice"] == (
+        "The title and the quoted passage are longer than shown here; the rest cannot be previewed."
+    )
+    assert res["whole"]["fieldNotice"] is None
+    src = _read(COMPONENT)
+    code = src[src.index("(function (global)") :]
+    assert 'el(doc, "p", prefix + "-truncated", d.fieldNotice)' in code
+
+
 # ── the companion's buttons reach the controller (node, stub DOM) ───────────
 
 

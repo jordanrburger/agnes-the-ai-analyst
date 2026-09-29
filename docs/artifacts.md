@@ -1802,7 +1802,10 @@ open is named "an artifact you cannot open", gets no link, and contributes
 nothing else from the registry (no head version, no size of the current
 version, no title comparison). A body longer than the preview bound is cut,
 and the card says how many characters cannot be previewed — the raw
-`command` is itself truncated, so it does not hold the rest. `ChatManager._pump_frames` derives the `preview` in one place for
+`command` is itself truncated, so it does not hold the rest. The title and
+quoted-passage caps are the routes' own input limits (500 and 2 000), so a
+run would refuse anything the preview cuts — and a cut is still said
+(`title_truncated` / `quote_truncated`), never shown as if whole. `ChatManager._pump_frames` derives the `preview` in one place for
 both providers (`app/chat/approval_preview.py`), so the native runner and the
 kai engine draw the same card, and the pending registry a reconnect replays
 carries it too; the AG-UI stream (`app/api/agent_sse.py`) forwards a fixed

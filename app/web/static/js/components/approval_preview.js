@@ -140,6 +140,22 @@
     return what + " is longer than shown here; the remaining " + remaining + " characters cannot be previewed.";
   }
 
+  /** A title or quoted passage over the server's cap (the routes' own input
+   *  limits, so the run will refuse it) is still said, never shown as if it
+   *  were whole. Same honesty as `truncatedNotice`: nothing on the card
+   *  holds the rest. */
+  function fieldNotice(preview) {
+    if (!preview) { return null; }
+    var cut = [];
+    if (preview.title_truncated === true) { cut.push("the title"); }
+    if (preview.quote_truncated === true) { cut.push("the quoted passage"); }
+    if (!cut.length) { return null; }
+    var subject = cut.join(" and ");
+    subject = subject.charAt(0).toUpperCase() + subject.slice(1);
+    var verb = cut.length > 1 ? " are" : " is";
+    return subject + verb + " longer than shown here; the rest cannot be previewed.";
+  }
+
   /** The model built its version on `base_version`; the artifact's head is
    *  `version`. Said when they differ — the service still publishes the
    *  next number, so the reader should know the base was not current. */
@@ -170,6 +186,7 @@
       bodyFormat: preview.body_format === "html" ? "html" : "markdown",
       truncated: preview.body_truncated === true,
       truncatedNotice: truncatedNotice(preview),
+      fieldNotice: fieldNotice(preview),
       change: changeSummary(preview),
       baseNote: baseNote(preview),
       link: preview.readable && preview.artifact_url ? String(preview.artifact_url) : null,
@@ -261,6 +278,7 @@
       }
       root.appendChild(card);
     }
+    if (d.fieldNotice) { root.appendChild(el(doc, "p", prefix + "-truncated", d.fieldNotice)); }
 
     if (d.link) {
       var link = el(doc, "a", prefix + "-link", d.linkLabel);
@@ -274,7 +292,7 @@
 
   var api = {
     describe: describe, headline: headline, sentence: sentence, changeSummary: changeSummary,
-    truncatedNotice: truncatedNotice, render: render,
+    truncatedNotice: truncatedNotice, fieldNotice: fieldNotice, render: render,
   };
   global.ArtifactApprovalPreview = api;
   if (typeof module === "object" && module && module.exports) { module.exports = api; }
