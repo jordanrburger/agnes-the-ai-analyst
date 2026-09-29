@@ -149,6 +149,18 @@ class TestTextOfHtmlIsLinear:
         assert elapsed < 2.0, f"{elapsed:.1f}s"
         assert result == ""
 
+    def test_many_crossed_script_and_style_pairs_stay_linear(self):
+        # Each unit forces a stale-candidate recompute for the tag type NOT
+        # chosen (see `_next_tag_span`'s docstring): a naive fix that redoes
+        # per-type work proportional to how much of the document precedes it,
+        # on every recompute, would be quadratic here.
+        hostile = "<style><script></style><script>x</script>" * _N
+        started = time.monotonic()
+        result = text_of_html(hostile)
+        elapsed = time.monotonic() - started
+        assert elapsed < 2.0, f"{elapsed:.1f}s"
+        assert result == ""
+
 
 # --------------------------------------------------------------------------
 # The replacement reads every document exactly as the old regex did
@@ -228,6 +240,22 @@ _TEXT_OF_HTML_EDGE_CASES = [
     # separately from "script", losing the pairing entirely.
     "<scrİpt>Review this quote</script>tail",
     "<script>x</scrİpt>",
+    # Crossed script/style: an outer pair's lazy body swallows an unrelated
+    # inner opener of the OTHER tag type, leaving that inner opener's own
+    # closer to pair with a SEPARATE, later opener of its type instead of
+    # being discarded along with the outer pair's span. Computing each
+    # type's spans fully independently (no visibility into what the OTHER
+    # type will end up consuming) missed this: the independent pass paired
+    # the inner opener with the far closer, and once the outer span was
+    # chosen that whole candidate was dropped rather than re-examined from
+    # the outer span's end.
+    "<style><script></style><script>hello</script>",
+    "<script><style></script><style>hello</style>",
+    "<style><style><script></style></style><script>hello</script>",
+    "<style><script>a<style>b</script><script>c</style>d</script>",
+    "<script></style><style></script>",
+    "<scrıpt><script></scrıpt><script>hello</script>",
+    "<style><scrİpt></style><script>hello</script>",
 ]
 
 _ST_TAGS = ["script", "SCRIPT", "Script", "scrıpt", "style", "STYLE", "gloſſary", "div", "a"]
@@ -277,22 +305,52 @@ def _text_of_html_candidate_inner(rng: random.Random) -> str:
     return f"<{tag}>" + "".join(rng.choice(_ST_CONTENT) for _ in range(rng.randint(0, 3))) + f"</{tag}>"
 
 
+def _crossed_tag_candidate(rng: random.Random) -> str:
+    """`<outer><inner></outer><inner-closer>` -- an outer script/style pair
+    whose lazy body swallows an unrelated inner opener of the OTHER type,
+    followed by a separate, later, real closer for that inner type. Neither
+    `_text_of_html_candidate` (nests one full tag inside another, never
+    leaves a dangling opener for a LATER independent closer to pick up) nor
+    concatenating independent candidates (each is a self-contained,
+    balanced-or-not unit) produces this shape, which is exactly what let the
+    crossed-tags regression through the original fuzz run."""
+    outer_kind, _inner_kind = rng.choice([("script", "style"), ("style", "script")])
+    outer_spellings = _SCRIPT_SPELLINGS if outer_kind == "script" else _STYLE_SPELLINGS
+    inner_spellings = _STYLE_SPELLINGS if outer_kind == "script" else _SCRIPT_SPELLINGS
+    outer_open, outer_close = rng.choice(outer_spellings), rng.choice(outer_spellings)
+    inner_open, inner_close = rng.choice(inner_spellings), rng.choice(inner_spellings)
+    inner_content = "".join(rng.choice(_ST_CONTENT) for _ in range(rng.randint(0, 2)))
+    tail_content = "".join(rng.choice(_ST_CONTENT) for _ in range(rng.randint(0, 2)))
+    pad = lambda: "".join(rng.choice(["<", ">", "x", " ", "\n"]) for _ in range(rng.randint(0, 2)))
+    return (
+        pad()
+        + f"<{outer_open}>"
+        + f"<{inner_open}>"
+        + f"</{outer_close}>"
+        + f"<{inner_open}>{inner_content}</{inner_close}>"
+        + tail_content
+        + pad()
+    )
+
+
 class TestTextOfHtmlMatchesTheOldRegex:
     """Removing the backreferenced, unbounded `.*?` body was a change of
     algorithm, not of behaviour, so the OLD pattern is the oracle: the edge
     cases above, plus 10,000 mostly-well-formed documents (real script/style/
-    generic tags, sometimes left unclosed or corrupted) and 4,000 pure-soup
-    ones over the characters that matter (angle brackets, tag names and their
-    `IGNORECASE` look-alikes, entities, whitespace)."""
+    generic tags, sometimes left unclosed or corrupted), 2,000 deliberately
+    crossed script/style pairs, and 4,000 pure-soup ones over the characters
+    that matter (angle brackets, tag names and their `IGNORECASE`
+    look-alikes, entities, whitespace)."""
 
     def test_text_of_html_matches_the_old_regex(self):
         rng = random.Random(50231)
         structured = [_text_of_html_candidate(rng) for _ in range(10_000)]
+        crossed = [_crossed_tag_candidate(rng) for _ in range(2_000)]
         soup_alphabet = ["<", ">", "script", "style", "a", "/", " ", "\n", "\t", "x", "&amp;"]
         soup = ["".join(rng.choice(soup_alphabet) for _ in range(rng.randint(0, 25))) for _ in range(4_000)]
 
         nonempty = 0
-        for html in _TEXT_OF_HTML_EDGE_CASES + structured + soup:
+        for html in _TEXT_OF_HTML_EDGE_CASES + structured + crossed + soup:
             expected = _old_text_of_html(html)
             nonempty += bool(expected)
             assert text_of_html(html) == expected, repr(html)
