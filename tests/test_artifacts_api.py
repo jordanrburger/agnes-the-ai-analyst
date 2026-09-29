@@ -1002,7 +1002,9 @@ def test_under_cap_publish_still_works(_small_limits, client: TestClient, auth_h
     assert r.status_code == 201, r.text
 
 
-def test_escaped_non_ascii_at_the_html_limit_is_not_refused(monkeypatch, client: TestClient, auth_headers):
+def test_escaped_non_ascii_at_the_html_limit_is_not_refused(
+    monkeypatch, client: TestClient, auth_headers, fake_service
+):
     import json
 
     import app.instance_config as ic
@@ -1011,12 +1013,16 @@ def test_escaped_non_ascii_at_the_html_limit_is_not_refused(monkeypatch, client:
     limit = 2_000_000
     real = ic.artifacts_limits
     monkeypatch.setattr(ic, "artifacts_limits", lambda: {**real(), "max_html_bytes": limit})
+    # The service captured its limits at construction; raise it too (with room
+    # for the wrapper the build adds) so the publish itself must succeed, not
+    # merely get past the middleware.
+    monkeypatch.setitem(fake_service.limits, "max_html_bytes", limit + 100_000)
     # A 2-byte UTF-8 char sent as \u00e9 (6 bytes); html AND source at the limit.
     text = "\u00e9" * (limit // 2)
     body = json.dumps({"html": text, "markdown_source": text}, ensure_ascii=True).encode()
     assert len(body) > 2 * limit + 1024 * 1024  # what a UTF-8-sized cap would refuse
     r = client.post("/api/artifacts", content=body, headers={**auth_headers, "Content-Type": "application/json"})
-    assert r.status_code != 413, r.text
+    assert r.status_code == 201, r.text
 
 
 def test_other_paths_are_not_limited(_small_limits, client: TestClient, auth_headers):
