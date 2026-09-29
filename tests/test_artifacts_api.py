@@ -953,7 +953,7 @@ def test_reply_length_limit_is_the_services_own():
 # -- request-body cap (ArtifactsBodyLimitMiddleware) -------------------------
 
 _BODY_CAP_HTML = 200_000
-_BODY_CAP = 2 * _BODY_CAP_HTML + 1024 * 1024
+_BODY_CAP = 6 * _BODY_CAP_HTML + 1024 * 1024
 
 
 @pytest.fixture
@@ -1000,6 +1000,23 @@ def test_streamed_body_over_cap_is_413(_small_limits, client: TestClient, auth_h
 def test_under_cap_publish_still_works(_small_limits, client: TestClient, auth_headers):
     r = client.post("/api/artifacts", json={"markdown": "# ok"}, headers=auth_headers)
     assert r.status_code == 201, r.text
+
+
+def test_escaped_non_ascii_at_the_html_limit_is_not_refused(monkeypatch, client: TestClient, auth_headers):
+    import json
+
+    import app.instance_config as ic
+
+    # Big enough that the 1 MiB overhead cannot hide the escaping growth.
+    limit = 2_000_000
+    real = ic.artifacts_limits
+    monkeypatch.setattr(ic, "artifacts_limits", lambda: {**real(), "max_html_bytes": limit})
+    # A 2-byte UTF-8 char sent as \u00e9 (6 bytes); html AND source at the limit.
+    text = "\u00e9" * (limit // 2)
+    body = json.dumps({"html": text, "markdown_source": text}, ensure_ascii=True).encode()
+    assert len(body) > 2 * limit + 1024 * 1024  # what a UTF-8-sized cap would refuse
+    r = client.post("/api/artifacts", content=body, headers={**auth_headers, "Content-Type": "application/json"})
+    assert r.status_code != 413, r.text
 
 
 def test_other_paths_are_not_limited(_small_limits, client: TestClient, auth_headers):

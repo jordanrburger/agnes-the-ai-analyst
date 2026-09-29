@@ -2,9 +2,13 @@
 
 ``max_html_bytes`` is otherwise checked only after the whole JSON body was
 parsed, so a multi-GB POST would exhaust memory first. The cap is
-``2 * max_html_bytes + 1 MiB`` (html + optional markdown_source + JSON
-overhead), read from ``artifacts_limits()`` on every request so an admin
-change applies without a restart.
+``6 * max_html_bytes + 1 MiB``: html plus an optional markdown_source, each
+up to ``max_html_bytes`` of UTF-8, times 3 because a client that escapes
+non-ASCII (``ensure_ascii``) spends six bytes on ``\u00e9`` where UTF-8
+spends two, plus JSON overhead. A body a valid publish can produce is never
+refused here; the exact limits stay the service's. Read from
+``artifacts_limits()`` on every request so an admin change applies without a
+restart.
 
 Pure ASGI: rejects on ``Content-Length`` up front, and counts streamed bytes
 for a chunked body with no (or a lying) ``Content-Length``.
@@ -19,12 +23,14 @@ from starlette.types import ASGIApp, Message, Receive, Scope, Send
 _METHODS = {"POST", "PUT", "PATCH"}
 _PREFIX = "/api/artifacts"
 _OVERHEAD = 1024 * 1024
+#: Worst common JSON-escaping growth over UTF-8 (a 2-byte char as ``\uXXXX``).
+_ESCAPE_FACTOR = 3
 
 
 def _body_cap() -> int:
     from app.instance_config import artifacts_limits
 
-    return 2 * int(artifacts_limits()["max_html_bytes"]) + _OVERHEAD
+    return 2 * _ESCAPE_FACTOR * int(artifacts_limits()["max_html_bytes"]) + _OVERHEAD
 
 
 class ArtifactsBodyLimitMiddleware:

@@ -3047,7 +3047,7 @@ object-store bucket, which must not be changed from a live panel. Edit
 | Limit | Default |
 |---|---|
 | built HTML per version (and a stored Markdown source) | 30 MiB (`max_html_bytes`) |
-| request body of a write to `/api/artifacts` | `2 × max_html_bytes + 1 MiB`, refused with `413 too_large` before it is read |
+| request body of a write to `/api/artifacts` | `6 × max_html_bytes + 1 MiB` (html + source, allowing for JSON-escaped non-ASCII), refused with `413 too_large` before it is read |
 | versions per artifact per actor per day | 200 |
 | comments + replies per artifact per actor per hour | 100 |
 | versions per artifact | 50 |

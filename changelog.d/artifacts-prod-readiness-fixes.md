@@ -6,7 +6,8 @@
   shown version and the current one must now have an approved author and a
   passed security check.
 - **Artifacts: oversized publish requests are refused before they are read
-  into memory.** Writes to `/api/artifacts` over `2 × max_html_bytes + 1 MiB`
+  into memory.** Writes to `/api/artifacts` over `6 × max_html_bytes + 1 MiB` (room for
+  html and a source, each JSON-escaped)
   get `413 too_large`, whether or not the client declares a length, and a
   stored Markdown source is held to `max_html_bytes` like the built HTML.
 - **Artifacts: storage cleanup no longer deletes an object whose age it
