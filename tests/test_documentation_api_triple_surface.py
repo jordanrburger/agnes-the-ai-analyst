@@ -1906,6 +1906,26 @@ _EXEMPT: dict[str, str] = {
         "telemetry web-journeys`. No MCP tool: an agent has no business "
         "reading every caller's page-load/first-token timings."
     ),
+    "/api/admin/processes/restart": (
+        "admin-only request to restart Agnes's own processes (spec 2026-09-29). "
+        "CLI surface `agnes admin process restart`. No MCP tool: an operator "
+        "recovery action that can take the instance offline briefly — never an "
+        "agent's to take."
+    ),
+    "/api/admin/processes/restarts": (
+        "admin-only restart history read behind the same card, CLI surface "
+        "`agnes admin process restarts`. No MCP tool, same reasoning as the "
+        "restart request above."
+    ),
+    "/api/admin/processes/restart-signal": (
+        "the scheduler's once-per-tick poll for a restart request (it has no "
+        "database of its own) — process plumbing, not a user- or agent-invoked "
+        "action; no CLI or MCP surface to script."
+    ),
+    "/api/admin/processes/restarts/{request_id}/ack": (
+        "the scheduler's answer to a restart request — process plumbing, same "
+        "as restart-signal above; no CLI or MCP surface."
+    ),
     "/api/telemetry/web-journeys": (
         "the client-side journey-timing beacon itself (#2951 phase 1) — an "
         "automatic instrumentation POST the browser fires on page load/new "
