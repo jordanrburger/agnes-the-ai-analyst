@@ -68,9 +68,10 @@ class _FakeCollectorClient:
 @pytest.fixture
 def otlp_broker(e2e_env, shared_app, monkeypatch):
     import app.api.broker as broker_mod
+    from src.observability import otel
 
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", ENDPOINT + "/")  # trailing slash must not double up
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", "Authorization=Bearer%20s3cr3t, x-team=agnes,")
+    monkeypatch.setattr(otel, "_config_endpoint", lambda: ENDPOINT + "/")  # trailing slash must not double up
+    monkeypatch.setattr(otel, "_vault_headers", lambda: "Authorization=Bearer%20s3cr3t, x-team=agnes,")
     monkeypatch.setattr(broker_mod.httpx, "AsyncClient", _FakeCollectorClient)
     _FakeCollectorClient.status_code = 200
     _FakeCollectorClient.body = b"\x0a\x00"
@@ -155,11 +156,35 @@ def test_other_scopes_are_refused_with_the_scope_mismatch_audit(otlp_broker, sco
 
 
 def test_without_a_configured_export_the_route_says_so(otlp_broker, monkeypatch):
+    from src.observability import otel
+
+    monkeypatch.setattr(otel, "_config_endpoint", lambda: "")
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
     tok = ticket_repo().mint("chat_otlp_off", "kai_otlp", ttl_seconds=60)
     r = _post(otlp_broker, tok, "traces")
     assert r.status_code == 503
     assert r.json()["detail"]["code"] == "otlp_export_not_configured"
+
+
+def test_the_environment_collector_is_a_fallback(otlp_broker, monkeypatch):
+    from src.observability import otel
+
+    monkeypatch.setattr(otel, "_config_endpoint", lambda: "")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "https://env-collector.example/base")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", "Authorization=Bearer%20from-env")
+    tok = ticket_repo().mint("chat_otlp_env", "kai_otlp", ttl_seconds=60)
+    assert _post(otlp_broker, tok, "traces").status_code == 200
+    assert _FakeCollectorClient.captured["url"] == "https://env-collector.example/base/v1/traces"
+    assert _FakeCollectorClient.captured["headers"]["Authorization"] == "Bearer from-env"
+
+
+def test_the_instance_collector_wins_over_the_environment(otlp_broker, monkeypatch):
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_ENDPOINT", "https://env-collector.example/base")
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", "Authorization=Bearer%20from-env")
+    tok = ticket_repo().mint("chat_otlp_both", "kai_otlp", ttl_seconds=60)
+    assert _post(otlp_broker, tok, "traces").status_code == 200
+    assert _FakeCollectorClient.captured["url"] == ENDPOINT + "/v1/traces"
+    assert _FakeCollectorClient.captured["headers"]["Authorization"] == "Bearer s3cr3t"
 
 
 def test_oversized_batch_is_refused(otlp_broker):

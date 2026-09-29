@@ -8,7 +8,7 @@ from typing import Optional
 
 import typer
 
-from cli.client import get_client
+from cli.client import api_delete, api_get, api_put, get_client
 
 app = typer.Typer(help="Telemetry export and admin queries.")
 
@@ -629,3 +629,43 @@ def prune(
             f"Pruned {data['deleted']} events older than {data['retention_days']} days; "
             f"{data['remaining']} remain."
         )
+
+
+_OTLP_HEADERS_PATH = "/api/admin/observability/otlp-headers"
+
+
+def _read_otlp_headers_value() -> str:
+    """The headers value for `otlp-headers set`, never a command argument:
+    argv is visible to every process on the box and to the shell history.
+    Hidden prompt on a terminal, one line from stdin when piped."""
+    if sys.stdin.isatty():
+        return typer.prompt("Auth headers (k1=v1,k2=v2)", hide_input=True)
+    return sys.stdin.readline().rstrip("\n")
+
+
+@app.command("otlp-headers")
+def otlp_headers(
+    action: str = typer.Argument(..., help="set | clear | status"),
+):
+    """The OTLP trace collector's auth headers, a write-only vault secret —
+    `PUT`/`DELETE`/`GET /api/admin/observability/otlp-headers`. The endpoint
+    itself is `observability.otlp.endpoint` in /admin/server-config."""
+    if action == "set":
+        value = _read_otlp_headers_value()
+        if not value:
+            typer.echo("[err] no headers value provided", err=True)
+            raise typer.Exit(2)
+        resp = api_put(_OTLP_HEADERS_PATH, json={"value": value})
+        _handle_error(resp, "otlp-headers set")
+        typer.echo("OTLP headers set")
+    elif action == "clear":
+        resp = api_delete(_OTLP_HEADERS_PATH)
+        _handle_error(resp, "otlp-headers clear")
+        typer.echo("OTLP headers cleared")
+    elif action == "status":
+        resp = api_get(_OTLP_HEADERS_PATH)
+        _handle_error(resp, "otlp-headers status")
+        typer.echo(f"has_value={resp.json().get('has_value')}")
+    else:
+        typer.echo("[err] action must be one of set|clear|status", err=True)
+        raise typer.Exit(2)

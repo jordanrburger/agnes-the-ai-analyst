@@ -899,35 +899,72 @@ role's `/healthz`/`/readyz` already answer on, at a similar interval.
 
 ## OpenTelemetry export — opt-in, one span per LLM completion
 
-Agnes can ship traces to any OTLP/HTTP collector. It is off until the
-standard variables are set on the process (every process: the app, the
-scheduler, a collector — they share one logging entrypoint and that is where
-the exporter is installed):
+Agnes can ship traces to any OTLP/HTTP collector. It is off until an admin
+names the collector, and both halves live in the instance:
 
-```bash
-OTEL_EXPORTER_OTLP_ENDPOINT=https://<collector>/<base-path>   # the SDK appends /v1/traces
-OTEL_EXPORTER_OTLP_HEADERS=Authorization=Bearer%20<token>    # whatever the collector wants
-# Prompt/completion TEXT export is a separate decision — see *Content policy*
-# below. It is governed by `observability.content_export` in instance.yaml,
-# never by an environment variable; AGNES_OTEL_CAPTURE_CONTENT is a
-# deprecated alias that no longer enables anything on its own.
+- **Endpoint:** `observability.otlp.endpoint` in `instance.yaml`, editable in
+  `/admin/server-config` → *Trace export (OTLP)*. The collector's base URL
+  (`https://<collector>/<base-path>`); `/v1/traces` is appended. Only an
+  http(s) URL with a host counts. A deployment can pin it with
+  `AGNES_CONFIG_ENDPOINT_LOCKS=observability.otlp.endpoint=<url>`, like the
+  other endpoints a server-held credential is sent to.
+- **Headers:** the vault row `otlp/headers` (`k1=v1,k2=v2`, values
+  percent-encoded, e.g. `Authorization=Bearer%20<token>`), set with
+  `agnes admin telemetry otlp-headers set` (hidden prompt, or one line on
+  stdin) or `PUT /api/admin/observability/otlp-headers`. Write-only: nothing
+  returns it.
+
+```yaml
+observability:
+  otlp:
+    endpoint: https://<collector>/<base-path>
 ```
 
-On a VM built by the `customer-instance` Terraform module the endpoint and
-headers come from the per-instance `otlp_endpoint` and `otlp_headers_secret`
-fields (a Secret Manager secret name — the value is fetched at boot, never
-stored in state); the module also writes `AGNES_DEPLOYMENT_ENV` for every VM
-(the VM's name unless `deployment_env` says otherwise). The module's
-`otlp_capture_content` boolean no longer enables content export on its own —
-carrying the `observability.content_export` policy record instead is a
-separate module change, out of scope here. Like everything the startup
-script renders, these reach a running VM only through a recreate.
+Prompt/completion TEXT export is a separate decision — see *Content policy*
+below. It is governed by `observability.content_export` in `instance.yaml`,
+never by an environment variable; `AGNES_OTEL_CAPTURE_CONTENT` is a
+deprecated alias that no longer enables anything on its own.
 
-An unset endpoint leaves the OpenTelemetry API's no-op tracer in place: no
-exporter, no background thread, a dictionary lookup per call. The log line
-`otel: OTLP trace export enabled` at startup says it is on; a collector
-that refuses the batches shows up as the SDK's own
+**A change needs no restart.** Every process that carries the OpenTelemetry
+SDK (the app, the scheduler, a collector — they share one logging entrypoint)
+installs a tracer provider at start, whether or not a collector is
+configured. A sampler checks the endpoint per span and drops the span while
+there is none, so an instance that exports nothing pays for a non-recording
+span only. The exporter resolves the endpoint and the headers per batch and
+rebuilds its OTLP client when either changed, so setting, repointing or
+clearing the endpoint and rotating the headers all take effect within one
+batch (a few seconds) in every process. The log line
+`otel: OTLP trace export sends to <host>` marks each new target; a
+collector that refuses the batches shows up as the SDK's own
 `Failed to export span batch` warnings.
+
+**The standard `OTEL_EXPORTER_OTLP_*` variables are a deprecated fallback.**
+They are used, as a pair, only while `observability.otlp.endpoint` is unset:
+`OTEL_EXPORTER_OTLP_ENDPOINT` (or a per-signal
+`OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, which the SDK honours for this
+process's own spans but which is no base for the engine relay below) with
+`OTEL_EXPORTER_OTLP_HEADERS`. Once the endpoint is set in the instance, its
+headers come from the vault only; a credential from the environment is never
+sent to an endpoint set in the instance, and a missing vault row is not
+papered over by one. A process running on the fallback logs a one-time
+warning. The fallback will be removed, so move an instance off it:
+
+1. Set the headers: `agnes admin telemetry otlp-headers set`.
+2. Set `observability.otlp.endpoint` in `/admin/server-config`. From this
+   save on, the instance's values win over the environment, and the log line
+   `otel: OTLP trace export sends to <host>` confirms it.
+3. Check the collector receives spans, then remove the variables from the
+   deployment.
+
+On a VM built by the `customer-instance` Terraform module the variables come
+from the per-instance `otlp_endpoint` and `otlp_headers_secret` fields (a
+Secret Manager secret name — the value is fetched at boot, never stored in
+state); they reach a running VM only through a recreate. The module also
+writes `AGNES_DEPLOYMENT_ENV` for every VM (the VM's name unless
+`deployment_env` says otherwise). Its `otlp_capture_content` boolean no
+longer enables content export on its own. The SDK's transport settings
+(`OTEL_EXPORTER_OTLP_TIMEOUT`, `_COMPRESSION`, `_CERTIFICATE`) apply on both
+paths.
 
 ### What is exported
 
@@ -1110,8 +1147,8 @@ model step and per tool call, properly nested — and exports it through its
 in-sandbox relay's `otlp` scope to `POST /api/broker/otlp/v1/{signal}` on
 this instance, which swaps the per-turn `kai_otlp` ticket for the same
 collector credential the app's own export uses and forwards the batch. The
-scope is minted by `/api/kai/tickets` exactly when `OTEL_EXPORTER_OTLP_ENDPOINT`
-is set, so the sandbox's traces land wherever the broker's do, and nowhere
+scope is minted by `/api/kai/tickets` exactly when `observability.otlp.endpoint`
+(or, as the fallback, `OTEL_EXPORTER_OTLP_ENDPOINT`) is set, so the sandbox's traces land wherever the broker's do, and nowhere
 when the instance exports nothing.
 
 Two halves, in this order: the app version carrying the route first, the

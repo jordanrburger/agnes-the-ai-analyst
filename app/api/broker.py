@@ -1405,7 +1405,8 @@ async def _start_otel_completion_span(
 # instance's ``HOST_BROKER_OTLP_URL`` with a ``kai_otlp`` ticket and no other
 # credential (docs/observability.md → "OpenTelemetry export"). This route is
 # the broker half: it swaps the ticket for the collector credential the
-# instance's own export already holds (``OTEL_EXPORTER_OTLP_HEADERS``) and
+# instance's own export already holds (the ``otlp/headers`` vault row, or
+# the deprecated ``OTEL_EXPORTER_OTLP_HEADERS``) and
 # forwards the batch to the same collector, so the sandbox's traces land in
 # the same place as the broker's completion spans.
 
@@ -1440,7 +1441,8 @@ async def otlp_proxy(signal: str, request: Request, row: Dict[str, Any] = Depend
 
     Accepts ONLY the ``kai_otlp`` scope — the ticket ``/api/kai/tickets`` mints
     for the relay's ``otlp`` scope, and only while this instance exports OTLP
-    itself (``OTEL_EXPORTER_OTLP_ENDPOINT``); an ``llm``/``main`` ticket is
+    itself (``observability.otlp.endpoint``, or the deprecated
+    ``OTEL_EXPORTER_OTLP_ENDPOINT``); an ``llm``/``main`` ticket is
     refused with the usual scope-mismatch audit. Without a configured
     collector the route answers ``503 otlp_export_not_configured`` so a
     misordered rollout (engine env set before the export) fails loudly per
