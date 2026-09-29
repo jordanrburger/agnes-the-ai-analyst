@@ -80,11 +80,14 @@ def test_chip_label_is_title_and_version_never_markup():
     assert got[3] == "x" * 59 + "… · v1"
 
 
-def test_rows_from_a_server_query_are_shown_as_is_and_only_the_initial_list_is_filtered_client_side():
-    """Devin: the server searches summary, keywords and tags too; re-filtering
-    its answer by title/owner hid valid hits. Rows loaded FOR a query are the
-    answer; the unqueried initial page is narrowed client-side while the
-    server's answer is on its way."""
+def test_rows_from_a_server_query_are_shown_as_is_only_while_they_answer_the_current_input():
+    """Devin (round 1): the server searches summary, keywords and tags too;
+    re-filtering its answer by title/owner hid valid hits. Devin (round 2):
+    treating ANY loaded query as the answer kept stale results — "sales"
+    rows while "finance" is typed — clickable until the new request
+    returned. Rows loaded FOR the query in the box (trim and case aside)
+    are the answer as-is; for any other input, the initial page included,
+    they are narrowed client-side while the server's answer is on its way."""
     rows = [
         {"id": "a", "title": "Quarterly Report", "owner_name": "Ann"},
         {"id": "b", "title": "Churn deep-dive", "owner_name": "Bob"},  # matched server-side on a keyword
@@ -93,14 +96,17 @@ def test_rows_from_a_server_query_are_shown_as_is_and_only_the_initial_list_is_f
         f"const rows = {json.dumps(rows)};"
         "console.log(JSON.stringify(["
         "P.rowsToShow(rows, 'revenue', 'revenue').map((r) => r.id),"
+        "P.rowsToShow(rows, 'Revenue ', ' revenue').map((r) => r.id),"
         "P.rowsToShow(rows, '', 'quarter').map((r) => r.id),"
         "P.rowsToShow(rows, '', '').map((r) => r.id),"
         "P.rowsToShow(rows, 'quarter', 'quarterly rep').map((r) => r.id),"
+        "P.rowsToShow(rows, 'sales', 'finance').map((r) => r.id),"
+        "P.rowsToShow(rows, 'sales', '').map((r) => r.id),"
         "]));"
     )
-    assert got == [["a", "b"], ["a"], ["a", "b"], ["a", "b"]]
+    assert got == [["a", "b"], ["a", "b"], ["a"], ["a", "b"], ["a"], [], ["a", "b"]]
     js = CHAT_JS.read_text()
-    assert "picker.rowsToShow(_artifactRows, _artifactRowsQuery, pastedRef ? \"\" : query)" in js
+    assert 'picker.rowsToShow(_artifactRows, _artifactRowsQuery, pastedRef ? "" : query)' in js
 
 
 def test_items_come_from_rows_by_internal_id_and_from_refs_with_the_list_lending_the_title():

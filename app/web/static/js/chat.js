@@ -6929,6 +6929,7 @@ function _persistPendingSubmits(chatId) {
       text: p.text || "",
       afterMessageId: p.afterMessageId || null,
       unsent: !!p.unsent,
+      ...(p.refused ? { refused: true } : {}),
       ...(Array.isArray(p.artifacts) && p.artifacts.length ? { artifacts: p.artifacts } : {}),
     }));
     if (rows.length) sessionStorage.setItem(key, JSON.stringify(rows));
@@ -6956,6 +6957,7 @@ function _rehydratePendingSubmits(chatId) {
       el: null,
       afterMessageId: r.afterMessageId || null,
       unsent: !!r.unsent,
+      ...(r.refused ? { refused: true } : {}),
       ...(Array.isArray(r.artifacts) && r.artifacts.length ? { artifacts: r.artifacts } : {}),
     });
   }
@@ -7040,12 +7042,17 @@ function _markUnsent(id, p) {
   const resend = document.createElement("button");
   resend.type = "button";
   resend.className = "btn btn-primary btn-sm msg-unsent__resend";
-  resend.textContent = "Resend";
+  // A submit the server REFUSED for its artifacts is not resent as it is —
+  // the same unreadable reference would only be refused again — it is
+  // restored into the composer, chips and all, to be edited and sent anew
+  // (`_takeBackRefusedArtifacts`).
+  resend.textContent = p.refused ? "Restore" : "Resend";
   resend.addEventListener("click", () => {
     // Disabled at once: the send takes an await or two, and a double-click
     // is faster than that.
     resend.disabled = true;
-    void _resendUnsentSubmit(id);
+    if (p.refused) _restoreRefusedSubmit(id);
+    else void _resendUnsentSubmit(id);
   });
   const discard = document.createElement("button");
   discard.type = "button";
@@ -7166,6 +7173,11 @@ async function _redrawUnsentSubmits(chatId) {
 async function _resendUnsentSubmit(id) {
   const p = _pendingUndeliveredSubmits.get(id);
   if (!p || !p.unsent || p.chatId !== currentChatId) return;
+  if (p.refused) {
+    // Refused for its artifacts: back into the composer, not onto the wire.
+    _restoreRefusedSubmit(id);
+    return;
+  }
   _unmarkUnsent(p);
   if (Array.isArray(p.artifacts) && p.artifacts.length) _resendArtifacts.set(id, p.artifacts);
   await submitUserMessage(p.text, { echo: false, submitId: id, el: p.el, keepComposer: true });
@@ -7206,6 +7218,10 @@ function _restoreUndeliveredSubmits(chatId, { note = true, only = null } = {}) {
 function _settlePendingSubmit(chatId, clientMsgId) {
   if (clientMsgId) {
     const p = _pendingUndeliveredSubmits.get(clientMsgId);
+    // A refused submit KEPT for its Restore (`_takeBackRefusedArtifacts`)
+    // is the reader's to settle; the nack that follows the error frame is
+    // not news about it.
+    if (p && p.refused) return;
     _pendingUndeliveredSubmits.delete(clientMsgId);
     _persistPendingSubmits(p ? p.chatId : chatId);
     return;
@@ -10783,29 +10799,53 @@ function _takeBackRefusedArtifacts(chatId, clientMsgId) {
   if (!clientMsgId || chatId !== currentChatId) return false;
   const p = _pendingUndeliveredSubmits.get(clientMsgId);
   if (!p) return false;
+  const ta = $("chat-input");
+  const draft = ta ? ta.value : "";
+  if (draft.trim() && draft.trim() !== String(p.text || "").trim()) {
+    // The reader is already on their next message: keep it (review P2),
+    // and keep the refused one somewhere a later send cannot retire. A
+    // one-time note action used to offer it back — but the next user bubble
+    // withdraws every note action, and with the entry already deleted the
+    // message and its chips were gone for good (Devin on #3021, round 2).
+    // So the entry STAYS in the tracker, flagged, drawn as "Not sent" with
+    // Restore and Discard like any other unsent submit — durable across a
+    // reload, and the reader's to settle: the nack that follows the error
+    // frame leaves it alone (`_settlePendingSubmit`).
+    p.refused = true;
+    _markUnsent(clientMsgId, p);
+    return true;
+  }
   _pendingUndeliveredSubmits.delete(clientMsgId);
   _persistPendingSubmits(p.chatId);
   if (p.el && p.el.isConnected) p.el.remove();
-  const ta = $("chat-input");
-  const draft = ta ? ta.value : "";
-  const restore = () => {
-    if (ta && p.text) {
-      // Never over a draft typed since: appended after it, on its own
-      // paragraph, so nothing the reader wrote is lost either way.
-      ta.value = ta.value.trim() ? ta.value.replace(/\s+$/, "") + "\n\n" + p.text : p.text;
-      autosizeComposer();
-    }
-    const picker = window.ChatArtifactPicker;
-    if (picker && Array.isArray(p.artifacts) && p.artifacts.length) picker.restore(p.artifacts);
-  };
-  if (draft.trim() && draft.trim() !== String(p.text || "").trim()) {
-    // The reader is already on their next message: keep it, and offer the
-    // refused one back rather than silently dropping it (review P2).
-    renderSystemNote("Your last message was not sent.", "warn", { action: { label: "Restore it", onClick: restore } });
-  } else {
-    restore();
-  }
+  _restoreRefusedInto(ta, p);
   return true;
+}
+
+/** The refused submit back where it can be edited and sent again: its text
+ *  into the composer — never over a draft typed since: appended after it,
+ *  on its own paragraph, so nothing the reader wrote is lost either way —
+ *  and its chips re-staged. */
+function _restoreRefusedInto(ta, p) {
+  if (ta && p.text) {
+    ta.value = ta.value.trim() ? ta.value.replace(/\s+$/, "") + "\n\n" + p.text : p.text;
+    autosizeComposer();
+  }
+  const picker = window.ChatArtifactPicker;
+  if (picker && Array.isArray(p.artifacts) && p.artifacts.length) picker.restore(p.artifacts);
+}
+
+/** Restore on a kept refused submit's "Not sent" row (and what a Resend on
+ *  one does instead of sending — the same unreadable reference would only
+ *  be refused again): out of the tracker, its bubble down, its text and
+ *  chips back into the composer. */
+function _restoreRefusedSubmit(id) {
+  const p = _pendingUndeliveredSubmits.get(id);
+  if (!p || !p.refused || p.chatId !== currentChatId) return;
+  _pendingUndeliveredSubmits.delete(id);
+  _persistPendingSubmits(p.chatId);
+  if (p.el && p.el.isConnected) p.el.remove();
+  _restoreRefusedInto($("chat-input"), p);
 }
 
 /** Publish the composer's REAL height as `--chat-composer-h` on the shell.

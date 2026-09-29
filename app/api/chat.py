@@ -2737,6 +2737,12 @@ async def _compose_user_msg(
     count — a quote or a title is content and never enters ``params``.
     """
     if raw_selection is None and raw_artifacts is None:
+        # An accepted frame all the same: it clears the socket's run of
+        # refusals (Devin on #3021 — without this, eight refused attachments
+        # locked the next valid one out for the whole window, however many
+        # plain messages went through in between).
+        if budget is not None:
+            budget.note_accepted()
         return text
     from app.chat.artifact_attachments import AttachmentRefused, compose_attached
     from app.chat.artifact_selection import SelectionRefused, compose_user_text

@@ -113,11 +113,25 @@ console.log(JSON.stringify({{ took, composer: _composer.value, restored, removed
     }
 
 
-def test_a_refused_submit_does_not_overwrite_a_draft_typed_since_and_offers_to_restore_it():
-    """Review P2: the text was restored only when the composer was empty, so
-    a reader already typing their next message lost the refused question.
-    The draft stays; a note offers the refused message back, appended after
-    the draft, with its chips."""
+def _unsent_buttons(var: str = "el") -> str:
+    return f"(({var}.querySelector('msg-unsent') || {{ children: [] }}).children.filter((c) => c.tagName === 'BUTTON').map((b) => b.textContent))"
+
+
+def _click(var: str, label: str) -> str:
+    return f"{var}.querySelector('msg-unsent').children.find((c) => c.textContent === '{label}').listeners.click[0]()"
+
+
+def test_a_refused_submit_does_not_overwrite_a_draft_typed_since_and_stays_recoverable_until_restored():
+    """Review P2 (round 1): the text was restored only when the composer was
+    empty, so a reader already typing their next message lost the refused
+    question. Devin (round 2, red): the one-time note action that offered it
+    back was retired by the NEXT user bubble, and with the tracker entry
+    already deleted the message and its chips were gone for good. The draft
+    stays; the refused submit stays in the tracker, flagged, drawn as "Not
+    sent" with Restore and Discard — no note action to retire — and neither
+    the nack that follows the error frame nor a newer message settles it.
+    Restore appends it after the draft, with its chips, and only then lets
+    it go."""
     out = _run(
         f"""
 const el = _bubble();
@@ -125,14 +139,70 @@ _composer.value = 'a new draft';
 _pendingUndeliveredSubmits.set('s1', {{ chatId: 'c1', text: 'compare these', el, afterMessageId: null }});
 _attachSubmitArtifacts('s1', {json.dumps(ARTS)});
 _takeBackRefusedArtifacts('c1', 's1');
-const before = {{ composer: _composer.value, restored: restored.slice(), notes: notes.map((n) => [n.text, n.tone, n.action]) }};
-notes[0].onClick();
-console.log(JSON.stringify({{ before, composer: _composer.value, restored }}));
+_settlePendingSubmit('c1', 's1');
+renderMessage({{ role: 'user', content: 'a new draft' }});
+const p = _pendingUndeliveredSubmits.get('s1');
+const before = {{ composer: _composer.value, restored: restored.slice(), notes: notes.length, tracked: [..._pendingUndeliveredSubmits.keys()],
+  refused: !!(p && p.refused), unsent: !!(p && p.unsent), kept: el.isConnected && el.classList.contains('is-unsent'), buttons: {_unsent_buttons()},
+  persisted: JSON.parse(store['agnes-chat-pending:c1']).map((r) => [r.id, r.unsent, r.refused, (r.artifacts || []).map((a) => a.ref)]) }};
+{_click("el", "Restore")};
+console.log(JSON.stringify({{ before, composer: _composer.value, restored, tracked: _pendingUndeliveredSubmits.size, removed: !el.isConnected, store: store['agnes-chat-pending:c1'] || null }}));
 """
     )
-    assert out["before"]["composer"] == "a new draft" and out["before"]["restored"] == []
-    assert out["before"]["notes"] == [["Your last message was not sent.", "warn", "Restore it"]]
+    assert out["before"] == {
+        "composer": "a new draft",
+        "restored": [],
+        "notes": 0,
+        "tracked": ["s1"],
+        "refused": True,
+        "unsent": True,
+        "kept": True,
+        "buttons": ["Restore", "Discard"],
+        "persisted": [["s1", True, True, ["art1"]]],
+    }
     assert out["composer"] == "a new draft\n\ncompare these" and out["restored"] == [["art1"]]
+    assert out == {**out, "tracked": 0, "removed": True, "store": None}
+
+
+def test_a_kept_refused_submit_survives_a_reload_with_restore_and_can_be_discarded():
+    """The flag rides the tracker's sessionStorage row: after a reload the
+    entry is drawn afresh with its chips and a Restore (not a Resend, which
+    would carry the same unreadable reference again); Resend on such an
+    entry restores too; Discard drops it without touching the composer."""
+    out = _run(
+        f"""
+(async () => {{
+store['agnes-chat-pending:c1'] = JSON.stringify([
+  {{ id: 's1', text: 'compare these', afterMessageId: null, unsent: true, refused: true, artifacts: {json.dumps(ARTS)} }},
+  {{ id: 's2', text: '', afterMessageId: null, unsent: true, refused: true, artifacts: {json.dumps(ARTS)} }},
+  {{ id: 's3', text: 'plain retry', afterMessageId: null, unsent: true }},
+]);
+_rehydratePendingSubmits('c1');
+for (const [id, p] of _pendingSubmitsFor('c1')) _markUnsent(id, p);
+const [p1, p2, p3] = ['s1', 's2', 's3'].map((id) => _pendingUndeliveredSubmits.get(id));
+const buttons = [p1, p2, p3].map((p) => {_unsent_buttons("p.el")});
+_composer.value = 'typing';
+await _resendUnsentSubmit('s1');
+const afterResend = {{ composer: _composer.value, restored: restored.slice(), tracked: [..._pendingUndeliveredSubmits.keys()] }};
+_discardUnsentSubmit('s2');
+console.log(JSON.stringify({{ buttons, drawn: drawn.map((m) => [m.content, (m.attached_artifacts || []).map((a) => a.ref)]), afterResend,
+  afterDiscard: {{ composer: _composer.value, restored, tracked: [..._pendingUndeliveredSubmits.keys()], removed: !p2.el.isConnected }} }}));
+}})();
+"""
+    )
+    assert out["buttons"] == [["Restore", "Discard"], ["Restore", "Discard"], ["Resend", "Discard"]]
+    assert out["drawn"] == [["compare these", ["art1"]], ["", ["art1"]], ["plain retry", []]]
+    assert out["afterResend"] == {
+        "composer": "typing\n\ncompare these",
+        "restored": [["art1"]],
+        "tracked": ["s2", "s3"],
+    }
+    assert out["afterDiscard"] == {
+        "composer": "typing\n\ncompare these",
+        "restored": [["art1"]],
+        "tracked": ["s3"],
+        "removed": True,
+    }
 
 
 def test_the_tracker_persists_and_rehydrates_the_artifacts_a_submit_carried():

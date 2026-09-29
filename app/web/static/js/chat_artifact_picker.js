@@ -70,13 +70,17 @@
     });
   }
 
-  /* The rows the dialog shows: rows the server answered FOR a query
-     (`loadedQuery` non-empty) are the answer — it searches summary, keywords
-     and tags too, and a title/owner re-filter here hid those hits. Only the
-     unqueried initial page is narrowed client-side, while the server's
-     answer to what is being typed is on its way. Pure. */
+  /* The rows the dialog shows: rows the server answered FOR the query in the
+     box (`loadedQuery`, trim and case aside) are the answer as-is — it
+     searches summary, keywords and tags too, and a title/owner re-filter
+     here hid those hits. For any OTHER input — the unqueried initial page,
+     or a query typed since the last answer came back — they are narrowed
+     client-side while the server's answer to it is on its way: an old
+     answer left as-is kept stale rows clickable (Devin on #3021). Pure. */
   function rowsToShow(rows, loadedQuery, query) {
-    if (String(loadedQuery == null ? "" : loadedQuery).trim()) return Array.isArray(rows) ? rows.slice() : [];
+    var loaded = String(loadedQuery == null ? "" : loadedQuery).trim().toLowerCase();
+    var typed = String(query == null ? "" : query).trim().toLowerCase();
+    if (loaded && loaded === typed) return Array.isArray(rows) ? rows.slice() : [];
     return filterRows(rows, query);
   }
 

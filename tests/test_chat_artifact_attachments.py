@@ -491,3 +491,45 @@ def test_compose_user_msg_rate_limits_a_socket_that_keeps_sending_unreadable_ref
         )
     )
     assert ok is not None and budget.exhausted() is False
+
+
+def test_a_plain_message_resets_the_refusal_budget_too(world, monkeypatch):
+    """Devin (round 2): a frame with neither selection nor artifacts returned
+    before `note_accepted`, so eight refused attachments followed by any
+    number of accepted plain messages still answered the next valid
+    attachment `rate_limit` until the window expired. An accepted plain
+    message is an accepted frame: it clears the count."""
+    import asyncio
+
+    from app.api import chat as chat_mod
+
+    _users(monkeypatch)
+    monkeypatch.setattr(chat_mod, "log_safe", lambda **kw: None)
+    now = [1000.0]
+    budget = chat_mod._RefusalBudget(limit=3, window_s=60, clock=lambda: now[0])
+
+    def compose(text, raw_artifacts, client_msg_id):
+        ws = _Ws()
+        got = asyncio.run(
+            chat_mod._compose_user_msg(
+                ws,
+                _SessionRepo(),
+                "chat-1",
+                USER["email"],
+                text,
+                None,
+                raw_artifacts=raw_artifacts,
+                client_msg_id=client_msg_id,
+                budget=budget,
+            )
+        )
+        return got, [f.get("reason") for f in ws.sent if f.get("type") == "user_message_nack"]
+
+    for i in range(3):
+        compose("q", [{"ref": "art_public"}], f"s{i}")
+    assert budget.exhausted() is True
+    assert compose("just words", None, "plain") == ("just words", [])
+    assert budget.exhausted() is False
+    # Inside the window still — the plain message, not its expiry, cleared it.
+    got, nacks = compose("q", [{"ref": "art_granted"}], "s-ok")
+    assert got is not None and nacks == []
