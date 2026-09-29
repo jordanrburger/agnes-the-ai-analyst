@@ -1,0 +1,4 @@
+# Codex reads AGENTS.md (a symlink to CLAUDE.md) only up to this many bytes; the
+# default is 32 KiB. Applies only when the checkout is trusted in Codex.
+# tests/test_codex_kit.py fails when CLAUDE.md outgrows it.
+project_doc_max_bytes = 131072
