@@ -4,6 +4,7 @@ import { describe, expect, it, vi } from 'vitest'
 import { ConfirmAction } from './ConfirmAction'
 import { IndexPage } from './IndexPage'
 import { PageHeader } from './PageHeader'
+import { SectionTabs } from './SectionTabs'
 import type { QueryLike } from './IndexPage'
 
 interface Row {
@@ -259,5 +260,24 @@ describe('IndexPage with sections', () => {
     )
     expect(screen.getByRole('heading', { level: 1 })).toBeTruthy()
     expect(container.querySelector('.data-table-wrap')).toBeNull()
+  })
+})
+
+describe('IndexPage — tabs', () => {
+  it('renders the section tab strip as the header’s next sibling', () => {
+    const TABS = [
+      { label: 'Sources', href: '/admin/data-sources', active: false, chain: true },
+      { label: 'Data packages', href: '/admin/data-packages', active: true, chain: true },
+    ]
+    const { container } = render(
+      <IndexPage
+        header={{ title: 'Data Packages & Memory Domains' }}
+        tabs={<SectionTabs items={TABS} />}
+        sections={<section className="index-section" />}
+      />,
+    )
+    const header = container.querySelector('section.page-header')!
+    const tabs = container.querySelector('.admin-tabs')!
+    expect(header.nextElementSibling).toBe(tabs)
   })
 })

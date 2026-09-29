@@ -22,7 +22,7 @@ entry is still `spa: false` and React ships unflipped.
 
 | Path | What lives there |
 |---|---|
-| `web/spa-routes.json` | The route list. One entry per SPA-capable path: `path`, `spa` (flag), `title`, `chrome`, `guard`, `admin`, `stylesheets`. Read by `app/web/spa.py` at import. |
+| `web/spa-routes.json` | The route list. One entry per SPA-capable path: `path`, `spa` (flag), `title`, `chrome`, `guard`, `admin`, `stylesheets`, `section_tabs` (opt-in bool; the server resolves the section's tab strip into the bootstrap for that entry's own path). Read by `app/web/spa.py` at import. |
 | `app/web/spa.py` | Shell router: `/path` (when `spa: true`), bootstrap JSON, Vite manifest → `<script>`/`<link>` tags. |
 | `app/web/templates/spa_shell_admin.html`, `spa_shell.html` | The two shells. Never put page copy here. |
 | `web/src/routes/**` | TanStack file routes. `web/src/routeTree.gen.ts` is generated — commit it, never edit it. |
@@ -84,7 +84,12 @@ entry is still `spa: false` and React ships unflipped.
   array of props, so each section keeps its own row type.
 
 Both modes take `notice?`, a page-level strip (a `Note` warning) rendered
-under the header, above the list(s).
+under the header, above the list(s), and `tabs?`, rendered directly after
+`PageHeader` — a `SectionTabs` fed by `sectionTabsFor(bootstrap, path)`, for a
+page whose Jinja twin includes `_admin_tabs.html`. A page below its section's
+lenses (a detail page) does not opt in: its route entry carries no
+`section_tabs`, `sectionTabsFor` returns `[]`, and `SectionTabs` renders
+nothing for an empty list, same as `_admin_tabs.html` does.
 
 An `IndexSection` is one titled list: an `.apg-sechead` head (`title`,
 `meta`, `actions`), then an `.fbar` toolbar — search, the `FacetFilter` menu

@@ -6290,15 +6290,18 @@ export interface paths {
         /**
          * Run Retention Prune
          * @description Trigger the opt-in retention sweep for ``sync_history``,
-         *     ``llm_usage``, ``agent_scope_snapshots``, and ``llm_calls``.
+         *     ``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``, and
+         *     ``web_journeys``.
          *
          *     Wraps :func:`src.audit_retention.run_retention_sweep`. The scheduler
          *     service hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as
          *     ``run-audit-prune``); admins can also run it on demand.
          *
          *     Every trail's window comes from ``retention.<trail>_days`` in
-         *     ``instance.yaml`` and defaults to 0 (keep forever) — nothing is pruned
-         *     until an admin explicitly sets a window. ``audit_log`` has its own
+         *     ``instance.yaml``. It defaults to 0 (keep forever) — nothing is pruned
+         *     until an admin explicitly sets a window — except ``web_journeys``, which
+         *     defaults to 90 days: its rows hold only timings, never content or a
+         *     user id, so a bounded default is the safer one. ``audit_log`` has its own
          *     standalone job (``run-audit-prune`` above, unchanged); ``usage_events``
          *     keeps its own standalone job (``POST /api/admin/usage/prune``) — see
          *     ``src/audit_retention.py``'s module docstring for why those two aren't
@@ -11287,6 +11290,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/telemetry/web-journeys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Web Journeys
+         * @description Aggregated p50/p75/p95 (plus mean long-task count, p95 long-task time,
+         *     and p75 layout shift) per client-measured web-chat journey — the server
+         *     side of #2951 phase 1. No per-caller row is ever readable here, only the
+         *     per-journey aggregate the repository computes. Postgres-backed instances
+         *     only (typed 501 otherwise, since the repo dependency above is resolved
+         *     before ``window`` is even validated).
+         */
+        get: operations["web_journeys_api_admin_telemetry_web_journeys_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/upgrade-freeze": {
         parameters: {
             query?: never;
@@ -15507,6 +15535,47 @@ export interface paths {
         post?: never;
         /** Delete Bundle Version */
         delete: operations["delete_bundle_version_api_design_systems__ref__versions__number__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/documentation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Documentation
+         * @description The documentation pages on this instance, in index order — or, with
+         *     ``q``, ranked by how well they match.
+         */
+        get: operations["list_documentation_api_documentation_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/documentation/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Get Documentation Page
+         * @description One page as Markdown.
+         */
+        get: operations["get_documentation_page_api_documentation__slug__get"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -20984,6 +21053,35 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/telemetry/web-journeys": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Ingest Web Journeys
+         * @description Store a batch of client-measured journey samples.
+         *
+         *     A restricted principal (co-session / agent-session) is refused like every
+         *     other chat-adjacent write — there is no per-caller meaning to a journey
+         *     timing anyway, but the guard is cheap and consistent. The kill switch
+         *     (``features.web_journey_metrics``) makes this a no-op 204 rather than a
+         *     404/403: the ``/chat`` page only stamps the client instrumentation on
+         *     when the switch is on, but a tab that loaded before an admin flipped it
+         *     off may still have one in-flight request, and that request must not
+         *     error just because the flag changed mid-session.
+         */
+        post: operations["ingest_web_journeys_api_telemetry_web_journeys_post"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/upload/artifacts": {
         parameters: {
             query?: never;
@@ -23892,6 +23990,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/documentation": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Documentation Index
+         * @description The user guide shipped with this instance (``app/user_docs/``).
+         *
+         *     Any authenticated user. Lists the pages whose feature is on here,
+         *     grouped by section; ``?q=`` searches them with the same ranking as
+         *     ``GET /api/documentation`` and ``agnes docs list TERM``. See
+         *     ``app/documentation.py`` for the page format and the per-instance rules.
+         *     Registered after ``/documentation/api`` so that page keeps its path.
+         */
+        get: operations["documentation_index_documentation_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/documentation/api": {
         parameters: {
             query?: never;
@@ -23912,6 +24036,27 @@ export interface paths {
          *     CI when a public /api/* route is missing from the document.
          */
         get: operations["documentation_api_documentation_api_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/documentation/{slug}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Documentation Page
+         * @description One page of the user guide, rendered. 404 for an unknown slug or a
+         *     page whose feature is switched off on this instance.
+         */
+        get: operations["documentation_page_documentation__slug__get"];
         put?: never;
         post?: never;
         delete?: never;
@@ -29058,6 +29203,57 @@ export interface components {
         DocEntry: {
             /** Name */
             name: string;
+            /** Url */
+            url: string;
+        };
+        /** DocumentationEntry */
+        DocumentationEntry: {
+            /** Audience */
+            audience: string;
+            /** Score */
+            score?: number | null;
+            /** Section */
+            section: string;
+            /** Slug */
+            slug: string;
+            /** Snippet */
+            snippet?: string | null;
+            /** Summary */
+            summary: string;
+            /** Title */
+            title: string;
+            /** Url */
+            url: string;
+        };
+        /** DocumentationList */
+        DocumentationList: {
+            /** Count */
+            count: number;
+            /** Pages */
+            pages: components["schemas"]["DocumentationEntry"][];
+            /** Query */
+            query: string | null;
+        };
+        /** DocumentationPage */
+        DocumentationPage: {
+            /** Audience */
+            audience: string;
+            /** Headings */
+            headings: string[];
+            /** Markdown */
+            markdown: string;
+            /** Score */
+            score?: number | null;
+            /** Section */
+            section: string;
+            /** Slug */
+            slug: string;
+            /** Snippet */
+            snippet?: string | null;
+            /** Summary */
+            summary: string;
+            /** Title */
+            title: string;
             /** Url */
             url: string;
         };
@@ -34238,6 +34434,27 @@ export interface components {
             slack: boolean;
             /** Telegram */
             telegram: boolean;
+        };
+        /** WebJourneySampleIn */
+        WebJourneySampleIn: {
+            /** Duration Ms */
+            duration_ms: number;
+            /**
+             * Journey
+             * @enum {string}
+             */
+            journey: "chat_load" | "chat_new" | "chat_open" | "chat_first_token";
+            /** Layout Shift */
+            layout_shift: number;
+            /** Long Task Ms */
+            long_task_ms: number;
+            /** Long Tasks */
+            long_tasks: number;
+        };
+        /** WebJourneySamplesIn */
+        WebJourneySamplesIn: {
+            /** Samples */
+            samples: components["schemas"]["WebJourneySampleIn"][];
         };
         /** WebhookCreate */
         WebhookCreate: {
@@ -54269,6 +54486,54 @@ export interface operations {
             };
         };
     };
+    web_journeys_api_admin_telemetry_web_journeys_get: {
+        parameters: {
+            query?: {
+                /** @description 1d|7d|30d */
+                window?: string;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": unknown;
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     get_freeze_api_admin_upgrade_freeze_get: {
         parameters: {
             query?: never;
@@ -62721,6 +62986,102 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_documentation_api_documentation_get: {
+        parameters: {
+            query?: {
+                /** @description Search terms; omit to list every page */
+                q?: string | null;
+                limit?: number;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentationList"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    get_documentation_page_api_documentation__slug__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DocumentationPage"];
+                };
             };
             /** @description Not authenticated */
             401: {
@@ -73039,6 +73400,53 @@ export interface operations {
             };
         };
     };
+    ingest_web_journeys_api_telemetry_web_journeys_post: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["WebJourneySamplesIn"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     upload_artifact_api_upload_artifacts_post: {
         parameters: {
             query?: never;
@@ -78754,6 +79162,39 @@ export interface operations {
             };
         };
     };
+    documentation_index_documentation_get: {
+        parameters: {
+            query?: {
+                q?: string | null;
+            };
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     documentation_api_documentation_api_get: {
         parameters: {
             query?: never;
@@ -78761,6 +79202,39 @@ export interface operations {
                 authorization?: string | null;
             };
             path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    documentation_page_documentation__slug__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+            };
             cookie?: never;
         };
         requestBody?: never;

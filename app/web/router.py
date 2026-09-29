@@ -86,7 +86,7 @@ from app.services.activity_summary import (
 )
 from app.services.data_packages_overview import domain_description, package_description
 from app.services.package_overview import (
-    _mode_words,
+    _mode_words,  # noqa: F401 — re-exported; tests import it from this module
     build_package_overview,
     resolve_access_group_ctx,
     resolve_simulate_preview_ctx,
@@ -8154,6 +8154,78 @@ async def documentation_api(
     )
 
 
+@router.get("/documentation", response_class=HTMLResponse)
+async def documentation_index(
+    request: Request,
+    q: str | None = None,
+    user: dict = Depends(get_current_user),
+):
+    """The user guide shipped with this instance (``app/user_docs/``).
+
+    Any authenticated user. Lists the pages whose feature is on here,
+    grouped by section; ``?q=`` searches them with the same ranking as
+    ``GET /api/documentation`` and ``agnes docs list TERM``. See
+    ``app/documentation.py`` for the page format and the per-instance rules.
+    Registered after ``/documentation/api`` so that page keeps its path.
+    """
+    from app import documentation
+
+    brand = get_instance_brand_short()
+    server_url = str(request.base_url).rstrip("/")
+
+    def _card(page, snippet: str = "") -> dict:
+        return {
+            "slug": page.slug,
+            "title": documentation.substitute(page.title, brand=brand, server_url=server_url),
+            "summary": documentation.substitute(page.summary, brand=brand, server_url=server_url),
+            "snippet": documentation.substitute(snippet, brand=brand, server_url=server_url),
+        }
+
+    query = (q or "").strip()[:200]
+    results = [_card(p, snip) for p, _score, snip in documentation.search(query, brand=brand, limit=50)] if query else []
+    sections = [
+        (name, [_card(p) for p in pages]) for name, pages in documentation.sections(documentation.visible_pages())
+    ]
+    ctx = _build_context(request, user=user, query=query, results=results, sections=sections)
+    return templates.TemplateResponse(request, "documentation.html", ctx)
+
+
+@router.get("/documentation/{slug}", response_class=HTMLResponse)
+async def documentation_page(
+    slug: str,
+    request: Request,
+    user: dict = Depends(get_current_user),
+):
+    """One page of the user guide, rendered. 404 for an unknown slug or a
+    page whose feature is switched off on this instance."""
+    from app import documentation
+
+    page = documentation.get_page(slug)
+    if page is None:
+        raise HTTPException(status_code=404, detail="Documentation page not found")
+    brand = get_instance_brand_short()
+    server_url = str(request.base_url).rstrip("/")
+
+    def _sub(text: str) -> str:
+        return documentation.substitute(text, brand=brand, server_url=server_url)
+
+    sections = [
+        (name, [{"slug": p.slug, "title": _sub(p.title)} for p in pages])
+        for name, pages in documentation.sections(documentation.visible_pages())
+    ]
+    ctx = _build_context(
+        request,
+        user=user,
+        doc_slug=page.slug,
+        doc_title=_sub(page.title),
+        doc_summary=_sub(page.summary),
+        doc_section=page.section,
+        rendered_html=documentation.render_html(documentation.page_markdown(page, brand=brand, server_url=server_url)),
+        sections=sections,
+    )
+    return templates.TemplateResponse(request, "documentation_page.html", ctx)
+
+
 @router.get("/admin", response_class=HTMLResponse)
 async def admin_hub(
     request: Request,
@@ -12776,7 +12848,34 @@ async def chat_page(
     from app.switches import switch_value
 
     ctx["chat_stream_block_sealing"] = bool(switch_value("chat_stream_block_sealing"))
+    # The web-journey-metrics client instrumentation (#2951 phase 1): gated by
+    # BOTH the kill switch and the app-state backend being Postgres, since
+    # the ingest route and its storage are PG-only (A3) — on a DuckDB
+    # instance the switch alone must not make chat.js send a request that
+    # can only 501. Resolved per request, same reasoning as the sealing flag
+    # above. Extracted into its own function (rather than inlined here) so a
+    # test can exercise the switch x backend combinations directly, without
+    # faking ``use_pg()`` for the WHOLE render — every other repo read in
+    # this function and in ``_build_context`` above also resolves its
+    # backend through the same global selector, so flipping it here would
+    # otherwise send them all after a real Postgres engine that does not
+    # exist in a test environment.
+    ctx["web_journey_metrics"] = _web_journey_metrics_enabled()
     return templates.TemplateResponse(request, "chat.html", ctx)
+
+
+def _web_journey_metrics_enabled() -> bool:
+    """Whether chat.js should post web-journey timing samples this request.
+
+    Both the kill switch and the Postgres app-state backend (the ingest
+    route and ``web_journey_samples`` are PG-only, A3) must hold — resolved
+    fresh per call, never cached, so an admin's switch flip or a backend
+    migration reaches the next page load.
+    """
+    from app.switches import switch_value
+    from src.repositories import use_pg
+
+    return bool(switch_value("web_journey_metrics")) and use_pg()
 
 
 def _chat_instance_org() -> str:
