@@ -122,7 +122,41 @@ queries to your artifact, or use the `agnes artifact data-settings` command.
   document's reader menu (authors can switch the reader menu and the
   Present option off).
 - The reader menu can also open the document **in a {{ brand }} chat**, so
-  you can ask questions about it or have {{ brand }} work with its data.
+  you can ask questions about it or have {{ brand }} work with its data —
+  see the next section.
+
+## Asking {{ brand }} about an artifact
+
+There are two ways to bring an artifact into a conversation.
+
+**Ask {{ brand }} beside the document.** Where an Editor has turned it on
+(the artifact's *Ask {{ brand }}* panel), the artifact's page at
+[Artifacts](/artifacts) and the reader menu offer **Ask {{ brand }}**: the
+document on one side, a conversation about it on the other. On that page:
+
+- **Select** starts at **Text**: highlight a passage in the document and it
+  is staged as a chip for your next question. You can see and remove the
+  chip before you send; {{ brand }} checks the quoted passage against the
+  version you are looking at. Choose **Off** to read and highlight without
+  staging anything.
+- The page brings back your latest conversation for the version you are
+  viewing. **New conversation** starts a fresh one; the old one is kept as
+  it is, and is the one you find again until the new one has a message.
+- **Open in full chat** copies the conversation into a regular chat at
+  [New chat](/chat) — with the full set of tools and files — and opens it.
+  The conversation beside the document stays where it was.
+- A question {{ brand }} refuses before sending it (a sending limit, a
+  passage it could not verify) comes back into the message box with its
+  chip, and the page says which limit it was.
+
+Where the panel is off, the reader menu still offers **Discuss in
+{{ brand }}**, which opens a regular chat with the artifact already in
+hand.
+
+**Attach it to any chat.** In a conversation you are already in, the **+**
+menu next to the message box has **Artifact**: pick a document you can
+read (or paste its link) and it goes with your next message, as a chip. See
+[Chats, files and sharing](/documentation/chats#attaching-files).
 
 ## Best practices
 
