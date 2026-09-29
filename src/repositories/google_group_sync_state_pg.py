@@ -26,14 +26,20 @@ class GoogleGroupSyncStatePgRepository:
         with self._engine.connect() as conn:
             row = conn.execute(
                 sa.text(
-                    "SELECT user_id, attempted_at, synced_at, last_outcome "
+                    "SELECT user_id, attempted_at, synced_at, last_outcome, google_sign_in "
                     "FROM google_group_sync_state WHERE user_id = :u"
                 ),
                 {"u": user_id},
             ).first()
         if row is None:
             return None
-        return {"user_id": row[0], "attempted_at": row[1], "synced_at": row[2], "last_outcome": row[3]}
+        return {
+            "user_id": row[0],
+            "attempted_at": row[1],
+            "synced_at": row[2],
+            "last_outcome": row[3],
+            "google_sign_in": bool(row[4]),
+        }
 
     def db_now(self) -> datetime:
         """The database clock — the one clock every replica shares, used to
@@ -108,21 +114,25 @@ class GoogleGroupSyncStatePgRepository:
             ).first()
         return row is not None
 
-    def record(self, user_id: str, outcome: str, *, applied: bool) -> None:
+    def record(self, user_id: str, outcome: str, *, applied: bool, google_sign_in: bool = False) -> None:
         """Record the outcome of an attempt. ``synced_at`` moves only when the
-        sync applied; ``attempted_at`` always does."""
+        sync applied; ``attempted_at`` always does. ``google_sign_in`` only
+        ever turns the provenance flag ON (a Google OAuth sign-in); nothing
+        here turns it off."""
         with self._engine.begin() as conn:
             conn.execute(
                 sa.text(
                     """
-                    INSERT INTO google_group_sync_state (user_id, attempted_at, synced_at, last_outcome)
-                    VALUES (:u, current_timestamp, CASE WHEN :applied THEN current_timestamp END, :o)
+                    INSERT INTO google_group_sync_state
+                      (user_id, attempted_at, synced_at, last_outcome, google_sign_in)
+                    VALUES (:u, current_timestamp, CASE WHEN :applied THEN current_timestamp END, :o, :g)
                     ON CONFLICT (user_id) DO UPDATE
                       SET attempted_at = current_timestamp,
                           synced_at = CASE WHEN :applied THEN current_timestamp
                                            ELSE google_group_sync_state.synced_at END,
-                          last_outcome = :o
+                          last_outcome = :o,
+                          google_sign_in = google_group_sync_state.google_sign_in OR :g
                     """
                 ),
-                {"u": user_id, "o": outcome, "applied": bool(applied)},
+                {"u": user_id, "o": outcome, "applied": bool(applied), "g": bool(google_sign_in)},
             )

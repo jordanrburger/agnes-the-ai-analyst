@@ -103,12 +103,14 @@ What the OAuth callback does with the list returned by `fetch_user_groups`:
      when it applied), shared by all replicas: one conditional upsert claims
      the user, so replicas never call Google twice for the same user in the
      window. Every write — sign-in, refresh, self-heal, background —
-     records when its Admin SDK fetch started (database clock) and is
-     refused if a snapshot fetched later is already applied, so a slow,
+     records when its Admin SDK fetch started (database clock; no clock,
+     no write) and is refused if a snapshot fetched later is already applied, so a slow,
      older answer can never overwrite a newer one (last *fetch* wins, not
      last write). Nothing is held across the Admin SDK call. Skipped for service/system accounts, agent credentials, and
-     accounts that never synced from Google (no sync-state row and no
-     `google_sync` membership). A sync that changes memberships writes an
+     accounts whose groups do not come from Google: an account counts as a
+     Google account once it signed in with Google, once a Google sync has
+     applied to it, or while it holds a `google_sync` membership. Merely
+     calling `POST /auth/refresh-groups` does not enrol an account. A sync that changes memberships writes an
      `auth.refresh_groups` audit row with `trigger: freshness` and the
      `added` / `removed` group names; a no-op sync writes none. If Google
      answers with groups but none match `AGNES_GOOGLE_GROUP_PREFIX` — the

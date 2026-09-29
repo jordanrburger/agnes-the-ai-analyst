@@ -10,7 +10,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from sqlalchemy import DateTime, ForeignKey, String
+from sqlalchemy import Boolean, DateTime, ForeignKey, String, text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from src.db_pg import Base
@@ -29,3 +29,6 @@ class GoogleGroupSyncState(Base):
     # When the fetch behind the currently applied snapshot started (DB clock):
     # a write whose fetch started earlier is refused (last fetch wins).
     applied_fetch_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
+    # Set only by a Google OAuth sign-in — the provenance the request-path
+    # resync requires (the explicit refresh endpoint writes rows too).
+    google_sign_in: Mapped[bool] = mapped_column(Boolean, nullable=False, server_default=text("FALSE"))

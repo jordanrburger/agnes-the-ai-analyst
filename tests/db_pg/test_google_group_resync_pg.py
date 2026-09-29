@@ -457,3 +457,55 @@ def test_an_older_background_fetch_cannot_restore_access_a_sign_in_removed(alice
     bg.join(60)
     assert out == {"bg": "superseded"}
     assert _synced(alice["id"]) == {"analysts@example.com"}, "revoked access must not come back"
+
+
+def test_an_explicit_refresh_is_not_google_provenance(alice, google):
+    """A non-Google account that calls POST /auth/refresh-groups gets a
+    sync-state row. That row alone must not enrol it in automatic syncing;
+    only a Google sign-in (or an existing google_sync membership) does."""
+    from app.auth.group_resync import resync_user
+    from app.auth.group_sync import apply_user_groups
+
+    google.fail = True  # the refresh endpoint's call soft-fails: row, no memberships
+    apply_user_groups(alice["id"], alice["email"], None)
+    assert _state(alice["id"]) is not None and _state(alice["id"])["google_sign_in"] is False
+    google.fail = False
+    calls = google.calls
+    assert resync_user(alice["id"], alice["email"], min_age_seconds=0, trigger="freshness") == "not_google"
+    assert google.calls == calls
+
+
+def test_a_google_sign_in_is_provenance_even_without_groups(alice, google):
+    from app.auth.group_resync import resync_user
+    from app.auth.group_sync import apply_user_groups
+
+    google.fail = True
+    apply_user_groups(alice["id"], alice["email"], None, google_sign_in=True)
+    assert _state(alice["id"])["google_sign_in"] is True
+    google.fail = False
+    google.groups = ["analysts@example.com"]
+    assert resync_user(alice["id"], alice["email"], min_age_seconds=0, trigger="freshness") == "applied"
+    # A later refresh-endpoint call never turns the flag back off.
+    apply_user_groups(alice["id"], alice["email"], None)
+    assert _state(alice["id"])["google_sign_in"] is True
+
+
+def test_no_database_clock_means_no_write(alice, google, monkeypatch):
+    """On Postgres an unordered write could let an older snapshot win, so a
+    failed clock read skips the sync (fail soft) instead of writing blind."""
+    from app.auth.group_sync import apply_user_groups
+    from src.repositories.google_group_sync_state_pg import GoogleGroupSyncStatePgRepository
+
+    google.groups = ["analysts@example.com"]
+    apply_user_groups(alice["id"], alice["email"], None)
+
+    def broken(self):
+        raise RuntimeError("connection reset")
+
+    monkeypatch.setattr(GoogleGroupSyncStatePgRepository, "db_now", broken)
+    google.groups = ["finance@example.com"]
+    calls = google.calls
+    result = apply_user_groups(alice["id"], alice["email"], None)
+    assert result.soft_failed and not result.applied
+    assert google.calls == calls, "no Admin SDK call without an ordering clock"
+    assert _synced(alice["id"]) == {"analysts@example.com"}

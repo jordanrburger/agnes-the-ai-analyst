@@ -129,10 +129,15 @@ def _background_resync(user_id: str, email: str) -> None:
 
 
 def _is_google_user(user_id: str, state_row: dict | None) -> bool:
-    """Whether ``user_id``'s groups come from Google: it has a sync-state row
-    (every Google sign-in writes one) or at least one ``google_sync``
-    membership (accounts that signed in before the table existed)."""
-    if state_row is not None:
+    """Whether ``user_id``'s groups come from Google: a Google sign-in marked
+    the account (``google_sign_in``), a Google sync has applied to it at least
+    once (``synced_at`` — it then holds, or held, ``google_sync`` rows, which
+    must keep narrowing even after they were all cleared), or it holds a
+    ``google_sync`` membership (accounts that signed in before the table
+    existed). A bare state row is NOT provenance: the explicit refresh
+    endpoint writes one for whoever calls it, and a refresh that soft-failed
+    or was denied never sets ``synced_at``."""
+    if state_row is not None and (state_row.get("google_sign_in") or state_row.get("synced_at") is not None):
         return True
     from src.repositories import user_group_members_repo
 
@@ -268,18 +273,19 @@ def _defer_until_window_ends(user_id: str, state_repo: Any) -> None:
 
 def fetch_clock() -> datetime | None:
     """When a group fetch is starting, on the database clock every replica
-    shares — or ``None`` on the DuckDB backend (no ordering there). Never
-    raises: a clock failure just means this write is not ordered."""
-    try:
-        from src.repositories import RequiresPostgresBackend, google_group_sync_state_repo
+    shares — or ``None`` on the DuckDB backend, which has no ordering.
 
-        try:
-            return google_group_sync_state_repo().db_now()
-        except RequiresPostgresBackend:
-            return None
-    except Exception:
-        logger.warning("could not read the database clock for a group sync", exc_info=True)
+    Raises when the clock cannot be read on Postgres: the caller must then
+    skip the write (fail soft), never fall back to an unordered one, or an
+    older snapshot could overwrite a newer one.
+    """
+    from src.repositories import RequiresPostgresBackend, google_group_sync_state_repo
+
+    try:
+        repo = google_group_sync_state_repo()
+    except RequiresPostgresBackend:
         return None
+    return repo.db_now()
 
 
 def write_snapshot(user_id: str, group_ids: list[str], fetch_started_at: datetime | None) -> bool:
@@ -287,8 +293,8 @@ def write_snapshot(user_id: str, group_ids: list[str], fetch_started_at: datetim
 
     On Postgres the write is refused (returns ``False``) when a snapshot whose
     fetch started later is already applied — last fetch wins, whichever of the
-    four callers wrote it. Without a fetch time (DuckDB, or the clock read
-    failed) it is the plain replace it always was.
+    four callers wrote it. ``fetch_started_at is None`` only on DuckDB, where
+    it is the plain replace it always was.
     """
     if fetch_started_at is None:
         from src.repositories import user_group_members_repo
@@ -302,7 +308,7 @@ def write_snapshot(user_id: str, group_ids: list[str], fetch_started_at: datetim
     )
 
 
-def record_attempt(user_id: str, outcome: str, *, applied: bool) -> None:
+def record_attempt(user_id: str, outcome: str, *, applied: bool, google_sign_in: bool = False) -> None:
     """Stamp the sync clock after an ``apply_user_groups`` call. Best-effort:
     a no-op on DuckDB, never raises."""
     try:
@@ -312,7 +318,7 @@ def record_attempt(user_id: str, outcome: str, *, applied: bool) -> None:
             repo = google_group_sync_state_repo()
         except RequiresPostgresBackend:
             return
-        repo.record(user_id, outcome, applied=applied)
+        repo.record(user_id, outcome, applied=applied, google_sign_in=google_sign_in)
     except Exception:
         logger.warning("could not record google group sync for user %s", user_id, exc_info=True)
 

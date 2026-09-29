@@ -148,7 +148,7 @@ async def google_callback(request: Request):
             # refreshes use the same logic. Fail-soft: ``apply_user_groups``
             # never raises; on transient API failure it returns
             # ``soft_failed=True`` and preserves the previous snapshot.
-            sync_result = apply_user_groups(user["id"], email, conn)
+            sync_result = apply_user_groups(user["id"], email, conn, google_sign_in=True)
 
             # Login gate: ``denied=True`` means the prefix filter is configured
             # and the Admin SDK returned a non-empty fetch that contained zero

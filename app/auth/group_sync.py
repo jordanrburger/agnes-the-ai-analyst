@@ -220,7 +220,9 @@ class SyncResult:
     superseded: bool = False
 
 
-def apply_user_groups(user_id: str, email: str, conn, *, clear_on_denied: bool = False) -> SyncResult:
+def apply_user_groups(
+    user_id: str, email: str, conn, *, clear_on_denied: bool = False, google_sign_in: bool = False
+) -> SyncResult:
     """Refresh this user's ``source='google_sync'`` group memberships.
 
     Every call — whatever its outcome — also stamps the user's sync clock
@@ -228,6 +230,11 @@ def apply_user_groups(user_id: str, email: str, conn, *, clear_on_denied: bool =
     lets ``app/auth/group_resync.py`` skip a user synced moments ago by the
     OAuth callback, the refresh endpoint, or another replica. See
     :func:`_apply_user_groups` for the outcome contract.
+
+    ``google_sign_in=True`` (the Google OAuth callback only) also records
+    that this account signs in with Google — the provenance the
+    request-path resync requires before it syncs an account on its own.
+    The explicit refresh endpoint deliberately does not set it.
     """
     result = _apply_user_groups(user_id, email, conn, clear_on_denied=clear_on_denied)
     from app.auth.group_resync import record_attempt
@@ -241,7 +248,7 @@ def apply_user_groups(user_id: str, email: str, conn, *, clear_on_denied: bool =
         if result.denied
         else "soft_failed"
     )
-    record_attempt(user_id, outcome, applied=result.applied)
+    record_attempt(user_id, outcome, applied=result.applied, google_sign_in=google_sign_in)
     return result
 
 
@@ -262,14 +269,20 @@ def _apply_user_groups(user_id: str, email: str, conn, *, clear_on_denied: bool 
       ``source='google_sync'`` membership set now reflects ``relevant``
       (with admin/everyone mapping applied).
     - ``denied=True`` — fetch returned a non-empty set but the prefix
-      filter dropped all of them. Existing rows are **NOT** cleared
-      (prefix mismatches may be transient — Admin SDK lag, operator
-      typo in ``PREFIX_ENV``); caller decides whether to act on it.
-      OAuth callback turns this into a ``/login?error=not_in_allowed_group``
-      redirect; refresh endpoint surfaces ``denied=True`` in the response.
+      filter dropped all of them. By default existing rows are **NOT**
+      cleared and the caller decides what to do: the OAuth callback turns
+      this into a ``/login?error=not_in_allowed_group`` redirect, the
+      refresh endpoint surfaces ``denied=True`` in the response. With
+      ``clear_on_denied=True`` (the request-path resync in
+      ``app/auth/group_resync.py``, for a user who already holds a session
+      or a PAT) the ``google_sync`` rows ARE cleared — the same verdict
+      sign-in reaches, applied to a live credential.
+    - ``superseded=True`` — the write was refused because a snapshot whose
+      fetch started later is already applied (PG only). Nothing written.
     - ``soft_failed=True`` — fetch raised, fetch returned empty (Admin
-      SDK quota / propagation), or the write path raised (DB lock /
-      transient PG outage). Existing rows preserved.
+      SDK quota / propagation), the database clock could not be read (PG),
+      or the write path raised (DB lock / transient PG outage). Existing
+      rows preserved.
 
     ``conn`` is accepted for backwards compatibility with the OAuth
     callback's pre-extraction signature, but the function routes its
@@ -298,7 +311,14 @@ def _apply_user_groups(user_id: str, email: str, conn, *, clear_on_denied: bool 
     # whichever caller (sign-in, refresh, self-heal, background) wrote it.
     from app.auth.group_resync import fetch_clock
 
-    fetch_started_at = fetch_clock()
+    try:
+        fetch_started_at = fetch_clock()
+    except Exception as e:  # noqa: BLE001 - fail-soft by design
+        # An unordered write could let an older snapshot overwrite a newer
+        # one, so no clock means no write — the previous snapshot stays.
+        logger.warning("Group sync for %s skipped: database clock unavailable: %s", email, e)
+        result.soft_failed = True
+        return result
 
     try:
         group_emails = fetch_user_groups(email)

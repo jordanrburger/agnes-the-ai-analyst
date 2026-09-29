@@ -48,6 +48,10 @@ def upgrade() -> None:
         # started (DB clock). A write whose fetch started earlier is refused,
         # so an older Admin SDK answer can never overwrite a newer one.
         sa.Column("applied_fetch_at", sa.DateTime(timezone=True), nullable=True),
+        # Set only by a Google OAuth sign-in: the provenance the request-path
+        # resync requires. The explicit refresh endpoint writes rows too, so a
+        # row on its own proves nothing.
+        sa.Column("google_sign_in", sa.Boolean(), nullable=False, server_default=sa.text("FALSE")),
     )
 
 
