@@ -14,8 +14,9 @@
 
 ### Changed
 - **Conversations about an artifact always ask before a write.** In an Ask
-  Agnes or Discuss conversation, "Allow for session" now approves just the
-  one call. A reader's standing unattended approvals no longer answer a card
+  Agnes or Discuss conversation, the web chat no longer offers "Allow for
+  session", and the server treats that decision as approving just the one
+  call. A reader's standing unattended approvals no longer answer a card
   there, and approval cards are shown even when `chat.approvals_enabled` is
   off.
 - **An Ask Agnes frame can show any artifact the reader can read.** Minting
