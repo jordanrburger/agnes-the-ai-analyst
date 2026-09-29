@@ -175,10 +175,13 @@ def test_existing_id_renders_the_shell(shell_app: TestClient, monkeypatch: pytes
 # ---------------------------------------------------------------- brand tokens
 
 
-def test_brand_tokens_css_is_empty_without_an_operator_brand(monkeypatch: pytest.MonkeyPatch) -> None:
+def test_brand_tokens_css_emits_tokens_for_the_bundled_default_brand(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Unlike the Jinja `--ds-*` overrides, the SPA has no palette of its own to
+    protect, so the bundled default drives it exactly as an operator brand
+    would — never "" just because no operator configured a brand file."""
     monkeypatch.setattr(spa, "get_brand", lambda: _brand(DEFAULT_BRAND_PATH))
     monkeypatch.setattr(spa, "brand_spa_tokens_css", lambda brand, selector=None: "#agnes-spa{--x:1}")
-    assert spa.brand_tokens_css() == ""
+    assert spa.brand_tokens_css() == "#agnes-spa{--x:1}"
 
 
 def test_brand_tokens_css_emits_tokens_for_an_operator_brand(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -188,20 +191,21 @@ def test_brand_tokens_css_emits_tokens_for_an_operator_brand(monkeypatch: pytest
 
 
 def test_brand_tokens_css_resolves_the_brand_exactly_once(monkeypatch: pytest.MonkeyPatch) -> None:
-    """The gate and the values must come from ONE resolution.
+    """One resolution per render — an operator can rewrite the brand file while
+    the server runs, and re-reading it a second time within the same render
+    could hand back a different brand than the first read saw."""
+    calls = 0
 
-    An operator can rewrite the brand file while the server runs, so two
-    resolutions can disagree: the gate sees the operator brand, the values see
-    the bundled fallback, and the shell emits the fallback's paper colours at
-    `#agnes-spa` specificity as if an operator had chosen them — painting the
-    React body paper inside chrome rendering blue, navy or dark.
-    """
-    resolved = [_brand(Path("/operator/brand.json")), _brand(DEFAULT_BRAND_PATH)]
-    monkeypatch.setattr(spa, "get_brand", lambda: resolved.pop(0))
+    def _get_brand() -> SimpleNamespace:
+        nonlocal calls
+        calls += 1
+        return _brand(Path("/operator/brand.json"))
+
+    monkeypatch.setattr(spa, "get_brand", _get_brand)
     monkeypatch.setattr(spa, "brand_spa_tokens_css", lambda brand, selector=None: f"#agnes-spa{{--from:{brand.path}}}")
 
     assert spa.brand_tokens_css() == "#agnes-spa{--from:/operator/brand.json}"
-    assert resolved == [_brand(DEFAULT_BRAND_PATH)], "the second resolution must never be reached"
+    assert calls == 1
 
 
 def test_read_manifest_missing_file_is_no_bundle(tmp_path: Path) -> None:
@@ -484,14 +488,15 @@ def test_spa_true_route_renders_admin_shell(shell_app: TestClient) -> None:
     assert "web_csrf=" in r.headers.get("set-cookie", "")
 
 
-def test_shell_omits_brand_tokens_without_an_operator_brand(
+def test_shell_emits_brand_tokens_for_the_bundled_default_too(
     shell_app: TestClient, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """No operator brand => no `#agnes-spa` override, so the instance theme wins."""
+    """The bundled default brand drives the SPA the same as an operator's would —
+    `#agnes-spa`'s override is never gated on a configured brand file."""
     monkeypatch.setattr(spa, "get_brand", lambda: _brand(DEFAULT_BRAND_PATH))
     body = shell_app.get("/admin/widgets").text
     assert body.startswith("ADMIN|Widgets|")
-    assert "#agnes-spa{--x:1}" not in body
+    assert "#agnes-spa{--x:1}" in body
 
 
 def test_app_chrome_uses_plain_shell_and_plain_user(shell_app: TestClient) -> None:

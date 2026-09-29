@@ -43,7 +43,7 @@ from starlette.routing import compile_path
 
 from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user, is_local_dev_mode
-from app.branding import brand_spa_tokens_css, get_brand, is_operator_brand
+from app.branding import brand_spa_tokens_css, get_brand
 from app.instance_config import get_instance_name, get_knowledge_digests_ui_enabled
 from app.web.admin_nav import resolve_section_tabs
 from app.web.router import _build_context, _get_or_mint_web_csrf, _set_web_csrf_cookie, templates
@@ -502,25 +502,30 @@ def bootstrap_json(data: dict[str, Any]) -> Markup:
 
 
 def brand_tokens_css() -> str:
-    """The operator brand's SPA tokens, or "" when no operator brand is active.
+    """The effective brand's whole SPA theme — colours, dark-mode colours,
+    typography, radii and shadows — as scoped CSS custom properties.
 
-    The bundled default brand must stay a no-op here, exactly as it is for the
-    Jinja chrome (`app/branding.py::brand_css_overrides`). These are concrete
-    paper values emitted at `#agnes-spa` specificity, which outranks the design
-    system's own `:root` and `[data-theme=dark]` palettes — ungated they would
-    paint the React body paper on an instance whose chrome renders blue, navy
-    or dark. Gated, the design system tracks `<html data-theme>` as it does on
-    every other page.
+    Always on, bundled default included: unlike the Jinja chrome's `--ds-*`
+    overrides (`app/branding.py::brand_css_overrides`, which stay a no-op
+    without an operator brand because `_theme.html`'s selector matches every
+    `data-theme` value), the SPA has no palette of its own to protect — its
+    only source of colour is whatever @keboola/design ships, and that default
+    is the wrong one for Agnes. So the bundled default brand (paper) drives
+    the SPA exactly as an operator's would, landing on `#agnes-spa`, the
+    portals and every design-system component root under them
+    (`branding.SPA_TOKEN_SELECTOR`), at a specificity that outranks the design
+    system's own scoped `:root` / `[data-theme=dark]` palette. `paper` is
+    also the default Jinja `instance.theme` (Wave 0), so the un-configured
+    instance's SPA now matches its own Jinja chrome instead of the design
+    system's stock Keboola-blue look.
 
-    ONE resolution answers both the gate and the values. An operator can
-    rewrite the brand file while the server runs, so a second `get_brand()`
-    can hand back the fallback after the gate saw an operator brand — which is
-    the ungated case above, wearing the gate's approval.
+    `data-theme="blue"`/`"navy"` are unaffected either way: the SPA always
+    paints from the brand file's light/dark palette, so an instance opted
+    into one of those two legacy Jinja themes gets a Jinja chrome in that
+    theme and an SPA body in the brand's own (paper, by default) look — a
+    known mismatch out of scope for this pass; see docs/branding.md.
     """
-    brand = get_brand()
-    if not is_operator_brand(brand):
-        return ""
-    return brand_spa_tokens_css(brand)
+    return brand_spa_tokens_css(get_brand())
 
 
 def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[SpaRoute]) -> Response:
