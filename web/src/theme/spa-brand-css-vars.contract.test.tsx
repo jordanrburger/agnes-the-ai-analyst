@@ -15,10 +15,14 @@ const brands = [{ id: BRAND_ID, name: 'Fixture', shell: 'sidebar' as const, them
 
 afterEach(cleanup)
 
-function readVars(names: string[]): Record<string, string> {
+// Every custom property ThemeProvider wrote, not just the fixture's names: a
+// design-system upgrade that ADDS a token must fail here too, or the Python
+// mirror would silently never emit it.
+function readVars(): Record<string, string> {
   const style = document.documentElement.style
   const out: Record<string, string> = {}
-  for (const name of names) {
+  for (const name of Array.from(style)) {
+    if (!name.startsWith('--')) continue
     const value = style.getPropertyValue(name).trim()
     if (value) out[name] = value
   }
@@ -32,8 +36,7 @@ describe('ThemeProvider vs. app/branding.py::spa_theme_css_vars', () => {
         <div />
       </ThemeProvider>,
     )
-    const names = Object.keys(fixture.expectedLightVars)
-    expect(readVars(names)).toEqual(fixture.expectedLightVars)
+    expect(readVars()).toEqual(fixture.expectedLightVars)
   })
 
   it('writes the fixture dark expectations to document.documentElement', () => {
@@ -42,7 +45,6 @@ describe('ThemeProvider vs. app/branding.py::spa_theme_css_vars', () => {
         <div />
       </ThemeProvider>,
     )
-    const names = Object.keys(fixture.expectedDarkVars)
-    expect(readVars(names)).toEqual(fixture.expectedDarkVars)
+    expect(readVars()).toEqual(fixture.expectedDarkVars)
   })
 })

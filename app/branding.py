@@ -526,7 +526,12 @@ def brand_spa_tokens_css(brand: Brand, selector: str = SPA_TOKEN_SELECTOR) -> st
         parts.append(f"{selector} {{ {body} }}")
     if dark:
         body = " ".join(f"{name}: {value};" for name, value in dark.items())
-        parts.append(f':root[data-theme="dark"] {selector}, [data-theme="dark"] {selector} {{ {body} }}')
+        # A prefix binds to one branch of a selector list, not to all of them, so
+        # each branch gets its own: prefixing the list whole would leave the
+        # portal branch unconditional and paint it dark in every theme.
+        branches = [b.strip() for b in selector.split(",") if b.strip()]
+        dark_selector = ", ".join(f'[data-theme="dark"] {b}' for b in branches)
+        parts.append(f"{dark_selector} {{ {body} }}")
     return "\n".join(parts)
 
 

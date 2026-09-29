@@ -310,8 +310,20 @@ def test_brand_spa_tokens_css_emits_a_scoped_dark_block_when_colors_dark_is_set(
     doc["theme"]["colorsDark"] = {"primary": "9 9 9"}
     brand = branding.Brand.from_dict(doc, Path("/x/brand.json"))
     css = branding.brand_spa_tokens_css(brand)
-    assert f'[data-theme="dark"] {branding.SPA_TOKEN_SELECTOR}' in css
-    assert "--primary: 9 9 9;" in css
+    dark_rule = next(line for line in css.splitlines() if "--primary: 9 9 9;" in line)
+    dark_selector = dark_rule.split("{", 1)[0]
+    # Every branch carries the dark condition — the portal one included, or it
+    # would take the dark palette in light mode too.
+    branches = [b.strip() for b in dark_selector.split(",")]
+    assert branches == [f'[data-theme="dark"] {b.strip()}' for b in branding.SPA_TOKEN_SELECTOR.split(",")]
+
+
+def test_default_brand_dark_fills_carry_a_readable_label():
+    """colorsDark's pale primary/destructive fills would otherwise inherit the
+    light palette's white label (~2:1)."""
+    dark = branding.get_brand().raw["theme"]["colorsDark"]
+    for fill, label in (("primary", "primaryForeground"), ("destructive", "destructiveForeground")):
+        assert branding.contrast_ratio(dark[fill], dark[label]) >= 4.5, (fill, dark[fill], dark[label])
 
 
 def test_default_brand_spa_tokens_css_carries_a_dark_block():

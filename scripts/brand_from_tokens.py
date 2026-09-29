@@ -196,6 +196,38 @@ def build_colors_dark(css_text: str) -> dict[str, str]:
     return colors
 
 
+# A fill in `colorsDark` whose label colour has no dark source of its own. The
+# light label (white) inherits through the cascade and sits on a pale dark-mode
+# fill at ~2:1, so the label is picked here: whichever of the light label and
+# the dark background reads better on the dark fill.
+_DARK_FILL_LABELS = (("primary", "primaryForeground"), ("destructive", "destructiveForeground"))
+
+
+def _relative_luminance(triplet: str) -> float:
+    def channel(c: int) -> float:
+        v = c / 255
+        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+
+    r, g, b = (channel(int(p)) for p in triplet.split())
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b
+
+
+def _contrast(a: str, b: str) -> float:
+    la, lb = sorted((_relative_luminance(a), _relative_luminance(b)), reverse=True)
+    return (la + 0.05) / (lb + 0.05)
+
+
+def add_dark_fill_labels(colors: dict[str, str], colors_dark: dict[str, str]) -> dict[str, str]:
+    """``colors_dark`` plus a label colour for every dark fill that lacks one."""
+    out = dict(colors_dark)
+    background = colors_dark.get("background")
+    for fill, label in _DARK_FILL_LABELS:
+        if fill not in out or label in out or background is None or label not in colors:
+            continue
+        out[label] = max((colors[label], background), key=lambda c: _contrast(c, out[fill]))
+    return out
+
+
 def _as_css_value(raw: str) -> str:
     """Normalize a font-stack literal to brand.schema.json's ``cssValue``
     pattern, which allows a single quote but not a double one (the pattern
@@ -282,7 +314,7 @@ def build_default_brand(css_text: str, style_custom_css_text: str | None = None)
         "name": "Agnes (paper)",
         "theme": {
             "colors": colors,
-            "colorsDark": build_colors_dark(css_text),
+            "colorsDark": add_dark_fill_labels(colors, build_colors_dark(css_text)),
             "typography": build_typography(css_text),
             "radii": build_radii(style_custom_css_text),
             "shadows": build_shadows(css_text),
