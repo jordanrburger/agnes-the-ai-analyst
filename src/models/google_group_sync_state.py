@@ -26,3 +26,6 @@ class GoogleGroupSyncState(Base):
     attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     synced_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_outcome: Mapped[str | None] = mapped_column(String, nullable=True)
+    # When the fetch behind the currently applied snapshot started (DB clock):
+    # a write whose fetch started earlier is refused (last fetch wins).
+    applied_fetch_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)

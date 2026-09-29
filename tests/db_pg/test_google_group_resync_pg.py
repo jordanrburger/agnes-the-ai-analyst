@@ -381,15 +381,43 @@ def test_deleting_the_user_deletes_the_clock(alice, google, pg_instance):
     assert _state(alice["id"]) is None
 
 
-def test_an_older_background_fetch_cannot_overwrite_a_newer_self_heal(alice, google, pg_instance, monkeypatch):
-    """The background sync fetches BEFORE a Workspace grant and pauses; a
-    self-heal on a denial fetches AFTER it. Without per-user serialization
-    the self-heal wrote first and the background task then overwrote it with
-    its older snapshot, undoing the grant. With it, the self-heal waits, runs
-    last, and its newer answer is what stays."""
+def _paused_background_sync(alice, monkeypatch, older: list[str]):
+    """Start a background resync whose Admin SDK answer (``older``) is taken
+    and then held until ``release`` is set; every other fetch returns
+    ``google.groups``. Returns (thread, fetched_event, release_event, out)."""
     import threading
 
     import app.auth.group_sync as gs
+    from app.auth.group_resync import resync_user
+
+    fetched, release, out = threading.Event(), threading.Event(), {}
+    real = gs.fetch_user_groups
+
+    def fetch(email):
+        if threading.current_thread().name == "bg":
+            fetched.set()
+            assert release.wait(30)
+            return list(older)
+        return real(email)
+
+    monkeypatch.setattr(gs, "fetch_user_groups", fetch)
+    t = threading.Thread(
+        name="bg",
+        target=lambda: out.__setitem__(
+            "bg", resync_user(alice["id"], alice["email"], min_age_seconds=INTERVAL, trigger="freshness")
+        ),
+    )
+    t.start()
+    assert fetched.wait(30)
+    return t, release, out
+
+
+def test_an_older_background_fetch_cannot_overwrite_a_newer_self_heal(alice, google, pg_instance, monkeypatch):
+    """The background sync fetched BEFORE a Workspace grant and is still on
+    the wire; a self-heal on a denial fetches AFTER it and writes. When the
+    background task finally writes, its older snapshot is refused — last
+    FETCH wins, not last write — so the grant is not undone. Nothing is held
+    across the Admin SDK call: the self-heal never waits for the other sync."""
     from app.auth.group_resync import resync_user
     from app.auth.group_sync import apply_user_groups
 
@@ -397,39 +425,35 @@ def test_an_older_background_fetch_cannot_overwrite_a_newer_self_heal(alice, goo
     apply_user_groups(alice["id"], alice["email"], None)
     _age_clock(pg_instance, alice["id"], INTERVAL + 5)
 
-    bg_fetched = threading.Event()
-    release_bg = threading.Event()
-    heal_fetched = threading.Event()
-
-    def fetch(email):
-        if threading.current_thread().name == "bg":
-            bg_fetched.set()
-            assert release_bg.wait(30)
-            return ["analysts@example.com"]  # the older snapshot
-        heal_fetched.set()
-        return ["analysts@example.com", "finance@example.com"]  # after the grant
-
-    monkeypatch.setattr(gs, "fetch_user_groups", fetch)
-    out: dict[str, str] = {}
-    bg = threading.Thread(
-        name="bg",
-        target=lambda: out.__setitem__(
-            "bg", resync_user(alice["id"], alice["email"], min_age_seconds=INTERVAL, trigger="freshness")
-        ),
-    )
-    heal = threading.Thread(
-        name="heal",
-        target=lambda: out.__setitem__(
-            "heal", resync_user(alice["id"], alice["email"], min_age_seconds=60, trigger="self_heal")
-        ),
-    )
-    bg.start()
-    assert bg_fetched.wait(30)
-    heal.start()
-    # The self-heal must be held behind the background sync, not race it.
-    assert not heal_fetched.wait(2), "self-heal fetched while the background sync held the user"
-    release_bg.set()
-    bg.join(60)
-    heal.join(60)
-    assert out == {"bg": "applied", "heal": "applied"}
+    bg, release, out = _paused_background_sync(alice, monkeypatch, older=["analysts@example.com"])
+    google.groups = ["analysts@example.com", "finance@example.com"]  # the grant lands in Workspace
+    assert resync_user(alice["id"], alice["email"], min_age_seconds=60, trigger="self_heal") == "applied"
     assert _synced(alice["id"]) == {"analysts@example.com", "finance@example.com"}
+
+    release.set()
+    bg.join(60)
+    assert out == {"bg": "superseded"}
+    assert _synced(alice["id"]) == {"analysts@example.com", "finance@example.com"}
+
+
+def test_an_older_background_fetch_cannot_restore_access_a_sign_in_removed(alice, google, pg_instance, monkeypatch):
+    """Sign-in and ``POST /auth/refresh-groups`` write through the same
+    ordered path: a background snapshot fetched before a Workspace removal
+    cannot bring the removed group back after a newer sign-in applied."""
+    from app.auth.group_sync import apply_user_groups
+
+    google.groups = ["analysts@example.com", "finance@example.com"]
+    apply_user_groups(alice["id"], alice["email"], None)
+    _age_clock(pg_instance, alice["id"], INTERVAL + 5)
+
+    bg, release, out = _paused_background_sync(
+        alice, monkeypatch, older=["analysts@example.com", "finance@example.com"]
+    )
+    google.groups = ["analysts@example.com"]  # finance removed in Workspace
+    assert apply_user_groups(alice["id"], alice["email"], None).applied  # e.g. the OAuth callback
+    assert _synced(alice["id"]) == {"analysts@example.com"}
+
+    release.set()
+    bg.join(60)
+    assert out == {"bg": "superseded"}
+    assert _synced(alice["id"]) == {"analysts@example.com"}, "revoked access must not come back"

@@ -195,33 +195,24 @@ def resync_user(user_id: str, email: str, *, min_age_seconds: float, trigger: st
         _defer_until_window_ends(user_id, state_repo)
         return "fresh"
 
-    # Fetch + write under a per-user lock shared by every thread and replica:
-    # without it a background sync that fetched BEFORE a Workspace change
-    # could write its older snapshot AFTER a self-heal applied the newer one,
-    # silently undoing a grant. The lock orders the writes the same way as the
-    # fetches, so the last fetch always wins.
-    with state_repo.serialized(user_id):
-        return _fetch_and_apply(user_id, email, trigger)
+    return _fetch_and_apply(user_id, email, trigger)
 
 
 def _fetch_and_apply(user_id: str, email: str, trigger: str) -> str:
     from app.auth.group_sync import apply_user_groups
 
     before = _google_sync_names(user_id)
-    result = apply_user_groups(user_id, email, None)
-    outcome = "applied" if result.applied else "denied" if result.denied else "soft_failed"
-    if result.denied:
-        # Google answered with a NON-EMPTY group list and none of it matches
-        # the prefix: the user is in no allowed group any more. Sign-in turns
-        # this into a refusal; for a user already holding a session or a PAT
-        # the equivalent is dropping the synced memberships, otherwise the
-        # last removed group would keep its grants for as long as the
-        # credential lives. (An empty or failed fetch is `soft_failed`, never
-        # `denied`, so an Admin SDK outage still cannot clear anything.)
-        from src.repositories import user_group_members_repo
-
-        user_group_members_repo().replace_google_sync_groups(user_id, [], added_by="system:google-sync")
-    if result.applied or result.denied:
+    result = apply_user_groups(user_id, email, None, clear_on_denied=True)
+    outcome = (
+        "applied"
+        if result.applied
+        else "superseded"
+        if result.superseded
+        else "denied"
+        if result.denied
+        else "soft_failed"
+    )
+    if (result.applied or result.denied) and not result.superseded:
         after = _google_sync_names(user_id)
         added, removed = sorted(after - before), sorted(before - after)
         if added or removed:
@@ -273,6 +264,42 @@ def _defer_until_window_ends(user_id: str, state_repo: Any) -> None:
             _next_due[user_id] = time.monotonic() + remaining
     except Exception:
         logger.debug("could not read google group sync state for user %s", user_id, exc_info=True)
+
+
+def fetch_clock() -> datetime | None:
+    """When a group fetch is starting, on the database clock every replica
+    shares — or ``None`` on the DuckDB backend (no ordering there). Never
+    raises: a clock failure just means this write is not ordered."""
+    try:
+        from src.repositories import RequiresPostgresBackend, google_group_sync_state_repo
+
+        try:
+            return google_group_sync_state_repo().db_now()
+        except RequiresPostgresBackend:
+            return None
+    except Exception:
+        logger.warning("could not read the database clock for a group sync", exc_info=True)
+        return None
+
+
+def write_snapshot(user_id: str, group_ids: list[str], fetch_started_at: datetime | None) -> bool:
+    """Replace ``user_id``'s ``google_sync`` memberships with ``group_ids``.
+
+    On Postgres the write is refused (returns ``False``) when a snapshot whose
+    fetch started later is already applied — last fetch wins, whichever of the
+    four callers wrote it. Without a fetch time (DuckDB, or the clock read
+    failed) it is the plain replace it always was.
+    """
+    if fetch_started_at is None:
+        from src.repositories import user_group_members_repo
+
+        user_group_members_repo().replace_google_sync_groups(user_id, group_ids, added_by="system:google-sync")
+        return True
+    from src.repositories import google_group_sync_state_repo
+
+    return google_group_sync_state_repo().apply_snapshot(
+        user_id, group_ids, fetch_started_at, added_by="system:google-sync"
+    )
 
 
 def record_attempt(user_id: str, outcome: str, *, applied: bool) -> None:

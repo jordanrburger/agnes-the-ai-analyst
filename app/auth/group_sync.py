@@ -215,9 +215,12 @@ class SyncResult:
     denied: bool = False
     soft_failed: bool = False
     applied: bool = False
+    # True iff the write was refused because a snapshot whose fetch started
+    # later was already applied (a concurrent sync won). Nothing was written.
+    superseded: bool = False
 
 
-def apply_user_groups(user_id: str, email: str, conn) -> SyncResult:
+def apply_user_groups(user_id: str, email: str, conn, *, clear_on_denied: bool = False) -> SyncResult:
     """Refresh this user's ``source='google_sync'`` group memberships.
 
     Every call — whatever its outcome — also stamps the user's sync clock
@@ -226,15 +229,23 @@ def apply_user_groups(user_id: str, email: str, conn) -> SyncResult:
     OAuth callback, the refresh endpoint, or another replica. See
     :func:`_apply_user_groups` for the outcome contract.
     """
-    result = _apply_user_groups(user_id, email, conn)
+    result = _apply_user_groups(user_id, email, conn, clear_on_denied=clear_on_denied)
     from app.auth.group_resync import record_attempt
 
-    outcome = "applied" if result.applied else "denied" if result.denied else "soft_failed"
+    outcome = (
+        "applied"
+        if result.applied
+        else "superseded"
+        if result.superseded
+        else "denied"
+        if result.denied
+        else "soft_failed"
+    )
     record_attempt(user_id, outcome, applied=result.applied)
     return result
 
 
-def _apply_user_groups(user_id: str, email: str, conn) -> SyncResult:
+def _apply_user_groups(user_id: str, email: str, conn, *, clear_on_denied: bool = False) -> SyncResult:
     """Fetch + write, without touching the sync clock.
 
     Same write path as the OAuth callback: fetch via DWD, apply prefix
@@ -274,15 +285,20 @@ def _apply_user_groups(user_id: str, email: str, conn) -> SyncResult:
     """
     del conn  # unused — see docstring (backend selection via repo factories)
     from src.db import SYSTEM_ADMIN_GROUP
-    from src.repositories import (
-        user_group_members_repo,
-        user_groups_repo,
-    )
+    from src.repositories import user_groups_repo
 
     result = SyncResult()
 
     prefix = os.environ.get(PREFIX_ENV, "").strip().lower()
     admin_email = os.environ.get(ADMIN_EMAIL_ENV, "").strip().lower()
+
+    # Stamp when this fetch started (DB clock, PG only) BEFORE calling Google:
+    # the write below is refused if a snapshot fetched later is already
+    # applied, so a slow, older answer can never overwrite a newer one —
+    # whichever caller (sign-in, refresh, self-heal, background) wrote it.
+    from app.auth.group_resync import fetch_clock
+
+    fetch_started_at = fetch_clock()
 
     try:
         group_emails = fetch_user_groups(email)
@@ -325,6 +341,18 @@ def _apply_user_groups(user_id: str, email: str, conn) -> SyncResult:
             fetched,
         )
         result.denied = True
+        if clear_on_denied:
+            # Opt-in (the request-path resync): Google answered with a
+            # non-empty list and nothing under the prefix, the condition
+            # sign-in refuses. Dropping the synced rows is the same verdict
+            # for a user who already holds a session or a PAT.
+            from app.auth.group_resync import write_snapshot
+
+            try:
+                if not write_snapshot(user_id, [], fetch_started_at):
+                    result.superseded = True
+            except Exception as e:  # noqa: BLE001 - fail-soft by design
+                logger.warning("Group clear failed for %s: %s", email, e)
         return result
 
     # Group-ensure + write block. The OAuth callback's outermost handler
@@ -341,7 +369,6 @@ def _apply_user_groups(user_id: str, email: str, conn) -> SyncResult:
     # downgrades to soft-fail rather than locking the user out.
     try:
         ug_repo = user_groups_repo()
-        members_repo = user_group_members_repo()
 
         group_ids: list[str] = []
         for email_addr in relevant:
@@ -365,11 +392,12 @@ def _apply_user_groups(user_id: str, email: str, conn) -> SyncResult:
             g = ug_repo.ensure(email_addr)
             group_ids.append(g["id"])
 
-        members_repo.replace_google_sync_groups(
-            user_id,
-            group_ids,
-            added_by="system:google-sync",
-        )
+        from app.auth.group_resync import write_snapshot
+
+        if not write_snapshot(user_id, group_ids, fetch_started_at):
+            logger.info("Google group sync for %s superseded by a newer snapshot; not written", email)
+            result.superseded = True
+            return result
     except Exception as e:  # noqa: BLE001 - fail-soft by design
         logger.warning("Group write failed for %s: %s", email, e)
         result.soft_failed = True

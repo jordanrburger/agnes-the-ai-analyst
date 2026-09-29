@@ -9,7 +9,9 @@ table is the persisted, replica-shared clock that decision reads.
 
 One row per user. ``attempted_at`` is stamped on every attempt whatever the
 outcome (it is also the claim that keeps two replicas from calling the Admin
-SDK for the same user at once); ``synced_at`` only when the sync applied.
+SDK for the same user at once); ``synced_at`` only when the sync applied;
+``applied_fetch_at`` records when the fetch behind the applied snapshot
+started, so a slower, older fetch cannot overwrite a newer snapshot.
 Deleting the row is harmless: the next request simply resyncs. Deleting the
 user deletes the row (``ON DELETE CASCADE``).
 
@@ -42,6 +44,10 @@ def upgrade() -> None:
         sa.Column("attempted_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("synced_at", sa.DateTime(timezone=True), nullable=True),
         sa.Column("last_outcome", sa.String(), nullable=True),
+        # When the fetch behind the snapshot currently in user_group_members
+        # started (DB clock). A write whose fetch started earlier is refused,
+        # so an older Admin SDK answer can never overwrite a newer one.
+        sa.Column("applied_fetch_at", sa.DateTime(timezone=True), nullable=True),
     )
 
 

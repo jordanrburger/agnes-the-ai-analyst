@@ -11,8 +11,7 @@ through that factory.
 
 from __future__ import annotations
 
-from collections.abc import Iterator
-from contextlib import contextmanager
+from datetime import datetime
 from typing import Any
 
 import sqlalchemy as sa
@@ -36,25 +35,53 @@ class GoogleGroupSyncStatePgRepository:
             return None
         return {"user_id": row[0], "attempted_at": row[1], "synced_at": row[2], "last_outcome": row[3]}
 
-    @contextmanager
-    def serialized(self, user_id: str) -> Iterator[None]:
-        """Hold a transaction-scoped advisory lock for ``user_id`` for the
-        duration of the block, so two syncs of the same user — any thread,
-        any replica — run their fetch + write one after the other.
+    def db_now(self) -> datetime:
+        """The database clock — the one clock every replica shares, used to
+        stamp when a fetch started so snapshots can be ordered."""
+        with self._engine.connect() as conn:
+            return conn.execute(sa.text("SELECT clock_timestamp()")).scalar_one()
 
-        The lock lives on its own pooled connection and is released when that
-        transaction ends; the block's own reads and writes go through other
-        connections (the repositories open their own), which is fine because
-        the lock only orders syncs against each other. Never nest two
-        ``serialized`` blocks for the same user: the second would wait on a
-        different connection for the first and deadlock.
+    def apply_snapshot(self, user_id: str, group_ids: list[str], fetch_started_at: datetime, added_by: str) -> bool:
+        """Replace ``user_id``'s ``google_sync`` memberships with ``group_ids``
+        unless a snapshot whose fetch started LATER is already applied.
+
+        Returns whether it wrote. One transaction on one connection: the state
+        row is locked (``FOR UPDATE``), compared, and the memberships replaced
+        before it commits, so two writers for the same user are ordered by
+        their fetch start, not by who finished the network call last. The row
+        lock is held only for these few statements, never across the Admin
+        SDK call. Same DELETE + INSERT as
+        ``UserGroupMembersPgRepository.replace_synced_groups``.
         """
         with self._engine.begin() as conn:
             conn.execute(
-                sa.text("SELECT pg_advisory_xact_lock(hashtextextended(:k, 0))"),
-                {"k": f"google_group_sync:{user_id}"},
+                sa.text("INSERT INTO google_group_sync_state (user_id) VALUES (:u) ON CONFLICT (user_id) DO NOTHING"),
+                {"u": user_id},
             )
-            yield
+            current = conn.execute(
+                sa.text("SELECT applied_fetch_at FROM google_group_sync_state WHERE user_id = :u FOR UPDATE"),
+                {"u": user_id},
+            ).scalar_one()
+            if current is not None and current > fetch_started_at:
+                return False
+            conn.execute(
+                sa.text("DELETE FROM user_group_members WHERE user_id = :u AND source = 'google_sync'"),
+                {"u": user_id},
+            )
+            for group_id in group_ids:
+                conn.execute(
+                    sa.text(
+                        """INSERT INTO user_group_members (user_id, group_id, source, added_by)
+                           VALUES (:u, :g, 'google_sync', :b)
+                           ON CONFLICT (user_id, group_id) DO NOTHING"""
+                    ),
+                    {"u": user_id, "g": group_id, "b": added_by},
+                )
+            conn.execute(
+                sa.text("UPDATE google_group_sync_state SET applied_fetch_at = :f WHERE user_id = :u"),
+                {"u": user_id, "f": fetch_started_at},
+            )
+        return True
 
     def claim(self, user_id: str, min_age_seconds: float) -> bool:
         """Stamp ``attempted_at = now`` iff the previous attempt is older than
