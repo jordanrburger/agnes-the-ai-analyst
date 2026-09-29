@@ -1891,8 +1891,8 @@ class UsagePgRepository:
 
     def delete_older_than(self, days: int, *, limit: int | None = None) -> int:
         """Retention prune; mirrors ``UsageRepository.delete_older_than``, including ``limit``
-        (at most that many rows, oldest first). The DuckDB backend needs the bound; this one is
-        normally called without it."""
+        (at most that many rows, oldest first, timestamp ties by id bytewise as on DuckDB). The
+        DuckDB backend needs the bound; this one is normally called without it."""
         if limit is not None and limit < 1:
             raise ValueError("limit must be at least 1, or None for no limit")
         if limit is None:
@@ -1907,7 +1907,7 @@ class UsagePgRepository:
                 "DELETE FROM usage_events WHERE id IN ("
                 "SELECT id FROM usage_events "
                 "WHERE occurred_at < (CURRENT_TIMESTAMP - (:days * INTERVAL '1 day')) "
-                "ORDER BY occurred_at, id LIMIT :limit) "
+                'ORDER BY occurred_at, id COLLATE "C" LIMIT :limit) '
                 "RETURNING 1"
             )
             params = {"days": days, "limit": limit}

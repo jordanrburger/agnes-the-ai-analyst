@@ -546,7 +546,12 @@ def reprocess():
 def prune(
     json_out: bool = typer.Option(False, "--json", help="Emit raw JSON instead of summary."),
 ):
-    """Prune usage_events older than USAGE_EVENTS_RETENTION_DAYS env var on the server."""
+    """Prune usage_events older than the server's retention window.
+
+    The window is USAGE_EVENTS_RETENTION_DAYS or retention.usage_events_days on the server. On the DuckDB
+    app-state backend one run deletes at most a fixed batch, oldest first: run it again to continue, or
+    let the daily job do it.
+    """
     client = get_client(timeout=60)
     try:
         resp = client.post("/api/admin/telemetry/prune")
@@ -575,4 +580,7 @@ def prune(
             f"{data['remaining']} remain."
         )
         if data.get("capped"):
-            typer.echo("This run was capped (DuckDB app-state backend); the next runs continue with the rest.")
+            typer.echo(
+                "This run was capped at its per-run limit (DuckDB app-state backend); there may be more. "
+                "Run it again to continue, or wait for the daily job."
+            )

@@ -22,6 +22,7 @@ from __future__ import annotations
 
 import ast
 import inspect
+import json
 import os
 from datetime import UTC, datetime, timedelta
 from urllib.parse import urlsplit
@@ -249,7 +250,7 @@ class TestUsagePruneJobExecutes:
         assert response.json() == {"status": "ok", "retention_days": 7, "deleted": 1, "remaining": 1, "capped": False}
         assert _usage_event_ids() == {"recent"}
 
-    def test_a_backlog_above_the_cap_drains_over_successive_runs(self, fire, monkeypatch):
+    def test_a_backlog_above_the_cap_drains_over_successive_runs(self, fire, duckdb_backend_pinned, monkeypatch):
         """A backlog bigger than the per-run cap is not deleted in one go: each scheduled run takes the oldest
         slice and reports that more is left, and the last run finishes it."""
         from app.api import admin_usage
@@ -266,6 +267,14 @@ class TestUsagePruneJobExecutes:
 
         assert runs == [(2, True), (2, True), (1, False)]
         assert _usage_event_ids() == {"recent"}
+        # The audit rows carry the same flag, one per run.
+        from src.repositories import audit_repo
+
+        rows, _ = audit_repo().query(action="usage.prune")
+        flags = sorted(
+            (json.loads(row["params"]) if isinstance(row["params"], str) else row["params"])["capped"] for row in rows
+        )
+        assert flags == [False, True, True]
 
     def test_the_run_is_attributed_to_the_scheduler_identity(self, fire, monkeypatch):
         monkeypatch.setenv("USAGE_EVENTS_RETENTION_DAYS", "7")

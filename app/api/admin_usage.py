@@ -415,9 +415,10 @@ def reprocess_usage(
 
 # Most expired rows ONE prune call deletes on the DuckDB app-state backend, oldest first; the daily job carries a
 # larger backlog over to its next runs. duckdb 1.5.2 aborts the whole process at the next checkpoint when a single
-# delete (nearly) empties a large usage_events table (see UsageRepository.delete_older_than), and a call this size
-# finishes in a few seconds, well inside the scheduler's request timeout. Postgres has no such limit.
-_DUCKDB_PRUNE_MAX_ROWS = 100_000
+# delete (nearly) empties a large usage_events table (see UsageRepository.delete_older_than). A call this size took
+# about 5 s on a laptop even with a distinct key per row in every indexed column (100,000 took about 12 s), well
+# inside the scheduler's 60 s request timeout. Postgres has no such limit.
+_DUCKDB_PRUNE_MAX_ROWS = 50_000
 
 
 def _prune_batch_limit() -> int | None:
@@ -456,6 +457,13 @@ def prune_usage(
         raise HTTPException(status_code=500, detail=f"prune failed: {e}")
     # Stopped at the cap, so there may be more: the next run continues. Never true on Postgres, which has no cap.
     capped = limit is not None and deleted >= limit
+    if capped:
+        logger.info(
+            "usage prune stopped at its per-run cap of %d rows (DuckDB app-state backend); "
+            "the table now holds %d events and the next runs continue",
+            limit,
+            after,
+        )
 
     try:
         audit_repo().log(
