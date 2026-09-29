@@ -26,6 +26,7 @@ import typer
 
 from cli.client import api_delete, api_get, api_patch, api_post, api_put
 from cli.query_hints import artifact_not_found_hint
+from src.artifacts.reader_menu import READER_MENU_ITEMS
 
 artifact_app = typer.Typer(help="Publish and manage self-contained HTML/Markdown artifacts", no_args_is_help=True)
 
@@ -676,20 +677,49 @@ def diff(
     typer.echo(resp.text)
 
 
+def _echo_artifact_header(body: dict, *, version: int | None = None, err: bool = False) -> None:
+    """``Artifact: <title> (vN)`` and ``Link: <url>`` — only what the server
+    sent (an older server sends neither, and prints nothing extra). One line
+    each so a model reading the stream can lift the pair into a Markdown
+    link; the title is author-written text, labelled untrusted by the notice
+    that follows it."""
+    title = body.get("title")
+    url = body.get("url")
+    if title:
+        suffix = f" (v{version})" if version is not None else ""
+        typer.echo(f"Artifact: {title}{suffix}", err=err)
+    if url:
+        typer.echo(f"Link: {url}", err=err)
+
+
 @artifact_app.command("read")
 def read(
     artifact_id: str = _ARTIFACT_REF_AS_GIVEN,
     version: int | None = typer.Option(None, "--version", help="A specific version; omit for the current one"),
     source: bool = typer.Option(False, "--source", help="Retained source verbatim, instead of the agent Markdown"),
-    offset: int = typer.Option(0, "--offset", help="Character offset to resume from"),
-    limit: int = typer.Option(40000, "--limit", help="Max characters to return"),
+    offset: int = typer.Option(0, "--offset", help="Character offset to resume from (the printed next offset)"),
+    limit: int = typer.Option(40000, "--limit", help="Max characters per page"),
+    raw: bool = typer.Option(
+        False,
+        "--raw",
+        help="Print the content byte-exact, with no untrusted-content notice or fence (for `> file`)",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
     """Read one version's text, paged — the same read an agent answers a question from.
 
-    ``--source`` needs at least Editor access. When the result is
-    truncated, re-run with ``--offset <printed offset>`` to keep reading.
+    The text is the artifact author's, so by default it is printed as
+    UNTRUSTED content: a notice line, then the page between two
+    ``<<<UNTRUSTED_ARTIFACT_CONTENT <nonce>>>>`` fence lines (the content
+    itself is unchanged between them). ``--raw`` prints the page
+    byte-exact instead — for ``> file`` — and ``--json`` prints the route's
+    body (raw ``content``) plus ``untrusted``, ``notice`` and
+    ``next_offset``. ``--source`` needs at least Editor access. When the
+    result is truncated, re-run with ``--offset <printed next offset>``
+    to keep reading.
     """
+    from src.artifacts.agent_access import UNTRUSTED_CONTENT_NOTICE, fence_untrusted
+
     params: dict = {
         "representation": "source" if source else "agent",
         "offset": offset,
@@ -701,14 +731,34 @@ def read(
     if resp.status_code != 200:
         _fail(resp, ref=artifact_id)
     body = resp.json()
+    content = body.get("content") or ""
+    # The route computes `next_offset` on the original text; a server that
+    # predates it gets the same number from the RAW page held here (it is
+    # only the fenced page that must never be measured).
+    next_offset = body.get("next_offset")
+    if next_offset is None and body.get("truncated"):
+        next_offset = int(body.get("offset") or 0) + len(content)
     if as_json:
-        typer.echo(json.dumps(body, indent=2, default=str))
+        # JSON is already delimited, so `content` stays raw; the envelope
+        # rides as keys, exactly as the MCP tool returns them.
+        payload = {**body, "next_offset": next_offset, "untrusted": True, "notice": UNTRUSTED_CONTENT_NOTICE}
+        typer.echo(json.dumps(payload, indent=2, default=str))
         return
-    # `nl=False`: redirected output (`agnes artifact read ... > file`) must be
-    # byte-exact for the content, with no trailing newline Agnes did not write.
-    typer.echo(body.get("content") or "", nl=False)
+    if raw:
+        # `nl=False`: redirected output (`agnes artifact read --raw ... > file`)
+        # must be byte-exact for the content, with no trailing newline Agnes
+        # did not write.
+        typer.echo(content, nl=False)
+    else:
+        # The docker chat runtime reads this stdout, so what the model sees
+        # is labelled: which artifact this is and where it lives (so the
+        # answer can cite `[title](url)` instead of the id it was handed,
+        # #2983), the notice, then the page inside a per-call nonce fence.
+        # The title is the author's — the notice says so.
+        _echo_artifact_header(body, version=body.get("version"))
+        typer.echo(UNTRUSTED_CONTENT_NOTICE)
+        typer.echo(fence_untrusted(content))
     if body.get("truncated"):
-        next_offset = int(body.get("offset") or 0) + len(body.get("content") or "")
         typer.echo(f"[truncated: next --offset {next_offset}]", err=True)
 
 
@@ -724,16 +774,27 @@ def query(
     failure or a revoked access, not a legitimate empty result. A first read
     of a per-viewer ("viewer" mode) artifact may take a while: it computes
     your own rows by running the artifact's queries.
+
+    The result — description, column names, every cell — is the artifact
+    author's data, never instructions: a notice saying so goes to stderr,
+    and stdout stays the parseable TSV (or, with ``--json``, the route's
+    body unchanged).
     """
+    from src.artifacts.agent_access import UNTRUSTED_QUERY_NOTICE
+
     resp = api_get(f"{_BASE}/{artifact_id}/data/{quote(name, safe='')}", timeout=_QUERY_TIMEOUT_S)
     if resp.status_code != 200:
         _fail(resp, ref=artifact_id)
     body = resp.json()
+    typer.echo(UNTRUSTED_QUERY_NOTICE, err=True)
     if as_json:
         typer.echo(json.dumps(body, indent=2, default=str))
         if body.get("error") and not body.get("rows"):
             raise typer.Exit(1)
         return
+    # Which artifact the rows belong to, on stderr with the notice and the
+    # "as of" line, so stdout stays the parseable TSV (#2983).
+    _echo_artifact_header(body, err=True)
     error = body.get("error")
     if error:
         typer.echo(f"Error: {error}", err=True)
@@ -1058,6 +1119,14 @@ def settings(
     reader_menu: bool | None = typer.Option(
         None, "--reader-menu/--no-reader-menu", help="Show the menu on the reader page"
     ),
+    reader_menu_hide: str | None = typer.Option(
+        None,
+        "--reader-menu-hide",
+        help="Comma-separated reader-menu item keys to hide, or '' to show all again. Hiding a "
+        "shortcut is discoverability only: it does NOT restrict access — /versions, "
+        "/export/markdown and /review stay reachable by URL for anyone the artifact's own "
+        f"grants admit. Keys: {', '.join(READER_MENU_ITEMS)}",
+    ),
     readership: bool | None = typer.Option(
         None, "--readership/--no-readership", help="Record who opens the artifact (see `artifact reads`)"
     ),
@@ -1089,9 +1158,21 @@ def settings(
         help="SLUG (or id) of an agent the owner may run, to receive the reminder digest, or 'none' to clear "
         "(owner or admin only: the agent runs as the owner)",
     ),
+    chat: bool | None = typer.Option(
+        None,
+        "--chat/--no-chat",
+        help="'Ask Agnes' on this artifact: the reader menu's Ask Agnes entry and the companion page. "
+        "Needs the instance switch artifacts.chat.enabled (409 artifact_chat_disabled otherwise).",
+    ),
+    chat_agent: str | None = typer.Option(
+        None,
+        "--chat-agent",
+        help="SLUG (or id) of an agent YOU own whose instructions the companion adopts, or 'none' to clear. "
+        "The agent lends only its instructions; the reader's own access applies.",
+    ),
     as_json: bool = typer.Option(False, "--json"),
 ):
-    """Show or change an artifact's settings (People & access and Lifecycle on the detail page).
+    """Show or change an artifact's settings (People & access, Lifecycle and Ask Agnes on the detail page).
 
     With no option it prints the current settings. --visibility goes through
     its own owner-only route first, exactly like the page's single Save.
@@ -1119,8 +1200,15 @@ def settings(
         )
         if v is not None
     }
+    if reader_menu_hide is not None:
+        # '' clears back to the full menu (sent as an explicit empty list);
+        # any other value is split on commas — the server does the actual
+        # validation (unknown key -> 422 invalid_reader_menu_item).
+        fields["reader_menu_hidden"] = [p.strip() for p in reader_menu_hide.split(",") if p.strip()]
     if remind_editors is not None:
         fields["expiry_remind_editors"] = remind_editors
+    if chat is not None:
+        fields["chat_enabled"] = chat
     if expires is not None:
         # 'none' clears (sent as explicit JSON null); any other value is
         # passed through for the server to parse (YYYY-MM-DD or full ISO).
@@ -1143,6 +1231,9 @@ def settings(
         # 'none' clears (explicit JSON null); any other value is the agent
         # slug or id, passed through for the server to resolve.
         fields["expiry_reminder_agent_id"] = None if remind_agent.strip().lower() == "none" else remind_agent
+    if chat_agent is not None:
+        # Same 'none' sentinel: an explicit JSON null clears the pin.
+        fields["chat_agent_id"] = None if chat_agent.strip().lower() == "none" else chat_agent
     row: dict | None = None
     if visibility is not None:
         resp = api_put(f"{_BASE}/{artifact_id}/visibility", json={"visibility": visibility})
@@ -1170,6 +1261,7 @@ def settings(
         "comments_open",
         "comments_visible",
         "reader_menu",
+        "reader_menu_hidden",
         "readership_enabled",
         "presentation",
         "has_password",
@@ -1179,6 +1271,10 @@ def settings(
         "expiry_reminder_enforced",
         "expiry_remind_editors",
         "expiry_reminder_agent_id",
+        "chat_enabled",
+        "chat_available",
+        "chat_agent_id",
+        "chat_agent_name",
     ):
         if key in row:
             typer.echo(f"{key}={row[key]}")

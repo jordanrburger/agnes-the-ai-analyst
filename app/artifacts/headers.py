@@ -26,8 +26,10 @@ Why each piece earns its place:
   ``'strict-dynamic'``.
 * ``frame-ancestors 'none'`` everywhere except ``/review/frame``
   (:data:`FRAME_CSP`), the one document the same-host review page embeds,
-  and ``/v/{n}/embed`` (:func:`embed_csp`), the read-only preview the MAIN
-  Agnes origin's compare modal frames — named exactly, never ``*``.
+  and ``/v/{n}/embed`` (:func:`embed_csp`), the one document the MAIN
+  Agnes origin frames — the compare modal's read-only preview
+  (``connect-src 'none'``) and the companion page's ask frame (the reading
+  page's ``connect-src``, reader host only) — named exactly, never ``*``.
 * ``X-Robots-Tag`` is on EVERY reader response, content or not: a share link
   is "anyone who has the link", which is not the same as "index me".
 
@@ -203,7 +205,7 @@ def main_origin() -> str:
     return origin if _ORIGIN_RE.match(origin) else ""
 
 
-def embed_csp(asset_origin: str | None, parent_origin: str) -> str:
+def embed_csp(asset_origin: str | None, parent_origin: str, *, ask: bool = False) -> str:
     """The content policy for ``/p/{share_id}/v/{n}/embed``.
 
     Identical to :func:`content_csp` — the sandbox without
@@ -212,11 +214,15 @@ def embed_csp(asset_origin: str | None, parent_origin: str) -> str:
     * ``frame-ancestors`` names exactly ``parent_origin`` (the main Agnes
       site, never ``*``, never the reader host itself), or ``'none'`` when
       the instance has no public URL to name;
-    * ``connect-src 'none'``: the embed is a read-only preview and carries no
-      live-data token, so there is no channel worth opening.
+    * ``connect-src 'none'`` for the plain embed: the compare modal's
+      read-only preview carries no live-data token, so there is no channel
+      worth opening. In ``ask`` mode — the companion page's frame, which
+      carries the reading page's data token — ``connect-src`` stays the
+      reader host's own origin, exactly as on ``/p/{share_id}``: the frame
+      gets the rules of the reading page, nothing more.
     """
     policy = content_csp(asset_origin)
-    if asset_origin:
+    if asset_origin and not ask:
         policy = policy.replace(f"connect-src {asset_origin}", "connect-src 'none'")
     ancestors = parent_origin or "'none'"
     return policy.replace("frame-ancestors 'none'", f"frame-ancestors {ancestors}")

@@ -34,7 +34,6 @@ from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Literal
-from urllib.parse import urlparse
 
 import duckdb
 from fastapi import (
@@ -94,6 +93,7 @@ from src.store_naming import (
     suffixed_name,
 )
 from src.store_purge import purge_entity_records
+from src.url_safety import EXTERNAL_HTTP, UrlReason, classify
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/store", tags=["store"])
@@ -119,8 +119,6 @@ _PUBLISHER_FACETS = {"organization", "me", "other_users"}
 _VERIFICATION_FACETS = {"verified", "unverified"}
 _UNVERIFIED_STATES = ["none", "requested", "changes_requested"]
 _NAME_RE = re.compile(r"^[a-z][a-z0-9-]{0,63}$")
-_ALLOWED_VIDEO_SCHEMES = {"http", "https"}
-
 # Cap on uncompressed total size of an uploaded ZIP. The compressed-side cap
 # is MAX_ZIP_SIZE; an attacker could craft a 50 MB ZIP that decompresses to
 # >>10 GB and DOS the host disk via _safe_zip_extract. We sum infolist()
@@ -181,16 +179,21 @@ def _validate_video_url(value: str | None) -> str | None:
     would execute in the viewer's session if rendered inside an ``href``.
     Jinja2 autoescape only HTML-escapes characters; it does not block URI
     schemes inside attribute values.
+
+    Uses :data:`~src.url_safety.EXTERNAL_HTTP` (#2664) — which closes a
+    latent gap this check used to carry: it checked ``parsed.netloc``
+    (truthy even for an authority that names no real host, e.g.
+    ``https://user:pw@/x``) rather than ``parsed.hostname``, the same
+    class of hole #2549 already fixed in ``src/data_apps/external_url.py``.
     """
     if value is None:
         return None
-    s = value.strip()
-    if not s:
+    result = classify(value, EXTERNAL_HTTP)
+    if result.reason is UrlReason.EMPTY:
         return None
-    parsed = urlparse(s)
-    if parsed.scheme.lower() not in _ALLOWED_VIDEO_SCHEMES or not parsed.netloc:
+    if not result.ok:
         raise HTTPException(status_code=400, detail="invalid_video_url")
-    return s
+    return result.value
 
 
 # ---------------------------------------------------------------------------

@@ -111,6 +111,7 @@ from src.models.misc import (
 from src.models.oauth import OAuthAccessToken, OAuthAuthCode, OAuthClient, OAuthRefreshToken
 from src.models.ontology_drafts import OntologyDraft
 from src.models.ops import SyncHistory, SyncState, TableRegistry
+from src.models.process_restart import ProcessRestartRequest
 from src.models.rbac import (
     ResourceGrant,
     User,
@@ -160,6 +161,7 @@ from src.models.telemetry import (
 )
 from src.models.user_journey import UserJourneyState
 from src.models.vault import SystemSecret
+from src.models.web_journeys import WebJourneySample
 
 __all__ = [
     "AccessPolicyRevision",
@@ -267,6 +269,7 @@ __all__ = [
     "OntologyDraft",
     "PendingCode",
     "PersonalAccessToken",
+    "ProcessRestartRequest",
     "Recipe",
     "ResourceGrant",
     "ResourceSourceTag",
@@ -323,4 +326,5 @@ __all__ = [
     "UserWorkdir",
     "VerificationEvidence",
     "ViewOwnership",
+    "WebJourneySample",
 ]

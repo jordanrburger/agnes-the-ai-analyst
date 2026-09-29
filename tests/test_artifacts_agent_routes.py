@@ -115,6 +115,32 @@ def test_content_of_a_named_version(client: TestClient, auth_headers, other_user
     assert "some body text" in r2.json()["content"]
 
 
+def test_content_is_raw_and_carries_next_offset(client: TestClient, other_user_headers, public_pub):  # noqa: F811
+    """REST callers are programs: the content is NOT fenced, and the page
+    says where the next one starts (``null`` on the last page) so nobody
+    computes it from ``len(content)``."""
+    r = client.get(f"/api/artifacts/{public_pub['id']}/content", params={"limit": 4}, headers=other_user_headers)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert "UNTRUSTED_ARTIFACT_CONTENT" not in body["content"]
+    assert "untrusted" not in body and "notice" not in body
+    assert body["truncated"] is True
+    assert body["next_offset"] == 4
+    assert len(body["content"]) == 4
+
+    r2 = client.get(
+        f"/api/artifacts/{public_pub['id']}/content",
+        params={"offset": body["next_offset"]},
+        headers=other_user_headers,
+    )
+    assert r2.status_code == 200, r2.text
+    tail = r2.json()
+    assert tail["truncated"] is False
+    assert tail["next_offset"] is None
+    assert tail["offset"] == 4
+    assert len(body["content"] + tail["content"]) == tail["total_chars"]
+
+
 def test_content_is_404_for_a_non_reader(client: TestClient, other_user_headers, created_pub):  # noqa: F811
     """``created_pub`` (from ``test_artifacts_api``) is owner-only visible —
     same non-leak 404 as ``GET /{id}``."""

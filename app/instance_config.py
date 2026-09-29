@@ -2769,6 +2769,26 @@ def get_llm_calls_retention_days() -> int:
         return 0
 
 
+def get_web_journey_retention_days() -> int:
+    """How many days to keep ``web_journey_samples`` rows (client-measured
+    web-chat journey timings, #2951 phase 1) before the daily
+    ``retention-prune`` scheduler job deletes them.
+
+    Reads ``retention.web_journeys_days``. Default **90** — unlike the
+    opt-in-only knobs above, these rows carry no content and no user id (a
+    duration, a journey label, a long-task/layout-shift figure), so keeping
+    a bounded default window rather than forever is the safer default
+    without needing an admin to opt in first. Postgres-only table — on a
+    DuckDB-backed instance the pruner resolves no repo and reports nothing
+    pruned rather than raising.
+    """
+    val = get_value("retention", "web_journeys_days", default=90)
+    try:
+        return max(0, int(val))
+    except (TypeError, ValueError):
+        return 90
+
+
 def get_collections_search_max_chunks() -> int:
     """Server-side cap on how many chunks ``GET /api/collections/search`` (and
     the ``/api/knowledge/search`` chunk leg) may rank per request (#2151).
@@ -3284,6 +3304,21 @@ def artifacts_config() -> dict:
     if cfg["default_visibility"] not in ("instance", "public"):
         cfg["default_visibility"] = "instance"
     return cfg
+
+
+def artifact_chat_enabled() -> bool:
+    """Whether "Ask Agnes" in artifacts is on for this instance —
+    ``artifacts.chat.enabled`` (spec 2026-09-27 §5.2), default off.
+
+    Read on EVERY call, straight from :func:`get_value`: the key is editable
+    in ``/admin/server-config`` and gates every per-artifact chat setting
+    write (and, later, the companion session itself), so a save must reach
+    the next call without a restart. Deliberately not a key of
+    :func:`artifacts_config` — that dict is rebuilt per call too, but this is
+    the one function every gate reads, and a stray non-object ``chat`` value
+    in the yaml reads as off rather than raising into a request.
+    """
+    return coerce_flag_value(get_value("artifacts", "chat", "enabled", default=False), default=False)
 
 
 def artifacts_object_store_config() -> dict | None:

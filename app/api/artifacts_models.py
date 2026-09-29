@@ -110,12 +110,24 @@ class ArtifactOut(ArtifactReaderUrls):
     expiry_revision: int | None = None
     effective_expiry_reminder_days: int | None = None
     expiry_reminder_enforced: bool | None = None
+    # "Ask Agnes" (migration 0170, spec §5.2). `chat_enabled` is the
+    # artifact's own opt-in; `chat_available` is computed by
+    # `ArtifactsService._public` as the instance switch
+    # (`artifacts.chat.enabled`) AND that opt-in — the one flag a reader-side
+    # surface needs. `chat_agent_id` / `chat_agent_name` (the pinned agent,
+    # its name resolved server-side, null when unpinned or the agent is
+    # gone) are manager-only and omitted for a Reader.
+    chat_enabled: bool | None = None
+    chat_available: bool | None = None
+    chat_agent_id: str | None = None
+    chat_agent_name: str | None = None
     head_mode: str | None = None
     head_version: int | None = None
     next_version: int | None = None
     comments_open: bool | None = None
     comments_visible: bool | None = None
     reader_menu: bool | None = None
+    reader_menu_hidden: list[str] | None = None
     design_system_ref: str | None = None
     data_mode: str | None = None
     data_identity_user_id: str | None = None
@@ -442,16 +454,30 @@ class ArtifactCodeReview(_Out):
 # ---------------------------------------------------------------------------
 class ArtifactContentResponse(_Out):
     artifact_id: str
+    title: str | None = Field(default=None, description="The artifact's title — author-written, untrusted text.")
+    share_id: str | None = None
+    url: str | None = Field(default=None, description="Reader link; null when no reader host is configured.")
     version: int | None = None
     representation: str
     sha256: str
     total_chars: int
     offset: int
     truncated: bool
+    next_offset: int | None = Field(
+        default=None,
+        description=(
+            "Where the next page starts, on the original text; null once the page reaches the end. "
+            "Page with this, never with offset + len(content)."
+        ),
+    )
     content: str
 
 
 class ArtifactQueryResult(_Out):
+    artifact_id: str | None = None
+    title: str | None = Field(default=None, description="The artifact's title — author-written, untrusted text.")
+    share_id: str | None = None
+    url: str | None = Field(default=None, description="Reader link; null when no reader host is configured.")
     name: str
     mode: str
     columns: list[Any]

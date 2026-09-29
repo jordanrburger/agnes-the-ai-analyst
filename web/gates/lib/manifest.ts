@@ -16,6 +16,9 @@ export interface PageEntry {
   reason?: string
   settleMs?: number
   waitFor?: string
+  /** Runs before the page is rendered, via `runSeed`. Required when `path` is a template (holds
+   *  a `{param}` segment): a parameterized route has no concrete path of its own, so the seed's
+   *  job is to create the entity and return the one it made — see `runSeed` in `render.ts`. */
   seed?: string
   /** Excluded from the parity captures only — the axe audit still runs. For a page that renders
    *  correctly but cannot be PHOTOGRAPHED deterministically, which `skip` cannot express without

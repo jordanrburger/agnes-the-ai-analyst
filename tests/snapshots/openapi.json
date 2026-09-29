@@ -1,6 +1,59 @@
 {
   "components": {
     "schemas": {
+      "AckBody": {
+        "properties": {
+          "lanes": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Lanes",
+            "type": "array"
+          },
+          "outcome": {
+            "enum": [
+              "restarting",
+              "skipped_unsupervised"
+            ],
+            "title": "Outcome",
+            "type": "string"
+          },
+          "process_id": {
+            "maxLength": 200,
+            "minLength": 1,
+            "title": "Process Id",
+            "type": "string"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 8,
+            "title": "Roles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "process_id",
+          "outcome"
+        ],
+        "title": "AckBody",
+        "type": "object"
+      },
+      "AckResult": {
+        "properties": {
+          "ok": {
+            "title": "Ok",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "ok"
+        ],
+        "title": "AckResult",
+        "type": "object"
+      },
       "AclSiteGroupMapBody": {
         "description": "``PATCH \u2026/acl-site-group-map`` \u2014 the whole SharePoint SITE GROUP \u2192\nAgnes group(s) mapping for this connection (see\n:func:`set_acl_site_group_map`). Replaces\n``config.acl_site_group_map`` wholesale (not a merge) \u2014 the admin\ncontrol this backs (module docstring's \"Site group mapping\") always\nsubmits the complete map, same \"PUT the whole resource\" contract as\n``ConfirmScopeBody.group_ids``' per-collection sibling. Keys are the\nSharePoint site group's exact ``displayName`` (as classification sees\nit \u2014 ``connectors.sharepoint.acl_sync.classify_permissions``'\n``site_group_map`` parameter); values are one or more existing Agnes\n``user_groups.id``.",
         "properties": {
@@ -1340,6 +1393,18 @@
             "title": "Content",
             "type": "string"
           },
+          "next_offset": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Where the next page starts, on the original text; null once the page reaches the end. Page with this, never with offset + len(content).",
+            "title": "Next Offset"
+          },
           "offset": {
             "title": "Offset",
             "type": "integer"
@@ -1352,6 +1417,29 @@
             "title": "Sha256",
             "type": "string"
           },
+          "share_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Id"
+          },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The artifact's title \u2014 author-written, untrusted text.",
+            "title": "Title"
+          },
           "total_chars": {
             "title": "Total Chars",
             "type": "integer"
@@ -1359,6 +1447,18 @@
           "truncated": {
             "title": "Truncated",
             "type": "boolean"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Reader link; null when no reader host is configured.",
+            "title": "Url"
           },
           "version": {
             "anyOf": [
@@ -1518,6 +1618,20 @@
               }
             ],
             "title": "Reader Menu"
+          },
+          "reader_menu_hidden": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Menu Hidden"
           },
           "summary": {
             "anyOf": [
@@ -1880,6 +1994,50 @@
       "ArtifactDetail": {
         "description": "``GET /api/artifacts/{id}`` \u2014 the artifact plus its head version's summary.",
         "properties": {
+          "chat_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Agent Id"
+          },
+          "chat_agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Agent Name"
+          },
+          "chat_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Available"
+          },
+          "chat_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Enabled"
+          },
           "comments_open": {
             "anyOf": [
               {
@@ -2248,6 +2406,20 @@
             ],
             "title": "Reader Menu"
           },
+          "reader_menu_hidden": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Menu Hidden"
+          },
           "readership_enabled": {
             "anyOf": [
               {
@@ -2498,6 +2670,50 @@
       "ArtifactListItem": {
         "description": "One row of ``GET /api/artifacts`` \u2014 the artifact plus the caller's\nper-row projections (``null``/empty where the caller may not see them).",
         "properties": {
+          "chat_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Agent Id"
+          },
+          "chat_agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Agent Name"
+          },
+          "chat_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Available"
+          },
+          "chat_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Enabled"
+          },
           "comments_open": {
             "anyOf": [
               {
@@ -2957,6 +3173,20 @@
             ],
             "title": "Reader Menu"
           },
+          "reader_menu_hidden": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Menu Hidden"
+          },
           "readership_enabled": {
             "anyOf": [
               {
@@ -3202,6 +3432,50 @@
       "ArtifactOut": {
         "description": "One artifact as the service hands it out (``_decorated``): the stored\nrow without its password hash, plus ``password_active`` /\n``has_password`` and the reader URLs.",
         "properties": {
+          "chat_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Agent Id"
+          },
+          "chat_agent_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Agent Name"
+          },
+          "chat_available": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Available"
+          },
+          "chat_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Enabled"
+          },
           "comments_open": {
             "anyOf": [
               {
@@ -3534,6 +3808,20 @@
             ],
             "title": "Reader Menu"
           },
+          "reader_menu_hidden": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Menu Hidden"
+          },
           "readership_enabled": {
             "anyOf": [
               {
@@ -3840,6 +4128,17 @@
       },
       "ArtifactQueryResult": {
         "properties": {
+          "artifact_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Artifact Id"
+          },
           "columns": {
             "items": {},
             "title": "Columns",
@@ -3895,6 +4194,17 @@
             "title": "Rows",
             "type": "array"
           },
+          "share_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Share Id"
+          },
           "stale_seconds": {
             "anyOf": [
               {
@@ -3906,9 +4216,33 @@
             ],
             "title": "Stale Seconds"
           },
+          "title": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The artifact's title \u2014 author-written, untrusted text.",
+            "title": "Title"
+          },
           "truncated": {
             "title": "Truncated",
             "type": "boolean"
+          },
+          "url": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Reader link; null when no reader host is configured.",
+            "title": "Url"
           }
         },
         "required": [
@@ -9935,6 +10269,38 @@
         "title": "CuratedPlugin",
         "type": "object"
       },
+      "DataPackagesOverview": {
+        "properties": {
+          "domains": {
+            "items": {
+              "$ref": "#/components/schemas/InventoryDomain"
+            },
+            "title": "Domains",
+            "type": "array"
+          },
+          "packages": {
+            "items": {
+              "$ref": "#/components/schemas/InventoryPackage"
+            },
+            "title": "Packages",
+            "type": "array"
+          },
+          "unpackaged_tables": {
+            "items": {
+              "$ref": "#/components/schemas/InventoryTable"
+            },
+            "title": "Unpackaged Tables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "packages",
+          "domains",
+          "unpackaged_tables"
+        ],
+        "title": "DataPackagesOverview",
+        "type": "object"
+      },
       "DataSettingsUpdate": {
         "properties": {
           "data_identity_user_id": {
@@ -10885,6 +11251,172 @@
         "title": "DocEntry",
         "type": "object"
       },
+      "DocumentationEntry": {
+        "properties": {
+          "audience": {
+            "title": "Audience",
+            "type": "string"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "section": {
+            "title": "Section",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "snippet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snippet"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "title",
+          "summary",
+          "section",
+          "audience",
+          "url"
+        ],
+        "title": "DocumentationEntry",
+        "type": "object"
+      },
+      "DocumentationList": {
+        "properties": {
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "pages": {
+            "items": {
+              "$ref": "#/components/schemas/DocumentationEntry"
+            },
+            "title": "Pages",
+            "type": "array"
+          },
+          "query": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Query"
+          }
+        },
+        "required": [
+          "query",
+          "pages",
+          "count"
+        ],
+        "title": "DocumentationList",
+        "type": "object"
+      },
+      "DocumentationPage": {
+        "properties": {
+          "audience": {
+            "title": "Audience",
+            "type": "string"
+          },
+          "headings": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Headings",
+            "type": "array"
+          },
+          "markdown": {
+            "title": "Markdown",
+            "type": "string"
+          },
+          "score": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Score"
+          },
+          "section": {
+            "title": "Section",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "snippet": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Snippet"
+          },
+          "summary": {
+            "title": "Summary",
+            "type": "string"
+          },
+          "title": {
+            "title": "Title",
+            "type": "string"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "slug",
+          "title",
+          "summary",
+          "section",
+          "audience",
+          "url",
+          "markdown",
+          "headings"
+        ],
+        "title": "DocumentationPage",
+        "type": "object"
+      },
       "DryRunResponse": {
         "description": "Pre-submit dry-run verdict \u2014 guardrail findings without any DB write.\n\nLets a submitter run the full pipeline (inline checks + LLM review)\nagainst a candidate bundle and see what would block it, BEFORE the\nreal ``POST /entities``. ``would_publish`` is the AND of the inline\nverdict and the LLM ``is_safe`` decision.",
         "properties": {
@@ -11129,6 +11661,15 @@
       },
       "EmbedCodesBody": {
         "properties": {
+          "purpose": {
+            "default": "embed",
+            "enum": [
+              "embed",
+              "ask"
+            ],
+            "title": "Purpose",
+            "type": "string"
+          },
           "versions": {
             "items": {
               "type": "integer"
@@ -13196,6 +13737,162 @@
           "installed"
         ],
         "title": "InstallResponse",
+        "type": "object"
+      },
+      "InventoryDomain": {
+        "properties": {
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "drilldown_url": {
+            "title": "Drilldown Url",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "items_count": {
+            "title": "Items Count",
+            "type": "integer"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "required_count": {
+            "title": "Required Count",
+            "type": "integer"
+          },
+          "sharing": {
+            "items": {
+              "$ref": "#/components/schemas/InventoryShare"
+            },
+            "title": "Sharing",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "items_count",
+          "required_count",
+          "drilldown_url",
+          "sharing"
+        ],
+        "title": "InventoryDomain",
+        "type": "object"
+      },
+      "InventoryPackage": {
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "description": {
+            "title": "Description",
+            "type": "string"
+          },
+          "drilldown_url": {
+            "title": "Drilldown Url",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "sharing": {
+            "items": {
+              "$ref": "#/components/schemas/InventoryShare"
+            },
+            "title": "Sharing",
+            "type": "array"
+          },
+          "source_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Types",
+            "type": "array"
+          },
+          "table_count": {
+            "title": "Table Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "description",
+          "table_count",
+          "source_types",
+          "drilldown_url",
+          "sharing"
+        ],
+        "title": "InventoryPackage",
+        "type": "object"
+      },
+      "InventoryShare": {
+        "properties": {
+          "grant_id": {
+            "title": "Grant Id",
+            "type": "string"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "group_name": {
+            "title": "Group Name",
+            "type": "string"
+          },
+          "requirement": {
+            "enum": [
+              "required",
+              "available"
+            ],
+            "title": "Requirement",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grant_id",
+          "group_id",
+          "group_name",
+          "requirement"
+        ],
+        "title": "InventoryShare",
+        "type": "object"
+      },
+      "InventoryTable": {
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "title": "InventoryTable",
         "type": "object"
       },
       "InviteBody": {
@@ -15413,6 +16110,360 @@
         "title": "OntologyImportRequest",
         "type": "object"
       },
+      "OpenInFullChatResponse": {
+        "description": "``POST /api/chat/sessions/{chat_id}/open-in-full-chat``: the NEW\nsession's id and the web page that opens it.",
+        "properties": {
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "messages_copied": {
+            "title": "Messages Copied",
+            "type": "integer"
+          },
+          "url": {
+            "title": "Url",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "url",
+          "messages_copied"
+        ],
+        "title": "OpenInFullChatResponse",
+        "type": "object"
+      },
+      "OverviewDelivery": {
+        "properties": {
+          "auto_people": {
+            "title": "Auto People",
+            "type": "integer"
+          },
+          "cutoff_days": {
+            "title": "Cutoff Days",
+            "type": "integer"
+          },
+          "nothing_to_deliver": {
+            "title": "Nothing To Deliver",
+            "type": "boolean"
+          },
+          "optional_only": {
+            "title": "Optional Only",
+            "type": "integer"
+          },
+          "pulled": {
+            "title": "Pulled",
+            "type": "integer"
+          },
+          "stale": {
+            "title": "Stale",
+            "type": "integer"
+          },
+          "withheld": {
+            "anyOf": [
+              {
+                "enum": [
+                  "hidden",
+                  "undeliverable"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Withheld"
+          },
+          "withheld_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Withheld Status"
+          }
+        },
+        "required": [
+          "auto_people",
+          "pulled",
+          "stale",
+          "optional_only",
+          "cutoff_days",
+          "nothing_to_deliver"
+        ],
+        "title": "OverviewDelivery",
+        "type": "object"
+      },
+      "OverviewGroup": {
+        "description": "``?from=access&group=<id>`` \u2014 mirrors :func:`resolve_access_group_ctx`'s\nreturn dict.",
+        "properties": {
+          "back_href": {
+            "title": "Back Href",
+            "type": "string"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_id",
+          "name",
+          "back_href"
+        ],
+        "title": "OverviewGroup",
+        "type": "object"
+      },
+      "OverviewPackage": {
+        "description": "The package's own standing facts \u2014 the subset ``admin_package_detail.\nhtml`` reads off ``pkg.*`` (verified by grepping the template).",
+        "properties": {
+          "category": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Category"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "owner_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Owner Name"
+          },
+          "slug": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Slug"
+          },
+          "status": {
+            "title": "Status",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "status"
+        ],
+        "title": "OverviewPackage",
+        "type": "object"
+      },
+      "OverviewPreview": {
+        "description": "``?from=simulate&user=<id>`` \u2014 mirrors :func:`resolve_simulate_preview_ctx`'s\nreturn dict.",
+        "properties": {
+          "back_href": {
+            "title": "Back Href",
+            "type": "string"
+          },
+          "groups": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Groups",
+            "type": "array"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "user_id": {
+            "title": "User Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "user_id",
+          "name",
+          "groups",
+          "back_href"
+        ],
+        "title": "OverviewPreview",
+        "type": "object"
+      },
+      "OverviewShare": {
+        "properties": {
+          "grant_id": {
+            "title": "Grant Id",
+            "type": "string"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "group_name": {
+            "title": "Group Name",
+            "type": "string"
+          },
+          "is_everyone": {
+            "title": "Is Everyone",
+            "type": "boolean"
+          },
+          "member_count": {
+            "title": "Member Count",
+            "type": "integer"
+          },
+          "requirement": {
+            "enum": [
+              "available",
+              "required"
+            ],
+            "title": "Requirement",
+            "type": "string"
+          }
+        },
+        "required": [
+          "grant_id",
+          "group_id",
+          "group_name",
+          "requirement",
+          "member_count",
+          "is_everyone"
+        ],
+        "title": "OverviewShare",
+        "type": "object"
+      },
+      "OverviewTable": {
+        "properties": {
+          "age_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Age Minutes"
+          },
+          "bucket": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Bucket"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "last_sync": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Sync"
+          },
+          "missing": {
+            "title": "Missing",
+            "type": "boolean"
+          },
+          "mode": {
+            "$ref": "#/components/schemas/OverviewTableMode"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "source_type": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Type"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "mode",
+          "missing"
+        ],
+        "title": "OverviewTable",
+        "type": "object"
+      },
+      "OverviewTableMode": {
+        "properties": {
+          "label": {
+            "title": "Label",
+            "type": "string"
+          },
+          "word": {
+            "title": "Word",
+            "type": "string"
+          }
+        },
+        "required": [
+          "label",
+          "word"
+        ],
+        "title": "OverviewTableMode",
+        "type": "object"
+      },
       "OwnerOption": {
         "properties": {
           "display_name": {
@@ -15474,6 +16525,88 @@
           }
         },
         "title": "PackageDraft",
+        "type": "object"
+      },
+      "PackageOverview": {
+        "properties": {
+          "delivery": {
+            "$ref": "#/components/schemas/OverviewDelivery"
+          },
+          "group": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OverviewGroup"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "newest_sync": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newest Sync"
+          },
+          "newest_sync_age_minutes": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Newest Sync Age Minutes"
+          },
+          "package": {
+            "$ref": "#/components/schemas/OverviewPackage"
+          },
+          "preview": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/OverviewPreview"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "sharing": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewShare"
+            },
+            "title": "Sharing",
+            "type": "array"
+          },
+          "source_types": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Source Types",
+            "type": "array"
+          },
+          "tables": {
+            "items": {
+              "$ref": "#/components/schemas/OverviewTable"
+            },
+            "title": "Tables",
+            "type": "array"
+          }
+        },
+        "required": [
+          "package",
+          "tables",
+          "source_types",
+          "sharing",
+          "delivery"
+        ],
+        "title": "PackageOverview",
         "type": "object"
       },
       "PackageTurnRequest": {
@@ -17720,6 +18853,225 @@
         "title": "ResolveRequest",
         "type": "object"
       },
+      "RestartAck": {
+        "properties": {
+          "acknowledged_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Acknowledged At"
+          },
+          "lanes": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Lanes",
+            "type": "array"
+          },
+          "outcome": {
+            "title": "Outcome",
+            "type": "string"
+          },
+          "process_id": {
+            "title": "Process Id",
+            "type": "string"
+          },
+          "roles": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Roles",
+            "type": "array"
+          }
+        },
+        "required": [
+          "process_id",
+          "outcome"
+        ],
+        "title": "RestartAck",
+        "type": "object"
+      },
+      "RestartBody": {
+        "properties": {
+          "lane": {
+            "anyOf": [
+              {
+                "enum": [
+                  "heavy",
+                  "light",
+                  "extraction"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Only with target=worker: restart only workers running it.",
+            "title": "Lane"
+          },
+          "target": {
+            "enum": [
+              "scheduler",
+              "worker",
+              "api",
+              "gateway"
+            ],
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "target"
+        ],
+        "title": "RestartBody",
+        "type": "object"
+      },
+      "RestartCreated": {
+        "properties": {
+          "affects_serving_process": {
+            "description": "True when the process that answered this call is itself a target and will restart.",
+            "title": "Affects Serving Process",
+            "type": "boolean"
+          },
+          "request": {
+            "$ref": "#/components/schemas/RestartRequestOut"
+          }
+        },
+        "required": [
+          "request",
+          "affects_serving_process"
+        ],
+        "title": "RestartCreated",
+        "type": "object"
+      },
+      "RestartList": {
+        "properties": {
+          "cooldown_seconds": {
+            "title": "Cooldown Seconds",
+            "type": "integer"
+          },
+          "requests": {
+            "items": {
+              "$ref": "#/components/schemas/RestartRequestOut"
+            },
+            "title": "Requests",
+            "type": "array"
+          },
+          "targets": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Targets",
+            "type": "array"
+          },
+          "this_process": {
+            "$ref": "#/components/schemas/ServingProcess"
+          },
+          "worker_lanes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Worker Lanes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "requests",
+          "this_process",
+          "targets",
+          "worker_lanes",
+          "cooldown_seconds"
+        ],
+        "title": "RestartList",
+        "type": "object"
+      },
+      "RestartRequestOut": {
+        "properties": {
+          "acks": {
+            "items": {
+              "$ref": "#/components/schemas/RestartAck"
+            },
+            "title": "Acks",
+            "type": "array"
+          },
+          "id": {
+            "title": "Id",
+            "type": "integer"
+          },
+          "lane": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Lane"
+          },
+          "requested_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Requested At"
+          },
+          "requested_by": {
+            "title": "Requested By",
+            "type": "string"
+          },
+          "target": {
+            "title": "Target",
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "target",
+          "lane",
+          "requested_by",
+          "requested_at",
+          "acks"
+        ],
+        "title": "RestartRequestOut",
+        "type": "object"
+      },
+      "RestartSignal": {
+        "properties": {
+          "latest_id": {
+            "title": "Latest Id",
+            "type": "integer"
+          },
+          "pending": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RestartRequestOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "latest_id",
+          "pending"
+        ],
+        "title": "RestartSignal",
+        "type": "object"
+      },
       "RotateSecretRequest": {
         "properties": {
           "secret": {
@@ -18659,6 +20011,45 @@
         "title": "ServiceAccountResponse",
         "type": "object"
       },
+      "ServingProcess": {
+        "properties": {
+          "all_in_one": {
+            "title": "All In One",
+            "type": "boolean"
+          },
+          "lanes": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Lanes",
+            "type": "array"
+          },
+          "process_id": {
+            "title": "Process Id",
+            "type": "string"
+          },
+          "roles": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Roles",
+            "type": "array"
+          },
+          "supervised": {
+            "title": "Supervised",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "process_id",
+          "roles",
+          "lanes",
+          "all_in_one",
+          "supervised"
+        ],
+        "title": "ServingProcess",
+        "type": "object"
+      },
       "SessionFileEntry": {
         "properties": {
           "modified_at": {
@@ -18987,6 +20378,28 @@
       },
       "SettingsUpdate": {
         "properties": {
+          "chat_agent_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Agent Id"
+          },
+          "chat_enabled": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Chat Enabled"
+          },
           "comments_open": {
             "anyOf": [
               {
@@ -19089,6 +20502,20 @@
               }
             ],
             "title": "Reader Menu"
+          },
+          "reader_menu_hidden": {
+            "anyOf": [
+              {
+                "items": {
+                  "type": "string"
+                },
+                "type": "array"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Reader Menu Hidden"
           },
           "readership_enabled": {
             "anyOf": [
@@ -24265,6 +25692,73 @@
         "title": "WatchSurfaces",
         "type": "object"
       },
+      "WebJourneySampleIn": {
+        "additionalProperties": false,
+        "properties": {
+          "duration_ms": {
+            "maximum": 600000.0,
+            "minimum": 0.0,
+            "title": "Duration Ms",
+            "type": "number"
+          },
+          "journey": {
+            "enum": [
+              "chat_load",
+              "chat_new",
+              "chat_open",
+              "chat_first_token"
+            ],
+            "title": "Journey",
+            "type": "string"
+          },
+          "layout_shift": {
+            "maximum": 100.0,
+            "minimum": 0.0,
+            "title": "Layout Shift",
+            "type": "number"
+          },
+          "long_task_ms": {
+            "maximum": 600000.0,
+            "minimum": 0.0,
+            "title": "Long Task Ms",
+            "type": "number"
+          },
+          "long_tasks": {
+            "maximum": 10000.0,
+            "minimum": 0.0,
+            "title": "Long Tasks",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "journey",
+          "duration_ms",
+          "long_tasks",
+          "long_task_ms",
+          "layout_shift"
+        ],
+        "title": "WebJourneySampleIn",
+        "type": "object"
+      },
+      "WebJourneySamplesIn": {
+        "additionalProperties": false,
+        "properties": {
+          "samples": {
+            "items": {
+              "$ref": "#/components/schemas/WebJourneySampleIn"
+            },
+            "maxItems": 20,
+            "minItems": 1,
+            "title": "Samples",
+            "type": "array"
+          }
+        },
+        "required": [
+          "samples"
+        ],
+        "title": "WebJourneySamplesIn",
+        "type": "object"
+      },
       "WebhookCreate": {
         "properties": {
           "events": {
@@ -26077,7 +27571,7 @@
     },
     "/admin/data-packages/{package_id}": {
       "get": {
-        "description": "ONE package, end to end \u2014 what is in it, who can use it, who has it.\n\nThe package is the unit an analyst actually receives, and until this page\nexisted it was the one object in the Data section with no home: its\ncomposition was edited inside the package-grouped layout on /admin/tables,\nits sharing on /admin/data-packages, and the card's own drilldown left the\nadmin area entirely for the analyst-facing /catalog/p/<slug>. Three places,\nnone of them about the package.\n\nEverything here rides EXISTING repositories and endpoints \u2014 the page adds\nno repo method, so there is no DuckDB\u2194Postgres parity sibling to write\n(CLAUDE.md). Composition writes through ``/api/admin/data-packages/{id}\n/tables``; sharing writes the same ``/api/admin/grants`` rows a group's\nAccess tab does, so the two ends of one relationship can never disagree.\n\nThe delivery read-out is the part the product could not draw anywhere:\na grant is a PERMISSION, and the data only lands once `agnes pull` runs.\n``users.last_pull_at`` (stamped by app/api/sync.py on every human pull) is\nwhat turns \"shared with 14 people\" into \"11 of them actually have it\".",
+        "description": "ONE package, end to end \u2014 what is in it, who can use it, who has it.\n\nThe package is the unit an analyst actually receives, and until this page\nexisted it was the one object in the Data section with no home: its\ncomposition was edited inside the package-grouped layout on /admin/tables,\nits sharing on /admin/data-packages, and the card's own drilldown left the\nadmin area entirely for the analyst-facing /catalog/p/<slug>. Three places,\nnone of them about the package.\n\nEverything here rides EXISTING repositories and endpoints \u2014 the page adds\nno repo method, so there is no DuckDB\u2194Postgres parity sibling to write\n(CLAUDE.md). Composition writes through ``/api/admin/data-packages/{id}\n/tables``; sharing writes the same ``/api/admin/grants`` rows a group's\nAccess tab does, so the two ends of one relationship can never disagree.\n\nThe delivery read-out is the part the product could not draw anywhere:\na grant is a PERMISSION, and the data only lands once `agnes pull` runs.\n``users.last_pull_at`` (stamped by app/api/sync.py on every human pull) is\nwhat turns \"shared with 14 people\" into \"11 of them actually have it\".\n\nThe computation itself lives in\n`app.services.package_overview.build_package_overview` \u2014 the same\nfunction `GET /api/admin/data-packages/{pkg_id}/overview` calls \u2014 so the\ntwo surfaces can never drift. This handler only resolves the query\nstring, 404s on a missing package, and maps the typed result back onto\nthe template's existing context keys (`pkg`, `preview_ctx`, `group_ctx`,\n\u2026) so the Jinja template itself needed no change.",
         "operationId": "admin_package_detail_admin_data_packages__package_id__get",
         "parameters": [
           {
@@ -32259,6 +33753,62 @@
         ]
       }
     },
+    "/api/admin/data-packages/overview": {
+      "get": {
+        "description": "Typed read model for the admin index \u2014 every Data Package and Memory\nDomain with its sharing, plus the distributable tables no package carries.\nThe exact computation /admin/data-packages renders, as JSON.\n\nDeclared ahead of ``GET /{pkg_id}`` so the literal segment is never read\nas a package id.",
+        "operationId": "get_data_packages_overview_api_admin_data_packages_overview_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DataPackagesOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Data Packages Overview",
+        "tags": [
+          "data-packages"
+        ]
+      }
+    },
     "/api/admin/data-packages/{pkg_id}": {
       "delete": {
         "description": "v54: soft delete \u2014 sets ``deleted_at`` instead of hard-removing the\nrow, so the junction (``data_package_tables``) + any resource_grants\nsurvive intact for the undo flow (POST /restore). Hard delete is\navailable via ``repo.hard_delete`` but not currently exposed.",
@@ -32444,6 +33994,119 @@
           }
         },
         "summary": "Update Data Package",
+        "tags": [
+          "data-packages"
+        ]
+      }
+    },
+    "/api/admin/data-packages/{pkg_id}/overview": {
+      "get": {
+        "description": "Typed read model for ONE package \u2014 the exact computation\n/admin/data-packages/{pkg_id} renders, as JSON.\n\nDeclared ahead of ``GET /{pkg_id}`` so the more specific path always\nwins; FastAPI's own routing already only matches a single unslashed\nsegment against ``{pkg_id}``, but a suffix route stays above its\nsingle-segment sibling as the readable, order-independent choice.",
+        "operationId": "get_data_package_overview_api_admin_data_packages__pkg_id__overview_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "pkg_id",
+            "required": true,
+            "schema": {
+              "title": "Pkg Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "from",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "From"
+            }
+          },
+          {
+            "in": "query",
+            "name": "user",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "User"
+            }
+          },
+          {
+            "in": "query",
+            "name": "group",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Group"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PackageOverview"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Data Package Overview",
         "tags": [
           "data-packages"
         ]
@@ -40150,6 +41813,297 @@
         ]
       }
     },
+    "/api/admin/processes/restart": {
+      "post": {
+        "description": "Ask every process serving ``target`` to restart itself.\n\nAnswers at once; each targeted process restarts within about ten\nseconds (the scheduler within one tick) through its normal graceful\nshutdown. ``429 restart_cooldown`` when the same target was requested in\nthe last two minutes.",
+        "operationId": "request_restart_api_admin_processes_restart_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RestartBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestartCreated"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Request Restart",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/processes/restart-signal": {
+      "get": {
+        "description": "The scheduler's poll: the newest request for ``target`` after\n``after`` (its baseline), plus the newest id overall for a first\nbaseline.",
+        "operationId": "restart_signal_api_admin_processes_restart_signal_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "target",
+            "required": true,
+            "schema": {
+              "enum": [
+                "scheduler",
+                "worker",
+                "api",
+                "gateway"
+              ],
+              "title": "Target",
+              "type": "string"
+            }
+          },
+          {
+            "in": "query",
+            "name": "after",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "After",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestartSignal"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Restart Signal",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/processes/restarts": {
+      "get": {
+        "description": "Recent restart requests with each process's answer, newest first.",
+        "operationId": "list_restarts_api_admin_processes_restarts_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RestartList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Restarts",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
+    "/api/admin/processes/restarts/{request_id}/ack": {
+      "post": {
+        "description": "Record a process's answer to a request (used by the scheduler, which\nhas no database connection of its own).",
+        "operationId": "ack_restart_api_admin_processes_restarts__request_id__ack_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "request_id",
+            "required": true,
+            "schema": {
+              "title": "Request Id",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AckBody"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AckResult"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ack Restart",
+        "tags": [
+          "admin"
+        ]
+      }
+    },
     "/api/admin/prompts/iwt-files": {
       "get": {
         "description": "Repo-root-relative bindable file list from the synced IWT clone, for the\nbind-git picker (#622 Slice 3). Returns ``files == []`` (200, not 404) when\nIWT is unconfigured \u2014 the UI disables git mode in that case. Every path\nreturned is a valid ``bind-git`` input (load-bearing invariant). One\nendpoint for both cards: the file set is the same repo; the front-end\npre-selects ``suggested[kind]`` per card.\n\nAdmin-web-only (no analyst CLI/MCP analogue) \u2192 EXEMPT in the triple-surface\ngate, alongside the other ``/api/admin/prompts/*`` routes.",
@@ -42584,7 +44538,7 @@
     },
     "/api/admin/run-retention-prune": {
       "post": {
-        "description": "Trigger the opt-in retention sweep for ``sync_history``,\n``llm_usage``, ``agent_scope_snapshots``, and ``llm_calls``.\n\nWraps :func:`src.audit_retention.run_retention_sweep`. The scheduler\nservice hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as\n``run-audit-prune``); admins can also run it on demand.\n\nEvery trail's window comes from ``retention.<trail>_days`` in\n``instance.yaml`` and defaults to 0 (keep forever) \u2014 nothing is pruned\nuntil an admin explicitly sets a window. ``audit_log`` has its own\nstandalone job (``run-audit-prune`` above, unchanged); ``usage_events``\nkeeps its own standalone job (``POST /api/admin/usage/prune``) \u2014 see\n``src/audit_retention.py``'s module docstring for why those two aren't\nfolded into this sweep. ``llm_calls`` is Postgres-only (the LLM\nobservability ledger, design 2026-09-08); its pruner reports nothing\npruned on a DuckDB-backed instance rather than raising.",
+        "description": "Trigger the opt-in retention sweep for ``sync_history``,\n``llm_usage``, ``agent_scope_snapshots``, ``llm_calls``, and\n``web_journeys``.\n\nWraps :func:`src.audit_retention.run_retention_sweep`. The scheduler\nservice hits this endpoint daily (under ``SCHEDULER_API_TOKEN``, same as\n``run-audit-prune``); admins can also run it on demand.\n\nEvery trail's window comes from ``retention.<trail>_days`` in\n``instance.yaml``. It defaults to 0 (keep forever) \u2014 nothing is pruned\nuntil an admin explicitly sets a window \u2014 except ``web_journeys``, which\ndefaults to 90 days: its rows hold only timings, never content or a\nuser id, so a bounded default is the safer one. ``audit_log`` has its own\nstandalone job (``run-audit-prune`` above, unchanged); ``usage_events``\nkeeps its own standalone job (``POST /api/admin/usage/prune``) \u2014 see\n``src/audit_retention.py``'s module docstring for why those two aren't\nfolded into this sweep. ``llm_calls`` is Postgres-only (the LLM\nobservability ledger, design 2026-09-08); its pruner reports nothing\npruned on a DuckDB-backed instance rather than raising.",
         "operationId": "run_retention_prune_api_admin_run_retention_prune_post",
         "parameters": [
           {
@@ -54488,6 +56442,72 @@
         ]
       }
     },
+    "/api/admin/telemetry/web-journeys": {
+      "get": {
+        "description": "Aggregated p50/p75/p95 (plus mean long-task count, p95 long-task time,\nand p75 layout shift) per client-measured web-chat journey \u2014 the server\nside of #2951 phase 1. No per-caller row is ever readable here, only the\nper-journey aggregate the repository computes. Postgres-backed instances\nonly (typed 501 otherwise, since the repo dependency above is resolved\nbefore ``window`` is even validated).",
+        "operationId": "web_journeys_api_admin_telemetry_web_journeys_get",
+        "parameters": [
+          {
+            "description": "1d|7d|30d",
+            "in": "query",
+            "name": "window",
+            "required": false,
+            "schema": {
+              "default": "7d",
+              "description": "1d|7d|30d",
+              "title": "Window",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {}
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Web Journeys",
+        "tags": [
+          "admin-telemetry"
+        ]
+      }
+    },
     "/api/admin/upgrade-freeze": {
       "delete": {
         "description": "Lift the freeze immediately (idempotent). 204 per the API design\nrules \u2014 the post-delete state is a GET away and always \"no freeze\".",
@@ -57820,9 +59840,18 @@
     },
     "/api/artifacts/{artifact_id}/embed-codes": {
       "post": {
-        "description": "One-time codes that let the compare modal frame ``/v/{n}/embed``.\n\nThe modal lives on this origin and frames the READER host. A browser does\nnot send the reader host's ``pub_session`` cookie into a frame whose\ntop-level page is another site, so without this an instance-only artifact\ncould only ever show the embed gate there. Each code is:\n\n* single-use (the reader host redeems it with a get-and-delete),\n* alive for ``EMBED_CODE_TTL_SECONDS`` (120 s),\n* bound to this artifact, ONE version, the caller and the reader host,\n  and read-only (the embed has no menu, no data token, no write route);\n* stored hashed (``embed_code_key``) and never logged.\n\nThe reader host re-checks the caller's CURRENT access and that the\nartifact is not trashed when the code is spent, so a code outlives\nneither a revoked grant nor the bin. Each code is also bound to the\ncredential that minted it, its issue time and the view-as mode\n(``origin_binding``): a logout, a deactivation or a view-as change before\nit is spent leaves it opening nothing. Only a live version is codeable;\nanything else answers ``404 version_not_found``, like an unknown number.\nA UI helper only: an agent or a script reads a version through\n``/versions/{n}`` or the reader host with its own credentials.",
+        "description": "One-time codes that let this origin frame ``/v/{n}/embed``.\n\nThe compare modal and the companion page live on this origin and frame\nthe READER host. A browser does not send the reader host's\n``pub_session`` cookie into a frame whose top-level page is another\nsite, so without this an instance-only artifact could only ever show the\nembed gate there. Each code is:\n\n* single-use (the reader host redeems it with a get-and-delete),\n* alive for ``EMBED_CODE_TTL_SECONDS`` (120 s),\n* bound to this artifact, ONE version, the caller, the reader host and\n  its ``purpose``, and read-only (no menu, no write route; a data token\n  only in ask mode, and a read-only one);\n* stored hashed (``embed_code_key``) and never logged.\n\n``purpose`` is ``embed`` (the compare modal's read-only preview, the\ndefault) or ``ask``: the companion page's frame, which the reader host\nrenders with the reading page's live-data tail and the selection helper\n\u2014 see ``version_embed``. An ``ask`` code names exactly one version and\npasses ``_ask_embed_allowed`` (``409 artifact_chat_disabled`` otherwise).\n\nThe reader host re-checks the caller's CURRENT access and that the\nartifact is not trashed when the code is spent, so a code outlives\nneither a revoked grant nor the bin. Each code is also bound to the\ncredential that minted it, its issue time and the view-as mode\n(``origin_binding``): a logout, a deactivation or a view-as change before\nit is spent leaves it opening nothing. Only a live version is codeable;\nanything else answers ``404 version_not_found``, like an unknown number.\nA UI helper only: an agent or a script reads a version through\n``/versions/{n}`` or the reader host with its own credentials.\n\n``artifact_id`` is the internal id for ``embed``; for ``ask`` it may also\nbe the current share id (``_embed_read_ctx``).",
         "operationId": "mint_embed_codes_api_artifacts__artifact_id__embed_codes_post",
         "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -60492,6 +62521,25 @@
             }
           },
           {
+            "description": "With profile=artifact-companion: the bound artifact version the conversation is about",
+            "in": "query",
+            "name": "version",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "minimum": 1,
+                  "type": "integer"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "With profile=artifact-companion: the bound artifact version the conversation is about",
+              "title": "Version"
+            }
+          },
+          {
             "in": "header",
             "name": "authorization",
             "required": false,
@@ -61762,6 +63810,71 @@
           }
         },
         "summary": "Memory Next Actions",
+        "tags": [
+          "chat"
+        ]
+      }
+    },
+    "/api/chat/sessions/{chat_id}/open-in-full-chat": {
+      "post": {
+        "description": "Copy an ``artifact-companion`` conversation into a NEW full-policy\n``artifact-discuss`` session on the same artifact (Ask Agnes phase 2,\nspec \u00a711 P3): the whole transcript, verbatim, so the reader carries on\nin ``/chat`` with every tool their own chat has. The companion session\nitself is never upgraded in place \u2014 it stays what it is, bound to its\nversion, and the page can keep using it.\n\nOwner-only, and only while the companion's binding still validates\n(``validate_binding`` \u2014 the same 404/409 every companion turn answers),\nso a reader who lost the artifact, or whose artifact's chat was turned\noff, cannot use the copy as a way around the gate. The new session is\ncreated exactly as ``POST /api/chat/sessions`` creates a\n``{profile: \"artifact-discuss\", profile_context: {artifact_id}}``\nsession \u2014 the discuss context rendered as the caller (its own 404),\nthe reader's DEFAULT agent, the web surface \u2014 and then filled from the\ncompanion's rows: role, content, parts/tool calls, model and sender;\ntoken counts are NOT copied (they were spent on the companion and would\ncount against the new session's budget twice). Its sandbox sees the\nhistory through the ordinary restore context when it first spawns.\n\nPostgres-only (a companion is): the frozen DuckDB app-state backend\nanswers the typed 501.",
+        "operationId": "open_in_full_chat_api_chat_sessions__chat_id__open_in_full_chat_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "chat_id",
+            "required": true,
+            "schema": {
+              "title": "Chat Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "201": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OpenInFullChatResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Open In Full Chat",
         "tags": [
           "chat"
         ]
@@ -66330,6 +68443,157 @@
         "summary": "Delete Bundle Version",
         "tags": [
           "design-systems"
+        ]
+      }
+    },
+    "/api/documentation": {
+      "get": {
+        "description": "The documentation pages on this instance, in index order \u2014 or, with\n``q``, ranked by how well they match.",
+        "operationId": "list_documentation_api_documentation_get",
+        "parameters": [
+          {
+            "description": "Search terms; omit to list every page",
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "Search terms; omit to list every page",
+              "title": "Q"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 50,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentationList"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "List Documentation",
+        "tags": [
+          "documentation"
+        ]
+      }
+    },
+    "/api/documentation/{slug}": {
+      "get": {
+        "description": "One page as Markdown.",
+        "operationId": "get_documentation_page_api_documentation__slug__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DocumentationPage"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Get Documentation Page",
+        "tags": [
+          "documentation"
         ]
       }
     },
@@ -81301,6 +83565,65 @@
         ]
       }
     },
+    "/api/telemetry/web-journeys": {
+      "post": {
+        "description": "Store a batch of client-measured journey samples.\n\nA restricted principal (co-session / agent-session) is refused like every\nother chat-adjacent write \u2014 there is no per-caller meaning to a journey\ntiming anyway, but the guard is cheap and consistent. The kill switch\n(``features.web_journey_metrics``) makes this a no-op 204 rather than a\n404/403: the ``/chat`` page only stamps the client instrumentation on\nwhen the switch is on, but a tab that loaded before an admin flipped it\noff may still have one in-flight request, and that request must not\nerror just because the flag changed mid-session.",
+        "operationId": "ingest_web_journeys_api_telemetry_web_journeys_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/WebJourneySamplesIn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "204": {
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Ingest Web Journeys",
+        "tags": [
+          "telemetry"
+        ]
+      }
+    },
     "/api/upload/artifacts": {
       "post": {
         "description": "Upload an artifact (HTML report, PNG chart, etc.).",
@@ -87168,6 +89491,83 @@
         ]
       }
     },
+    "/artifacts/{artifact_id}/ask": {
+      "get": {
+        "description": "`/artifacts/{ref}/ask` \u2014 the \"Ask Agnes\" companion page (design\nspec 2026-09-27 \u00a75.7): the artifact framed on the left, a companion chat\ngrounded in it docked on the right.\n\n``ref`` is the artifact's internal id or its share id, resolved and\ngated exactly as \"Discuss in Agnes\" is (``resolve_agent_artifact`` +\n``agent_read_level``): a grant, or \u2014 by the CURRENT share id only \u2014 a\npublic link a signed-in person may open on the reader host, so a rotated\nlink cuts the companion off with the link. Unreadable is the ordinary\n404 page, never a 403 (the existence non-leak every artifact surface\nkeeps). Readable but not askable \u2014 the instance switch off, the artifact\nnot opted in, or a caller who may not start a chat (a restricted\nprincipal, a user without the chat grant) \u2014 renders a plain refusal\nwith the way back, never the chat.",
+        "operationId": "artifact_ask_page_artifacts__artifact_id__ask_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "artifact_id",
+            "required": true,
+            "schema": {
+              "title": "Artifact Id",
+              "type": "string"
+            }
+          },
+          {
+            "description": "A published version to ask about (default: the head)",
+            "in": "query",
+            "name": "v",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "description": "A published version to ask about (default: the head)",
+              "title": "V"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Artifact Ask Page",
+        "tags": [
+          "web"
+        ]
+      }
+    },
     "/auth/admin/tokens": {
       "get": {
         "operationId": "admin_list_tokens_auth_admin_tokens_get",
@@ -89581,6 +91981,72 @@
         ]
       }
     },
+    "/documentation": {
+      "get": {
+        "description": "The user guide shipped with this instance (``app/user_docs/``).\n\nAny authenticated user. Lists the pages whose feature is on here,\ngrouped by section; ``?q=`` searches them with the same ranking as\n``GET /api/documentation`` and ``agnes docs list TERM``. See\n``app/documentation.py`` for the page format and the per-instance rules.\nRegistered after ``/documentation/api`` so that page keeps its path.",
+        "operationId": "documentation_index_documentation_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "q",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Q"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Documentation Index",
+        "tags": [
+          "web"
+        ]
+      }
+    },
     "/documentation/api": {
       "get": {
         "description": "Render docs/api-reference.md as a logged-in HTML page.\n\nSame pattern and rationale as /marketplace/format-guide above: the\nMarkdown source lives in docs/ so it's readable on the GitHub mirror;\nthe web rendering is the in-product entry point (Admin menu \u2192\nDocumentation). Auth is ``get_current_user`` only \u2014 the audience is\n\"anyone scripting against the API\", which is broader than admins.\nFreshness is enforced by tests/test_api_docs_coverage.py, which fails\nCI when a public /api/* route is missing from the document.",
@@ -89626,6 +92092,65 @@
           }
         },
         "summary": "Documentation Api",
+        "tags": [
+          "web"
+        ]
+      }
+    },
+    "/documentation/{slug}": {
+      "get": {
+        "description": "One page of the user guide, rendered. 404 for an unknown slug or a\npage whose feature is switched off on this instance.",
+        "operationId": "documentation_page_documentation__slug__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Documentation Page",
         "tags": [
           "web"
         ]

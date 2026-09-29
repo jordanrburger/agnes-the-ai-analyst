@@ -469,3 +469,27 @@ def test_a_co_drivers_socket_closes_4512_on_the_drain(co_ws_app, fake_manager_on
             while True:
                 ws.receive_json()
     assert excinfo.value.code == 4512
+
+
+def test_ws_join_route_closes_4409_on_a_companion_refusal(co_ws_app, fake_manager_on_state):
+    """The join route seats through the same spawn/resume tree as attach;
+    a companion refusal there closes with the dedicated 4409 (after the
+    ``companion_access`` frame), never the generic 1011."""
+    from starlette.websockets import WebSocketDisconnect
+
+    from app.chat.artifact_companion import CompanionRefused
+
+    client, co_id, owner_tk, collab_tk, stranger_tk = co_ws_app
+
+    async def _refused(*args, **kwargs):
+        raise CompanionRefused("artifact_not_found", 404)
+
+    fake = fake_manager_on_state(send_user_message=_refused)
+    fake.add_sink = _refused
+    ws_url = _joiner_ws(client, co_id, collab_tk)
+    with pytest.raises(WebSocketDisconnect) as excinfo:
+        with client.websocket_connect(ws_url) as ws:
+            frame = ws.receive_json()
+            assert frame["type"] == "error" and frame["kind"] == "companion_access"
+            ws.receive_json()
+    assert excinfo.value.code == 4409

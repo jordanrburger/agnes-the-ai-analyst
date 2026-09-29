@@ -23,7 +23,13 @@ import json
 import logging
 from typing import Any
 
-from app.chat.profiles import AGENT_BUILDER_SLUG, ARTIFACT_DISCUSS_SLUG, ChatProfile, get_profile
+from app.chat.profiles import (
+    AGENT_BUILDER_SLUG,
+    ARTIFACT_COMPANION_SLUG,
+    ARTIFACT_DISCUSS_SLUG,
+    ChatProfile,
+    get_profile,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -41,7 +47,7 @@ SUBJECT_TITLE_MAX = 120
 
 
 def profile_takes_context(profile: str) -> bool:
-    return profile in (AGENT_BUILDER_SLUG, ARTIFACT_DISCUSS_SLUG)
+    return profile in (AGENT_BUILDER_SLUG, ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG)
 
 
 def profile_context_revalidates_access(profile: str) -> bool:
@@ -56,8 +62,13 @@ def profile_context_revalidates_access(profile: str) -> bool:
     here is always re-rendered at resolve time via the rebuild path (which
     re-checks access as the owner), never served from a cache — on a failed
     re-check (404 no access) the session falls back to the persona alone,
-    same as any other unrenderable context."""
-    return profile == ARTIFACT_DISCUSS_SLUG
+    same as any other unrenderable context.
+
+    ``artifact-companion`` answers True for the same reason and goes one
+    step further: it is never rendered from a cached string at all — its
+    persisted binding (``chat_sessions.profile_context``) is re-validated
+    on every resolve (``app/chat/artifact_companion.py``)."""
+    return profile in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG)
 
 
 def profile_requires_context(profile: str) -> bool:
@@ -74,8 +85,13 @@ def profile_requires_context(profile: str) -> bool:
     are independent: this one is about whether the PERSONA reads sensibly
     without the context, that one is about whether a CACHED context may be
     reused. Checked by :func:`resolve_session_profile` after every rebuild
-    attempt (fresh, cached, or hinted)."""
-    return profile == ARTIFACT_DISCUSS_SLUG
+    attempt (fresh, cached, or hinted).
+
+    ``artifact-companion`` answers True too, but its failure outcome is NOT
+    the plain-chat fallback: a companion whose binding cannot be honoured
+    is refused outright (``CompanionRefused``), on every provider — see
+    :func:`resolve_session_profile`."""
+    return profile in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG)
 
 
 def profile_subject_is_exclusive(profile: str) -> bool:
@@ -100,6 +116,11 @@ def profile_context_from_subject(profile: str, subject: str) -> dict[str, Any]:
         return {"agent_id": subject}
     if profile == ARTIFACT_DISCUSS_SLUG:
         return {"artifact_id": subject}
+    # The companion is deliberately absent: its context is the PERSISTED
+    # binding (version + pin), never something rebuilt from the bare
+    # subject — rebuilding would re-resolve "latest" and re-read the pin,
+    # exactly what B8 forbids. `resolve_session_profile` routes it to
+    # `app.chat.artifact_companion.resolve_companion` instead.
     return {}
 
 
@@ -116,7 +137,7 @@ def profile_subject_id(profile: str, context: dict[str, Any] | None) -> str | No
     if profile == AGENT_BUILDER_SLUG:
         agent_id = context.get("agent_id")
         return str(agent_id) if agent_id else None
-    if profile == ARTIFACT_DISCUSS_SLUG:
+    if profile in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG):
         artifact_id = context.get("artifact_id")
         return str(artifact_id) if artifact_id else None
     return None
@@ -132,6 +153,8 @@ def render_profile_context(profile: str, context: dict[str, Any], user: dict[str
         return engine_context(context, user)
     if profile == ARTIFACT_DISCUSS_SLUG:
         return _artifact_discuss_context(context, user)
+    if profile == ARTIFACT_COMPANION_SLUG:
+        return _artifact_companion_context(context, user)
     raise ValueError(f"profile {profile!r} takes no context")
 
 
@@ -187,6 +210,23 @@ def _artifact_discuss_context(context: dict[str, Any], user: dict[str, Any]) -> 
         f"(head version {pub.get('head_version')}). Start by reading it with "
         "artifact_read."
     )
+
+
+def _artifact_companion_context(context: dict[str, Any], user: dict[str, Any]) -> str:
+    """The companion's session-context text, validated as the caller —
+    kept for symmetry with the other context-taking profiles (a ``400`` /
+    ``404`` / ``409`` at creation). The session route itself uses
+    :func:`app.chat.artifact_companion.resolve_for_creation` directly,
+    because it also needs the binding to store."""
+    from app.chat.artifact_companion import CompanionRefused, resolve_for_creation
+
+    try:
+        resolution = resolve_for_creation(context, user)
+    except CompanionRefused as refused:
+        raise refused.http() from refused
+    from app.chat.artifact_companion import _session_context
+
+    return _session_context(resolution.binding)
 
 
 # ---------------------------------------------------------------------------
@@ -296,11 +336,23 @@ def resolve_session_profile(
     profile at all.
     """
     chat_id = getattr(session, "id", None)
+    # A companion is decided by the ROW alone (B6/B8): its persisted binding
+    # is authoritative over every hint and KV copy, and its failure is a
+    # typed refusal, never None. Checked before the hints so a stale hint
+    # naming another profile cannot turn a companion into something else,
+    # and a hint naming the companion for a row that is not one is refused.
+    row_profile: Any = getattr(session, "profile", None)
+    if row_profile == ARTIFACT_COMPANION_SLUG or slug == ARTIFACT_COMPANION_SLUG:
+        from app.chat.artifact_companion import CompanionRefused, resolve_companion
+
+        if row_profile != ARTIFACT_COMPANION_SLUG:
+            raise CompanionRefused("companion_context_missing")
+        return resolve_companion(session, owner)[0]
     if not slug and chat_id:
         slug, shared_ctx = recall_shared_profile(str(chat_id))
         context = context or shared_ctx
     if not slug:
-        slug = getattr(session, "profile", None)
+        slug = row_profile
     profile = get_profile(slug) if slug else None
     if profile is None:
         return None
@@ -319,10 +371,14 @@ def resolve_session_profile(
 # ---------------------------------------------------------------------------
 
 
-def profile_subject_summary(profile: str | None, subject: str | None, user: Any) -> dict[str, Any] | None:
-    """What the web chat shows above a profiled conversation — today only an
-    ``artifact-discuss`` session's "Discussing: <title> (vN)" line:
-    ``{"kind": "artifact", "title", "version", "url"}``, or ``None``.
+def profile_subject_summary(
+    profile: str | None, subject: str | None, user: Any, *, version: int | None = None
+) -> dict[str, Any] | None:
+    """What the web chat shows above a profiled conversation — an
+    ``artifact-discuss`` or ``artifact-companion`` session's "Discussing:
+    <title> (vN)" line: ``{"kind": "artifact", "title", "version", "url"}``,
+    or ``None``. ``version`` is the companion's PINNED version (the caller
+    has it from the binding); the discuss line shows the head.
 
     Resolved as ``user`` under the SAME rule the discuss context and the agent
     read routes use (``resolve_agent_artifact`` + ``agent_read_level``), so a
@@ -332,7 +388,7 @@ def profile_subject_summary(profile: str | None, subject: str | None, user: Any)
     text only), truncated to :data:`SUBJECT_TITLE_MAX`, and never into a
     prompt. Cosmetic, so it never raises.
     """
-    if profile != ARTIFACT_DISCUSS_SLUG or not subject:
+    if profile not in (ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG) or not subject:
         return None
     try:
         from app.artifacts.access import agent_read_level, at_least, resolve_agent_artifact
@@ -352,7 +408,7 @@ def profile_subject_summary(profile: str | None, subject: str | None, user: Any)
         return {
             "kind": "artifact",
             "title": title,
-            "version": pub.get("head_version"),
+            "version": version if version is not None else pub.get("head_version"),
             "url": reader_urls_for(pub, artifacts_config()).get("url"),
         }
     except Exception:

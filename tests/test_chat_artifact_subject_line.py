@@ -77,7 +77,7 @@ def test_leaving_a_conversation_clears_the_line():
     src = _chat()
     for fn in ("_clearInaccessibleRestore",):
         assert "_syncSubjectLine(null)" in _fn(fn)
-    delete_body = _slice(src, "async function deleteSession(", "\n}\n")
+    delete_body = _slice(src, "async function archiveSession(", "\n}\n")
     assert "_syncSubjectLine(null)" in delete_body
 
 
