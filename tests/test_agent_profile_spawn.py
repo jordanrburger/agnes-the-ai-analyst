@@ -121,7 +121,7 @@ def test_build_profile_appends_period_bound_rails(monkeypatch):
     to guessing an open period's upper bound."""
     monkeypatch.delenv("AGNES_FACTS_ENABLED", raising=False)
     row = _agent_row(system_prompt="You write poems.")
-    md = agent_profile.build_profile(row).claude_md
+    md = agent_profile.build_profile(row, surface=Surface.WEB).claude_md
     assert agent_profile.PERIOD_BOUND_RAILS in md
     assert "## Open periods default to today" in md
     assert "bound the upper end of the date range to today's actual date" in agent_profile.PERIOD_BOUND_RAILS
@@ -134,7 +134,7 @@ def test_period_bound_rails_are_not_feature_gated(monkeypatch):
     guessing an open period's bound without stating it is the honest answer."""
     monkeypatch.setenv("AGNES_FACTS_ENABLED", "0")
     row = _agent_row(system_prompt="You write poems.")
-    assert agent_profile.PERIOD_BOUND_RAILS in agent_profile.build_profile(row).claude_md
+    assert agent_profile.PERIOD_BOUND_RAILS in agent_profile.build_profile(row, surface=Surface.WEB).claude_md
 
 
 def test_workspace_prompt_also_settles_the_spelling_convention():
