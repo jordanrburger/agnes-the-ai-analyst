@@ -318,6 +318,10 @@
 .act-run-sum {
     min-width: 0;
     line-height: 1.5;
+    /* The table cell around the history is nowrap; a run's own words must
+       wrap inside their column, or they ran under the actions beside them. */
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 .act-run-link {
     font-size: 12.5px;
@@ -369,6 +373,29 @@
     .act-run {
         grid-template-columns: 1fr auto;
         row-gap: 4px;
+    }
+    /* The table scrolls sideways here (it is wider than a phone), and the
+       opened history spanned the whole scrolled width: its time, the end of
+       every message and its actions sat past the visible edge. It is pinned
+       to what the reader can see instead — the width of the scroll box. */
+    .act-table-wrap { container-type: inline-size; }
+    .act-runs-inner {
+        position: sticky;
+        left: 0;
+        box-sizing: border-box;
+        /* Clear of the wrap's scroll-cue fades too (style-custom.css sets
+           them only while that side is cut off), so no word sits under one. */
+        width: calc(100cqw - 16px - var(--dtw-fade-left, 0px) - var(--dtw-fade-right, 0px));
+        margin-left: calc(12px + var(--dtw-fade-left, 0px));
+    }
+    /* The run's own words use the whole width, not half of it. */
+    .act-run-sum { grid-column: 1 / -1; }
+    /* The actions get their own line: beside the text they were pushed past
+       the screen's edge, out of reach. */
+    .act-run-tail {
+        grid-column: 1 / -1;
+        flex-wrap: wrap;
+        white-space: normal;
     }
     .act-run--head {
         display: none;

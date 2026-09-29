@@ -143,13 +143,18 @@
       edit.textContent = "Edit the prompt →";
       edit.title = "Nothing can answer this run now. Put the answer in the schedule’s prompt, so the next run doesn’t need to ask.";
       tail.appendChild(edit);
-    } else if (fix && fix.kind !== "conversation" && fix.kind !== "agent") {
+    } else if (run.asks_owner && fix && fix.kind !== "conversation" && fix.kind !== "agent") {
+      // Only while the run still asks: once a later run succeeded (or someone
+      // dismissed it) "Try again" beside "Cleared by a later run" offered to
+      // redo what had already worked.
       if (fix.kind === "retry") {
         var again = document.createElement("button");
         again.type = "button";
         again.className = "act-fix act-fix--retry";
-        again.textContent = fix.label;
-        again.title = "Run it once now. The next scheduled run is not moved.";
+        // The verb alone, as on the Needs-you card: the reason is this row's
+        // own text, one column to the left.
+        again.textContent = fix.label.split(" — ")[0];
+        again.title = fix.label + ". Runs it once now; the next scheduled run is not moved.";
         again.addEventListener("click", function () {
           var row = document.querySelector('.act-row[data-schedule-id="' + run.trigger_ref + '"]');
           if (row) runNow(row);
@@ -159,7 +164,8 @@
         var go = document.createElement("a");
         go.className = "act-fix";
         go.href = fix.href;
-        go.textContent = fix.label + " →";
+        go.textContent = fix.label.split(" — ")[0] + " →";
+        go.title = fix.label;
         tail.appendChild(go);
       } else {
         tail.appendChild(cell("act-fix act-fix--note", fix.label));
