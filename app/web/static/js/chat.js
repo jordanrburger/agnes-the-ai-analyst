@@ -366,9 +366,15 @@ const _SVG_FENCE_LANGS = new Set(["svg", "xml", "html"]);
 // tripled with each two more.
 // A root start tag: `<svg` then whitespace, `/` or `>` — not `<svg-chart`.
 const _SVG_ROOT_RE = /^<svg[\s/>]/i;
-// An end tag the way HTML reads one: the name, then anything up to `>`.
-// Sticky, so each try is anchored where the scan stands.
-const _SVG_CLOSE_RE = /<\/svg(?=[\s/>])[^>]*>/iy;
+// An end tag for `svg` as HTML sees one: the name, then whitespace, `/` or
+// `>`. Only the XML spelling — optional whitespace, then `>` — ends a chart;
+// any other (junk or quoted attributes, `/>`, a bracket still streaming in)
+// ends the scan with no document, so every mistake lands on the "shows as
+// code" side. Sticky, so each try is anchored where the scan stands, and a
+// failed one costs only the whitespace it read: the scan stops right there,
+// never re-reads the rest of the fence for the next candidate.
+const _SVG_END_TAG_RE = /<\/svg[\s/>]/iy;
+const _SVG_CLOSE_RE = /<\/svg\s*>/iy;
 const _SVG_COMMENT_END_RE = /--!?>/g;
 
 /** Whether `text` has the ASCII `prefix` at `at`, ignoring case. Compares a
@@ -406,7 +412,8 @@ function _svgSkipMarkup(text, lt) {
 }
 
 /** Index just past the first </svg> in `text` at or after `from` that is not
- *  inside skipped markup, or -1. One pass over the `<`s. */
+ *  inside skipped markup, or -1 — also when that first end tag is not spelt
+ *  `</svg>` / `</svg >`. One pass over the `<`s. */
 function _svgEndTagEnd(text, from) {
   let at = from;
   for (;;) {
@@ -418,8 +425,11 @@ function _svgEndTagEnd(text, from) {
       at = skipped;
       continue;
     }
-    _SVG_CLOSE_RE.lastIndex = lt;
-    if (_SVG_CLOSE_RE.test(text)) return _SVG_CLOSE_RE.lastIndex;
+    _SVG_END_TAG_RE.lastIndex = lt;
+    if (_SVG_END_TAG_RE.test(text)) {
+      _SVG_CLOSE_RE.lastIndex = lt;
+      return _SVG_CLOSE_RE.test(text) ? _SVG_CLOSE_RE.lastIndex : -1;
+    }
     at = lt + 1;
   }
 }

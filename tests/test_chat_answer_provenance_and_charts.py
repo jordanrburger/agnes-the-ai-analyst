@@ -1052,6 +1052,11 @@ def test_a_matplotlib_file_fenced_as_xml_renders_without_its_prolog():
             id="end-tag-with-junk-attribute",
         ),
         pytest.param('```svg\n<svg-chart viewBox="0 0 10 10"></svg>\n```\n', id="root-is-another-element"),
+        # Only the XML spelling of the root's end tag ends a chart. HTML would
+        # tokenize a quoted attribute here, but a chart never needs one, and
+        # declining it keeps every mistake on the "shows as code" side.
+        pytest.param('```svg\n<svg viewBox="0 0 10 10"><circle r="5"/></svg x=">">\n```\n', id="end-tag-quoted-bracket"),
+        pytest.param('```svg\n<svg viewBox="0 0 10 10"><circle r="5"/></svg x=">\n```\n', id="end-tag-open-quote"),
     ],
 )
 def test_a_fence_that_is_not_one_svg_document_stays_code(fence):
@@ -1070,6 +1075,25 @@ def test_a_run_of_comments_before_no_svg_is_rejected_in_linear_time():
     it, so this 60-comment fence would have frozen the tab for hours."""
     html = _render_answer("```svg\n" + "<!-- a -->" * 60 + "x\n```\n")
     assert html.startswith("<pre><code"), "comments with no document after them are code"
+
+
+def test_many_unfinished_end_tags_are_rejected_in_linear_time():
+    """Each unfinished ``</svg `` used to cost a scan to the end of the fence
+    (``[^>]*`` looking for a ``>`` that never comes), and the stream re-runs
+    the check on every tick. The first unfinished end tag now ends the scan.
+    Sized so the quadratic version blows the subprocess timeout (measured:
+    5.5 s at a quarter of this) while the linear one takes milliseconds."""
+    node = _node()
+    # Built inside node: at 1.2 MB the markdown would not fit on an argv.
+    script = (
+        f"const marked = require({json.dumps(str(MARKED_JS.resolve()))});\n"
+        + _svg_fence_helpers()
+        + '\nconst md = "```svg\\n<svg>" + "</svg ".repeat(200000) + "\\n```\\n";'
+        + "\nprocess.stdout.write(marked.parse(md, answerParseOptions()).slice(0, 40));\n"
+    )
+    out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, check=False, timeout=20)
+    assert out.returncode == 0, f"node failed:\n{out.stderr}"
+    assert out.stdout.startswith("<pre><code"), "an end tag with no closing bracket is not a document yet"
 
 
 def test_only_answers_render_svg_fences():
