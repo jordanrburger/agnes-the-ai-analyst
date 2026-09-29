@@ -57,6 +57,17 @@ _SKIP_SUBSTR = ("throw", "stream", "sse", "/events")
 # from `graph_repo()` (see src/repositories/graph_ingest_runs_pg.py) so it
 # needs its own exemption entry even though the reason reads similarly.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "GET /api/admin/processes/restarts": (
+        "process_restart_requests_repo() is PG-only (0174_process_restart_requests, spec "
+        "2026-09-29, A3 ratchet) -- DuckDB has no implementation to resolve; see "
+        "src/repositories/process_restart_requests_pg.py. A DuckDB instance is single-process "
+        "by construction and is restarted from the host."
+    ),
+    "GET /api/admin/processes/restart-signal": (
+        "same PG-only repo as /api/admin/processes/restarts above; the gate resolves before the "
+        "required `target` query parameter is validated, so DuckDB answers 501 where Postgres "
+        "answers 422 for the sweep's parameter-less call"
+    ),
     "GET /api/admin/telemetry/web-journeys": (
         "web_journeys_repo() is PG-only (0172_web_journey_samples, #2951, A3 ratchet) -- DuckDB "
         "has no implementation to resolve; see src/repositories/web_journeys_pg.py. A DuckDB "
