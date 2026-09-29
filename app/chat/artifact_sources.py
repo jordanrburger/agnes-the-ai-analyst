@@ -63,18 +63,34 @@ ROLE_DISCUSSED = "discussed"
 ROLE_READ = "read"
 _ROLE_ORDER = (ROLE_DISCUSSED, ROLE_NEW_VERSION, ROLE_COMMENTED, ROLE_READ)
 _WRITE_ROLES = frozenset({ROLE_NEW_VERSION, ROLE_COMMENTED})
+#: A USE role, never a strip role: a live-data query read the query's rows,
+#: not the document text, so it yields a query chip and no document chip
+#: (Devin on #3017 — a query-only turn claimed a content read it never
+#: made). In the strip it is ``read``, like a content read.
+ROLE_QUERIED = "queried"
+
+#: How many of the conversation's newest messages the strip ("Artifacts in
+#: this conversation") aggregates over, on BOTH paths: the reload
+#: (``_artifact_history`` in ``app/api/chat.py``) folds the newest
+#: ``ARTIFACTS_WINDOW`` rows including the turn just answered; the live
+#: path folds the newest ``ARTIFACTS_WINDOW - 1`` prior rows plus the frame
+#: (:func:`strip_prior_parts`), so the two agree on which rows are in
+#: (Devin on #3017: 500 prior + the new turn was 501, and a row touched only
+#: by the oldest prior message vanished on reload).
+ARTIFACTS_WINDOW = 500
 
 #: MCP tool (bare name under an accepted server) -> role. A read is a
-#: CONTENT read — the document text (``artifact_read``) or a live-data
-#: query's rows (``artifact_query``) — because that is what an answer is
-#: built from; a metadata read (``artifact_get``, ``artifact_data``) names an
-#: artifact without reading it and is neither a source nor a role (Devin on
-#: #3017). The two comment tools and the publish tool are the writes a chat
-#: can make. Everything else on the artifact surface (share, settings, list,
-#: tags, watches…) is nothing a reader of the transcript is told about here.
+#: CONTENT read — the document text (``artifact_read``, ``ROLE_READ``) or a
+#: live-data query's rows (``artifact_query``, ``ROLE_QUERIED``) — because
+#: that is what an answer is built from; a metadata read (``artifact_get``,
+#: ``artifact_data``) names an artifact without reading it and is neither a
+#: source nor a role (Devin on #3017). The two comment tools and the
+#: publish tool are the writes a chat can make. Everything else on the
+#: artifact surface (share, settings, list, tags, watches…) is nothing a
+#: reader of the transcript is told about here.
 _TOOL_ROLES: dict[str, str] = {
     "artifact_read": ROLE_READ,
-    "artifact_query": ROLE_READ,
+    "artifact_query": ROLE_QUERIED,
     "artifact_comment": ROLE_COMMENTED,
     "artifact_comment_reply": ROLE_COMMENTED,
     "artifact_update": ROLE_NEW_VERSION,
@@ -86,7 +102,7 @@ _TOOL_ROLES: dict[str, str] = {
 #: the subcommand (``_uses_from_cli``): ``comment --delete`` is no comment.
 _CLI_ROLES: dict[str, str] = {
     "read": ROLE_READ,
-    "query": ROLE_READ,
+    "query": ROLE_QUERIED,
     "comment": ROLE_COMMENTED,
     "update": ROLE_NEW_VERSION,
 }
@@ -269,6 +285,48 @@ def _option_value(argv: list[str], name: str) -> str | None:
     return None
 
 
+#: The value-taking options of the ``agnes artifact`` subcommands classified
+#: here. ``--opt value`` consumes the NEXT token; ``--opt=value`` is one.
+_CLI_VALUE_OPTIONS = frozenset(
+    {
+        "--version",
+        "--offset",
+        "--limit",
+        "--body",
+        "--thread",
+        "--quote",
+        "--title",
+        "--note",
+        "--base-version",
+        "--file",
+        "--markdown",
+        "--html",
+    }
+)
+
+
+def _cli_positionals(argv: list[str]) -> list[str]:
+    """The positional arguments of ``argv`` (everything after the
+    subcommand), walked by INDEX: a value-taking option consumes the token
+    after it, any other ``-``-prefixed token is a flag. Never by text —
+    removing an option's value by equality took the artifact id out of
+    ``read 2 --version 2`` and the query out of ``query shr_1 q --limit q``
+    (Devin on #3017)."""
+    out: list[str] = []
+    skip = False
+    for tok in argv:
+        if skip:
+            skip = False
+            continue
+        if tok in _CLI_VALUE_OPTIONS:
+            skip = True
+            continue
+        if tok.startswith("-"):
+            continue
+        out.append(tok)
+    return out
+
+
 def _cli_read_version(argv: list[str], result: Any) -> int | None:
     """The version a CLI read answered with: ``--version`` when the command
     named one; else the CLI's own ``Artifact: <title> (vN)`` header line
@@ -304,27 +362,7 @@ def _uses_from_cli(command: str, result: Any) -> list[ArtifactUse]:
     for argv in [invocation] if invocation else []:
         sub = argv[0]
         role = _CLI_ROLES.get(sub)
-        positionals = [t for t in argv[1:] if not t.startswith("-")]
-        # An option's value is a positional to the split above; drop the one
-        # that follows a value-taking option so `--version 2` does not read
-        # as an artifact ref. Only the options these subcommands take.
-        for opt in (
-            "--version",
-            "--offset",
-            "--limit",
-            "--body",
-            "--thread",
-            "--quote",
-            "--title",
-            "--note",
-            "--base-version",
-            "--file",
-            "--markdown",
-            "--html",
-        ):
-            val = _option_value(argv, opt)
-            if val is not None and val in positionals:
-                positionals.remove(val)
+        positionals = _cli_positionals(argv[1:])
         if role is None or not positionals:
             continue
         if sub == "comment" and "--delete" in argv:
@@ -421,6 +459,18 @@ def has_artifact_uses(parts: Any) -> bool:
     full walk only in the common case (no tool parts at all); exact either
     way."""
     return bool(artifact_uses(parts))
+
+
+def strip_prior_parts(newest_first: Iterable[Any]) -> list[Any]:
+    """The earlier assistant turns' ``parts`` the LIVE strip folds, oldest
+    first: those among the newest ``ARTIFACTS_WINDOW - 1`` of
+    ``newest_first`` (a ``list_recent_messages`` result, newest first) —
+    one fewer than the window, because the frame being stamped is the
+    window's last row, exactly as a reload will count it (Devin on #3017:
+    500 prior + the frame was 501, and an artifact touched only by the
+    oldest prior row was on the live strip and gone after a reload)."""
+    window = list(newest_first)[: ARTIFACTS_WINDOW - 1]
+    return [getattr(m, "parts", None) for m in reversed(window) if getattr(m, "role", None) == "assistant"]
 
 
 # ---------------------------------------------------------------------------
@@ -534,12 +584,14 @@ def attach_artifact_sources(
 ) -> dict[str, Any]:
     """Append the artifacts this turn READ to a serialized verdict's claims.
 
-    One claim per artifact (``query: None``, carrying the version of the
-    CONTENT read), then one per live-data query read on it (``query``,
-    ``refreshed_at`` — the LATEST refresh the turn saw, and no version: a
-    query follows the head's live data, so a content read of a historical
-    v2 must not label the rows v2). Every derived claim is ``verified:
-    True`` by construction — the tool call is the evidence.
+    One document claim per artifact whose TEXT was read (``query: None``,
+    carrying the version of the content read — a query-only turn gets no
+    document claim, it read rows, not the document), then one per
+    live-data query read on it (``query``, ``refreshed_at`` — the LATEST
+    refresh the turn saw, and no version: a query follows the head's live
+    data, so a content read of a historical v2 must not label the rows
+    v2). Every derived claim is ``verified: True`` by construction — the
+    tool call is the evidence.
 
     A ``artifact:`` line the MODEL declared is handled too: one naming a
     derived artifact (by id, share id or title) is dropped in favour of the
@@ -554,13 +606,17 @@ def attach_artifact_sources(
     place; a no-op (no lookup) when the turn neither read an artifact nor
     declared one, so the common turn costs nothing.
     """
-    reads = [u for u in artifact_uses(parts) if u.role == ROLE_READ]
+    reads = [u for u in artifact_uses(parts) if u.role in (ROLE_READ, ROLE_QUERIED)]
     claims = list(sources.get("claims") or [])
     declared = [c for c in claims if c.get("kind") == "artifact"]
     if not reads and not declared:
         return sources
     resolve = cache or ArtifactResolver(user, resolver)
     by_artifact: dict[str, dict[str, Any]] = {}
+    # Artifacts whose document TEXT was read (``ROLE_READ``) -> the version;
+    # only these get the document chip. A query-only artifact is in
+    # ``by_artifact`` (its query chips, and the declared-claim fold below)
+    # but not here (Devin on #3017).
     versions: dict[str, int | None] = {}
     queries: dict[str, dict[str, str | None]] = {}
     for use in reads:
@@ -569,12 +625,13 @@ def attach_artifact_sources(
             continue
         aid = res["artifact_id"]
         by_artifact.setdefault(aid, res)
-        seen = versions.get(aid)
-        if use.version is not None and (seen is None or use.version > seen):
-            versions[aid] = use.version
-        else:
-            versions.setdefault(aid, None)
-        if use.query:
+        if use.role == ROLE_READ:
+            seen = versions.get(aid)
+            if use.version is not None and (seen is None or use.version > seen):
+                versions[aid] = use.version
+            else:
+                versions.setdefault(aid, None)
+        elif use.query:
             per_query = queries.setdefault(aid, {})
             # Calls are in turn order: the latest refresh the turn saw wins;
             # a call that reported none leaves the last known time alone.
@@ -583,7 +640,8 @@ def attach_artifact_sources(
 
     derived: list[dict] = []
     for aid, res in by_artifact.items():
-        derived.append(_artifact_claim(res, version=versions.get(aid), query=None, refreshed_at=None))
+        if aid in versions:
+            derived.append(_artifact_claim(res, version=versions[aid], query=None, refreshed_at=None))
         for name, refreshed_at in queries.get(aid, {}).items():
             derived.append(_artifact_claim(res, version=None, query=name, refreshed_at=refreshed_at))
 
@@ -681,7 +739,8 @@ def conversation_artifacts(
             row = row_for(use.ref)
             if row is None:
                 continue
-            row["_roles"].add(use.role)
+            # The strip's vocabulary: a query read is `read` there.
+            row["_roles"].add(ROLE_READ if use.role == ROLE_QUERIED else use.role)
             if use.role == ROLE_NEW_VERSION and use.version is not None:
                 row["new_version"] = use.version
                 row["version"] = use.version
@@ -714,9 +773,11 @@ def conversation_artifacts(
 
 
 __all__ = [
+    "ARTIFACTS_WINDOW",
     "ROLE_COMMENTED",
     "ROLE_DISCUSSED",
     "ROLE_NEW_VERSION",
+    "ROLE_QUERIED",
     "ROLE_READ",
     "ArtifactResolver",
     "ArtifactUse",
@@ -726,4 +787,5 @@ __all__ = [
     "conversation_artifacts",
     "has_artifact_uses",
     "resolve_artifact",
+    "strip_prior_parts",
 ]

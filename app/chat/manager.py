@@ -36,6 +36,7 @@ from app.chat.artifact_sources import (
     attach_artifact_sources,
     conversation_artifacts,
     has_artifact_uses,
+    strip_prior_parts,
 )
 from app.chat.audit import hash_args, write_audit
 from app.chat.config import ChatConfig, concurrency_cap, sandbox_rails_url
@@ -4741,13 +4742,16 @@ class ChatManager:
                 prior_tool_calls: list[Any] = []
                 prior_tool_results: list[Any] = []
                 # Every earlier assistant turn's ordered `parts` too, for the
-                # conversation-level artifact roles below (#2983) — the same
-                # walk, one more list, no second repository read.
-                prior_parts: list[Any] = []
-                for earlier_message in reversed(self._repo.list_recent_messages(live.chat_id)):
+                # conversation-level artifact roles below (#2983) — off the
+                # same read, no second repository call, but ONE ROW FEWER
+                # than the verdict fold: the strip's window is
+                # ARTIFACTS_WINDOW rows INCLUDING this frame, which is how a
+                # reload counts it (`_artifact_history`), so the live path
+                # takes the newest window-1 prior rows (Devin on #3017).
+                recent_messages = self._repo.list_recent_messages(live.chat_id)
+                prior_parts: list[Any] = strip_prior_parts(recent_messages)
+                for earlier_message in reversed(recent_messages):
                     extend_tool_history(earlier_message, prior_tool_calls, prior_tool_results)
-                    if getattr(earlier_message, "role", None) == "assistant":
-                        prior_parts.append(getattr(earlier_message, "parts", None))
                 frame["sources"] = sources_verdict(
                     frame.get("content", "") or "",
                     prior_tool_calls + (frame.get("tool_calls") or []),

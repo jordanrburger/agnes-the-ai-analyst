@@ -126,8 +126,10 @@ in two places:
   (see [Check where an answer came from](/documentation/asking-good-questions#check-where-an-answer-came-from))
   next to the tables and definitions it used. The chip shows the
   artifact's **title** — never a bare id — with the **version** that was
-  read and, for a live-data query, the query's name and **data as of** the
-  time its rows were last computed. Click it to open the artifact. When
+  read; a live-data query {{ brand }} ran gets its own chip with the
+  query's name and **data as of** the time its rows were last computed
+  (an answer that only queried the data, without reading the document,
+  shows only the query chip). Click a chip to open the artifact. When
   {{ brand }} mentions an artifact by its id in the answer text, that id is
   shown as a link with the title too, as long as it is one of the answer's
   own sources.
@@ -137,8 +139,9 @@ in two places:
   conversation has touched — one
   row per artifact, with its title as a link, the latest version involved,
   and what happened: **new version vN** (the chat published it),
-  **commented** (click it to open the comment on the artifact's review
-  page), **discussed** (the conversation was started from it) or **read**.
+  **commented** (click it to open the artifact's comments page, where the
+  comment is), **discussed** (the conversation was started from it) or
+  **read** (its text or its live data).
   Writes come first. Past two artifacts the strip folds into an **N
   artifacts** button; click it to see them all. The strip covers the most
   recent 500 messages of the conversation and updates as each answer

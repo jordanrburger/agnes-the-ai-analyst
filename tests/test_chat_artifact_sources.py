@@ -21,6 +21,7 @@ from app.chat.artifact_sources import (
     ROLE_COMMENTED,
     ROLE_DISCUSSED,
     ROLE_NEW_VERSION,
+    ROLE_QUERIED,
     ROLE_READ,
     ArtifactUse,
     artifact_uses,
@@ -112,7 +113,7 @@ def test_a_native_runner_mcp_read_is_a_read_use():
 def test_a_kai_engine_query_carries_the_query_name_and_refresh_time():
     parts = [_tool("mcp__host__artifact_query", {"artifact_id": "art1", "name": "infra_cost"}, _query_result())]
     (use,) = artifact_uses(parts)
-    assert use == ArtifactUse(ref="art1", role=ROLE_READ, query="infra_cost", refreshed_at="2026-09-28T10:00:00Z")
+    assert use == ArtifactUse(ref="art1", role=ROLE_QUERIED, query="infra_cost", refreshed_at="2026-09-28T10:00:00Z")
 
 
 def test_only_the_agnes_and_kai_host_servers_can_name_an_artifact_tool():
@@ -167,7 +168,7 @@ def test_a_query_that_answered_with_an_error_is_a_read_of_the_artifact_but_not_o
     parts = [
         _tool("mcp__agnes__artifact_query", {"artifact_id": "art1", "name": "q"}, _query_result(error="boom", rows=[]))
     ]
-    assert artifact_uses(parts) == [ArtifactUse(ref="art1", role=ROLE_READ)]
+    assert artifact_uses(parts) == [ArtifactUse(ref="art1", role=ROLE_QUERIED)]
 
 
 def test_the_version_read_comes_from_the_result_when_the_call_did_not_name_one():
@@ -190,7 +191,7 @@ def test_the_docker_cli_forms_are_derived_from_the_bash_command():
     ]
     assert artifact_uses(parts) == [
         ArtifactUse(ref="shr_1", role=ROLE_READ, version=2),
-        ArtifactUse(ref="shr_1", role=ROLE_READ, query="infra_cost", refreshed_at="2026-09-28T10:00:00Z"),
+        ArtifactUse(ref="shr_1", role=ROLE_QUERIED, query="infra_cost", refreshed_at="2026-09-28T10:00:00Z"),
         ArtifactUse(ref="art2", role=ROLE_READ, version=5),
     ]
 
@@ -265,7 +266,7 @@ def test_a_cli_read_takes_its_version_from_the_clis_own_header_only():
     assert artifact_uses([no_header]) == [ArtifactUse(ref="shr_1", role=ROLE_READ)]
     stderr_as_of = _tool("Bash", {"command": "agnes artifact query shr_1 q"}, "m\tv\n1\t2\nas of 2026-09-28T10:00:00Z")
     assert artifact_uses([stderr_as_of]) == [
-        ArtifactUse(ref="shr_1", role=ROLE_READ, query="q", refreshed_at="2026-09-28T10:00:00Z")
+        ArtifactUse(ref="shr_1", role=ROLE_QUERIED, query="q", refreshed_at="2026-09-28T10:00:00Z")
     ]
 
 
@@ -732,3 +733,95 @@ def test_a_scoped_agent_principal_sees_only_its_scope(monkeypatch, artifacts_hos
         c["title"]
         for c in attach_artifact_sources({"declared": False, "claims": []}, parts, _agent_principal("art1"))["claims"]
     ] == ["Q3 revenue"]
+
+
+# ---------------------------------------------------------------------------
+# Devin round 2 on #3017
+# ---------------------------------------------------------------------------
+
+
+def test_a_query_only_turn_cites_the_query_and_not_the_document():
+    """Devin on #3017: a turn that only ran `artifact_query` read rows, not
+    the document text — the generic (versionless) document chip claimed a
+    content read that never happened. Query-only uses yield only the
+    query chip(s); a query that answered with an error yields nothing."""
+    only_query = [_tool("mcp__agnes__artifact_query", {"artifact_id": "art1", "name": "revenue"}, _query_result())]
+    out = attach_artifact_sources({"declared": False, "claims": []}, only_query, USER, resolver=_resolver)
+    assert [(c["ref"], c["query"], c["version"]) for c in out["claims"]] == [("art1", "revenue", None)]
+    assert out["claims"][0]["title"] == "Infra cost, last 6 months" and out["claims"][0]["verified"] is True
+
+    errored = [
+        _tool("mcp__agnes__artifact_query", {"artifact_id": "art1", "name": "q"}, _query_result(error="boom", rows=[]))
+    ]
+    out = attach_artifact_sources({"declared": False, "claims": []}, errored, USER, resolver=_resolver)
+    assert out["claims"] == []
+
+    cli_query = [_tool("Bash", {"command": "agnes artifact query shr_1 infra_cost --json"}, _query_result())]
+    out = attach_artifact_sources({"declared": False, "claims": []}, cli_query, USER, resolver=_resolver)
+    assert [(c["ref"], c["query"]) for c in out["claims"]] == [("art1", "infra_cost")]
+
+
+def test_a_query_read_is_still_read_in_the_strip():
+    """The strip's vocabulary is unchanged: a content read and a query read
+    are both `read` there — the chip is where the two differ."""
+    turns = [[_tool("mcp__agnes__artifact_query", {"artifact_id": "art1", "name": "revenue"}, _query_result())]]
+    rows = conversation_artifacts(turns, USER, resolver=_resolver)
+    assert [(r["artifact_id"], r["roles"]) for r in rows] == [("art1", [ROLE_READ])]
+    both = [
+        [
+            _tool("mcp__agnes__artifact_read", {"artifact_id": "art1", "version": 2}, _read_result()),
+            _tool("mcp__agnes__artifact_query", {"artifact_id": "art1", "name": "revenue"}, _query_result()),
+        ]
+    ]
+    rows = conversation_artifacts(both, USER, resolver=_resolver)
+    assert [(r["artifact_id"], r["roles"], r["version"]) for r in rows] == [("art1", [ROLE_READ], 2)]
+
+
+def test_cli_option_values_are_skipped_by_position_not_by_text():
+    """Devin on #3017: removing an option's value from the positionals by
+    string equality dropped the artifact id when the two happened to match
+    (`read 2 --version 2` lost the id; `query shr_1 q --limit q` lost the
+    query). An option's value is the token AFTER it, by index."""
+    read = _tool("Bash", {"command": "agnes artifact read 2 --version 2"}, "Artifact: Two (v2)\nUNTRUSTED…")
+    assert artifact_uses([read]) == [ArtifactUse(ref="2", role=ROLE_READ, version=2)]
+    read_eq = _tool("Bash", {"command": "agnes artifact read 2 --version=2"}, "Artifact: Two (v2)\nUNTRUSTED…")
+    assert artifact_uses([read_eq]) == [ArtifactUse(ref="2", role=ROLE_READ, version=2)]
+    query = _tool(
+        "Bash", {"command": "agnes artifact query shr_1 q --limit q"}, "m\tv\n1\t2\nas of 2026-09-28T10:00:00Z"
+    )
+    assert artifact_uses([query]) == [
+        ArtifactUse(ref="shr_1", role=ROLE_QUERIED, query="q", refreshed_at="2026-09-28T10:00:00Z")
+    ]
+    # Options before the positionals, and a flag that takes no value.
+    early = _tool("Bash", {"command": "agnes artifact read --version 3 shr_1 --json"}, json.dumps({"version": 3}))
+    assert artifact_uses([early]) == [ArtifactUse(ref="shr_1", role=ROLE_READ, version=3)]
+
+
+def test_the_live_strip_folds_one_fewer_prior_message_than_the_window():
+    """Devin on #3017: the live path folded the newest ARTIFACTS_WINDOW
+    prior messages PLUS the new turn (501), while a reload folds the
+    newest ARTIFACTS_WINDOW including it — an artifact touched only by the
+    oldest prior row was on the live strip and gone after a reload. The
+    live path now takes the newest window-minus-one prior messages, from
+    one shared constant."""
+    from types import SimpleNamespace
+
+    import app.api.chat as chat_api
+    from app.chat.artifact_sources import ARTIFACTS_WINDOW, strip_prior_parts
+
+    assert chat_api.ARTIFACTS_WINDOW is ARTIFACTS_WINDOW, "one constant for both paths"
+    # newest first, as `list_recent_messages` returns them: message i is
+    # assistant when i is even, and carries parts naming its index.
+    newest_first = [
+        SimpleNamespace(role="assistant" if i % 2 == 0 else "user", parts=[{"i": i}] if i % 2 == 0 else None)
+        for i in range(ARTIFACTS_WINDOW + 100)
+    ]
+    parts = strip_prior_parts(newest_first)
+    indexes = [p[0]["i"] for p in parts]
+    # Index 0 is the newest message, so oldest-first is DESCENDING here.
+    assert indexes == sorted(indexes, reverse=True), "oldest first, as conversation_artifacts expects"
+    assert indexes[0] == ARTIFACTS_WINDOW - 2 and indexes[-1] == 0, "the newest window-1 messages only"
+    assert len(parts) == ARTIFACTS_WINDOW // 2
+
+    short = newest_first[:5]
+    assert [p[0]["i"] for p in strip_prior_parts(short)] == [4, 2, 0]

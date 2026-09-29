@@ -20,7 +20,12 @@ from app.auth.access import require_resource_access
 from app.auth.dependencies import _get_db
 from app.chat import inbound
 from app.chat.artifact_companion import CompanionRefused
-from app.chat.artifact_sources import ArtifactResolver, attach_artifact_sources, conversation_artifacts
+from app.chat.artifact_sources import (
+    ARTIFACTS_WINDOW,
+    ArtifactResolver,
+    attach_artifact_sources,
+    conversation_artifacts,
+)
 from app.chat.audit import write_audit
 from app.chat.document_links import attach_document_urls
 from app.chat.frame_seq import stamp_frame
@@ -2392,12 +2397,13 @@ def _message_rows(
     return out
 
 
-#: The window the artifact strip is aggregated over — the repository's
-#: default slice (``list_messages`` / ``list_recent_messages`` both stop at
-#: 500 rows), and the same newest-first window the live path folds before
-#: stamping the frame (``app/chat/manager.py``). Named here so the reload
-#: and the live path can be pinned to one number.
-ARTIFACTS_WINDOW = 500
+#: ``ARTIFACTS_WINDOW`` — the window the artifact strip is aggregated over —
+#: is defined next to the derivation (``app/chat/artifact_sources.py``) and
+#: imported above, so the reload here and the live path
+#: (``app/chat/manager.py``, ``strip_prior_parts``) are pinned to ONE number:
+#: the reload folds the newest ``ARTIFACTS_WINDOW`` rows including the turn
+#: just answered, the live path the newest ``ARTIFACTS_WINDOW - 1`` prior
+#: rows plus the frame (Devin on #3017).
 
 
 def _artifact_history(repo: Any, chat_id: str, rows: list[Any]) -> list[Any]:

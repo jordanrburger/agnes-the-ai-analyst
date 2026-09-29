@@ -1805,7 +1805,12 @@ co-drive session, a scoped agent's authority for an agent session, the owner
 only for a plain solo session); a reload resolves for the caller, and one
 resolver cache serves the whole request. A query chip carries the query's
 latest `refreshed_at` and no version (live data follows the head); the
-document chip carries the version of the content read. In
+document chip carries the version of the content read and appears only
+when the document text WAS read — a query-only turn gets query chips
+alone, since it read rows, not the document (in the strip both count as
+`read`). The live path folds the newest `ARTIFACTS_WINDOW - 1` prior
+messages plus the frame, the reload the newest `ARTIFACTS_WINDOW`
+including that turn — one constant, the same rows. In
 `/chat` the chip shows the title (text, never markup) linked to the reader
 host, and a bare artifact id the model wrote in inline code is turned into
 the same titled link when — and only when — it is one of that turn's
