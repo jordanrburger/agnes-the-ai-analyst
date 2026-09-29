@@ -50,10 +50,15 @@ lists:
 
 - the **tables** the figure was computed from,
 - the **metric definitions** and **glossary terms** it relied on,
-- the **documents** it read.
+- the **documents** it read,
+- the **artifacts** it read (if your instance has Artifacts turned on),
+  shown by title with the version read and, for a live-data query, when
+  its data was last computed — see
+  [Artifacts in a conversation](/documentation/chats#artifacts-in-a-conversation).
 
 Each source is a chip you can click — a table opens its page, a metric or
-term opens it in Definitions. {{ brand }} checks each listed source against
+term opens it in Definitions, an artifact opens the published page.
+{{ brand }} checks each listed source against
 what it actually ran during that answer: a source that nothing in the answer
 touched is marked with a warning as unverified. An answer that shows a figure
 but declares no source shows **none declared** in its Sources row. Treat both as

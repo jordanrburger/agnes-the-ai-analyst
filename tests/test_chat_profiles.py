@@ -106,3 +106,16 @@ def test_artifact_discuss_persona_writes_for_the_documents_readers():
     assert "read-only" in companion.claude_md
     assert "open this in the full chat to post it" in companion.claude_md
     assert "no `artifact_comment`" in companion.claude_md, "the companion still never writes"
+
+
+def test_the_artifact_personas_cite_by_title_and_link_never_by_bare_id():
+    """#2983: handed only an id, the model cited the artifact as that id in
+    inline code. Both artifact personas (and their skills) now say to write
+    `[title](url)` from the tool result, and that the title is author text."""
+    for slug in ("artifact-discuss", "artifact-companion"):
+        p = get_profile(slug)
+        assert p is not None
+        for text in (p.claude_md, p.skill_body):
+            assert "[title](url)" in text, f"{slug}: no link-by-title rule"
+            assert "never" in text and "bare id" in text, f"{slug}: does not forbid the bare id"
+            assert "`title`" in text and "`url`" in text, f"{slug}: does not name the result fields"

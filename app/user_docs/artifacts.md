@@ -134,6 +134,11 @@ queries to your artifact, or use the `agnes artifact data-settings` command.
   the document or have {{ brand }} work with its data — see the next
   section — and *Copy for an AI assistant*, which copies the link with
   instructions for your own assistant.
+- In any chat, an answer built from an artifact lists it by title in its
+  **Sources** row (with the version read and, for live data, when the data
+  was last computed), and a strip at the head of the conversation shows
+  every artifact the conversation read, commented on or published — see
+  [Artifacts in a conversation](/documentation/chats#artifacts-in-a-conversation).
 - **Present** shows an artifact as slides — choose *Present as slides* in the
   document menu.
 - As the author, choose what readers see in the artifact's **For readers**
