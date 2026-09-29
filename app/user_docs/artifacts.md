@@ -118,12 +118,22 @@ queries to your artifact, or use the `agnes artifact data-settings` command.
   row at [Artifacts](/artifacts) — to be told about new versions and
   comments. Manage what you watch and where the updates go at
   [Artifact watches](/me/artifact-watches).
-- **Present** shows an artifact as slides — choose *Present* in the
-  document's reader menu (authors can switch the reader menu and the
-  Present option off).
-- The reader menu can also open the document **in a {{ brand }} chat**, so
-  you can ask questions about it or have {{ brand }} work with its data —
-  see the next section.
+- Every document has a **document menu**, opened from the round menu
+  button (three lines) on the document. At the top it tells you the version, whether it is a
+  draft or final, until when it is valid, whether reads are recorded and how
+  fresh its live data is. Below that: *Copy link* and *Comment*, then
+  *Present as slides*, *Version history* and *Download Markdown*, then
+  **Ask {{ brand }}** (or *Open in {{ brand }} chat*) to ask questions about
+  the document or have {{ brand }} work with its data — see the next
+  section — and *Copy for an AI assistant*, which copies the link with
+  instructions for your own assistant.
+- **Present** shows an artifact as slides — choose *Present as slides* in the
+  document menu.
+- As the author, choose what readers see in the artifact's **For readers**
+  panel: turn the whole document menu off, or untick individual *Menu
+  shortcuts*. Hiding a shortcut only removes it from the menu — it does not
+  stop anyone who can open the document from reaching that page by its
+  address. The status lines at the top cannot be hidden.
 
 ## Asking {{ brand }} about an artifact
 
@@ -131,7 +141,7 @@ There are two ways to bring an artifact into a conversation.
 
 **Ask {{ brand }} beside the document.** Where an Editor has turned it on
 (the artifact's *Ask {{ brand }}* panel), the artifact's page at
-[Artifacts](/artifacts) and the reader menu offer **Ask {{ brand }}**: the
+[Artifacts](/artifacts) and the document menu offer **Ask {{ brand }}**: the
 document on one side, a conversation about it on the other. On that page:
 
 - **Select** starts at **Text**: highlight a passage in the document and it
@@ -149,8 +159,8 @@ document on one side, a conversation about it on the other. On that page:
   passage it could not verify) comes back into the message box with its
   chip, and the page says which limit it was.
 
-Where the panel is off, the reader menu still offers **Discuss in
-{{ brand }}**, which opens a regular chat with the artifact already in
+Where it is not turned on, the document menu offers **Open in {{ brand }}
+chat** instead, which opens a regular chat with the artifact already in
 hand.
 
 **Attach it to any chat.** In a conversation you are already in, the **+**

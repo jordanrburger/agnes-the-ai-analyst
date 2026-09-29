@@ -36,6 +36,7 @@ from __future__ import annotations
 
 import html
 import re
+from collections.abc import Sequence
 from urllib.parse import quote
 
 #: The design system, as one inline block. Colours are declared as custom
@@ -680,6 +681,10 @@ def reader_menu_script_tag(
     expires_at: str | None = None,
     discuss_url: str | None = None,
     ask_url: str | None = None,
+    version: int | None = None,
+    hidden: Sequence[str] = (),
+    manage_url: str | None = None,
+    brand: str | None = None,
 ) -> str:
     """The one tag spec §8.5 appends to a streamed head document.
 
@@ -694,39 +699,68 @@ def reader_menu_script_tag(
     a read without saying so somewhere a reader can find it.
 
     ``data-signed-in`` / ``data-view-as`` let the menu say whose reader
-    session this is and offer to end it (``/_signout``). Neither names the
-    person: the document around this tag is the author's.
+    session this is. ``data-signed-in`` no longer gates a sign-out row (that
+    row was retired outright — ``/_signout`` itself still works, just not
+    from inside a document a reader might not trust); ``data-view-as`` still
+    drives the status block's "Viewing as another person · read-only" line.
+    Neither names the person: the document around this tag is the author's.
 
-    ``data-may-comment`` gates the "Comment on this document" row: it comes
+    ``data-may-comment`` gates the primary-actions "Comment" row: it comes
     from the same rule as the review page's composer (``_may_comment_now``
     in ``app/api/artifacts_reader.py``), so the menu never offers what the
     review page would then refuse.
 
     ``data-presentation`` (fix round 2) is ``off`` / ``available`` / ``start``
-    (spec §3 Entry): ``reader-menu.js`` drops the "Present" item only for
-    ``off`` — the ``#present`` URL fragment still works either way, and
-    ``start`` still shows the item so a reader who left the presentation can
-    return to it.
+    (spec §3 Entry): ``reader-menu.js`` drops the "Present as slides" row
+    only for ``off`` — the ``#present`` URL fragment still works either way,
+    and ``start`` still shows the row so a reader who left the presentation
+    can return to it.
 
-    ``status``/``expires_at`` (status bars design §2) let the About row show
-    "Valid until {date}" for a `final` artifact with an expiry — the ONE
-    place that date is shown outside the status bars' own warning/expired
-    window, so a reader can always find it, not only inside the last 14
-    days. Both are omitted from the tag (and the row says nothing extra)
-    when there is no expiry to report.
+    ``status``/``expires_at`` (status bars design §2) let the status block
+    show "Available until {date}" for a `final` artifact with an expiry —
+    the ONE place that date is always shown outside the status bars' own
+    warning/expired window, so a reader can find it, not only inside the
+    last 14 days. Both are omitted from the tag (and the block says nothing
+    extra) when there is no expiry to report.
 
     ``discuss_url`` (Task 6) is the ``<main origin>/chat?artifact=<id>`` link
-    the menu's "Discuss in Agnes" item opens in a new tab, passed only for a
-    signed-in, non-view-as reader (``_menu_tail`` in
-    ``app/api/artifacts_reader.py``) — an anonymous or view-as reader has no
-    Agnes session to open a chat under. Omitted entirely (no attribute) when
-    there is no URL to offer.
+    the menu's chat row opens (as "Open in Agnes chat" when ``ask_url`` is
+    not also given), passed only for a signed-in, non-view-as reader
+    (``_menu_tail`` in ``app/api/artifacts_reader.py``) — an anonymous or
+    view-as reader has no Agnes session to open a chat under. Omitted
+    entirely (no attribute) when there is no URL to offer.
 
     ``ask_url`` (Ask Agnes phase 2, spec §5.7) is the main-origin companion
-    page (:func:`ask_page_path`) the menu's "Ask Agnes" item opens — in the
-    SAME tab, like Discuss — passed under Discuss's guard plus the two chat
-    gates (the instance switch and the artifact's ``chat_enabled``), again
-    by ``_menu_tail``. Omitted entirely when there is nothing to offer.
+    page (:func:`ask_page_path`) the menu's chat row opens as "Ask Agnes"
+    when given — SAME tab, like Discuss — passed under Discuss's guard plus
+    the two chat gates (the instance switch and the artifact's
+    ``chat_enabled``), again by ``_menu_tail``. Omitted entirely when there
+    is nothing to offer. The two are mutually exclusive in the rendered
+    menu (one chat row, never two): ``ask_url`` wins when both are given.
+
+    ``version`` (spec §8.5 v2) is the version number the status block shows
+    ("Version {n} · Draft/Final") — the version being read, or the
+    artifact's head version, resolved by ``_menu_tail``. Omitted from the
+    tag (the status line drops the "Version {n} ·" prefix) when unknown.
+
+    ``hidden`` (spec §8.5 v2) is the artifact's reader-menu deny-list
+    (``src/artifacts/reader_menu.py::READER_MENU_ITEMS``) — the item keys an
+    author chose to hide, space-joined into ``data-hide``. Hiding a row is
+    discoverability, never access control: the route it would have linked
+    stays reachable by URL. Omitted from the tag when empty (the default:
+    show every row the reader is otherwise entitled to).
+
+    ``manage_url`` (spec §8.5 v2) is the main-origin artifact-detail link
+    the footer's "Manage document" row opens, passed only for a caller who
+    may actually manage this artifact right now (``_menu_tail``) — never
+    hideable via ``hidden``, since an author cannot hide their own manage
+    entry point from themselves. Omitted entirely when there is nothing to
+    offer.
+
+    ``brand`` is the instance's short brand (``get_instance_brand_short``),
+    so the chat row ("Ask {brand}" / "Open in {brand} chat") and the text
+    "Copy for an AI assistant" hands over name the product the reader uses.
+    Omitted when empty; the script then falls back to "Agnes".
     """
     attrs = (
         '<script src="/_static/reader-menu.js"'
@@ -745,6 +779,16 @@ def reader_menu_script_tag(
         attrs += f' data-discuss="{html.escape(discuss_url, quote=True)}"'
     if ask_url:
         attrs += f' data-ask="{html.escape(ask_url, quote=True)}"'
+    if version is not None:
+        version_text = str(int(version))
+        attrs += f' data-version="{html.escape(version_text, quote=True)}"'
+    hidden_str = " ".join(str(key) for key in hidden)
+    if hidden_str:
+        attrs += f' data-hide="{html.escape(hidden_str, quote=True)}"'
+    if manage_url:
+        attrs += f' data-manage="{html.escape(manage_url, quote=True)}"'
+    if brand:
+        attrs += f' data-brand="{html.escape(brand, quote=True)}"'
     return attrs + "></script>"
 
 
