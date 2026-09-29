@@ -23,7 +23,7 @@ from __future__ import annotations
 import json
 import logging
 import re
-from typing import Any, Dict, List, Optional
+from typing import Any
 
 from fastapi import HTTPException
 
@@ -37,6 +37,22 @@ _SLUG_RE = re.compile(r"[^a-z0-9]+")
 # get_or_create_default``), never claimable by a user-created one. Mirrors
 # ``app/api/agents_admin.py``'s ``_RESERVED_SLUGS``.
 _DEFAULT_AGENT_SLUG = "default"
+
+# An agent's real id is always ``str(uuid.uuid4())`` (``src/repositories/
+# agents.py::create``). ``get_runnable_by_slug`` checks the caller's OWN slug
+# namespace before falling back to treating the string as an id (TEAG-220),
+# so a caller who owns a slug shaped exactly like some OTHER agent's id would
+# have that owned agent silently run instead of the one they meant to
+# address (Devin review on PR #2865) — the id-shaped string never even
+# reaches the id branch. Reserved here so neither an explicit slug
+# (``app.api.agents_admin._validate_new_slug``) nor an auto-derived one
+# (``_unique_slug`` below, and by extension ``_draft_slug_rename``) can ever
+# produce that shape.
+_AGENT_ID_SHAPE_RE = re.compile(r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
+
+
+def _looks_like_agent_id(slug: str) -> bool:
+    return bool(_AGENT_ID_SHAPE_RE.match(slug))
 
 
 def _auto_slug(name: str) -> str:
@@ -63,7 +79,7 @@ def _slug_tracks_name(slug: str, name: Any) -> bool:
     return slug == base or re.fullmatch(rf"{re.escape(base)}-\d+", slug) is not None
 
 
-def _draft_slug_rename(before: Dict[str, Any], new_name: Any, owner_user_id: str) -> Optional[str]:
+def _draft_slug_rename(before: dict[str, Any], new_name: Any, owner_user_id: str) -> str | None:
     """The slug to move to when renaming a draft, else ``None``.
 
     The builder creates the row on "New agent", before the user types a
@@ -145,10 +161,20 @@ def _unique_slug(base: str, owner_user_id: str) -> str:
     chat seeded the real default — which then lands on ``default-2``, and
     ``POST /api/v1/agents/default/responses`` would address the user's agent
     instead of the default.
+
+    ``_looks_like_agent_id(base)`` is reserved the same way: an agent
+    literally named after a UUID would otherwise auto-derive a slug shaped
+    exactly like some OTHER agent's real id, which ``get_runnable_by_slug``
+    would resolve to THIS owned agent before ever trying the id branch
+    (TEAG-220, Devin review on PR #2865).
     """
 
     repo = agents_repo()
-    if base != _DEFAULT_AGENT_SLUG and repo.get_by_slug(owner_user_id, base, include_deleted=True) is None:
+    if (
+        base != _DEFAULT_AGENT_SLUG
+        and not _looks_like_agent_id(base)
+        and repo.get_by_slug(owner_user_id, base, include_deleted=True) is None
+    ):
         return base
     for n in range(2, 1000):
         candidate = f"{base}-{n}"[:100].strip("-")
@@ -185,7 +211,7 @@ _KNOWLEDGE_ITEM_TYPES = ("data_package", "memory_domain", "collection")
 _BUILDER_ITEM_TYPES = frozenset({*_KNOWLEDGE_ITEM_TYPES, "plugin"})
 
 
-def _classify_knowledge(ids: List[str]) -> List[tuple]:
+def _classify_knowledge(ids: list[str]) -> list[tuple]:
     """Map builder knowledge ids onto ``(item_type, item_id)`` scope rows.
 
     Does NOT itself check whether the caller can reach the resource — that
@@ -200,7 +226,7 @@ def _classify_knowledge(ids: List[str]) -> List[tuple]:
     """
     from src.repositories import data_packages_repo, file_corpora_repo, memory_domains_repo
 
-    out: List[tuple] = []
+    out: list[tuple] = []
     for raw in ids:
         item_id = (raw or "").strip()
         if not item_id:
@@ -221,7 +247,7 @@ def _classify_knowledge(ids: List[str]) -> List[tuple]:
     return out
 
 
-def _sync_builder_scope(agent_id: str, knowledge: List[str], plugins: List[str], writer_user_id: str) -> None:
+def _sync_builder_scope(agent_id: str, knowledge: list[str], plugins: list[str], writer_user_id: str) -> None:
     """Rewrite the agent's builder-owned ``agent_scope`` rows from a
     declaration, preserving every governance-owned row.
 
@@ -268,7 +294,7 @@ def _sync_builder_scope(agent_id: str, knowledge: List[str], plugins: List[str],
     # Dedupe, preserving order: `agent_scope`'s composite PK rejects a
     # repeated pair, and `set_scope` inserts row by row.
     seen: set = set()
-    items: List[tuple] = []
+    items: list[tuple] = []
     for pair in preserved + declared:
         if pair in seen:
             continue
@@ -289,9 +315,9 @@ def _granted_agent_ids(user_id: str) -> set:
 
 def _hydrate_builder_axes(
     agent_id: str,
-    knowledge: List[str],
-    plugins: List[str],
-    scope_rows: Optional[List[dict]] = None,
+    knowledge: list[str],
+    plugins: list[str],
+    scope_rows: list[dict] | None = None,
 ) -> tuple:
     """Fill empty ``knowledge``/``plugins`` from the stored ``agent_scope`` rows.
 
@@ -332,7 +358,7 @@ def _hydrate_builder_axes(
     return knowledge, plugins
 
 
-def _template_prefill(entity_id: str, user: dict) -> Dict[str, str]:
+def _template_prefill(entity_id: str, user: dict) -> dict[str, str]:
     """Read an Agent Template's markdown into builder fields.
 
     BEHAVIOUR ONLY, and that is the design rather than an omission. A template
@@ -379,7 +405,7 @@ def _template_prefill(entity_id: str, user: dict) -> Dict[str, str]:
     fm = _parse_frontmatter(text) or {}
     body = _FRONTMATTER_RE.sub("", text, count=1).strip() if _FRONTMATTER_RE.match(text) else text.strip()
 
-    out: Dict[str, str] = {"instructions": body}
+    out: dict[str, str] = {"instructions": body}
     # `description` is the closest thing a template carries to a role. The
     # remaining fields are only prefilled when a template actually declares
     # them — most do not, and inventing a tone would be putting words in the
