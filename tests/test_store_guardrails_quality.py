@@ -90,6 +90,23 @@ class TestPlaceholderCountIsLinear:
         assert elapsed < 2.0, f"{elapsed:.1f}s"
         assert result == 20_000
 
+    def test_many_separate_pipe_tokens_count_correctly_and_stay_fast(self):
+        # Specifically exercises the cursor-caching path (close_pos reuse)
+        # across many independent pipe-branch matches in one string, not
+        # just one: a caching bug would either miscount or degrade toward
+        # quadratic as the cached position falls further behind each new
+        # candidate's own search-start.
+        from src.store_guardrails.quality_check import _count_placeholder_tokens
+
+        text = "{{a|b}} " * 20_000
+
+        started = time.monotonic()
+        result = _count_placeholder_tokens(text)
+        elapsed = time.monotonic() - started
+
+        assert elapsed < 2.0, f"{elapsed:.1f}s"
+        assert result == 20_000
+
 
 # ── the replacement reads a document exactly as the regex did ───────────────
 
@@ -186,3 +203,33 @@ class TestPlaceholderCountReadsExactlyAsTheRegexDid:
             matched += expected
             assert _count_placeholder_tokens(case) == expected, repr(case)
         assert matched > 500, "the generator stopped producing matches; the comparison proves little"
+
+
+class TestPlaceholderCountUsesConstantMemory:
+    """A first draft was linear in TIME but not in SPACE -- it precomputed
+    one ``next '}'`` array entry per character of ``text``, so a 190 MB
+    brace-free bundle file (well within the ZIP's own 200 MB uncompressed
+    cap; nothing caps an individual file's size in this module) allocated
+    roughly 1.5 GB before returning 0 -- the same regression PR #3041's
+    review round found in ``content_check._has_placeholder_token``'s first
+    draft. The replacement tracks a single forward-only cursor instead."""
+
+    def test_a_huge_brace_free_input_allocates_no_extra_structure(self):
+        import tracemalloc
+
+        from src.store_guardrails.quality_check import _count_placeholder_tokens
+
+        hostile = "{{a|" + "x" * 5_000_000  # 5 MB pipe value, no closing brace anywhere
+
+        tracemalloc.start()
+        try:
+            result = _count_placeholder_tokens(hostile)
+            _current, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+        assert result == 0
+        # A per-character array would need ~40 MB here (8 bytes/entry). A
+        # generous ceiling catches that regression without pinning an exact
+        # byte count to Python's own bookkeeping.
+        assert peak < 1_000_000, f"peak extra memory was {peak} bytes -- looks like an O(n) structure is back"

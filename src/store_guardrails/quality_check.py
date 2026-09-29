@@ -45,16 +45,36 @@ def _count_placeholder_tokens(text: str) -> int:
 
     No such overlap survives here: neither ``[^}]*`` nor ``\\s*`` can ever
     consume a ``}`` character, so once a run of non-``}`` characters is
-    entered (via the pipe branch or not), the two quantifiers together can
-    only ever consume the FULL run up to the next ``}`` — there is no
-    partial split that lets a `}}` earlier or later in the run count
-    instead. A single backward pass makes finding "the next `}`" O(1) per
-    lookup instead of re-scanning forward for it at every ``{{`` found.
+    entered via the pipe branch, the two quantifiers together can only ever
+    consume the FULL run up to the next ``}`` — there is no partial split
+    that lets a ``}}`` earlier or later in the run count instead.
+
+    An earlier version of this function precomputed a "next ``}``" array for
+    every index — O(1) per lookup, but O(n) memory regardless of content, so
+    a 190 MB brace-free bundle file (well within the ZIP's own uncompressed
+    cap, and this check has no length cap of its own) allocated roughly
+    1.5 GB before returning 0 — the same regression PR #3041's review round
+    found in ``content_check._has_placeholder_token``'s first draft. The
+    candidate ``{{`` positions found below are strictly increasing (``pos``
+    only grows), and — by the same induction PR #3041 used — the position a
+    pipe branch needs its closing ``}`` search to start from is strictly
+    increasing too: once a candidate enters the pipe branch (finds the
+    literal ``|``), no ``{{`` can start anywhere from that candidate's own
+    ``{{`` up to and including the ``|`` itself (those positions are all
+    ``{{``, identifier, or whitespace characters, none of which is ``{``),
+    so every later candidate's own search-start is at or beyond it —
+    regardless of whether that later candidate also uses the pipe branch,
+    and regardless of how much of the earlier candidate's own value run it
+    lies inside of. A single forward-only cursor is therefore enough — no
+    per-character memory, and the closing search for a later candidate
+    resumes work rather than repeating it.
     """
     n = len(text)
-    next_close = [n] * (n + 1)
-    for idx in range(n - 1, -1, -1):
-        next_close[idx] = idx if text[idx] == "}" else next_close[idx + 1]
+    # The most recent str.find("}", ...) result: None before the first
+    # search, -1 once a search finds no '}' at all from some point on (and
+    # every later candidate's search-start is at or past that point, by the
+    # monotonicity above, so it never will either), else the position found.
+    close_pos: int | None = None
 
     count = 0
     pos = 0
@@ -84,10 +104,12 @@ def _count_placeholder_tokens(text: str) -> int:
         while ws_end < n and text[ws_end].isspace():
             ws_end += 1
         if ws_end < n and text[ws_end] == "|":
-            close = next_close[ws_end + 1]
-            if text[close : close + 2] == "}}":
+            search_from = ws_end + 1
+            if close_pos != -1 and (close_pos is None or close_pos < search_from):
+                close_pos = text.find("}", search_from)
+            if close_pos is not None and close_pos != -1 and text[close_pos : close_pos + 2] == "}}":
                 count += 1
-                pos = close + 2
+                pos = close_pos + 2
                 continue
             pos = i + 1
             continue
