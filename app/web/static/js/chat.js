@@ -7229,12 +7229,19 @@ const _pendingUndeliveredSubmits = new Map();
  *  second row. Per tab (sessionStorage), so two tabs never trade submits.
  *  Bubbles are not stored; a rehydrated entry is drawn afresh. */
 const _PENDING_SUBMITS_KEY = "agnes-chat-pending:";
+//: The store for rows that belong to no conversation yet: a first message
+//: whose chat creation failed (#3028, round 6). One per tab, like the
+//: others; a row leaves it for the conversation a Resend creates.
+const _PENDING_LANDING_KEY = "__landing__";
+
+function _pendingKey(chatId) {
+  return `${_PENDING_SUBMITS_KEY}${chatId || _PENDING_LANDING_KEY}`;
+}
 
 function _persistPendingSubmits(chatId) {
-  if (!chatId) return;
   try {
-    const key = `${_PENDING_SUBMITS_KEY}${chatId}`;
-    const rows = _pendingSubmitsFor(chatId).map(([id, p]) => ({
+    const key = _pendingKey(chatId);
+    const rows = _pendingSubmitsFor(chatId || null).map(([id, p]) => ({
       id,
       text: p.text || "",
       afterMessageId: p.afterMessageId || null,
@@ -7260,10 +7267,9 @@ function _persistableAttachments(items) {
 }
 
 function _rehydratePendingSubmits(chatId) {
-  if (!chatId) return;
   let rows = null;
   try {
-    const raw = sessionStorage.getItem(`${_PENDING_SUBMITS_KEY}${chatId}`);
+    const raw = sessionStorage.getItem(_pendingKey(chatId));
     rows = raw ? JSON.parse(raw) : null;
   } catch (_) {
     rows = null;
@@ -7272,7 +7278,7 @@ function _rehydratePendingSubmits(chatId) {
   for (const r of rows) {
     if (!r || !r.id || _pendingUndeliveredSubmits.has(r.id)) continue;
     _pendingUndeliveredSubmits.set(r.id, {
-      chatId,
+      chatId: chatId || null,
       text: String(r.text || ""),
       el: null,
       afterMessageId: r.afterMessageId || null,
@@ -7584,6 +7590,7 @@ function _fileNeverStartedSubmit(snapshot, { resend = false, createdChatId = nul
     if (!existing.chatId && owner) {
       existing.chatId = owner;
       _persistPendingSubmits(owner);
+      _persistPendingSubmits(null);
     }
     return { outcome: "kept", chatId: existing.chatId || null };
   }
@@ -11087,6 +11094,8 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     _dropDraft();
     _pendingUndeliveredSubmits.set(submitId, { chatId: submitChatId, text, el: echoedBubble, afterMessageId });
     _persistPendingSubmits(submitChatId);
+    // A resent landing row now belongs to the session the resend created.
+    if (givenId) _persistPendingSubmits(null);
     _attachSubmitArtifacts(submitId, pendingArtifacts);
     _attachSubmitAttachments(submitId, pendingAttachments);
     _restoreUndeliveredSubmits(submitChatId, { only: submitId, note: false });
@@ -11202,6 +11211,9 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // `_pendingUndeliveredSubmits`' own comment (TEAG-126).
   _pendingUndeliveredSubmits.set(submitId, { chatId: submitChatId, text, el: echoedBubble, afterMessageId });
   _persistPendingSubmits(submitChatId);
+  // A resent landing row (kept under the landing key while no chat existed)
+  // now belongs to the session the resend created: out of that key.
+  if (givenId) _persistPendingSubmits(null);
   _attachSubmitArtifacts(submitId, pendingArtifacts);
   _attachSubmitAttachments(submitId, pendingAttachments);
 }
@@ -11335,18 +11347,30 @@ function _restoreRefusedSubmit(id) {
   if (!p || !p.refused || p.chatId !== currentChatId) return false;
   const picker = window.ChatArtifactPicker || null;
   const arts = Array.isArray(p.artifacts) ? p.artifacts : [];
+  // The files go back as chips — the ones that finished uploading, whose
+  // lines the composed text carries — and their lines come out of the text
+  // (`stripLines`, the inverse of `composeText`); round 6 on #3028: a
+  // restored upload used to stay a raw path line the reader could not
+  // remove as a chip.
+  const files = (Array.isArray(p.attachments) ? p.attachments : []).filter((f) => f && f.status === "ready" && f.path);
   if (picker && arts.length && !picker.canStage(arts)) {
     _noteOnUnsentRow(p.el, "Remove some attached artifacts first.");
+    return false;
+  }
+  if (files.length && !ChatAttachments.canAdd(files.length)) {
+    _noteOnUnsentRow(p.el, "Remove some attached files first.");
     return false;
   }
   _pendingUndeliveredSubmits.delete(id);
   _persistPendingSubmits(p.chatId);
   if (p.el && p.el.isConnected) p.el.remove();
   const ta = $("chat-input");
-  if (ta && p.text) {
-    ta.value = ta.value.trim() ? ta.value.replace(/\s+$/, "") + "\n\n" + p.text : p.text;
+  const text = files.length ? ChatAttachments.stripLines(p.text, files) : p.text;
+  if (ta && text) {
+    ta.value = ta.value.trim() ? ta.value.replace(/\s+$/, "") + "\n\n" + text : text;
     autosizeComposer();
   }
+  for (const f of files) ChatAttachments.addUploaded({ uploadName: f.uploadName, path: f.path, kind: f.kind });
   if (picker && arts.length) picker.restore(arts);
   return true;
 }
@@ -12203,19 +12227,32 @@ const ChatAttachments = (() => {
    *  and a hidden instruction bolted onto their message is exactly the thing
    *  that makes an answer look like it came from nowhere.
    */
+  /** The one line that names an attached file to the agent. */
+  function _lineFor(f) {
+    return f.kind === "image"
+      ? `[Attached image: ${f.path} — open it with the Read tool before answering.]`
+      : `[Attached file: ${f.path} — read it from your working directory before answering.]`;
+  }
+
   function composeText(text, files) {
     const given = String(text || "");
     // A Resend of a not-sent entry whose text is already the composed one
     // (the post-send window) hands its files in again: a line the text
     // carries is not added twice (round 5 on #3028).
-    const lines = files
-      .map((f) =>
-        f.kind === "image"
-          ? `[Attached image: ${f.path} — open it with the Read tool before answering.]`
-          : `[Attached file: ${f.path} — read it from your working directory before answering.]`
-      )
-      .filter((line) => !given.includes(line));
+    const lines = files.map(_lineFor).filter((line) => !given.includes(line));
     return [given.trim(), lines.join("\n")].filter(Boolean).join("\n\n");
+  }
+
+  /** The inverse of `composeText`: the text without the lines naming
+   *  `files`, blank runs collapsed — what Restore puts back into the
+   *  composer when the files go back to the strip as chips (#3028, round
+   *  6). Pure. */
+  function stripLines(text, files) {
+    const drop = new Set((files || []).filter((f) => f && f.path).map(_lineFor));
+    const kept = String(text || "")
+      .split("\n")
+      .filter((line) => !drop.has(line.trim()));
+    return kept.join("\n").replace(/\n{3,}/g, "\n\n").trim();
   }
 
   /** Every FILE on a clipboard/drag payload.
@@ -12457,6 +12494,12 @@ const ChatAttachments = (() => {
 
   function count() {
     return _items.length;
+  }
+
+  /** Whether `n` more chips fit under the cap — asked before a Restore
+   *  re-adds a not-sent row's files, so it is all or nothing. */
+  function canAdd(n) {
+    return _items.length + n <= MAX_ITEMS;
   }
 
   /** Hand the pending items to a send and clear the strip in the same tick —
@@ -12823,6 +12866,8 @@ const ChatAttachments = (() => {
     add,
     addUploaded,
     count,
+    canAdd,
+    stripLines,
     take,
     restore,
     settle,
@@ -12837,7 +12882,7 @@ const ChatAttachments = (() => {
     // Exposed for tests (tests/test_chat_paste_attachments_ui.py runs these
     // under node against the shipped source).
     _pure: {
-    safeUploadName, kindFor, composeText, filesFromTransfer, stampFor,
+    safeUploadName, kindFor, composeText, stripLines, filesFromTransfer, stampFor,
     dragHasFiles: _dragHasFiles, urlFromTransfer,
   },
   };
@@ -12853,6 +12898,19 @@ ChatAttachments.setChatIdResolver(_ensureUploadChatId);
 if (window.ChatArtifactPicker) window.ChatArtifactPicker.bindStrip($("chat-artifact-chips"), (name) => iconEl(name));
 // Gap C (TEAG-126) for the chips: a 401 mid-submit stashed them with the
 // draft; re-staged here, after the strip exists.
+// A first message whose chat creation failed (#3028, round 6): its not-sent
+// row was kept under the landing key, and this boot is the landing — no
+// deep link, no session yet — so it is drawn here, in the thread chrome,
+// with the same Resend/Discard. Read off the body directly: the module's
+// `_initialSessionId` is consumed by the early restore above.
+if (!(document.body.dataset.initialSession || "").trim() && !currentChatId) {
+  _rehydratePendingSubmits(null);
+  if (_pendingSubmitsFor(null).length) {
+    hideCapabilities();
+    _markConversationStarted();
+    _restoreUndeliveredSubmits(null, { note: false });
+  }
+}
 if (_recoveredDraftArtifacts.length && window.ChatArtifactPicker) {
   window.ChatArtifactPicker.restore(_recoveredDraftArtifacts);
   _recoveredDraftArtifacts = [];

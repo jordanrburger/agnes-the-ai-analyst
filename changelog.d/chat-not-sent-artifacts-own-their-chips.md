@@ -26,7 +26,11 @@
   message is kept in a conversation other than the one on screen, a short
   notice names it instead of a line in the wrong transcript. Every *Not
   sent* row now keeps its uploads, also one whose send failed after the
-  connection was up, and across a page refresh.
+  connection was up, and across a page refresh; a first message whose chat
+  could not be created survives a refresh too, on the landing, until Resend
+  creates the chat. **Restore** returns uploaded files to the attachment
+  strip as chips (their lines taken out of the text), all or nothing like
+  the artifact chips.
 - **The artifact companion keeps the explanation for a refused
   attachment.** The refusal's own sentence ("remove it and send again") was
   replaced a moment later by the generic "could not answer:

@@ -47,8 +47,10 @@ read, for example — is marked **Not sent** with a **Restore** button: press
 it to put the message and its attachments back into the box, edit it and
 send again, or **Discard** it. Nothing is moved into the box until you say
 so, so a message you are already typing is never mixed up with it; if the
-attachments would not fit beside the ones you have staged (five per
-message), remove some first and press Restore again. When you send into a
+attachments would not fit beside the ones you have staged (five artifacts
+or eight files per message), remove some first and press Restore again. The
+first message of a new chat is kept the same way when the chat could not be
+created — also across a page refresh — until Resend creates it. When you send into a
 conversation that is still reconnecting, your text stays in the message box,
 dimmed, with its attachments beside it, until the connection is back; if it
 does not come back, or you open another conversation meanwhile, everything

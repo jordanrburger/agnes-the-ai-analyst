@@ -1824,6 +1824,10 @@ def test_submit_tracks_in_flight_only_after_the_send_and_marks_earlier_exits_not
     recheck = submit[submit.index("await _historyRecheckInFlight.promise;") : draw]
     assert "if (currentChatId !== submitChatId) {" in recheck
     assert "{ chatId: submitChatId, text, el: null, afterMessageId, unsent: true }" in recheck
+    # …and the entry owns its chips AND its files, like every other one
+    # (#3028: "a Not-sent row owns its files" holds in this window too).
+    assert "_attachSubmitArtifacts(submitId, pendingArtifacts);" in recheck
+    assert "_attachSubmitAttachments(submitId, pendingAttachments);" in recheck
     assert "const afterMessageId" not in submit
     # Round 17: for the conversation still on screen the anchor is read
     # AGAIN after the awaits, from the transcript as it stands — a row the
