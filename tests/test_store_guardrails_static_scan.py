@@ -136,3 +136,32 @@ class TestScanDirStillStripsBeforeMatching:
         src = inspect.getsource(static_scan.scan_dir)
         assert "_strip_template_placeholders(" in src
         assert "_TEMPLATE_RE" not in src
+
+
+class TestStripTemplatePlaceholdersDoesNotAddPerCharacterMemory:
+    """An earlier draft (same Devin Review finding as the sibling fix in
+    content_check.py) precomputed one lookup-array entry per character — an
+    EXTRA O(n) allocation on top of the O(n) the output string itself
+    already needs. The replacement adds none: the total stays close to what
+    building the output alone costs, not roughly double it."""
+
+    def test_a_huge_brace_free_line_does_not_double_the_expected_allocation(self):
+        import tracemalloc
+
+        from src.store_guardrails.static_scan import _strip_template_placeholders
+
+        hostile = "{{" + "a" * 5_000_000  # 5 MB, no closing brace anywhere
+
+        tracemalloc.start()
+        try:
+            out = _strip_template_placeholders(hostile)
+            _current, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+        assert out == hostile  # nothing to strip — unclosed opener
+        # A per-character array (8 bytes/entry) would add ~40 MB on top of
+        # the ~5 MB the unchanged-output copy alone costs. Bounding well
+        # under that catches the array coming back without pinning an exact
+        # byte count to Python's own string/list bookkeeping.
+        assert peak < 20_000_000, f"peak extra memory was {peak} bytes — looks like a per-character array is back"

@@ -119,15 +119,30 @@ def _has_placeholder_token(raw: str) -> bool:
     so no backtracking is possible) and checks whether it starts a ``}}``
     pair. A stray, un-paired ``}`` blocks the match outright — ``[^}]*``
     cannot step over it either, so this is not a relaxation.
+
+    Devin Review on this PR: an earlier version of this function precomputed
+    ``next_close[i]`` for every index ``i`` in one array — O(1) per lookup,
+    but O(n) memory regardless of content, so a 190 MB brace-free description
+    (well within the ZIP's own uncompressed cap, and this check has no
+    length cap of its own) allocated roughly 1.5 GB before returning
+    ``False``. The candidate ``{{`` positions found below are strictly
+    increasing (``start`` only grows), and — proved by induction over the
+    gap between two candidates — the position each one needs its closing
+    ``}`` search to start FROM is strictly increasing too: if a candidate's
+    own whitespace-skip advances past some range, that whole range is by
+    definition whitespace, so no ``{{`` can start inside it, and the next
+    candidate's search-start is therefore at or beyond it regardless of how
+    much whitespace, if any, the next candidate skips itself. A single
+    forward-only cursor is therefore enough — no per-character memory, and
+    the closing search for a later candidate resumes work rather than
+    repeating it.
     """
     n = len(raw)
-    # `next_close[i]` = index of the first '}' at or after position `i`, or
-    # `n` (not found). One backward pass makes every later lookup O(1)
-    # instead of re-scanning the remaining text for each `{{` found below.
-    next_close = [n] * (n + 1)
-    for i in range(n - 1, -1, -1):
-        next_close[i] = i if raw[i] == "}" else next_close[i + 1]
-
+    # The most recent `str.find("}", ...)` result: `None` before the first
+    # search, `-1` once a search finds no `}` at all from some point on (and
+    # every later candidate's search-start is at or past that point, by the
+    # monotonicity above, so it never will either), else the position found.
+    close_pos: int | None = None
     start = 0
     while True:
         i = raw.find("{{", start)
@@ -137,13 +152,16 @@ def _has_placeholder_token(raw: str) -> bool:
         while j < n and raw[j].isspace():
             j += 1
         if j < n and (raw[j] == "_" or "A" <= raw[j] <= "Z" or "a" <= raw[j] <= "z"):
-            # `next_close[j + 1]`, not `next_close[j]`: the two are always
-            # equal here (`raw[j]` was just checked to be a letter/`_`, never
-            # `}`, and the array's own recurrence gives `next_close[j] ==
-            # next_close[j + 1]` whenever `raw[j] != "}"`) — mutation-tested,
-            # kept as the version that doesn't rely on that argument holding.
-            close = next_close[j + 1]
-            if close + 1 < n and raw[close] == "}" and raw[close + 1] == "}":
+            search_from = j + 1
+            if close_pos != -1 and (close_pos is None or close_pos < search_from):
+                close_pos = raw.find("}", search_from)
+            if (
+                close_pos is not None
+                and close_pos != -1
+                and close_pos + 1 < n
+                and raw[close_pos] == "}"
+                and raw[close_pos + 1] == "}"
+            ):
                 return True
         # This `{{` is not a placeholder opener; an overlapping one may still
         # start one character later (`{{{x}}`), so advance by exactly one —

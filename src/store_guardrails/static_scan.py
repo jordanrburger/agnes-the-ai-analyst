@@ -73,16 +73,23 @@ def _strip_template_placeholders(line: str) -> str:
     per-file cap) built from repeated ``{{a`` took just over 7 seconds. ``re``
     holds the GIL for the whole call.
 
-    Rewritten as one linear pass with a precomputed "next ``}``" lookup, so
-    each ``{{`` is resolved in O(1) instead of re-scanning the remaining line.
+    Rewritten as one linear pass. The `{{` openers found below are strictly
+    increasing (`pos` only grows), so the position each one's closing-`}`
+    search must start from is strictly increasing too — a single forward-only
+    cursor resolves every opener in amortized O(1) instead of re-scanning the
+    remaining line, with no per-character lookup structure: an earlier draft
+    (Devin Review on this PR, same finding as the sibling fix in
+    `content_check.py`) precomputed one array entry per character, which is
+    O(n) memory beyond the output regardless of content — for a template-free
+    256 KiB file at this module's own per-file cap, over 2 MB wasted on every
+    line of every file in every uploaded bundle.
     """
     n = len(line)
-    # `next_close[i]` = index of the first '}' at or after position `i`, or
-    # `n` (not found).
-    next_close = [n] * (n + 1)
-    for i in range(n - 1, -1, -1):
-        next_close[i] = i if line[i] == "}" else next_close[i + 1]
-
+    # The most recent `str.find("}", ...)` result: `None` before the first
+    # search, `-1` once a search finds no `}` at all from some point on (and
+    # every later opener's search-start is at or past that point, so it never
+    # will either), else the position found.
+    close_pos: int | None = None
     out: list[str] = []
     pos = 0
     while True:
@@ -90,10 +97,18 @@ def _strip_template_placeholders(line: str) -> str:
         if i == -1:
             out.append(line[pos:])
             break
-        close = next_close[i + 2] if i + 2 <= n else n
-        if close + 1 < n and line[close] == "}" and line[close + 1] == "}":
+        search_from = i + 2
+        if close_pos != -1 and (close_pos is None or close_pos < search_from):
+            close_pos = line.find("}", search_from)
+        if (
+            close_pos is not None
+            and close_pos != -1
+            and close_pos + 1 < n
+            and line[close_pos] == "}"
+            and line[close_pos + 1] == "}"
+        ):
             out.append(line[pos:i])
-            pos = close + 2
+            pos = close_pos + 2
         else:
             # Not a placeholder — keep scanning one character later so an
             # overlapping `{{` (`{{{x}}`) still gets a chance, mirroring

@@ -353,7 +353,16 @@ class TestSkillsWalkerSkipsNonMd:
 
 # ── linear time: _PLACEHOLDER_TOKEN_RE ──────────────────────────────────────
 
-_N = 100_000
+# Matches the real ceiling (the 1 MiB multipart field limit — neither
+# store.py nor this module caps a description further) rather than the
+# smaller round number used elsewhere: at 100,000 characters, a mutant that
+# forgets to short-circuit once "no closing brace exists at all" is found
+# (rediscovering that fact on every later candidate instead of remembering
+# it) still finishes in well under a second — the O(n) vs O(n^2) gap here
+# only becomes clearly visible at the real input size (measured: the
+# forgetful version takes ~300s at 10,000,000 characters against ~0.5s for
+# this module's implementation).
+_N = 1_000_000
 
 #: One hostile input per unbounded piece of the old
 #: ``\{\{\s*[A-Za-z_][A-Za-z0-9_\-]*[^}]*\}\}`` pattern. The middle character
@@ -465,3 +474,32 @@ class TestPlaceholderTokenReadsExactlyAsTheRegexDid:
             matched += expected
             assert _has_placeholder_token(case) == expected, repr(case)
         assert matched > 500, "the generator stopped producing matches; the comparison proves little"
+
+
+class TestPlaceholderTokenUsesConstantMemory:
+    """Devin Review on this PR: a first draft was linear in TIME but not in
+    SPACE — it precomputed one array entry per character of ``raw``, so a
+    190 MB brace-free description (accepted by the ZIP's own 200 MB
+    uncompressed cap; nothing caps a component description on its own)
+    allocated roughly 1.5 GB before returning ``False``. The replacement
+    tracks a single forward-only cursor instead."""
+
+    def test_a_huge_brace_free_input_allocates_no_extra_structure(self):
+        import tracemalloc
+
+        from src.store_guardrails.content_check import _has_placeholder_token
+
+        hostile = "{{" + "a" * 5_000_000  # 5 MB, no closing brace anywhere
+
+        tracemalloc.start()
+        try:
+            result = _has_placeholder_token(hostile)
+            _current, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+        assert result is False
+        # A per-character array would need ~40 MB here (8 bytes/entry). A
+        # generous ceiling catches that regression without pinning an exact
+        # byte count to Python's own bookkeeping.
+        assert peak < 1_000_000, f"peak extra memory was {peak} bytes — looks like an O(n) structure is back"

@@ -149,3 +149,32 @@ class TestTodoFloorReadsExactlyAsTheRegexDid:
             matched += expected
             assert _has_bare_todo_line(case) == expected, repr(case)
         assert matched > 500, "the generator stopped producing matches; the comparison proves little"
+
+
+class TestTodoFloorUsesConstantMemory:
+    """Devin Review on this PR: a first draft was linear in TIME but not in
+    SPACE — ``text.split("\\n")`` materializes every line into a list before
+    looking at any of them, so a newline-heavy 150 MB file (accepted by the
+    ZIP's own 200 MB uncompressed cap; nothing caps an individual file here)
+    allocated hundreds of millions of list entries. The replacement walks
+    the text with ``str.find`` one line at a time."""
+
+    def test_a_huge_newline_heavy_input_allocates_no_extra_structure(self):
+        import tracemalloc
+
+        from src.store_guardrails.quality_check import _has_bare_todo_line
+
+        hostile = "x\n" * 4_000_000  # 8 MB, ~4M lines, none of them TODO
+
+        tracemalloc.start()
+        try:
+            result = _has_bare_todo_line(hostile)
+            _current, peak = tracemalloc.get_traced_memory()
+        finally:
+            tracemalloc.stop()
+
+        assert result is False
+        # A materialized line list would need tens of MB here. A generous
+        # ceiling catches that regression without pinning an exact byte
+        # count to Python's own bookkeeping.
+        assert peak < 1_000_000, f"peak extra memory was {peak} bytes — looks like split()/splitlines() is back"
