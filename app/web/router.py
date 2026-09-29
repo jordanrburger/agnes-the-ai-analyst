@@ -15428,6 +15428,22 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
     if chat_switch and pub.get("chat_enabled") and user_may_start_chat(request.app, user):
         # The same URL the reader menu's "Ask Agnes" opens, by share id.
         ask_url = artifact_pages.ask_page_path(str(pub["share_id"]))
+    # "Incorporate into a new version" on an open comment (#2983): the door
+    # into the full "Discuss in Agnes" conversation, `/chat?artifact=<share
+    # id>` — the comments panel appends `&comment=<thread id>` per row and
+    # the chat page builds the request from that id alone. Offered only to
+    # an Editor (publishing a version is theirs), only when they could start
+    # that chat (the reader menu's own guard), and only while the artifact
+    # can still take a version — a final or trashed one cannot. Stamped as
+    # ONE attribute; the per-row button is the panel's, never the template's.
+    fold_url = None
+    if (
+        at_least(level, "manage")
+        and pub.get("status") not in ("final", "trashed")
+        and pub.get("share_id")
+        and user_may_start_chat(request.app, user)
+    ):
+        fold_url = f"/chat?artifact={quote(str(pub['share_id']), safe='')}"
 
     owner_label = (owner or {}).get("name") or (owner or {}).get("email") or pub["owner_user_id"]
     shared_with = _artifact_shared_with(svc.repo, pub["id"])
@@ -15521,6 +15537,7 @@ async def artifact_detail_page(artifact_id: str, request: Request, user: dict = 
             "artifact_chat_switch": chat_switch,
             "chat_agent_options": chat_agent_options,
             "ask_url": ask_url,
+            "fold_url": fold_url,
             "author_slides": author_slides,
             "level": level,
             "versions": versions,
