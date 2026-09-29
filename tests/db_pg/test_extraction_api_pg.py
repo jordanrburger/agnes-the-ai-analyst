@@ -2268,3 +2268,29 @@ def test_a_late_finalize_cannot_overwrite_a_cancelled_row(tmp_path, monkeypatch,
     assert wrote is False
     row = repo.get(run_id)
     assert row["status"] == "interrupted" and row["error"] == "cancelled by admin"
+
+
+def test_cancelling_a_closed_parent_still_sweeps_its_leftover_shard_jobs(tmp_path, monkeypatch, pg_engine):
+    """An earlier cancel answered 503 for a shard job it could not reach and
+    the planner then closed the parent itself on the stop flag: a retry must
+    finish the sweep, not answer 409 while that job blocks every trigger."""
+    from src.repositories import jobs_repo
+
+    client, token = _pg_client(tmp_path, monkeypatch, pg_engine)
+    conn_id = _connection(client, token, name="sp-cancel-leftover")
+    jobs, repo = jobs_repo(), _repo()
+    parent_id = repo.start(connection_id=conn_id, phase="plan", shards_total=1)
+    leftover = jobs.enqueue(
+        "corpus-extraction-shard",
+        {"connection_id": conn_id, "parent_run_id": parent_id, "shard_index": 1},
+        idempotency_key=f"corpus-extraction-shard:{conn_id}:4:1",
+    )
+    repo.finish(parent_id, status="interrupted", error="stopped")
+
+    r = client.post(f"{CANCEL_URL}/{parent_id}/cancel", headers=_auth(token))
+
+    assert r.status_code == 200, r.text
+    assert jobs.get(leftover["id"])["status"] == "failed"
+
+    again = client.post(f"{CANCEL_URL}/{parent_id}/cancel", headers=_auth(token))
+    assert again.status_code == 409  # nothing left to sweep: the old contract holds

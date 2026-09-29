@@ -1561,6 +1561,42 @@ def cancel_extraction_run(
     if run is None:
         raise HTTPException(status_code=404, detail="run_not_found")
     stored_status = str(run.get("status") or "")
+    if stored_status != "running" and not run.get("parent_run_id") and run.get("connection_id"):
+        # A closed top-level run can still own live shard jobs: an earlier
+        # cancel answered 503 for one it could not reach, and the planner
+        # then closed the parent itself on the stop flag. Sweep them rather
+        # than answer 409 while they keep blocking every new trigger.
+        from connectors.sharepoint.crawler import cancel_shard_children
+
+        leftover = cancel_shard_children(str(run["connection_id"]), run_id)
+        if leftover["jobs_failed"]:
+            raise HTTPException(
+                status_code=503,
+                detail={
+                    "error": "shard_cancel_incomplete",
+                    "message": (
+                        f"cancelled {leftover['jobs_cancelled']} leftover shard job(s) but could not cancel "
+                        f"{leftover['jobs_failed']} — retry the cancel"
+                    ),
+                    "shard_jobs_cancelled": leftover["jobs_cancelled"],
+                    "shard_jobs_failed": leftover["jobs_failed"],
+                },
+            )
+        if leftover["jobs_cancelled"] or leftover["child_runs_closed"]:
+            log_safe(
+                user_id=user.get("id"),
+                action="sharepoint_extraction_run.cancel",
+                resource=f"extraction_run:{run_id}",
+                params={
+                    "connection_id": run.get("connection_id"),
+                    "job_id": run.get("job_id"),
+                    "job_cancelled": False,
+                    "leftover_sweep": True,
+                    "shard_jobs_cancelled": leftover["jobs_cancelled"],
+                    "shard_runs_closed": leftover["child_runs_closed"],
+                },
+            )
+            return {"connection_id": run.get("connection_id"), **_run_out(repo.get(run_id))}
     if stored_status != "running":
         raise HTTPException(
             status_code=409,

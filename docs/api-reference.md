@@ -2661,7 +2661,10 @@ at the next shard once the parent is no longer running and sweeps anything
 it created after the cancel. A late finalize from a handler the worker
 could not kill never overwrites the cancelled row. If any shard job cannot
 be cancelled, the call answers `503 shard_cancel_incomplete` and leaves the
-parent open, so repeating the cancel finishes the job. Without this, one shard stuck in a
+parent open, so repeating the cancel finishes the job. A repeat against a
+parent that has meanwhile closed (for example, the planner stopped on the
+flag) still sweeps any shard jobs it left live and answers `200`. `409
+run_not_active` is returned only when nothing is left to sweep. Without this, one shard stuck in a
 single file kept heartbeating, and the next trigger for the connection
 (webhook-driven ones included) was refused as "previous run still draining"
 until the worker was restarted. A zombie handler thread may keep running a while longer (Python
