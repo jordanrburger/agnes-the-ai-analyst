@@ -1,4 +1,4 @@
-"""Alembic 0174 — an Editor's suggested questions for "Ask Agnes" (#2983).
+"""Alembic 0175 — an Editor's suggested questions for "Ask Agnes" (#2983).
 
 PG-ONLY (A3 ratchet): Alembic is the only schema step, no ``_vN_to_v(N+1)``
 in ``src/db.py``.
@@ -12,8 +12,8 @@ import sqlalchemy as sa
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
-_PREV = "0173_artifact_reader_menu_hidden"
-_THIS = "0174_artifact_chat_questions"
+_PREV = "0174_process_restart_requests"
+_THIS = "0175_artifact_chat_questions"
 _COLUMN = "chat_suggested_questions"
 
 
@@ -46,7 +46,7 @@ def test_revision_id_fits_alembic_version(pg_engine):
     assert len(_THIS) <= 32
 
 
-def test_upgrade_downgrade_0174(pg_engine):
+def test_upgrade_downgrade_0175(pg_engine):
     from alembic import command
 
     cfg = _cfg(str(pg_engine.url))

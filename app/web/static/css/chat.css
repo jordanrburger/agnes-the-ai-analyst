@@ -2454,6 +2454,9 @@ summary.cloud-chat-tool-head::-webkit-details-marker { display: none; }
   outline: none;
 }
 .cloud-chat-input::placeholder { color: var(--ds-text-muted); }
+/* A send waiting for its conversation's socket to come back keeps the text on
+   screen, locked (TEAG-205): dimmed so it reads as "on its way", not editable. */
+.cloud-chat-input[aria-busy="true"] { color: var(--ds-text-muted); cursor: progress; }
 .cloud-chat-form-actions {
   display: flex;
   align-items: center;

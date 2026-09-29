@@ -1,7 +1,8 @@
 """A send that never starts a turn must give the typed text back.
 
-``submitUserMessage`` clears the composer synchronously (immediate feedback
-while the runner boots). When ``ensureWsReady()`` then fails — chat disabled,
+``submitUserMessage`` clears the composer synchronously for a first message (feedback
+while the runner boots; a conversation that is reconnecting holds it instead, see
+test_chat_composer_hold_and_draft.py). When ``ensureWsReady()`` then fails — chat disabled,
 manager not initialized, session POST refused — the turn never began, so the
 cleared draft is pure loss. Same static-source contract style as
 test_chat_input_history_recall.py: no headless browser in CI.

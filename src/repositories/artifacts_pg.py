@@ -105,7 +105,7 @@ _SETTINGS_WHITELIST = frozenset(
         # until the reader-side surfaces ship.
         "chat_enabled",
         "chat_agent_id",
-        # Suggested questions (migration 0174): a JSON list the service has
+        # Suggested questions (migration 0175): a JSON list the service has
         # already normalised (bounded, trimmed, deduped) or ``None`` to clear.
         "chat_suggested_questions",
     }

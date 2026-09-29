@@ -185,7 +185,7 @@ _SETTINGS_FIELDS = frozenset(
         # per-artifact opt-in and the optional pinned agent.
         "chat_enabled",
         "chat_agent_id",
-        # Suggested questions for the companion chat (migration 0174,
+        # Suggested questions for the companion chat (migration 0175,
         # issue #2983): a short list an Editor writes for readers.
         "chat_suggested_questions",
     }

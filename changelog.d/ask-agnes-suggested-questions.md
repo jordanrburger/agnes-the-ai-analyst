@@ -8,4 +8,4 @@
   (`/chat?artifact=…`) while the conversation is empty; a click puts the
   question in the box for the reader to edit and send. With none defined nothing changes: no
   chips on the Ask page, and `/chat` keeps its fixed pre-filled starter.
-  Postgres-only (migration `0174`); see `docs/artifacts.md` → *Companion chat*.
+  Postgres-only (migration `0175`); see `docs/artifacts.md` → *Companion chat*.

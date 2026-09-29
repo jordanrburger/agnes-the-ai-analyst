@@ -1977,7 +1977,7 @@ pinned agent's display name, resolved server-side because another Editor
 cannot look up an agent they do not own; `null` when unpinned or the agent
 is gone) are manager-only, like the expiry-reminder recipient.
 
-**Suggested questions** (issue #2983, migration `0174`, Postgres-only). An
+**Suggested questions** (issue #2983, migration `0175`, Postgres-only). An
 Editor can write a few questions a reader would ask about the artifact —
 `chat_suggested_questions`, a list of at most five one-line questions of at
 most 200 characters each (trimmed, blank lines dropped, duplicates dropped

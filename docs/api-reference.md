@@ -848,7 +848,7 @@ project/billing pair → `USER_PROJECT_DENIED` on every BigQuery call.
 | 2 | `PUT` with `"cover_image_url": null` does NOT clear the field | Treated as no-change. Send `""` (empty string) to clear. |
 | 3 | PATs are per-instance | Using a token from one instance against another → `HTTP 401 "User not found"` |
 | 4 | `bucket` on a BigQuery `remote` table is display-only | Renaming `bucket` does not affect SQL path resolution; safe to rebrand freely |
-| 5 | `restart_required` in the server-config response is **per-save, not constant** — it used to be a hardcoded `true` | The same response carries `sections_effect`, a `{section: "live" / "restart" / "deploy"}` map: `restart_required` is `true` iff some patched section is not `live`. Read `sections_effect` to see which one forced it. Sections resolved per request (`instance`, `theme`, `ai`, `mcp`, …) report `live` and need no bounce; sections built once at boot (`auth`, `chat`, `server`, `email`) or read by a separate process (`telegram`, `data_source` — the scheduler and workers keep the pre-save coordinates) report `restart`. Registry PUTs (description/bucket) are a different endpoint and always take effect immediately. |
+| 5 | `restart_required` in the server-config response is **per-save, not constant** — it used to be a hardcoded `true` | The same response carries `sections_effect`, a `{section: "live" / "restart" / "deploy"}` map: `restart_required` is `true` iff some patched section is not `live`. Read `sections_effect` to see which one forced it. Sections resolved per request (`instance`, `theme`, `ai`, `mcp`, …) report `live` and need no bounce; sections built once at boot (`auth`, `chat`, `server`, `email`) or read by a separate process (`telegram`, `data_source` — the scheduler and workers keep the pre-save coordinates) report `restart`. `restart_targets` lists the processes those `restart` sections need bounced (`scheduler`, `worker`, `api`, `gateway` — the targets of `POST /api/admin/processes/restart`), empty when none of them can be restarted from here (`telegram`). Registry PUTs (description/bucket) are a different endpoint and always take effect immediately. |
 | 6 | OpenAPI spec lives at `/openapi.json`, NOT `/api/openapi.json` | The latter returns 404 |
 | 7 | **Package IDs are per-instance** (server-generated `pkg_*`). The same slug may have different IDs on dev vs prod. | Always look up the destination package by **slug**, never reuse a source-instance ID. Table IDs ARE stable across instances. |
 | 8 | `POST /api/admin/data-packages` create response may omit fields that were persisted (`icon`, `color`, `cover_image_url` returned as `null` even though saved). | Don't trust the POST echo — `GET /api/admin/data-packages/{pkg_id}` to verify. |
@@ -1055,6 +1055,32 @@ fabricated one is dropped rather than corrected.
 - /api/admin/server-config
 - /api/admin/server-config/overlay
 - /api/admin/configure
+
+### `/api/admin/processes` — Restart Agnes's own processes (spec 2026-09-29)
+
+- /api/admin/processes/restart
+- /api/admin/processes/restarts
+- /api/admin/processes/restart-signal
+- /api/admin/processes/restarts/{request_id}/ack
+
+  `POST /api/admin/processes/restart` `{target, lane?}` asks every process
+  serving `target` (`scheduler`, `worker`, `api`, `gateway`; `lane` =
+  `heavy`/`light`/`extraction`, only with `worker`) to restart itself. It only
+  records the request and answers `202 {request, affects_serving_process}`;
+  each addressed app process sees it within ~10 s, acks it in the row and
+  shuts down the way `docker stop` does (graceful SIGTERM, worker drain, a
+  hard exit 60 s later by default), and its container's restart policy
+  starts it again. The scheduler polls `GET /api/admin/processes/restart-signal?target=scheduler&after=<id>`
+  once per tick and acks through `POST /api/admin/processes/restarts/{request_id}/ack`.
+  A process that is not its container's main process (PID 1) declines, and
+  acks `skipped_unsupervised`. On a single-process instance `worker`, `api`
+  and `gateway` all address the one app process. One request per
+  `(target, lane)` per 120 s: `429 restart_cooldown` with `Retry-After`.
+  `GET /api/admin/processes/restarts?limit=` returns recent requests with each
+  process's ack and the answering process's roles. All four are admin-only,
+  Postgres-only (typed `501` on the frozen DuckDB backend). CLI: `agnes admin
+  process restart <target> [--lane] [--yes]`, `agnes admin process restarts`.
+  Audit: `process.restart.request`, `process.restart.ack`. No MCP tool.
 
 ### `/api/admin/uploads` — File uploads
 
@@ -2653,7 +2679,21 @@ loop on its own, the next `heartbeat()` call re-checks `status = 'running'`,
 finds it false, and stops extending, no separate worker-side mechanism
 required; (3) closes the `extraction_runs` row immediately as `interrupted`
 with `interrupted_reason: "cancelled"` — never waiting on the crawl to
-notice. A zombie handler thread may keep running a while longer (Python
+notice; (4) for a top-level run, including a planner that has not yet
+recorded its shard count, also force-finalizes every queued/running
+`corpus-extraction-shard` job whose payload names this run and closes its
+still-running child rows the same way. The planner's own enqueue loop stops
+at the next shard once the parent is no longer running and sweeps anything
+it created after the cancel. A late finalize from a handler the worker
+could not kill never overwrites the cancelled row. If any shard job cannot
+be cancelled, the call answers `503 shard_cancel_incomplete` and leaves the
+parent open, so repeating the cancel finishes the job. A repeat against a
+parent that has meanwhile closed (for example, the planner stopped on the
+flag) still sweeps any shard jobs it left live and answers `200`. `409
+run_not_active` is returned only when nothing is left to sweep. Without this, one shard stuck in a
+single file kept heartbeating, and the next trigger for the connection
+(webhook-driven ones included) was refused as "previous run still draining"
+until the worker was restarted. A zombie handler thread may keep running a while longer (Python
 cannot force-kill a thread): its eventual `complete()`/`fail()` call carries
 the now-stale lease token and is a guaranteed no-op, so it can never
 resurrect the state this call just wrote — and its *crawl-side* side effects
@@ -2670,7 +2710,8 @@ run_not_found` for an unknown run id; `409 run_not_active` when the run's
 stored status is not `running` (already finished, or already cancelled).
 Audited as `sharepoint_extraction_run.cancel` — the handler writes its own
 row (the connection id, the job id, whether a job was actually
-force-finalized). CLI: `agnes admin sharepoint runs cancel <run_id> [--json]`.
+force-finalized, and how many shard jobs and child runs were cancelled with
+it). CLI: `agnes admin sharepoint runs cancel <run_id> [--json]`.
 Web: a "Cancel run" button on `/admin/extraction`'s fleet table for every
 `running`/`stalled` row, and on the SharePoint source card's Run row once a
 run reads `stalled` (a merely `running` one offers Stop first) — both behind
