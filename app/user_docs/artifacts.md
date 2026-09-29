@@ -123,6 +123,11 @@ queries to your artifact, or use the `agnes artifact data-settings` command.
   Present option off).
 - The reader menu can also open the document **in a {{ brand }} chat**, so
   you can ask questions about it or have {{ brand }} work with its data.
+  In any chat, an answer built from an artifact lists it by title in its
+  **Sources** row (with the version read and, for live data, when the data
+  was last computed), and a strip at the head of the conversation shows
+  every artifact the conversation read, commented on or published — see
+  [Artifacts in a conversation](/documentation/chats#artifacts-in-a-conversation).
 
 ## Best practices
 

@@ -114,6 +114,40 @@ Ask for the form you need and {{ brand }} delivers it in one of these ways:
 Each message also has a copy button, and code blocks can be copied on their
 own.
 
+## Artifacts in a conversation
+
+If your instance has [Artifacts](/documentation/artifacts) turned on,
+{{ brand }} can read a published document in a chat, query its live data,
+comment on it or publish a new version of it. The conversation shows this
+in two places:
+
+- **In the Sources row of an answer.** When an answer was built from an
+  artifact, the artifact appears in the **Sources** row under the answer
+  (see [Check where an answer came from](/documentation/asking-good-questions#check-where-an-answer-came-from))
+  next to the tables and definitions it used. The chip shows the
+  artifact's **title** — never a bare id — with the **version** that was
+  read and, for a live-data query, the query's name and **data as of** the
+  time its rows were last computed. Click it to open the artifact. When
+  {{ brand }} mentions an artifact by its id in the answer text, that id is
+  shown as a link with the title too, as long as it is one of the answer's
+  own sources.
+- **The "Artifacts in this conversation" strip.** At the head of the
+  conversation, above the messages (below the *Discussing:* line when the
+  chat was opened from an artifact), a strip lists every artifact this
+  conversation has touched — one
+  row per artifact, with its title as a link, the latest version involved,
+  and what happened: **new version vN** (the chat published it),
+  **commented** (click it to open the comment on the artifact's review
+  page), **discussed** (the conversation was started from it) or **read**.
+  Writes come first. Past two artifacts the strip folds into an **N
+  artifacts** button; click it to see them all. The strip covers the most
+  recent 500 messages of the conversation and updates as each answer
+  completes, and it looks the same after you reload.
+
+Both only ever show an artifact you are allowed to open. In a shared
+(co-drive) conversation an artifact appears only if everyone in it can read
+it; otherwise nothing about it — not even its title — is shown.
+
 ## Sharing a conversation
 
 Other users cannot open your conversations. A shared (co-drive)
