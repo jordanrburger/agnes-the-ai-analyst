@@ -1825,19 +1825,90 @@ class UsageRepository:
         """Total usage_events row count."""
         return int(self.conn.execute("SELECT COUNT(*) FROM usage_events").fetchone()[0] or 0)
 
-    def reset_all(self, *, clear_processors: list[str] | None = None) -> dict[str, int]:
-        """Wipe all usage fact + rollup tables in ONE transaction, returning
-        per-table deleted counts.
+    #: usage_events carries 6 secondary ART indexes (session, ref, skill,
+    #: tool, user_id, user_time) and can hold hundreds of thousands to
+    #: millions of rows in practice. A single DELETE that (nearly) empties a
+    #: table that large crashes the DuckDB app-state backend at the NEXT
+    #: CHECKPOINT (SIGTRAP) — measured 3/3 at 300,000 and 1,000,000 rows, and
+    #: TRUNCATE crashes identically. Deleting in batches this size, with a
+    #: CHECKPOINT after each, measured 0 crashes across dozens of trials
+    #: from 300,000 to 1,000,000 rows including non-round remainders. See
+    #: ``reset_all`` below for why the CHECKPOINT must run on a fresh cursor
+    #: rather than reusing the one the deletes ran on, and why the batch
+    #: selection carries no ORDER BY.
+    _EVENTS_RESET_BATCH_SIZE = 50_000
 
-        When ``clear_processors`` is given, the matching
+    def reset_all(self, *, clear_processors: list[str] | None = None) -> dict[str, int]:
+        """Wipe all usage fact + rollup tables, returning per-table deleted
+        counts.
+
+        ``usage_events`` is drained FIRST, in bounded batches (see
+        ``_EVENTS_RESET_BATCH_SIZE``) with a CHECKPOINT after each — the
+        crash this works around happens at the checkpoint that follows an
+        oversized delete, not the delete itself, so shrinking the delete
+        without also checkpointing between them would still leave one huge
+        WAL delta for the app's own periodic checkpoint tick to crash on
+        later. The loop keeps going until a batch deletes zero rows: DuckDB
+        1.5.2 measurably returns FEWER matches than exist for this exact
+        query shape once a few batches have run (reproduced with 200,000
+        real rows on the table and the query returning 22,880, then 0, on
+        the SAME connection, independent of checkpointing) — so "fewer rows
+        came back than the batch size" is NOT a reliable "that was the last
+        batch" signal here, and the loop cannot stop on it.
+
+        The batch-selection subquery (``SELECT id FROM usage_events LIMIT
+        ?``) carries NO ``ORDER BY``: an earlier version ordered by
+        ``(occurred_at, id)`` — oldest first, matching the retention-prune
+        convention — and that ordering is what triggered the under-counting
+        above; unordered selection over repeated calls did not reproduce it
+        in any trial. ``reset_all`` deletes every row regardless of order,
+        so nothing here depends on WHICH rows a batch picks, only that
+        every row is eventually picked — ordering was never a correctness
+        requirement for this method, only for ``delete_older_than``'s
+        oldest-first retention semantics, which this does not share.
+
+        Each CHECKPOINT runs on a cursor taken fresh off ``self.conn``
+        (``self.conn.cursor()``), never on ``self.conn`` itself: reusing
+        the same cursor for both the deletes and the checkpoints does not
+        crash, but measured 989s and then 2670s (climbing, not stable) for
+        one 300,000-row reset instead of ~7s — its own regression for a
+        synchronous admin action. A cursor taken this way works whether
+        ``self.conn`` came from the app's ``get_system_db()`` singleton or
+        a bare connection (tests, CLI scripts), unlike checkpointing
+        through the module-level ``checkpoint_system_db()`` helper, which
+        only ever touches the singleton.
+
+        This makes the events wipe NOT part of one atomic transaction with
+        the rest of the reset — a crash or process kill mid-loop leaves
+        ``usage_events`` partially cleared while ``session_processor_state``
+        and the rollup tables are untouched, which a re-run of
+        ``reset_all`` (called again, e.g. by retrying the admin action)
+        repairs: it resumes deleting whatever is left, then reaches the
+        block below. The block below stays ONE transaction: when
+        ``clear_processors`` is given, the matching
         ``session_processor_state`` checkpoint rows are deleted in the SAME
-        transaction (reported under ``state_rows``). This keeps the
-        ``reprocess_usage`` admin reset all-or-nothing: clearing the rollups
-        without their processor checkpoints (or vice-versa) would leave the
-        scheduler inconsistent. ``session_processor_state`` isn't a usage table,
-        but it IS the checkpoint for the usage processors, so resetting both
-        together is a cohesive usage-domain operation."""
+        transaction as the small rollup tables (reported under
+        ``state_rows``), so the ``reprocess_usage`` admin reset cannot land
+        with rollups cleared but processor checkpoints intact (or vice
+        versa) — those tables are bounded aggregates, never at the scale
+        that risks the events crash, so one plain transaction is correct
+        for them.
+        """
         out: dict[str, int] = {}
+
+        events_deleted = 0
+        while True:
+            deleted = self.conn.execute(
+                "DELETE FROM usage_events WHERE id IN (SELECT id FROM usage_events LIMIT ?) RETURNING 1",
+                [self._EVENTS_RESET_BATCH_SIZE],
+            ).fetchall()
+            n = len(deleted)
+            events_deleted += n
+            if n == 0:
+                break
+            self.conn.cursor().execute("CHECKPOINT")
+        out["events"] = events_deleted
+
         self.conn.execute("BEGIN")
         try:
             if clear_processors:
@@ -1848,7 +1919,6 @@ class UsageRepository:
                 ).fetchall()
                 out["state_rows"] = len(state_deleted)
             for key, table in (
-                ("events", "usage_events"),
                 ("session_summary", "usage_session_summary"),
                 ("tool_daily", "usage_tool_daily"),
                 ("marketplace_item_daily", "usage_marketplace_item_daily"),
