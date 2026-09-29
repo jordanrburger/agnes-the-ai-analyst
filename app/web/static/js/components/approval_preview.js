@@ -251,6 +251,22 @@
     return typeof preview.markdown_source === "string" && preview.markdown_source ? preview.markdown_source : null;
   }
 
+  function markdownSourceLabel(preview) {
+    if (!markdownSource(preview)) { return null; }
+    return preview.markdown_source_same_as_page === true ? "Markdown export (same text as the page)" : "Markdown export";
+  }
+
+  var KIND_NOUNS = { comment: "comment", reply: "reply", version: "version" };
+
+  /** The server's own validators, run on the effective payload at preview
+   *  time, said the write would be refused: say so plainly, up top, so an
+   *  approver never allows a call that then fails validation. */
+  function refusal(preview) {
+    var list = Array.isArray(preview.refusals) ? preview.refusals.filter(function (r) { return typeof r === "string" && r; }) : [];
+    if (!list.length) { return null; }
+    return "This " + (KIND_NOUNS[preview.kind] || "write") + " will be refused: " + list.join("; ") + ".";
+  }
+
   function markdownSourceNote(preview) {
     if (!markdownSource(preview) || preview.markdown_source_truncated !== true) { return null; }
     var total = isInt(preview.markdown_source_total_chars) ? preview.markdown_source_total_chars : null;
@@ -352,6 +368,10 @@
     var cut = [];
     if (preview.title_truncated === true) { cut.push("the title"); }
     if (preview.quote_truncated === true) { cut.push("the quoted passage"); }
+    if (preview.quote_prefix_truncated === true || preview.quote_suffix_truncated === true) {
+      cut.push("the text around the quote");
+    }
+    if (preview.note_truncated === true) { cut.push("the note"); }
     if (!cut.length) { return null; }
     var subject = cut.join(" and ");
     subject = subject.charAt(0).toUpperCase() + subject.slice(1);
@@ -398,7 +418,9 @@
       designSystemNote: designSystemNote(preview),
       quoteContext: quoteContext(preview),
       markdownSource: markdownSource(preview),
+      markdownSourceLabel: markdownSourceLabel(preview),
       markdownSourceNote: markdownSourceNote(preview),
+      refusal: refusal(preview),
       listing: listing(preview),
       listingNote: listingNote(preview),
       extras: extras(preview),
@@ -452,6 +474,7 @@
     });
     root.appendChild(lead);
 
+    if (d.refusal) { root.appendChild(el(doc, "p", prefix + "-refused", d.refusal)); }
     if (d.note) {
       var note = el(doc, "p", prefix + "-meta");
       note.appendChild(el(doc, "span", prefix + "-meta-label", "Note: "));
@@ -497,7 +520,7 @@
     // own block and its own truncation notice. It is author content.
     if (d.markdownSource) {
       var source = el(doc, "div", prefix + "-source");
-      source.appendChild(el(doc, "h5", prefix + "-query-name", "Markdown export"));
+      source.appendChild(el(doc, "h5", prefix + "-query-name", d.markdownSourceLabel));
       var srcPre = el(doc, "pre", prefix + "-plain");
       srcPre.appendChild(el(doc, "code", null, d.markdownSource));
       source.appendChild(srcPre);
@@ -551,7 +574,7 @@
   var api = {
     describe: describe, headline: headline, sentence: sentence, changeSummary: changeSummary,
     truncatedNotice: truncatedNotice, fieldNotice: fieldNotice, liveDataNote: liveDataNote,
-    designSystemNote: designSystemNote, listing: listing, extras: extras, render: render,
+    designSystemNote: designSystemNote, listing: listing, extras: extras, refusal: refusal, render: render,
   };
   global.ArtifactApprovalPreview = api;
   if (typeof module === "object" && module && module.exports) { module.exports = api; }

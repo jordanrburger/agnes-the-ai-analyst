@@ -27,7 +27,12 @@
   promising it as the export — and it cuts text only at the server's own
   limits, so every comment or reply the server accepts is shown whole; a
   version body is an excerpt and the notice says exactly how many characters
-  are not shown. The header copy reads "Nothing is posted
+  are not shown. A write the server would refuse is said up front ("This
+  comment will be refused: the text around the quote is longer than 512
+  characters") — the card runs the server's own validators on what the tool
+  sends — and every cut field is named, so nothing cut is presented as
+  complete only to fail after the approval. A Markdown source kept beside an
+  HTML page is shown even when it equals the page. The header copy reads "Nothing is posted
   until you allow it."; other tools keep their card unchanged, and so do the
   buttons and "Allow for session". The artifact companion draws the same card.
   Only these three writes are previewed — a share, password, trash or purge

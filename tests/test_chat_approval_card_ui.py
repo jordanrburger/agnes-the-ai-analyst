@@ -1013,3 +1013,100 @@ def test_render_puts_the_markdown_source_listing_and_generic_lines_in_text_nodes
     assert ("Ignored: prefix " + hostile + " (no quote to anchor to).") in res["strings"]
     assert "cloud-chat-approval-preview-source" in res["classes"]
     assert ".cloud-chat-approval-preview-source" in _read(CHAT_CSS) and ".ask-preview-source" in _read(ASK_HTML)
+
+
+# ── a refused write is said; every cut field is said (Devin round 6) ────────
+
+
+def test_every_truncation_flag_and_a_refusal_are_said():
+    res = _describe(
+        {
+            "context": {
+                "kind": "comment",
+                "tool": "artifact_comment",
+                "readable": False,
+                "body": "b",
+                "body_format": "markdown",
+                "quote": "q",
+                "quote_prefix": "p" * 512,
+                "quote_prefix_truncated": True,
+                "quote_suffix": "s",
+                "quote_suffix_truncated": True,
+                "refusals": ["the text around the quote is longer than 512 characters"],
+            },
+            "note": _version(note="n" * 500, note_truncated=True, refusals=["the note is longer than 500 characters"]),
+            "two": {
+                "kind": "reply",
+                "tool": "artifact_comment_reply",
+                "readable": False,
+                "body": "b",
+                "body_format": "markdown",
+                "refusals": ["the reply is empty", "something else"],
+            },
+            "fine": _version(refusals=[]),
+        }
+    )
+    assert res["context"]["fieldNotice"] == (
+        "The text around the quote is longer than shown here; the rest cannot be previewed."
+    )
+    assert res["context"]["refusal"] == (
+        "This comment will be refused: the text around the quote is longer than 512 characters."
+    )
+    assert res["note"]["fieldNotice"] == "The note is longer than shown here; the rest cannot be previewed."
+    assert res["note"]["refusal"] == "This version will be refused: the note is longer than 500 characters."
+    assert res["two"]["refusal"] == "This reply will be refused: the reply is empty; something else."
+    assert res["fine"]["refusal"] is None and res["fine"]["fieldNotice"] is None
+
+
+def test_the_markdown_export_block_is_labelled_when_it_equals_the_page():
+    res = _describe(
+        {
+            "same": _version(
+                body="Report",
+                body_format="html",
+                markdown_source_provided=True,
+                markdown_source="Report",
+                markdown_source_same_as_page=True,
+            ),
+            "other": _version(
+                body="<p>x</p>",
+                body_format="html",
+                markdown_source_provided=True,
+                markdown_source="# x",
+                markdown_source_same_as_page=False,
+            ),
+        }
+    )
+    assert res["same"]["markdownSource"] == "Report"
+    assert res["same"]["markdownSourceLabel"] == "Markdown export (same text as the page)"
+    assert res["other"]["markdownSourceLabel"] == "Markdown export"
+
+
+def test_render_puts_the_refusal_and_export_label_in_text_nodes():
+    hostile = HOSTILE_TITLE
+    preview = _version(
+        body="Report",
+        body_format="html",
+        markdown_source_provided=True,
+        markdown_source="Report",
+        markdown_source_same_as_page=True,
+        refusals=["the note is longer than 500 characters " + hostile],
+    )
+    script = (
+        _DOM_STUB
+        + f"const api = require({json.dumps(str(COMPONENT.resolve()))});\n"
+        + f"const preview = {json.dumps(preview)};\n"
+        + "function walk(node, out) { out.push(node); (node.children || []).forEach(function (c) { walk(c, out); }); return out; }\n"
+        + "const nodes = walk(api.render(preview, {}), []);\n"
+        + "process.stdout.write(JSON.stringify({\n"
+        + "  strings: nodes.map(function (n) { return n.text !== undefined ? n.text : n.textContent; }).filter(Boolean),\n"
+        + "  inner: nodes.filter(function (n) { return n.innerHTML; }).length,\n"
+        + "  classes: nodes.map(function (n) { return n.className; }).filter(Boolean),\n"
+        + "}));\n"
+    )
+    res = json.loads(_node(script))
+    assert res["inner"] == 0
+    assert "Markdown export (same text as the page)" in res["strings"]
+    assert ("This version will be refused: the note is longer than 500 characters " + hostile + ".") in res["strings"]
+    assert "cloud-chat-approval-preview-refused" in res["classes"]
+    assert ".cloud-chat-approval-preview-refused" in _read(CHAT_CSS) and ".ask-preview-refused" in _read(ASK_HTML)

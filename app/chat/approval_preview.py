@@ -498,6 +498,97 @@ def _extra_arguments(args: dict, kind: str) -> list[dict]:
     return out
 
 
+_FIELD_LABELS = {"title": "the title", "note": "the note", "summary": "the summary"}
+
+
+def _model_refusals(model: Any, payload: dict, body_label: str) -> list[str]:
+    """Plain reasons the route's own pydantic request model would refuse
+    ``payload`` with — the SAME model the route validates with, run at
+    preview time — or ``[]``."""
+    from pydantic import ValidationError
+
+    try:
+        model.model_validate(payload)
+    except ValidationError as exc:
+        out = []
+        for error in exc.errors():
+            field = str(error["loc"][0]) if error.get("loc") else "the request"
+            label = body_label if field == "body" else _FIELD_LABELS.get(field, field)
+            if error["type"] == "string_too_long":
+                out.append(f"{label} is longer than {error['ctx']['max_length']} characters")
+            elif error["type"] == "missing":
+                out.append(f"{field} is missing")
+            else:
+                out.append(f"{field}: {error['msg']}")
+        return out
+    return []
+
+
+def _selector_refusal(exc: ValueError) -> str:
+    from src.artifacts.selectors import MAX_CONTEXT_CHARS, MAX_QUOTE_CHARS
+
+    text = str(exc)
+    if ("selector.prefix" in text or "selector.suffix" in text) and "too long" in text:
+        return f"the text around the quote is longer than {MAX_CONTEXT_CHARS} characters"
+    if "selector.exact" in text and "too long" in text:
+        return f"the quoted passage is longer than {MAX_QUOTE_CHARS} characters"
+    if "selector.exact" in text and "empty" in text:
+        return "the quoted passage is empty"
+    return text
+
+
+def _comment_refusals(payload: dict) -> list[str]:
+    """Why ``POST …/comments`` would refuse this effective payload, in plain
+    words — the route's request model, then the selector parser and the
+    passage-body check the service applies — or ``[]``."""
+    from app.api.artifact_comments import CommentCreate
+    from src.artifacts import selectors
+
+    out = _model_refusals(CommentCreate, payload, "the comment")
+    body = payload.get("body")
+    if isinstance(body, str) and not body.strip():
+        out.append("the comment is empty")
+    selector = payload.get("selector")
+    if selector is not None:
+        try:
+            selectors.parse_selector(selector)
+        except ValueError as exc:
+            out.append(_selector_refusal(exc))
+        if isinstance(body, str) and body.strip() and len(body) > selectors.MAX_BODY_CHARS:
+            out.append(f"a passage comment is longer than {selectors.MAX_BODY_CHARS} characters")
+    return list(dict.fromkeys(out))
+
+
+def _reply_refusals(body: Any) -> list[str]:
+    from app.api.artifact_comments import ReplyCreate
+
+    out = _model_refusals(ReplyCreate, {"body": body if isinstance(body, str) else ""}, "the reply")
+    if not isinstance(body, str) or not body.strip():
+        out.append("the reply is empty")
+    return list(dict.fromkeys(out))
+
+
+def _version_refusals(payload: dict) -> list[str]:
+    """Why ``POST …/versions`` would refuse this effective payload: the
+    route's content rule and request model, then the summary / keyword
+    normalisers the service applies."""
+    from app.api.artifacts import VersionSubmit
+    from src.artifacts.errors import ArtifactError
+    from src.artifacts.summaries import normalize_keywords, normalize_summary
+
+    out = []
+    if ("html" in payload) == ("markdown" in payload):
+        out.append("send exactly one of html or markdown")
+    out.extend(_model_refusals(VersionSubmit, payload, "the version"))
+    for normalise, key in ((normalize_summary, "summary"), (normalize_keywords, "keywords")):
+        if key in payload:
+            try:
+                normalise(payload[key])
+            except ArtifactError as exc:
+                out.append(exc.message)
+    return list(dict.fromkeys(out))
+
+
 def _design_system(args: dict, artifact: dict | None) -> dict | None:
     """The design-system reference the version declares against the
     artifact's current one. A version is branded only by what it itself
@@ -553,7 +644,9 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         "quote_suffix": None,
         "quote_suffix_truncated": False,
         "note": None,
+        "note_truncated": False,
         "markdown_source_provided": False,
+        "markdown_source_same_as_page": False,
         "markdown_source": None,
         "markdown_source_truncated": False,
         "markdown_source_total_chars": None,
@@ -569,6 +662,11 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         # effective payload, built by the tool's own builder): said, never
         # shown as published.
         "ignored": [],
+        # Plain reasons the write would be REFUSED, from the server's own
+        # validators run on the effective payload at preview time — so the
+        # card never presents cut input as complete and lets the run fail
+        # after the approval.
+        "refusals": [],
     }
     limits = preview_limits(kind)
     if kind == "comment":
@@ -602,6 +700,7 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
             for name in ("prefix", "suffix"):
                 if isinstance(args.get(name), str) and args[name]:
                     preview["ignored"].append({"name": name, "reason": "no quote to anchor to"})
+        preview["refusals"] = _comment_refusals(payload)
     elif kind == "reply":
         preview["version"] = head
         preview["thread_id"], _ = _text(args.get("thread_id"), EXTRA_VALUE_MAX_CHARS)
@@ -610,6 +709,7 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         preview["body"], preview["body_truncated"] = _text(args.get("body"), limits["body"])
         preview["body_total_chars"] = len(args["body"]) if preview["body"] else None
         preview["body_format"] = "markdown" if preview["body"] else None
+        preview["refusals"] = _reply_refusals(args.get("body"))
     elif kind == "version":
         # The numbers are the ARTIFACT's: the service publishes
         # `next_version` and only checks `base_version` is servable, so
@@ -620,7 +720,7 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
         preview["base_version"] = _int(args.get("base_version"))
         if preview["base_version"] is not None and head is not None:
             preview["base_stale"] = preview["base_version"] != head
-        preview["note"], _ = _text(args.get("note"), limits["note"])
+        preview["note"], preview["note_truncated"] = _text(args.get("note"), limits["note"])
         preview["title"], preview["title_truncated"] = _text(args.get("title"), limits["title"])
         # Compared only against a title the session may read AND only when a
         # new title is given; otherwise "unknown" (None), never a verdict
@@ -648,15 +748,29 @@ def build_artifact_preview(tool: str | None, arguments: dict | None, user: Any, 
             content, fmt = payload["html"], "html"
         elif payload.get("markdown"):
             content, fmt = payload["markdown"], "markdown"
+        # The service retains ANY non-blank source beside HTML as the
+        # Markdown export — equal to the page or not — so the block is shown
+        # whenever the effective payload carries one; equality only changes
+        # the label.
         source = payload.get("markdown_source")
-        if isinstance(source, str) and source and source != content:
+        if isinstance(source, str) and source.strip():
             preview["markdown_source_provided"] = True
+            preview["markdown_source_same_as_page"] = source == content
             preview["markdown_source"], preview["markdown_source_truncated"] = _text(source, limits["markdown_source"])
             preview["markdown_source_total_chars"] = len(source)
         if _str("markdown_source") is not None and "markdown_source" not in payload:
             preview["ignored"].append({"name": "markdown_source", "reason": "not used for a Markdown version"})
         preview["summary"], preview["summary_truncated"] = _text(args.get("summary"), limits["summary"])
         preview["keywords"], preview["keywords_omitted"] = _keywords(args.get("keywords"), limits["keywords"])
+        # The whole body the tool sends, validated by the route's own rules.
+        from app.api.mcp.foundation_tools import _artifact_summary_payload
+
+        full = dict(payload)
+        for key in ("base_version", "title", "note", "design_system", "queries"):
+            if args.get(key) is not None:
+                full[key] = args[key]
+        _artifact_summary_payload(full, args.get("summary"), args.get("keywords"))
+        preview["refusals"] = _version_refusals(full)
         preview["body"], preview["body_truncated"] = _text(content, limits["body"])
         preview["body_total_chars"] = len(content) if preview["body"] else None
         preview["body_format"] = fmt if preview["body"] else None

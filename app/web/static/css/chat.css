@@ -5301,6 +5301,14 @@ html[data-ui-layout="rail"] .cloud-chat-shell.has-thread .cloud-chat-main::after
   font-size: var(--text-sm);
   font-weight: var(--font-semibold);
 }
+.cloud-chat-approval-preview-refused {
+  margin: 0;
+  padding: var(--space-1) var(--space-2);
+  border-left: 3px solid var(--ds-accent-danger, var(--ds-border));
+  color: var(--ds-accent-danger-ink, var(--ds-text-primary));
+  font-size: var(--text-sm);
+  font-weight: var(--font-semibold);
+}
 .cloud-chat-approval-preview-link {
   align-self: flex-start;
   font-size: var(--text-sm);

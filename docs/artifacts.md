@@ -1951,7 +1951,20 @@ tools send (`_artifact_content_payload`, `_artifact_comment_payload` in
 retained source is the body itself) and the card says "Ignored:
 markdown_source (not used for a Markdown version)" instead of promising an
 export that never publishes; `prefix`/`suffix` without a `quote` are never
-sent and are said as ignored the same way. A version
+sent and are said as ignored the same way. A `markdown_source` beside
+`html` is shown whenever the effective payload carries one — the service
+retains any non-blank source as `source.md`, equal to the page or not — and
+equality only changes the block's label ("Markdown export (same text as the
+page)"). And the card runs the SERVER'S OWN validators on that effective
+payload at preview time — the routes' pydantic request models
+(`CommentCreate`, `ReplyCreate`, `VersionSubmit`), `parse_selector`, the
+passage-body cap, `normalize_summary` / `normalize_keywords` — and when the
+write would be refused says so plainly at the top ("This comment will be
+refused: the text around the quote is longer than 512 characters"), while
+every cut field (`title_truncated`, `quote_truncated`,
+`quote_prefix_truncated` / `quote_suffix_truncated`, `note_truncated`) is
+named in the notice — cut input is never presented as complete only for
+the run to fail after the approval. A version
 also says what it does to **live data** and the **design system**, because
 both are published with it and the truncated raw `command` hides them after
 a long body: the submitted `queries` are compared BY NAME with the head's

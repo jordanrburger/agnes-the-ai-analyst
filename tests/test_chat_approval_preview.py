@@ -1484,3 +1484,104 @@ def test_the_preview_uses_the_tools_own_payload_builders(monkeypatch, readable):
     assert [c[0] for c in calls] == ["content", "comment"]
     assert calls[0][1] == (None, "m", None)
     assert calls[1][1] == {"body": "b", "quote": None, "version": None, "title": None, "prefix": "", "suffix": ""}
+
+
+# ---------------------------------------------------------------------------
+# Devin round 6: the retained export is always shown; a refused write is said
+# ---------------------------------------------------------------------------
+
+
+def test_markdown_source_equal_to_the_page_is_still_shown(readable, monkeypatch):
+    """The service saves any non-empty `markdown_source` beside HTML as
+    `source.md` — equality with the page does not stop that — so the card
+    shows the block whenever the effective payload carries one; equality
+    only changes the label (Devin round 6)."""
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: MagicMock(get_version=lambda *a: None))
+    same = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update",
+        {"artifact_id": ARTIFACT["id"], "base_version": 1, "html": "Report", "markdown_source": "Report"},
+        USER,
+    )
+    assert same["markdown_source"] == "Report" and same["markdown_source_provided"] is True
+    assert same["markdown_source_same_as_page"] is True
+    other = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update",
+        {"artifact_id": ARTIFACT["id"], "base_version": 1, "html": "<p>x</p>", "markdown_source": "# x"},
+        USER,
+    )
+    assert other["markdown_source"] == "# x" and other["markdown_source_same_as_page"] is False
+    blank = ap.build_artifact_preview(
+        "mcp__agnes__artifact_update",
+        {"artifact_id": ARTIFACT["id"], "base_version": 1, "html": "<p>x</p>", "markdown_source": "   "},
+        USER,
+    )
+    assert blank["markdown_source"] is None and blank["markdown_source_provided"] is False, (
+        "a blank source is not retained by the service (`_build` strips it)"
+    )
+
+
+def test_a_write_the_server_would_refuse_is_said_plainly(readable, monkeypatch):
+    """The card runs the server's own validators on the effective payload
+    (the pydantic request models, `parse_selector`, `validate_body`, the
+    summary normaliser): when the write would be refused, the card says so
+    in plain words instead of presenting truncated input as complete."""
+    from src.artifacts.selectors import MAX_BODY_CHARS, MAX_CONTEXT_CHARS, MAX_QUOTE_CHARS
+
+    monkeypatch.setattr("src.repositories.artifacts_repo", lambda: MagicMock(get_version=lambda *a: None))
+    limits = ap.preview_limits("comment")
+
+    def comment(**args):
+        return ap.build_artifact_preview("mcp__agnes__artifact_comment", {"artifact_id": ARTIFACT["id"], **args}, USER)
+
+    context = comment(body="b", quote="q", prefix="p" * (MAX_CONTEXT_CHARS + 1))
+    assert context["refusals"] == [f"the text around the quote is longer than {MAX_CONTEXT_CHARS} characters"]
+    assert context["quote_prefix_truncated"] is True
+    quote = comment(body="b", quote="q" * (MAX_QUOTE_CHARS + 1))
+    assert quote["refusals"] == [f"the quoted passage is longer than {MAX_QUOTE_CHARS} characters"]
+    passage_body = comment(body="b" * (MAX_BODY_CHARS + 1), quote="q")
+    assert passage_body["refusals"] == [f"a passage comment is longer than {MAX_BODY_CHARS} characters"]
+    title = comment(body="b", title="t" * (limits["title"] + 1))
+    assert title["refusals"] == [f"the title is longer than {limits['title']} characters"]
+    body = comment(body="b" * (limits["body"] + 1))
+    assert body["refusals"] == [f"the comment is longer than {limits['body']} characters"]
+    assert comment(body="fine", quote="q", prefix="p" * MAX_CONTEXT_CHARS)["refusals"] == []
+    assert comment(body="   ")["refusals"] == ["the comment is empty"]
+
+    reply = ap.build_artifact_preview(
+        "mcp__agnes__artifact_comment_reply",
+        {"artifact_id": ARTIFACT["id"], "thread_id": "t", "body": "r" * (MAX_BODY_CHARS + 1)},
+        USER,
+    )
+    assert reply["refusals"] == [f"the reply is longer than {MAX_BODY_CHARS} characters"]
+
+    vlimits = ap.preview_limits("version")
+
+    def version(**args):
+        return ap.build_artifact_preview("mcp__agnes__artifact_update", {"artifact_id": ARTIFACT["id"], **args}, USER)
+
+    note = version(base_version=1, markdown="m", note="n" * (vlimits["note"] + 1))
+    assert note["refusals"] == [f"the note is longer than {vlimits['note']} characters"]
+    assert note["note_truncated"] is True and len(note["note"]) == vlimits["note"]
+    summary = version(base_version=1, markdown="m", summary="s" * (vlimits["summary"] + 1))
+    assert summary["refusals"] == [f"the summary is over {vlimits['summary']} characters"]
+    keywords = version(base_version=1, markdown="m", keywords=[f"k{i}" for i in range(vlimits["keywords"] + 1)])
+    assert keywords["refusals"] == [f"at most {vlimits['keywords']} keywords per version"]
+    assert version(markdown="m")["refusals"] == ["base_version is missing"]
+    assert version(base_version=1, html="<p>", markdown="m")["refusals"] == ["send exactly one of html or markdown"]
+    assert version(base_version=1)["refusals"] == ["send exactly one of html or markdown"]
+    assert version(base_version=1, markdown="m", note="ok", summary="ok", keywords=["a"])["refusals"] == []
+
+
+def test_refusals_come_from_the_servers_own_validators(readable, monkeypatch):
+    """Not a re-implementation: the selector parser the route calls is the
+    one that decides."""
+    from src.artifacts import selectors
+
+    def _refuse(data):
+        raise ValueError("selector refused by the real parser")
+
+    monkeypatch.setattr(selectors, "parse_selector", _refuse)
+    preview = ap.build_artifact_preview(
+        "mcp__agnes__artifact_comment", {"artifact_id": ARTIFACT["id"], "body": "b", "quote": "q"}, USER
+    )
+    assert preview["refusals"] == ["selector refused by the real parser"]
