@@ -210,6 +210,39 @@ def test_spa_token_selector_outranks_the_design_systems_own_scope():
         assert _specificity(brand_compound) > _specificity(design_compound)
 
 
+def _spa_theme_bridge() -> tuple[str, dict[str, str]]:
+    """``(selector, {ds_channel_token: agnes_var})`` of web/src/styles.css's bridge."""
+    css = (Path(__file__).parent.parent / "web/src/styles.css").read_text(encoding="utf-8")
+    stripped = re.sub(r"/\*.*?\*/", "", css, flags=re.DOTALL)
+    selector, body = re.search(r"([^{};]*?)\{([^{}]*from var\(--ds-[^{}]*)\}", stripped, re.DOTALL).groups()
+    pairs = dict(re.findall(r"(--[a-z-]+)\s*:\s*from var\((--ds-[a-z0-9-]+)\) r g b\s*;", body))
+    return " ".join(selector.split()), pairs
+
+
+def test_spa_theme_bridge_follows_agnes_tokens():
+    """Without an operator brand the SPA's colours come from this bridge. It must sit
+    on the design system's own scope (so it wins that tie by order, and an operator
+    brand still outranks it), and every Agnes token it reads must exist — a typo
+    resolves to nothing and drops the colour silently."""
+    selector, pairs = _spa_theme_bridge()
+    theirs = [c.strip() for c in branding.SPA_DESIGN_TOKEN_SELECTOR.split(",")]
+    assert [c.strip() for c in selector.split(",")] == theirs
+    root = (Path(__file__).parent.parent / "app/web/static/css/design-tokens.css").read_text(encoding="utf-8")
+    declared = set(re.findall(r"(--ds-[a-z0-9-]+)\s*:", root))
+    assert {"--primary", "--ring", "--border", "--input", "--muted", "--foreground", "--background"} <= pairs.keys()
+    assert not {v for v in pairs.values() if v not in declared}
+    # The bridge is the inverse of the brand mapping wherever both name a colour.
+    for color, theme_key in branding.BRAND_TO_THEME_KEY.items():
+        ds_var = [v for v in branding._cfg.THEME_CSS_VAR_MAP[theme_key] if v.startswith("--ds-")][0]
+        channel = f"--{branding._kebab(color)}"
+        if channel in pairs:
+            assert pairs[channel] == ds_var, channel
+    for color, ds_vars in branding.BRAND_TO_DS_EXTRA.items():
+        channel = f"--{branding._kebab(color)}"
+        if channel in pairs:
+            assert pairs[channel] in ds_vars, channel
+
+
 def test_brand_nav_style_only_from_an_operator_brand(tmp_path, monkeypatch):
     assert branding.brand_nav_style() is None
     path = _write(tmp_path, VALID)  # shell: topnav

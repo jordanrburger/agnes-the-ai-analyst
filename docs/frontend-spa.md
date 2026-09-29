@@ -295,6 +295,17 @@ the "SPA entry gzip" figure rather than the three-chunk formula alone.
   var(--border)`) goes invalid at computed-value time inside the SPA mount,
   dropping width and style along with color — split into longhands so only
   the actually-colliding longhand is at risk.
+- **DS components take their colours from the active Agnes theme.** The DS
+  reads colours as bare channels (`rgb(var(--primary))`); `web/src/styles.css`
+  sets each one with relative colour syntax from its `--ds-*` counterpart
+  (`--primary: from var(--ds-primary) r g b`), so every theme, dark mode and an
+  operator `theme:` block reach the React components exactly as they reach the
+  Jinja chrome. An operator brand file still wins (its `#agnes-spa-tokens` rule
+  is heavier). Map a new DS colour role there, never per component;
+  `tests/test_branding.py` checks every `--ds-*` it reads exists. A legacy rule
+  styling bare form controls must not also paint a DS component's internals:
+  exclude `.tailwindcss-preflight *` inside `:where(...)`, as `paper-skin.css`'s
+  input rules do.
 - **`SearchInput`'s root wrapper has no intrinsic width.** It sizes to
   content unless given one via its own `className` prop (`IndexSection.tsx`,
   `IndexPage.tsx`) — do not reach for a legacy descendant selector to widen
