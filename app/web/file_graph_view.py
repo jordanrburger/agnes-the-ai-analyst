@@ -1,4 +1,4 @@
-"""View model for the "What the knowledge graph learned from this file"
+"""View model for the "Knowledge graph" section (what the graph learned from this file)
 card on the Library file detail page (TEAG-237).
 
 The repository (:meth:`src.repositories.graph_pg.GraphPgRepository.

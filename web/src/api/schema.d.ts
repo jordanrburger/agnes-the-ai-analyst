@@ -24309,8 +24309,8 @@ export interface paths {
         };
         /**
          * Library File Graph Section
-         * @description The file page's "What the knowledge graph learned from this file"
-         *     card, fetched after paint (TEAG-237). The file-scoped twin of
+         * @description The file page's "Knowledge graph" card (what the graph learned from
+         *     this file), fetched after paint (TEAG-237). The file-scoped twin of
          *     `library_graph_section`, with the same contract: an EMPTY body when the
          *     graph is off, the backend is DuckDB, the read fails, or there is nothing
          *     to say about this file (an uploaded file the graph never looks at), so

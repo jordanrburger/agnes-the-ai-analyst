@@ -1,6 +1,6 @@
 ### Added
 - **A file's page now shows what the knowledge graph learned from it.** On
-  `/library/{slug}/f/{file_id}`, a new card lists the things the file names
+  `/library/{slug}/f/{file_id}`, a new **Knowledge graph** section lists the things the file names
   (grouped by type: clients, engagements, people…), the values this file
   states for each, the relationships it states, and the verbatim quotes
   behind every row, one click away. Only this file's own evidence is shown;
@@ -14,7 +14,9 @@
   page. A file in an ordinary uploaded collection the graph never reads
   shows no card. Someone who can open the file only because it was shared
   with them on its own sees what that file says, and nothing from the rest
-  of its collection, including names only another file in it established.
+  of its collection: an entity is named for them only when its sole
+  recorded name is the one this file used, otherwise the row reads
+  "Unnamed".
   Loaded after the page paints from the new fragment
   `GET /library/{slug}/f/{file_id}/facts`, behind the existing `graph`
   switch and Postgres-only like the rest of the graph

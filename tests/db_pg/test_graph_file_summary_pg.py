@@ -173,10 +173,9 @@ def test_file_grant_viewer_sees_this_file_and_nothing_else_in_its_collection(pg_
     by_id = {n["id"]: n for n in s["nodes"]}
     assert set(by_id) == {client, engagement}
     assert _attrs(by_id[engagement]) == {"status": ("active", False)}
-    # The alias is collection-level provenance, so it is not theirs to read
-    # (see the test below); the view names the row from this file's own
-    # `name` attribute when there is one.
-    assert by_id[engagement]["display_name"] == engagement
+    # Its only alias is necessarily the name this file used for it, so it is
+    # shown although alias provenance is collection-level (see below).
+    assert by_id[engagement]["display_name"] == "engagement:project-atlas"
     assert len(s["edges"]) == 1
 
     # The same flag on a sibling file changes nothing for cf_a1's summary
@@ -281,30 +280,42 @@ def test_all_evidence_mode_hides_a_node_with_evidence_the_caller_cannot_read(pg_
     assert s["edges"] == []
 
 
-def test_file_grant_viewer_never_gets_a_name_only_a_sibling_file_established(pg_env, repo):
+def test_file_grant_viewer_gets_a_sole_alias_but_not_one_of_several(pg_env, repo):
     """Alias provenance is per collection, not per file. `cf_a1` links the
-    client to a partner it never names; only `cf_a2` names that partner. A
-    viewer holding just `cf_a1` must see the link but not `cf_a2`'s name
-    for it — a collection reader, who may open `cf_a2`, does."""
+    client to two partners. The first has ONE alias, which is therefore the
+    name `cf_a1` itself used for it: the file-share viewer sees it. The
+    second is a merged node with TWO aliases; which one `cf_a1` used is not
+    recorded, and the other may exist only because `cf_a2` minted it — so
+    the file-share viewer gets the opaque id. A collection reader, who may
+    open `cf_a2`, sees a name for both."""
     client, _, _, _ = _seed_two_files(repo)
-    partner = repo.create_node(type="client")
-    repo.add_alias(fact_id=partner, type="client", natural_key="client:contoso-holdings", corpus_id=CORPUS_A)
+    sole = repo.create_node(type="client")
+    repo.add_alias(fact_id=sole, type="client", natural_key="client:fabrikam", corpus_id=CORPUS_A)
+    merged = repo.create_node(type="client")
+    repo.add_alias(fact_id=merged, type="client", natural_key="client:contoso", corpus_id=CORPUS_A)
+    repo.add_alias(fact_id=merged, type="client", natural_key="client:contoso-holdings", corpus_id=CORPUS_A)
     repo.add_claim(
-        fact_id=partner, corpus_file_id="cf_a2", corpus_id=CORPUS_A, file_sha256="sha1", quote="Contoso Holdings."
+        fact_id=merged, corpus_file_id="cf_a2", corpus_id=CORPUS_A, file_sha256="sha1", quote="Contoso Holdings."
     )
-    link = repo.create_edge(src=client, type="partner_of", dst=partner)
-    repo.add_claim(edge_id=link, corpus_file_id="cf_a1", corpus_id=CORPUS_A, file_sha256="sha1", quote="Their partner.")
+    links = {}
+    for dst, rel in ((sole, "partner_of"), (merged, "supplier_of")):
+        links[dst] = repo.create_edge(src=client, type=rel, dst=dst)
+        repo.add_claim(
+            edge_id=links[dst], corpus_file_id="cf_a1", corpus_id=CORPUS_A, file_sha256="sha1", quote=f"{rel}."
+        )
 
     sharer = _reader_of("nia", "col_never_granted")
     s = repo.file_graph_summary(sharer, "cf_a1", corpus_id=CORPUS_A, via_file_grant=True)
-    edge = next(e for e in s["edges"] if e["id"] == link)
-    assert edge["dst"]["display_name"] == partner  # opaque id, never "client:contoso-holdings"
+    dst_name = {e["dst"]["id"]: e["dst"]["display_name"] for e in s["edges"]}
+    assert dst_name[sole] == "client:fabrikam"
+    assert dst_name[merged] == merged  # opaque id: never either merged alias
     assert "contoso" not in repr(s).lower()
 
     reader = _reader_of("omar", CORPUS_A)
     s = repo.file_graph_summary(reader, "cf_a1", corpus_id=CORPUS_A)
-    edge = next(e for e in s["edges"] if e["id"] == link)
-    assert edge["dst"]["display_name"] == "client:contoso-holdings"
+    dst_name = {e["dst"]["id"]: e["dst"]["display_name"] for e in s["edges"]}
+    assert dst_name[sole] == "client:fabrikam"
+    assert dst_name[merged] == "client:contoso"
 
 
 def test_elsewhere_names_the_disagreeing_document(pg_env, repo):

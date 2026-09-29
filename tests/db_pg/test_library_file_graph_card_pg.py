@@ -1,4 +1,4 @@
-"""The Library file page's "What the knowledge graph learned" card
+"""The Library file page's "Knowledge graph" card
 (TEAG-237): the placeholder on `GET /library/{slug}/f/{file_id}` and the
 fragment it loads from `GET /library/{slug}/f/{file_id}/facts`.
 
@@ -119,7 +119,7 @@ def test_collection_reader_sees_the_file_facts_and_the_disagreement(tmp_path, mo
         f"/library/{COL}/f/cf_1/facts", headers={"Authorization": f"Bearer {_analyst_token()}", **FRAGMENT}
     )
     assert resp.status_code == 200, resp.text
-    assert "What the knowledge graph learned" in resp.text
+    assert "Knowledge graph" in resp.text and "What the knowledge graph learned" not in resp.text
     assert "Project Atlas" in resp.text
     assert "active" in resp.text
     # The disagreement names the other document and links to it.

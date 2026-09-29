@@ -1,4 +1,4 @@
-{# "What the knowledge graph learned from this file" — the file detail page's
+{# "Knowledge graph" — what the graph learned from this file: the file detail page's
    graph card (TEAG-237), rendered on its own and fetched after paint by
    `library_graph_section.js`, exactly like the collection page's Facts
    section.
@@ -20,7 +20,7 @@
 {% import "macros/_detail.html" as detail with context %}
 {% import "macros/_icon.html" as ico %}
 {% set g = graph %}
-{{ detail.section_open('What the knowledge graph learned', icon='sitemap', id='facts-section') }}
+{{ detail.section_open('Knowledge graph', icon='sitemap', id='facts-section') }}
 
   {% if g.status.state == 'extracted' %}
   {% if g.status.at %}<p class="kg-meta">Read from this file on {{ g.status.at }}</p>{% endif %}

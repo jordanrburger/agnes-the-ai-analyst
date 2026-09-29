@@ -4473,7 +4473,9 @@ class GraphPgRepository:
         the widening reaches this file's evidence and nothing else in the
         collection. ``differs_elsewhere`` and display names deliberately use
         the UNWIDENED set, so another document in that collection never leaks
-        in — not its values, and not a name only it established.
+        in — not its values, and not a name only it established. The one
+        exception is a node's SOLE alias, which is necessarily the name this
+        file itself used for it (see the display-name block below).
         """
         readable = _readable_ids(caller)
         is_admin = readable is None
@@ -4623,9 +4625,17 @@ class GraphPgRepository:
             # under the caller's UNWIDENED grants. An alias's provenance is a
             # whole collection (`node_alias_sources.corpus_id`), not a file,
             # so reading it under the file-widened set could surface a name
-            # only a sibling document established. A file-share viewer
-            # therefore gets the names this file states as attributes (the
-            # view prefers those) and an opaque id otherwise.
+            # only a sibling document established.
+            #
+            # One more name is always safe, though: every node a producer
+            # names is resolved through its natural key (`_resolve_alias`),
+            # so a node this file's claims name — as subject or as an edge
+            # endpoint — was named by one of its aliases. When the node has
+            # exactly ONE alias, that alias is the one this file used, and
+            # showing it reveals nothing beyond the file itself. A node with
+            # several (merged duplicates) keeps the opaque id: which of them
+            # this file used is not recorded. Every id in `named_ids` is
+            # named by a claim this caller can read from this file.
             named_ids = {n["id"] for n in node_list} | {e["src"] for e in edge_list} | {e["dst"] for e in edge_list}
             revealed_ids = [n["id"] for n in node_list if n["revealed"]]
             display_name: Dict[str, str] = {}
@@ -4650,6 +4660,22 @@ class GraphPgRepository:
                     alias_params,
                 ).mappings():
                     display_name.setdefault(a["fact_id"], a["natural_key"])
+                unnamed = [i for i in named_ids if i not in display_name]
+                if unnamed:
+                    budget.arm(conn)
+                    for a in conn.execute(
+                        sa.text(
+                            """
+                            SELECT fact_id, MIN(natural_key) AS natural_key
+                            FROM node_aliases
+                            WHERE fact_id = ANY(:ids)
+                            GROUP BY fact_id
+                            HAVING COUNT(*) = 1
+                            """
+                        ),
+                        {"ids": unnamed},
+                    ).mappings():
+                        display_name[a["fact_id"]] = a["natural_key"]
                 missing_types = [i for i in named_ids if i not in node_type]
                 if missing_types:
                     for t in conn.execute(

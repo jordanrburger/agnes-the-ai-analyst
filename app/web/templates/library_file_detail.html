@@ -189,17 +189,17 @@
 {{ detail.section_close() }}
 
 {% if facts_lazy_url %}
-{# What the knowledge graph learned from this file (TEAG-237). Fetched from
+{# Knowledge graph: what the graph learned from this file (TEAG-237). Fetched from
    `GET /library/{slug}/f/{file_id}/facts`; an empty answer removes this
    placeholder, so a file the graph never looks at shows no card at all. #}
 <div id="facts-lazy" data-facts-url="{{ facts_lazy_url }}">
-  {{ detail.section_open('What the knowledge graph learned', icon='sitemap', id='facts-section') }}
+  {{ detail.section_open('Knowledge graph', icon='sitemap', id='facts-section') }}
   <p class="facts-loading" role="status">Loading…</p>
   {{ detail.section_close() }}
 </div>
 <noscript>
   <p class="facts-loading">
-    What the knowledge graph learned from this file needs JavaScript —
+    The knowledge graph for this file needs JavaScript —
     <a href="{{ facts_lazy_url }}">open it as its own page</a>.
   </p>
 </noscript>
@@ -240,17 +240,17 @@
 {{ detail.section_close() }}
 
 {% if facts_lazy_url %}
-{# What the knowledge graph learned from this file (TEAG-237). Fetched from
+{# Knowledge graph: what the graph learned from this file (TEAG-237). Fetched from
    `GET /library/{slug}/f/{file_id}/facts`; an empty answer removes this
    placeholder, so a file the graph never looks at shows no card at all. #}
 <div id="facts-lazy" data-facts-url="{{ facts_lazy_url }}">
-  {{ detail.section_open('What the knowledge graph learned', icon='sitemap', id='facts-section') }}
+  {{ detail.section_open('Knowledge graph', icon='sitemap', id='facts-section') }}
   <p class="facts-loading" role="status">Loading…</p>
   {{ detail.section_close() }}
 </div>
 <noscript>
   <p class="facts-loading">
-    What the knowledge graph learned from this file needs JavaScript —
+    The knowledge graph for this file needs JavaScript —
     <a href="{{ facts_lazy_url }}">open it as its own page</a>.
   </p>
 </noscript>

@@ -1,5 +1,5 @@
 // Fetches the collection detail page's Facts section after paint — and, on a
-// file's detail page, its "What the knowledge graph learned" card (TEAG-237).
+// file's detail page, its "Knowledge graph" card (TEAG-237).
 //
 // The section used to render inline, which put `collection_graph_summary`
 // (4.9s of a 6.2s render on a 292k-file / 805k-fact collection) between the
