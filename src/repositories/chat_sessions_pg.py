@@ -64,23 +64,34 @@ def _row_to_session(row) -> ChatSession:
     )
 
 
+#: What a stored ``profile_context`` that is not a JSON object reads back as:
+#: never ``None`` — on an ``artifact-discuss`` row ``None`` means UNBOUND, so
+#: a ``'[]'::jsonb`` there would spawn without its artifact's gates. Every
+#: binding parser refuses this dict as malformed (it has none of their keys).
+MALFORMED_BINDING: dict = {"kind": "__malformed__"}
+
+
 def _binding_or_none(raw: Any) -> dict | None:
-    """The stored companion binding as a dict, or ``None``.
+    """The stored binding as a dict, ``None`` for SQL NULL, or
+    :data:`MALFORMED_BINDING` for anything else.
 
     psycopg decodes ``jsonb`` to a Python value already; a value that is
     not an object (a row hand-written wrong, a driver that hands the text
-    back) reads as ``None`` so the validator refuses it as *missing* rather
-    than the row mapping raising on every listing of the user's sessions.
+    back undecodable) reads as a malformed binding, so the validator refuses
+    it rather than the row mapping raising on every listing of the user's
+    sessions — and rather than a bound row reading as an unbound one.
     """
+    if raw is None:
+        return None
     if isinstance(raw, dict):
         return raw
     if isinstance(raw, (str, bytes)):
         try:
             decoded = json.loads(raw)
         except ValueError:
-            return None
-        return decoded if isinstance(decoded, dict) else None
-    return None
+            return dict(MALFORMED_BINDING)
+        return decoded if isinstance(decoded, dict) else dict(MALFORMED_BINDING)
+    return dict(MALFORMED_BINDING)
 
 
 #: See ``app.chat.persistence._NULL_TS_SENTINEL`` — the same "below every

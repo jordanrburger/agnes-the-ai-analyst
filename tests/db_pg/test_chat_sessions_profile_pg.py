@@ -414,3 +414,33 @@ def test_the_bound_lookup_skips_an_archived_row(repo):
     s = _bound_discuss(repo)
     repo.archive_session(s.id)
     assert repo.find_profile_session("reader@x", DISCUSS, "shr_abc", artifact_bound=True) is None
+
+
+@pytest.mark.parametrize("stored", ["'[]'::jsonb", "'\"shr_abc\"'::jsonb", "'42'::jsonb", "'true'::jsonb"])
+def test_a_non_object_binding_is_refused_never_read_as_unbound(repo, pg_engine, stored):
+    """A discuss row whose ``profile_context`` holds JSON that is not an
+    object must not read back as ``None`` — that is an UNBOUND Discuss
+    conversation, which would then spawn without its artifact's gates. It
+    reads back as a malformed binding, which every seam refuses."""
+    from app.chat.artifact_chat import is_artifact_bound, validate_bound_session
+    from app.chat.artifact_companion import CompanionRefused
+    from app.chat.profile_context import resolve_session_profile
+
+    s = _bound_discuss(repo)
+    with pg_engine.begin() as conn:
+        conn.execute(sa.text(f"UPDATE chat_sessions SET profile_context = {stored} WHERE id = :id"), {"id": s.id})
+    row = repo.get_session(s.id)
+    assert row.profile_context is not None
+    assert is_artifact_bound(row) is True
+    with pytest.raises(CompanionRefused) as refused:
+        validate_bound_session(row)
+    assert refused.value.reason == "artifact_chat_context_malformed"
+    with pytest.raises(CompanionRefused):
+        resolve_session_profile(row)
+
+
+def test_a_sql_null_binding_still_reads_as_none(repo):
+    s = repo.create_session(
+        user_email="reader@x", surface=Surface.WEB, title="Discuss", profile=DISCUSS, profile_subject_id="shr_abc"
+    )
+    assert repo.get_session(s.id).profile_context is None

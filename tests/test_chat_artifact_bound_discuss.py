@@ -579,23 +579,64 @@ def test_the_forwarded_consumer_path_downgrades_too(manager):
     asyncio.run(_run())
 
 
-@pytest.mark.parametrize(
-    ("profile", "context", "expected"),
-    [
-        (COMPANION, {"artifact_id": "shr_cur", "version": 3, "agent_id": None, "pin_fingerprint": None}, "on"),
-        (DISCUSS, dict(BINDING), "on"),
-        (DISCUSS, None, "on"),
-        (None, None, "off"),
-        ("agent-builder", None, "off"),
-    ],
-)
-def test_approval_cards_are_forced_on_for_artifact_conversations(manager, profile, context, expected):
-    """The operator kill-switch is off in this manager's config: every other
-    session's runner gets ``AGNES_APPROVALS=off``, an artifact conversation's
-    always ``on`` — at spawn and on resume alike."""
+ALL_PROFILES = [
+    pytest.param(
+        COMPANION, {"artifact_id": "shr_cur", "version": 3, "agent_id": None, "pin_fingerprint": None}, id="companion"
+    ),
+    pytest.param(DISCUSS, dict(BINDING), id="bound_discuss"),
+    pytest.param(DISCUSS, None, id="unbound_discuss"),
+    pytest.param(None, None, id="plain"),
+    pytest.param("agent-builder", None, id="builder"),
+]
+
+
+@pytest.mark.parametrize(("profile", "context"), ALL_PROFILES)
+def test_the_approvals_kill_switch_is_honoured_by_artifact_conversations(manager, tmp_path, profile, context):
+    """``chat.approvals_enabled`` off makes the runner's gate DENY every gated
+    tool instantly — the operator's block. An artifact conversation honours
+    it like every other chat (never forced back on, which would turn a block
+    into a prompt): off ⇒ ``AGNES_APPROVALS=off`` at spawn and resume ⇒ the
+    gate the runner builds from that env denies a gated write without a
+    card."""
+    from app.chat.runner import ApprovalGate
+    from tests.test_chat_approval_gate import _bash, _decision_of, _write_hook
+
     session = _session(profile=profile, profile_context=context)
-    assert manager._approvals_env(session) == expected
-    assert manager._provider_resume_env(session)["AGNES_APPROVALS"] == expected
+    env_value = manager._approvals_env(session)
+    assert env_value == "off"
+    assert manager._provider_resume_env(session)["AGNES_APPROVALS"] == "off"
+
+    async def _run():
+        emitted: list[dict] = []
+        # The runner's own reading of the env (`runner.main`).
+        gate = ApprovalGate(
+            emitted.append, _write_hook(tmp_path), enabled=env_value.lower() not in ("off", "0", "false")
+        )
+        out = await gate.check(_bash("askme"), None, {})
+        assert _decision_of(out) == "deny"
+        assert emitted == [], "no card: the switch denies, it never asks"
+
+    asyncio.run(_run())
+
+
+@pytest.mark.parametrize(("profile", "context"), ALL_PROFILES)
+def test_with_the_switch_on_every_conversation_gets_cards(manager, profile, context):
+    manager._config = dataclasses.replace(manager._config, approvals_enabled=True)
+    session = _session(profile=profile, profile_context=context)
+    assert manager._approvals_env(session) == "on"
+    assert manager._provider_resume_env(session)["AGNES_APPROVALS"] == "on"
+
+
+def test_the_engine_provider_denies_too_when_the_switch_is_off():
+    """The kai-agent provider reads the same env on resume: off ⇒ its handle
+    denies each approval request instead of parking it."""
+    import inspect
+
+    from app.chat import kai_engine_provider
+
+    src = inspect.getsource(kai_engine_provider)
+    assert 'approvals_enabled=str(env.get("AGNES_APPROVALS", "on")).lower() != "off"' in src
+    assert 'self._post_approval(tool_call_id, "deny")' in src
 
 
 def test_delegation_is_refused_from_a_bound_discuss(manager, monkeypatch):

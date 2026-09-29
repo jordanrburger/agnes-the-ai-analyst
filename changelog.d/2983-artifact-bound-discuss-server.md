@@ -17,8 +17,7 @@
   Agnes or Discuss conversation, the web chat no longer offers "Allow for
   session", and the server treats that decision as approving just the one
   call. A reader's standing unattended approvals no longer answer a card
-  there, and approval cards are shown even when `chat.approvals_enabled` is
-  off.
+  there.
 - **An Ask Agnes frame can show any artifact the reader can read.** Minting
   an `ask` embed code and redeeming it now need only the instance switch
   `artifacts.chat.enabled`, not the artifact's own chat opt-in. Codes are

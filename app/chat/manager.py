@@ -4608,14 +4608,18 @@ class ChatManager:
 
     def _approvals_env(self, session: ChatSession) -> str:
         """``AGNES_APPROVALS`` for this session's runner: the operator
-        kill-switch (``chat.approvals_enabled``) — except for a conversation
-        about an artifact (``artifact-discuss`` / ``artifact-companion``,
-        bound or not), which always shows approval cards (#2983, PM decision
-        4): with the switch off the runner would otherwise run every write
-        with no human in the loop, on a conversation an artifact's author
-        and pinned agent help steer."""
-        if is_artifact_profile(getattr(session, "profile", None)):
-            return "on"
+        kill-switch ``chat.approvals_enabled``, for every session alike.
+
+        A conversation about an artifact honours it too (#2983): with the
+        switch off the runner's gate DENIES every gated tool instantly — it
+        never runs one unasked — so forcing cards back on there would turn
+        an operator's block into a prompt. What such a conversation adds is
+        stricter still, and lives elsewhere: no "Allow for session"
+        (``deliver_approval_decision``) and no standing unattended approval
+        (``_auto_allow_if_approved``). ``session`` stays in the signature
+        for that reason: the answer is per session, even though today it is
+        the same for all."""
+        del session
         return "on" if self._config.approvals_enabled else "off"
 
     def _is_artifact_conversation(self, chat_id: str) -> bool:

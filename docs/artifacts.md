@@ -2765,9 +2765,10 @@ subject by the internal id AND the current share id, and adds
 not): "Allow for session" is honoured as a one-off *allow* (downgraded by
 `ChatManager.deliver_approval_decision` before the audit row and before any
 cross-gateway publish, and again where a forwarded decision is delivered),
-a reader's standing unattended approvals never answer a card, and approval
-cards are shown even when the `chat.approvals_enabled` kill-switch is off
-(`AGNES_APPROVALS=on` for these runners, at spawn and on resume).
+and a reader's standing unattended approvals never answer a card. The
+`chat.approvals_enabled` kill-switch applies to these conversations like to
+every other chat: switched off, the runner's gate denies every gated tool
+instantly — no card, and nothing runs unasked.
 
 **Selections** on a bound conversation name their target:
 `selection.target = {"artifact": <ref>, "version": <n>}` on the `user_msg`

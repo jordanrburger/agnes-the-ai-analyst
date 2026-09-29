@@ -76,8 +76,9 @@ __all__ = [
 ARTIFACT_CHAT_KIND = "artifact_chat"
 
 #: Both profiles a conversation about an artifact runs under. The approval
-#: policy (no "Allow for session", no standing unattended approvals, cards
-#: forced on) applies to every session of either, bound or not.
+#: policy (no "Allow for session", no standing unattended approvals)
+#: applies to every session of either, bound or not; the approvals
+#: kill-switch applies to them like to every other chat.
 ARTIFACT_PROFILES = frozenset({ARTIFACT_DISCUSS_SLUG, ARTIFACT_COMPANION_SLUG})
 
 ARTIFACT_CHAT_FIXED_RULES_HEADING = "## Fixed rules for this artifact conversation (these override everything above)"
