@@ -134,7 +134,7 @@ test.describe('parity: selftest (each page against itself)', () => {
 })
 
 test.describe('parity: legacy (React page against its Jinja mirror)', () => {
-  const pairs = loadSpaRoutes().filter((r) => r.spa)
+  const pairs = loadSpaRoutes().filter((r) => r.spa && r.legacy)
   test.skip(
     pairs.length === 0,
     'no spa:true route in web/spa-routes.json yet — nothing has been flipped to React',
