@@ -439,10 +439,6 @@ def link_session_uploads(user_email: str, chat_id: str, names: list[str]) -> str
     if not sdir.is_dir():
         raise OSError("the session dir is not a directory")
     target_dir = sdir / UPLOADS_DIRNAME
-    if target_dir.is_symlink():
-        raise OSError("the session uploads entry is a symlink")
-    if not target_dir.exists():
-        target_dir.mkdir()
     if target_dir.is_symlink() or not target_dir.is_dir():
         raise OSError("the session uploads entry is not a directory")
     if target_dir.resolve().parent != sdir:

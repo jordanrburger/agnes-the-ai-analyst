@@ -286,18 +286,17 @@ def test_discard_never_leaves_the_workspace_for_a_forged_name(tmp_path, uploads)
     assert outside.read_text() == "keep"
 
 
-def test_a_running_session_missing_its_uploads_dir_gets_it_back_with_the_image(tmp_path, uploads):
+def test_a_running_session_missing_its_uploads_dir_fails_the_image_and_creates_nothing(tmp_path, uploads):
     import shutil
 
     sdir = _manager(tmp_path).prepare_session_dir(EMAIL, CHAT)
     shutil.rmtree(sdir / "uploads")
-    paths = SelectionImageStaging(EMAIL, CHAT).stage([PNG])
-    assert paths[0]
-    assert (sdir / "uploads").is_dir() and not (sdir / "uploads").is_symlink()
-    assert (sdir / "uploads" / paths[0].split("/", 1)[1]).read_bytes() == PNG
+    assert SelectionImageStaging(EMAIL, CHAT).stage([PNG]) == [None]
+    assert not (sdir / "uploads").exists()
+    assert uploads.rows == {} and list(_workspace_uploads(tmp_path).iterdir()) == []
 
 
-def test_a_session_uploads_dir_that_cannot_be_created_fails_the_image(tmp_path, uploads):
+def test_a_session_uploads_entry_that_is_not_a_directory_fails_the_image(tmp_path, uploads):
     import shutil
 
     sdir = _manager(tmp_path).prepare_session_dir(EMAIL, CHAT)
