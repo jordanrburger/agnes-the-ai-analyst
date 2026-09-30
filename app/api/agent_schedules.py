@@ -44,6 +44,7 @@ from app.auth.dependencies import _get_db, require_session_or_user_pat, require_
 from app.chat.structured_output import response_format_error, schema_directive
 from src.audit_helpers import log_safe
 from src.repositories import (
+    RequiresPostgresBackend,
     agent_runs_repo,
     agent_schedules_repo,
     agents_repo,
@@ -202,12 +203,24 @@ async def list_schedules(
 ):
     agent = _load_agent_by_slug(slug, user)
     rows = agent_schedules_repo().list_for_agent(agent["id"])
-    outcomes = _outcomes_for(user["id"], agent["id"]) if rows else {}
+    outcomes, runs_available = _outcomes_for(user["id"], agent["id"]) if rows else ({}, _runs_recorded())
     return {
         "data": [{**_serialize(r), **outcomes.get(r["id"], _NO_OUTCOME)} for r in rows],
         "has_more": False,
         "next_cursor": None,
+        # Whether this deployment records runs at all (Postgres app-state):
+        # without it Run now always answers 501, so the builder does not
+        # offer it — the same flag the Schedules tab reads.
+        "runs_available": runs_available,
     }
+
+
+def _runs_recorded() -> bool:
+    try:
+        agent_runs_repo()
+    except RequiresPostgresBackend:
+        return False
+    return True
 
 
 #: What a schedule row carries when its outcome is unknown (no runs yet, or
@@ -215,7 +228,7 @@ async def list_schedules(
 _NO_OUTCOME: Dict[str, Any] = {"last_run": None, "attention_count": 0, "run_count": 0}
 
 
-def _outcomes_for(owner_user_id: str, agent_id: str) -> Dict[str, Dict[str, Any]]:
+def _outcomes_for(owner_user_id: str, agent_id: str) -> tuple[Dict[str, Dict[str, Any]], bool]:
     """``{schedule_id: {last_run, attention_count, run_count}}`` for one agent —
     taken from the SAME assembly the Schedules tab renders
     (`app.services.agent_activity.owner_schedules`), so the builder and that
@@ -227,15 +240,18 @@ def _outcomes_for(owner_user_id: str, agent_id: str) -> Dict[str, Dict[str, Any]
     from app.services.agent_activity import owner_schedules
 
     try:
-        rows = owner_schedules(owner_user_id, only_agent_id=agent_id).rows
+        listing = owner_schedules(owner_user_id, only_agent_id=agent_id)
     except Exception:
         logger.exception("agent_schedules: reading outcomes for agent %s failed", agent_id)
-        return {}
-    return {
-        r["id"]: {"last_run": r["last_run"], "attention_count": r["attention_count"], "run_count": r["run_count"]}
-        for r in rows
-        if r["agent_id"] == agent_id
-    }
+        return {}, _runs_recorded()
+    return (
+        {
+            r["id"]: {"last_run": r["last_run"], "attention_count": r["attention_count"], "run_count": r["run_count"]}
+            for r in listing.rows
+            if r["agent_id"] == agent_id
+        },
+        listing.runs_available,
+    )
 
 
 @router.post("/{slug}/schedules", status_code=201)

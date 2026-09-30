@@ -1196,7 +1196,10 @@
     // The reader's own time beside a UTC cadence (components/cadence_time.js).
     if (window.cadenceLocal) {
       Array.prototype.forEach.call(document.querySelectorAll("[data-act-cadence]"), function (el) {
-        el.textContent = window.cadenceLocal(el.textContent);
+        // Converted for the row's next run, not today (daylight saving).
+        var row = el.closest(".act-row");
+        var next = row && row.dataset.next && row.dataset.next !== "9999" ? row.dataset.next : null;
+        el.textContent = window.cadenceLocal(el.textContent, next);
       });
     }
     wireToolbar();

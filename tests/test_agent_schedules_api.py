@@ -1009,3 +1009,12 @@ def test_the_sweep_s_job_is_exactly_this(env, admin_client, owner_client):
         "metadata": {"trigger": "agent_schedule", "schedule_id": created["id"], "schedule_name": "morning-briefing"},
         "response_format": None,
     }
+
+
+
+def test_the_per_agent_list_says_whether_runs_are_recorded(owner_client):
+    """The builder hides Run now where it would always 501 (Devin Review on
+    #3066); these web tests run on the DuckDB backend, which records none."""
+    owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD)
+    body = owner_client.get("/api/v1/agents/briefing-bot/schedules").json()
+    assert body["runs_available"] is False

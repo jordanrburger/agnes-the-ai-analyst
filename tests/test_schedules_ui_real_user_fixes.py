@@ -145,3 +145,41 @@ def test_a_whole_schedule_dismiss_clears_the_row():
     settle = js[js.index("function settleRowDismissed(row)") :]
     settle = settle[: settle.index("\n  }\n")]
     assert "row.dataset.attentionCount = String(askingIds(row).length);" in settle
+
+
+class TestDevinRound3:
+    def test_a_listing_s_fix_is_built_from_the_full_run(self):
+        """`_run` narrows the wire shape but builds `fix` from the row it was
+        given, so the builder link keeps its agent and refused tool."""
+        from app.services.agent_activity import _run
+
+        out = _run({"id": "r1", "status": "needs_attention", "agent_id": "a1", "attention_tool": "write_file",
+                    "trigger_kind": "schedule", "acknowledged_at": None})
+        assert out["fix"]["href"] == "/agents?open=a1&section=approvals&tool=write_file"
+        assert "attention_tool" not in out and "agent_id" not in out
+
+    def test_local_time_is_converted_for_the_next_run_date(self):
+        import os
+        import shutil
+        import subprocess
+
+        node = shutil.which("node")
+        if not node:
+            import pytest
+
+            pytest.skip("node is not installed")
+        js = ROOT / "app/web/static/js/components/cadence_time.js"
+        script = (
+            "global.window={}; require(%r);"
+            "console.log(window.cadenceLocal('Mondays at 06:00 UTC','2027-03-22T06:00:00Z'));"
+            "console.log(window.cadenceLocal('Mondays at 06:00 UTC','2027-03-29T06:00:00Z'));"
+        ) % str(js)
+        out = subprocess.run([node, "-e", script], capture_output=True, text=True,
+                             env={**os.environ, "TZ": "Europe/Prague"}, check=True).stdout.splitlines()
+        assert "07:00" in out[0], out  # before the spring change: UTC+1
+        assert "08:00" in out[1], out  # after it: UTC+2
+
+    def test_the_builder_offers_run_now_only_where_runs_are_recorded(self):
+        page = (ROOT / "app/web/templates/agents.html").read_text(encoding="utf-8")
+        assert "schedRunsAvailable = d.runs_available !== false;" in page
+        assert """(schedRunsAvailable ? '<button type="button" class="ag-edit" data-ag-sch-run=""" in page

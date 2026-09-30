@@ -372,6 +372,7 @@
      in B's panel. Every loadSchedules takes the next number and only writes
      `schedules`/`schedulesErr` while it is still the current one. */
   var schedGen = 0;
+  var schedRunsAvailable = true;
   var skills = null;            // /api/v2/marketplace/skills, RBAC-filtered, page-wide
   var schedForm = null;         // create-form working copy, survives re-renders
   function blankSchedForm() {
@@ -1692,6 +1693,9 @@
         if (r.ok) return r.json().then(function (d) {
           if (gen !== schedGen) return;
           schedules = d.data || [];
+          // Without run history (a DuckDB-backed deployment) Run now always
+          // answers 501: the rows do not offer it, as the Schedules tab does not.
+          schedRunsAvailable = d.runs_available !== false;
         });
         // 403 {"kind": "agent_profiles_disabled"} = the instance-level toggle
         // is off — the whole /api/v1/agents* surface is closed, so say that
@@ -1848,7 +1852,7 @@
           '<div class="ag-sch-last">' + fired + '</div>' +
         '</div>' +
         '<span class="ag-sch-acts">' +
-          '<button type="button" class="ag-edit" data-ag-sch-run="' + esc(s.id) + '" title="Run it once now, to test it. The next scheduled run is not moved.">Run now</button>' +
+          (schedRunsAvailable ? '<button type="button" class="ag-edit" data-ag-sch-run="' + esc(s.id) + '" title="Run it once now, to test it. The next scheduled run is not moved.">Run now</button>' : '') +
           '<button type="button" class="ag-edit" data-ag-sch-edit="' + esc(s.id) + '"' + (schedForm && schedForm.editing === s.id ? ' aria-pressed="true"' : '') + '>Edit</button>' +
           '<button type="button" class="ag-tglbtn' + (s.enabled ? ' on' : '') + '" data-ag-sch-toggle="' + esc(s.id) + '">' + (s.enabled ? '✓ On' : 'Off') + '</button>' +
           '<button type="button" class="ag-del" data-ag-sch-del="' + esc(s.id) + '">Delete</button>' +
