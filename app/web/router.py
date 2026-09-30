@@ -6634,6 +6634,11 @@ def _state_badge_class(state: str) -> str:
     return _STATE_BADGE_CLASS.get(state, "")
 
 
+@apps_web_router.get(
+    f"{LEGACY_MIRROR_PREFIX}/apps",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @apps_web_router.get("/apps", response_class=HTMLResponse)
 async def data_apps_list_page(
     request: Request,

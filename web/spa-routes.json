@@ -89,6 +89,14 @@
       "chrome": "app",
       "admin": false,
       "stylesheets": ["css/section_card.css"]
+    },
+    {
+      "path": "/apps",
+      "spa": false,
+      "title": "Data apps",
+      "chrome": "app",
+      "admin": false,
+      "stylesheets": ["css/data_apps.css"]
     }
   ]
 }
