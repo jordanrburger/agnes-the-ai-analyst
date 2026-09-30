@@ -428,7 +428,6 @@ POST /api/jobs
 POST /api/kai/mcp
 POST /api/library/{kind}/{item_id}/membership
 POST /api/marketplaces/sync-all
-POST /api/marketplaces/{marketplace_id}/sync
 POST /api/me/elevation
 POST /api/me/onboarded
 POST /api/memory

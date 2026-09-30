@@ -16347,6 +16347,49 @@
         "title": "MarketplaceSummary",
         "type": "object"
       },
+      "MarketplaceSyncResponse": {
+        "description": "Return shape of a single-marketplace on-demand sync.",
+        "properties": {
+          "action": {
+            "enum": [
+              "clone",
+              "update"
+            ],
+            "title": "Action",
+            "type": "string"
+          },
+          "commit": {
+            "title": "Commit",
+            "type": "string"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "path": {
+            "title": "Path",
+            "type": "string"
+          },
+          "plugin_count": {
+            "title": "Plugin Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "action",
+          "commit",
+          "path",
+          "plugin_count"
+        ],
+        "title": "MarketplaceSyncResponse",
+        "type": "object"
+      },
       "MaterializeRequest": {
         "properties": {
           "lister": {
@@ -75768,7 +75811,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MarketplaceSyncResponse"
+                }
               }
             },
             "description": "Successful Response"
