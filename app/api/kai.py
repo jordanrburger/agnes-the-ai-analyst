@@ -1636,10 +1636,9 @@ def _merged_json_member(template_bytes: bytes | None, key: str, additions: dict[
     (admin entries by registration time + name, then Store entries by entity
     id), but the engine re-fetches this archive on every SDK respawn and
     compares bytes — resting that on an ordering guarantee three modules away is
-    the kind of coupling that breaks quietly. Sorting here makes the stability
-    local and unconditional. List order inside a block is untouched: a hook
-    array's order is the author's execution order. Found by Devin Review on
-    #1552.
+    the kind of coupling that breaks quietly. List order inside a block is
+    untouched: a hook array's order is the author's execution order. Found by
+    Devin Review on #1552.
     """
     if not additions:
         return None
@@ -1655,7 +1654,12 @@ def _merged_json_member(template_bytes: bytes | None, key: str, additions: dict[
         base = parsed
     block = base.get(key)
     merged = dict(block) if isinstance(block, dict) else {}
-    merged.update(additions)
+    for name, value in additions.items():
+        existing = merged.get(name)
+        if isinstance(existing, list) and isinstance(value, list):
+            merged[name] = [*existing, *value]
+        else:
+            merged[name] = value
     base[key] = merged
     return (json.dumps(base, indent=2, sort_keys=True) + "\n").encode("utf-8")
 
