@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import logging
 import uuid
 from datetime import UTC, date, datetime, timedelta
 from typing import Any
@@ -15,6 +16,8 @@ from services.session_processors.usage_lib import (
     _aggregate_events,
 )
 from src.repository_errors import RequiresPostgresBackend
+
+logger = logging.getLogger(__name__)
 
 # Group-by buckets shared by the /telemetry/query endpoint. The first element
 # is the SQL expression, the second a stable alias the UI keys on.
@@ -1851,19 +1854,27 @@ class UsageRepository:
         """Total usage_events row count."""
         return int(self.conn.execute("SELECT COUNT(*) FROM usage_events").fetchone()[0] or 0)
 
-    def reset_all(self, *, clear_processors: list[str] | None = None) -> dict[str, int]:
-        """Wipe all usage fact + rollup tables in ONE transaction, returning
-        per-table deleted counts.
+    _EVENTS_RESET_BATCH_SIZE = 50_000
 
-        When ``clear_processors`` is given, the matching
-        ``session_processor_state`` checkpoint rows are deleted in the SAME
-        transaction (reported under ``state_rows``). This keeps the
-        ``reprocess_usage`` admin reset all-or-nothing: clearing the rollups
-        without their processor checkpoints (or vice-versa) would leave the
-        scheduler inconsistent. ``session_processor_state`` isn't a usage table,
-        but it IS the checkpoint for the usage processors, so resetting both
-        together is a cohesive usage-domain operation."""
+    def reset_all(self, *, clear_processors: list[str] | None = None) -> dict[str, int]:
         out: dict[str, int] = {}
+
+        events_deleted = 0
+        while True:
+            deleted = self.conn.execute(
+                "DELETE FROM usage_events WHERE id IN (SELECT id FROM usage_events LIMIT ?) RETURNING 1",
+                [self._EVENTS_RESET_BATCH_SIZE],
+            ).fetchall()
+            n = len(deleted)
+            events_deleted += n
+            if n == 0:
+                break
+            try:
+                self.conn.cursor().execute("CHECKPOINT")
+            except Exception as exc:
+                logger.warning("reset_all: CHECKPOINT refused mid-batch (%s); continuing", exc)
+        out["events"] = events_deleted
+
         self.conn.execute("BEGIN")
         try:
             if clear_processors:
@@ -1874,7 +1885,6 @@ class UsageRepository:
                 ).fetchall()
                 out["state_rows"] = len(state_deleted)
             for key, table in (
-                ("events", "usage_events"),
                 ("session_summary", "usage_session_summary"),
                 ("tool_daily", "usage_tool_daily"),
                 ("marketplace_item_daily", "usage_marketplace_item_daily"),
