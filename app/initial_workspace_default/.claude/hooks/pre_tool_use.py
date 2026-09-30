@@ -905,10 +905,13 @@ def _bare_hosts(toks: list[str]) -> list[str]:
 _MAX_SCAN_CHARS = 100_000
 
 
+_SHELL_EXPANDING = frozenset("${}*?[")
+
+
 def _workdir() -> str:
     import os
 
-    return os.path.normpath(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+    return os.path.realpath(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
 
 
 def _stays_in_workdir(toks: list[str], workdir: str) -> bool:
@@ -924,9 +927,9 @@ def _stays_in_workdir(toks: list[str], workdir: str) -> bool:
         elif re.fullmatch(r"\d*&?[<>]{1,3}", tok):
             redirect_target = True
         elif tok.startswith("/"):
-            if any(expanding in tok for expanding in "${}"):
+            if any(expanding in tok for expanding in _SHELL_EXPANDING):
                 return False
-            paths.append(os.path.normpath(tok))
+            paths.append(os.path.realpath(tok))
     return bool(paths) and all(path == workdir or path.startswith(workdir + "/") for path in paths)
 
 
@@ -1029,7 +1032,9 @@ def _scan(cmd: str) -> list[tuple[str, str]]:
             )
 
         # Filesystem enumeration outside the workspace
-        if any(unwrapped_lower.startswith(p) for p in _ENUM_PREFIXES) and not _stays_in_workdir(toks, workdir):
+        if any(unwrapped_lower.startswith(p) for p in _ENUM_PREFIXES) and (
+            "`" in cmd or not _stays_in_workdir(toks, workdir)
+        ):
             verdicts.append(("deny", "Refusing to enumerate outside the working directory."))
 
         # Floor: irreversible destruction

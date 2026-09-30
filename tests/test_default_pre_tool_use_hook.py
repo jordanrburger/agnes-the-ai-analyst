@@ -87,8 +87,8 @@ _ENUMERATION_REFUSAL = "Refusing to enumerate outside the working directory."
         "find /home/kai/workspace/outputs -type f 2>/dev/null",
         "find /home/kai/workspace -name '*.csv' | head -5",
         "sudo find /home/kai/workspace/outputs/../data -name '*.parquet'",
-        "ls /home/kai/workspace/outputs/*.csv",
         "find /home/kai/workspace -name '*.tmp' -exec rm {} +",
+        "find //home/kai/workspace -name x",
     ],
 )
 def test_listing_the_working_directory_by_absolute_path_is_not_enumeration(command):
@@ -108,9 +108,16 @@ def test_listing_the_working_directory_by_absolute_path_is_not_enumeration(comma
         "find /home/kai/workspace/../.. -name id_rsa",
         "find /home/kai/workspace /etc -name passwd",
         "find /home/kai/workspace -newer /etc/passwd",
-        "find //home/kai/workspace -name x",
         "find /home/kai/workspace/{a,../../etc} -name passwd",
         "ls /home/kai/workspace/$TARGET",
+        "ls /home/kai/workspace/$(echo ../../..)/etc",
+        "ls /home/kai/workspace/$(echo ../../..)",
+        "ls /home/kai/workspace/`echo ../../..`",
+        "ls /home/kai/workspace/.*",
+        "find /home/kai/workspace/.?/.. -name x",
+        "ls /home/kai/workspace/*/secrets",
+        "ls /home/kai/workspace/outputs/*",
+        "ls /home/kai/workspace/outputs/[a-z]*.csv",
         "find /home/kai/workspace -exec cat /etc/shadow ;",
         "ls /etc",
         "cat /etc/passwd",
@@ -122,6 +129,28 @@ def test_listing_outside_the_working_directory_is_still_refused(command):
     assert rc == 0
     assert out["hookSpecificOutput"]["permissionDecision"] == "deny", command
     assert out["hookSpecificOutput"]["permissionDecisionReason"] == _ENUMERATION_REFUSAL
+
+
+def test_a_link_out_of_the_working_directory_is_followed_before_judging(tmp_path):
+    root = Path(os.path.realpath(tmp_path))
+    workdir = root / "workspace"
+    (workdir / "outputs").mkdir(parents=True)
+    (root / "elsewhere").mkdir()
+    (workdir / "escape").symlink_to(root / "elsewhere")
+    rc, inside = _stdout(_bash(f"find {workdir}/outputs -type f"), project_dir=str(workdir))
+    assert inside == {}
+    for command in (f"find {workdir}/escape -type f", f"find {workdir}/escape/deeper -type f"):
+        rc, out = _stdout(_bash(command), project_dir=str(workdir))
+        assert out["hookSpecificOutput"]["permissionDecisionReason"] == _ENUMERATION_REFUSAL, command
+
+
+def test_a_working_directory_reached_through_a_link_is_still_the_working_directory(tmp_path):
+    root = Path(os.path.realpath(tmp_path))
+    (root / "workspace" / "outputs").mkdir(parents=True)
+    (root / "alias").symlink_to(root / "workspace")
+    for command in (f"find {root}/alias/outputs -type f", f"find {root}/workspace/outputs -type f"):
+        rc, out = _stdout(_bash(command), project_dir=str(root / "alias"))
+        assert out == {}, command
 
 
 def test_a_working_directory_at_the_filesystem_root_exempts_nothing():
