@@ -15978,6 +15978,219 @@
         "title": "MCPSourceSummary",
         "type": "object"
       },
+      "MCPToolDetail": {
+        "description": "``_serialize_tool``'s shape plus the detail-only grant fields \u2014\nused as ``get_mcp_tool``'s ``response_model``.",
+        "properties": {
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Created At"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "enabled": {
+            "default": true,
+            "title": "Enabled",
+            "type": "boolean"
+          },
+          "exposed_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Exposed Name"
+          },
+          "grant_rows": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/ToolGrantRow"
+            },
+            "title": "Grant Rows",
+            "type": "array"
+          },
+          "grants": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Grants",
+            "type": "array"
+          },
+          "input_schema": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Input Schema"
+          },
+          "mode": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Mode"
+          },
+          "mutating": {
+            "default": false,
+            "title": "Mutating",
+            "type": "boolean"
+          },
+          "original_name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Original Name"
+          },
+          "pii_fields": {
+            "default": [],
+            "items": {
+              "type": "string"
+            },
+            "title": "Pii Fields",
+            "type": "array"
+          },
+          "projection_map": {
+            "anyOf": [
+              {
+                "additionalProperties": {
+                  "type": "string"
+                },
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Projection Map"
+          },
+          "rate_limit_pm": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Rate Limit Pm"
+          },
+          "schedule": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule"
+          },
+          "source_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Source Id"
+          },
+          "table_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Table Id"
+          },
+          "tool_id": {
+            "title": "Tool Id",
+            "type": "string"
+          },
+          "updated_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Updated At"
+          }
+        },
+        "required": [
+          "tool_id"
+        ],
+        "title": "MCPToolDetail",
+        "type": "object"
+      },
+      "MCPToolGrantResult": {
+        "description": "``add_mcp_tool_grant``'s response shape \u2014 the STORED grant, not the\nrequest (an omitted ``allow_mutating`` leaves an existing grant's flag\nuntouched, and this reports what ended up on the row).",
+        "properties": {
+          "allow_mutating": {
+            "title": "Allow Mutating",
+            "type": "boolean"
+          },
+          "granted": {
+            "title": "Granted",
+            "type": "boolean"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          },
+          "tool_id": {
+            "title": "Tool Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "granted",
+          "tool_id",
+          "group_id",
+          "allow_mutating"
+        ],
+        "title": "MCPToolGrantResult",
+        "type": "object"
+      },
       "MagicLinkRequest": {
         "properties": {
           "email": {
@@ -24836,6 +25049,25 @@
           "available"
         ],
         "title": "ToolApprovalsResponse",
+        "type": "object"
+      },
+      "ToolGrantRow": {
+        "description": "One ``tool_grants`` row, as ``grant_rows_for_tool`` returns it.",
+        "properties": {
+          "allow_mutating": {
+            "title": "Allow Mutating",
+            "type": "boolean"
+          },
+          "group_id": {
+            "title": "Group Id",
+            "type": "string"
+          }
+        },
+        "required": [
+          "group_id",
+          "allow_mutating"
+        ],
+        "title": "ToolGrantRow",
         "type": "object"
       },
       "TransferOwnershipBody": {
@@ -41104,7 +41336,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MCPToolDetail"
+                }
               }
             },
             "description": "Successful Response"
@@ -41248,7 +41482,9 @@
           "200": {
             "content": {
               "application/json": {
-                "schema": {}
+                "schema": {
+                  "$ref": "#/components/schemas/MCPToolGrantResult"
+                }
               }
             },
             "description": "Successful Response"

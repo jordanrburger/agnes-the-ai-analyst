@@ -31571,6 +31571,84 @@ export interface components {
             /** Vault Secret Updated At */
             vault_secret_updated_at?: string | null;
         };
+        /**
+         * MCPToolDetail
+         * @description ``_serialize_tool``'s shape plus the detail-only grant fields —
+         *     used as ``get_mcp_tool``'s ``response_model``.
+         */
+        MCPToolDetail: {
+            /** Created At */
+            created_at?: string | null;
+            /** Description */
+            description?: string | null;
+            /**
+             * Enabled
+             * @default true
+             */
+            enabled: boolean;
+            /** Exposed Name */
+            exposed_name?: string | null;
+            /**
+             * Grant Rows
+             * @default []
+             */
+            grant_rows: components["schemas"]["ToolGrantRow"][];
+            /**
+             * Grants
+             * @default []
+             */
+            grants: string[];
+            /** Input Schema */
+            input_schema?: {
+                [key: string]: unknown;
+            } | null;
+            /** Mode */
+            mode?: string | null;
+            /**
+             * Mutating
+             * @default false
+             */
+            mutating: boolean;
+            /** Original Name */
+            original_name?: string | null;
+            /**
+             * Pii Fields
+             * @default []
+             */
+            pii_fields: string[];
+            /** Projection Map */
+            projection_map?: {
+                [key: string]: string;
+            } | null;
+            /** Rate Limit Pm */
+            rate_limit_pm?: number | null;
+            /** Schedule */
+            schedule?: string | null;
+            /** Source Id */
+            source_id?: string | null;
+            /** Table Id */
+            table_id?: string | null;
+            /** Tool Id */
+            tool_id: string;
+            /** Updated At */
+            updated_at?: string | null;
+        };
+        /**
+         * MCPToolGrantResult
+         * @description ``add_mcp_tool_grant``'s response shape — the STORED grant, not the
+         *     request (an omitted ``allow_mutating`` leaves an existing grant's flag
+         *     untouched, and this reports what ended up on the row).
+         */
+        MCPToolGrantResult: {
+            /** Allow Mutating */
+            allow_mutating: boolean;
+            /** Granted */
+            granted: boolean;
+            /** Group Id */
+            group_id: string;
+            /** Tool Id */
+            tool_id: string;
+        };
         /** MagicLinkRequest */
         MagicLinkRequest: {
             /** Email */
@@ -34907,6 +34985,16 @@ export interface components {
             approvals: string[];
             /** Available */
             available: components["schemas"]["ToolApprovalAvailable"][];
+        };
+        /**
+         * ToolGrantRow
+         * @description One ``tool_grants`` row, as ``grant_rows_for_tool`` returns it.
+         */
+        ToolGrantRow: {
+            /** Allow Mutating */
+            allow_mutating: boolean;
+            /** Group Id */
+            group_id: string;
         };
         /** TransferOwnershipBody */
         TransferOwnershipBody: {
@@ -44344,7 +44432,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPToolDetail"];
                 };
             };
             /** @description Not authenticated */
@@ -44491,7 +44579,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["MCPToolGrantResult"];
                 };
             };
             /** @description Not authenticated */

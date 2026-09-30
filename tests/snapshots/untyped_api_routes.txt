@@ -30,7 +30,6 @@ GET /api/admin/groups/reach
 GET /api/admin/knowledge-packaging/status
 GET /api/admin/mcp-sources/{source_id}
 GET /api/admin/mcp-tools
-GET /api/admin/mcp-tools/{tool_id}
 GET /api/admin/memory-domain-suggestions
 GET /api/admin/memory-domain-suggestions/count-pending
 GET /api/admin/memory-domains
@@ -290,7 +289,6 @@ POST /api/admin/mcp-sources/{source_id}/materialize
 POST /api/admin/mcp-sources/{source_id}/oauth/register
 POST /api/admin/mcp-sources/{source_id}/test
 POST /api/admin/mcp-tools
-POST /api/admin/mcp-tools/{tool_id}/grants
 POST /api/admin/memory-domain-suggestions/{sid}/approve
 POST /api/admin/memory-domain-suggestions/{sid}/reject
 POST /api/admin/memory-domains
