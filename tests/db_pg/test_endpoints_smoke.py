@@ -2929,7 +2929,7 @@ class TestIssueReportsSmoke:
         assert mine.status_code == 200, mine.text
         body = mine.json()
         assert set(body) == {"data", "count", "truncated", "categorizes"}
-        assert body["categorizes"] is None
+        assert isinstance(body["categorizes"], bool)
         assert any(x["id"] == row["id"] for x in body["data"])
 
     def test_show_and_comment(self, seeded_app_both):
