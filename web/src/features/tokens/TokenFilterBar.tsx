@@ -122,14 +122,27 @@ export function TokenFilterBar({
           onSortChange({ key: key as TokenSort['key'], dir: (dir || 'desc') as TokenSort['dir'] })
         }}
       />
-      <select style={SR_ONLY} aria-hidden="true" tabIndex={-1} value={status} onChange={() => {}}>
+      <select
+        id="flt-status"
+        style={SR_ONLY}
+        aria-hidden="true"
+        tabIndex={-1}
+        value={status}
+        onChange={(event) => onStatusChange(event.target.value as TokenStatusFilter)}
+      >
         {STATUS_SELECT_OPTIONS.map((o) => (
           <option key={o.value} value={o.value}>
             {o.label}
           </option>
         ))}
       </select>
-      <select style={SR_ONLY} aria-hidden="true" tabIndex={-1} defaultValue="any">
+      <select
+        id="flt-last-used"
+        style={SR_ONLY}
+        aria-hidden="true"
+        tabIndex={-1}
+        defaultValue="any"
+      >
         {LAST_USED_SELECT_OPTIONS.map((o) => (
           <option key={o.value} value={o.value}>
             {o.label}

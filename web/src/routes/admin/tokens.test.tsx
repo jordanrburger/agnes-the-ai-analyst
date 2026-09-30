@@ -1,6 +1,6 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { createMemoryHistory, RouterProvider } from '@tanstack/react-router'
-import { render, screen, waitFor, within } from '@testing-library/react'
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { createApiClient } from '../../api/client'
@@ -160,6 +160,16 @@ describe('AdminTokensPage', () => {
     await userEvent.click(activeChip)
     expect(activeChip).toHaveAttribute('aria-checked', 'false')
     expect(screen.getByText('Pulled token')).toBeInTheDocument()
+  })
+
+  it('keeps the legacy hidden filter selects and applies a change to the status one', async () => {
+    mount()
+    await screen.findByText('CI token')
+    const status = document.getElementById('flt-status') as HTMLSelectElement
+    expect(document.getElementById('flt-last-used')).not.toBeNull()
+    fireEvent.change(status, { target: { value: 'active' } })
+    expect(screen.getByRole('radio', { name: '1 Active' })).toHaveAttribute('aria-checked', 'true')
+    expect(screen.queryByText('Pulled token')).toBeNull()
   })
 
   it('never disables the currently active status chip', async () => {
