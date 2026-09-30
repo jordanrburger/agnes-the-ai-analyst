@@ -26,7 +26,10 @@ import type {
 } from '../../features/agent-schedules/types'
 
 const QUERY_KEY = ['agent-schedules'] as const
-const runsKey = (scheduleId: string | undefined) => ['agent-schedule-runs', scheduleId] as const
+const runsKey = (scheduleId: string | undefined, attention?: readonly string[]) =>
+  attention
+    ? (['agent-schedule-runs', scheduleId, attention.join(',')] as const)
+    : (['agent-schedule-runs', scheduleId] as const)
 const HASH_PREFIX = 'schedule-'
 const FOLLOW = { firstDelayMs: 2000, delayMs: 3000, maxTries: 200 }
 
@@ -74,7 +77,7 @@ function AgentSchedulesRoute() {
   const [agentSelection, setAgentSelection] = useState<readonly string[]>([])
   const [sort, setSort] = useState<ScheduleSort>('next_asc')
   const [deleting, setDeleting] = useState<ScheduleRow | null>(null)
-  const [openRunsFor, setOpenRunsFor] = useState<ScheduleRow | null>(null)
+  const [openRunsId, setOpenRunsId] = useState<string | null>(null)
   const [writing, setWriting] = useState<readonly string[]>([])
   const beginWrite = useCallback((target: string) => {
     setWriting((current) => [...current, target])
@@ -92,6 +95,7 @@ function AgentSchedulesRoute() {
   }, [])
 
   const owner = useQuery({ queryKey: QUERY_KEY, queryFn: client.list })
+  const openRunsFor = owner.data?.data.find((s) => s.id === openRunsId) ?? null
 
   useEffect(() => {
     if (owner.error) toast('Failed to load schedules: ' + owner.error.message, 'error')
@@ -100,7 +104,7 @@ function AgentSchedulesRoute() {
   const invalidate = () => queryClient.invalidateQueries({ queryKey: QUERY_KEY })
 
   const runs = useQuery({
-    queryKey: runsKey(openRunsFor?.id),
+    queryKey: runsKey(openRunsFor?.id, openRunsFor?.attention_run_ids),
     queryFn: () =>
       openRunsFor
         ? loadScheduleRuns(client, openRunsFor)
@@ -179,12 +183,12 @@ function AgentSchedulesRoute() {
     openedHash.current = hash
     if (!owner.data.runs_available || !hash.startsWith(HASH_PREFIX)) return
     const target = owner.data.data.find((s) => s.id === hash.slice(HASH_PREFIX.length))
-    if (target) setOpenRunsFor(target)
+    if (target) setOpenRunsId(target.id)
   }, [owner.data, hash])
   const rows = sortSchedules(filtered, sort)
 
   const closeConfirm = useCallback(() => setDeleting(null), [])
-  const closeRuns = useCallback(() => setOpenRunsFor(null), [])
+  const closeRuns = useCallback(() => setOpenRunsId(null), [])
   const deletingThisSchedule =
     deleting !== null && writing.includes(writeTarget('delete', deleting.id))
 
@@ -232,7 +236,7 @@ function AgentSchedulesRoute() {
           onDismiss={(s) => acknowledge.mutate(s.id)}
           onDismissAll={() => acknowledge.mutate(undefined)}
           onRetry={(s) => runNow.mutate(s)}
-          onOpenRuns={(s) => setOpenRunsFor(s)}
+          onOpenRuns={(s) => setOpenRunsId(s.id)}
         />
       }
       query={{
@@ -272,7 +276,7 @@ function AgentSchedulesRoute() {
             runsAvailable,
           ),
         pinnedActions: true,
-        onRowActivate: runsAvailable ? (s) => setOpenRunsFor(s) : undefined,
+        onRowActivate: runsAvailable ? (s) => setOpenRunsId(s.id) : undefined,
         messages: {
           loading: 'Loading schedules…',
           empty: (

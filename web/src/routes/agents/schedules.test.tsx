@@ -315,4 +315,52 @@ describe('AgentSchedulesPage', () => {
     expect(screen.getByText('needs_input')).toBeInTheDocument()
     expect(screen.getByText('succeeded')).toBeInTheDocument()
   })
+
+  it('drops the still-asking runs from the open history once they are dismissed', async () => {
+    let attention = ['r-old']
+    mount(
+      {
+        'GET /api/v1/agent-schedules': () =>
+          json({
+            data: [MORNING, { ...NEEDS_YOU, attention_run_ids: attention }],
+            lapsed_connections: [],
+            runs_available: true,
+          }),
+        'GET /api/v1/agents/bea/runs': () =>
+          json({
+            data: [
+              {
+                id: 'r-new',
+                agent_id: 'a2',
+                status: 'succeeded',
+                asks_owner: false,
+                needs_attention: false,
+              },
+            ],
+            has_more: false,
+          }),
+        'GET /api/v1/agents/bea/runs/r-old': () =>
+          json({
+            id: 'r-old',
+            agent_id: 'a2',
+            status: 'needs_input',
+            asks_owner: true,
+            needs_attention: true,
+          }),
+        'POST /api/v1/agent-runs/attention/acknowledge': () => {
+          attention = []
+          return json({ acknowledged: 1 })
+        },
+      },
+      PILOT + '#schedule-s2',
+    )
+    await screen.findByText('Still asking for you — older than the runs below')
+    ;(document.querySelector('[data-needs-dismiss-all]') as HTMLElement).click()
+    await vi.waitFor(() =>
+      expect(
+        screen.queryByText('Still asking for you — older than the runs below'),
+      ).not.toBeInTheDocument(),
+    )
+    expect(await screen.findByText('succeeded')).toBeInTheDocument()
+  })
 })
