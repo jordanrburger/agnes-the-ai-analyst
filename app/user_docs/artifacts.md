@@ -238,9 +238,13 @@ can read there instead. The pane has its own **Select** control:
   looking at an older version, {{ brand }} is told that those numbers
   belong to the current version and answers figures printed in that
   version from the document text.
-- A question {{ brand }} refuses before sending it (a sending limit, a
-  passage it could not verify) comes back into the message box with its
-  chip.
+- A question {{ brand }} refuses because of its selection (the version is
+  gone, or you can no longer read that artifact) stays in the conversation
+  marked **Not sent**, with the reason. **Restore** puts the question back
+  in the message box and the chip back on the document, once the pane shows
+  the same version with nothing else staged. **Discard** drops it.
+- On a narrow window the pane covers the conversation; close it to read the
+  answer and bring it back with **Show beside chat**.
 
 Where Ask {{ brand }} is not turned on, the document menu offers **Open in
 {{ brand }} chat** instead, which opens a regular chat with the artifact

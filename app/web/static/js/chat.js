@@ -1668,6 +1668,10 @@ function _restoreDockSelection(entry) {
   return _artifactDock.restore(entry);
 }
 
+function _canRestoreDockSelection(entry) {
+  return !!(_artifactDock && entry && _artifactDock.canRestore(entry));
+}
+
 function _renderArtifactChatClosed(reason) {
   const meta = _boundDiscussMeta();
   const subject = meta && meta.subject;
@@ -6488,9 +6492,7 @@ function handleFrame(frame) {
       break;
     }
     case "user_message_nack":
-      // A refusal (sender limit) that names its submit: the manager's own
-      // error frame carries the sentence, this only ends the tracking.
-      _settlePendingSubmit(currentChatId, frame.client_msg_id);
+      _handleUserMessageNack(frame);
       break;
     case "token":
       _noteIncomingActivity();
@@ -8268,6 +8270,16 @@ function _settlePendingSubmit(chatId, clientMsgId) {
   }
   for (const [id, p] of _pendingSubmitsFor(chatId)) if (!p.unsent) _pendingUndeliveredSubmits.delete(id);
   _persistPendingSubmits(chatId);
+}
+
+function _handleUserMessageNack(frame) {
+  const p = frame && frame.client_msg_id ? _pendingUndeliveredSubmits.get(frame.client_msg_id) : null;
+  if (p && !p.refused && p.selection && window.ArtifactDock && window.ArtifactDock.isSelectionRefusal(frame.reason)) {
+    _takeBackRefusedArtifacts(currentChatId, frame.client_msg_id);
+    renderSystemNote(window.ArtifactDock.selectionRefusalCopy(frame.reason), "warn");
+    return;
+  }
+  _settlePendingSubmit(currentChatId, frame && frame.client_msg_id);
 }
 
 /** Gap A (TEAG-126): after a reconnect — or any open of a chat with
@@ -11835,8 +11847,10 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // send that then fails marks THIS bubble not sent instead of drawing
     // the text a second time, and two cards open at once each keep their
     // own (review on #2701, rounds 12-13).
-    if (await onboardingOnUserMessage(rawText, { composedText: text, bubble: echoedBubble, artifacts: pendingArtifacts })) {
+    const onboardingTook = await onboardingOnUserMessage(rawText, { composedText: text, bubble: echoedBubble, artifacts: pendingArtifacts, selection: pendingSelection });
+    if (onboardingTook) {
       _dropDraft();
+      if (onboardingTook !== "resubmit") _restoreSelection();
       setTurnInFlight(false);
       return;
     }
@@ -11990,9 +12004,10 @@ function _attachSubmitAttachments(submitId, attachments) {
 /** A resubmit that carries artifacts (the onboarding gap resolver's card,
  *  which re-sends the message it interrupted): a fresh submit id with the
  *  chips parked for `submitUserMessage` to pick up. */
-function _submitIdCarrying(artifacts) {
+function _submitIdCarrying(artifacts, selection) {
   const id = _newSubmitId();
   if (Array.isArray(artifacts) && artifacts.length) _resendArtifacts.set(id, artifacts);
+  if (selection && selection.wire) _resendSelections.set(id, selection);
   return id;
 }
 
@@ -12088,6 +12103,10 @@ function _restoreRefusedSubmit(id) {
   }
   if (files.length && !ChatAttachments.canAdd(files.length)) {
     _noteOnUnsentRow(p.el, "Remove some attached files first.");
+    return false;
+  }
+  if (p.selection && !_canRestoreDockSelection(p.selection)) {
+    _noteOnUnsentRow(p.el, "Show the same artifact version beside the chat, or clear the current selection, then Restore.");
     return false;
   }
   _pendingUndeliveredSubmits.delete(id);
@@ -15834,7 +15853,7 @@ if (_recoveredDraftAttachments.length) {
     // The first pass drew the bubble and stopped at the takeover: the card
     // sends for real now, with ITS bubble as the echo (one bubble, one
     // tracker entry — and the one a failure marks not sent).
-    resubmit: (text, el, artifacts) => submitUserMessage(text, { echo: false, el: el || null, submitId: _submitIdCarrying(artifacts) }),
+    resubmit: (text, el, artifacts, selection) => submitUserMessage(text, { echo: false, el: el || null, submitId: _submitIdCarrying(artifacts, selection) }),
     scrollToBottom: () => maybeScrollToBottom(),
     // Unconditionally bring the newest message into view — used as a fallback
     // when maybeScrollToBottom() no-ops (user scrolled up, or the thread was

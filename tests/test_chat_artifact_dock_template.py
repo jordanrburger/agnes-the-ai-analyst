@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -62,3 +63,17 @@ def test_the_chat_csp_frames_the_reader_host_and_is_not_loosened(monkeypatch):
     assert directives["object-src"] == "object-src 'none'"
     assert directives["base-uri"] == "base-uri 'self'"
     assert r.headers["x-frame-options"] == "DENY"
+
+
+def test_the_open_dock_makes_room_for_the_absolutely_positioned_thread_chrome():
+    css = (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "css" / "chat.css").read_text()
+    wide = css[css.index("@media (min-width: 1100px) {\n  body.chat-files-open { --chat-side-panel-w") :]
+    wide = wide[: wide.index("\n}\n")]
+    assert "body.chat-artifact-dock-open { --chat-side-panel-w: min(46vw, 760px); }" in wide
+    assert (
+        'html[data-ui-layout="rail"] body.chat-artifact-dock-open .cloud-chat-shell.has-thread .cloud-chat-main > #chat-form'
+        in css
+    )
+    dock = css[css.index(".cloud-chat-artifact-dock {") :]
+    dock = dock[: dock.index("}")]
+    assert "position: fixed;" in dock

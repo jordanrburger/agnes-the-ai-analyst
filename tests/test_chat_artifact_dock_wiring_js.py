@@ -284,7 +284,8 @@ def test_the_user_msg_frame_carries_the_selection_and_every_non_send_path_puts_i
     submit = js[js.index("async function submitUserMessage(") : js.index("/** Artifacts a resend hands back")]
     assert "...(pendingSelection ? { selection: pendingSelection.wire } : {})" in submit
     assert "_takeDockSelection()" in submit
-    assert submit.count("_restoreArtifacts();") == submit.count("_restoreSelection();")
+    assert submit.count("_restoreSelection();") == submit.count("_restoreArtifacts();") + 1
+    assert 'if (onboardingTook !== "resubmit") _restoreSelection();' in submit
     assert submit.count("_attachSubmitSelection(submitId, pendingSelection)") == 3
     assert "if (p.selection) _restoreDockSelection(p.selection);" in _function("_restoreRefusedSubmit")
     assert "if (p.selection) _resendSelections.set(id, p.selection);" in js

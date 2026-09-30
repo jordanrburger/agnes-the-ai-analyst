@@ -57,6 +57,22 @@
     companion_sender_mismatch: "only the person who started it can continue it",
   };
 
+  var SELECTION_REFUSAL = {
+    artifact_not_found: "You cannot use a selection from that artifact with your access, so it was not sent.",
+    artifact_chat_disabled: "Chat about artifacts is turned off, so the selection was not sent.",
+    selection_version_unavailable: "That version of the artifact is no longer available, so the selection was not sent.",
+    selection_sender_not_owner: "Only the person who started this conversation can send a selection in it.",
+  };
+
+  function selectionRefusalCopy(reason) {
+    return Object.prototype.hasOwnProperty.call(SELECTION_REFUSAL, reason) ? SELECTION_REFUSAL[reason] : "The selection could not be sent.";
+  }
+
+  function isSelectionRefusal(reason) {
+    var r = String(reason || "");
+    return r.indexOf("selection_") === 0 || Object.prototype.hasOwnProperty.call(SELECTION_REFUSAL, r);
+  }
+
   function refusalCopy(reason, title) {
     var t = cleanTitle(title);
     var about = t ? "about “" + t + "” " : "about this artifact ";
@@ -296,6 +312,12 @@
       return p;
     }
 
+    function canRestore(entry) {
+      if (!entry || !entry.staged || !entry.wire || !current) return false;
+      var tgt = entry.wire.target || {};
+      return tgt.artifact === current.ref && tgt.version === current.version && !panel.staged();
+    }
+
     function hide() {
       generation++;
       current = null;
@@ -334,10 +356,9 @@
       handleMessage: onMessage,
       staged: function () { return panel.staged(); },
       clear: clearStaged,
+      canRestore: canRestore,
       restore: function (entry) {
-        if (!entry || !entry.staged || !entry.wire || !current) return false;
-        var tgt = entry.wire.target || {};
-        if (tgt.artifact !== current.ref || tgt.version !== current.version || panel.staged()) return false;
+        if (!canRestore(entry)) return false;
         panel.stage(entry.staged);
         chipExpanded = false;
         renderChip();
@@ -363,6 +384,8 @@
     shareIdFromUrl: shareIdFromUrl,
     mintErrorCopy: mintErrorCopy,
     refusalCopy: refusalCopy,
+    selectionRefusalCopy: selectionRefusalCopy,
+    isSelectionRefusal: isSelectionRefusal,
     neutraliseRemoteImages: neutraliseRemoteImages,
     DEFAULT_MODE: DEFAULT_MODE,
   };

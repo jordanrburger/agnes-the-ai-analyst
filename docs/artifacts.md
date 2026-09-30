@@ -2806,9 +2806,20 @@ transcript (`app/web/static/js/artifact_dock.js`, markup in `chat.html` as
   `selection: {...panel payload, target: {artifact, version}}` — the reference
   the frame was minted with (the share id when there is one) and its version,
   which the server re-checks as the sender. Every path that does not send puts
-  it back; a refused selection (`selection_*`, `artifact_*`) turns the message
-  into a "Not sent" row whose **Restore** stages it again, but only onto the
-  same artifact and version.
+  it back, including the onboarding gap resolver: its card's resubmit carries
+  the selection, and the "add <thing>" command, which never resubmits, hands
+  it back to the dock. The server refuses a selection with a
+  `user_message_nack` alone (no `error` frame), so the chat reads the nack's
+  `reason` (`selection_*`, `artifact_not_found`, `artifact_chat_disabled`) for
+  a submit that carried one, turns the message into a "Not sent" row and says
+  why. **Restore** on that row is all or nothing: it goes through only when
+  the dock shows the same artifact version and has nothing staged; otherwise
+  the row stays and says what to do.
+- **Layout.** The dock is fixed to the right edge. From 1100 px wide it sets
+  `--chat-side-panel-w`, so the thread header, transcript, scroll bands and
+  composer (absolutely positioned in a live thread) end where the dock
+  begins, as they do for the files drawer and the citation panel. Below that
+  width it overlays the conversation and its close button is the way back.
 - **Closed conversations.** The server's `companion_access` error frame
   carries `reason` (the refusal code) beside its `message`.
   On a bound Discuss conversation the chat words the closure itself — "This
