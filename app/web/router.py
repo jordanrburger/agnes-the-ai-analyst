@@ -11034,6 +11034,11 @@ def _shares_owned_by(owner_id: str) -> dict:
     }
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/agents",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/agents", response_class=HTMLResponse)
 def admin_agents_page(
     request: Request,

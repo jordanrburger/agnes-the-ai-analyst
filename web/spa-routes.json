@@ -40,6 +40,15 @@
       "stylesheets": ["css/icon_btn.css", "css/admin_mcp_sources.css"]
     },
     {
+      "path": "/admin/agents",
+      "spa": false,
+      "title": "Agents",
+      "chrome": "admin",
+      "admin": true,
+      "section_tabs": true,
+      "stylesheets": ["css/filter_toolbar.css", "css/admin_agents.css"]
+    },
+    {
       "path": "/admin/studio/suggestions",
       "spa": false,
       "title": "Studio suggestions",
