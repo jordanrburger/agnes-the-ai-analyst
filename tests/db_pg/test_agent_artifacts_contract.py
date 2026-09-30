@@ -30,7 +30,7 @@ def _make_pg_repo(pg_engine, monkeypatch):
     migrate_to_head(cfg)
 
     monkeypatch.setenv("AGNES_DB_URL", str(pg_engine.url))
-    import src.db_pg as db_pg
+    from src import db_pg
 
     db_pg.dispose()
     db_pg.get_engine()
@@ -218,6 +218,60 @@ def test_page_for_session_walks_the_keyset_on_both_backends(repo):
     ghost_key = (first_page[0]["created_at"], first_page[0]["id"])
     resumed, _ = repo.page_for_session("c1", limit=10, after=ghost_key)
     assert [r["id"] for r in resumed] == expected[1:]
+
+
+# ---------------------------------------------------------------------------
+# turn_id — PG-only column on this frozen pre-A3 pair (migration
+# 0180_agent_artifacts_turn_id): which chat turn produced the file, so a
+# reload can re-attach a file chip to the message that produced it. Unlike
+# `agent_schedules.response_format`, an unsupported value here is accepted
+# and dropped rather than refused — a background harvest must not fail an
+# otherwise-successful file save just because the active backend cannot
+# record which turn made it.
+# ---------------------------------------------------------------------------
+
+
+def _is_duckdb(repo) -> bool:
+    from src.repositories.agent_artifacts import AgentArtifactsRepository
+
+    return isinstance(repo, AgentArtifactsRepository)
+
+
+def test_create_with_turn_id_round_trips_on_pg_and_is_dropped_on_duckdb(repo):
+    repo.create(
+        id="ar1",
+        session_id="c1",
+        agent_id="a1",
+        owner_user_id="u1",
+        filename="report.csv",
+        object_key="artifacts/c1/report.csv",
+        size_bytes=1,
+        content_type="text/csv",
+        md5="abc",
+        turn_id="t1",
+    )
+    row = repo.get("ar1")
+    if _is_duckdb(repo):
+        assert row.get("turn_id") is None
+    else:
+        assert row["turn_id"] == "t1"
+    rows = repo.list_for_session("c1")
+    assert rows[0].get("turn_id") == (None if _is_duckdb(repo) else "t1")
+
+
+def test_create_without_turn_id_defaults_to_none_on_both_backends(repo):
+    repo.create(
+        id="ar1",
+        session_id="c1",
+        agent_id="a1",
+        owner_user_id="u1",
+        filename="report.csv",
+        object_key="artifacts/c1/report.csv",
+        size_bytes=1,
+        content_type="text/csv",
+        md5="abc",
+    )
+    assert repo.get("ar1").get("turn_id") is None
 
 
 def test_page_for_session_is_isolated_by_session(repo):
