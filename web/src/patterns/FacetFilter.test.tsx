@@ -415,3 +415,41 @@ describe('ExclusiveFacetFilter — cards variant', () => {
     expect(screen.getByRole('radio', { name: '7Total' })).toHaveAttribute('aria-checked', 'true')
   })
 })
+
+describe('ExclusiveFacetFilter — an option whose value is empty', () => {
+  const facet: ExclusiveFacet = {
+    key: 'status',
+    label: 'Status',
+    options: [
+      { value: '', label: 'All' },
+      { value: 'approved', label: 'Approved' },
+    ],
+    defaultValue: '',
+  }
+
+  function Harness({ variant }: { variant: 'segmented' | 'cards' }) {
+    const [value, setValue] = useState('')
+    return (
+      <>
+        <ExclusiveFacetFilter facet={facet} value={value} onChange={setValue} variant={variant} />
+        <output data-testid="value">{JSON.stringify(value)}</output>
+      </>
+    )
+  }
+
+  it.each(['segmented', 'cards'] as const)(
+    '%s: selects All on load and returns to it',
+    async (variant) => {
+      const user = userEvent.setup()
+      render(<Harness variant={variant} />)
+      const all = screen.getByRole('radio', { name: 'All' })
+      const approved = screen.getByRole('radio', { name: 'Approved' })
+      expect(all).toHaveAttribute('aria-checked', 'true')
+      await user.click(approved)
+      expect(screen.getByTestId('value')).toHaveTextContent('"approved"')
+      await user.click(all)
+      expect(all).toHaveAttribute('aria-checked', 'true')
+      expect(screen.getByTestId('value')).toHaveTextContent('""')
+    },
+  )
+})
