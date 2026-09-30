@@ -69,19 +69,25 @@ _LAST_RUN_PATH = Path(os.environ.get("DATA_DIR", "/data")) / "state" / "schedule
 _last_run_lock = threading.Lock()
 
 
-def _load_last_run(job_names: set[str]) -> dict[str, "str | None"]:
+def _load_last_run(job_names: set[str], keep_others: bool = False) -> dict[str, "str | None"]:
     """Seed last_run from the durable file, keyed to the current job set.
 
     Only keys still present in ``job_names`` are carried over (a renamed or
     removed job's stale entry is dropped); jobs with no persisted entry start
     at ``None`` (== "never ran, due now"), preserving first-boot behavior.
+
+    ``keep_others`` also carries the persisted entries of names outside
+    ``job_names``. The startup call sets it: a row that is not configured at
+    start can appear later (runtime reconcile), and ``_persist_last_run``
+    writes this dict back whole, so dropping its entry here would erase the
+    row's last run the first time any job finishes.
     """
     seeded: dict[str, str | None] = {name: None for name in job_names}
     try:
         if _LAST_RUN_PATH.exists():
             stored = json.loads(_LAST_RUN_PATH.read_text())
             for name, ts in stored.items():
-                if name in seeded and isinstance(ts, str):
+                if isinstance(ts, str) and (keep_others or name in seeded):
                     seeded[name] = ts
             logger.info(
                 "scheduler: restored last_run for %d/%d jobs from %s",
@@ -1853,7 +1859,7 @@ def run():
         logger.info("Scheduler shutdown during startup grace; exiting.")
         return
 
-    last_run: dict[str, str | None] = _load_last_run({name for name, *_ in jobs})
+    last_run: dict[str, str | None] = _load_last_run({name for name, *_ in jobs}, keep_others=True)
 
     # Suppress the first ``bq-metadata-refresh`` fire by pretending the
     # job ran ``bqmeta_offset`` seconds ago at startup. ``is_table_due``
