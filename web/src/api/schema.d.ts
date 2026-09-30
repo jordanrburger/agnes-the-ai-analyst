@@ -22236,12 +22236,19 @@ export interface paths {
          *
          *     Same owner scoping as `list_agent_job_files` (`_owned_job_or_404`), and
          *     the same serving posture as `GET /api/chat/sessions/{chat_id}/files/
-         *     download`: served from the live host sandbox when it still has the
+         *     download`: served from the live engine sandbox or host sandbox
+         *     (whichever this instance's `chat.provider` uses) when it still has the
          *     file, from the harvested copy otherwise. 404 uniformly for an unknown
          *     job, a job belonging to someone else (or a different agent than an
          *     agent-PAT's own scope), a job with no session yet, and a path that does
          *     not resolve inside that session — these cases are never distinguished
          *     in the response.
+         *
+         *     The declared `application/octet-stream` response content type is for
+         *     OpenAPI/generated-client purposes only — FastAPI otherwise advertises
+         *     every response-model-less route as `application/json` regardless of what
+         *     it actually returns, which would tell a generated client to expect JSON
+         *     from a binary download (Devin Review on #3082).
          *
          *     Self-audited (`agent.job_file_download`) for the same reason `GET
          *     /api/v1/jobs/{job_id}` is: this route is self-called by the
@@ -77111,6 +77118,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": unknown;
+                    "application/octet-stream": string;
                 };
             };
             /** @description Not authenticated */

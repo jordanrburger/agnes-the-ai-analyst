@@ -56,20 +56,14 @@ from typing import Any, Literal
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, Response
-from fastapi.responses import FileResponse
 from pydantic import BaseModel, Field, field_validator
 
 from app.api.chat_session_files import (
-    SessionFileEntry,
     SessionFilesResponse,
-    _attachment_headers,
-    _download_media_type,
-    _harvested_download,
-    _harvested_entries,
-    _merge_harvested,
-    _resolve_file_or_404,
+    _chat_config,
     _validate_rel_path,
-    _walk_session_files,
+    download_file_for_chat,
+    list_files_for_chat,
 )
 from app.auth.access import can_access, is_user_admin, require_agent_profiles_enabled
 from app.auth.dependencies import _get_db, get_current_user
@@ -348,6 +342,21 @@ def _job_session_id(job: dict) -> str | None:
     if isinstance(error, dict) and error.get("session_id"):
         return str(error["session_id"])
     return None
+
+
+def _job_chat_sandbox_id(request: Request, chat_id: str) -> str | None:
+    """``sandbox_id`` of the chat session a job's run wrote to, or ``None``
+    when there is no session row yet (a race with session creation) or it
+    has not minted a sandbox yet. Ownership of the session is already
+    established by resolving ``chat_id`` off an owned job (see
+    ``_owned_job_or_404`` / ``_job_session_id``) — this is a plain lookup,
+    the same one ``_owned_session_and_row_or_404`` does for the web route.
+    """
+    repo = getattr(request.app.state, "chat_repo", None)
+    if repo is None:
+        return None
+    session = repo.get_session(chat_id)
+    return getattr(session, "sandbox_id", None) if session is not None else None
 
 
 def _serialize_error(raw_error: str | None) -> Any:
@@ -1531,13 +1540,15 @@ async def list_agent_job_files(
     if chat_id is None:
         return SessionFilesResponse(files=[], truncated=False)
 
-    harvested = _harvested_entries(chat_id)
-    files, truncated = _walk_session_files(user["email"], chat_id)
-    host = SessionFilesResponse(files=[SessionFileEntry(**f) for f in files], truncated=truncated)
-    return _merge_harvested(host, harvested)
+    cfg = _chat_config(request)
+    sandbox_id = _job_chat_sandbox_id(request, chat_id)
+    return await list_files_for_chat(user, chat_id, cfg, sandbox_id=sandbox_id)
 
 
-@router.get("/jobs/{job_id}/files/download")
+@router.get(
+    "/jobs/{job_id}/files/download",
+    responses={200: {"content": {"application/octet-stream": {"schema": {"type": "string", "format": "binary"}}}}},
+)
 async def download_agent_job_file(
     job_id: str,
     request: Request,
@@ -1548,12 +1559,19 @@ async def download_agent_job_file(
 
     Same owner scoping as `list_agent_job_files` (`_owned_job_or_404`), and
     the same serving posture as `GET /api/chat/sessions/{chat_id}/files/
-    download`: served from the live host sandbox when it still has the
+    download`: served from the live engine sandbox or host sandbox
+    (whichever this instance's `chat.provider` uses) when it still has the
     file, from the harvested copy otherwise. 404 uniformly for an unknown
     job, a job belonging to someone else (or a different agent than an
     agent-PAT's own scope), a job with no session yet, and a path that does
     not resolve inside that session — these cases are never distinguished
     in the response.
+
+    The declared `application/octet-stream` response content type is for
+    OpenAPI/generated-client purposes only — FastAPI otherwise advertises
+    every response-model-less route as `application/json` regardless of what
+    it actually returns, which would tell a generated client to expect JSON
+    from a binary download (Devin Review on #3082).
 
     Self-audited (`agent.job_file_download`) for the same reason `GET
     /api/v1/jobs/{job_id}` is: this route is self-called by the
@@ -1577,16 +1595,5 @@ async def download_agent_job_file(
         params={"path": rel},
     )
 
-    try:
-        resolved = _resolve_file_or_404(user["email"], chat_id, rel)
-    except HTTPException:
-        harvested = await _harvested_download(chat_id, rel)
-        if harvested is None:
-            raise
-        return harvested
-
-    return FileResponse(
-        path=str(resolved),
-        media_type=_download_media_type(resolved.name),
-        headers=_attachment_headers(resolved.name),
-    )
+    cfg = _chat_config(request)
+    return await download_file_for_chat(user, chat_id, rel, cfg)

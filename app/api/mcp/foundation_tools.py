@@ -33,7 +33,7 @@ import httpx
 from mcp.server.fastmcp import FastMCP
 from pydantic import Field
 
-from app.auth.public_url import public_base_url
+from app.auth.public_url import pinned_public_base_url
 from src.mcp_tooling import (
     compact_graph_result,
     compact_listing,
@@ -5903,20 +5903,41 @@ def register_foundation_tools(
 
         Returns ``{"name", "size_bytes", "inline"}`` plus either
         ``"content_base64"`` (when ``inline`` is ``true``) or
-        ``"download_url"`` + ``"note"`` (when it is ``false``). 404 if the
-        job doesn't exist, belongs to someone else, has no session yet, or
-        ``path`` doesn't resolve inside it.
+        ``"download_url"`` + ``"note"`` (when it is ``false``). ``download_url``
+        is ``null`` (with an explanatory ``note``) if this instance has no
+        ``AGNES_BASE_URL``/``SERVER_URL`` pinned — there is no way to build a
+        URL a remote client could actually reach. 404 if the job doesn't
+        exist, belongs to someone else, has no session yet, or ``path``
+        doesn't resolve inside it.
         """
         name = path.rsplit("/", 1)[-1] or path
         download_path = f"{base_url}/api/v1/jobs/{_path_segment(job_id)}/files/download"
 
         def _too_large(size_bytes: int) -> dict:
             query = urlencode({"path": path})
+            origin = pinned_public_base_url()
+            if origin is None:
+                # No AGNES_BASE_URL / SERVER_URL pinned: `public_base_url()`
+                # would silently fall back to `http://localhost:8000`, which
+                # a remote Desktop/MCP client can never reach (Devin Review
+                # on #3082) — an honest "we don't know the public URL" beats
+                # a download_url that looks valid and always fails.
+                return {
+                    "name": name,
+                    "size_bytes": size_bytes,
+                    "inline": False,
+                    "download_url": None,
+                    "note": (
+                        "File exceeds the inline size cap and this instance has no public URL pinned "
+                        "(AGNES_BASE_URL or SERVER_URL), so a working download_url cannot be built for "
+                        "a remote client. Ask an admin to set one, or fetch the file from the web chat UI."
+                    ),
+                }
             return {
                 "name": name,
                 "size_bytes": size_bytes,
                 "inline": False,
-                "download_url": f"{public_base_url()}/api/v1/jobs/{_path_segment(job_id)}/files/download?{query}",
+                "download_url": f"{origin}/api/v1/jobs/{_path_segment(job_id)}/files/download?{query}",
                 "note": (
                     "File exceeds the inline size cap — fetch download_url yourself, authenticated with "
                     "the same PAT/agent-PAT bearer token you used for this tool call "

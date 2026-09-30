@@ -183,6 +183,16 @@ fully selected — never for the default agent or one that mirrors your whole
 stack — and the token is shown once. The full reference is at
 [API documentation](/documentation/api).
 
+**Fetching a run's generated files.** A one-shot run (`agent_ask` /
+`POST /responses`) that writes a file — a report, a spreadsheet, a generated
+deck — used to leave it reachable only from the web chat UI. From Desktop or
+an MCP client, list a job's files with the `agent_job_files` tool and fetch
+one with `agent_job_file_download`, both keyed on the job id `agent_ask`
+returned. A small file (under 256 KB) comes back inline in the tool's
+response; a larger one comes back as a `download_url` you fetch yourself with
+the same bearer token. Same REST routes: `GET /api/v1/jobs/<job_id>/files` and
+`GET /api/v1/jobs/<job_id>/files/download`.
+
 ## Handing a request to another agent
 
 During a live conversation an agent can pass one sub-request to another agent

@@ -305,6 +305,8 @@ _DECK_INFLIGHT_MAX = 4
 _DECK_RECENT: dict[str, tuple[float, deck_preview.DeckRender]] = {}
 _DECK_RECENT_MAX = 256
 _DECK_RECENT_TTL_S = 60.0
+
+
 @dataclass(frozen=True)
 class _DeckFailure:
     """What the pane tells the reader about a failed render, and what it offers.
@@ -977,9 +979,25 @@ async def list_session_files(
     """
     user, session = _owned_session_and_row_or_404(request, chat_id, user)
     cfg = _chat_config(request)
+    return await list_files_for_chat(user, chat_id, cfg, sandbox_id=getattr(session, "sandbox_id", None))
+
+
+async def list_files_for_chat(user: dict, chat_id: str, cfg: object, *, sandbox_id: str | None) -> SessionFilesResponse:
+    """Engine/host branch shared by the web chat file browser
+    (:func:`list_session_files`) and the agent-job files route
+    (``app.api.agent_runtime.list_agent_job_files``) — the two call sites
+    must never independently decide where a session's files live, which is
+    exactly the discrepancy Devin Review flagged on #3082: the job route
+    originally always walked the host dir, so a job running on the
+    ``kai-agent`` engine listed nothing while its run was still in flight.
+
+    ``sandbox_id`` is the caller's own lookup (a session row's field for the
+    web route, the job's session row for the job route) — this function does
+    no ownership check of its own.
+    """
     harvested = _harvested_entries(chat_id)
     if _files_source(cfg) == "engine":
-        if not getattr(session, "sandbox_id", None):
+        if not sandbox_id:
             # Still validate the engine URL: a provider misconfiguration
             # (kai-agent with no kai_agent_url) is a fixed fact about this
             # instance, not a capability guess, and must surface even before
@@ -1080,6 +1098,16 @@ async def download_session_file(
     user = _owned_session_or_404(request, chat_id, user)
     rel = _validate_rel_path(path)
     cfg = _chat_config(request)
+    return await download_file_for_chat(user, chat_id, rel, cfg)
+
+
+async def download_file_for_chat(user: dict, chat_id: str, rel: str, cfg: object) -> Response:
+    """Engine/host branch shared by the web chat file browser
+    (:func:`download_session_file`) and the agent-job download route
+    (``app.api.agent_runtime.download_agent_job_file``) — see
+    :func:`list_files_for_chat`'s docstring for why the two must share one
+    definition of where a session's files live.
+    """
     if _files_source(cfg) == "engine":
         return await _download_engine_file(user, chat_id, rel, cfg)
     try:

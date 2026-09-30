@@ -11,20 +11,24 @@ agent-PAT allowed-prefix list (`/api/v1/agents/`, `/api/v1/sessions/`,
 These two routes resolve `job_id` -> the underlying session id using the
 SAME ownership + agent-PAT-scope check `GET /api/v1/jobs/{job_id}` already
 uses (`_owned_job_or_404`), then delegate to `app.api.chat_session_files`'s
-existing host-walk + harvested-artifact listing/download helpers — nothing
-here re-implements path validation or file serving.
+shared `list_files_for_chat`/`download_file_for_chat` engine-or-host branch —
+nothing here re-implements path validation, provider gating, or file serving.
 
 Tests seed a job directly via `jobs_repo()` (mirroring
 `tests/test_agent_job_get_mcp.py`) rather than running a real chat turn, and
 seed an `agent_artifacts` row directly (mirroring
-`tests/test_agent_artifacts_api.py`) rather than a real sandbox harvest —
-neither the REST routes under test nor the chat_session_files helpers they
-call touch the `chat_sessions` table, so a fake `session_id` is enough.
+`tests/test_agent_artifacts_api.py`) rather than a real sandbox harvest — the
+host-provider (default) tests never touch the `chat_sessions` table, so a
+fake `session_id` is enough for them. The kai-agent (engine-provider) tests
+near the bottom DO need a session row's `sandbox_id`, which they get from a
+fake `app.state.chat_repo` rather than a real `chat_sessions` row, for the
+same reason.
 """
 
 from __future__ import annotations
 
 import uuid
+from types import SimpleNamespace
 
 import pytest
 from fastapi.testclient import TestClient
@@ -277,3 +281,116 @@ def test_download_unknown_job_returns_404(env):
     )
     assert r.status_code == 404
     assert r.json()["detail"]["code"] == "job_not_found"
+
+
+# ---------------------------------------------------------------------------
+# Engine-backed sessions (chat.provider = kai-agent) — Devin Review on #3082
+#
+# Before this fix, both routes unconditionally walked the host session dir
+# regardless of provider: on a kai-agent instance, a job's run wrote its
+# files into the engine's remote sandbox, never onto this host, so a job
+# still in flight (not yet harvested) listed and downloaded as empty/missing
+# even though the file genuinely existed. These mirror the equivalent
+# chat_session_files engine-branch tests, adapted to the job routes.
+# ---------------------------------------------------------------------------
+
+_KAI_CONFIG = SimpleNamespace(provider="kai-agent", kai_agent_url="http://engine.invalid:3000")
+
+
+class _FakeEngineChatRepo:
+    """get_session-only stand-in for app.state.chat_repo, keyed by chat id
+    -> sandbox_id (None means "no sandbox yet")."""
+
+    def __init__(self, sandbox_ids: dict) -> None:
+        self._sandbox_ids = sandbox_ids
+
+    def get_session(self, chat_id: str):
+        from types import SimpleNamespace as _SimpleNamespace
+
+        if chat_id not in self._sandbox_ids:
+            return None
+        return _SimpleNamespace(sandbox_id=self._sandbox_ids[chat_id])
+
+
+def _stub_engine_auth(monkeypatch) -> None:
+    from app.api import kai
+
+    monkeypatch.setattr(kai, "mint_engine_session_token", lambda email, chat_id: ("jwt", 0))
+
+
+def test_list_files_under_kai_agent_reaches_the_engine_not_the_empty_host_dir(env, monkeypatch):
+    import httpx
+
+    import app.api.chat_session_files as csf
+
+    job_id = _enqueue_background_job(env)
+    _complete_job(job_id, session_id="s1")
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(
+            200,
+            json={"entries": [{"name": "report.csv", "path": "outputs/report.csv", "type": "file", "size": 12}]},
+        )
+
+    monkeypatch.setattr(csf, "_ENGINE_TRANSPORT", httpx.MockTransport(_handler))
+    _stub_engine_auth(monkeypatch)
+    env["client"].app.state.chat_config = _KAI_CONFIG
+    env["client"].app.state.chat_repo = _FakeEngineChatRepo({"s1": "kai-engine:s1"})
+
+    r = env["client"].get(f"/api/v1/jobs/{job_id}/files", headers=_auth(env["owner_token"]))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["source"] == "engine"
+    assert {f["path"] for f in body["files"]} == {"outputs/report.csv"}
+
+
+def test_list_files_under_kai_agent_with_no_sandbox_yet_skips_the_engine(env, monkeypatch):
+    """The no-sandbox-yet gate applies here too: a job whose session has not
+    minted a sandbox yet must never be asked about — proven with a
+    transport that would hand back a real file if it were ever reached."""
+    import httpx
+
+    import app.api.chat_session_files as csf
+
+    job_id = _enqueue_background_job(env)
+    _complete_job(job_id, session_id="s1")
+
+    def _must_not_be_called(request: httpx.Request) -> httpx.Response:
+        raise AssertionError("engine must not be called before a sandbox exists")
+
+    monkeypatch.setattr(csf, "_ENGINE_TRANSPORT", httpx.MockTransport(_must_not_be_called))
+    _stub_engine_auth(monkeypatch)
+    env["client"].app.state.chat_config = _KAI_CONFIG
+    env["client"].app.state.chat_repo = _FakeEngineChatRepo({"s1": None})
+
+    r = env["client"].get(f"/api/v1/jobs/{job_id}/files", headers=_auth(env["owner_token"]))
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert body["files"] == []
+    assert body["source"] == "engine"
+    assert body["supported"] is True
+
+
+def test_download_file_under_kai_agent_reaches_the_engine(env, monkeypatch):
+    import httpx
+
+    import app.api.chat_session_files as csf
+
+    job_id = _enqueue_background_job(env)
+    _complete_job(job_id, session_id="s1")
+
+    def _handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=b"a,b,c\n1,2,3\n")
+
+    monkeypatch.setattr(csf, "_ENGINE_TRANSPORT", httpx.MockTransport(_handler))
+    _stub_engine_auth(monkeypatch)
+    env["client"].app.state.chat_config = _KAI_CONFIG
+    env["client"].app.state.chat_repo = _FakeEngineChatRepo({"s1": "kai-engine:s1"})
+
+    r = env["client"].get(
+        f"/api/v1/jobs/{job_id}/files/download",
+        params={"path": "outputs/report.csv"},
+        headers=_auth(env["owner_token"]),
+    )
+    assert r.status_code == 200, r.text
+    assert r.content == b"a,b,c\n1,2,3\n"
