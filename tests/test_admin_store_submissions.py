@@ -4316,14 +4316,6 @@ class TestOverrideTooltipPointsAtWhereTheButtonActuallyLives:
 
 
 class TestStoreSubmissionsResponseModelMatchesTodaysPayload:
-    """The SPA migration of /admin/store/submissions (list page) adds a
-    pydantic ``response_model`` to ``GET /api/admin/store/submissions`` so
-    ``pnpm gen:api`` can generate a typed client — no behavior change. This
-    seeds one row with every optional field populated (inline_checks,
-    llm_findings, file_size, bundle_sha256, an entity JOIN with a real
-    version_history) and asserts the endpoint's real JSON validates against
-    the new model with the actual values intact, not just that some shape
-    happens to parse."""
 
     def test_full_row_validates_against_the_typed_response_model(self, web_client):
         from app.api.admin import StoreSubmissionsListResponse
@@ -4367,8 +4359,6 @@ class TestStoreSubmissionsResponseModelMatchesTodaysPayload:
         assert r.status_code == 200, r.text
         body = r.json()
 
-        # The point of this test: the typed model describes today's real
-        # payload, values and all — not merely a shape that happens to parse.
         parsed = StoreSubmissionsListResponse.model_validate(body)
         item = next(i for i in parsed.items if i.id == sub_id)
         assert item.inline_checks == {"manifest_ok": True}

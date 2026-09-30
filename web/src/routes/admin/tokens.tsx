@@ -11,16 +11,6 @@ import { computeStatus, rowStatusClass } from '../../features/tokens/status'
 import { sortTokens } from '../../features/tokens/sort'
 import type { AdminToken, TokenSort, TokenStatusFilter } from '../../features/tokens/types'
 
-// Built and tested but not yet flipped (web/spa-routes.json keeps this path
-// `spa: false`; the Jinja twin — app/web/templates/admin_tokens.html — still
-// serves production). Legacy strings and logic ported verbatim from that
-// template's inline script.
-//
-// The legacy page tints the WHOLE revoked/expired card/row (`.is-revoked`,
-// `.is-expired`) and opens on the card grid, not the table — both now
-// reproduced via `cards.defaultView` and `body.rowClassName`
-// (web/src/patterns/IndexBody.tsx, from PR #3095), rather than the
-// per-page workarounds this route used before that landed.
 const SUBTITLE =
   'Personal access tokens across all users — for incident response and offboarding. ' +
   'A token carries the issuing user’s own access: whatever they can reach through ' +
@@ -29,8 +19,6 @@ const SUBTITLE =
 
 const QUERY_KEY = ['admin-tokens'] as const
 
-// `?user=<email>` is the legacy page's only deep link — the People page
-// links each user's "Tokens" to it — and it prefills the owner filter.
 function validateSearch(raw: Record<string, unknown>): { user?: string } {
   return typeof raw.user === 'string' && raw.user !== '' ? { user: raw.user } : {}
 }
@@ -50,8 +38,6 @@ function AdminTokensRoute() {
   const { user } = Route.useSearch()
   const [owner, setOwner] = useState(user ?? '')
   const [revoking, setRevoking] = useState<AdminToken | null>(null)
-  // One entry per write in flight, so revoking one row does not disable
-  // another's button (see mcp-sources.tsx for the same reasoning).
   const [writing, setWriting] = useState<readonly string[]>([])
   const beginWrite = (id: string) => setWriting((current) => [...current, id])
   const endWrite = (id: string) => setWriting((current) => current.filter((x) => x !== id))
@@ -77,10 +63,6 @@ function AdminTokensRoute() {
   })
 
   const all = tokens.data ?? []
-  // Status narrows first (feeding `query.data`, so the six-state machine sees
-  // it), then sorts; IndexPage's own `search` narrows owner email on top —
-  // the same three-filter AND the legacy `applyFilters`/`sortItems` apply,
-  // just split across "what IndexPage owns" and "what this page owns".
   const byStatus =
     status === 'all' ? all : all.filter((t) => computeStatus(t, Date.now()) === status)
   const rows = sortTokens(byStatus, sort)

@@ -198,13 +198,7 @@ class IssueUnlinkExternal(BaseModel):
 
 
 class IssueQueueRow(BaseModel):
-    """One ``issue_reports`` row as ``IssueReportsPgRepository.list_all``
-    returns it (``src/repositories/issue_reports_pg.py::_row`` — ``r.*`` plus
-    the joined ``comment_count``) — every stored column, so declaring this
-    type changes nothing about what ``GET /api/admin/issues`` already
-    answers. Scoped to that ONE route: ``/api/issues/mine`` shares
-    ``_envelope`` but is untyped here, out of this page's scope.
-    """
+    """One report in the admin issue queue."""
 
     id: str
     number: int
@@ -234,7 +228,6 @@ class IssueQueueRow(BaseModel):
     external_attempts: int
     screenshot_expected: bool
     removed_attachment_ids: list[str] | None = None
-    #: Joined, not a stored column — ``_ROW_SELECT``'s own subquery.
     comment_count: int
 
 
@@ -244,14 +237,11 @@ class IssueQueueTruncated(BaseModel):
 
 
 class IssueQueueEnvelope(BaseModel):
-    """``_envelope``'s shape for ``GET /api/admin/issues`` only."""
+    """One page of the admin issue queue."""
 
     data: list[IssueQueueRow]
     count: int
     truncated: IssueQueueTruncated | None = None
-    # Whether the Category column applies on this instance at all — the same
-    # instance-wide answer the Jinja page renders from, so a client need not
-    # guess it from whichever status tab it happens to have loaded.
     categorizes: bool | None = None
 
 

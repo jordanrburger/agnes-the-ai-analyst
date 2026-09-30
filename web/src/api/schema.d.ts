@@ -965,17 +965,6 @@ export interface paths {
          *     admin mode — no new REST surface. Same Postgres-only gate as
          *     ``/me/issues``: a DuckDB-backed instance redirects home rather than
          *     rendering a queue that would 501 on load.
-         *
-         *     A React build exists for this page's list (``web/src/routes/admin/
-         *     issues.tsx``, no detail drawer) but its ``web/spa-routes.json`` entry
-         *     stays ``spa: false``, so this Jinja handler is still what answers
-         *     ``/admin/issues`` in production; the ``/_legacy`` mirror above is the
-         *     pre-flip parity target every manifest entry already carries
-         *     (``test_spa_role_parity.py`` forces every entry to ``spa: True`` and
-         *     diffs it against this same handler). The explicit 302 (rather than
-         *     ``RedirectResponse``'s 307 default) matches the SPA shell's own guard
-         *     (``GUARDS["issue_reports"]``, ``app/web/spa.py``) so the two twins'
-         *     status codes agree.
          */
         get: operations["admin_issues_page_admin_issues_get"];
         put?: never;
@@ -1566,14 +1555,6 @@ export interface paths {
          *     actions (override, retry, delete) hit the JSON admin endpoints under
          *     ``/api/admin/store/submissions``.
          *
-         *     A React build exists for the list view
-         *     (``web/src/routes/admin/store/submissions.tsx``) but its
-         *     ``web/spa-routes.json`` entry stays ``spa: false``, so this Jinja handler
-         *     is still what answers ``/admin/store/submissions`` in production; the
-         *     ``/_legacy`` mirror above is the pre-flip parity target every other route
-         *     in the manifest already carries (``test_spa_role_parity.py`` forces every
-         *     manifest entry to ``spa: True`` and diffs it against this same handler).
-         *
          *     Filters AND together; URL is bookmarkable. Pagination via ``skip`` /
          *     ``limit`` (default 50, clamped to [1, 200] for the UI page-size
          *     selector).
@@ -1772,13 +1753,6 @@ export interface paths {
          *     Admin-only. No create form here (admins mint their own PATs via /me/profile).
          *     URL param ?user=<email> pre-fills the owner filter (deep-link from
          *     /admin/users "Tokens" action).
-         *
-         *     A React build exists for this page (``web/src/routes/admin/tokens.tsx``)
-         *     but its ``web/spa-routes.json`` entry stays ``spa: false``, so this Jinja
-         *     handler is still what answers ``/admin/tokens`` in production; the
-         *     ``/_legacy`` mirror above is the pre-flip parity target every manifest
-         *     entry carries (``test_spa_role_parity.py`` forces every entry to
-         *     ``spa: True`` and diffs it against this same handler).
          */
         get: operations["admin_tokens_page_admin_tokens_get"];
         put?: never;
@@ -30777,7 +30751,7 @@ export interface components {
         };
         /**
          * IssueQueueEnvelope
-         * @description ``_envelope``'s shape for ``GET /api/admin/issues`` only.
+         * @description One page of the admin issue queue.
          */
         IssueQueueEnvelope: {
             /** Categorizes */
@@ -30790,12 +30764,7 @@ export interface components {
         };
         /**
          * IssueQueueRow
-         * @description One ``issue_reports`` row as ``IssueReportsPgRepository.list_all``
-         *     returns it (``src/repositories/issue_reports_pg.py::_row`` — ``r.*`` plus
-         *     the joined ``comment_count``) — every stored column, so declaring this
-         *     type changes nothing about what ``GET /api/admin/issues`` already
-         *     answers. Scoped to that ONE route: ``/api/issues/mine`` shares
-         *     ``_envelope`` but is untyped here, out of this page's scope.
+         * @description One report in the admin issue queue.
          */
         IssueQueueRow: {
             /** Body */
@@ -34087,12 +34056,7 @@ export interface components {
         };
         /**
          * StoreSubmissionAdminItem
-         * @description One ``store_submissions`` row as ``list_for_admin`` returns it today —
-         *     the raw columns plus the entity-lifecycle fields it LEFT JOINs in and the
-         *     ``version_no`` it derives. Typed for the SPA migration of
-         *     ``/admin/store/submissions`` (built at ``spa: false``); no behavior
-         *     change — the route still returns a plain dict, this only describes it
-         *     for OpenAPI/``pnpm gen:api``.
+         * @description One store submission with its entity lifecycle fields.
          */
         StoreSubmissionAdminItem: {
             /** Bundle Purged At */

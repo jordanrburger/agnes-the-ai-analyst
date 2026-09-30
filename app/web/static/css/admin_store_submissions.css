@@ -1,7 +1,3 @@
-/* Admin store submissions queue — extracted verbatim from
-   app/web/templates/admin_store_submissions.html so a React twin
-   (web/src/features/store-submissions/) shares one stylesheet. */
-
 .subs-form {
   display: grid;
   grid-template-columns: repeat(4, minmax(140px, 1fr)) auto auto;
@@ -15,13 +11,7 @@
   border: 1px solid var(--border, #e5e7eb); border-radius: 6px;
   background: var(--surface, #fff); color: var(--text, #111827);
 }
-/* `.submit-btn` / `.reset-btn` rules deleted — form actions render
-   via `ds.button(variant='primary'|'secondary')` carrying canonical
-   .btn family. Visual delta: Apply was custom-black, now canonical
-   green primary. */
 
-/* The bounded auto-refresh's stop state (TCRD-276). Warn tone, not danger:
-   nothing is broken — the queue simply stopped watching. */
 .subs-poll-stopped {
   margin-bottom: 12px; padding: 8px 12px; border-radius: 6px; font-size: 12px;
   background: var(--ds-accent-warn-bg, #fdf6e3); color: var(--ds-accent-warn-ink, #7a5c1e);
@@ -78,9 +68,6 @@
 .subs-table .submitter a { color: var(--text-secondary, #4b5563); text-decoration: none; font-size: 12px; }
 .subs-table .submitter a:hover { text-decoration: underline; color: var(--text, #111827); }
 
-/* Scoped to the queue table (Jinja and React both mark it `.subs-queue`):
-   the stylesheet is loaded by the SPA shell too, where a bare `.badge`,
-   `.findings` or `@keyframes pulse` would restyle every other page's. */
 .subs-queue .badge {
   display: inline-block; padding: 2px 8px; border-radius: 999px;
   font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.3px;
@@ -88,7 +75,6 @@
 .subs-queue .badge.pending_inline,
 .subs-queue .badge.pending_llm   {
   background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink);
-  /* Subtle pulse so admins scanning the queue see in-flight reviews. */
   animation: subs-pulse 1.6s ease-in-out infinite;
 }
 @keyframes subs-pulse {
@@ -100,8 +86,6 @@
 .subs-queue .badge.blocked_inline,
 .subs-queue .badge.blocked_llm,
 .subs-queue .badge.review_error  { background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink); }
-/* Never reviewed because its entity is Private — not pending, not
-   rejected, so it reads as neutral rather than as work or as a fault. */
 .subs-queue .badge.unpublished   { background: var(--ds-surface-dim); color: var(--ds-text-secondary); }
 .subs-queue .badge.archived      { background: var(--ds-surface-dim); color: var(--ds-text-secondary); }
 .subs-queue .badge.deleted       { background: var(--ds-text-primary); color: var(--ds-text-inverse); }
@@ -133,19 +117,11 @@
   color: var(--text-secondary, #6b7280); font-size: 13px;
 }
 
-/* SPA-only addition: the React route's sortable column headers render as
-   <button>, not the legacy <a style="color:inherit">'s inline style — this
-   reproduces the same plain, inherited-color look for a control the
-   extracted stylesheet above otherwise has no rule for. */
 .subs-sort {
   background: none; border: 0; padding: 0; margin: 0;
   font: inherit; color: inherit; cursor: pointer;
 }
 
-/* SPA-only addition: the React route's filter toolbar (two
-   ExclusiveFacetFilters, two text inputs, the submitter chip) sits in
-   IndexPage's `filter` slot, which the legacy form's `.subs-form` CSS grid
-   above does not target. */
 .subs-filterbar {
   display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
 }

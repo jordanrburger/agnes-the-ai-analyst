@@ -15,8 +15,6 @@
   margin: 14px 0;
 }
 
-/* Below the legacy `.fbar` breakpoint (filter_toolbar.css, 760px) the row
-   wraps: search takes a full line, filters and actions flow beneath it. */
 @media (max-width: 760px) {
   .index-toolbar {
     flex-wrap: wrap;

@@ -1,6 +1,3 @@
-/** The legacy `.subs-paging` block (admin_store_submissions.html), as a
-    footer for `IndexBody` — "Showing X-Y of Z" plus Prev/Next, both
-    disabled at the ends exactly as the Jinja `{% if %}` there does. */
 export function SubmissionsPagination({
   total,
   limit,

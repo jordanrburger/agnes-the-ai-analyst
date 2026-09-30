@@ -30,11 +30,6 @@ const SORT_OPTIONS: SelectItem[] = [
 ]
 
 export interface TokenFilterBarProps {
-  /** Every token, unfiltered — counts are always over ALL tokens, never the
-      filtered view (see `updateCounts`'s comment in the legacy script): a
-      count that shrank as you filtered would answer a question nobody
-      asked, and "Expired 0" is exactly the fact worth knowing before
-      clicking. */
   tokens: AdminToken[]
   status: TokenStatusFilter
   onStatusChange: (status: TokenStatusFilter) => void

@@ -35,9 +35,6 @@ function Owner({ t }: { t: AdminToken }) {
   )
 }
 
-/** The `expPart` branch of `renderCard` — revoked wins outright, then
-    expired/expiring/plain "Expires …", then "No expiry" for a token with no
-    `expires_at` at all. */
 function ExpiryPart({ t, now }: { t: AdminToken; now: number }) {
   if (t.revoked_at) {
     return <span style={{ color: 'var(--ds-text-muted)' }}>Revoked {relTime(t.revoked_at)}</span>
@@ -78,9 +75,6 @@ function TokenMeta({ t, now }: { t: AdminToken; now: number }) {
   )
 }
 
-/** The `token-usage`/`usage-main`/`usage-sub` block — "Never used" takes the
-    main slot (muted), not an em-dash fallback (see the legacy comment on
-    `renderCard`). */
 function Usage({ t }: { t: AdminToken }) {
   if (!t.last_used_at) {
     return (
@@ -99,10 +93,6 @@ function Usage({ t }: { t: AdminToken }) {
 }
 
 function TokenName({ t }: { t: AdminToken }) {
-  // Revoked reads struck-through via the row/card's own `is-revoked` class
-  // (`admin_tokens.css`'s `.is-revoked .token-name` rule), set by
-  // `rowStatusClass` in `body.rowClassName` / `cards.defaultView` — no
-  // per-cell style needed here.
   return (
     <span className="token-text">
       <span className="token-name" title={t.name}>
@@ -135,10 +125,6 @@ export const TOKEN_COLUMNS: Column<AdminToken>[] = [
   },
 ]
 
-/** The Cards view — the legacy `.token-card`'s content in one flex row
-    (`.token-card-body`, `admin_tokens.css`), the same pieces the table
-    columns above render. `rowActions` (the Revoke button) lands in the
-    card's own footer, exactly as in the table's Actions column. */
 export function tokenCard(t: AdminToken) {
   const now = Date.now()
   const status = computeStatus(t, now)
@@ -174,8 +160,6 @@ const TRASH_SVG = (
   </svg>
 )
 
-/** `onRevoke` opens the confirm dialog (a state setter), like
-    `mcp-sources.tsx`'s delete — never the mutation directly. */
 export function tokenRowActions(
   t: AdminToken,
   onRevoke: (t: AdminToken) => void,

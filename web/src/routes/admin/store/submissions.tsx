@@ -9,11 +9,6 @@ import { SubmissionsFilterBar } from '../../../features/store-submissions/Filter
 import { SubmissionsPagination } from '../../../features/store-submissions/Pagination'
 import { DEFAULT_FILTERS, type SubmissionsFilters } from '../../../features/store-submissions/types'
 
-// Built and tested but not yet flipped (web/spa-routes.json keeps this path
-// `spa: false`; the Jinja twin — app/web/templates/admin_store_submissions.html
-// — still serves production). The detail page,
-// /admin/store/submissions/{id}, stays Jinja-only; nothing here links into
-// a React route for it.
 const SUBTITLE = 'Plugin / skill / agent submissions awaiting review.'
 
 type SubmissionsSearch = Partial<SubmissionsFilters>
@@ -27,18 +22,6 @@ function int(v: unknown, min: number, max = Infinity): number | undefined {
   return Number.isInteger(n) ? Math.min(max, Math.max(min, n)) : undefined
 }
 
-// Reads every one of the legacy GET-form's 9 fields
-// (app/web/templates/admin_store_submissions.html) out of the URL, the same
-// way /admin/store/lint reads its one boolean — so a bookmarked or shared
-// queue link (a status chip, a sort column, a page) opens to the same view.
-//
-// Only DEFINED fields go in the result — `{...DEFAULT_FILTERS, ...search}`
-// (below) has to fall back to a default for an absent field, and an object
-// literal with an explicit `key: undefined` still overwrites that default on
-// spread. Omitting the key instead is what makes the merge a real fallback:
-// without it, an "All" facet (whose value round-trips through the URL as
-// `''`, which `str()` treats as absent) could never settle — its own
-// self-correcting effect (ExclusiveFacetFilter) would re-fire forever.
 function validateSearch(raw: Record<string, unknown>): SubmissionsSearch {
   const order = raw.order === 'asc' ? 'asc' : raw.order === 'desc' ? 'desc' : undefined
   const out: SubmissionsSearch = {}
@@ -48,8 +31,6 @@ function validateSearch(raw: Record<string, unknown>): SubmissionsSearch {
   const name = str(raw.name)
   const version = str(raw.version)
   const sort = str(raw.sort)
-  // Clamped the way the API clamps them (limit 1–500, skip ≥ 0), so a
-  // hand-edited `?limit=0` cannot reach the pagination's page arithmetic.
   const limit = int(raw.limit, 1, 500)
   const skip = int(raw.skip, 0)
   if (status !== undefined) out.status = status
@@ -85,8 +66,6 @@ function StoreSubmissionsRoute() {
     if (submissions.error) toast('Failed to load: ' + submissions.error.message, 'error')
   }, [submissions.error, toast])
 
-  // Every filter change resets to page 1 — the legacy form's Apply submit
-  // carries no `skip` field either, so a new filter always lands on page 1.
   const setFilters = (patch: Partial<SubmissionsFilters>, resetPage = true) => {
     void navigate({
       search: { ...filters, ...patch, skip: resetPage ? 0 : (patch.skip ?? filters.skip) },
@@ -95,9 +74,6 @@ function StoreSubmissionsRoute() {
 
   const onSort = (key: SortKey) => {
     const active = filters.sort === key
-    // Same default-order rule as the legacy `sort_link` macro: the active
-    // column flips, a newly-clicked column starts desc for "When" and asc
-    // for every other column.
     const order = active
       ? filters.order === 'asc'
         ? 'desc'
@@ -110,10 +86,6 @@ function StoreSubmissionsRoute() {
 
   const items = submissions.data?.items ?? []
   const total = submissions.data?.total ?? 0
-  // The JSON payload has no separate submitter-email lookup (unlike the
-  // Jinja route's own enrichment) — every row on a submitter-filtered page
-  // shares that submitter_id, so the already-loaded page gives a label for
-  // free; falls back to the raw id (the FilterBar does the same).
   const submitterLabel =
     items.find((i) => i.submitter_id === filters.submitter)?.submitter_email ?? undefined
 

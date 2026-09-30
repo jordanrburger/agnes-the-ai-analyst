@@ -7,11 +7,6 @@ import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { createAppRouter } from '../../router'
 
-// Rendered at its real route so the recomposed page — hooks plus one
-// <IndexPage> — is exercised exactly as production mounts it (see
-// mcp-sources.test.tsx for the same pattern). web/spa-routes.json keeps this
-// path `spa: false` in production; the bootstrap below flips it to `true`
-// FOR THIS TEST ONLY, so the router has a screen to render.
 const PILOT = '/admin/tokens'
 
 type Handler = (req: Request) => Response | Promise<Response>
@@ -84,10 +79,6 @@ const REVOKED = {
 }
 const ALL = [ACTIVE, EXPIRING, EXPIRED, REVOKED]
 
-// The page opens on the cards view (matching the legacy page), so a
-// "row" is an `<article>` by default; a test that switches to the table
-// view finds a `<tr>` instead — either way it's the one wrapper around
-// that token's whole record.
 function rowOf(text: string) {
   const el = screen.getByText(text)
   return (el.closest('tr') ?? el.closest('article')) as HTMLElement
@@ -207,10 +198,8 @@ describe('AdminTokensPage', () => {
   it('sorts oldest first when the sort select is changed', async () => {
     mount()
     await screen.findByText('CI token')
-    // Row order is easiest to read off the table view; the page opens on
-    // cards, so switch first.
     await userEvent.click(screen.getByRole('radio', { name: 'Table view' }))
-    expect(screen.getAllByRole('row')).toHaveLength(5) // header + 4 tokens
+    expect(screen.getAllByRole('row')).toHaveLength(5)
     await userEvent.click(screen.getByRole('combobox', { name: 'Sort tokens' }))
     await userEvent.click(await screen.findByRole('option', { name: 'Owner A–Z' }))
     const rows = screen.getAllByRole('row').slice(1)
@@ -313,13 +302,11 @@ describe('AdminTokensPage', () => {
   it('tints a revoked or expired record in both views, like the legacy page', async () => {
     mount()
     await screen.findByText('CI token')
-    // Cards view (the default): whole-card class.
     expect(rowOf('Pulled token')).toHaveClass('index-card', 'is-revoked')
     expect(rowOf('Dead token')).toHaveClass('index-card', 'is-expired')
     expect(rowOf('CI token')).toHaveClass('index-card')
     expect(rowOf('CI token')).not.toHaveClass('is-revoked', 'is-expired')
 
-    // Table view: same classes, on the `<tr>` instead.
     await userEvent.click(screen.getByRole('radio', { name: 'Table view' }))
     expect(rowOf('Pulled token')).toHaveClass('is-revoked')
     expect(rowOf('Dead token')).toHaveClass('is-expired')
