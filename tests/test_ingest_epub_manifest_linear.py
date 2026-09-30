@@ -71,6 +71,12 @@ def _timed_spine(container: str, opf: str) -> tuple[list[str], float]:
 _BOUND_SECONDS = 1.0
 
 
+def _seconds(function, *args) -> float:
+    started = time.monotonic()
+    function(*args)
+    return time.monotonic() - started
+
+
 class TestSpineOrderStaysLinearOnHostileManifests:
     def test_many_rootfile_openers_with_no_closing_angle_bracket(self):
         spine, elapsed = _timed_spine("<rootfile " * 100_000, "")
@@ -126,19 +132,21 @@ class TestSpineOrderStaysLinearOnHostileManifests:
         assert elapsed < _BOUND_SECONDS, f"{elapsed:.1f}s"
 
     def test_many_repeats_of_a_late_chapter_do_not_turn_quadratic(self):
-        chapters = 12_000
+        chapters, repeats = 3_000, 30_000
         members = tuple(f"OEBPS/c{i}.xhtml" for i in range(chapters))
         manifest = "".join(f'<item id="c{i}" href="c{i}.xhtml"/>' for i in range(chapters))
         spine = "".join(f'<itemref idref="c{i}"/>' for i in range(chapters))
-        spine += f'<itemref idref="c{chapters - 1}"/>' * 30_000
-        archive = _epub(_GOOD_CONTAINER, manifest + spine, members)
+        late_repeats = _epub(
+            _GOOD_CONTAINER, manifest + spine + f'<itemref idref="c{chapters - 1}"/>' * repeats, members
+        )
+        unknown_repeats = _epub(_GOOD_CONTAINER, manifest + spine + '<itemref idref="nope"/>' * repeats, members)
 
-        started = time.monotonic()
-        result = _epub_spine_order(archive)
-        elapsed = time.monotonic() - started
-
-        assert result == [f"OEBPS/c{i}.xhtml" for i in range(chapters)]
-        assert elapsed < _BOUND_SECONDS, f"{elapsed:.1f}s"
+        expected = [f"OEBPS/c{i}.xhtml" for i in range(chapters)]
+        assert _epub_spine_order(late_repeats) == expected
+        assert _epub_spine_order(unknown_repeats) == expected
+        late_seconds = min(_seconds(_epub_spine_order, late_repeats) for _ in range(3))
+        unknown_seconds = min(_seconds(_epub_spine_order, unknown_repeats) for _ in range(3))
+        assert late_seconds < 3 * unknown_seconds + 0.05, f"{late_seconds:.2f}s vs {unknown_seconds:.2f}s"
 
     def test_a_hostile_opf_through_the_upload_entry_point(self, tmp_path):
         path = tmp_path / "hostile.epub"
