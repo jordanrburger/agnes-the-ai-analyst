@@ -8,9 +8,13 @@ paths: ["web/src/**"]
 
 Every SPA page is one of a closed set of archetypes in `web/src/patterns/`:
 `IndexPage` (a filterable, searchable list of records with row actions and a
-primary action — e.g. an admin table like knowledge digests), `DetailPage`
-(a single record's fields plus its related-record tables), and `FormPage` (a
-standalone create/edit flow that is not a modal over a list). A route file
+primary action — e.g. an admin table like knowledge digests) and `DetailPage`
+(a single record's fields plus its related-record tables). `FormPage` (a
+standalone create/edit flow that is not a modal over a list) is planned but
+not built yet (#3131): until it lands, a page that is mainly a form is not
+migrated, and a new form page waits for it rather than hand-building one. The
+other missing patterns and the pages they unlock are listed in the same
+issue. A route file
 under `web/src/routes/` is data hooks (queries, mutations, local state) plus
 exactly one archetype — never hand-built layout, and never a `@keboola/design`
 component imported directly into a route.
