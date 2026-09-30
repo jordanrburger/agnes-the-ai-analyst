@@ -1047,6 +1047,12 @@ def _carry_over_materialized(conn: duckdb.DuckDBPyConnection, previous_db: Path)
             _attach(previous_db)
         except Exception:
             shutil.copy2(str(previous_db), str(snapshot))
+            # Committed changes of a writer that has not checkpointed yet live
+            # only in the WAL; DuckDB replays it on open when it sits beside
+            # the copy.
+            live_wal = Path(str(previous_db) + ".wal")
+            if live_wal.exists():
+                shutil.copy2(str(live_wal), str(snapshot) + ".wal")
             _attach(snapshot)
         attached = True
         rows = conn.execute(

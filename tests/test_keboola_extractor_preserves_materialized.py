@@ -173,3 +173,41 @@ def test_carry_over_falls_back_to_a_copy_when_the_live_file_is_write_locked(tmp_
     finally:
         holder.kill()
         holder.wait()
+
+
+def test_snapshot_fallback_includes_uncheckpointed_wal_changes(tmp_path):
+    """A materialize commits `_meta` + view but has not checkpointed, and still
+    holds the file: the change lives only in the WAL, so the snapshot must
+    carry the WAL along or the freshest materialized table vanishes."""
+    import subprocess
+    import sys
+
+    from connectors.keboola import extractor
+
+    _seed_materialized(tmp_path, "old")
+    late_pq = tmp_path / "data" / "late.parquet"
+    c = duckdb.connect()
+    c.execute(f"COPY (SELECT 1 AS id) TO '{late_pq}' (FORMAT PARQUET)")
+    c.close()
+    live = tmp_path / "extract.duckdb"
+    script = (
+        "import duckdb,sys,time;"
+        "c=duckdb.connect(sys.argv[1]);"
+        "c.execute(\"PRAGMA disable_checkpoint_on_shutdown\");"
+        "c.execute(\"PRAGMA wal_autocheckpoint='1TB'\");"
+        "c.execute(\"INSERT INTO _meta VALUES ('late','',1,1,current_timestamp,'materialized')\");"
+        "print('committed',flush=True);time.sleep(60)"
+    )
+    holder = subprocess.Popen([sys.executable, "-c", script, str(live)], stdout=subprocess.PIPE, text=True)
+    try:
+        assert holder.stdout.readline().strip() == "committed"
+        assert Path(str(live) + ".wal").exists(), "precondition: the change must sit in the WAL"
+        target = duckdb.connect(":memory:")
+        extractor._create_meta_table(target)
+        extractor._carry_over_materialized(target, live)
+        names = {r[0] for r in target.execute("SELECT table_name FROM _meta").fetchall()}
+        target.close()
+        assert names == {"old", "late"}
+    finally:
+        holder.kill()
+        holder.wait()
