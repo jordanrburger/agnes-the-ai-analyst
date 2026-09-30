@@ -5,14 +5,33 @@
 // caller — `DetailPage` in particular — can tell "not found" apart from any
 // other failure without re-parsing the response.
 
+export interface FieldError {
+  field: string
+  message: string
+}
+
 export class ApiError extends Error {
   constructor(
     message: string,
     readonly status: number,
+    readonly fieldErrors: readonly FieldError[] = [],
   ) {
     super(message)
     this.name = 'ApiError'
   }
+}
+
+export function fieldErrors(error: unknown): FieldError[] {
+  if (!error || typeof error !== 'object' || !('detail' in error)) return []
+  const detail = (error as { detail: unknown }).detail
+  if (!Array.isArray(detail)) return []
+  return detail.flatMap((item) => {
+    if (!item || typeof item !== 'object') return []
+    const { loc, msg } = item as { loc?: unknown; msg?: unknown }
+    if (!Array.isArray(loc) || typeof msg !== 'string') return []
+    const field = loc[loc.length - 1]
+    return typeof field === 'string' ? [{ field, message: msg }] : []
+  })
 }
 
 // Mirrors the legacy pages' `detail` extraction: FastAPI's {detail} first,
@@ -33,7 +52,7 @@ export async function unwrap<T>(
 ): Promise<T> {
   const { data, error, response } = await p
   if (error !== undefined || !response.ok) {
-    throw new ApiError(errorDetail(error, response), response.status)
+    throw new ApiError(errorDetail(error, response), response.status, fieldErrors(error))
   }
   return data as T
 }

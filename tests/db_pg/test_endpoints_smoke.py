@@ -228,6 +228,39 @@ class TestArtifactsUsageTelemetrySmoke:
         assert c.get(f"{self._BASE}/status", headers=h).status_code == 403
 
 
+class TestJiraSecretsSmoke:
+    """The Jira connector's vault-backed secrets. Status + shape on both
+    backends: ``system_secrets`` is a frozen pre-A3 pair."""
+
+    COVERED_ROUTES = {
+        "GET /api/admin/jira-secrets",
+        "PUT /api/admin/jira-secrets/{name}",
+        "DELETE /api/admin/jira-secrets/{name}",
+    }
+
+    def test_round_trip(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        monkeypatch.delenv("JIRA_API_TOKEN", raising=False)
+        _reset_ephemeral_key_for_tests()
+        try:
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            path = "/api/admin/jira-secrets/api_token"
+            assert c.put(path, json={"value": "jira-token-value"}, headers=h).status_code == 204
+            r = c.get("/api/admin/jira-secrets", headers=h)
+            assert r.status_code == 200, r.text
+            rows = {row["name"]: row for row in r.json()["secrets"]}
+            assert rows["api_token"]["source"] == "vault"
+            assert {row["name"] for row in r.json()["settings"]} >= {"domain", "email"}
+            assert "jira-token-value" not in r.text
+            assert c.delete(path, headers=h).status_code == 204
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+
 class TestKeboolaLoginProjectsSmoke:
     """Select-mode Keboola project import surface. Depth per this file's
     contract: status + top-level shape. The default mode is ``disabled``,

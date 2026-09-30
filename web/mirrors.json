@@ -6,7 +6,7 @@
       "legacy_route": "/_legacy/admin/knowledge-digests",
       "flipped": "2026-09-30",
       "heads": {
-        "jinja": "app/web/templates/admin_knowledge_digests.html",
+        "jinja": ["app/web/templates/admin_knowledge_digests.html"],
         "react": [
           "web/src/routes/admin/knowledge-digests.tsx",
           "web/src/features/knowledge-digests/"
@@ -32,7 +32,7 @@
       "legacy_route": "/_legacy/admin/data-packages/{package_id}",
       "flipped": "2026-09-25",
       "heads": {
-        "jinja": "app/web/templates/admin_package_detail.html",
+        "jinja": ["app/web/templates/admin_package_detail.html"],
         "react": [
           "web/src/routes/admin/data-packages/$package_id.tsx",
           "web/src/features/data-package-detail/"
@@ -54,7 +54,10 @@
       "legacy_route": "/_legacy/admin/data-packages",
       "flipped": "2026-09-29",
       "heads": {
-        "jinja": "app/web/templates/admin_data_packages.html",
+        "jinja": [
+          "app/web/templates/admin_data_packages.html",
+          "app/web/static/js/filter_toolbar.js"
+        ],
         "react": [
           "web/src/routes/admin/data-packages/index.tsx",
           "web/src/features/data-packages-index/"
@@ -84,7 +87,7 @@
       "legacy_route": "/_legacy/admin/mcp-sources",
       "flipped": "2026-09-29",
       "heads": {
-        "jinja": "app/web/templates/admin_mcp_sources.html",
+        "jinja": ["app/web/templates/admin_mcp_sources.html"],
         "react": ["web/src/routes/admin/mcp-sources.tsx", "web/src/features/mcp-sources/"]
       },
       "shared": [
@@ -107,7 +110,10 @@
       "legacy_route": "/_legacy/admin/store/lint",
       "flipped": "2026-09-30",
       "heads": {
-        "jinja": "app/web/templates/admin_store_lint.html",
+        "jinja": [
+          "app/web/templates/admin_store_lint.html",
+          "app/web/static/js/admin_store_lint.js"
+        ],
         "react": ["web/src/routes/admin/store/lint.tsx", "web/src/features/store-lint/"]
       },
       "shared": [

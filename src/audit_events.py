@@ -473,6 +473,13 @@ CATALOG: dict[str, AuditEvent] = {
     "slack.secret.read": AuditEvent(
         "slack.secret.read", "read", "The server-wide Slack bot secrets' presence/source status was read."
     ),
+    "jira.secret.set": AuditEvent("jira.secret.set", "mutation", "A Jira connector secret was set/rotated in the vault."),
+    "jira.secret.clear": AuditEvent(
+        "jira.secret.clear", "mutation", "A Jira connector secret was cleared from the vault."
+    ),
+    "jira.secret.read": AuditEvent(
+        "jira.secret.read", "read", "The Jira connector's secret and setting sources were read."
+    ),
     "support.secret.set": AuditEvent(
         "support.secret.set", "mutation", "A support-mirror shared secret was set/rotated in the vault."
     ),

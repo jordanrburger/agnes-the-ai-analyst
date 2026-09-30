@@ -6785,6 +6785,11 @@ async def data_app_detail_page(
     )
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/me/memory-mining",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/me/memory-mining", response_class=HTMLResponse)
 async def me_memory_mining(
     request: Request,

@@ -59,9 +59,12 @@ PR rather than letting it land ungated.
    it in `stylesheets`. Run `tests/test_design_system_contract.py` — the
    extracted CSS is now subject to the raw-hex guard.
 4. **Compose the route from an archetype** in `web/src/patterns/`
-   (`IndexPage`, `DetailPage`; `FormPage` is planned in #3131, and until it
-   lands a form page stays on Jinja) — a route file is data hooks plus
+   (`IndexPage`, `DetailPage`, `FormPage`) — a route file is data hooks plus
    one archetype, never hand-built layout (`.claude/rules/frontend-patterns.md`).
+   `IndexPage` and `DetailPage` come from the `patterns` barrel; `FormPage` is
+   imported from `patterns/FormPage`, so the DS form runtime it carries stays
+   in the form page's own lazy chunk instead of the shared `patterns-*.js`
+   chunk every flipped page loads (see *Bundle budget* below).
    Page-specific parts (columns, forms, API calls) live under
    `web/src/features/<page>/`. The archetype guard
    (`web/src/patterns/archetype-guard.test.ts`) fails a route whose root is
@@ -90,7 +93,10 @@ PR rather than letting it land ungated.
    `web/gates/pages.json` so the gates have a concrete id to render against.
 7. **Register the mirror.** Append an entry to `web/mirrors.json`: both heads,
    and every file the two share with a note saying what the dependency is.
-   `tests/test_frontend_mirrors.py` fails the PR if the entry is missing. A new
+   `heads.jinja` lists the template first, then every page script only the
+   Jinja head loads (`filter_toolbar.js`, a page's own `admin_x.js`), so editing
+   one of those hands you the notice too. `tests/test_frontend_mirrors.py` fails
+   the PR if the entry is missing or a script the template loads is unlisted. A new
    page with no Jinja twin skips this and declares `"legacy": false` instead.
 
 ## `IndexPage`: sections and facets
@@ -359,6 +365,20 @@ effectively no headroom left in this budget. Anyone adding another DS
 component to `web/src/patterns/` should rebuild and re-measure `patterns-*.js`
 before assuming the budget still holds, and should read `patterns-*.js` into
 the "SPA entry gzip" figure rather than the three-chunk formula alone.
+
+**`FormPage` stays out of the barrel (2026-09-30, #3131).** Re-exporting it
+from `web/src/patterns/index.ts` pulled the DS form runtime (TanStack Form,
+the field bindings, `Select`) into `patterns-*.js`, which grew from 43.35 to
+89.74 kB gzip for every flipped page, whether or not it has a form. The
+`@keboola/design` dist is split per component, so importing `FormPage` from
+its own module keeps that cost in the importing route's chunk: after the
+change `patterns-*.js` is 46.23 kB, `main` 45.88 kB, and `/me/memory-mining`
+pays 32.32 kB in its own lazy chunk plus a 14.50 kB `Select` chunk. The
+archetype guard accepts `patterns/FormPage` for that reason. Note that the
+`main` + `styles` + `patterns` baseline on `main` was already ~159 kB gzip
+before this change (`patterns-*.js` at 43.35 kB, not the 31.55 kB above), so
+the 150 KB guard is exceeded independently of `FormPage` and the figures above
+are out of date.
 
 ## Gotchas
 
