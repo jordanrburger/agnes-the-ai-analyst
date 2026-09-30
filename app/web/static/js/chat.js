@@ -403,6 +403,12 @@ let _currentTurnToolCards = [];
 // ends a run: a text token, an approval/question card, or the turn itself.
 let _currentToolGroup = null;
 let _looseToolCard = null;
+// tool_use_id -> bare tool name of in-flight preview tools (their tool_call
+// renders no card). A tool_result now names its tool, but a frame emitted
+// before that (replayed on reconnect, or read back from storage) carries the
+// call id in `frame.tool`, so a non-directive preview result (error /
+// data_apps_disabled) is still recognized through the id remembered here.
+const _previewToolCallIds = new Map();
 // Per-session monotonic frame sequence tracking (wave-2F task 2). The
 // server stamps every outbound WS frame with `seq` (monotonic int per
 // chat_id) + `id` (see app.chat.frame_seq.stamp_frame) — this map tracks
@@ -5959,9 +5965,11 @@ function handleFrame(frame) {
       _noteIncomingActivity();
       // Data-app preview/refresh/close/credentials tools drive the split
       // pane instead of the generic "running…" tool block — suppress the
-      // usual start-render for them (see handlePreviewDirective below). The
-      // result frame names its tool too, so it is recognized the same way.
+      // usual start-render for them (see handlePreviewDirective below), and
+      // remember the call id so a result frame from before results named
+      // their tool can still be recognized as a preview result.
       if (_isPreviewTool(frame.tool)) {
+        if (frame.tool_use_id) _previewToolCallIds.set(frame.tool_use_id, _bareToolName(frame.tool));
         clearThinkingPlaceholder();
         // No card, but still an inline block boundary: the text streamed
         // before this call is finished, and whatever the agent says after it
@@ -5993,15 +6001,19 @@ function handleFrame(frame) {
       const result = _unwrapPreviewToolResult(frame.result);
       if (_isPreviewDirective(result)) {
         handlePreviewDirective(result);
+        if (frame.tool_use_id) _previewToolCallIds.delete(frame.tool_use_id);
         break;
       }
       // A preview tool whose result isn't a directive (a raised error, or the
       // friendly `data_apps_disabled` payload) — matched by the tool name the
-      // result frame carries. Without this the pane spinner runs forever (its
-      // tool_call start was suppressed, so renderToolCallEnd has no card to
-      // finish).
-      if (_isPreviewTool(frame.tool)) {
-        const erroredTool = _bareToolName(frame.tool);
+      // result frame carries, or, for an older frame whose `tool` is the call
+      // id, by the id tracked from the suppressed tool_call. Without this the
+      // pane spinner runs forever (the tool_call start was suppressed, so
+      // renderToolCallEnd has no card to finish).
+      const trackedTool = frame.tool_use_id ? _previewToolCallIds.get(frame.tool_use_id) : undefined;
+      if (trackedTool !== undefined || _isPreviewTool(frame.tool)) {
+        if (frame.tool_use_id) _previewToolCallIds.delete(frame.tool_use_id);
+        const erroredTool = trackedTool !== undefined ? trackedTool : _bareToolName(frame.tool);
         // Route by WHICH tool errored, not merely whether a pane is open:
         // the credentials tool drives no pane, so its failure must render
         // inline — otherwise it would clobber a live preview the user is

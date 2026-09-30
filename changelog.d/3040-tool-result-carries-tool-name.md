@@ -6,6 +6,6 @@
   `tool_call` — and the agent API's `TOOL_CALL_END` event gains an optional
   `name`, so a client that joined mid-turn no longer has to remember the
   matching `TOOL_CALL_START`. The web chat pairs calls on `tool_use_id` alone
-  and no longer keeps its own id-to-name map for preview tools. A result whose
+  (and still recognizes a preview-tool result replayed from before this change). A result whose
   call the runner never saw (a resumed session) omits `tool` instead of
   carrying the id.
