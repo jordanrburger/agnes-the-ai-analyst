@@ -62,9 +62,9 @@ def _previous_live(svc: Any, artifact_id: str, number: int) -> int | None:
 
 def _relevant_threads(svc: Any, artifact_id: str, number: int) -> list[dict]:
     later = [
-        v["reserved_at"]
+        v["finalized_at"]
         for v in svc.repo.list_versions(artifact_id)
-        if v["number"] > number and v.get("reserved_at") is not None
+        if v["number"] > number and v.get("state") == "live" and v.get("finalized_at") is not None
     ]
     next_published = min(later) if later else None
     chosen = []

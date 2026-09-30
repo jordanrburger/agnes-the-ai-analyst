@@ -82,9 +82,12 @@ def _dismissed(tid, version, day):
 
 
 def test_a_dismissal_counts_for_a_version_only_if_made_before_the_next_one_was_published():
-    versions = [{"number": 1, "reserved_at": _at(1)}, {"number": 2, "reserved_at": _at(10)}]
+    versions = [
+        {"number": 1, "state": "live", "reserved_at": _at(1), "finalized_at": _at(2)},
+        {"number": 2, "state": "live", "reserved_at": _at(5), "finalized_at": _at(10)},
+    ]
     threads = [
-        _dismissed("early", 1, 5),
+        _dismissed("early", 1, 7),
         _dismissed("late", 1, 15),
         {"id": "addr", "status": "addressed", "version_number": 1, "addressed_in_version": 1, "status_at": _at(20)},
     ]
@@ -93,6 +96,6 @@ def test_a_dismissal_counts_for_a_version_only_if_made_before_the_next_one_was_p
 
 
 def test_every_dismissal_on_the_newest_version_counts():
-    versions = [{"number": 1, "reserved_at": _at(1)}]
+    versions = [{"number": 1, "state": "live", "reserved_at": _at(1), "finalized_at": _at(2)}]
     chosen = _relevant_threads(_Svc(versions, [_dismissed("any", 1, 30)]), "a", 1)
     assert [t["id"] for t in chosen] == ["any"]
