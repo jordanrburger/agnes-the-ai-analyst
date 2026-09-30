@@ -128,6 +128,38 @@ class TestSupportSecretsSmoke:
             _reset_ephemeral_key_for_tests()
 
 
+class TestOtlpHeadersSmoke:
+    """The OTLP trace collector's auth headers, a ``system_secrets`` vault row
+    (a frozen pre-A3 pair), so the round trip works on both backends.
+    Behaviour is in tests/test_admin_otlp_headers.py."""
+
+    COVERED_ROUTES = {
+        "GET /api/admin/observability/otlp-headers",
+        "PUT /api/admin/observability/otlp-headers",
+        "DELETE /api/admin/observability/otlp-headers",
+    }
+    _PATH = "/api/admin/observability/otlp-headers"
+
+    def test_headers_round_trip_never_echoes_the_value(self, seeded_app_both, monkeypatch):
+        from cryptography.fernet import Fernet
+
+        from app.secrets_vault import _reset_ephemeral_key_for_tests
+
+        monkeypatch.setenv("AGNES_VAULT_KEY", Fernet.generate_key().decode())
+        _reset_ephemeral_key_for_tests()
+        try:
+            c, h = seeded_app_both["client"], _admin_headers(seeded_app_both)
+            assert c.get(self._PATH, headers=h).json() == {"has_value": False}
+            assert c.put(self._PATH, json={"value": "authorization=Bearer smoke-tok"}, headers=h).status_code == 204
+            r = c.get(self._PATH, headers=h)
+            assert r.status_code == 200 and r.json() == {"has_value": True}
+            assert "smoke-tok" not in r.text
+            assert c.delete(self._PATH, headers=h).status_code == 204
+            assert c.get(self._PATH, headers=h).json() == {"has_value": False}
+        finally:
+            _reset_ephemeral_key_for_tests()
+
+
 class TestArtifactsUsageTelemetrySmoke:
     """Workspace usage telemetry admin surface. The auth-header vault row is
     ``system_secrets`` (a frozen pre-A3 pair), so its round trip works on both
@@ -3602,10 +3634,8 @@ KNOWN_UNTESTED = {
     # DB state (internal migration endpoint)
     "GET /api/admin/db-state",
     "POST /api/admin/db-state/migrate",
-    # Admin adoption / usage dashboards — DuckDB analytics, not business state
+    # Admin adoption / user-session dashboards — DuckDB analytics, not business state
     "GET /api/admin/adoption",
-    "GET /api/admin/usage",
-    "GET /api/admin/usage/summary",
     "GET /api/admin/user-sessions",
     # Cowork bundle — complex real-time feature, dedicated suite planned
     "GET /api/cowork/sessions",
@@ -4407,6 +4437,11 @@ KNOWN_UNTESTED = {
     # covered by tests/test_web_library_files_folders.py (DuckDB) and, for the
     # repository layer, tests/db_pg/test_corpus_files_contract.py.
     "GET /library/{slug}/f/{file_id}",
+    # The file page's graph card (TEAG-237) — behaviourally covered on
+    # Postgres by tests/db_pg/test_library_file_graph_card_pg.py (placeholder,
+    # collection reader, file-share-only viewer, 404, extraction states, the
+    # empty body for an uploaded file and for the graph switched off).
+    "GET /library/{slug}/f/{file_id}/facts",
     "POST /api/collections/{collection_id}/files/{file_id}/move",
     # Library: agent registry (v103) + owner-initiated sharing — covered by
     # tests/test_web_library_sharing.py (DuckDB) and, for the repository layer,
@@ -5177,8 +5212,13 @@ class TestAgentRunsSmoke:
             pytest.skip("agent_runs is Postgres-only; the DuckDB 501 is asserted above")
         agent_id = self._seed_agent(env)
 
-        from src.repositories import agent_runs_repo
+        from src.repositories import agent_runs_repo, agent_schedules_repo
 
+        # The run belongs to a schedule that EXISTS: the owner-level attention
+        # set counts only runs the Schedules page can show a row for, and a
+        # deleted schedule's failures stop asking (there is nothing left to
+        # pause, edit or open).
+        agent_schedules_repo().create(id="sch_1", agent_id=agent_id, name="smoke", schedule="daily 06:00", prompt="p")
         agent_runs_repo().open_run(
             id="run_smoke_1",
             agent_id=agent_id,
@@ -5263,6 +5303,45 @@ class TestAgentRunsSmoke:
         )
         assert r.status_code == 409, r.text
         assert r.json()["detail"]["code"] == "run_has_no_session"
+
+
+class TestAgentActivitySmoke:
+    """The agent activity surface: the owner-wide schedule listing and the page
+    that renders it.
+
+    Run OUTCOMES are Postgres-only, so the DuckDB leg of `seeded_app_both`
+    exercises the degraded path on purpose — the listing must still answer 200
+    there, with `runs_available` false, because the schedules are real on both
+    backends and only their outcomes are not.
+    """
+
+    COVERED_ROUTES = {
+        "GET /api/v1/agent-schedules",
+        "GET /agents/schedules",
+    }
+
+    def test_schedule_listing_answers_on_both_backends(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/v1/agent-schedules", headers=_analyst_headers(seeded_app_both))
+        assert r.status_code == 200, r.text
+        body = r.json()
+        assert isinstance(body.get("data"), list)
+        # The flag a client uses to tell "nothing has run" from "we cannot see
+        # what ran" — absent, those two render identically.
+        assert "runs_available" in body
+
+    def test_schedule_listing_refuses_an_unauthenticated_caller(self, seeded_app_both):
+        r = seeded_app_both["client"].get("/api/v1/agent-schedules")
+        assert r.status_code in (401, 403)
+
+    def test_the_activity_page_renders(self, seeded_app_both):
+        r = seeded_app_both["client"].get(
+            "/agents/schedules",
+            cookies={"access_token": seeded_app_both["analyst_token"]},
+            follow_redirects=False,
+        )
+        # 200 with agent profiles on, 302 home when the instance has them off —
+        # both are the contract; a 500 is not.
+        assert r.status_code in (200, 302), r.text
 
 
 class TestAgentPromptBindingSmoke:

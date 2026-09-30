@@ -2541,6 +2541,19 @@ def test_otlp_ticket_is_issued_exactly_when_the_instance_exports_otlp(seeded_app
     assert row is not None and row["scope"] == "kai_otlp"
 
 
+def test_otlp_ticket_is_issued_for_the_instance_collector(seeded_app, kai_env, monkeypatch):
+    """``observability.otlp.endpoint`` mints the ticket with no ``OTEL_*``
+    variable set — the path the environment fallback is being retired for."""
+    from src.observability import otel
+
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_ENDPOINT", raising=False)
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_TRACES_ENDPOINT", raising=False)
+    monkeypatch.setattr(otel, "_config_endpoint", lambda: "https://collector.example/base")
+    credential = _claims(_mint_session(seeded_app)["token"])["downstream_credential"]
+    payload = seeded_app["client"].post("/api/kai/tickets", headers={"Authorization": f"Bearer {credential}"}).json()
+    assert isinstance(payload.get("otlp"), str) and payload["otlp"]
+
+
 def test_otlp_ticket_follows_the_broker_route_not_the_process_exporter(seeded_app, kai_env, monkeypatch):
     """A per-signal ``OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`` alone runs the app's
     own exporter, but the broker route needs the BASE endpoint to append

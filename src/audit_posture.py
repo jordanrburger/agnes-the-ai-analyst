@@ -981,6 +981,9 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/artifacts/usage-telemetry/headers": "artifact.usage_telemetry.headers.set",
     "DELETE /api/admin/artifacts/usage-telemetry/headers": "artifact.usage_telemetry.headers.clear",
     "POST /api/admin/artifacts/usage-telemetry/test": "artifact.usage_telemetry.test",
+    # -- app.api.admin_otlp_headers (the OTLP trace collector's vault headers) --
+    "PUT /api/admin/observability/otlp-headers": "observability.otlp_headers.set",
+    "DELETE /api/admin/observability/otlp-headers": "observability.otlp_headers.clear",
 }
 
 
@@ -1261,6 +1264,9 @@ READ_POSTURE: dict[str, str] = {
     # attention feed is scoped to `owner_user_id` — so `self` throughout,
     # same as `/usage` and `/schedules` beside it.
     "GET /api/v1/agent-runs/attention": "exempt:self",
+    # The owner's own schedules across their own agents — `self`, like the
+    # attention feed above and the per-agent `/schedules` below.
+    "GET /api/v1/agent-schedules": "exempt:self",
     "GET /api/v1/agents/{slug}/runs": "exempt:self",
     "GET /api/v1/agents/{slug}/runs/{run_id}": "exempt:self",
     "GET /api/v1/agents/{slug}/usage": "exempt:self",
@@ -1775,6 +1781,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/linked-apps/new": "exempt:ui_support",
     "GET /admin/marketplaces": "exempt:ui_support",
     "GET /admin/mcp-sources": "exempt:ui_support",
+    "GET /_legacy/admin/mcp-sources": "exempt:ui_support",
     "GET /admin/mcp-sources/new": "exempt:ui_support",
     "GET /admin/mcp-sources/{source_id}/edit": "exempt:ui_support",
     "GET /admin/data-packages/{pkg_id}/edit": "exempt:ui_support",
@@ -1792,10 +1799,12 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/sessions/{username}/{session_file}": "exempt:ui_support",
     "GET /admin/store": "exempt:ui_support",
     "GET /admin/store/lint": "exempt:ui_support",
+    "GET /_legacy/admin/store/lint": "exempt:ui_support",
     "GET /admin/store/submissions": "exempt:ui_support",
     "GET /admin/store/submissions/{submission_id}": "exempt:ui_support",
     "GET /admin/studio": "exempt:ui_support",
     "GET /admin/studio/suggestions": "exempt:ui_support",
+    "GET /_legacy/admin/studio/suggestions": "exempt:ui_support",
     "GET /admin/studio/{domain}": "exempt:ui_support",
     "GET /admin/sync": "exempt:ui_support",
     "GET /admin/tables": "exempt:ui_support",
@@ -1806,6 +1815,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/users/{user_id}": "exempt:ui_support",
     "GET /admin/workspace-prompt": "exempt:ui_support",
     "GET /agents": "exempt:ui_support",
+    # The second tab on /agents — an HTML page reading the caller's own
+    # schedules and their outcomes. Same posture as the builder beside it.
+    "GET /agents/schedules": "exempt:ui_support",
     "GET /apps": "exempt:ui_support",
     "GET /apps/detail/{slug}": "exempt:ui_support",
     "GET /artefacts": "exempt:ui_support",
@@ -1841,6 +1853,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /library/facets/{facet}": "exempt:ui_support",
     "GET /library/{slug}": "exempt:ui_support",
     "GET /library/{slug}/f/{file_id}": "exempt:ui_support",
+    # The file page's graph card (TEAG-237), split out like the collection
+    # Facts section below and gated on the same file access as the page.
+    "GET /library/{slug}/f/{file_id}/facts": "exempt:ui_support",
     # The Facts section of `GET /library/{slug}`, split into its own HTML
     # fragment so the page no longer waits on the fact-graph read. Same
     # collection-access gate and same read as the section it replaced, so it
@@ -2046,6 +2061,8 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.artifacts_usage_telemetry_admin (design 2026-09-26 §2, Task 4) --
     "GET /api/admin/artifacts/usage-telemetry/headers": "artifact.usage_telemetry.headers.read",
     "GET /api/admin/artifacts/usage-telemetry/status": "artifact.usage_telemetry.status.read",
+    # -- app.api.admin_otlp_headers --
+    "GET /api/admin/observability/otlp-headers": "observability.otlp_headers.read",
     "GET /{full_path:path}": "exempt:ui_support",
 }
 
@@ -2485,6 +2502,9 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # which writes the same action itself.
     "agent_run_report_outcome": "agent.run_outcome.record",
     "agent_attention": "exempt:self",
+    # The caller's own schedules across their own agents — a read of their
+    # own stack, like the runs tools beside it.
+    "agent_schedules": "exempt:self",
     "data_apps_list": "exempt:ui_support",
     "data_app_get": "exempt:ui_support",
     "data_app_deploy": "data_app.deploy",

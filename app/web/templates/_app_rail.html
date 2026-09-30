@@ -152,7 +152,12 @@
    inline `<script>` tags below into flex items and prints their source as
    visible text in the bar. #}
 <nav class="rail{% if _admin_page and nav_style != 'topbar' %} rail-icon-mode rail-strip-only{% endif %}{% if nav_style == 'topbar' %} rail-topbar{% endif %}{% if named_browse_destinations %} rail-flat{% endif %}" aria-label="Primary"
-     data-rail-context="{{ 'admin' if _admin_page else 'app' }}">
+     data-rail-context="{{ 'admin' if _admin_page else 'app' }}"
+     {# What to call the DEFAULT agent in the conversation list. Its row is
+        literally named "Default", so the instance's own short brand is the
+        answer — and it has to be readable from a rail page that loads none of
+        chat.html's markup. js/components/agent_mark.js reads it here. #}
+     data-brand-short="{{ instance_brand_short or 'Agnes' }}">
     <script>
       (function () {
         // Two remembered widths, not one: `admin` and `app`. A single global
@@ -376,15 +381,36 @@
                              _path.startswith('/catalog') or _path.startswith('/memory/d') or _path.startswith('/marketplace')
                          )))
                          and not (_on_marketplace or _on_data_packages or _on_memory) %}
-    {% set _on_agents = _path == '/agents' %}
+    {# Both halves of the Agents surface light the same row — /agents/schedules
+       is its second tab, not a different destination. #}
+    {% set _on_agents = _path == '/agents' or _path.startswith('/agents/') %}
     {% set _on_artifacts = _path.startswith('/artifacts') %}
     {# The Agents row, captured ONCE and emitted in exactly one zone: with
        New chat and Chats under the flat layout (`named_browse_destinations`),
        in the browse zone otherwise. One element, one id, whichever zone. #}
     {% set _agents_row %}
-        <a class="rail-i {% if _on_agents %}on{% endif %}" href="/agents" id="nav-agents"{% if _on_agents %} aria-current="page"{% endif %}>
+        {# One destination, always /agents — a rail row whose target moves with
+           state is a row you cannot learn. What the badge promises is delivered
+           one step in: /agents carries a notice straight to Activity whenever
+           something is waiting (see agents.html). #}
+        <a class="rail-i {% if _on_agents %}on{% endif %}" href="/agents" id="nav-agents"{% if _on_agents %} aria-current="page"{% endif %}
+           {% if agent_attention_count %}aria-label="Agents — {{ agent_attention_count }} schedule{{ 's' if agent_attention_count != 1 }} need{{ '' if agent_attention_count != 1 else 's' }} you"{% endif %}>
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 4.2v3.8M8.5 20v1.5M15.5 20v1.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="9.3" cy="13.5" r="1.1" fill="currentColor"/><circle cx="14.7" cy="13.5" r="1.1" fill="currentColor"/></svg>
             <span class="rail-i-label">Agents</span>
+            {# A nightly run that failed has to FIND its owner — nobody was
+               watching when it happened, and nothing else on the screen would
+               ever mention it. Server-rendered so it is right in the first
+               paint rather than appearing a beat later, and a COUNT rather
+               than a dot because "three things broke" and "one thing broke"
+               are different mornings.
+
+               The row collapses to a 56px glyph strip, where the label is
+               hidden and this is not — rail.css pins it to the icon's corner
+               there, which is the only way the strip can carry the signal at
+               all. #}
+            {% if agent_attention_count %}
+            <span class="rail-i-attn" aria-hidden="true">{{ agent_attention_count if agent_attention_count < 10 else '9+' }}</span>
+            {% endif %}
         </a>
     {% endset %}
     {% set _on_activity = _path.startswith('/me/activity') or _path == '/activity' %}
@@ -1254,10 +1280,10 @@
             <button type="button" class="rail-help-item" role="menuitem"
                     id="rail-restart-onboarding">Start over onboarding</button>
             {% endif %}
-            {# No "Show setup checklist" entry: it existed only to undo a
-               per-browser dismissal of the chain CARD, and there is no card and
-               no dismissal left to undo. The chain lives on /admin, which the
-               Admin row points at and whose count describes it. #}
+            {# No separate "Show setup checklist" entry to undo hiding the card:
+               "Show setup steps" above is rendered whenever the chain is
+               pending, hidden card or not, and un-hides it before opening it
+               (rail_setupchain.js). One entry, both ways back. #}
         </div>
         </div>
 
@@ -1336,16 +1362,22 @@
        one card for everyone now, an admin's card can open the way a member's
        does. The page is one click further, for when you mean to do the work.
 
-       No dismissal and no restore entry: the card leaves on its own when the
-       chain completes (the slot hands over to Getting started), and a count
-       that is already quiet needs no way to hide it. That is the difference
-       from the card this replaces, which had "Skip setup", a per-browser flag,
-       a pre-paint script and a menu entry to undo it all.
+       It can be put away: "Hide setup steps" in the panel, and the Help
+       menu's "Show setup steps" brings it back. For one build it could not,
+       on the argument that the card leaves on its own when the chain
+       completes. On an instance in use it does not. Five of the six steps
+       are things an admin does; the sixth is a READING — done only while no
+       table is outside a package, no package is unshared and no account is
+       uncovered — and a file someone uploads or a package kept private on
+       purpose reopens it. So an instance set up months ago read "Finish
+       setup — 1 left" to every admin, with nothing to click that would clear
+       it. No count can tell a gap from a decision; the admin can.
 
-       The count can genuinely reach zero: all six steps (connect a source,
-       choose tables, group tables, invite people, share a package, simulate a
-       person) are things an admin actually does, so this row has a real end
-       state rather than being an indicator that lives forever.
+       The dismissal is a per-BROWSER display preference, the same shape as
+       the analyst card's below: the steps are readings of instance state, so
+       there is no flag whose flip would make them read done. Hidden, the slot
+       stays empty — Getting started still waits for the chain to complete —
+       and storage that throws fails toward SHOWING the card.
 
        Deliberately OUTSIDE the `onboarding_enabled()` gate below. That switch
        is the operator's kill switch for the ANALYST walkthrough, and silencing
@@ -1357,6 +1389,18 @@
        of rules; its own ids and `rail-setupchain` so chat_onboarding.js never
        writes analyst numbers over it. rail_setupchain.js wires the popover. #}
 {% if _setup_pending %}
+    {# Pre-paint: synchronous and inline immediately before the card. The
+       `defer`red rail_setupchain.js would hide it only AFTER first paint, and
+       this card sits in the foot, whose height positions every row above it —
+       so every load would flash the card and drag the bottom zone with it.
+       rail.css hides the card off this attribute. #}
+    <script>
+      try {
+        if (localStorage.getItem("agnes.setupchain.skipped") === "1") {
+          document.documentElement.setAttribute("data-setupchain-skipped", "1");
+        }
+      } catch (e) { /* private mode — render the card, which is the default */ }
+    </script>
 <div class="rail-getstarted rail-setupchain" id="railSetupChain">
     <button type="button" class="rail-i rail-setup" id="rail-setupchain-toggle"
             aria-expanded="false" aria-controls="rail-setupchain-panel"
@@ -1392,6 +1436,11 @@
            on /admin. One door to it from here, for when looking turns into
            doing. #}
         <a class="rail-setupchain-all" href="/admin">Open setup on Admin &#8594;</a>
+        {# The quiet footer control, same class as the analyst panel's "Skip
+           onboarding". "Hide", because that is all it does: nothing about the
+           instance changes, and the Help menu's "Show setup steps" is its
+           exact inverse. #}
+        <button type="button" class="cloud-chat-journey-finish" data-setupchain-skip>Hide setup steps</button>
     </div>
 </div>
 
@@ -1732,6 +1781,7 @@
    left running in another tab reach you where you actually are. #}
 <script src="{{ static_url('js/chat_session_status.js') }}" defer></script>
 <script src="{{ static_url('js/components/chat_row_menu.js') }}" defer></script>
+<script src="{{ static_url('js/components/agent_mark.js') }}" defer></script>
 <script src="{{ static_url('js/rail_history.js') }}" defer></script>
 {# No topbar-specific history module. In the bar the conversation history is
    not on screen at all: "Chats" sits inside the "…" menu and simply

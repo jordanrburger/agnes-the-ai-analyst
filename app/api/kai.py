@@ -86,8 +86,9 @@ from app.api.broker import _require_scope, require_broker_ticket
 from app.auth.access import can_access, require_resource_access
 from app.auth.dependencies import _get_db, reject_keboola_header_credential
 from app.chat import sandbox_uploads
-from app.chat.artifact_companion import CompanionRefused, is_companion_session
-from app.chat.artifact_companion import validate_session as validate_companion_session
+from app.chat.artifact_chat import is_artifact_bound
+from app.chat.artifact_chat import validate_bound_session as validate_companion_session
+from app.chat.artifact_companion import CompanionRefused
 from app.chat.memory_rules import RULES_SUBDIR  # the `.claude/rules/` arcname prefix
 from app.chat.types import Surface
 from app.resource_types import ResourceType
@@ -1783,12 +1784,14 @@ def _build_workspace_archive(
     failing someone's turn. Directories are implicit.
     """
     started = time.monotonic()
-    # An `artifact-companion` is validated BEFORE the missing-root early
+    # An artifact-bound session (an `artifact-companion`, or a bound
+    # `artifact-discuss` conversation — `is_artifact_bound`) is validated
+    # BEFORE the missing-root early
     # return below (B6): "no workspace" (204 → the engine's bare defaults)
     # is a plain chat, which a companion may never become. Refused when the
     # binding no longer holds, refused when there is no tree to carry its
     # persona; both reach the engine as a fatal status, never as silence.
-    companion = is_companion_session(session)
+    companion = is_artifact_bound(session)
     if companion:
         validate_companion_session(session, owner)
     root, override_active = _workspace_source()

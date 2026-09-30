@@ -12,6 +12,7 @@ would have to race to reproduce; here the socket is scripted.
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -101,6 +102,49 @@ def test_done_does_not_unlock_under_a_reply_still_being_processed():
     assert out["busyWhileProcessing"] is True, "done must not end a turn whose reply is still in flight"
     assert out["busyAfter"] is False
     assert out["shown"] == ["hello", "shown"]
+
+
+def test_streamed_text_stays_on_screen_while_the_reply_is_processed():
+    """Spec §2: streamed text is never hidden to make room for a label, and
+    the busy row stays through `processing`. The stream was cleared before
+    the page post-processed the reply (the engine-reply POST on /agents), so
+    the busy row fell back to "Thinking…" and the streamed list vanished
+    until the final row landed."""
+    out = _run(
+        r"""
+(async () => {
+  let finish;
+  const p = P({ resolveSlug: () => '', onAssistant: () => new Promise((r) => { finish = r; }) });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'ready' });
+  ws.frame({ type: 'token', text: '1. **First**' });
+  ws.frame({ type: 'assistant_message', content: '1. **First**' });
+  const during = { phase: p.state.phase.kind, busy: p.state.busy, stream: p.state.stream, msgs: p.state.msgs.length };
+  finish('1. **First**'); await tick(); await tick();
+  console.log(JSON.stringify({ during, after: { busy: p.state.busy, stream: p.state.stream,
+    shown: p.state.msgs.filter((m) => m.role === 'assistant').map((m) => m.text) } }));
+})();
+"""
+    )
+    assert out["during"] == {"phase": "processing", "busy": True, "stream": "1. **First**", "msgs": 1}
+    assert out["after"] == {"busy": False, "stream": "", "shown": ["1. **First**"]}, "the reply appears once"
+
+
+def test_without_a_processor_the_stream_clears_with_the_reply():
+    out = _run(
+        r"""
+(async () => {
+  const p = P({ resolveSlug: () => '' });
+  const sent = p.send('hello'); await tick(); await tick();
+  const ws = SOCKETS[0]; ws.open(); await sent; await tick();
+  ws.frame({ type: 'token', text: 'Hi' });
+  ws.frame({ type: 'assistant_message', content: 'Hi' });
+  console.log(JSON.stringify({ busy: p.state.busy, stream: p.state.stream, msgs: p.state.msgs.map((m) => m.text) }));
+})();
+"""
+    )
+    assert out == {"busy": False, "stream": "", "msgs": ["hello", "Hi"]}
 
 
 def test_a_socket_that_dies_before_opening_fails_the_send_and_clears_the_session():
@@ -1019,6 +1063,135 @@ def test_an_abandoned_open_whose_post_failed_archives_nothing():
 """
     )
     assert out["calls"] == ["POST /api/chat/sessions"]
+
+
+# ── The agent builder's preview key ───────────────────────────────────────
+# /agents keys its preview by agent id (`sessionKey`). A draft rename
+# re-derives the slug; keyed by slug, the next send opened a second session
+# under the first one's transcript and the first was never archived.
+
+_RENAME = r"""
+const CALLS = [];
+let n = 0;
+global.fetch = async (url, init) => {
+  const m = (init && init.method) || 'GET';
+  CALLS.push(m + ' ' + url);
+  if (m === 'DELETE') return { ok: true, status: 200 };
+  n++;
+  return { ok: true, status: 201, json: async () => ({ id: 's' + n, ws_url: '/s' + n }) };
+};
+(async () => {
+  let slug = 'draft-a';
+  const p = P(Object.assign({ resolveSlug: () => slug }, KEYOPT));
+  const s1 = p.send('one'); await tick(); await tick(); SOCKETS[0].open(); await s1;
+  SOCKETS[0].frame({ type: 'done' });
+  slug = 'draft-b';
+  const s2 = p.send('two'); await tick(); await tick(); await tick();
+  if (SOCKETS.length > 1) SOCKETS[SOCKETS.length - 1].open();
+  await s2; SOCKETS[SOCKETS.length - 1].frame({ type: 'done' });
+  p.restart(); await tick();
+  console.log(JSON.stringify({ posts: CALLS.filter((c) => c === 'POST /api/chat/sessions').length,
+    sockets: SOCKETS.length, deletes: CALLS.filter((c) => c.startsWith('DELETE')) }));
+})();
+"""
+
+
+def test_an_id_keyed_preview_keeps_its_session_across_a_rename():
+    out = _run(_RENAME.replace("KEYOPT", "{ sessionKey: () => 'agent-1' }"))
+    assert out == {"posts": 1, "sockets": 1, "deletes": ["DELETE /api/chat/sessions/s1"]}
+
+
+def test_a_slug_keyed_preview_would_split_the_session():
+    """The contrast that makes the key worth having on /agents: two sessions,
+    and Restart archives only the second."""
+    out = _run(_RENAME.replace("KEYOPT", "{}"))
+    assert out == {"posts": 2, "sockets": 2, "deletes": ["DELETE /api/chat/sessions/s2"]}
+
+
+AGENTS = ROOT / "app" / "web" / "templates" / "agents.html"
+
+
+def _agents_resolve_slug() -> str:
+    m = re.search(r"    resolveSlug: (function \(\) \{\n      var a = current\(\); if \(!a\) return null;.*?\n    \}),\n",
+                  AGENTS.read_text(encoding="utf-8"), re.DOTALL)
+    assert m, "the preview's resolveSlug not found in agents.html"
+    return m.group(1)
+
+
+def test_a_failing_save_does_not_silence_a_live_preview():
+    """/agents saves before every send. A failed save refuses a FRESH open
+    (the server would run the previous configuration under the new one's
+    snapshot), but a session that is already running keeps taking messages:
+    the stale banner already says the edits are not in it."""
+    out = _run(
+        r"""
+let saveOk = true, pendingConfigKey = null, preview;
+const a = { id: 'agent-1', slug: 'sales', name: 'Sales' };
+const current = () => a;
+const deepCopy = (v) => JSON.parse(JSON.stringify(v));
+const runtimeFingerprint = (x) => JSON.stringify(x);
+const saveAgent = () => Promise.resolve(saveOk ? { slug: a.slug } : null);
+const agentsResolve = RESOLVE;
+(async () => {
+  preview = P({ resolveSlug: agentsResolve, sessionKey: () => a.id });
+  const s1 = preview.send('one'); await tick(); await tick(); await tick(); SOCKETS[0].open(); await s1;
+  SOCKETS[0].frame({ type: 'done' });
+  saveOk = false;
+  const s2 = preview.send('two'); await tick(); await tick(); await tick(); await s2;
+  const live = { sockets: SOCKETS.length, sent: SOCKETS[0].sent.filter((f) => f.type === 'user_msg').map((f) => f.text) };
+  preview.restart(); await tick();
+  let refused = null;
+  const s3 = preview.send('three').catch((e) => { refused = e.message; });
+  await tick(); await tick(); await tick(); await s3;
+  console.log(JSON.stringify({ live, refused, sockets: SOCKETS.length }));
+})();
+""".replace("RESOLVE", _agents_resolve_slug())
+    )
+    assert out["live"] == {"sockets": 1, "sent": ["one", "two"]}, "the live session takes the message"
+    assert out["refused"] and "could not be saved" in out["refused"]
+    assert out["sockets"] == 1, "a failed save opens nothing fresh"
+
+
+def test_a_failing_save_on_a_dropped_socket_opens_nothing():
+    """The session is kept when its socket drops, so a failed save used to
+    pass the live-session check — and a failed reticket then fell through to
+    a FRESH session on the previous configuration. With no open socket a
+    failed save now refuses before any request, and the message comes back."""
+    out = _run(
+        r"""
+const CALLS = [];
+global.fetch = async (url, init) => {
+  CALLS.push(((init && init.method) || 'GET') + ' ' + url);
+  if (/\/ticket$/.test(url)) return { ok: false, status: 404, json: async () => ({}) };
+  return { ok: true, status: 201, json: async () => ({ id: 's1', ws_url: '/s1' }) };
+};
+let saveOk = true, pendingConfigKey = null, preview;
+const a = { id: 'agent-1', slug: 'sales', name: 'Sales' };
+const current = () => a;
+const deepCopy = (v) => JSON.parse(JSON.stringify(v));
+const runtimeFingerprint = (x) => JSON.stringify(x);
+const saveAgent = () => Promise.resolve(saveOk ? { slug: a.slug } : null);
+const agentsResolve = RESOLVE;
+(async () => {
+  const handed = [];
+  preview = P({ resolveSlug: agentsResolve, sessionKey: () => a.id, onHandBack: (t) => handed.push(t) });
+  const s1 = preview.send('one'); await tick(); await tick(); await tick(); SOCKETS[0].open(); await s1;
+  SOCKETS[0].frame({ type: 'done' });
+  SOCKETS[0].onclose();                    // the socket drops; the session is kept
+  const kept = !!preview.state.session;
+  CALLS.length = 0;
+  saveOk = false;
+  let refused = null;
+  const s2 = preview.send('two').catch((e) => { refused = e.message; });
+  await tick(); await tick(); await tick(); await s2;
+  console.log(JSON.stringify({ kept, refused, calls: CALLS, sockets: SOCKETS.length, handed }));
+})();
+""".replace("RESOLVE", _agents_resolve_slug())
+    )
+    assert out["kept"] is True
+    assert out["refused"] and "could not be saved" in out["refused"]
+    assert out["calls"] == [], "no reticket and no fresh session"
+    assert out["sockets"] == 1 and out["handed"] == ["two"]
 
 
 def test_reset_never_archives():

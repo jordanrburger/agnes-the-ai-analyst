@@ -213,9 +213,12 @@ reaches a gateway nobody bounced. That is deliberate: the operator raising it
 has somebody being refused a conversation right now, and restarting the app to
 apply a limit would kill every conversation already running. It caps LIVE
 sessions (states `NEW`/`ACTIVE`/`IDLE`, counted across gateways via the
-`chat:{id}` routing leases), so a conversation that goes idle
-(`chat.idle_ttl_seconds`) frees its slot; reaching the cap refuses the NEXT new
-conversation with `429 concurrency_cap` and never cuts a running one short. A
+`chat:{id}` routing leases) that are also actually doing something: a
+conversation that has finished its turn, or is waiting on a question card, does
+not hold a slot (TEAG-214 / #2833) — it need not wait for
+`chat.idle_ttl_seconds` or a tab disconnect to stop counting, only a card
+waiting on a write-tool approval still does. Reaching the cap refuses the NEXT
+new conversation with `429 concurrency_cap` and never cuts a running one short. A
 value below 1 is ignored with a warning and refused by the panel — turning chat
 off is `chat.enabled: false`. Raising it also raises how many of one person's
 agents write the same workspace directory at once (see *Workspace:

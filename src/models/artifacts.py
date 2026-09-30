@@ -159,6 +159,11 @@ class Artifact(Base):
     # default) is today's full menu. Hiding a shortcut is discoverability,
     # never access control.
     reader_menu_hidden: Mapped[list[str]] = mapped_column(JSONB, nullable=False, server_default=text("'[]'::jsonb"))
+    # -- migration 0176 -- an Editor's suggested questions for the companion
+    # chat (issue #2983): a JSON list of short strings, NULL when none.
+    # Validated by ``ArtifactsService.update_settings``, offered as one-click
+    # chips on the Ask page and in a Discuss conversation.
+    chat_suggested_questions: Mapped[list[str] | None] = mapped_column(JSONB, nullable=True)
     created_at: Mapped[datetime] = mapped_column(
         DateTime(timezone=True), nullable=False, server_default=text("CURRENT_TIMESTAMP")
     )

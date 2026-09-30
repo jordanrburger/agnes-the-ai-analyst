@@ -255,6 +255,12 @@ def test_validate_headers_accepts_normal_headers():
     ut.validate_headers({"Authorization": "Bearer tok", "X-Team": "data-eng"})  # no raise
 
 
+@pytest.mark.parametrize("value", [" Bearer tok", "Bearer tok ", "Bearer\u00a0tok", "Bearer\ttok"])
+def test_validate_headers_rejects_values_an_http_client_would_quote(value):
+    with pytest.raises(ut.InvalidHeaders):
+        ut.validate_headers({"Authorization": value})
+
+
 def test_validate_headers_rejects_crlf_in_value():
     with pytest.raises(ut.InvalidHeaders) as exc_info:
         ut.validate_headers({"Authorization": "Bearer tok\r\nX-Evil: 1"})

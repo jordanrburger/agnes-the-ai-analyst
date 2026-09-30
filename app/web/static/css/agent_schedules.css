@@ -1,0 +1,590 @@
+/* =====================================================================
+   agent_schedules.css — /agents/schedules, the schedules table.
+
+   Page-local (loaded from agents_schedules.html's `head_extra`), because only
+   this page draws it. The pieces that are NOT page-local are deliberately not
+   restyled here: `.ds-table` is the canonical table, `.badge--*` the status
+   vocabulary, `.agent-mark` the agent's own mark from the chat work, and
+   `.state-panel` the empty/blocked/failed states. This sheet is the layout
+   between them and nothing else.
+
+   Tokens only. No status colour is invented — a run's outcome uses the same
+   four `--ds-accent-*` families every other status surface in the product
+   uses, so "red" means the same thing here as on /admin/sync.
+   ===================================================================== */
+
+.act-narrative {
+    margin: 0 0 var(--space-4, 16px);
+    font-size: 14px;
+    line-height: 1.55;
+    color: var(--ds-text-secondary);
+}
+.act-narrative strong {
+    color: var(--ds-text-primary);
+    font-weight: 600;
+}
+
+/* Scrolling and the "there is more this way" edge cue both come from
+   `.data-table-wrap` (style-custom.css + table_scroll_cue.js), which ten admin
+   tables already use. This class had its own `overflow-x` and nothing else, so
+   at a narrow window the table was cut mid-column with no cue anywhere near
+   the cut — exactly the failure that component was written for. */
+.act-table {
+    width: 100%;
+    min-width: 720px;
+}
+/* One row height whatever a row happens to contain. Without this a row with a
+   status badge sat ~3px taller than one without, and a list whose rhythm
+   wobbles row to row reads as unfinished long before anyone works out why. */
+.act-table td {
+    vertical-align: middle;
+    height: 44px;
+}
+.act-table tbody .act-runs > td {
+    height: auto;
+}
+
+/* ── The schedule cell ───────────────────────────────────────────────
+   The whole cell is the disclosure control, so the click target is the row's
+   identity rather than a lone chevron a person has to aim at. A <button>, not
+   a div with a handler: it is focusable, it announces its expanded state, and
+   the keyboard already works. */
+/* The first cell: the disclosure button and, beside it, the agent as a
+   link. Two controls, so two elements — a link inside a button is markup
+   nothing can operate. */
+.act-sched {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    min-width: 0;
+}
+.act-open {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    flex: 0 1 auto;
+    padding: 0;
+    border: 0;
+    background: none;
+    font: inherit;
+    color: inherit;
+    text-align: left;
+    cursor: pointer;
+    min-width: 0;
+}
+.act-open:disabled {
+    cursor: default;
+}
+/* The chevron is the only part that moves, and it only moves when the reader
+   has not asked for less motion. */
+.act-chev {
+    flex: 0 0 auto;
+    width: 15px;
+    height: 15px;
+    color: var(--ds-text-muted);
+    transition: transform var(--ds-motion-fast) var(--ds-ease-standard);
+}
+.act-open[aria-expanded="true"] .act-chev {
+    transform: rotate(90deg);
+}
+.act-open:disabled .act-chev {
+    visibility: hidden;
+}
+@media (prefers-reduced-motion: reduce) {
+    .act-chev { transition: none; }
+}
+
+.act-name {
+    font-weight: 600;
+    color: var(--ds-text-primary);
+    white-space: nowrap;
+}
+/* The agent trails the schedule's own name and yields to it: you came looking
+   for a schedule, and which agent runs it is the qualifier. It is also the
+   only part here allowed to truncate. */
+.act-agent {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12.5px;
+    color: var(--ds-text-muted);
+    text-decoration: none;
+}
+.act-agent:hover,
+.act-agent:focus-visible {
+    color: var(--ds-text-primary);
+    text-decoration: underline;
+}
+
+/* The schedule's prompt, at the top of its opened row: ONE line with an
+   ellipsis, so a paragraph-long prompt costs the same height as a short one
+   and the runs stay where the eye lands. "More" unfolds it in place. */
+.act-prompt {
+    display: flex;
+    align-items: baseline;
+    gap: 8px;
+    /* A reading measure, not the table's width: a line that runs the whole
+       page is hard to take in, and "More" at its far end was a mile from the
+       words it unfolds. Short prompts end where they end; long ones cut at
+       the measure with More right after, and unfold within it. */
+    max-width: 72ch;
+    margin: 6px 14px 8px 0;
+    font-size: 13px;
+    line-height: 1.45;
+}
+.act-prompt-t {
+    flex: 0 1 auto;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    color: var(--ds-text-primary);
+}
+.act-prompt--full .act-prompt-t {
+    white-space: pre-line;
+}
+.act-prompt-more,
+.act-run-more {
+    flex: 0 0 auto;
+    border: 0;
+    background: none;
+    padding: 0;
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ds-text-muted);
+    cursor: pointer;
+    white-space: nowrap;
+}
+.act-prompt-more:hover,
+.act-run-more:hover {
+    color: var(--ds-text-primary);
+    text-decoration: underline;
+}
+/* "Show older runs" sits where the next run row would, in the When column's
+   register, so it reads as the list continuing rather than as a control. */
+.act-run-more {
+    display: block;
+    margin: 6px 0 2px;
+}
+.act-run-more:disabled {
+    color: var(--ds-text-disabled);
+    cursor: default;
+    text-decoration: none;
+}
+/* The label is a quiet lead-in; the prompt's own words carry the weight. */
+.act-prompt-k {
+    flex: 0 0 auto;
+    color: var(--ds-text-muted);
+    font-size: 12px;
+}
+
+.act-cadence {
+    font-family: var(--ds-font-mono, ui-monospace, monospace);
+    font-size: 11.5px;
+    background: var(--ds-surface-dim);
+    border: 1px solid var(--ds-border-light);
+    border-radius: 4px;
+    padding: 2px 6px;
+    color: var(--ds-text-secondary);
+    white-space: nowrap;
+}
+
+.act-when {
+    font-size: 12.5px;
+    color: var(--ds-text-muted);
+    white-space: nowrap;
+}
+.act-muted {
+    color: var(--ds-text-muted);
+}
+
+/* A dormant schedule is still legible — you came here to find it and switch it
+   back on — but it is plainly not participating. Two ways in: its own switch is
+   off, or its agent is still a draft. The reason differs and the Next run cell
+   says which; the weight is the same either way, because neither is running. */
+.act-row--paused td {
+    opacity: 0.62;
+}
+/* …unless it is also the row asking for you. A failure nobody has seen yet is
+   what the rail badge counts and what this page exists to end, so it is never
+   the row that gets faded into the background — a schedule can be both (paused
+   or held back BECAUSE it broke, which is the likeliest order of events). */
+.act-row--paused.act-row--attn td {
+    opacity: 1;
+}
+
+.act-actions {
+    text-align: right;
+    white-space: nowrap;
+}
+
+/* ── The opened row ──────────────────────────────────────────────────
+   Inset and on the sunken surface so it reads as belonging to the row above
+   rather than as another row in the table. */
+/* The opened row is a CHILD of the row above, and says so by position, not
+   by colour: the same surface as every row, the content starting at the
+   schedule NAME's x (past the chevron and the mark, so it hangs off its
+   parent), and a thin rule down its left edge — the tree affordance a file
+   browser or a threaded comment uses. A tinted band did the same job worse:
+   it read as a different surface, and it fought the row highlight. */
+.act-runs > td {
+    padding: 0 0 12px;
+    border-bottom: 1px solid var(--ds-border);
+    /* The panel spans every column and must never SIZE them: a one-line
+       prompt is nowrap text, and without this the cell's minimum width grew
+       to the prompt's length and pushed the whole table into a horizontal
+       scroll. Zero max-width makes the cell as wide as the columns it spans
+       and no wider; its content clips or wraps inside that. */
+    max-width: 0;
+}
+/* The row and its opened history are ONE group. The row's own divider goes
+   while the history is open — the history's bottom edge is the group's — and
+   the history never takes the table's row hover: it is not a row. */
+.act-table tbody tr.act-row--open > td {
+    border-bottom-color: transparent;
+}
+.act-table tbody tr.act-runs:hover {
+    background: transparent;
+}
+.act-runs-inner {
+    /* The cell's own padding + chevron + gap + mark + gap: the name's x. */
+    margin-left: 68px;
+    padding: 2px 0 2px 16px;
+    border-left: 2px solid var(--ds-border);
+    font-size: 13px;
+    color: var(--ds-text-secondary);
+}
+.act-runs-cap {
+    font-size: 11px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ds-text-muted);
+    margin: 0 0 2px;
+}
+
+/* One run. A grid rather than a nested table: it is a detail list inside a
+   cell, and a table inside a table inherits column widths that have nothing
+   to do with it. */
+.act-run {
+    display: grid;
+    grid-template-columns: 96px 84px 60px 60px minmax(0, 1fr) auto;
+    gap: 0 14px;
+    align-items: center;
+    min-height: 36px;
+    padding: 5px 14px 5px 0;
+    border-bottom: 1px solid var(--ds-border-light);
+}
+.act-run:last-child {
+    border-bottom: none;
+}
+/* Column names over the runs — the same device the table above uses, at the
+   same weight, so the eye scans down a column rather than across a row of
+   unlabeled numbers. Not a row: nothing to align to a badge, so it sits low
+   and tight against the first run. */
+.act-run--head {
+    min-height: 0;
+    padding: 6px 14px 4px 0;
+    font-size: 10.5px;
+    font-weight: 600;
+    letter-spacing: 0.06em;
+    text-transform: uppercase;
+    color: var(--ds-text-muted);
+    border-bottom: 1px solid var(--ds-border);
+}
+.act-run--head .act-run-num {
+    font-size: 10.5px;
+    color: var(--ds-text-muted);
+}
+.act-run .act-when {
+    font-size: 12.5px;
+    color: var(--ds-text-secondary);
+    white-space: nowrap;
+}
+.act-run-num {
+    text-align: right;
+    font-variant-numeric: tabular-nums;
+    font-size: 12.5px;
+    color: var(--ds-text-muted);
+}
+/* The summary is the agent's own sentence about what it did, so it gets the
+   room. It wraps rather than truncating — a half-sentence is worse than two
+   lines. A failed run's error reads in body ink like any other summary: the
+   Failed badge beside it already carries the colour, and a red sentence on
+   top of a red badge made one failure read as two. */
+.act-run-sum {
+    min-width: 0;
+    line-height: 1.5;
+}
+.act-run-link {
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ds-primary);
+    white-space: nowrap;
+}
+/* A failed run never produced a conversation, so there is nothing to open.
+   Said in words rather than offered as a link that goes nowhere. */
+.act-run-nolink {
+    font-size: 12.5px;
+    color: var(--ds-text-disabled);
+    white-space: nowrap;
+}
+
+/* Narrow: the cadence goes, the outcome stays.
+   The table scrolls, but a reader who has to scroll sideways to learn whether
+   anything broke has been given a table and no answer. Cadence is the least
+   urgent of the four — "every 4h" does not change and nobody arrives asking it
+   — so dropping it brings Next run and Last run into view. Same call /chats
+   makes at its own breakpoint, where the agent column goes and the date stays.
+   The exact cadence is still one tap away in the row's own agent. */
+/* The long/short pair in the Next run cell — see the template's note. Only
+   one is ever in the layout, so neither reserves width for the other. */
+.act-narrow { display: none; }
+
+@media (max-width: 860px) {
+    .act-table th:nth-child(2),
+    .act-table td:nth-child(2) {
+        display: none;
+    }
+    .act-wide { display: none; }
+    .act-narrow { display: inline; }
+    /* The agent's NAME goes too, and only the name: its mark stays, and the
+       mark is what identifies it — that is the whole reason the mark exists.
+       The name is also the one unbreakable run in the row ("weekly-exec-summary
+       Customer Lifetime Value Modelling" does not wrap), so leaving it in made
+       the first column wider than a phone on its own. Still reachable: the
+       mark's own row carries the full name as its hover title. */
+    .act-agent {
+        display: none;
+    }
+    .act-table {
+        min-width: 420px;
+    }
+}
+
+@media (max-width: 720px) {
+    .act-run {
+        grid-template-columns: 1fr auto;
+        row-gap: 4px;
+    }
+    .act-run--head {
+        display: none;
+    }
+    .act-run-num {
+        text-align: left;
+    }
+}
+
+/* The status vocabulary needs one entry the shared family does not carry: a
+   schedule that has never fired. Muted on purpose — it is not a warning, it
+   is just new. */
+.badge--muted {
+    background: var(--ds-surface-sunken);
+    color: var(--ds-text-muted);
+}
+
+/* A status never wraps. A two-line badge pushed its row ~8px taller than its
+   neighbours, and a table whose rhythm wobbles row to row reads as unfinished
+   long before anyone works out why — the wrap point also moved with the
+   window, so the same list looked different at two widths. The table scrolls,
+   so the column can simply be as wide as its widest status. */
+.act-table .badge {
+    white-space: nowrap;
+}
+
+/* …and neither does the cell holding it. The badge alone was not enough: the
+   relative time sits beside it, so the cell still broke between the two and
+   took the row's height with it — which only happened once the column was
+   narrow, i.e. exactly where the rhythm is hardest to read. */
+.act-table td:last-of-type,
+.act-table td:nth-last-child(2) {
+    white-space: nowrap;
+}
+
+/* The row's own actions sit at the table's right edge; without this they press
+   against it, since `.ds-table` zeroes the last cell's right padding. */
+.act-actions {
+    padding-right: 4px;
+}
+
+/* The run row's trailing controls. Grouped so the grid keeps one column for
+   them however many there are — a run that can be dismissed AND opened must
+   not push the summary narrower than a run that can only be opened. */
+.act-run-tail {
+    display: inline-flex;
+    align-items: baseline;
+    gap: 12px;
+    white-space: nowrap;
+}
+
+/* "Dismiss" is not a primary action and must not look like one: the reader is
+   putting a failure down, not resolving it. Quiet until hovered. */
+.act-run-ack {
+    border: 0;
+    background: none;
+    padding: 0;
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ds-text-muted);
+    cursor: pointer;
+}
+.act-run-ack:hover:not(:disabled) {
+    color: var(--ds-text-primary);
+    text-decoration: underline;
+}
+.act-run-ack:disabled {
+    color: var(--ds-text-disabled);
+    cursor: default;
+}
+
+/* ── The row's "⋮" ───────────────────────────────────────────────────
+   `chat_row_menu.js` builds the trigger but deliberately styles NONE of it —
+   its own header says the button "lives inside the row and so stays with the
+   row styles … where it can inherit each host's sizing". A host that forgets
+   gets a 4px sliver with a zero-width icon in unthemed black, which is what
+   this page shipped until it was looked at.
+
+   Same metrics as /chats (.ch-rowmenu), so the control that opens Pause here
+   and the one that opens Rename there are the same control. */
+.act-actions .chat-rowmenu-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 26px;
+    height: 26px;
+    padding: 0;
+    flex-shrink: 0;
+    border: none;
+    border-radius: 7px;
+    background: none;
+    color: var(--ds-text-muted);
+    line-height: 1;
+    cursor: pointer;
+}
+.act-actions .chat-rowmenu-btn svg { width: 15px; height: 15px; }
+.act-actions .chat-rowmenu-btn:hover,
+.act-actions .chat-rowmenu-btn[aria-expanded="true"] {
+    background: color-mix(in srgb, var(--ds-text-primary) 8%, transparent);
+    color: var(--ds-text-primary);
+}
+.act-actions .chat-rowmenu-btn:focus-visible {
+    outline: var(--ds-focus-outline);
+    outline-offset: var(--ds-focus-outline-offset);
+}
+
+/* Unlike /chats the trigger is NOT hidden until hover. That page's rows are a
+   reading list where the menu is an occasional aside; these rows are the
+   controls — pausing a schedule that failed overnight is the reason someone
+   opened the page — and an action you must hover to discover is one most
+   people never find. It also keeps the column's width honest at every row. */
+
+
+/* ── "Nobody has seen this yet" ──────────────────────────────────────
+   The last step of the trail the rail badge starts: rail → the Activity tab's
+   count → these rows. Without it the count named a number and pointed at
+   nothing, and a reader arriving from the badge had to work out for themselves
+   which of twenty rows it meant.
+
+   A DOT, not a pill. The row already says "Failed" in its status column, so a
+   second word would only repeat it — what the dot adds is that nobody has
+   acknowledged it, which is precisely what the count counts. The same
+   affordance an unread marker uses, for the same reason, and it clears on
+   Dismiss while the run stays failed — so it wears the unread colour, not
+   danger. Red on this page means "this run failed" and lives on the badge;
+   the dot means "you have not looked yet", which is a different fact.
+
+   It occupies its slot on every row (transparent when there is nothing to
+   say), so a row gaining or losing one never shifts the name beside it. */
+.act-attn-dot {
+    flex: 0 0 auto;
+    width: 6px;
+    height: 6px;
+    border-radius: 50%;
+    background: transparent;
+}
+.act-row--attn .act-attn-dot {
+    background: var(--ds-primary);
+}
+.act-row--attn .act-name {
+    font-weight: 700;
+}
+
+/* ── "· 1 earlier needs you" beside a Succeeded badge ─────────────────────
+   The newest run succeeded, an older one failed and nobody has seen it. The
+   dot on the row says SOMETHING is unseen; this says what, in the cell that
+   would otherwise be claiming all is well. Secondary ink, small, because it is
+   a qualification of the badge beside it rather than a second badge — and the
+   row's dot already carries the "unseen" colour. */
+.act-attn-note {
+    margin-left: 6px;
+    font-size: 12px;
+    color: var(--ds-text-secondary);
+    white-space: nowrap;
+}
+.act-attn-note--err { color: var(--ds-accent-danger-ink); }
+
+/* ── The toolbar and its count line ───────────────────────────────────────
+   Look and controls come from filter_toolbar.css — /chats, /library and this
+   page render ONE toolbar. Only this page's geometry is here: the bar sits
+   under the narrative sentence, and the count + chips line reads as one
+   sentence directly above the table, in the quiet uppercase voice list
+   metadata uses everywhere else. */
+.act-fbar { margin: 14px 0 0; }
+@media (max-width: 760px) {
+    .act-fbar { flex-wrap: wrap; }
+}
+/* Chips are the toolbar's second row (the Library's arrangement), so they
+   take the toolbar's left edge; the count is the list's heading. */
+.act-chips { margin: 10px 0 0; justify-content: flex-start; }
+.act-chips .fbar-chip { height: 22px; }
+.act-listhead { display: flex; align-items: center; margin: 12px 0 6px; padding: 0 2px; min-height: 22px; }
+.act-count { font-size: 12px; font-weight: 700; letter-spacing: 0.04em; text-transform: uppercase; color: var(--ds-text-muted); }
+
+/* ── "Connection to X expired", under a Next run time ────────────────────
+   The run is going to happen and will be short of that data; this is said
+   where the run is promised. Warning ink, not danger: nothing has failed yet,
+   and the same lapsed sign-in repeated in red on every row it touches made
+   one problem read as many. The fix lives once, on the card above the table;
+   a row carries its own link only when that card does not cover it (a
+   connection never set up — the card lists lapsed sign-ins only). */
+.act-conn-note { display: block; margin-top: 3px; font-size: 12px; line-height: 1.35; white-space: nowrap; }
+.act-conn-note__txt { color: var(--ds-accent-warn-ink); }
+/* A next run already in the past (agent_schedules.js `overdue`): the one
+   Next run value that is a warning rather than a time. Same register as the
+   connection note under it — nothing has failed, something is not happening. */
+.act-overdue { color: var(--ds-accent-warn-ink); font-weight: 600; }
+.act-conn-note__fix { color: var(--ds-primary); font-weight: 600; text-decoration: none; }
+.act-conn-note__fix:hover, .act-conn-note__fix:focus-visible { text-decoration: underline; }
+
+/* The expired-connections notice is the shared page notice, unchanged — it
+   only needs the toolbar's top margin to sit under the tabs. */
+/* A page notice is the first thing under the strip and carries its own
+   bottom margin (`.idx-band-inner > .pnote`); the toolbar does not add to it. */
+.pnote + .act-fbar { margin-top: 0; }
+
+/* ── Empty state: which agent to put the first schedule on ──────────────
+   One chip per agent, each a deep link into that agent's builder at its
+   Schedules section. The mark is the same component the rows use, so the
+   agent looks here as it will in the table once it has a row. */
+.act-empty-agents { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.act-empty-agents__label { font-size: 13px; color: var(--ds-text-secondary); margin-right: 2px; }
+.act-empty-agent {
+    display: inline-flex; align-items: center; gap: 7px;
+    height: 30px; padding: 0 12px 0 5px;
+    border: 1px solid var(--ds-border);
+    border-radius: var(--ds-radius-pill);
+    background: var(--ds-surface);
+    color: var(--ds-text-primary);
+    font-size: 13px; font-weight: 600;
+    text-decoration: none;
+    max-width: 260px;
+}
+.act-empty-agent:hover,
+.act-empty-agent:focus-visible { background: var(--ds-surface-dim); border-color: var(--ds-text-muted); text-decoration: none; }
+.act-empty-agent__name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.act-empty-agent__draft { font-size: 11px; font-weight: 500; color: var(--ds-text-muted); }
+.act-empty-agents__more { font-size: 13px; color: var(--ds-text-secondary); text-decoration: none; }
+.act-empty-agents__more:hover { color: var(--ds-text-primary); text-decoration: underline; }

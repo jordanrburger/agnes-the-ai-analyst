@@ -123,7 +123,7 @@ function mount(path: string, respond: Handler) {
   const bootstrap: Bootstrap = {
     user: { id: '1', email: 'admin@example.com', name: 'Ada', is_admin: true },
     csrf_token: 'csrf-test',
-    instance: { name: 'Agnes' },
+    instance: { name: 'Agnes', brand: 'Agnes' },
     route: path,
     // Independent of web/spa-routes.json's real `spa: false` — this harness
     // mounts the file route directly, same convention as the knowledge-digests

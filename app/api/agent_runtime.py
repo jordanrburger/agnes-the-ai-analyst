@@ -69,6 +69,7 @@ from app.chat.manager import ConcurrencyCapHit, get_current_chat_manager
 from app.chat.structured_output import EvaluatorUnavailable, schema_directive, validate_async
 from app.logging_config import request_id_var
 from app.resource_types import ResourceType
+from app.services.agent_activity import owner_schedules
 from src.agent_runs import RUN_STATUSES, TRIGGER_KINDS, needs_attention, summarize_answer, unattended_denial_outcome
 from src.audit_helpers import log_safe
 from src.repositories import (
@@ -1086,6 +1087,7 @@ async def list_agent_runs(
     slug: str,
     status: str | None = None,
     trigger_kind: str | None = None,
+    trigger_ref: str | None = None,
     limit: int = 50,
     cursor: str | None = None,
     principal: AgentRuntimePrincipal = Depends(require_agent_runtime_principal),
@@ -1094,7 +1096,11 @@ async def list_agent_runs(
 
     One list rather than a page per trigger kind, because "how did it go" is
     the same question whatever started the run; `trigger_kind` is a filter,
-    not a separate surface.
+    not a separate surface. `trigger_ref` narrows further to ONE cause — the
+    runs a single schedule produced, which is what the activity view asks for
+    when a row is opened. Deliberately unvalidated: it is a foreign id, so an
+    unknown one is an empty page rather than a 400, the same way an unknown
+    agent id would be.
 
     Keyset-paginated (`cursor` from `next_cursor`) rather than OFFSET, so a
     run opened mid-scroll cannot shift the page boundary and hide a row.
@@ -1121,6 +1127,7 @@ async def list_agent_runs(
         principal.agent["id"],
         status=status,
         trigger_kind=trigger_kind,
+        trigger_ref=trigger_ref,
         limit=page_size + 1,
         before_started_at=before_started_at,
         before_id=before_id,
@@ -1167,6 +1174,115 @@ async def acknowledge_agent_run(
     row = _load_own_run(principal.agent, run_id)
     agent_runs_repo().acknowledge(row["id"], principal.user["id"])
     return _serialize_run(_load_own_run(principal.agent, run_id))
+
+
+class ScheduleRunOut(BaseModel):
+    """A schedule's newest run, narrowed to what a listing shows — the same
+    whitelist `app.services.agent_activity._RUN_FIELDS` applies."""
+
+    id: str
+    status: str
+    summary: str | None = None
+    session_id: str | None = None
+    job_id: str | None = None
+    error_code: str | None = None
+    error_message: str | None = None
+    attention_reason: str | None = None
+    cost_usd: float | None = None
+    duration_ms: int | None = None
+    started_at: str | None = None
+    finished_at: str | None = None
+    acknowledged_at: str | None = None
+    needs_attention: bool
+
+
+class ConnectionIssueOut(BaseModel):
+    """A per-user connection a schedule's agent reaches that would not pass
+    `enforce_per_user_credential` right now, and the card that fixes it."""
+
+    id: str
+    name: str
+    auth_kind: str | None = None
+    kind: str  # expired | not_connected
+    href: str
+
+
+class ScheduleRowOut(BaseModel):
+    """One row of the owner-wide schedule listing — the assembly
+    `app.services.agent_activity.owner_schedules` produces, typed for clients."""
+
+    id: str
+    name: str
+    schedule: str
+    prompt: str | None = None
+    enabled: bool
+    agent_id: str
+    agent_name: str | None = None
+    agent_slug: str | None = None
+    agent_kind: str
+    agent_initials: str
+    agent_is_draft: bool
+    next_run_at: str | None = None
+    last_dispatch_status: str | None = None
+    last_run_at: str | None = None
+    last_job_id: str | None = None
+    last_run: ScheduleRunOut | None = None
+    attention_count: int
+    attention_run_ids: list[str]
+    run_count: int = 0
+    connection_issues: list[ConnectionIssueOut]
+
+
+class OwnerSchedulesOut(BaseModel):
+    data: list[ScheduleRowOut]
+    runs_available: bool
+    attention_total: int
+    lapsed_connections: list[ConnectionIssueOut]
+
+
+@router.get("/agent-schedules", response_model=OwnerSchedulesOut)
+async def list_owner_schedules(
+    user: dict = Depends(get_current_user),
+) -> dict:
+    """Every schedule you own, across every agent — the activity view's read.
+
+    Not `/api/v1/agents/schedules`, for the reason the module note above gives
+    about `/agents/attention`: `agents_admin` owns that prefix and declares
+    `GET /{agent_id}`, so the path would resolve as `agent_id="schedules"` and
+    404. This sits beside `/agent-runs/attention`, which spans an owner's
+    agents the same way.
+
+    The row shape, and why `last_dispatch_status` and `last_run` are two
+    separate fields rather than one, live in `app.services.agent_activity` —
+    the `/agents/schedules` page server-renders from the same assembly, and the
+    two must not be able to drift.
+    """
+    if isinstance(user, PRINCIPAL_TYPES):
+        raise HTTPException(status_code=403, detail={"code": "session_required"})
+    from app.services.per_user_connections import connection_statuses
+
+    # Same posture as the page (`_connection_statuses_or_none`): a broken
+    # connections read costs the warning, never the list.
+    try:
+        connections: list[dict] | None = connection_statuses(user)
+    except Exception:
+        logger.exception("agent-schedules: reading per-user connections failed")
+        connections = None
+    result = owner_schedules(user["id"], connections=connections)
+    # No re-serialisation: `owner_schedules` already hands back wire-ready rows
+    # (timestamps as strings, the run narrowed to what a listing shows). It did
+    # not always, and the page — which consumes the same rows and does NOT run
+    # them through a serializer — raised a 500 the moment a schedule had a
+    # recorded run. One shape, produced once.
+    return {
+        "data": result.rows,
+        "runs_available": result.runs_available,
+        # The badge's number: how many schedules here have a run still asking
+        # (distinct causes, not runs), and the owner's lapsed connections the
+        # rows' `connection_issues` are drawn from.
+        "attention_total": result.attention_total,
+        "lapsed_connections": result.lapsed_connections,
+    }
 
 
 #: What an external outcome can say happened to a run's work. Closed on
