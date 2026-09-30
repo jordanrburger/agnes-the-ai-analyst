@@ -3156,8 +3156,14 @@ async function previewShardPlan(id) {
    preview already uses (one shared table vocabulary, not a second one). */
 function _renderShardPlan(id, plan) {
   const resultEl = document.getElementById(`ds-sp-shardplan-result-${id}`);
+  const scopeErrors = plan.scope_errors || [];
+  const scopeErrorsHtml = scopeErrors.length
+    ? `<p class="ds-conn-test-result show fail" style="flex-basis:100%;">✗ ${scopeErrors.length} scope${scopeErrors.length === 1 ? "" : "s"} could not be planned and would be skipped by a crawl:</p><ul style="flex-basis:100%;">${scopeErrors
+        .map((e) => `<li><code>${_esc(e.scope)}</code>: ${_esc(e.error)}</li>`)
+        .join("")}</ul>`
+    : "";
   if (plan.mode === "inline") {
-    resultEl.innerHTML = `<p class="field-hint" style="flex-basis:100%;">This site would stay a single ordinary crawl — no sharding needed (target ${plan.target_docs || 0} docs/shard).</p>`;
+    resultEl.innerHTML = `${scopeErrorsHtml}<p class="field-hint" style="flex-basis:100%;">This site would stay a single ordinary crawl — no sharding needed (target ${plan.target_docs || 0} docs/shard).</p>`;
     return;
   }
   const shards = plan.shards || [];
@@ -3171,6 +3177,7 @@ function _renderShardPlan(id, plan) {
     ? `<p class="field-hint" style="flex-basis:100%;">⚠ ${loose.length} file${loose.length === 1 ? "" : "s"} sit directly at a drive root — covered by the remainder shard at crawl time: ${shown}${loose.length > 10 ? ", …" : ""}</p>`
     : "";
   resultEl.innerHTML = `
+    ${scopeErrorsHtml}
     <table class="ds-sp-split-table" style="flex-basis:100%;width:100%;">
       <thead><tr><th>Shard</th><th>Expected (≈)</th><th>Units</th></tr></thead>
       <tbody>${rows || `<tr><td colspan="3">No shards.</td></tr>`}</tbody>
@@ -3294,6 +3301,7 @@ function _renderSpSplitPlan(id, plan) {
     ? `<p class="field-hint" style="flex-basis:100%;">⚠ ${loose.length} file${loose.length === 1 ? "" : "s"} sit directly at the drive root and will NOT be covered by any part: ${shown}${loose.length > 10 ? ", …" : ""}</p>`
     : "";
   resultEl.innerHTML = `
+    ${scopeErrorsHtml}
     <table class="ds-sp-split-table" style="flex-basis:100%;width:100%;">
       <thead><tr><th>Part</th><th>Folders</th><th>Documents</th></tr></thead>
       <tbody>${rows || `<tr><td colspan="3">No folders found at the drive root.</td></tr>`}</tbody>

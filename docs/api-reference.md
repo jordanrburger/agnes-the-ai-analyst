@@ -2029,7 +2029,12 @@ YYYY-MM-DD] [--json]` — read-only preview of the AUTOMATIC parallel crawl
 connections created — one connection, one site, planned into shards behind
 the scenes on trigger. Response: `{mode: "inline"|"sharded", target_docs,
 signal: "search"|"child_count"|"none", shards: [{drive_id, index, label,
-expected, targets_count}], loose_root_files}`. `mode == "inline"` (`shards`
+expected, targets_count}], loose_root_files, scope_errors: [{scope, error}]}`.
+`scope_errors` lists each confirmed scope that could not be planned (for
+example a folder scope whose drive-relative root could not be resolved from
+Graph): a crawl skips exactly those scopes, so a non-empty list means the plan
+covers less than the connection's scopes; `agnes admin sharepoint shard-plan`
+and the admin preview print it. `mode == "inline"` (`shards`
 empty) exactly when the site would stay a single ordinary crawl: the active
 backend is DuckDB (this feature is PG-only, A3 ratchet),
 `extraction.crawler.shard_target_docs` is `0`, there is no confirmed scope

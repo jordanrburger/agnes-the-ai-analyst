@@ -9539,6 +9539,40 @@ class TestFolderScopeRootFromGraph(TestShardScopeAttribution):
         assert final["run_id"] == "er_parent1"
         assert final["status"] == "interrupted"
 
+    def test_a_fresh_trigger_after_stale_format_shards_replans_without_finalizing_an_empty_aggregate(
+        self, crawl_env, monkeypatch
+    ):
+        runs, jobs, store = self._install_env(monkeypatch)
+        connection = _connection([_drive_scope()])
+        monkeypatch.setattr("src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(connection))
+        seen = _install_graph(monkeypatch, self._handler())
+        _run(connection, monkeypatch)
+        first_jobs = list(jobs.enqueued)
+        first_parent = runs.started[0]["run_id"]
+        finalized = []
+        monkeypatch.setattr(crawler, "_finalize_site_run", lambda *a, **k: finalized.append(a))
+        calls_after_plan = len(seen)
+
+        for job in first_jobs:
+            payload = dict(job["payload_json"], plan_format_version=crawler.PLAN_FORMAT_VERSION - 1)
+            assert crawler.run_shard_crawl(payload)["mode"] == "stale_plan_format"
+            job["status"] = "done"
+
+        assert finalized == []
+        assert len(seen) == calls_after_plan
+        closed = [f for f in runs.finished if f["run_id"] == first_parent]
+        assert [f["status"] for f in closed] == ["interrupted"]
+
+        state = crawler.load_state("conn1")
+        state["shard_plan"]["plan_format_version"] = crawler.PLAN_FORMAT_VERSION - 1
+        crawler.save_state("conn1", state)
+        _run(connection, monkeypatch)
+
+        assert runs.started[-1]["run_id"] != first_parent
+        assert len(jobs.enqueued) > len(first_jobs)
+        assert len(seen) > calls_after_plan
+        assert store.get("crawl", "conn1")["shard_plan"]["plan_format_version"] == crawler.PLAN_FORMAT_VERSION
+
     def _inline_scope_env(self, monkeypatch, *, exclusion=None, zone=None):
         monkeypatch.setattr("src.repositories.use_pg", lambda: False)
         item_bodies = {

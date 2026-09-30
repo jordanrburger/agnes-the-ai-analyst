@@ -17,4 +17,8 @@
   (or before the 2026-09 remainder-scope fix) is re-planned on the next run instead of
   being reused, and a shard job queued before the upgrade ends without crawling and
   marks its run stopped; the next run re-plans by itself. The shard-plan preview lists
-  scopes it could not resolve under `scope_errors`.
+  scopes it could not resolve under `scope_errors`, and
+  `agnes admin sharepoint shard-plan` and the admin preview now print them. A shard whose
+  scope root lookup fails now shuts its worker pool down and ends as a failed shard, and a
+  permission zone whose stored path is outside the scope's root with no item id to
+  re-resolve it now skips that scope instead of silently not routing.

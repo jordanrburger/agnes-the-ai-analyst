@@ -3213,6 +3213,41 @@ class TestExtractionTrigger:
         assert r.status_code == 202, r.text
 
 
+class TestShardRerunRejectsAnUnversionedPlan:
+    def _unversioned_drive_plan(self):
+        return {
+            "shards_total": 1,
+            "shards": [
+                {
+                    "scope_id": "b!drive1",
+                    "label": "part 1/1",
+                    "expected": 10,
+                    "exclude_prefixes": [],
+                    "targets": [{"drive_id": "b!drive1", "root_item_id": "f1", "state_key": "b!drive1:f1", "path": "A"}],
+                }
+            ],
+        }
+
+    def test_a_plan_without_a_format_version_is_refused_before_anything_moves(self, monkeypatch):
+        from fastapi import HTTPException
+
+        from app.api.admin_sharepoint import ExtractionRunOptions, _trigger_shard_rerun
+        from connectors.sharepoint import crawler
+
+        calls = []
+        monkeypatch.setattr(crawler, "load_state", lambda connection_id: {"shard_plan": self._unversioned_drive_plan()})
+        monkeypatch.setattr(crawler, "_enqueue_shard_plan", lambda *a, **k: calls.append("enqueue"))
+        monkeypatch.setattr(crawler, "_clear_stale_stop_for_trigger", lambda *a, **k: calls.append("clear"))
+        monkeypatch.setattr(crawler, "claim_run_generation", lambda *a, **k: calls.append("claim"))
+
+        with pytest.raises(HTTPException) as caught:
+            _trigger_shard_rerun("conn1", {"id": "conn1"}, [1], ExtractionRunOptions(shards=[1]))
+
+        assert caught.value.status_code == 409
+        assert caught.value.detail["error"] == "stale_shard_plan"
+        assert calls == []
+
+
 class TestExtractionTriggerShardRerun:
     """``POST .../extract`` with ``{"shards": [...]}`` — re-run named
     shards from the connection's last persisted plan (2026-09-03

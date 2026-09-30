@@ -4618,6 +4618,15 @@ class TestSharePointShardPlanControl:
         assert "Split into N connections (deprecated)" in script
         assert "toggleSpSplitRow" in script
 
+    def test_the_shard_plan_preview_renders_per_scope_errors_in_both_modes(self):
+        from pathlib import Path
+
+        script = Path("app/web/static/js/admin/data_sources_page.js").read_text(encoding="utf-8")
+        render = script[script.index("function _renderShardPlan") : script.index('/* "Split this site"')]
+
+        assert render.count("scopeErrorsHtml") >= 3
+        assert "plan.scope_errors" in render
+
 
 class TestSharePointSplitControl:
     """The "Split this site" control on the SharePoint connection card (see
