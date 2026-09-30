@@ -2482,6 +2482,13 @@ MCP_TOOL_POSTURE: dict[str, str] = {
     # onto "GET /api/v1/jobs/{job_id}" above, so it reuses that route's
     # exact action per the "names a more specific action" shape.
     "agent_job_get": "agent.job_read",
+    # An agent run's generated output files (TEAG-234) — same split as the
+    # REST routes above: the list is `exempt:self` (filenames/sizes only,
+    # mirrors `GET /api/v1/jobs/{job_id}/files`'s own posture), the download
+    # is a thin HTTP self-call onto `GET /api/v1/jobs/{job_id}/files/
+    # download`, which writes the same cataloged action itself.
+    "agent_job_files": "exempt:self",
+    "agent_job_file_download": "agent.job_file_download",
     "agent_usage": "exempt:self",
     # A caller reading their OWN agents' run history / attention feed —
     # `self` for the same reason the REST siblings are (see the

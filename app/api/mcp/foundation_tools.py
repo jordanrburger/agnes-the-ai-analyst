@@ -1106,7 +1106,9 @@ GRAPH_TOOL_NAMES: frozenset[str] = frozenset(
 #: — the same shape as the fact tools above, found by the issue-#2475 audit of
 #: which groups still describe a surface their instance does not have.
 #: ``agent_job_get`` self-calls ``GET /api/v1/jobs/{job_id}`` on that same
-#: router, so it is gated exactly like its six siblings.
+#: router, so it is gated exactly like its six siblings — as are
+#: ``agent_job_files``/``agent_job_file_download`` (TEAG-234), which self-call
+#: ``GET /api/v1/jobs/{job_id}/files``/``.../download`` on the same router.
 AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
     {
         "agent_list",
@@ -1117,6 +1119,8 @@ AGENT_PROFILE_TOOL_NAMES: frozenset[str] = frozenset(
         "agent_attention",
         "agent_run_report_outcome",
         "agent_job_get",
+        "agent_job_files",
+        "agent_job_file_download",
         # Same router gate: `/api/agents/*` carries require_agent_profiles_enabled.
         "agent_builder_propose",
     }
