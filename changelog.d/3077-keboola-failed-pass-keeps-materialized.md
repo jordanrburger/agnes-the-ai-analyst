@@ -7,10 +7,6 @@
   materialize (#3077). A full pass now carries those rows over, and a pass
   that extracted nothing keeps the previous file. The failure is still
   reported: the job stays red until the table is fixed or unregistered.
-- **The filesystem-fallback is no longer recorded as an ordinary `ok` sync.**
-  The table stays `ok` in `sync_state` (its data is served), but its
-  `sync_history` row now carries status `fallback` and says why, so the
-  activity and admin sync-health counters show it instead of hiding it.
 
 ### Added
 - **Registering a Keboola `local`/`remote` table checks that the Storage table
