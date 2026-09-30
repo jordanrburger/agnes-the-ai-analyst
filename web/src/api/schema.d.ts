@@ -30780,6 +30780,8 @@ export interface components {
          * @description ``_envelope``'s shape for ``GET /api/admin/issues`` only.
          */
         IssueQueueEnvelope: {
+            /** Categorizes */
+            categorizes?: boolean | null;
             /** Count */
             count: number;
             /** Data */

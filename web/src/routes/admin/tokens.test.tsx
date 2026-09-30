@@ -93,7 +93,7 @@ function rowOf(text: string) {
   return (el.closest('tr') ?? el.closest('article')) as HTMLElement
 }
 
-function mount(overrides: Record<string, Handler> = {}) {
+function mount(overrides: Record<string, Handler> = {}, entry: string = PILOT) {
   handlers.set('GET /auth/admin/tokens', () => json(ALL))
   for (const [key, handler] of Object.entries(overrides)) handlers.set(key, handler)
   const queryClient = new QueryClient({
@@ -116,7 +116,7 @@ function mount(overrides: Record<string, Handler> = {}) {
       },
     ],
   }
-  const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [PILOT] }))
+  const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [entry] }))
   return render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
@@ -188,6 +188,13 @@ describe('AdminTokensPage', () => {
     await userEvent.type(screen.getByLabelText('Filter by owner email'), 'bob@')
     expect(screen.queryByText('CI token')).toBeNull()
     expect(screen.getByText('Almost-gone token')).toBeInTheDocument()
+  })
+
+  it('prefills the owner filter from the ?user= deep link, like the legacy page', async () => {
+    mount({}, `${PILOT}?user=bob%40example.com`)
+    await screen.findByText('Almost-gone token')
+    expect(screen.getByLabelText('Filter by owner email')).toHaveValue('bob@example.com')
+    expect(screen.queryByText('CI token')).toBeNull()
   })
 
   it('shows the no-match message when the filters exclude everything', async () => {

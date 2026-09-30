@@ -78,32 +78,35 @@
 .subs-table .submitter a { color: var(--text-secondary, #4b5563); text-decoration: none; font-size: 12px; }
 .subs-table .submitter a:hover { text-decoration: underline; color: var(--text, #111827); }
 
-.badge {
+/* Scoped to the queue table (Jinja and React both mark it `.subs-queue`):
+   the stylesheet is loaded by the SPA shell too, where a bare `.badge`,
+   `.findings` or `@keyframes pulse` would restyle every other page's. */
+.subs-queue .badge {
   display: inline-block; padding: 2px 8px; border-radius: 999px;
   font-size: 11px; font-weight: 600; text-transform: uppercase; letter-spacing: 0.3px;
 }
-.badge.pending_inline,
-.badge.pending_llm   {
+.subs-queue .badge.pending_inline,
+.subs-queue .badge.pending_llm   {
   background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink);
   /* Subtle pulse so admins scanning the queue see in-flight reviews. */
-  animation: pulse 1.6s ease-in-out infinite;
+  animation: subs-pulse 1.6s ease-in-out infinite;
 }
-@keyframes pulse {
+@keyframes subs-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.55; }
 }
-.badge.approved      { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
-.badge.overridden    { background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink); }
-.badge.blocked_inline,
-.badge.blocked_llm,
-.badge.review_error  { background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink); }
+.subs-queue .badge.approved      { background: var(--ds-accent-success-bg); color: var(--ds-accent-success-ink); }
+.subs-queue .badge.overridden    { background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink); }
+.subs-queue .badge.blocked_inline,
+.subs-queue .badge.blocked_llm,
+.subs-queue .badge.review_error  { background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink); }
 /* Never reviewed because its entity is Private — not pending, not
    rejected, so it reads as neutral rather than as work or as a fault. */
-.badge.unpublished   { background: var(--ds-surface-dim); color: var(--ds-text-secondary); }
-.badge.archived      { background: var(--ds-surface-dim); color: var(--ds-text-secondary); }
-.badge.deleted       { background: var(--ds-text-primary); color: var(--ds-text-inverse); }
+.subs-queue .badge.unpublished   { background: var(--ds-surface-dim); color: var(--ds-text-secondary); }
+.subs-queue .badge.archived      { background: var(--ds-surface-dim); color: var(--ds-text-secondary); }
+.subs-queue .badge.deleted       { background: var(--ds-text-primary); color: var(--ds-text-inverse); }
 
-.findings {
+.subs-queue .findings {
   font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 11px;
   color: var(--text-secondary, #6b7280); max-width: 540px;
   word-break: break-word; white-space: pre-wrap;
@@ -125,7 +128,7 @@
   background: var(--surface, #fff); font-size: 12px;
 }
 
-.empty {
+.subs-page .empty {
   padding: 40px 16px; text-align: center;
   color: var(--text-secondary, #6b7280); font-size: 13px;
 }

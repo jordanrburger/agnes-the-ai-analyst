@@ -14260,6 +14260,17 @@
       "IssueQueueEnvelope": {
         "description": "``_envelope``'s shape for ``GET /api/admin/issues`` only.",
         "properties": {
+          "categorizes": {
+            "anyOf": [
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Categorizes"
+          },
           "count": {
             "title": "Count",
             "type": "integer"

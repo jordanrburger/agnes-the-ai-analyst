@@ -22,9 +22,9 @@ function str(v: unknown): string | undefined {
   return typeof v === 'string' && v !== '' ? v : undefined
 }
 
-function num(v: unknown): number | undefined {
-  const n = typeof v === 'number' ? v : typeof v === 'string' ? Number(v) : NaN
-  return Number.isFinite(n) ? n : undefined
+function int(v: unknown, min: number, max = Infinity): number | undefined {
+  const n = typeof v === 'number' ? v : typeof v === 'string' && v !== '' ? Number(v) : NaN
+  return Number.isInteger(n) ? Math.min(max, Math.max(min, n)) : undefined
 }
 
 // Reads every one of the legacy GET-form's 9 fields
@@ -48,8 +48,10 @@ function validateSearch(raw: Record<string, unknown>): SubmissionsSearch {
   const name = str(raw.name)
   const version = str(raw.version)
   const sort = str(raw.sort)
-  const limit = num(raw.limit)
-  const skip = num(raw.skip)
+  // Clamped the way the API clamps them (limit 1–500, skip ≥ 0), so a
+  // hand-edited `?limit=0` cannot reach the pagination's page arithmetic.
+  const limit = int(raw.limit, 1, 500)
+  const skip = int(raw.skip, 0)
   if (status !== undefined) out.status = status
   if (submitter !== undefined) out.submitter = submitter
   if (type !== undefined) out.type = type
@@ -151,6 +153,7 @@ function StoreSubmissionsRoute() {
       body={{
         columns: submissionColumns(filters.sort, filters.order, onSort),
         rowKey: (s) => s.id,
+        tableExtraClassName: 'subs-queue',
         footer: (
           <SubmissionsPagination
             total={total}

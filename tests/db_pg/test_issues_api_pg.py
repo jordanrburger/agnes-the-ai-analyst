@@ -218,6 +218,9 @@ def test_queue_response_model_serializes_the_full_row(state_backend, seeded_app_
     resp = c.get("/api/admin/issues?status=all", headers=adm)
     assert resp.status_code == 200, resp.text
     row = next(r for r in resp.json()["data"] if r["id"] == created["id"])
+    # The instance-wide Category answer rides the envelope, so the SPA list
+    # does not have to infer it from whichever status tab it loaded.
+    assert isinstance(resp.json()["categorizes"], bool)
 
     # Every column `IssueQueueRow` declares is present — a field the model
     # dropped would silently vanish from a 200 rather than fail loudly.

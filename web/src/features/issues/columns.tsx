@@ -22,14 +22,13 @@ export function issueRef(row: IssueQueueRow): string {
 }
 
 /** `?report=<ref>` is the deep-link `issue_pages.js` reads (`REPORT_PARAM`)
-    to open its detail drawer on load. This route stays `spa: false`
-    (web/spa-routes.json), so `/admin/issues` itself is still the Jinja
-    page — there is no `/_legacy` twin, because a page only grows one once
-    it is flipped to `spa: true`. The drawer is out of scope for this list
-    page, so a title click is a plain link to that same URL rather than an
-    in-page drawer. */
+    to open its detail drawer on load. The drawer is out of scope for this
+    list page, so a title click leaves for the Jinja twin at `/_legacy` —
+    once this path flips to `spa: true`, `/admin/issues` itself is this
+    route, and a link to it would reload the list without ever opening the
+    report. */
 export function issueDetailHref(row: IssueQueueRow): string {
-  return '/admin/issues?report=' + encodeURIComponent(issueRef(row))
+  return '/_legacy/admin/issues?report=' + encodeURIComponent(issueRef(row))
 }
 
 function statusBadge(row: IssueQueueRow) {

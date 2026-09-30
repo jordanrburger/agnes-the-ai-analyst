@@ -181,6 +181,15 @@ describe('StoreSubmissionsPage', () => {
     await waitFor(() => expect(calls.some((c) => c.query.get('submitter') === null)).toBe(true))
   })
 
+  it('clamps a hand-edited limit/skip to the range the API accepts', async () => {
+    mount({}, `${PILOT}?limit=0&skip=-5`)
+    await screen.findByText('weekly-report')
+    const list = calls.filter((c) => c.path === '/api/admin/store/submissions')
+    expect(list.at(-1)?.query.get('limit')).toBe('1')
+    expect(list.at(-1)?.query.get('skip')).toBe('0')
+    expect(screen.queryByText(/NaN|Infinity/)).toBeNull()
+  })
+
   it('paginates with Prev/Next and reports "Showing X-Y of Z"', async () => {
     mount({
       'GET /api/admin/store/submissions': (req) => {

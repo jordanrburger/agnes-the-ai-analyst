@@ -249,6 +249,10 @@ class IssueQueueEnvelope(BaseModel):
     data: list[IssueQueueRow]
     count: int
     truncated: IssueQueueTruncated | None = None
+    # Whether the Category column applies on this instance at all — the same
+    # instance-wide answer the Jinja page renders from, so a client need not
+    # guess it from whichever status tab it happens to have loaded.
+    categorizes: bool | None = None
 
 
 def _err(status: int, code: str, message: str, hint: str | None = None) -> HTTPException:
@@ -1399,8 +1403,11 @@ async def list_issue_queue(
     repo: Any = Depends(_issues_repo),
 ):
     """The full queue across every reporter (admin only)."""
+    from app.web.router import _support_tracker_categorizes
+
     st, lim = _status_or_400(status), _clamp(limit)
-    return _envelope(repo.list_all(status=st, limit=lim), repo.count_all(status=st), lim)
+    envelope = _envelope(repo.list_all(status=st, limit=lim), repo.count_all(status=st), lim)
+    return {**envelope, "categorizes": _support_tracker_categorizes()}
 
 
 @router.post("/api/admin/issues/{issue_id}/resolve")

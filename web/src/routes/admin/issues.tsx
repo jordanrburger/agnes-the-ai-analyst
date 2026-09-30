@@ -46,15 +46,13 @@ function AdminIssuesRoute() {
     if (issues.error) toast('Failed to load: ' + issues.error.message, 'error')
   }, [issues.error, toast])
 
-  // The legacy page decides this instance-wide, from whether ANY report ever
-  // stored has been categorized (`_support_tracker_categorizes`, a
-  // Postgres-only fact, not a feature switch — there is no bootstrap channel
-  // for it yet). The current page load already carries the same rows this
-  // decides on, so this list page infers it from the loaded page instead of
-  // adding a new endpoint: a category on any row in view is reason enough to
-  // show the column. This can disagree with the legacy page across a status
-  // tab with no categorized rows in it — see the migration report.
-  const showCategory = (issues.data ?? []).some((r) => Boolean(r.external_category))
+  // Instance-wide, like the legacy page (`_support_tracker_categorizes`, which
+  // the list endpoint now reports) — so the column does not appear and vanish
+  // as the status tab changes. Only a server too old to report it falls back
+  // to the rows in view.
+  const rows = issues.data?.rows
+  const showCategory =
+    issues.data?.categorizes ?? (rows ?? []).some((r) => Boolean(r.external_category))
 
   return (
     <IndexPage
@@ -71,7 +69,7 @@ function AdminIssuesRoute() {
         />
       }
       query={{
-        data: issues.data,
+        data: rows,
         isPending: issues.isPending,
         isError: issues.isError,
         error: issues.error,

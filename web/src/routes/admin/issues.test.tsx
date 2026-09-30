@@ -139,13 +139,13 @@ describe('AdminIssuesPage', () => {
     await screen.findByText('TRACK-9')
   })
 
-  it('links the title to the same page with a ?report= deep link, not a drawer', async () => {
+  it("links the title to the Jinja twin's ?report= deep link, not a drawer", async () => {
     mount()
     await screen.findByText('Export button does nothing')
     const link = within(rowOf('Export button does nothing')).getByRole('link', {
       name: 'Export button does nothing',
     })
-    expect(link).toHaveAttribute('href', '/admin/issues?report=%2342')
+    expect(link).toHaveAttribute('href', '/_legacy/admin/issues?report=%2342')
   })
 
   it('shows the empty-tab message for a status with no rows', async () => {
@@ -153,7 +153,23 @@ describe('AdminIssuesPage', () => {
     await screen.findByText('No reports.')
   })
 
-  it('shows a Category column only once a loaded row carries one', async () => {
+  it('shows the Category column on every tab when the server says the instance categorizes', async () => {
+    mount({
+      'GET /api/admin/issues': () => json({ data: [OPEN_ONE], count: 1, categorizes: true }),
+    })
+    await screen.findByText('Export button does nothing')
+    expect(screen.getByRole('columnheader', { name: 'Category' })).toBeInTheDocument()
+  })
+
+  it('hides the Category column when the server says the instance does not categorize', async () => {
+    mount({
+      'GET /api/admin/issues': () => json({ data: [RESOLVED_ONE], count: 1, categorizes: false }),
+    })
+    await screen.findByText('Dashboard is slow')
+    expect(screen.queryByRole('columnheader', { name: 'Category' })).toBeNull()
+  })
+
+  it('falls back to the loaded rows when the server does not report categorizes', async () => {
     mount()
     await screen.findByText('Export button does nothing')
     expect(screen.queryByRole('columnheader', { name: 'Category' })).toBeNull()

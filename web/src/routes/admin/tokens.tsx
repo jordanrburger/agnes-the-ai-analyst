@@ -29,7 +29,14 @@ const SUBTITLE =
 
 const QUERY_KEY = ['admin-tokens'] as const
 
+// `?user=<email>` is the legacy page's only deep link — the People page
+// links each user's "Tokens" to it — and it prefills the owner filter.
+function validateSearch(raw: Record<string, unknown>): { user?: string } {
+  return typeof raw.user === 'string' && raw.user !== '' ? { user: raw.user } : {}
+}
+
 export const Route = createFileRoute('/admin/tokens')({
+  validateSearch,
   component: AdminTokensRoute,
 })
 
@@ -40,7 +47,8 @@ function AdminTokensRoute() {
   const { toasts, toast } = useToasts()
   const [status, setStatus] = useState<TokenStatusFilter>('all')
   const [sort, setSort] = useState<TokenSort>({ key: 'created_at', dir: 'desc' })
-  const [owner, setOwner] = useState('')
+  const { user } = Route.useSearch()
+  const [owner, setOwner] = useState(user ?? '')
   const [revoking, setRevoking] = useState<AdminToken | null>(null)
   // One entry per write in flight, so revoking one row does not disable
   // another's button (see mcp-sources.tsx for the same reasoning).
