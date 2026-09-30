@@ -688,33 +688,3 @@ def test_two_concurrent_first_writes_cannot_mix_two_tables_data(pg_engine, monke
     assert state["hash"] == "live"
     assert state["rows"] == 5
     assert len(repo.get_sync_history("sales")) == 1
-
-
-def test_update_sync_history_can_differ_from_state(sync_repo):
-    """#3077: the filesystem-fallback publish leaves the table healthy in
-    ``sync_state`` (its parquet really is served) but must not read as a plain
-    ``ok`` sync in the history the audit is built from."""
-    repo, _, _ = sync_repo
-    repo.update_sync(
-        table_id="mat.fb",
-        rows=5,
-        file_size_bytes=50,
-        hash="d" * 32,
-        bump_last_sync=False,
-        history_status="fallback",
-        history_error="_meta row missing; master view built from parquet",
-    )
-
-    state = repo.get_table_state("mat.fb")
-    assert state["status"] == "ok"
-    assert not state.get("error")
-    hist = repo.get_sync_history("mat.fb")
-    assert [h["status"] for h in hist] == ["fallback"]
-    assert "_meta row missing" in hist[0]["error"]
-
-
-def test_update_sync_history_defaults_to_state(sync_repo):
-    repo, _, _ = sync_repo
-    repo.update_sync(table_id="mat.plain", rows=1, file_size_bytes=10, hash="e" * 32)
-    hist = repo.get_sync_history("mat.plain")
-    assert [h["status"] for h in hist] == ["ok"]

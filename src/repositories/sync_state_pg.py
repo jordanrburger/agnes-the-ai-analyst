@@ -164,8 +164,6 @@ class SyncStatePgRepository:
         bump_last_sync: bool = True,
         parts: Optional[List[Dict[str, Any]]] = None,
         key_kind: Optional[str] = None,
-        history_status: Optional[str] = None,
-        history_error: Optional[str] = None,
     ) -> None:
         """Upsert the row's sync bookkeeping.
 
@@ -258,8 +256,8 @@ class SyncStatePgRepository:
                     "now": now or datetime.now(timezone.utc),
                     "rows": rows,
                     "dms": duration_ms,
-                    "status": history_status or status,
-                    "error": history_error if history_status else error,
+                    "status": status,
+                    "error": error,
                 },
             )
 

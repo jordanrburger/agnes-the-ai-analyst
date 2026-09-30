@@ -2241,11 +2241,6 @@ class SyncOrchestrator:
                 hash=h.hexdigest(),
                 bump_last_sync=not is_materialized,
                 key_kind=sync_kind,
-                # #3077: the table is served and stays `ok` in sync_state, but
-                # this publish happened BECAUSE `_meta` was missing. Recording
-                # it as a plain `ok` sync in the history hid an 8-day wipe.
-                history_status="fallback",
-                history_error="_meta row missing; master view built from parquet by the filesystem-fallback",
             )
         except Exception as e:
             logger.warning(

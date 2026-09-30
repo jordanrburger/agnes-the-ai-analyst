@@ -150,16 +150,6 @@ def test_fallback_publish_preserves_materialized_schedule_gate(system_db_path, t
     assert after["rows"] == 1, "the publish itself must still be recorded (rows from the view)"
     assert len(after["hash"] or "") == 32, "content MD5 recorded so `agnes pull` verifies"
 
-    # #3077: served and healthy in sync_state, but the audit trail must show
-    # that this publish was the fallback, not an ordinary ok sync.
-    conn = duckdb.connect(str(system_db_path))
-    try:
-        history = SyncStateRepository(conn).get_sync_history("orders_daily_econ")
-    finally:
-        conn.close()
-    assert history[0]["status"] == "fallback"
-    assert "_meta" in (history[0]["error"] or "")
-
 
 def test_rebuild_still_bumps_local_rows(system_db_path, tmp_path):
     """Regression guard: local-mode rows keep the existing bookkeeping."""
