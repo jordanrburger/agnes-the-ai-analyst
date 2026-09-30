@@ -1663,6 +1663,7 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.stack_views --
     "GET /api/data-packages/{slug}": "exempt:ui_support",
     "GET /api/memory/domains/{slug}": "exempt:ui_support",
+    "GET /api/memory/overview": "exempt:ui_support",
     # -- app.api.store --
     "GET /api/store/bundle.zip": "store.bundle_download",
     "GET /api/store/categories": "exempt:ui_support",

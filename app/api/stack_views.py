@@ -14,7 +14,7 @@ Section 9.2 of the design spec.
 from __future__ import annotations
 
 import logging
-from typing import List, Optional
+from typing import List, Literal, Optional
 
 import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query
@@ -22,7 +22,9 @@ from pydantic import BaseModel
 
 from app.auth.access import can_access, is_user_admin
 from app.auth.dependencies import _get_db, get_current_user
+from app.instance_config import get_stack_auto_membership
 from app.resource_types import ResourceType
+from app.services.stack_resolver import StackResolver
 from src.repositories import (
     data_packages_repo,
     knowledge_repo,
@@ -243,3 +245,120 @@ async def view_memory_domain(
     if payload is None:
         raise HTTPException(status_code=404, detail="memory_domain_not_found")
     return payload
+
+
+class MemoryOverviewEntry(BaseModel):
+    id: str
+    slug: str
+    name: Optional[str] = None
+    description: Optional[str] = None
+    icon: Optional[str] = None
+    color: Optional[str] = None
+    status: Optional[str] = None
+    requirement: Literal["available", "required"]
+    in_stack: bool
+    in_stack_is_local: bool
+    items_count: int
+    required_count: int
+
+
+class MemoryOverviewResponse(BaseModel):
+    entries: List[MemoryOverviewEntry]
+    stack_entries: List[MemoryOverviewEntry]
+    pending_review_count: int
+
+
+def memory_overview_payload(user: dict, conn) -> dict:
+    """The corporate-memory Browse/Yours overview, as raw facts.
+
+    Reapplies the same rules `app.web.router.corporate_memory` renders —
+    hide empty non-required domains, required-first sort, addable-only
+    Browse under auto-membership, admin-only pending count — for a second
+    reader (the `/corporate-memory` SPA page, issue #3132). Not shared
+    code with that route: the route additionally decorates each entry for
+    the `_stack_card` macro (meta text, footer copy, drilldown href) that
+    this JSON response has no use for.
+    """
+    resolver = StackResolver(conn)
+    domains_repo = memory_domains_repo()
+    knowledge = knowledge_repo()
+
+    dom_meta: dict[str, dict] = {}
+    for d in domains_repo.list(limit=10000):
+        summaries = domains_repo.list_items_of_domain(d["id"], limit=10000)
+        required = sum(1 for s in summaries if s.get("is_required"))
+        dom_meta[d["id"]] = {
+            "items_count": len(summaries),
+            "required_count": required,
+            "slug": d["slug"],
+        }
+
+    is_admin_view = is_user_admin(user["id"], conn)
+    auto_membership = get_stack_auto_membership()
+    if is_admin_view and not auto_membership:
+        browse_entries = resolver.browse_admin(user["id"], ResourceType.MEMORY_DOMAIN)
+    else:
+        browse_entries = resolver.browse(user["id"], ResourceType.MEMORY_DOMAIN)
+    stack_entries = resolver.stack(user["id"], ResourceType.MEMORY_DOMAIN)
+
+    def _req_first_key(e):
+        return (0 if e.requirement == "required" else 1, e.name or "")
+
+    browse_entries = sorted(browse_entries, key=_req_first_key)
+    if auto_membership:
+        stack_entries = sorted(stack_entries, key=_req_first_key)
+
+    addable_entries = [e for e in browse_entries if not e.in_stack] if auto_membership else browse_entries
+
+    def _has_content(e) -> bool:
+        meta = dom_meta.get(e.id, {})
+        return meta.get("items_count", 0) > 0 or e.requirement == "required"
+
+    def _adapt(e) -> dict:
+        meta = dom_meta.get(e.id, {})
+        return {
+            "id": e.id,
+            "slug": meta.get("slug") or e.id,
+            "name": e.name,
+            "description": e.description,
+            "icon": e.icon,
+            "color": e.color,
+            "status": getattr(e, "status", None) or "prod",
+            "requirement": e.requirement,
+            "in_stack": getattr(e, "materialized", False),
+            "in_stack_is_local": auto_membership,
+            "items_count": meta.get("items_count", 0),
+            "required_count": meta.get("required_count", 0),
+        }
+
+    entries = [_adapt(e) for e in addable_entries if _has_content(e)]
+    stack_entries_adapted = [_adapt(e) for e in stack_entries if _has_content(e)]
+
+    pending_count = 0
+    if is_admin_view:
+        try:
+            pending_count = knowledge.count_items(statuses=["pending"])
+        except Exception:
+            pending_count = 0
+
+    return {
+        "entries": entries,
+        "stack_entries": stack_entries_adapted,
+        "pending_review_count": pending_count,
+    }
+
+
+@router.get("/api/memory/overview", response_model=MemoryOverviewResponse)
+async def memory_overview(
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """Browse/Yours memory-domain overview behind the `/corporate-memory`
+    SPA page (issue #3132): the same domain lists and admin pending-review
+    count the Jinja page computes, as JSON.
+
+    Scoped per caller by `StackResolver` (group grants only, admin
+    god-mode inside it) — the only gate is authentication, same as
+    `GET /api/stack`.
+    """
+    return memory_overview_payload(user, conn)

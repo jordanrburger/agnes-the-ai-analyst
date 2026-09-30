@@ -15,7 +15,7 @@ import pytest
 from app.api.memory import DismissResponse, MemoryStatsResponse, VoteCountsResponse
 from app.api.memory_domain_suggestions import SuggestionCreatedResponse
 from app.api.stack import StackItemsResponse, SubscribeResponse
-from app.api.stack_views import MemoryDomainDetailResponse
+from app.api.stack_views import MemoryDomainDetailResponse, MemoryOverviewResponse
 from src.db import get_system_db
 
 
@@ -185,6 +185,43 @@ class TestVoteAndDismissTyping:
         body = resp.json()
         assert body == {"id": item_id, "dismissed": True}
         assert DismissResponse.model_validate(body).model_dump(mode="json") == body
+
+
+class TestMemoryOverviewTyping:
+    def test_shape_matches_model(self, seeded_app):
+        gid = _create_group_with_analyst("TypeOverviewG")
+        did = _create_domain("type-overview-dom")
+        _grant(gid, "memory_domain", did)
+        item_id = "type-overview-item"
+        _create_item(item_id)
+        from src.repositories import memory_domains_repo
+
+        memory_domains_repo().add_item(did, item_id, added_by="test")
+        resp = seeded_app["client"].get(
+            "/api/memory/overview", headers=_auth(seeded_app["analyst_token"])
+        )
+        assert resp.status_code == 200
+        body = resp.json()
+        assert set(body.keys()) == {"entries", "stack_entries", "pending_review_count"}
+        row = next(e for e in body["stack_entries"] if e["id"] == did)
+        assert set(row.keys()) == {
+            "id",
+            "slug",
+            "name",
+            "description",
+            "icon",
+            "color",
+            "status",
+            "requirement",
+            "in_stack",
+            "in_stack_is_local",
+            "items_count",
+            "required_count",
+        }
+        assert row["slug"] == "type-overview-dom"
+        assert row["items_count"] == 1
+        validated = MemoryOverviewResponse.model_validate(body)
+        assert validated.model_dump(mode="json") == body
 
 
 class TestMemoryDomainSuggestionTyping:

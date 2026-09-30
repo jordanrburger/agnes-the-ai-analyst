@@ -16826,6 +16826,137 @@
         "title": "MemoryDomainItemSummary",
         "type": "object"
       },
+      "MemoryOverviewEntry": {
+        "properties": {
+          "color": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Color"
+          },
+          "description": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Description"
+          },
+          "icon": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Icon"
+          },
+          "id": {
+            "title": "Id",
+            "type": "string"
+          },
+          "in_stack": {
+            "title": "In Stack",
+            "type": "boolean"
+          },
+          "in_stack_is_local": {
+            "title": "In Stack Is Local",
+            "type": "boolean"
+          },
+          "items_count": {
+            "title": "Items Count",
+            "type": "integer"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Name"
+          },
+          "required_count": {
+            "title": "Required Count",
+            "type": "integer"
+          },
+          "requirement": {
+            "enum": [
+              "available",
+              "required"
+            ],
+            "title": "Requirement",
+            "type": "string"
+          },
+          "slug": {
+            "title": "Slug",
+            "type": "string"
+          },
+          "status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Status"
+          }
+        },
+        "required": [
+          "id",
+          "slug",
+          "requirement",
+          "in_stack",
+          "in_stack_is_local",
+          "items_count",
+          "required_count"
+        ],
+        "title": "MemoryOverviewEntry",
+        "type": "object"
+      },
+      "MemoryOverviewResponse": {
+        "properties": {
+          "entries": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryOverviewEntry"
+            },
+            "title": "Entries",
+            "type": "array"
+          },
+          "pending_review_count": {
+            "title": "Pending Review Count",
+            "type": "integer"
+          },
+          "stack_entries": {
+            "items": {
+              "$ref": "#/components/schemas/MemoryOverviewEntry"
+            },
+            "title": "Stack Entries",
+            "type": "array"
+          }
+        },
+        "required": [
+          "entries",
+          "stack_entries",
+          "pending_review_count"
+        ],
+        "title": "MemoryOverviewResponse",
+        "type": "object"
+      },
       "MemoryStatsResponse": {
         "properties": {
           "by_audience": {
@@ -80730,6 +80861,62 @@
         "summary": "Get My Votes",
         "tags": [
           "memory"
+        ]
+      }
+    },
+    "/api/memory/overview": {
+      "get": {
+        "description": "Browse/Yours memory-domain overview behind the `/corporate-memory`\nSPA page (issue #3132): the same domain lists and admin pending-review\ncount the Jinja page computes, as JSON.\n\nScoped per caller by `StackResolver` (group grants only, admin\ngod-mode inside it) \u2014 the only gate is authentication, same as\n`GET /api/stack`.",
+        "operationId": "memory_overview_api_memory_overview_get",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MemoryOverviewResponse"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Memory Overview",
+        "tags": [
+          "stack-views"
         ]
       }
     },
