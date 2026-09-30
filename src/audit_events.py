@@ -2194,6 +2194,16 @@ CATALOG: dict[str, AuditEvent] = {
         "read",
         "The OTLP trace collector's auth headers' presence was read (never a value).",
     ),
+    "observability.otlp_test": AuditEvent(
+        "observability.otlp_test",
+        "mutation",
+        "An admin sent one synthetic span to the configured OTLP trace collector (an outbound request).",
+    ),
+    "observability.otlp_status.read": AuditEvent(
+        "observability.otlp_status.read",
+        "read",
+        "An admin read the OTLP trace export status (collector host, header presence, content-export policy).",
+    ),
 }
 
 
