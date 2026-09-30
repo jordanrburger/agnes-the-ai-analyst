@@ -16,11 +16,14 @@ knowledge-graph industry's vocabulary rather than invent names of our own.
 This reverses the reasoning in
 [`2026-09-22-fact-graph-vocabulary-alignment.md`](../superpowers/specs/2026-09-22-fact-graph-vocabulary-alignment.md)
 §2.1, which ruled out "entity" because the Store already used it. That
-collision is between internal names only. The Store's `store_entities`
-table and `/api/store/entities` routes are code, and users are told about
-**Store Items**. So in the domain language the Store gives up the word:
-its thing is a Store Item, and "entity" is on that term's avoid list.
-Renaming the Store's code identifiers is not required.
+collision is mostly between internal names. The Store's `store_entities`
+table and `/api/store/entities` routes are code, and the user documentation
+already calls these things "items". So in the domain language the Store gives
+up the word: its thing is a Store Item, and "entity" is on that term's avoid
+list. When this decision was made, a few user-facing strings still said
+"entity": the upload page, `agnes store` help text and several MCP tool
+descriptions. Renaming those is the rollout of this decision, not a
+precondition for it. Renaming the Store's code identifiers is not required.
 
 ## Considered Options
 
@@ -39,7 +42,8 @@ Renaming the Store's code identifiers is not required.
 - The Knowledge Graph's user-facing text says Entity and Relationship.
   Text about traversal says Node and Edge. "Node type" and "edge type" are
   avoided in favour of Entity Type and Relationship Type.
-- The few user-visible Store strings that say "entity" change to "item".
+- The user-visible Store strings that say "entity" (upload page, CLI help,
+  MCP tool descriptions) change to "item".
 - **Fact** is freed for its industry meaning: something the graph asserts
   to a caller because at least one readable Claim supports it. It must
   not name a Node, a table or the extraction stage again.

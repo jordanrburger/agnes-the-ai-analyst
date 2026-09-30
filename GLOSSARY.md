@@ -128,11 +128,11 @@ One delivery of Claims from a Claim Producer to Graph Ingest, with its own repor
 _Avoid_: Ingest run, run
 
 **Deferred Claim**:
-A Claim Graph Ingest holds back because its Document is not ready yet, to be sent again later.
+A Claim Graph Ingest holds back because its Document is known but not yet ready to check the Quote against; the Claim Producer sends it again later.
 _Avoid_: Pending claim
 
 **Rejected Claim**:
-A Claim Graph Ingest refuses, because its Document is unknown or its Quote is not found verbatim in it.
+A Claim Graph Ingest refuses for good, because its Document is unknown or its Quote is not found verbatim in it. Unlike a Deferred Claim, sending it again does not help.
 _Avoid_: Rejected fact
 
 ## Collections
