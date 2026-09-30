@@ -153,7 +153,9 @@ the merge queue:
 | Step | Who |
 |---|---|
 | Fold `changelog.d/` fragments, bump `pyproject.toml` + `server.json`, open the cut PR | `daily-cut.yml`, 05:00 UTC |
-| Approve it against the commit verified, and start its parked CI run | `release-cut-approve.yml`, once `RELEASE_CUT_APPROVE_TOKEN` exists — a human until then |
+| Start its parked CI run | `release-cut-approve.yml`, once `RELEASE_CUT_APPROVE_TOKEN` exists — a human until then |
+| Decide go / no-go from the release regression on the test instance | **a person** — labels the cut PR `rc-decision: go` or `rc-decision: no-go` |
+| Approve it against the commit verified | `release-cut-approve.yml`, only while the PR carries exactly `rc-decision: go` |
 | Queue it | **a person** — `gh pr merge <N> --merge` once its checks are green and the approval names the current head |
 | Merge it | the merge queue, once the required checks pass on `main` + the cut |
 | Tag `vX.Y.Z`, create the GitHub Release, publish `server.json` to the MCP registry | `tag-release.yml`, fired by the version bump landing on `main` |
@@ -181,6 +183,17 @@ read the tags, pause while a newer release claims the badge, and resume with a
 stale answer. The global question re-reads immediately before it writes, so it
 cannot go stale; every release is created as not-latest and that job assigns
 the badge.
+
+**The approval waits for a person's release decision.** Before the cut is approved, the
+release regression runs against the release candidate on the test instance
+(`tests/remote/`, run by the fleet after the candidate is deployed; the manual
+exploratory pass is the `agnes-rc-regression` skill). A red regression run is
+information, not a block: the release owner reads it and labels the cut PR
+`rc-decision: go` or `rc-decision: no-go`. `release-cut-approve.yml` approves only
+a cut that carries exactly `rc-decision: go`, withdraws its approval when that
+label is removed or joined by another `rc-decision:` label, and keeps starting
+the parked CI run either way, so the checks are green by the time the decision
+is made.
 
 **The approval is automatic too, once a bot credential exists.**
 `release-cut-approve.yml` approves the cut, and what makes that safe is that
