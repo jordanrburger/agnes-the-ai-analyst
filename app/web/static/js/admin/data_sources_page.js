@@ -637,8 +637,6 @@ function _sharepointIdentityLine(config) {
     // (acl_sync.py). Splitting on " / " alone therefore left the bare-"/"
     // paths whole, so every path counted as its own site and a connection
     // with ONE site could read "388 scopes · 388 sites" on the card.
-    // Splitting on "/" and trimming handles both. This is a display label
-    // only; the server never derives a drive path from `display_path`.
     const sites = new Set(scopes.map((s) => String((s && s.display_path) || "").split("/")[0].trim()).filter(Boolean));
     const siteLabel = sites.size === 1 ? [...sites][0] : `${sites.size} sites`;
     bits.push(`${scopes.length} scope${scopes.length === 1 ? "" : "s"} · ${_esc(siteLabel)}`);

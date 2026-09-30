@@ -9603,6 +9603,16 @@ class TestFolderScopeRootFromGraph(TestShardScopeAttribution):
         assert routed["graph:zoned"] == "zonecol1"
         assert routed["graph:plain"] == "col1"
 
+    def test_a_zone_outside_the_resolved_root_without_an_item_id_skips_the_scope(self, crawl_env, monkeypatch):
+        zone = _zone(zone_item_id=None, parent_scope_id=self.SCOPE_ID, drive_id="b!drive1", rel_path="Zone")
+        _seen, connection = self._inline_scope_env(monkeypatch, zone=zone)
+
+        report = _run(connection, monkeypatch)
+
+        assert [e["scope"] for e in report["scope_errors"]] == [self.SCOPE_ID]
+        assert "zone" in report["scope_errors"][0]["error"]
+        assert FakeIngestor.instances[-1].ingested == []
+
 
 class TestShardPlanPreview(TestAutoParallelCrawlPlanner):
     """``connectors.sharepoint.crawler.preview_shard_plan`` — the read-only
@@ -9769,6 +9779,59 @@ class TestShardStopBeforeClaim:
         assert final["report"]["interrupted_reason"] == "stopped"
         # The shard still counts as finished for the parent's own tally,
         # even though the job itself re-raises and fails.
+        assert runs.shards["er_parent1"]["shards_done"] == 1
+
+    def test_a_failed_root_lookup_shuts_the_pool_down_and_closes_the_shard(self, crawl_env, monkeypatch):
+        monkeypatch.setattr("src.repositories.use_pg", lambda: False)
+        _install_fake_state_store(monkeypatch, FakeStateStore())
+        runs = _install_runs_repo(monkeypatch)
+        runs.shards["er_parent1"] = {"shards_done": 0, "shards_total": 1}
+        scope = _drive_scope(
+            source_scope_id="FOLDER1",
+            drive_id="b!drive1",
+            display_path="Client",
+            excluded_subtrees=[{"item_id": "EXCL", "path": "x", "rel_path": "Restricted", "kind": "folder"}],
+        )
+        monkeypatch.setattr(
+            "src.repositories.source_connections_repo", lambda: FakeSourceConnectionsRepo(_connection([scope]))
+        )
+        events: List[str] = []
+
+        class SpyPool:
+            def __init__(self, *args: Any, **kwargs: Any) -> None:
+                pass
+
+            def start(self) -> None:
+                events.append("start")
+
+            def shutdown(self) -> None:
+                events.append("shutdown")
+
+        monkeypatch.setattr(crawler, "_ConvertProcessPool", SpyPool)
+        _install_graph(monkeypatch, lambda request: httpx.Response(404, json={"error": {"code": "itemNotFound"}}))
+        payload = {
+            "connection_id": "conn1",
+            "parent_run_id": "er_parent1",
+            "plan_format_version": crawler.PLAN_FORMAT_VERSION,
+            "shard_index": 1,
+            "shard": {
+                "scope_id": "FOLDER1",
+                "label": "A",
+                "expected": 1,
+                "exclude_prefixes": [],
+                "targets": [
+                    {"drive_id": "b!drive1", "root_item_id": "FOLDER1", "state_key": "b!drive1:FOLDER1", "path": "A"}
+                ],
+            },
+        }
+
+        with pytest.raises(crawler.CrawlError):
+            crawler.run_shard_crawl(payload)
+
+        assert events == ["start", "shutdown"]
+        shard_row = next(f for f in runs.finished if f["run_id"] != "er_parent1")
+        assert shard_row["status"] == "failed"
+        assert "could not resolve the drive-relative root" in shard_row["error"]
         assert runs.shards["er_parent1"]["shards_done"] == 1
 
 

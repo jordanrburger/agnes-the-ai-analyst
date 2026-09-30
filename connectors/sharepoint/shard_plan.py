@@ -131,7 +131,7 @@ def _join_path(prefix: str, name: str) -> str:
     whole-drive target) joined onto ``name`` (a path already computed
     relative to THAT root). This is what makes a FOLDER-scoped target's
     ``exclude_prefixes`` land as the SAME full drive-relative path
-    ``connectors.sharepoint.crawler._drive_relative_path`` computes for the
+    ``connectors.sharepoint.drive_paths.drive_relative_path`` computes for the
     same item at crawl time — without it, a folder scope's own packed
     child names (e.g. ``"Contracts"``) would never match the drive-relative
     paths (``"HR/Contracts/..."``) the remainder's item-level exclusion

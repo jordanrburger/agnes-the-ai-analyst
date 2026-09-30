@@ -953,9 +953,9 @@ class TestScopeRootFromGraph:
     @pytest.mark.parametrize(
         "display_path, graph_root",
         [
-            ("Acme/Client", "Acme/Client"),  # bulk-add style: drive-relative
-            ("Client", "Client"),  # split style: bare top-level folder name
-            ("Site/Documents/Acme/Client", "Acme/Client"),  # wizard breadcrumb
+            pytest.param("Acme/Client", "Acme/Client", id="bulk-add-drive-relative"),
+            pytest.param("Client", "Client", id="split-bare-folder-name"),
+            pytest.param("Site/Documents/Acme/Client", "Acme/Client", id="wizard-breadcrumb"),
         ],
     )
     def test_exclusions_and_zones_are_rooted_at_the_graph_path(

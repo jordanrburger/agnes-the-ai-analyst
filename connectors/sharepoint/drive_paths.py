@@ -27,3 +27,14 @@ def scope_kind(source_scope_id: str) -> str:
     if source_scope_id.startswith("b!"):
         return "drive"
     return "folder"
+
+
+ITEM_REL_PATH_SELECT = "id,name,parentReference"
+
+
+def item_rel_path_endpoint(drive_id: str, item_id: str) -> str:
+    return f"/drives/{drive_id}/items/{item_id}"
+
+
+def item_rel_path_from_body(body: dict[str, Any]) -> str:
+    return drive_relative_path(body.get("parentReference") or {}, str(body.get("name") or ""))

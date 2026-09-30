@@ -110,7 +110,15 @@ import httpx
 
 from connectors.sharepoint import graph_client
 from connectors.sharepoint.acl_sync import active_zone_rows
-from connectors.sharepoint.drive_paths import drive_relative_path, nested_under, scope_kind, under_prefix
+from connectors.sharepoint.drive_paths import (
+    ITEM_REL_PATH_SELECT,
+    drive_relative_path,
+    item_rel_path_endpoint,
+    item_rel_path_from_body,
+    nested_under,
+    scope_kind,
+    under_prefix,
+)
 from connectors.sharepoint.graph_client import GRAPH_BASE, SharePointGraphError
 from connectors.sharepoint.settings import SharePointSettingsError, resolve_sharepoint_settings
 from connectors.sharepoint.shard_plan import (
@@ -736,9 +744,7 @@ def request_stop(connection_id: str, *, job_id: Optional[str] = None) -> str:
     from src.repositories import source_connections_repo
 
     stamp = datetime.now(timezone.utc).isoformat()
-    source_connections_repo().merge_extraction(
-        connection_id, {STOP_REQUESTED_AT_KEY: stamp, STOP_JOB_ID_KEY: job_id}
-    )
+    source_connections_repo().merge_extraction(connection_id, {STOP_REQUESTED_AT_KEY: stamp, STOP_JOB_ID_KEY: job_id})
     return stamp
 
 
@@ -2998,8 +3004,10 @@ class DriveTarget:
 
 
 async def _item_rel_path(transport: GraphTransport, drive_id: str, item_id: str) -> str:
-    body = await transport.get_json(f"{GRAPH_BASE}/drives/{drive_id}/items/{item_id}?$select=id,name,parentReference")
-    return drive_relative_path(body.get("parentReference") or {}, str(body.get("name") or ""))
+    body = await transport.get_json(
+        f"{GRAPH_BASE}{item_rel_path_endpoint(drive_id, item_id)}?$select={ITEM_REL_PATH_SELECT}"
+    )
+    return item_rel_path_from_body(body)
 
 
 async def _scope_rel_root(transport: GraphTransport, scope: Dict[str, Any]) -> str:
@@ -3368,7 +3376,12 @@ async def _zone_routes_for_scope(
             continue
         if scope_root is None:
             scope_root = await _scope_rel_root(transport, scope)
-        if scope_root and not nested_under(str(rel_path), scope_root) and zone.get("zone_item_id"):
+        if scope_root and not nested_under(str(rel_path), scope_root):
+            if not zone.get("zone_item_id"):
+                raise CrawlError(
+                    f"zone {zone.get('name') or zone.get('zone_item_id')!r} of scope {source_scope_id!r} has a stored "
+                    f"path outside the scope's resolved root and no item id to re-resolve it from"
+                )
             rel_path = await _item_rel_path(transport, str(drive_id), str(zone["zone_item_id"]))
         by_drive.setdefault(str(drive_id), []).append((str(rel_path), str(collection_id)))
     for routes in by_drive.values():
@@ -4737,9 +4750,7 @@ class _PreparedDocument:
     image_count: int = 0
 
 
-def anonymize_path_prefix(
-    rel_path: str, *, key: bytes, detector: Any, cache: Optional[Dict[str, str]] = None
-) -> str:
+def anonymize_path_prefix(rel_path: str, *, key: bytes, detector: Any, cache: Optional[Dict[str, str]] = None) -> str:
     """Per-segment anonymization of a drive-relative FOLDER path — the folder
     half of :func:`_anonymize_identity`, factored out because a SECOND caller
     needs exactly it.
@@ -8616,24 +8627,6 @@ async def _run_shard_crawl_async(
     transport = GraphTransport(auth, stats)
     ingestor = _Ingestor()
 
-    base_exclusions = await _excluded_path_prefixes(transport, scope)
-    exclusions = _exclusion_index_with_extra_prefixes(base_exclusions, shard.get("exclude_prefixes") or ())
-
-    # Read-only seed from the CONNECTION-level `crawl` row — see
-    # `_ScopeContext.legacy_ctags`'s own docstring. Never the row this
-    # shard writes to.
-    legacy_ctags: Dict[str, str] = dict(load_state(connection_id).get("ctags") or {})
-
-    ctx = _ScopeContext(
-        source_scope_id=scope_id,
-        collection_id=str(scope["collection_id"]),
-        anonymize=bool(scope.get("anonymize")),
-        exclusions=exclusions,
-        zone_routes_by_drive=await _zone_routes_for_scope(transport, connection, scope),
-        min_modified=min_modified,
-        legacy_ctags=legacy_ctags,
-    )
-
     targets = [
         DriveTarget(
             drive_id=str(t["drive_id"]),
@@ -8657,6 +8650,20 @@ async def _run_shard_crawl_async(
     scope_errors: List[Dict[str, Any]] = []
     try:
         try:
+            base_exclusions = await _excluded_path_prefixes(transport, scope)
+            exclusions = _exclusion_index_with_extra_prefixes(base_exclusions, shard.get("exclude_prefixes") or ())
+            legacy_ctags: Dict[str, str] = dict(load_state(connection_id).get("ctags") or {})
+            zone_routes_by_drive = await _zone_routes_for_scope(transport, connection, scope)
+            ctx = _ScopeContext(
+                source_scope_id=scope_id,
+                collection_id=str(scope["collection_id"]),
+                anonymize=bool(scope.get("anonymize")),
+                exclusions=exclusions,
+                zone_routes_by_drive=zone_routes_by_drive,
+                min_modified=min_modified,
+                legacy_ctags=legacy_ctags,
+            )
+
             await _crawl_targets(
                 connection_id,
                 targets_by_scope=[(ctx, targets)],

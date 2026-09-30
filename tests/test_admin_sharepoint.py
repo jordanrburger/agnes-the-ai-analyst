@@ -3361,7 +3361,7 @@ class TestExtractionTriggerShardRerun:
         remainder still pointing at the drive root, so running it by index
         would crawl the whole drive instead of that folder's leftovers.
 
-        The scope id carries the kind structurally (`_scope_kind`): "f!..."
+        The scope id carries the kind structurally (`drive_paths.scope_kind`): "f!..."
         has no comma and no "b!" prefix, so it is a folder — unlike the
         "b!drive1" used by the sibling tests, whose remainder legitimately
         has `root_item_id=None` too and must keep working. That negative

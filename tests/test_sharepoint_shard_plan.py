@@ -156,7 +156,7 @@ class TestPlanShardsFolderScopeRemainder:
         ]
         # exclude_prefixes must be FULL drive-relative paths (joined with
         # root_path) — a bare "A"/"B" would never match the drive-relative
-        # path `_drive_relative_path` computes for an item under "HR" at
+        # path `drive_relative_path` computes for an item under "HR" at
         # crawl time, and the remainder would silently re-walk its own
         # already-packed siblings.
         assert remainder["exclude_prefixes"] == ["HR/A", "HR/B"]

@@ -38,7 +38,7 @@ from cryptography import x509
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.serialization import load_pem_private_key
 
-from connectors.sharepoint.drive_paths import drive_relative_path
+from connectors.sharepoint.drive_paths import ITEM_REL_PATH_SELECT, item_rel_path_endpoint, item_rel_path_from_body
 
 logger = logging.getLogger(__name__)
 
@@ -656,9 +656,9 @@ async def get_item_by_path(access_token: str, drive_id: str, item_path: str) -> 
 
 async def get_item_rel_path(access_token: str, drive_id: str, item_id: str) -> str:
     body = await _graph_get(
-        access_token, f"/drives/{drive_id}/items/{item_id}", params={"$select": "id,name,parentReference"}
+        access_token, item_rel_path_endpoint(drive_id, item_id), params={"$select": ITEM_REL_PATH_SELECT}
     )
-    return drive_relative_path(body.get("parentReference") or {}, str(body.get("name") or ""))
+    return item_rel_path_from_body(body)
 
 
 async def _list_children(access_token: str, drive_id: str, item_id: Optional[str]) -> List[Dict[str, Any]]:
