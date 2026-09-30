@@ -259,9 +259,6 @@ console.log(JSON.stringify({ state, under, twoOver: { two, count: P.count(), lab
 
 
 def test_a_listed_chip_keeps_its_reader_url_for_the_dock_but_never_sends_it():
-    """"Show beside chat" on a staged chip (#2983) frames the artifact's
-    reader URL, which a list row carries. The wire stays refs only, and the
-    chip gets whatever the page adds through `bindStrip`'s third argument."""
     got = _run(
         r"""
 const row = { id: 'art1', title: 'One', head_version: 2, url: 'https://reader.example.com/p/shr1' };

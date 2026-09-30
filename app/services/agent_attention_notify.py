@@ -1,0 +1,86 @@
+"""Tell a schedule's owner the first time it starts needing them.
+
+Scheduled-agents UX plan, Task 12. A scheduled run fails while nobody is
+watching; until now the only signal was the rail badge, seen the next time the
+owner happened to open Agnes. This publishes one notification — over the same
+channel every other producer uses (`app.notifications.publish_notification`,
+which today reaches the desktop app) — when a schedule goes from "fine" to
+"needs you":
+
+- only for a run in the owner's attention set (`src.agent_runs.asks_owner`):
+  never a chat turn, an API call, or a Run now someone watched;
+- only for the FIRST asking run of that schedule — an hourly schedule failing
+  against one expired token is one problem, not twenty-four notifications. A
+  Dismiss (or a later success) resets it, so the next failure is news again;
+- never able to affect the run it describes: every step is best-effort and a
+  lost notification is logged, not raised.
+"""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+logger = logging.getLogger(__name__)
+
+#: The verb a notification uses for each asking status — the same words the
+#: Needs-you panel says.
+_VERB = {
+    "failed": "failed",
+    "needs_input": "is asking you something",
+    "needs_attention": "had a tool call refused",
+}
+
+
+def notify_for_job(job_id: str) -> bool:
+    """`notify_if_new_problem` for the run a job just closed — the lookup is
+    inside the same best-effort guard, so it can never fail the close."""
+    try:
+        from src.repositories import agent_runs_repo
+
+        return notify_if_new_problem(agent_runs_repo().get_by_job_id(job_id))
+    except Exception:
+        logger.warning("could not notify about the run of job %s (non-fatal)", job_id, exc_info=True)
+        return False
+
+
+def notify_if_new_problem(run: dict[str, Any] | None) -> bool:
+    """Publish one notification if ``run`` is the first of its schedule to ask
+    its owner. Returns whether one was sent."""
+    try:
+        from src.agent_runs import asks_owner
+
+        if not run or not asks_owner(run) or run.get("trigger_kind") != "schedule":
+            return False
+        from src.repositories import agent_runs_repo, agent_schedules_repo
+
+        schedule_id = run.get("trigger_ref")
+        owner = run.get("owner_user_id")
+        if not schedule_id or not owner:
+            return False
+        asking = agent_runs_repo().count_attention_by_schedule(owner).get(schedule_id, 0)
+        if asking != 1:
+            # 0: it stopped asking already (dismissed, or a later success);
+            # more: the owner was already told about this schedule.
+            return False
+        schedule = agent_schedules_repo().get(schedule_id) or {}
+        name = schedule.get("name") or "A schedule"
+        detail = run.get("error_message") or run.get("attention_reason") or ""
+        from app.notifications import publish_notification
+
+        publish_notification(
+            owner,
+            {
+                "kind": "agent_schedule_attention",
+                "title": f"{name} {_VERB.get(str(run.get('status')), 'needs you')}",
+                "message": str(detail).splitlines()[0][:200] if detail else "Open Schedules to see what happened.",
+                "url": "/agents/schedules?show=attention",
+                "schedule_id": schedule_id,
+                "run_id": run.get("id"),
+                "agent_id": run.get("agent_id"),
+            },
+        )
+        return True
+    except Exception:
+        logger.warning("could not notify about agent run %s (non-fatal)", (run or {}).get("id"), exc_info=True)
+        return False

@@ -270,7 +270,8 @@
    to do with it. */
 .act-run {
     display: grid;
-    grid-template-columns: 96px 84px 60px 60px minmax(0, 1fr) auto;
+    /* Outcome fits the longest badge, "Needs attention", without touching When. */
+    grid-template-columns: 124px 84px 60px 60px minmax(0, 1fr) auto;
     gap: 0 14px;
     align-items: center;
     min-height: 36px;
@@ -317,6 +318,10 @@
 .act-run-sum {
     min-width: 0;
     line-height: 1.5;
+    /* The table cell around the history is nowrap; a run's own words must
+       wrap inside their column, or they ran under the actions beside them. */
+    white-space: normal;
+    overflow-wrap: anywhere;
 }
 .act-run-link {
     font-size: 12.5px;
@@ -369,6 +374,29 @@
         grid-template-columns: 1fr auto;
         row-gap: 4px;
     }
+    /* The table scrolls sideways here (it is wider than a phone), and the
+       opened history spanned the whole scrolled width: its time, the end of
+       every message and its actions sat past the visible edge. It is pinned
+       to what the reader can see instead — the width of the scroll box. */
+    .act-table-wrap { container-type: inline-size; }
+    .act-runs-inner {
+        position: sticky;
+        left: 0;
+        box-sizing: border-box;
+        /* Clear of the wrap's scroll-cue fades too (style-custom.css sets
+           them only while that side is cut off), so no word sits under one. */
+        width: calc(100cqw - 16px - var(--dtw-fade-left, 0px) - var(--dtw-fade-right, 0px));
+        margin-left: calc(12px + var(--dtw-fade-left, 0px));
+    }
+    /* The run's own words use the whole width, not half of it. */
+    .act-run-sum { grid-column: 1 / -1; }
+    /* The actions get their own line: beside the text they were pushed past
+       the screen's edge, out of reach. */
+    .act-run-tail {
+        grid-column: 1 / -1;
+        flex-wrap: wrap;
+        white-space: normal;
+    }
     .act-run--head {
         display: none;
     }
@@ -418,6 +446,9 @@
     gap: 12px;
     white-space: nowrap;
 }
+/* Dismiss last, as on the Needs-you card: the next step first, putting it
+   down after it. */
+.act-run-tail .act-run-ack { order: 9; }
 
 /* "Dismiss" is not a primary action and must not look like one: the reader is
    putting a failure down, not resolving it. Quiet until hovered. */
@@ -512,15 +543,21 @@
     font-weight: 700;
 }
 
-/* ── "· 1 earlier needs you" beside a Succeeded badge ─────────────────────
+/* ── "1 earlier needs you" under a Succeeded badge ───────────────────────
    The newest run succeeded, an older one failed and nobody has seen it. The
    dot on the row says SOMETHING is unseen; this says what, in the cell that
    would otherwise be claiming all is well. Secondary ink, small, because it is
    a qualification of the badge beside it rather than a second badge — and the
    row's dot already carries the "unseen" colour. */
+/* On its own line under the badge, the way the connection note sits under
+   Next run: inline, it made Last run the widest column and pushed that
+   column — the one that answers "did anything break" — off the right edge
+   at 1280px with the sidebar open. */
 .act-attn-note {
-    margin-left: 6px;
+    display: block;
+    margin-top: 3px;
     font-size: 12px;
+    line-height: 1.35;
     color: var(--ds-text-secondary);
     white-space: nowrap;
 }
@@ -564,6 +601,8 @@
 /* A page notice is the first thing under the strip and carries its own
    bottom margin (`.idx-band-inner > .pnote`); the toolbar does not add to it. */
 .pnote + .act-fbar { margin-top: 0; }
+/* With nothing above it, the toolbar sits where the Agents tab's first row does. */
+.act-fbar:first-child { margin-top: 0; }
 
 /* ── Empty state: which agent to put the first schedule on ──────────────
    One chip per agent, each a deep link into that agent's builder at its
@@ -588,3 +627,214 @@
 .act-empty-agent__draft { font-size: 11px; font-weight: 500; color: var(--ds-text-muted); }
 .act-empty-agents__more { font-size: 13px; color: var(--ds-text-secondary); text-decoration: none; }
 .act-empty-agents__more:hover { color: var(--ds-text-primary); text-decoration: underline; }
+
+/* ── Needs you ────────────────────────────────────────────────────────────
+   The one card on the page that asks the reader to DO something, so it has
+   to read as that before a word of it is: a warm accent (the page's warn
+   tone, not red — the Failed badges below already carry the danger colour,
+   and a red card over red badges made a bad morning look like an outage), a
+   header that says what the list is and the two ways out, and per line an
+   icon for the KIND of problem, the words, and a real button for the next
+   step. Dismiss is quieter than the fix on purpose: fixing is the answer,
+   dismissing is for what the reader already handled elsewhere. */
+/* Spaced like the Agents tab's notices: flush under the tab strip (the band
+   already pads it), and 20px to what follows (vertical margins collapse,
+   so this is the whole gap, not added to the toolbar's own 14px). */
+.act-needs {
+    margin: 0 0 20px;
+    border: 1px solid var(--ds-accent-warn-line);
+    border-radius: 12px;
+    background: var(--ds-surface);
+    overflow: hidden;
+}
+.act-needs__head {
+    display: grid;
+    grid-template-columns: 32px minmax(0, 1fr) auto;
+    align-items: start;
+    gap: 12px;
+    padding: 14px 16px 12px;
+    background: var(--ds-accent-warn-bg);
+    border-bottom: 1px solid var(--ds-accent-warn-line);
+}
+.act-needs__head-ico {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 32px; height: 32px; border-radius: 9px;
+    background: var(--ds-surface);
+    color: var(--ds-accent-warn-ink);
+    border: 1px solid var(--ds-accent-warn-line);
+}
+.act-needs__head-ico svg { width: 16px; height: 16px; }
+.act-needs__intro { min-width: 0; }
+.act-needs__title { margin: 0; font-size: 14.5px; font-weight: 700; line-height: 1.35; color: var(--ds-text-primary); }
+.act-needs__hint { margin: 2px 0 0; font-size: 12.5px; line-height: 1.45; color: var(--ds-text-secondary); }
+.act-needs__all,
+.act-needs__dismiss,
+.act-needs__more,
+.act-needs__name {
+    border: 0;
+    background: none;
+    padding: 0;
+    font: inherit;
+    cursor: pointer;
+}
+/* Dismiss / Dismiss all: quiet buttons — a real hit area and a hover fill,
+   but no border, so they sit a step below the fix beside them. */
+.act-needs__all,
+.act-needs__dismiss {
+    display: inline-flex; align-items: center;
+    height: 30px; padding: 0 10px; border-radius: var(--ds-radius-btn);
+    font-size: 12.5px; font-weight: 600;
+    color: var(--ds-text-secondary);
+    white-space: nowrap;
+}
+.act-needs__all { align-self: center; border: 1px solid var(--ds-accent-warn-line); background: var(--ds-surface); color: var(--ds-text-primary); }
+.act-needs__all:hover:not(:disabled) { background: var(--ds-surface-dim); }
+.act-needs__dismiss:hover:not(:disabled) { background: var(--ds-surface-dim); color: var(--ds-text-primary); }
+.act-needs__all:disabled, .act-needs__dismiss:disabled { opacity: .6; cursor: default; }
+.act-needs__list { list-style: none; margin: 0; padding: 0; }
+.act-needs__item {
+    display: grid;
+    grid-template-columns: 32px minmax(0, 1fr) auto;
+    align-items: center;
+    gap: 12px;
+    padding: 12px 16px;
+    border-top: 1px solid var(--ds-border-light);
+}
+.act-needs__item:first-child { border-top: 0; }
+/* The kind, in the product's status tones: broke = danger, asked = info,
+   refused tool = warn. A tile, not a dot: it has to carry a shape. */
+.act-needs__ico {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 32px; height: 32px; border-radius: 9px;
+    align-self: start;
+}
+.act-needs__ico svg { width: 16px; height: 16px; }
+.act-needs__item--failed .act-needs__ico { background: var(--ds-accent-danger-bg); color: var(--ds-accent-danger-ink); }
+.act-needs__item--question .act-needs__ico { background: var(--ds-accent-info-bg); color: var(--ds-accent-info-ink); }
+.act-needs__item--flagged .act-needs__ico { background: var(--ds-accent-warn-bg); color: var(--ds-accent-warn-ink); }
+.act-needs__body { min-width: 0; }
+.act-needs__line { margin: 0; font-size: 13.5px; line-height: 1.4; color: var(--ds-text-secondary); }
+.act-needs__name { font-weight: 700; color: var(--ds-text-primary); text-align: left; }
+.act-needs__name:hover, .act-needs__name:focus-visible { text-decoration: underline; }
+.act-needs__agent { color: var(--ds-text-muted); margin-left: 6px; font-size: 12.5px; }
+/* "Paused" / "Draft agent": whether it will run again on its own. */
+.act-needs__tag {
+    display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 999px;
+    font-size: 11px; font-weight: 600; line-height: 1.5; vertical-align: 1px;
+    background: var(--ds-surface-sunken); color: var(--ds-text-secondary); cursor: help;
+}
+/* What happened, then the newest run's own words after a middle dot — one
+   line; the full text is the tooltip and the opened row shows every run's. */
+.act-needs__what {
+    margin: 2px 0 0;
+    font-size: 12.5px;
+    color: var(--ds-text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+.act-needs__msg { color: var(--ds-text-muted); }
+.act-needs__msg::before { content: "·"; margin: 0 6px; color: var(--ds-text-muted); }
+.act-needs__acts { display: inline-flex; align-items: center; gap: 6px; }
+/* The next step can be two buttons (a question: the chat and the prompt);
+   they keep the same gap as Dismiss beside them, and wrap together. */
+.act-needs__fix { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.act-needs__fix:empty { display: none; }
+.act-needs__more {
+    display: block; width: 100%; padding: 10px 16px; text-align: left;
+    border-top: 1px solid var(--ds-border-light);
+    font-size: 12.5px; font-weight: 600; color: var(--ds-primary);
+}
+.act-needs__more:hover { background: var(--ds-surface-dim); }
+
+/* The next step: a secondary button (the page's primary colour is taken by
+   "New schedule"), its icon saying what kind of step it is — run again, go
+   somewhere, or look. */
+/* In an opened run history the next step is a link in the page's link colour
+   (an admin-only cause in plain text); the Needs-you card above makes it a
+   button. */
+.act-fix {
+    border: 0;
+    background: none;
+    padding: 0;
+    font: inherit;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--ds-primary);
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.act-fix:hover, .act-fix:focus-visible { text-decoration: underline; }
+.act-fix--note { font-weight: 400; color: var(--ds-text-secondary); cursor: default; white-space: normal; }
+.act-fix--note:hover { text-decoration: none; }
+.act-needs .act-fix {
+    display: inline-flex; align-items: center; gap: 6px;
+    height: 30px; padding: 0 12px;
+    border: 1px solid var(--ds-border);
+    border-radius: var(--ds-radius-btn);
+    background: var(--ds-surface);
+    font: inherit; font-size: 12.5px; font-weight: 600;
+    color: var(--ds-text-primary);
+    text-decoration: none;
+    white-space: nowrap;
+    cursor: pointer;
+}
+.act-needs .act-fix svg { width: 14px; height: 14px; color: var(--ds-text-secondary); }
+.act-needs .act-fix:hover, .act-needs .act-fix:focus-visible { background: var(--ds-surface-dim); border-color: var(--ds-text-muted); }
+.act-needs .act-fix:disabled { opacity: .6; cursor: default; }
+/* An admin's to fix: said, not offered — no border, no hover, so it cannot
+   be mistaken for a button that does nothing. */
+.act-needs .act-fix--note { border-color: transparent; background: none; font-weight: 500; color: var(--ds-text-secondary); cursor: help; }
+.act-needs .act-fix--note:hover { background: none; border-color: transparent; }
+
+/* ── "New schedule" in the toolbar ────────────────────────────────────────
+   The Library's "+ Add": the same primary button with a caret, at the
+   toolbar's far end, opening the toolbar's own menu surface (`.fbar-menu`):
+   each agent, then "Build a new agent". */
+.act-new-wrap { position: relative; margin-left: auto; }
+.act-new { gap: 7px; height: 32px; font-size: 13px; }
+.act-new__caret { width: 15px; height: 15px; transition: transform .15s ease; }
+.act-new[aria-expanded="true"] .act-new__caret { transform: rotate(180deg); }
+@media (prefers-reduced-motion: reduce) { .act-new__caret { transition: none; } }
+.act-new-menu { width: 280px; }
+.act-new-menu__sep { border-top: 1px solid var(--ds-border-light); margin: 5px 0; }
+.act-new-agent {
+    display: flex;
+    align-items: center;
+    gap: 9px;
+    padding: 7px 10px;
+    border-radius: 8px;
+    font-size: 13.5px;
+    color: var(--ds-text-primary);
+    text-decoration: none;
+}
+.act-new-agent:hover,
+.act-new-agent:focus-visible { background: var(--ds-surface-dim); }
+.act-new-agent__name { min-width: 0; flex: 1 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.act-new-agent__name small { display: block; font-size: 11.5px; color: var(--ds-text-muted); }
+.act-new-agent__plus {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 24px; height: 24px; border-radius: 7px; flex-shrink: 0;
+    border: 1px dashed var(--ds-border); color: var(--ds-text-secondary);
+}
+.act-new-agent__plus svg { width: 14px; height: 14px; }
+.act-new-agent--build { align-items: flex-start; }
+.act-new-agent--build .act-new-agent__plus { margin-top: 1px; }
+.act-new-agent--build:hover .act-new-agent__plus { border-color: var(--ds-primary); color: var(--ds-primary); }
+
+/* The cadence in words ("Weekdays at 06:00 UTC · 08:00 your time"), the
+   stored expression as its tooltip. Body ink, a size under the name. */
+.act-cadence-label { font-size: 12.5px; color: var(--ds-text-secondary); }
+
+/* Narrow screens: the actions move under the words instead of beside them.
+   As a third column they squeezed the schedule's name to one word per line. */
+@media (max-width: 720px) {
+    .act-needs__head { grid-template-columns: 32px minmax(0, 1fr); }
+    .act-needs__all { grid-column: 2; justify-self: start; }
+    .act-needs__item { grid-template-columns: 32px minmax(0, 1fr); row-gap: 8px; }
+    .act-needs__acts { grid-column: 2; flex-wrap: wrap; }
+    .act-needs__what { white-space: normal; }
+    .act-new-wrap { margin-left: 0; }
+    .act-new-menu { max-width: calc(100vw - 32px); }
+}

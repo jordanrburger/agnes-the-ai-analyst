@@ -168,7 +168,6 @@ let _sessionsCache = [];
 let _turnInFlight = false;
 function loadFoldCommentPrefill() { return Promise.resolve(null); }
 function _syncFoldCommentNote() {}
-// The docked artifact (#2983) follows the subject too; not under test here.
 function _syncArtifactDock() {}
 let _composerSeed = { text: "stale dashboard chip", turnId: "t1" };
 const fills = [];
@@ -265,6 +264,7 @@ def test_a_failed_first_send_hands_the_chips_back():
         currentChatId = "c1";
         _sessionsCache = [{json.dumps(_META)}];
         function _syncAgentIdentity() {{}}
+        function _syncComposerForRun() {{}}
         function setThreadTitle() {{}}
         function _syncSessionUrl() {{}}
         let _sessionEmptyConfirmed = false;
@@ -292,6 +292,7 @@ def test_no_chips_before_the_sessions_history_has_loaded():
         _sessionsCache = [{json.dumps(_META)}];
         let _currentAgentId = null;
         function _syncAgentIdentity() {{}}
+        function _syncComposerForRun() {{}}
         function setThreadTitle() {{}}
         function _syncSessionUrl() {{}}
         let _sessionEmptyConfirmed = false;
@@ -497,6 +498,7 @@ def test_reopening_an_empty_discuss_session_redraws_the_chips_from_the_sidebar_c
         _sessionsCache = [{json.dumps(_META)}];
         let _currentAgentId = null;
         function _syncAgentIdentity() {{}}
+        function _syncComposerForRun() {{}}
         function setThreadTitle() {{}}
         {_fn("_resyncOpenSessionMeta")}
         }}

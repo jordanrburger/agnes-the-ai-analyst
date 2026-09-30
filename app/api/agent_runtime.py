@@ -59,7 +59,7 @@ from fastapi import APIRouter, Depends, HTTPException, Request, Response
 from pydantic import BaseModel, Field, field_validator
 
 from app.auth.access import can_access, is_user_admin, require_agent_profiles_enabled
-from app.auth.dependencies import _get_db, get_current_user
+from app.auth.dependencies import _get_db, get_current_user, require_session_token
 from app.auth.pat_resolver import agent_id_from_request
 from app.auth.session_principal import PRINCIPAL_TYPES
 from app.chat.agent_run_close import close_run_with_outcome_fallback, measured_cost_usd, reconcile_run_with_job
@@ -70,7 +70,17 @@ from app.chat.structured_output import EvaluatorUnavailable, schema_directive, v
 from app.logging_config import request_id_var
 from app.resource_types import ResourceType
 from app.services.agent_activity import owner_schedules
-from src.agent_runs import RUN_STATUSES, TRIGGER_KINDS, needs_attention, summarize_answer, unattended_denial_outcome
+from src.agent_runs import (
+    RUN_STATUSES,
+    TRIGGER_KINDS,
+    asks_owner,
+    cleared_by,
+    fix_for,
+    needs_attention,
+    summarize_answer,
+    unattended_denial_outcome,
+    unattended_denied_tool,
+)
 from src.audit_helpers import log_safe
 from src.repositories import (
     agent_runs_repo,
@@ -534,6 +544,7 @@ def _close_sync_run(
     status, attention_reason = unattended_denial_outcome(run_result, "succeeded" if ok else "failed")
     if terminal_status is not None:
         status, attention_reason = terminal_status, None
+    attention_tool = unattended_denied_tool(run_result, status)
     _run_repo_best_effort(
         "close_run",
         close_run_with_outcome_fallback,
@@ -544,6 +555,7 @@ def _close_sync_run(
         session_id=run_result.get("chat_id"),
         outcome=outcome,
         attention_reason=attention_reason,
+        attention_tool=attention_tool,
         error_code=None if ok else str(result_body.get("code") or "response_not_returned"),
         error_message=None if ok else (str(result_body.get("message") or "")[:2000] or None),
         tokens_input=usage.get("input"),
@@ -1031,6 +1043,9 @@ def _serialize_run(row: dict[str, Any]) -> dict[str, Any]:
         "triggered_by_user_id": row.get("triggered_by_user_id"),
         "status": row["status"],
         "needs_attention": needs_attention(row),
+        # In the set the owner's badge counts — the mark and the Dismiss key
+        # off this, not `needs_attention` (see `src.agent_runs.asks_owner`).
+        "asks_owner": asks_owner(row),
         "attention_reason": row.get("attention_reason"),
         "summary": row.get("summary"),
         "session_id": row.get("session_id"),
@@ -1048,6 +1063,11 @@ def _serialize_run(row: dict[str, Any]) -> dict[str, Any]:
         "finished_at": row["finished_at"].isoformat() if row.get("finished_at") else None,
         "duration_ms": row.get("duration_ms"),
         "acknowledged_at": row["acknowledged_at"].isoformat() if row.get("acknowledged_at") else None,
+        # Who stopped it asking — a person, or a later successful run of the
+        # same schedule (`src.agent_runs.cleared_by`). Never the raw user id.
+        "cleared_by": cleared_by(row),
+        # The one next step for a failed or waiting run (`src.agent_runs.fix_for`).
+        "fix": fix_for(row),
     }
 
 
@@ -1194,6 +1214,8 @@ class ScheduleRunOut(BaseModel):
     finished_at: str | None = None
     acknowledged_at: str | None = None
     needs_attention: bool
+    asks_owner: bool = False
+    fix: RunFixOut | None = None
 
 
 class ConnectionIssueOut(BaseModel):
@@ -1207,6 +1229,28 @@ class ConnectionIssueOut(BaseModel):
     href: str
 
 
+class RunFixOut(BaseModel):
+    """The next step for a failed or waiting run — see `src.agent_runs.fix_for`."""
+
+    kind: Literal["section", "retry", "admin", "conversation", "agent"]
+    label: str
+    href: str | None = None
+
+
+class AttentionSummaryOut(BaseModel):
+    """One schedule's line in the Needs-you panel — see
+    `app.services.agent_activity._attention_summary`."""
+
+    count: int
+    first_at: str | None = None
+    last_at: str | None = None
+    last_status: str | None = None
+    all_failed: bool = False
+    last_error_code: str | None = None
+    last_message: str | None = None
+    fix: RunFixOut | None = None
+
+
 class ScheduleRowOut(BaseModel):
     """One row of the owner-wide schedule listing — the assembly
     `app.services.agent_activity.owner_schedules` produces, typed for clients."""
@@ -1214,6 +1258,7 @@ class ScheduleRowOut(BaseModel):
     id: str
     name: str
     schedule: str
+    schedule_label: str | None = None
     prompt: str | None = None
     enabled: bool
     agent_id: str
@@ -1229,6 +1274,7 @@ class ScheduleRowOut(BaseModel):
     last_run: ScheduleRunOut | None = None
     attention_count: int
     attention_run_ids: list[str]
+    attention_summary: AttentionSummaryOut | None = None
     run_count: int = 0
     connection_issues: list[ConnectionIssueOut]
 
@@ -1335,6 +1381,7 @@ class AgentRunOut(BaseModel):
     triggered_by_user_id: str | None = None
     status: str
     needs_attention: bool
+    asks_owner: bool = False
     attention_reason: str | None = None
     summary: str | None = None
     session_id: str | None = None
@@ -1347,6 +1394,8 @@ class AgentRunOut(BaseModel):
     finished_at: str | None = None
     duration_ms: int | None = None
     acknowledged_at: str | None = None
+    cleared_by: Literal["person", "later_success"] | None = None
+    fix: RunFixOut | None = None
 
 
 class RunOutcomeResponse(AgentRunOut):
@@ -1507,6 +1556,47 @@ async def list_agent_run_attention(
     repo = agent_runs_repo()
     rows = repo.list_attention_for_owner(user["id"], limit=limit)
     return {"count": repo.count_attention_for_owner(user["id"]), "data": [_serialize_run(r) for r in rows]}
+
+
+class AttentionAcknowledgeRequest(BaseModel):
+    """Body of `POST /api/v1/agent-runs/attention/acknowledge`."""
+
+    #: Narrow to one schedule's runs — a row's Dismiss. Omitted: every run
+    #: asking you, across every agent you own ("Dismiss all").
+    schedule_id: str | None = Field(default=None, max_length=200)
+
+
+class AttentionAcknowledgeOut(BaseModel):
+    acknowledged: int
+    count: int
+
+
+@router.post("/agent-runs/attention/acknowledge", response_model=AttentionAcknowledgeOut)
+async def acknowledge_agent_run_attention(
+    body: AttentionAcknowledgeRequest | None = None,
+    user: dict = Depends(require_session_token),
+) -> dict:
+    """Dismiss every run asking you, or one schedule's, in one request.
+
+    The same set `GET /agent-runs/attention` lists (the repo reuses its
+    predicate verbatim), so it can only clear what the badge is counting.
+    A `schedule_id` that is not yours clears nothing and says so
+    (`acknowledged: 0`), rather than a 404 that would confirm it exists.
+    Acknowledging never changes a run's status. `count` is the badge's
+    number afterwards — the same field the sibling GET returns.
+
+    An interactive session only — no PAT of any kind, and deliberately no CLI
+    or MCP surface (`_AGENT_RUN_ACK_REASON` in
+    tests/test_documentation_api_triple_surface.py). Dismissing is a reader's
+    "I have seen this"; a tool an agent can call would let it silence the
+    notices that exist to reach its owner, all of them in one call.
+    """
+    if isinstance(user, PRINCIPAL_TYPES):
+        raise HTTPException(status_code=403, detail={"code": "session_required"})
+    repo = agent_runs_repo()
+    schedule_id = body.schedule_id if body else None
+    acknowledged = repo.acknowledge_attention_for_owner(user["id"], user["id"], trigger_ref=schedule_id)
+    return {"acknowledged": acknowledged, "count": repo.count_attention_for_owner(user["id"])}
 
 
 @router.get("/jobs/{job_id}")

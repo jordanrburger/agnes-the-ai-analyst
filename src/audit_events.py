@@ -972,6 +972,16 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A human marked an agent run's question or failure as seen.",
     ),
+    "agent_schedule.run_now": AuditEvent(
+        "agent_schedule.run_now",
+        "mutation",
+        "A person ran an agent schedule once, outside its cadence (Run now).",
+    ),
+    "agent_run.acknowledge_bulk": AuditEvent(
+        "agent_run.acknowledge_bulk",
+        "mutation",
+        "A human dismissed every agent run asking for them, or every run of one schedule, in one action.",
+    ),
     "agent.run_outcome.record": AuditEvent(
         "agent.run_outcome.record",
         "mutation",
@@ -2193,6 +2203,16 @@ CATALOG: dict[str, AuditEvent] = {
         "observability.otlp_headers.read",
         "read",
         "The OTLP trace collector's auth headers' presence was read (never a value).",
+    ),
+    "observability.otlp_test": AuditEvent(
+        "observability.otlp_test",
+        "mutation",
+        "An admin sent one synthetic span to the configured OTLP trace collector (an outbound request).",
+    ),
+    "observability.otlp_status.read": AuditEvent(
+        "observability.otlp_status.read",
+        "read",
+        "An admin read the OTLP trace export status (collector host, header presence, content-export policy).",
     ),
 }
 

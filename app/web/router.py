@@ -3481,6 +3481,7 @@ async def agents_page(
     # no API reports the flag (the management routes work either way), and
     # without the warning an owner would hand a sender a URL that 404s.
     from app.instance_config import get_agent_inbound_triggers_enabled
+    from app.services.agent_activity import attention_by_agent
 
     ctx = _build_context(
         request,
@@ -3490,6 +3491,10 @@ async def agents_page(
         can_chat_here=can_chat_here,
         active_tab="agents",
         inbound_triggers_enabled=get_agent_inbound_triggers_enabled(),
+        # Which cards to mark "N schedules need you" — the rail badge's number,
+        # split by agent (decision D2 of the scheduled-agents UX plan: the
+        # badge lands here, so this page has to show where the problem is).
+        agent_attention_by_agent=attention_by_agent(user["id"]) if get_agent_profiles_enabled() else {},
         daily_spend_limit=_daily_spend_limit(request, user.get("email") or ""),
     )
     return templates.TemplateResponse(request, "agents.html", ctx)
@@ -3590,11 +3595,9 @@ async def agents_activity_page(
         rows, runs_available, failed = activity.rows, activity.runs_available, False
         lapsed_connections = activity.lapsed_connections
         attention_total = activity.attention_total
-        if not rows:
-            # The empty state's door: which agent to put the first schedule
-            # on. Only fetched when there is nothing to list — a page with
-            # rows links to each row's agent already.
-            owner_agent_rows = owner_agents(user["id"])
+        # Which agent a schedule can go on: the empty state's door, and the
+        # toolbar's "New schedule" once there are rows. One small read.
+        owner_agent_rows = owner_agents(user["id"])
     except Exception:
         # The page still renders — as the `failed` state, never as an empty
         # one. Collapsing a failed read into "you have nothing scheduled" is
@@ -13205,20 +13208,11 @@ async def chat_page(
     # otherwise send them all after a real Postgres engine that does not
     # exist in a test environment.
     ctx["web_journey_metrics"] = _web_journey_metrics_enabled()
-    # The docked artifact (#2983) frames only the reader host: its origin is
-    # what the dock checks a frame message's origin against and the only
-    # host it points the frame at. Empty when artifacts are off or have no
-    # host, and then nothing is ever framed. No page CSP is added for it:
-    # /chat's policy (app/middleware/security_headers.py) sets no
-    # frame-src / default-src, so the reader host frames already, and a
-    # frame-src here would cut off the data-app preview pane.
     ctx["artifact_reader_origin"] = _chat_artifact_reader_origin()
     return templates.TemplateResponse(request, "chat.html", ctx)
 
 
 def _chat_artifact_reader_origin() -> str:
-    """``https://<artifacts.host>`` when artifacts are enabled with a host,
-    else ``""`` — read per request, like every live setting."""
     from app.instance_config import artifacts_config
 
     try:

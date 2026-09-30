@@ -1,9 +1,3 @@
-"""/chat's docked artifact pane (#2983) as rendered: the iframe is sandboxed
-to scripts only and sends no referrer, the page names the reader host's
-origin for the dock (empty when artifacts are off), the dock's scripts load
-before chat.js, and the page's CSP lets the reader host be framed without
-being loosened anywhere else."""
-
 from __future__ import annotations
 
 import re
@@ -37,7 +31,6 @@ def test_the_dock_frame_is_sandboxed_to_scripts_and_sends_no_referrer(monkeypatc
     assert 'referrerpolicy="no-referrer"' in frame
     assert _tag(r.text, "chat-artifact-dock").count("hidden") == 1
     assert 'data-artifact-reader-origin="https://reader.example.com"' in r.text
-    # The staged chip sits in the composer form, text-only by construction.
     assert 'id="chat-artifact-selection"' in r.text
     form = r.text[r.text.index('id="chat-form"') :]
     assert form.index('id="chat-artifact-selection"') < form.index('id="chat-input"')
@@ -59,10 +52,6 @@ def test_no_reader_origin_without_an_artifacts_host(monkeypatch, cfg):
 
 
 def test_the_chat_csp_frames_the_reader_host_and_is_not_loosened(monkeypatch):
-    """The reader host must be frameable from /chat. The page's policy sets
-    no frame-src / child-src / default-src, so it is; it must keep its
-    framing, object and base restrictions, and grow no source list that
-    would cut off the reader host (or the data-app preview pane)."""
     r = _client(monkeypatch, {"enabled": True, "host": "reader.example.com"}).get("/chat")
     csp = r.headers["content-security-policy"]
     directives = {d.strip().split(" ", 1)[0]: d.strip() for d in csp.split(";") if d.strip()}

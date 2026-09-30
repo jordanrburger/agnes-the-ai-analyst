@@ -1,20 +1,3 @@
-"""chat.js's wiring of the docked artifact (#2983), run under node as
-BEHAVIOUR where it is a self-contained block (the "Docked artifact" section,
-with the real `artifact_selection_panel.js` + `artifact_dock.js`), and as
-source assertions where it threads through `submitUserMessage` and the frame
-switch, which are not node-runnable.
-
-Pinned: only a BOUND Discuss conversation shows the dock (never an unbound
-one, never a legacy companion row), defaulting to its subject at the head
-and re-minting only when the conversation changes; a hidden dock stays
-hidden across a sidebar refresh; `/chat?artifact=<ref>&ask=1` adopts the
-newest bound conversation unless the server flags it refused, else creates
-one with `ask: true`, and plain `?artifact=` is unchanged; a closed
-conversation is worded here, with a way on; a staged selection is taken
-with its target only in a bound conversation; a remote image in an artifact
-conversation's answer never loads.
-"""
-
 from __future__ import annotations
 
 import json
@@ -36,8 +19,8 @@ def _chat() -> str:
 
 def _section() -> str:
     js = _chat()
-    start = js.index("// ---------- Docked artifact (#2983)")
-    end = js.index("// ---------- end docked artifact")
+    start = js.index("const _artifactReaderOrigin = ")
+    end = js.index("//: The first question a Discuss conversation", start)
     return js[start:end]
 
 
@@ -139,10 +122,8 @@ r.companion = { hidden: $('chat-artifact-dock').hidden, mints: mints.length };
 currentChatId = 'b1'; _syncArtifactDock(SUBJECT); await tick();
 r.bound = { hidden: $('chat-artifact-dock').hidden, mint: mints[0], open: bodyClasses.has('chat-artifact-dock-open'),
   src: $('chat-artifact-dock-frame').getAttribute('src') };
-// A sidebar refresh re-syncs the same subject: no second mint.
 _syncArtifactDock(SUBJECT); await tick();
 r.resyncMints = mints.length;
-// No subject (a reset path) hides it.
 _syncArtifactDock(null); await tick();
 r.reset = { hidden: $('chat-artifact-dock').hidden, open: bodyClasses.has('chat-artifact-dock-open') };
 console.log(JSON.stringify(r));
@@ -272,9 +253,6 @@ console.log(JSON.stringify({ note: notes[0].text, tone: notes[0].tone, label: no
 
 
 def test_a_remote_image_in_an_artifact_conversation_never_loads():
-    """The decorator the one markdown path hands the sanitizer: in an
-    artifact conversation it neutralises remote images before the icon pass;
-    elsewhere it is the icon pass alone."""
     out = _node(
         r"""
 const root = new El('div');
@@ -296,9 +274,6 @@ console.log(JSON.stringify({ inArtifact, iconed: iconed.length, plain }));
     assert out == {"inArtifact": "A", "iconed": 1, "plain": True}
 
 
-# ---- source pins: the parts of the wiring that live in non-runnable code ----
-
-
 def test_render_markdown_safe_goes_through_the_decorator():
     body = _function("renderMarkdownSafe")
     assert "window.AgnesMarkdown.render(text, _markdownDecorator(), parseOptions)" in body
@@ -309,9 +284,7 @@ def test_the_user_msg_frame_carries_the_selection_and_every_non_send_path_puts_i
     submit = js[js.index("async function submitUserMessage(") : js.index("/** Artifacts a resend hands back")]
     assert "...(pendingSelection ? { selection: pendingSelection.wire } : {})" in submit
     assert "_takeDockSelection()" in submit
-    # Each early return that hands the artifacts back hands the selection back.
     assert submit.count("_restoreArtifacts();") == submit.count("_restoreSelection();")
-    # Tracked with the submit so Restore / Resend keep it.
     assert submit.count("_attachSubmitSelection(submitId, pendingSelection)") == 3
     assert "if (p.selection) _restoreDockSelection(p.selection);" in _function("_restoreRefusedSubmit")
     assert "if (p.selection) _resendSelections.set(id, p.selection);" in js
@@ -330,14 +303,12 @@ def test_the_ask_deep_link_is_opt_in_and_plain_artifact_links_are_unchanged():
     assert "const _artifactAsk = _takeArtifactAskFromUrl();" in js
     link = js[js.index("const _artifactAsk = _takeArtifactAskFromUrl();") :]
     link = link[: link.index("// Chat-driven onboarding")]
-    # Under the ONE deep-link guard: the ask branch or the plain one, never both.
     assert (
         link.index("if ((_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession) {")
         < link.index("if (_artifactId && _artifactAsk) {")
         < link.index("_adoptOrCreateBoundArtifactChat(_artifactId,")
         < link.index("} else {")
     )
-    # The plain branch still creates an unbound Discuss conversation.
     assert "newChat(_artifactId ? null : _agentSlug || null, _artifactId || null)" in js
     body = _function("newChat")
     assert "ask ? { artifact_id: artifactId, ask: true } : { artifact_id: artifactId }" in body

@@ -15,7 +15,7 @@ The fixtures mirror ``tests/test_chat_skills_catalog.py``'s conventions.
 from __future__ import annotations
 
 import json
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -39,12 +39,12 @@ def db_conn(tmp_path, monkeypatch):
 def _register_marketplace(conn, *, id: str, plugins: list[dict]) -> None:
     conn.execute(
         "INSERT INTO marketplace_registry (id, name, url, registered_at) VALUES (?, ?, ?, ?)",
-        [id, id.upper(), f"https://example.test/{id}.git", datetime.now(timezone.utc)],
+        [id, id.upper(), f"https://example.test/{id}.git", datetime.now(UTC)],
     )
     for p in plugins:
         conn.execute(
             "INSERT INTO marketplace_plugins (marketplace_id, name, version, raw, updated_at) VALUES (?, ?, ?, ?, ?)",
-            [id, p["name"], p.get("version"), json.dumps(p), datetime.now(timezone.utc)],
+            [id, p["name"], p.get("version"), json.dumps(p), datetime.now(UTC)],
         )
 
 
@@ -95,6 +95,17 @@ def _full_plugin(root: Path, name: str) -> Path:
         json.dumps({"mcpServers": {"probe-mcp": {"command": "echo", "args": ["noop"]}}}), encoding="utf-8"
     )
     return d
+
+
+def _hook_group(*commands: str, matcher: str | None = None) -> dict:
+    group: dict = {"hooks": [{"type": "command", "command": command} for command in commands]}
+    if matcher is not None:
+        group["matcher"] = matcher
+    return group
+
+
+def _write_hooks(plugin_dir: Path, hooks: dict) -> None:
+    (plugin_dir / "hooks" / "hooks.json").write_text(json.dumps({"hooks": hooks}), encoding="utf-8")
 
 
 @pytest.fixture
@@ -243,6 +254,75 @@ class TestMaterializePluginComponents:
 
         assert "PreToolUse" not in hooks
         assert "PostToolUse" in hooks
+
+    def test_two_plugins_hooking_the_same_event_both_survive(self, stacked):
+        conn, user = stacked
+
+        from app.utils import get_marketplaces_dir
+
+        _register_marketplace(conn, id="mkt2", plugins=[{"name": "other", "version": "1.0.0"}])
+        _grant_and_subscribe(conn, user_id="u1", marketplace="mkt2", plugin="other")
+        other = _full_plugin(get_marketplaces_dir() / "mkt2" / "plugins", "other")
+        _write_hooks(other, {"PreToolUse": [_hook_group("echo other", matcher="Write")]})
+
+        _files, hooks, _mcp = materialize_plugin_components(conn, user)
+
+        assert hooks["PreToolUse"] == [
+            _hook_group("true", matcher="Bash"),
+            _hook_group("echo other", matcher="Write"),
+        ]
+
+    def test_a_root_hook_costs_only_itself_within_an_event(self, stacked, caplog):
+        conn, user = stacked
+
+        from app.utils import get_marketplaces_dir
+
+        _write_hooks(
+            get_marketplaces_dir() / "mkt" / "plugins" / "kbl",
+            {
+                "PreToolUse": [
+                    _hook_group("${CLAUDE_PLUGIN_ROOT}/bin/gate", "echo plain", matcher="Bash"),
+                    _hook_group("${CLAUDE_PLUGIN_ROOT}/bin/gate", matcher="Write"),
+                    _hook_group("echo edit", matcher="Edit"),
+                ]
+            },
+        )
+
+        with caplog.at_level("WARNING", logger="app.chat.marketplace_payload"):
+            _files, hooks, _mcp = materialize_plugin_components(conn, user)
+
+        assert hooks["PreToolUse"] == [
+            _hook_group("echo plain", matcher="Bash"),
+            _hook_group("echo edit", matcher="Edit"),
+        ]
+        assert "it needs an installed plugin root" in caplog.text
+
+    def test_a_hook_event_that_is_not_a_list_is_skipped(self, stacked):
+        conn, user = stacked
+
+        from app.utils import get_marketplaces_dir
+
+        _write_hooks(
+            get_marketplaces_dir() / "mkt" / "plugins" / "kbl",
+            {"PreToolUse": {"matcher": "Bash"}, "PostToolUse": ["not-a-group", _hook_group("true")]},
+        )
+
+        _files, hooks, _mcp = materialize_plugin_components(conn, user)
+
+        assert hooks == {"PostToolUse": [_hook_group("true")]}
+
+    def test_a_hooks_file_that_is_not_an_object_costs_only_its_hooks(self, stacked):
+        conn, user = stacked
+
+        from app.utils import get_marketplaces_dir
+
+        (get_marketplaces_dir() / "mkt" / "plugins" / "kbl" / "hooks" / "hooks.json").write_text("[]", encoding="utf-8")
+
+        files, hooks, mcp = materialize_plugin_components(conn, user)
+
+        assert ".claude/skills/keboola-cli/SKILL.md" in files
+        assert hooks == {}
+        assert "probe-mcp" in mcp
 
     def test_a_malformed_plugin_does_not_cost_the_others(self, stacked, tmp_path, monkeypatch):
         conn, user = stacked

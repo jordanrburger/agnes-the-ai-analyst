@@ -9293,13 +9293,6 @@ def companion_refusal_message(reason: str) -> str:
 
 
 def companion_refusal_frame(reason: str) -> dict[str, str]:
-    """The ``companion_access`` error frame for one refusal ``reason``.
-
-    ``message`` is the Ask Agnes page's sentence; ``reason`` is the server's
-    refusal code (``artifact_chat_disabled``, ``companion_pin_changed``, …),
-    so a client that shows the conversation somewhere else — the full chat,
-    for a bound Discuss conversation — can word the closure itself instead of
-    pointing at a page the reader is not on. A code, never content."""
     return {
         "type": "error",
         "kind": "companion_access",

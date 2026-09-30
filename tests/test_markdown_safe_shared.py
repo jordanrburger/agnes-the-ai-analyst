@@ -59,8 +59,6 @@ def test_chat_js_has_no_sanitizer_of_its_own():
     fn = js[js.index("function renderMarkdownSafe(") :]
     fn = fn[: fn.index("\n}\n")]
     assert "return window.AgnesMarkdown.render(text, _markdownDecorator(), parseOptions);" in fn
-    # The decorator is the icon pass, composed with the artifact
-    # conversation's image guard (#2983) — it adds no sanitizing of its own.
     dec = js[js.index("function _markdownDecorator(") :]
     dec = dec[: dec.index("\n}\n")]
     assert "return applyInlineIcons;" in dec and "applyInlineIcons(fragment);" in dec

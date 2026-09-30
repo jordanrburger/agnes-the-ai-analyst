@@ -391,8 +391,9 @@
     {% set _agents_row %}
         {# One destination, always /agents — a rail row whose target moves with
            state is a row you cannot learn. What the badge promises is delivered
-           one step in: /agents carries a notice straight to Activity whenever
-           something is waiting (see agents.html). #}
+           one step in: /agents shows a notice whose Review opens the Schedules
+           tab on "Needs you", and marks each agent card with how many of its
+           schedules need you (agents.html, `#ag-attention-notice`). #}
         <a class="rail-i {% if _on_agents %}on{% endif %}" href="/agents" id="nav-agents"{% if _on_agents %} aria-current="page"{% endif %}
            {% if agent_attention_count %}aria-label="Agents — {{ agent_attention_count }} schedule{{ 's' if agent_attention_count != 1 }} need{{ '' if agent_attention_count != 1 else 's' }} you"{% endif %}>
             <svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 4.2v3.8M8.5 20v1.5M15.5 20v1.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="9.3" cy="13.5" r="1.1" fill="currentColor"/><circle cx="14.7" cy="13.5" r="1.1" fill="currentColor"/></svg>
