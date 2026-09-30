@@ -1,6 +1,7 @@
 {% extends "base_index.html" %}
 {% from "macros/_page_notice.html" import page_notice %}
 {% import "macros/_icon.html" as ico %}
+{% import "macros/_agent_tabs.html" as agent_tabs %}
 {# Agents — build a focused assistant out of the caller's own stack (#draft
    prototype: evviku.github.io/agnes-the-ai-analyst, Build Agent module).
 
@@ -53,8 +54,6 @@
      identity (avatar chip, preview greeting) uses the --ds-agnes assistant
      accent; actions stay on --ds-primary; entity-kind tags keep the
      categorical --ds-kind-* palette. */
-  .ag-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 14px; flex-wrap: wrap; margin: 8px 0 0; padding-bottom: 24px; }
-  .ag-head h1 { display: flex; align-items: center; gap: 10px; }
 
   /* ── List view ── */
   /* The list is two bands — ready first, drafts under — because a card's
@@ -71,22 +70,70 @@
      treatment (on `.ag-card` below) rather than a state-dependent one. */
   .ag-card { background: var(--ds-surface); border: 1px solid var(--ds-border); border-radius: 14px; padding: 16px 18px; display: flex; flex-direction: column; gap: 12px; cursor: pointer; transition: border-color var(--ds-motion-fast) var(--ds-ease-standard), box-shadow var(--ds-motion-fast) var(--ds-ease-standard); }
   .ag-card:hover { border-color: var(--ds-primary); box-shadow: var(--ds-shadow-md); }
-  .ag-card-top { display: flex; align-items: center; gap: 11px; }
+  .ag-card-top { display: flex; align-items: flex-start; gap: 11px; }
+  /* The name block is the mark's height whether or not it has a meta line
+     under it: a one-line name centres against the mark, a name with a meta
+     line fills the same box — so the role line starts at the same height on
+     every card in a row. */
+  .ag-card-id { min-width: 0; flex: 1; min-height: 38px; display: flex; flex-direction: column; justify-content: center; }
+  /* What is different about this agent, under its name — owner, default,
+     draft — and nothing when nothing is. */
+  .ag-card-meta { display: flex; flex-wrap: wrap; align-items: center; gap: 0 5px; margin-top: 3px; font-size: 12px; color: var(--ds-text-muted); line-height: 1.3; }
+  .ag-card-metaitem { white-space: nowrap; }
+  /* The row menu's slot: pulled into the card's padding so the trigger's hit
+     area is 26px without pushing the name down, and sized here because the
+     shared component leaves its trigger for each host to size. Same metrics
+     as the Activity table's, so it is the same control. */
+  /* The header's right side — the Draft pill and the menu — is the MARK's
+     height and centres in it, so pill, menu, mark and a one-line name all sit
+     on one axis. (It used to hang off the top with a negative margin, which
+     put the pill a few pixels above the name it labels.) Only the horizontal
+     margin pulls the 26px trigger into the card's padding. */
+  .ag-card-side { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; height: 38px; margin: 0 -8px 0 0; }
+  .ag-card-side .ag-status { font-size: 11px; padding: 1px 8px; line-height: 1.5; }
+  .ag-card-menu { flex: 0 0 auto; display: flex; align-items: center; }
+  /* A draft card as a whole: a dashed outline says "not finished yet" before
+     the pill is read, in the same surface as every other card — a different
+     fill read as a different KIND of thing, and a draft is the same kind of
+     thing, unfinished. Hover keeps the solid primary edge its neighbours get. */
+  .ag-card.is-draft { border-style: dashed; }
+  .ag-card.is-draft:hover { border-style: solid; }
+  .ag-card-menu .chat-rowmenu-btn { display: inline-flex; align-items: center; justify-content: center; width: 26px; height: 26px; padding: 0; border: none; border-radius: 7px; background: none; color: var(--ds-text-muted); line-height: 1; cursor: pointer; }
+  .ag-card-menu .chat-rowmenu-btn svg { width: 15px; height: 15px; }
+  .ag-card-menu .chat-rowmenu-btn:hover,
+  .ag-card-menu .chat-rowmenu-btn[aria-expanded="true"] { background: color-mix(in srgb, var(--ds-text-primary) 8%, transparent); color: var(--ds-text-primary); }
+  .ag-card-menu .chat-rowmenu-btn:focus-visible { outline: var(--ds-focus-outline); outline-offset: var(--ds-focus-outline-offset); }
   .ag-ava { width: 38px; height: 38px; border-radius: 10px; background: var(--ds-agnes-soft); color: var(--ds-agnes); display: grid; place-items: center; flex-shrink: 0; }
+  /* Holding the shared agent mark, which brings its own fill and ink — the
+     tile is only a 38px slot here, so a second background would sit behind it
+     as a ring the other surfaces do not have. */
+  .ag-ava--mark { background: none; }
+  .ag-ava--mark .agent-mark { width: 30px; height: 30px; border-radius: 8px; font-size: 13px; }
+  .ag-ava--mark .agent-mark-ico { width: 18px; height: 18px; }
   .ag-ava svg { width: 21px; height: 21px; }
-  .ag-card h3 { font-size: 15px; margin: 0; line-height: 1.25; }
+  /* Two lines at most, the full name on hover: the name gets the width the
+     status pill used to take, and a long one no longer pushes the role and
+     footer down a card-height. */
+  .ag-card h3 { font-size: 15px; margin: 0; line-height: 1.25; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; overflow-wrap: anywhere; }
   .ag-card-role { font-size: 13px; color: var(--ds-text-secondary); line-height: 1.5; min-height: 39px; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
   .ag-card-foot { display: flex; align-items: center; justify-content: space-between; gap: 8px; border-top: 1px solid var(--ds-border); padding-top: 11px; margin-top: auto; }
-  .ag-card-count { font-size: 12.5px; color: var(--ds-text-muted); font-weight: 500; }
-  /* Occupies the slot the delete control would hold on the seeded default
-     agent, which cannot be deleted — a label, not a disabled button, since
-     there is no state in which pressing it would work. */
-  .ag-card-locked { font-size: 12.5px; color: var(--ds-text-muted); font-weight: 500; padding: 2px 6px; }
+  .ag-card-count { min-width: 0; }
+  .ag-facts { display: inline-flex; align-items: center; gap: 12px; min-width: 0; }
+  .ag-fact { display: inline-flex; align-items: center; gap: 4px; font-size: 12.5px; font-weight: 600; color: var(--ds-text-secondary); font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .ag-fact .ui-ico { width: 14px; height: 14px; color: var(--ds-text-muted); flex: 0 0 auto; }
+  /* Visible, muted: a zero says "nothing yet", and an absent slot would say
+     "this card is missing something". */
+  .ag-fact.is-zero { color: var(--ds-text-muted); font-weight: 500; opacity: 0.6; }
+  .ag-chat-arrow { margin-left: 4px; font-weight: 500; }
   .ag-card-acts { display: flex; align-items: center; gap: 4px; }
   /* The primary action on a card — an agent you cannot talk to is a form you
      filled in. Anchor, not a button: it is a navigation, and the card's own
      click handler opens the builder, so this must not inherit that. */
   .ag-chat { font-size: 13px; font-weight: 600; color: var(--ds-primary); text-decoration: none; padding: 2px 8px; border-radius: 8px; }
+  /* The same slot carries a <button> on a draft card (Preview), which has to
+     be stripped of the UA's own button chrome to sit beside the anchor as one
+     control rather than two. */
+  button.ag-chat { border: 0; background: none; font-family: inherit; line-height: inherit; cursor: pointer; }
   .ag-chat:hover { background: var(--ds-primary-light); }
   .ag-del { border: none; background: none; color: var(--ds-text-muted); cursor: pointer; font-size: 13px; padding: 2px 6px; border-radius: 8px; font-family: inherit; }
   .ag-del:hover { color: var(--ds-accent-danger-ink); background: var(--ds-accent-danger-bg); }
@@ -116,11 +163,8 @@
   .ag-empty .ag-ava { margin: 0 auto 12px; width: 46px; height: 46px; }
   .ag-empty h3 { margin: 0 0 6px; font-size: 16px; color: var(--ds-text-primary); }
   .ag-empty p { margin: 0 0 16px; color: var(--ds-text-secondary); font-size: 14px; }
-  /* The work-in-progress caveat rides the shared `.pnote` component
-     (macros/_page_notice.html, styled in style-custom.css). In the page head
-     it needs to stand clear of the lede above it; the builder's own copy
-     (rendered in JS, the head is hidden there) sits after the columns. */
-  .ag-head + .pnote { margin-top: 16px; }
+  /* The builder's own copy of a notice (rendered in JS) sits after the
+     columns; the page-level one rides `.idx-band-inner > .pnote`. */
   #ag-builder-view .pnote { margin: 18px 0 0; }
 
   /* ── Autonomy sections (js/agents_autonomy.js): Triggers · Unattended
@@ -183,12 +227,14 @@
 {% endblock %}
 
 {% block page_head %}
-<div class="ag-head" id="ag-page-head">
-  <div>
-    <h1 class="page-title">Agents</h1>
-    <p class="page-lede">An agent is a narrower version of the chat in your sidebar: one role, only the data you give it, only the tools you enable — and never more than you can reach yourself. Describe what you need and the builder configures it, grounded in anything you can access. Try it in Preview before you mark it ready.</p>
-  </div>
-</div>
+{{ agent_tabs.head(active_tab, agent_attention_count) }}
+{% endblock %}
+
+{% block page_surface %}
+{# Page-level notices sit FIRST under the tab strip — on both tabs, the same
+   slot (see agents_schedules.html). Wrapped so the builder view can hide it
+   along with the head. #}
+<div id="ag-list-notice">
 {# The "not wired to the surfaces yet" caveat is gone: agents run from here now
    (each card's Chat action opens a session as that agent). The other
    surfaces are still a per-surface rollout, but "you cannot use what you
@@ -213,9 +259,7 @@
                  label='Chat access') }}
   {% endif %}
 {% endif %}
-{% endblock %}
-
-{% block page_surface %}
+</div>
 {# Server-rendered, RBAC-scoped ingredients for the builder. #}
 <script type="application/json" id="ag-knowledge-data">{{ knowledge_sources | tojson }}</script>
 {# Instance switches the autonomy sections (js/agents_autonomy.js) word
@@ -245,6 +289,10 @@
    design) — sync for the same reason as builder_shell.js. #}
 <script src="{{ static_url('js/agents_autonomy.js') }}"></script>
 <script src="{{ static_url('js/components/ds_dropdown.js') }}" defer></script>
+<script src="{{ static_url('js/components/agent_mark.js') }}" defer></script>
+{# The card's "⋮" is the same row menu the chat list and the Activity table
+   use — one component, so Delete sits behind the same control everywhere. #}
+<script src="{{ static_url('js/components/chat_row_menu.js') }}" defer></script>
 <script>
 (function () {
   'use strict';
@@ -487,18 +535,70 @@
     };
   }
   function agentCounts(a) {
-    // Only web chat runs; a planned surface is counted as planned, not as one
-    // the agent is reachable on (see surfacesBody).
+    /* The card's footprint: THREE FIXED SLOTS — knowledge, tools, schedules —
+       each an icon and a number, plus a fourth for planned surfaces only when
+       there is one. Fixed, so every card has the same scaffold and two cards
+       can be compared at a glance; a footer that listed only non-zero facts
+       made "4 tools" and "3 knowledge · 2 tools · 3 schedules" the same slot
+       in two shapes and left a new agent with an empty bar. Icons, so the
+       line never wraps at 280px or at "48 · 17 · 20". A zero stays visible
+       but muted: it reads as "nothing yet", never as "nothing here". The
+       slot's name is on hover and for a screen reader — the icon is the one
+       the builder section of the same name wears, which is what makes it
+       learnable in a single visit. "web chat" is gone from the line: it is
+       true of every agent there is, so on a card it said nothing. */
     var c = cardOf(a).counts;
     var planned = plannedSurfaces(a);
-    return c.knowledge + ' knowledge · ' + c.tools + ' tool' + (c.tools === 1 ? '' : 's') +
-      ' · web chat' + (planned ? ' · ' + planned + ' planned' : '');
+    function slot(n, key, one, many) {
+      var label = n + ' ' + (n === 1 ? one : many);
+      // `data-tip`, the shared fast tooltip (js/components/tooltip.js), never
+      // `title`: the browser's own bubble arrives 600ms+ late and looks like
+      // nothing else in the product, and for an icon-only slot the tooltip IS
+      // the label.
+      return '<span class="ag-fact' + (n ? '' : ' is-zero') + '" data-tip="' + esc(label) + '" aria-label="' + esc(label) + '">' +
+        FACT_ICONS[key] + '<span class="ag-fact-n">' + n + '</span></span>';
+    }
+    var out = slot(c.knowledge, 'knowledge', 'knowledge source', 'knowledge sources') +
+      slot(c.tools, 'tools', 'tool', 'tools') +
+      slot(c.schedules || 0, 'schedules', 'schedule', 'schedules');
+    if (planned) out += slot(planned, 'planned', 'planned surface', 'planned surfaces');
+    return '<span class="ag-facts">' + out + '</span>';
+  }
+
+  /* The agent's mark and its display name, both from the shared component
+     (js/components/agent_mark.js) so a card, a chat row and an activity row
+     cannot disagree about what an agent looks like or is called. */
+  function agentMarkHtml(a) {
+    // `typeof window` first: tests/test_agents_page_card_parity.py runs this
+    // renderer under node, where `window` is not merely empty but undefined.
+    if (typeof window !== 'undefined' && window.agentMark && window.agentMark.forAgent) {
+      var node = window.agentMark.forAgent(a);
+      if (node) return '<span class="ag-ava ag-ava--mark">' + node.outerHTML + '</span>';
+    }
+    return '<span class="ag-ava">' + AVA_SVG + '</span>';
+  }
+
+  function agentName(a) {
+    if (typeof window !== 'undefined' && window.agentMark && window.agentMark.agentLabel) {
+      return window.agentMark.agentLabel(a) || 'Untitled';
+    }
+    return a.name || 'Untitled';
   }
 
   var AVA_SVG = '<svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="4" y="8" width="16" height="12" rx="3.5" stroke="currentColor" stroke-width="1.7"/><path d="M12 4.2v3.8M8.5 20v1.5M15.5 20v1.5" stroke="currentColor" stroke-width="1.7" stroke-linecap="round"/><circle cx="9.3" cy="13.5" r="1.1" fill="currentColor"/><circle cx="14.7" cy="13.5" r="1.1" fill="currentColor"/></svg>';
   /* Rendered from the shared icon macro rather than hand-copied path data, so
      the builder's notice glyph cannot drift from the head's. */
   var WARN_SVG = {{ ico.icon('warning', 15) | tojson }};
+  /* The card footer's three slots, in the icons the builder's own sections
+     wear (Data & resources → database, Capabilities → tools, Schedules →
+     clock), so a slot is learnable from the page it points at. From the
+     shared registry, never hand-copied path data. */
+  var FACT_ICONS = {
+    knowledge: {{ ico.icon('database', 14) | tojson }},
+    tools: {{ ico.icon('tools', 14) | tojson }},
+    schedules: {{ ico.icon('clock', 14) | tojson }},
+    planned: {{ ico.icon('layers', 14) | tojson }}
+  };
   function statusPill(a) {
     return cardOf(a).status === 'ready'
       ? '<span class="ag-status ag-status--ready">● Ready</span>'
@@ -512,11 +612,28 @@
      from the same list/read responses (absent on the caller's own rows). */
   function ownedByHtml(a) {
     var ownerName = cardOf(a).ownership.owner_name;
-    return '<span class="ag-card-locked" title="Shared with you — only the owner can edit or delete it">' +
+    return '<span class="ag-card-metaitem" title="Shared with you — only the owner can edit or delete it">' +
       (ownerName ? 'Owned by ' + esc(ownerName) : 'Shared with you') + '</span>';
   }
 
+  /* The line under the name — IDENTITY, present only when something is not
+     the default: whose the agent is when it is not yours, that it is the
+     default one. A Ready agent you own gets no line; a card that states its
+     defaults says nothing about the one thing that is different. State
+     (Draft) is not identity and does not live here — see `trailingControlHtml`. */
+  function metaLineHtml(a) {
+    var card = cardOf(a);
+    var items = [];
+    if (card.ownership.kind === 'shared') items.push(ownedByHtml(a));
+    if (card.ownership.kind === 'default') {
+      items.push('<span class="ag-card-metaitem" title="Every chat is attributed to this agent">Default agent</span>');
+    }
+    if (!items.length) return '';
+    return '<div class="ag-card-meta">' + items.join('<span class="ag-card-metadot" aria-hidden="true">·</span>') + '</div>';
+  }
+
   var pageHead = document.getElementById('ag-page-head');
+  var pageNotice = document.getElementById('ag-list-notice');
   // Collapse the whole .idx-head band (not just its content) so the builder
   // view doesn't leave an empty grey strip above the white surface band.
   var pageHeadBand = pageHead ? pageHead.closest('.idx-head') : null;
@@ -525,6 +642,7 @@
      because they are the same question asked twice. */
   function setPageHead(show) {
     if (pageHead) pageHead.hidden = !show;
+    if (pageNotice) pageNotice.hidden = !show;
     if (pageHeadBand) pageHeadBand.hidden = !show;
     document.body.classList.toggle('ag-building', !show);
   }
@@ -568,8 +686,14 @@
        still a draft. */
     var readyHtml = group('Ready', 'Click one to open its builder — Chat starts a conversation.', ready, newCard());
     listView.innerHTML = readyHtml +
+      // Names BOTH actions, as the Ready band's line does. A band that
+      // explains only the card click, beside a band that explains its
+      // footer action too, reads as though the draft card's second
+      // control were an afterthought — and Preview is where a draft is
+      // meant to be tried.
       group('Drafts', 'Still being built — click one to keep going.', drafts,
             readyHtml ? '' : newCard());
+    wireCardMenus();
   }
 
   /* The dashed "add one here" affordance — a peer of the cards beside it in
@@ -601,32 +725,58 @@
 
   function agentCard(a) {
     // The card IS the builder affordance, in both states: this page configures
-    // agents, and the card stands for the configuration. (`statusPill` below is
-    // what says WHICH state it is in — the card's behaviour no longer differs,
-    // so nothing here reads the status itself.)
+    // agents, and the card stands for the configuration. Its anatomy, top to
+    // bottom: who (mark, name, a meta line only when something is not the
+    // default, the row menu), what (the role), then a footer that is FACTS on
+    // the left and ONE action on the right. The footer used to hold three
+    // kinds of thing — counts, surfaces and two peer buttons, one of them
+    // Delete — and wrapped into itself on a 280px card.
     var open = 'data-ag-open="' + esc(a.id) + '"';
-    /* The counterpart action, on every card: Chat — every agent stays
-       talk-to-able, `draft` included and regardless of `surfaces.web`, because
-       that field is descriptive today (the agent-as-API surface and
-       Slack/Telegram routing read the same JSON blob and act on it just as
-       little), so gating only this button would be partial enforcement, not
-       real. Without a slug there is no session to open, so the card carries no
-       Chat action rather than a dead one. */
-    var alt = a.slug
-      ? '<a class="ag-chat" href="/chat?agent=' + encodeURIComponent(a.slug) + '">Chat</a>'
-      : '';
-    return '<div class="ag-card" ' + open + ' role="button" tabindex="0">' +
+    /* The one action, in the register the agent is actually in. `surfaces.web`
+       is deliberately NOT consulted: that field is descriptive today, so
+       gating on it would be a claim of enforcement the product does not make.
+
+       `status` is different — it IS enforced, in the two places that matter.
+       The composer's agent picker withholds drafts (`_refreshAgents` in
+       chat.js) and the scheduler refuses to dispatch them
+       (`_dispatch_if_due`). A draft's action is EDIT — the builder, where
+       the unfinished work is. It offered Preview for a while: a door into the
+       same builder named after its least likely next step, since someone with
+       a half-built agent is far more often going back to build than to try.
+       Preview stays one tab inside.
+
+       A draft someone else owns gets no action: not theirs to finish. Without
+       a slug there is no session to open at all, so a ready card carries no
+       action rather than a dead one. The arrow is a separate, presentational
+       span so the label stays the one word the vocabulary catalog knows. */
+    var alt = '';
+    if (a.status === 'draft') {
+      alt = a.mine === false ? ''
+        : '<button type="button" class="ag-chat" data-ag-open="' + esc(a.id) + '">Edit<span class="ag-chat-arrow" aria-hidden="true">→</span></button>';
+    } else if (a.slug) {
+      alt = '<a class="ag-chat" href="/chat?agent=' + encodeURIComponent(a.slug) + '">Chat<span class="ag-chat-arrow" aria-hidden="true">→</span></a>';
+    }
+    var facts = agentCounts(a);
+    var name = agentName(a);
+    // A draft is unfinished, and the card says so as a whole: a sunken surface
+    // under the pill, so the difference reads from across the room and not
+    // only from the tag.
+    return '<div class="ag-card' + (cardOf(a).status !== 'ready' ? ' is-draft' : '') + '" ' + open + ' role="button" tabindex="0">' +
       '<div class="ag-card-top">' +
-        '<span class="ag-ava">' + AVA_SVG + '</span>' +
-        '<div style="min-width:0;flex:1"><h3>' + (esc(a.name) || 'Untitled') + '</h3></div>' +
-        statusPill(a) +
+        // The agent's OWN mark — initials for one you named, the neutral glyph
+        // for the default — so the agent you recognise as "DH" in the chat list
+        // is the same agent here. `agentMarkHtml` falls back to the old glyph
+        // if the shared component has not loaded.
+        agentMarkHtml(a) +
+        // The name gets the whole width and clamps to two lines (the full name
+        // is the hover title); the meta line sits under it.
+        '<div class="ag-card-id"><h3 title="' + esc(name) + '">' + esc(name) + '</h3>' + metaLineHtml(a) + '</div>' +
+        trailingControlHtml(a) +
       '</div>' +
       '<div class="ag-card-role">' + (esc(cardOf(a).role) || '<span style="color:var(--ds-text-muted)">No role yet — open to configure.</span>') + '</div>' +
       '<div class="ag-card-foot">' +
-        '<span class="ag-card-count">' + agentCounts(a) + '</span>' +
-        '<span class="ag-card-acts">' + alt +
-          trailingControlHtml(a) +
-        '</span>' +
+        '<span class="ag-card-count">' + facts + '</span>' +
+        '<span class="ag-card-acts">' + alt + '</span>' +
       '</div>' +
     '</div>';
   }
@@ -644,12 +794,76 @@
      attributed to it. Render the reason in place of a control that cannot
      work. Shared with a foreign group's control in `headActionsHtml`. */
   function trailingControlHtml(a) {
+    // Destructive actions live one click behind a "⋮" everywhere else in the
+    // product (the chat list, the Activity table); the card was the exception,
+    // with Delete sitting beside Chat as a peer. The slot is filled with the
+    // shared row menu after the list renders (`wireCardMenus`). Only an agent
+    // you may delete gets one: the seeded default (`default_agent_undeletable`)
+    // and an agent shared with you have no menu rather than a menu of nothing
+    // — the meta line under the name already says why.
+    var card = cardOf(a);
+    // Read off `cardOf(a).ownership.kind` — the server's own precedence — never
+    // re-derived from `a.mine`/`a.is_default`, which can disagree with it for
+    // a shared row. The seeded default ('default') refuses deletion with 400;
+    // a shared agent ('shared') is its owner's to delete.
     var kind = cardOf(a).ownership.kind;
-    if (kind === 'shared') return ownedByHtml(a);
-    if (kind === 'default') {
-      return '<span class="ag-card-locked" title="Every chat is attributed to this agent">Default</span>';
+    var deletable = kind !== 'default' && kind !== 'shared';
+    var menu = deletable
+      ? '<span class="ag-card-menu" data-ag-menu="' + esc(a.id) + '" data-ag-menu-name="' + esc(agentName(a)) + '"></span>'
+      : '';
+    // STATE sits top right, where a status pill conventionally lives, and only
+    // when the state is the exceptional one: a draft wears the same pill the
+    // builder's header wears, a ready card wears nothing (the band says it).
+    // Not in the meta line under the name — that line is identity, and a
+    // bordered pill inside a 12px line of muted text read as a misplaced tag.
+    var pill = card.status !== 'ready' ? statusPill(a) : '';
+    if (!pill && !menu) return '';
+    return '<span class="ag-card-side">' + pill + menu + '</span>';
+  }
+
+  function wireCardMenus() {
+    if (!window.chatRowMenu) return;
+    Array.prototype.forEach.call(listView.querySelectorAll('[data-ag-menu]'), function (slot) {
+      var id = slot.getAttribute('data-ag-menu');
+      slot.appendChild(window.chatRowMenu.trigger({
+        label: slot.getAttribute('data-ag-menu-name') || 'this agent',
+        actions: [
+          { id: 'delete', label: 'Delete', danger: true, run: function () { deleteAgent(id, { confirm: true }); } },
+        ],
+      }));
+    });
+  }
+
+  /* Delete an agent — from the card's menu or the builder's own button. One
+     implementation, so the two cannot drift about what deleting means.
+     `confirm` asks first: both doors sit near other things a person means to
+     click, and an agent cannot be un-deleted. */
+  function deleteAgent(id, opts) {
+    var removed = agents.filter(function (x) { return x.id === id; })[0];
+    if (opts && opts.confirm &&
+        !window.confirm('Delete "' + ((removed && removed.name) || 'Untitled') + '"? This cannot be undone.')) return;
+    // Optimistic removal: the row disappears at once, and a failed DELETE
+    // restores it rather than leaving the list lying about what exists.
+    agents = agents.filter(function (x) { return x.id !== id; });
+    if (currentId === id) {
+      // Deleting the agent whose builder is open IS leaving it, so go out
+      // through the same door. Clearing `currentId` by hand left the
+      // `?open=<id>` entry `pushBuilderUrl` created pointing at an agent
+      // that no longer exists. No unsaved-changes question here — the
+      // agent is going away, and the caller already confirmed.
+      closeBuilder({ replaceUrl: true });
+    } else {
+      renderList();
     }
-    return '<button type="button" class="ag-del" data-ag-del="' + esc(a.id) + '">Delete</button>';
+    fetch('/api/v1/agents/' + encodeURIComponent(id), {
+      method: 'DELETE', credentials: 'same-origin'
+    }).then(function (r) {
+      if (!r.ok && r.status !== 204) throw new Error('HTTP ' + r.status);
+    }).catch(function (err) {
+      console.error('agents: delete failed', err);
+      if (removed) { agents.push(removed); renderList(); }
+      if (window.appToast) window.appToast({ kind: 'error', msg: 'Could not delete the agent: ' + err.message });
+    });
   }
 
   /* ── Builder view ── */
@@ -725,10 +939,25 @@
     currentId = id;
     if (!(opts && opts.fromHistory)) pushBuilderUrl(id);
     isNewAgent = !!(opts && opts.isNew);
+    // `opts.tab` opens straight on a pane — the draft card's Preview action,
+    // which would otherwise land on Create and leave the reader to find the
+    // tab that does the thing they clicked. Set AFTER resetBuilderPanes()
+    // above, which clears it back to 'create'.
+    if (opts && opts.tab) builderTab = opts.tab;
     // Everything the owner does from here is measured against this snapshot.
     setBaseline();
     collapsed = { identity: false, knowledge: true, capabilities: true, surfaces: true, schedules: true, boundaries: true };
     AgentAutonomy.KEYS.forEach(function (k) { collapsed[k] = true; });
+    /* `opts.section` opens one section instead of the default Identity — the
+       row menu's "Edit schedule", which named a section it then did not open.
+       Identity collapses so the named one is the first thing on screen rather
+       than the second. Set AFTER the defaults above, and ignored when the key
+       is not a real section. */
+    if (opts && opts.section && Object.prototype.hasOwnProperty.call(collapsed, opts.section)) {
+      collapsed.identity = true;
+      collapsed[opts.section] = false;
+      pendingSection = opts.section;
+    }
     schedForm = blankSchedForm();
     loadPlugins().then(renderBuilder);
     loadSchedules(current()).then(renderBuilder);
@@ -744,6 +973,21 @@
     restoreConversation(id);
     renderBuilder();
     window.scrollTo(0, 0);
+    /* …then bring the named section into view, if one was asked for. After the
+       scroll-to-top rather than instead of it, so the builder still opens at a
+       predictable place when the section is not found. One-shot. */
+    if (pendingSection) {
+      var want = pendingSection;
+      pendingSection = null;
+      requestAnimationFrame(function () {
+        var el = document.querySelector('[data-sec="' + want + '"]');
+        if (!el) return;
+        el.scrollIntoView({
+          block: 'start',
+          behavior: window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth',
+        });
+      });
+    }
   }
   function closeBuilder(opts) {
     resetBuilderPanes();
@@ -1409,16 +1653,21 @@
     // 07:00:00.123" vs ISO with a T) — normalize to "YYYY-MM-DD HH:MM".
     return String(v).replace('T', ' ').slice(0, 16);
   }
+  // The same three words the Schedules tab uses for the same fact (its
+  // `_dispatch` map): the two surfaces are one click apart, and a status
+  // that reads "backlogged" here and "Still queued" there is two vocabularies
+  // for one thing. The titles keep the distinction that matters — whether
+  // Agnes got the job onto the queue, never whether the agent then succeeded.
   function schedStatusBadge(row) {
     var st = row.last_status;
     if (!st) return '';
     if (st === 'backlogged') {
-      return '<span class="ag-sch-status ag-sch-status--backlogged" title="The previous run is still queued — no worker is picking up agent_response jobs. Ask an admin to check that a worker process is running.">backlogged</span>';
+      return '<span class="ag-sch-status ag-sch-status--backlogged" title="The previous run is still queued — no worker is picking up agent_response jobs. Ask an admin to check that a worker process is running.">Still queued</span>';
     }
     if (st === 'failed_enqueue') {
-      return '<span class="ag-sch-status ag-sch-status--failed" title="The last due tick could not queue a run — check the server logs.">enqueue failed</span>';
+      return '<span class="ag-sch-status ag-sch-status--failed" title="The last due tick could not queue a run — check the server logs.">Could not queue</span>';
     }
-    return '<span class="ag-sch-status ag-sch-status--enqueued" title="The last due tick queued a run.">' + esc(st) + '</span>';
+    return '<span class="ag-sch-status ag-sch-status--enqueued" title="The last due tick queued a run.">' + (st === 'enqueued' ? 'Queued' : esc(st)) + '</span>';
   }
 
   function scheduleRows() {
@@ -1478,7 +1727,17 @@
     }
     if (schedulesErr) return '<div class="ag-note ag-note--err">Could not load this agent’s schedules right now — try reloading the page.</div>';
     if (schedules === null) return '<p class="ag-row-desc" style="padding:12px 0">Loading schedules…</p>';
-    return '<div class="ag-rows" data-rows="schedules">' + scheduleRows() + '</div>' +
+    /* A draft is not run unattended — the sweep skips it
+       (`_dispatch_if_due`). Schedules are still authorable here on purpose:
+       cadence is part of designing an agent, and making someone mark it Ready
+       first just to come back and add one would break the builder's one pass
+       through the sections. So the section says it plainly instead, at the
+       moment someone is writing the thing that won't fire. */
+    var notReady = a.status === 'draft'
+      ? '<div class="ag-note">This agent is still a draft, so nothing here runs yet. ' +
+        'Mark it <strong>Ready</strong> at the top and its schedules start on their own cadence.</div>'
+      : '';
+    return notReady + '<div class="ag-rows" data-rows="schedules">' + scheduleRows() + '</div>' +
       scheduleFormHtml(a) +
       '<div class="ag-note">Each run sends the prompt as a fresh background job, on your identity and ' +
       'the agent’s usual scope. Results land in its job history and webhooks.</div>';
@@ -1490,6 +1749,10 @@
     if (schedules === null) return '…';
     if (!schedules.length) return 'None yet';
     var on = schedules.filter(function (s) { return s.enabled; }).length;
+    /* The collapsed summary is what most people read; "3 of 3 on" over a draft
+       agent reads as "running", which is the opposite of true. */
+    var a = current();
+    if (a && a.status === 'draft') return schedules.length + ' · none run while draft';
     return on + ' of ' + schedules.length + ' on';
   }
 
@@ -1623,6 +1886,10 @@
      the attachment marker, never the file itself. */
   var ATTACHED_MARK = '\n\n(Attached material';
   var builderTab = 'create';
+  /* Set by `openBuilder({section})`, consumed once by the scroll below: the
+     section is expanded during render, and bringing it into view can only
+     happen after the DOM exists. */
+  var pendingSection = null;
   var DEFAULT_CHIPS = [
     'An agent for pipeline questions',
     'Something that answers HR policy questions',
@@ -2078,7 +2345,7 @@
   function resetBuilderPanes() {
     conv = []; convBusy = false; convErr = null; convDraft = ''; convFile = null; fileEpoch++;
     turnFile = null; turnOrigin = null; convOffer = null; convUndo = null; convTurnNote = null;
-    builderTab = 'create'; touched = {};
+    builderTab = 'create'; touched = {}; pendingSection = null;
     builderEngine.reset();
     be = builderEngine.state;
     preview.restart();
@@ -3494,8 +3761,14 @@
   document.addEventListener('click', function (e) {
     // "Chat" sits INSIDE the card, whose own handler opens the builder — so
     // without this the click both navigated and swapped the view underneath it.
-    // Let the anchor do what an anchor does.
-    if (e.target.closest('.ag-chat')) return;
+    // Let the anchor do what an anchor does. Only the ANCHOR: a draft card
+    // carries a Preview BUTTON in the same slot, which has nothing to navigate
+    // to and needs the delegated handler below to run.
+    var _alt = e.target.closest('.ag-chat');
+    if (_alt && _alt.tagName === 'A') return;
+    // The card's row menu (and the menu it opens) is the shared component's
+    // own; a click there must not also open the builder underneath it.
+    if (e.target.closest('.chat-rowmenu-btn, .chat-rowmenu')) return;
     // Backdrop click closes the picker — but only when the click is ON the
     // backdrop, not on the card inside it (which is a descendant, so a plain
     // closest() would swallow every click in the modal as a dismissal).
@@ -3604,36 +3877,7 @@
       closeTemplatePicker();
     } else if (t.hasAttribute('data-ag-del')) {
       e.stopPropagation();
-      var id = t.getAttribute('data-ag-del');
-      var removed = agents.filter(function (x) { return x.id === id; })[0];
-      // From the builder the caller is deleting the agent they are looking at,
-      // one button away from "Mark ready" — ask first. The list card keeps its
-      // unconfirmed click: there the row is just a summary and the button is
-      // not adjacent to a primary action.
-      if (t.classList.contains('ag-del-btn') &&
-          !window.confirm('Delete "' + ((removed && removed.name) || 'Untitled') + '"? This cannot be undone.')) return;
-      // Optimistic removal: the row disappears at once, and a failed DELETE
-      // restores it rather than leaving the list lying about what exists.
-      agents = agents.filter(function (x) { return x.id !== id; });
-      if (currentId === id) {
-        // Deleting the agent whose builder is open IS leaving it, so go out
-        // through the same door. Clearing `currentId` by hand left the
-        // `?open=<id>` entry `pushBuilderUrl` created pointing at an agent
-        // that no longer exists. No unsaved-changes question here — the
-        // agent is going away, and the caller already confirmed.
-        closeBuilder({ replaceUrl: true });
-      } else {
-        renderList();
-      }
-      fetch('/api/v1/agents/' + encodeURIComponent(id), {
-        method: 'DELETE', credentials: 'same-origin'
-      }).then(function (r) {
-        if (!r.ok && r.status !== 204) throw new Error('HTTP ' + r.status);
-      }).catch(function (err) {
-        console.error('agents: delete failed', err);
-        if (removed) { agents.push(removed); renderList(); }
-        if (window.appToast) window.appToast({ kind: 'error', msg: 'Could not delete the agent: ' + err.message });
-      });
+      deleteAgent(t.getAttribute('data-ag-del'), { confirm: true });
     } else if (t.hasAttribute('data-ag-open')) {
       openBuilder(t.getAttribute('data-ag-open'));
     } else if (t.hasAttribute('data-ag-back')) {
@@ -4031,7 +4275,7 @@
     // Escape handler in _app_scripts.html does not see it.
     if (e.key === 'Escape' && picker) { e.preventDefault(); closePicker(); return; }
     if (e.key !== 'Enter' && e.key !== ' ') return;
-    if (e.target.closest && e.target.closest('.ag-chat')) return;
+    if (e.target.closest && e.target.closest('.ag-chat, .chat-rowmenu-btn, .chat-rowmenu')) return;
     // Space in the picker's search box is a space, not a section toggle.
     if (e.target.matches && e.target.matches('input,textarea')) return;
     var t = e.target.closest && e.target.closest('[data-ag-open],[data-ag-toggle-sec]');
@@ -4077,17 +4321,25 @@
        template", not which one. `?template=<id>` remains the form that names
        one, for any caller that already has it. */
     var wantPicker = params.get('from_template');
+    /* `?section=<key>` — open the builder with that section already expanded.
+       /agents/schedules's row menu has always SENT `&section=schedules`; nothing
+       read it, so "Edit schedule" landed on Identity and left the reader to
+       scroll to a collapsed accordion five sections down — the exact hunt the
+       parameter was added to remove. Unknown keys are ignored rather than
+       erroring, so a stale link opens the builder plainly. */
+    var wantSection = params.get('section');
     if (!openId && !wantNew && !wantTemplate && !wantPicker) return false;
     params.delete('open');
     params.delete('new');
     params.delete('template');
     params.delete('from_template');
+    params.delete('section');
     var qs = params.toString();
     try {
       history.replaceState(null, '', window.location.pathname + (qs ? '?' + qs : ''));
     } catch (e) { /* history unavailable — non-fatal */ }
     if (openId && agents.some(function (a) { return a.id === openId; })) {
-      openBuilder(openId);
+      openBuilder(openId, wantSection ? { section: wantSection } : undefined);
       return true;
     }
     if (wantTemplate) { createAgent(null, wantTemplate); return true; }

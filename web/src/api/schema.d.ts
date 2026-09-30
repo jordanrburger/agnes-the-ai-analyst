@@ -1951,6 +1951,38 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/agents/schedules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Agents Activity Page
+         * @description Schedules — what the caller has scheduled, and how it has been going.
+         *
+         *     The second tab on /agents. The builder answers "what should this agent
+         *     be"; this answers "what has been happening", which is a different question
+         *     asked at a different time, and — unlike the builder — one that spans every
+         *     agent at once. Someone arriving in the morning asks "did anything break
+         *     overnight", not "how is agent number four".
+         *
+         *     SERVER-RENDERED from `app.services.agent_activity.owner_schedules`, the
+         *     same assembly `GET /api/v1/agent-schedules` serves, so the first paint is
+         *     already the answer rather than a spinner over a fetch. Run history for one
+         *     schedule loads on demand when a row is opened (`agent_schedules.js`), which
+         *     is the only part that is worth a round trip.
+         */
+        get: operations["agents_activity_page_agents_schedules_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/access-overview": {
         parameters: {
             query?: never;
@@ -21547,6 +21579,37 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/agent-schedules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List Owner Schedules
+         * @description Every schedule you own, across every agent — the activity view's read.
+         *
+         *     Not `/api/v1/agents/schedules`, for the reason the module note above gives
+         *     about `/agents/attention`: `agents_admin` owns that prefix and declares
+         *     `GET /{agent_id}`, so the path would resolve as `agent_id="schedules"` and
+         *     404. This sits beside `/agent-runs/attention`, which spans an owner's
+         *     agents the same way.
+         *
+         *     The row shape, and why `last_dispatch_status` and `last_run` are two
+         *     separate fields rather than one, live in `app.services.agent_activity` —
+         *     the `/agents/schedules` page server-renders from the same assembly, and the
+         *     two must not be able to drift.
+         */
+        get: operations["list_owner_schedules_api_v1_agent_schedules_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/agents": {
         parameters: {
             query?: never;
@@ -21846,7 +21909,11 @@ export interface paths {
          *
          *     One list rather than a page per trigger kind, because "how did it go" is
          *     the same question whatever started the run; `trigger_kind` is a filter,
-         *     not a separate surface.
+         *     not a separate surface. `trigger_ref` narrows further to ONE cause — the
+         *     runs a single schedule produced, which is what the activity view asks for
+         *     when a row is opened. Deliberately unvalidated: it is a foreign id, so an
+         *     unknown one is an empty page rather than a 400, the same way an unknown
+         *     agent id would be.
          *
          *     Keyset-paginated (`cursor` from `next_cursor`) rather than OFFSET, so a
          *     run opened mid-scroll cannot shift the page boundary and hide a row.
@@ -28352,6 +28419,23 @@ export interface components {
             source_scope_id: string;
         };
         /**
+         * ConnectionIssueOut
+         * @description A per-user connection a schedule's agent reaches that would not pass
+         *     `enforce_per_user_credential` right now, and the card that fixes it.
+         */
+        ConnectionIssueOut: {
+            /** Auth Kind */
+            auth_kind?: string | null;
+            /** Href */
+            href: string;
+            /** Id */
+            id: string;
+            /** Kind */
+            kind: string;
+            /** Name */
+            name: string;
+        };
+        /**
          * ConnectorMeta
          * @description One connector tile's metadata as it appears in the manifest API
          *     response. Field names match the seed's frontmatter shape so the
@@ -31818,6 +31902,17 @@ export interface components {
             /** User Id */
             user_id: string;
         };
+        /** OwnerSchedulesOut */
+        OwnerSchedulesOut: {
+            /** Attention Total */
+            attention_total: number;
+            /** Data */
+            data: components["schemas"]["ScheduleRowOut"][];
+            /** Lapsed Connections */
+            lapsed_connections: components["schemas"]["ConnectionIssueOut"][];
+            /** Runs Available */
+            runs_available: boolean;
+        };
         /**
          * PackageDraft
          * @description The drawer's unsaved state. Used only to build the prompt.
@@ -33012,6 +33107,90 @@ export interface components {
             artefact_slug: string;
             /** Library Url */
             library_url: string;
+        };
+        /**
+         * ScheduleRowOut
+         * @description One row of the owner-wide schedule listing — the assembly
+         *     `app.services.agent_activity.owner_schedules` produces, typed for clients.
+         */
+        ScheduleRowOut: {
+            /** Agent Id */
+            agent_id: string;
+            /** Agent Initials */
+            agent_initials: string;
+            /** Agent Is Draft */
+            agent_is_draft: boolean;
+            /** Agent Kind */
+            agent_kind: string;
+            /** Agent Name */
+            agent_name?: string | null;
+            /** Agent Slug */
+            agent_slug?: string | null;
+            /** Attention Count */
+            attention_count: number;
+            /** Attention Run Ids */
+            attention_run_ids: string[];
+            /** Connection Issues */
+            connection_issues: components["schemas"]["ConnectionIssueOut"][];
+            /** Enabled */
+            enabled: boolean;
+            /** Id */
+            id: string;
+            /** Last Dispatch Status */
+            last_dispatch_status?: string | null;
+            /** Last Job Id */
+            last_job_id?: string | null;
+            last_run?: components["schemas"]["ScheduleRunOut"] | null;
+            /** Last Run At */
+            last_run_at?: string | null;
+            /** Name */
+            name: string;
+            /** Next Run At */
+            next_run_at?: string | null;
+            /** Prompt */
+            prompt?: string | null;
+            /**
+             * Run Count
+             * @default 0
+             */
+            run_count: number;
+            /** Schedule */
+            schedule: string;
+        };
+        /**
+         * ScheduleRunOut
+         * @description A schedule's newest run, narrowed to what a listing shows — the same
+         *     whitelist `app.services.agent_activity._RUN_FIELDS` applies.
+         */
+        ScheduleRunOut: {
+            /** Acknowledged At */
+            acknowledged_at?: string | null;
+            /** Attention Reason */
+            attention_reason?: string | null;
+            /** Cost Usd */
+            cost_usd?: number | null;
+            /** Duration Ms */
+            duration_ms?: number | null;
+            /** Error Code */
+            error_code?: string | null;
+            /** Error Message */
+            error_message?: string | null;
+            /** Finished At */
+            finished_at?: string | null;
+            /** Id */
+            id: string;
+            /** Job Id */
+            job_id?: string | null;
+            /** Needs Attention */
+            needs_attention: boolean;
+            /** Session Id */
+            session_id?: string | null;
+            /** Started At */
+            started_at?: string | null;
+            /** Status */
+            status: string;
+            /** Summary */
+            summary?: string | null;
         };
         /**
          * ScopeCollectionRef
@@ -37527,6 +37706,37 @@ export interface operations {
         };
     };
     agents_page_agents_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    agents_activity_page_agents_schedules_get: {
         parameters: {
             query?: never;
             header?: {
@@ -75206,6 +75416,51 @@ export interface operations {
             };
         };
     };
+    list_owner_schedules_api_v1_agent_schedules_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["OwnerSchedulesOut"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
     list_agents_api_v1_agents_get: {
         parameters: {
             query?: {
@@ -76192,6 +76447,7 @@ export interface operations {
             query?: {
                 status?: string | null;
                 trigger_kind?: string | null;
+                trigger_ref?: string | null;
                 limit?: number;
                 cursor?: string | null;
             };
