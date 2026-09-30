@@ -6888,6 +6888,11 @@ async def store_lint_admin_page(
     )
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/issues",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/issues", response_class=HTMLResponse)
 async def admin_issues_page(
     request: Request,
@@ -11726,6 +11731,11 @@ def _pending_agent_share_requests_for_admin() -> list:
     return out
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/store/submissions",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/store/submissions", response_class=HTMLResponse)
 async def admin_store_submissions_page(
     request: Request,
@@ -12223,6 +12233,11 @@ async def admin_workspace_prompt_page(request: Request):
     return RedirectResponse(url="/admin/prompts", status_code=308)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/tokens",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/tokens", response_class=HTMLResponse)
 async def admin_tokens_page(
     request: Request,

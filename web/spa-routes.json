@@ -49,12 +49,38 @@
       "stylesheets": ["css/icon_btn.css", "css/admin_studio_suggestions.css"]
     },
     {
+      "path": "/admin/issues",
+      "spa": false,
+      "title": "Issue reports",
+      "chrome": "admin",
+      "guard": "issue_reports",
+      "admin": true,
+      "stylesheets": ["css/filter_toolbar.css", "css/issue_pages.css"]
+    },
+    {
       "path": "/admin/store/lint",
       "spa": true,
       "title": "Store lint",
       "chrome": "admin",
       "admin": true,
       "stylesheets": ["css/admin_store_lint.css"]
+    },
+    {
+      "path": "/admin/store/submissions",
+      "spa": false,
+      "title": "Submissions",
+      "chrome": "admin",
+      "admin": true,
+      "stylesheets": ["css/admin_store_submissions.css"]
+    },
+    {
+      "path": "/admin/tokens",
+      "spa": false,
+      "title": "Access tokens",
+      "chrome": "admin",
+      "admin": true,
+      "section_tabs": true,
+      "stylesheets": ["css/admin_tokens.css"]
     }
   ]
 }

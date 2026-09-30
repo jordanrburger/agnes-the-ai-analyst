@@ -20,3 +20,10 @@ afterEach(cleanup)
 // rather than per-call so a future page pays the same, known cost without a
 // fresh flaky-test investigation.
 configure({ asyncUtilTimeout: 5000 })
+
+if (typeof Element !== 'undefined') {
+  Element.prototype.hasPointerCapture ??= () => false
+  Element.prototype.setPointerCapture ??= () => {}
+  Element.prototype.releasePointerCapture ??= () => {}
+  Element.prototype.scrollIntoView ??= () => {}
+}
