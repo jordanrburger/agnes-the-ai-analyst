@@ -18,7 +18,8 @@ Key responsibilities:
   when the verdict claims more findings than it has resolved threads.
 - Pins that a Devin verdict landing while the bridge decides is never
   outvoted: before the approval it stops the approval, during it the approval
-  is dismissed at once.
+  this run created is dismissed at once, and a dismissal that keeps failing
+  fails the run.
 
 Design constraints:
 - Only the head == reviewed commit and head "ahead" paths run here: the rebase
@@ -64,8 +65,12 @@ while [ $# -gt 0 ]; do
 done
 all="${args[*]}"
 emit() { if [ -n "$jq_expr" ]; then jq -r "$jq_expr"; else cat; fi; }
+if [ "$method" = "POST" ] && [[ "$all" =~ pulls/([0-9]+)/reviews ]]; then
+  echo "APPROVE ${BASH_REMATCH[1]}" >> "$FAKE_LOG"
+  echo '{"id": 900}' | emit
+  exit 0
+fi
 case "$all" in
-  "pr review"*--approve*) echo "APPROVE ${args[2]}" >> "$FAKE_LOG" ;;
   "api user"*) exit 1 ;;
   *collaborators*) echo '[]' | emit ;;
   *"/reviews?"*)
@@ -78,6 +83,7 @@ case "$all" in
     fi ;;
   *dismissals*)
     [[ "$all" =~ reviews/([0-9]+)/dismissals ]]
+    if [ -n "${FAKE_FAIL_DISMISS:-}" ]; then echo "fake gh: dismissal refused" >&2; exit 1; fi
     echo "DISMISS ${BASH_REMATCH[1]}" >> "$FAKE_LOG" ;;
   *"/compare/"*) cat "$FAKE_DIR/compare.json" | emit ;;
   *"/statuses?"*) echo '[]' | emit ;;
@@ -125,6 +131,8 @@ def run_bridge(
     compare_status: str = "ahead",
     reviews_after: list[dict] | None = None,
     switch_at_review_call: int = 0,
+    fail_dismissal: bool = False,
+    expected_returncode: int = 0,
 ) -> list[str]:
     fake_dir = tmp_path / "fake"
     fake_bin = tmp_path / "bin"
@@ -185,6 +193,8 @@ def run_bridge(
         "DEFAULT_BRANCH": "main",
         "ONLY_PR": "7",
     }
+    if fail_dismissal:
+        env["FAKE_FAIL_DISMISS"] = "1"
     result = subprocess.run(
         ["bash", "-c", step_script()],
         env=env,
@@ -192,7 +202,9 @@ def run_bridge(
         text=True,
         check=False,
     )
-    assert result.returncode == 0, result.stdout + result.stderr
+    assert result.returncode == expected_returncode, result.stdout + result.stderr
+    if expected_returncode:
+        assert "::error::" in result.stdout
     return log.read_text(encoding="utf-8").split()
 
 
@@ -278,18 +290,25 @@ def test_a_verdict_that_changes_before_the_approval_is_not_approved(tmp_path: Pa
 
 def test_a_verdict_that_changes_during_the_approval_dismisses_it(tmp_path: Path) -> None:
     clean = devin_review(VERDICT_ID, CLEAN, HEAD)
-    ours = {
-        "id": 900,
-        "user": {"login": "github-actions[bot]"},
-        "state": "APPROVED",
-        "body": "Approved",
-        "commit_id": HEAD,
-    }
     actions = run_bridge(
         tmp_path,
         reviews=[clean],
         threads=[],
-        reviews_after=[clean, ours, devin_review(VERDICT_ID + 1, SECURITY, HEAD)],
+        reviews_after=[clean, devin_review(VERDICT_ID + 1, SECURITY, HEAD)],
         switch_at_review_call=3,
     )
     assert actions == ["APPROVE", "7", "DISMISS", "900"]
+
+
+def test_an_approval_that_cannot_be_dismissed_fails_the_run(tmp_path: Path) -> None:
+    clean = devin_review(VERDICT_ID, CLEAN, HEAD)
+    actions = run_bridge(
+        tmp_path,
+        reviews=[clean],
+        threads=[],
+        reviews_after=[clean, devin_review(VERDICT_ID + 1, SECURITY, HEAD)],
+        switch_at_review_call=3,
+        fail_dismissal=True,
+        expected_returncode=1,
+    )
+    assert actions == ["APPROVE", "7"]

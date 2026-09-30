@@ -203,6 +203,7 @@ jobs:
                   | select((.body // "") | test($re))] | last | .id // ""'
           }
 
+          stale_approvals=$(mktemp)
           printf '%s\n' "$prs" | while read -r pr; do
             [ -n "$pr" ] || continue   # an empty poll is a valid, quiet run — not a failure
             n=$(jq -r '.number' <<<"$pr")
@@ -354,17 +355,22 @@ jobs:
                 echo "#$n: Devin's latest verdict changed while this run decided; the next poll decides again"
                 continue
               fi
-              gh pr review "$n" --repo "$REPO" --approve --body \
-                "Approved for an organization member's pull request on Devin's verdict \"$headline\" (PR head ${head:0:9}; see .github/workflows/devin-clean-approves.yml). Dismissed again if a later Devin review lists issues."
+              approval=$(gh api -X POST "repos/$REPO/pulls/$n/reviews" -f event=APPROVE -f body="Approved for an organization member's pull request on Devin's verdict \"$headline\" (PR head ${head:0:9}; see .github/workflows/devin-clean-approves.yml). Dismissed again if a later Devin review lists issues." --jq '.id')
               if [ "$(latest_verdict_id "$n" || echo lookup-failed)" != "$verdict_id" ]; then
-                approval=$(gh api --paginate "repos/$REPO/pulls/$n/reviews?per_page=100" --jq '.[] | @json' \
-                  | jq -rs --arg me "$me" '[.[]
-                      | select(.state == "APPROVED" and (.user.login == $me or .user.login == "github-actions[bot]")) | .id] | last // ""')
-                if [ -n "$approval" ]; then
-                  gh api -X PUT "repos/$REPO/pulls/$n/reviews/$approval/dismissals" \
-                    -f message="Dismissed: Devin posted a newer verdict while this approval was being granted. The next poll decides again." >/dev/null
+                dismissed=""
+                for attempt in 1 2 3; do
+                  if gh api -X PUT "repos/$REPO/pulls/$n/reviews/$approval/dismissals" \
+                       -f message="Dismissed: Devin posted a newer verdict while this approval was being granted. The next poll decides again." >/dev/null; then
+                    dismissed="yes"; break
+                  fi
+                  sleep "$attempt"
+                done
+                if [ -n "$dismissed" ]; then
+                  echo "#$n: Devin's latest verdict changed while approving; dismissed our approval $approval"
+                else
+                  echo "::error::#$n: Devin's latest verdict changed while approving and approval $approval could not be dismissed; it stays active until a poll dismisses it"
+                  echo "$n" >> "$stale_approvals"
                 fi
-                echo "#$n: Devin's latest verdict changed while approving; dismissed our approval ${approval:-(none found)}"
                 continue
               fi
               echo "#$n: Devin says \"$headline\"; approved"
@@ -372,3 +378,7 @@ jobs:
               echo "#$n: no Devin verdict yet; nothing to do"
             fi
           done
+          if [ -s "$stale_approvals" ]; then
+            echo "stale approvals left active on: $(tr '\n' ' ' < "$stale_approvals")"
+            exit 1
+          fi
