@@ -16,6 +16,9 @@ Key responsibilities:
   could ever approve it.
 - Pins that such a verdict stays open while a finding thread is unresolved, or
   when the verdict claims more findings than it has resolved threads.
+- Pins that a Devin verdict landing while the bridge decides is never
+  outvoted: before the approval it stops the approval, during it the approval
+  is dismissed at once.
 
 Design constraints:
 - Only the head == reviewed commit and head "ahead" paths run here: the rebase
@@ -65,8 +68,17 @@ case "$all" in
   "pr review"*--approve*) echo "APPROVE ${args[2]}" >> "$FAKE_LOG" ;;
   "api user"*) exit 1 ;;
   *collaborators*) echo '[]' | emit ;;
-  *"/reviews?"*) cat "$FAKE_DIR/reviews.json" | emit ;;
-  *dismissals*) echo "DISMISS $all" >> "$FAKE_LOG" ;;
+  *"/reviews?"*)
+    calls=$(( $(cat "$FAKE_DIR/review_calls" 2>/dev/null || echo 0) + 1 ))
+    echo "$calls" > "$FAKE_DIR/review_calls"
+    if [ -f "$FAKE_DIR/reviews_after.json" ] && [ "$calls" -ge "$(cat "$FAKE_DIR/switch_at")" ]; then
+      cat "$FAKE_DIR/reviews_after.json" | emit
+    else
+      cat "$FAKE_DIR/reviews.json" | emit
+    fi ;;
+  *dismissals*)
+    [[ "$all" =~ reviews/([0-9]+)/dismissals ]]
+    echo "DISMISS ${BASH_REMATCH[1]}" >> "$FAKE_LOG" ;;
   *"/compare/"*) cat "$FAKE_DIR/compare.json" | emit ;;
   *"/statuses?"*) echo '[]' | emit ;;
   *graphql*reviewThreads*) cat "$FAKE_DIR/threads.json" | emit ;;
@@ -111,6 +123,8 @@ def run_bridge(
     reviews: list[dict],
     threads: list[dict],
     compare_status: str = "ahead",
+    reviews_after: list[dict] | None = None,
+    switch_at_review_call: int = 0,
 ) -> list[str]:
     fake_dir = tmp_path / "fake"
     fake_bin = tmp_path / "bin"
@@ -135,6 +149,9 @@ def run_bridge(
     }
     (fake_dir / "pr.json").write_text(json.dumps(pr), encoding="utf-8")
     (fake_dir / "reviews.json").write_text(json.dumps(reviews), encoding="utf-8")
+    if reviews_after is not None:
+        (fake_dir / "reviews_after.json").write_text(json.dumps(reviews_after), encoding="utf-8")
+        (fake_dir / "switch_at").write_text(str(switch_at_review_call), encoding="utf-8")
     (fake_dir / "compare.json").write_text(json.dumps({"status": compare_status}), encoding="utf-8")
     (fake_dir / "threads.json").write_text(
         json.dumps(
@@ -241,3 +258,38 @@ def test_a_resolved_thread_from_an_older_review_does_not_answer_the_head_verdict
         threads=[thread(True, 400)],
     )
     assert actions == []
+
+
+CLEAN = "## ✅ Devin Review: No Issues Found"
+SECURITY = "Devin Review: 1 security issue"
+
+
+def test_a_verdict_that_changes_before_the_approval_is_not_approved(tmp_path: Path) -> None:
+    clean = devin_review(VERDICT_ID, CLEAN, HEAD)
+    actions = run_bridge(
+        tmp_path,
+        reviews=[clean],
+        threads=[],
+        reviews_after=[clean, devin_review(VERDICT_ID + 1, SECURITY, HEAD)],
+        switch_at_review_call=2,
+    )
+    assert actions == []
+
+
+def test_a_verdict_that_changes_during_the_approval_dismisses_it(tmp_path: Path) -> None:
+    clean = devin_review(VERDICT_ID, CLEAN, HEAD)
+    ours = {
+        "id": 900,
+        "user": {"login": "github-actions[bot]"},
+        "state": "APPROVED",
+        "body": "Approved",
+        "commit_id": HEAD,
+    }
+    actions = run_bridge(
+        tmp_path,
+        reviews=[clean],
+        threads=[],
+        reviews_after=[clean, ours, devin_review(VERDICT_ID + 1, SECURITY, HEAD)],
+        switch_at_review_call=3,
+    )
+    assert actions == ["APPROVE", "7", "DISMISS", "900"]
