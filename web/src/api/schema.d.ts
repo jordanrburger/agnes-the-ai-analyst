@@ -1628,7 +1628,16 @@ export interface paths {
          * @description Admin moderation queue for authoring-studio suggestions.
          *
          *     Registered BEFORE ``/admin/studio/{domain}`` so the static ``suggestions``
-         *     path wins over the dynamic domain matcher.
+         *     path wins over the dynamic domain matcher. A React build exists for this
+         *     page (``web/src/routes/admin/studio/suggestions.tsx``) but its
+         *     ``web/spa-routes.json`` entry stays ``spa: false``, so this Jinja handler
+         *     is still what answers `/admin/studio/suggestions` in production; the
+         *     ``/_legacy`` mirror above is the pre-flip parity target every other route
+         *     in the manifest already carries (`test_spa_role_parity.py` forces every
+         *     manifest entry to ``spa: True`` and diffs it against this same handler).
+         *     Redirect is an explicit 302, matching the SPA shell's own guard
+         *     (`GUARDS["studio"]`, `app/web/spa.py`) rather than `RedirectResponse`'s
+         *     307 default, so the two twins' status codes agree.
          */
         get: operations["studio_suggestions_admin_admin_studio_suggestions_get"];
         put?: never;
@@ -24578,6 +24587,39 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/library/{slug}/f/{file_id}/facts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Library File Graph Section
+         * @description The file page's "Knowledge graph" card (what the graph learned from
+         *     this file), fetched after paint (TEAG-237). The file-scoped twin of
+         *     `library_graph_section`, with the same contract: an EMPTY body when the
+         *     graph is off, the backend is DuckDB, the read fails, or there is nothing
+         *     to say about this file (an uploaded file the graph never looks at), so
+         *     the client removes the placeholder and no empty shell is left behind.
+         *
+         *     Same gate as the page (`_resolve_library_file`). A caller who reached the
+         *     file through its own share rather than its collection is told so to the
+         *     repository, which then reads this file's evidence (and only this file's)
+         *     for them — the decision recorded on TEAG-237.
+         *
+         *     Plain `def`: blocking DB work, no awaits — it belongs in the thread pool
+         *     (`tests/test_event_loop_offload_guard.py`).
+         */
+        get: operations["library_file_graph_section_library__slug__f__file_id__facts_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/library/{slug}/facts": {
         parameters: {
             query?: never;
@@ -27646,6 +27688,39 @@ export interface components {
         AuditEventsUploadRequest: {
             /** Events */
             events: components["schemas"]["AuditEventIn"][];
+        };
+        /**
+         * AuthoringSuggestion
+         * @description ``AuthoringSuggestionsRepository._row_to_dict``'s shape, exactly — the
+         *     ``response_model`` for the admin moderation queue's list endpoint, which
+         *     is what the React pilot (``/admin/studio/suggestions``) renders rows
+         *     from. ``payload`` stays ``Dict[str, Any]`` because it is a domain-defined
+         *     create body (data-package / mcp / marketplace / corporate-memory), never
+         *     a fixed shape — the moderation UI renders it as opaque JSON either way.
+         */
+        AuthoringSuggestion: {
+            /** Created At */
+            created_at?: string | null;
+            /** Created By */
+            created_by?: string | null;
+            /** Created Resource Id */
+            created_resource_id?: string | null;
+            /** Domain */
+            domain: string;
+            /** Id */
+            id: string;
+            /** Payload */
+            payload: {
+                [key: string]: unknown;
+            };
+            /** Resolution Note */
+            resolution_note?: string | null;
+            /** Resolved At */
+            resolved_at?: string | null;
+            /** Resolved By */
+            resolved_by?: string | null;
+            /** Status */
+            status: string;
         };
         /** BannerResponse */
         BannerResponse: {
@@ -31597,6 +31672,22 @@ export interface components {
             /** Target */
             target: string;
         };
+        /**
+         * MiningRunResult
+         * @description ``run_mining``'s return shape — what the admin moderation queue's
+         *     "Run memory mining" action (``/admin/studio/suggestions``) reports in
+         *     its toast: how many candidates were created vs. skipped, and why.
+         */
+        MiningRunResult: {
+            /** Authors */
+            authors: number;
+            /** Created */
+            created: string[];
+            /** Skipped Existing */
+            skipped_existing: number;
+            /** Skipped Pii */
+            skipped_pii: number;
+        };
         /** MoveFileBody */
         MoveFileBody: {
             /** Target Collection Id */
@@ -32909,6 +33000,18 @@ export interface components {
             note?: string | null;
             /** Slug */
             slug?: string | null;
+        };
+        /**
+         * ResolveResult
+         * @description ``approve_suggestion``/``_resolve``'s shared return shape.
+         */
+        ResolveResult: {
+            /** Created Resource Id */
+            created_resource_id?: string | null;
+            /** Id */
+            id: string;
+            /** Status */
+            status: string;
         };
         /** RestartAck */
         RestartAck: {
@@ -39418,7 +39521,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["AuthoringSuggestion"][];
                 };
             };
             /** @description Not authenticated */
@@ -39469,7 +39572,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ResolveResult"];
                 };
             };
             /** @description Not authenticated */
@@ -39520,7 +39623,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": unknown;
+                    "application/json": components["schemas"]["ResolveResult"];
                 };
             };
             /** @description Not authenticated */
@@ -44603,9 +44706,7 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        [key: string]: unknown;
-                    };
+                    "application/json": components["schemas"]["MiningRunResult"];
                 };
             };
             /** @description Not authenticated */
@@ -80841,6 +80942,40 @@ export interface operations {
         };
     };
     library_file_detail_library__slug__f__file_id__get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                slug: string;
+                file_id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/html": string;
+                };
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    library_file_graph_section_library__slug__f__file_id__facts_get: {
         parameters: {
             query?: never;
             header?: {

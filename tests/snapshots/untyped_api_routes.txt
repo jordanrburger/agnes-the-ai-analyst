@@ -12,7 +12,6 @@ GET /api/admin/adoption/users/{user_id}/kpis
 GET /api/admin/adoption/users/{user_id}/series
 GET /api/admin/adoption/users/{user_id}/top-skills
 GET /api/admin/adoption/users/{user_id}/top-tools
-GET /api/admin/authoring-suggestions
 GET /api/admin/cache-warmup/status
 GET /api/admin/cache-warmup/stream
 GET /api/admin/contributed-skills
@@ -264,8 +263,6 @@ PATCH /api/v1/agents/{agent_id}/memories/{memory_id}
 PATCH /api/v1/agents/{slug}/schedules/{schedule_id}
 POST /api/admin/agents/{agent_id}/revoke-tokens
 POST /api/admin/analytics/migrate
-POST /api/admin/authoring-suggestions/{sid}/approve
-POST /api/admin/authoring-suggestions/{sid}/reject
 POST /api/admin/bigquery/test-connection
 POST /api/admin/cache-warmup/run
 POST /api/admin/configure
@@ -302,7 +299,6 @@ POST /api/admin/memory-domain-suggestions/{sid}/reject
 POST /api/admin/memory-domains
 POST /api/admin/memory-domains/{domain_id}/items
 POST /api/admin/memory-domains/{domain_id}/restore
-POST /api/admin/memory-mining/run
 POST /api/admin/metadata/{table_id}
 POST /api/admin/metadata/{table_id}/push
 POST /api/admin/metrics

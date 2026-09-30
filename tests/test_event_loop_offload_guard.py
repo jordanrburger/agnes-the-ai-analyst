@@ -79,6 +79,7 @@ from app.web.router import (
     admin_data_sources_page,
     library_detail,
     library_facet_search,
+    library_file_graph_section,
     library_graph_section,
     library_folder_peek_rows,
 )
@@ -193,6 +194,8 @@ _OFFLOADED_API_HANDLERS = [
     # and must never drift back either.
     library_detail,
     library_graph_section,
+    # The file page's graph card (TEAG-237): same read shape, same rule.
+    library_file_graph_section,
 ]
 
 

@@ -256,6 +256,17 @@ def _humanbytes(value, precision: int = 2) -> str:
 
 templates.env.filters["humanbytes"] = _humanbytes
 
+# Knowledge-graph names and type labels, said the same way on the collection
+# page's Facts section and a file's graph card (TEAG-237): `client:northwind`
+# reads "Northwind", a `person` type counted twice reads "2 people".
+from app.web.file_graph_view import humanize_key as _graph_key_label  # noqa: E402
+from app.web.file_graph_view import humanize_slug as _graph_name  # noqa: E402
+from app.web.file_graph_view import plural_label as _graph_type_label  # noqa: E402
+
+templates.env.filters["graph_name"] = _graph_name
+templates.env.filters["graph_type_label"] = _graph_type_label
+templates.env.filters["graph_key_label"] = _graph_key_label
+
 
 def _expiry_date_input(value: object) -> str:
     """An artifact's stored ``expires_at`` (the exclusive UTC boundary
@@ -4949,28 +4960,31 @@ async def catalog_package_detail(
     return templates.TemplateResponse(request, "catalog_package_detail.html", ctx)
 
 
-@router.get("/library/{slug}/f/{file_id}", response_class=HTMLResponse)
-async def library_file_detail(
-    slug: str,
-    file_id: str,
-    request: Request,
-    user: dict = Depends(get_current_user),
-    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
-):
-    """One file inside a collection — its own detail page.
+def _refuse_restricted_principal(user: Any, detail: str) -> None:
+    """404 for a restricted principal (a live agent or co-session token).
+    It is not a user dict, and the Library's collection and file pages are a
+    person's view: it gets the same answer as no access instead of a 500 on
+    `user["id"]`."""
+    from app.auth.session_principal import PRINCIPAL_TYPES
 
-    A single-file artifact IS its collection, so it keeps using
-    ``/library/{slug}``; this route serves the files *inside* a folder, which
-    previously had no page of their own. Reachable by anyone who can reach the
-    parent collection OR who holds a grant on the file itself (per-file
-    sharing), so a file shared out of a folder is actually openable.
+    if isinstance(user, PRINCIPAL_TYPES):
+        raise HTTPException(status_code=404, detail=detail)
 
-    404 for missing AND for no-access, matching the collection contract, so the
-    URL space can't be probed.
-    """
+
+def _resolve_library_file(
+    slug: str, file_id: str, user: dict, conn: duckdb.DuckDBPyConnection
+) -> tuple[dict, dict, bool, bool]:
+    """``(collection, file, is_admin, can_parent)`` for one file page, or a
+    404 — for a missing file AND for one the caller cannot open, so the URL
+    space cannot be probed. Open to anyone who can reach the parent
+    collection OR holds a grant on the file itself (per-file sharing).
+    ``can_parent`` False therefore means "reached through the file's own
+    share", which the graph card needs to know (TEAG-237). Shared by the page
+    and its lazy fragments so they can never disagree about who may look."""
     from app.auth.access import can_access_collection
     from app.resource_types import ResourceType
-    from app.services.library_sharing import visibility_for
+
+    _refuse_restricted_principal(user, "file_not_found")
 
     col = file_corpora_repo().get_by_slug(slug)
     if not col:
@@ -4991,6 +5005,32 @@ async def library_file_detail(
             file_granted = False
     if not (can_parent or file_granted):
         raise HTTPException(status_code=404, detail="file_not_found")
+    return col, row, is_admin, can_parent
+
+
+@router.get("/library/{slug}/f/{file_id}", response_class=HTMLResponse)
+async def library_file_detail(
+    slug: str,
+    file_id: str,
+    request: Request,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """One file inside a collection — its own detail page.
+
+    A single-file artifact IS its collection, so it keeps using
+    ``/library/{slug}``; this route serves the files *inside* a folder, which
+    previously had no page of their own. Reachable by anyone who can reach the
+    parent collection OR who holds a grant on the file itself (per-file
+    sharing), so a file shared out of a folder is actually openable.
+
+    404 for missing AND for no-access, matching the collection contract, so the
+    URL space can't be probed.
+    """
+    from app.resource_types import ResourceType
+    from app.services.library_sharing import visibility_for
+
+    col, row, is_admin, _can_parent = _resolve_library_file(slug, file_id, user, conn)
 
     size = row.get("size_bytes")
     # A file inside a source-managed collection is a mirror of something at the
@@ -5021,6 +5061,14 @@ async def library_file_detail(
         # separate change with its own callers — the producer path included.)
         can_manage=is_admin or col.get("created_by") == user["id"],
         source_managed_by=managing_name,
+        # The graph card (TEAG-237) is fetched after paint, like the
+        # collection page's Facts section; unset when the graph is off or the
+        # backend is DuckDB, so there is no placeholder either.
+        facts_lazy_url=(
+            f"/library/{quote(col['slug'], safe='')}/f/{quote(file_id, safe='')}/facts"
+            if _facts_repo_if_available() is not None
+            else None
+        ),
         # Publish button (plan Task 11, spec §13/§19) — only for the file
         # types an Artifact accepts, and only when the feature is on;
         # the endpoint itself (`POST /api/collections/{id}/files/{fid}/
@@ -5029,6 +5077,65 @@ async def library_file_detail(
         artifacts_enabled=_artifacts_nav_enabled(),
     )
     return templates.TemplateResponse(request, "library_file_detail.html", ctx)
+
+
+@router.get("/library/{slug}/f/{file_id}/facts", response_class=HTMLResponse)
+def library_file_graph_section(
+    slug: str,
+    file_id: str,
+    request: Request,
+    user: dict = Depends(get_current_user),
+    conn: duckdb.DuckDBPyConnection = Depends(_get_db),
+):
+    """The file page's "Knowledge graph" card (what the graph learned from
+    this file), fetched after paint (TEAG-237). The file-scoped twin of
+    `library_graph_section`, with the same contract: an EMPTY body when the
+    graph is off, the backend is DuckDB, the read fails, or there is nothing
+    to say about this file (an uploaded file the graph never looks at), so
+    the client removes the placeholder and no empty shell is left behind.
+
+    Same gate as the page (`_resolve_library_file`). A caller who reached the
+    file through its own share rather than its collection is told so to the
+    repository, which then reads this file's evidence (and only this file's)
+    for them — the decision recorded on TEAG-237.
+
+    Plain `def`: blocking DB work, no awaits — it belongs in the thread pool
+    (`tests/test_event_loop_offload_guard.py`).
+    """
+    from app.web.file_graph_view import build_view, extraction_status
+
+    col, row, is_admin, can_parent = _resolve_library_file(slug, file_id, user, conn)
+    graph_repo_ = _facts_repo_if_available()
+    if graph_repo_ is None:
+        return HTMLResponse("")
+    try:
+        summary = graph_repo_.file_graph_summary(user, file_id, corpus_id=col["id"], via_file_grant=not can_parent)
+    except Exception as e:
+        # A read-out on a page that already rendered: a graph that cannot
+        # answer costs the reader this card, never the page.
+        logger.warning("/library/%s/f/%s/facts: file graph summary failed: %s", slug, file_id, e)
+        return HTMLResponse("")
+
+    has_facts = (summary.get("total_nodes") or 0) + (summary.get("total_edges") or 0) > 0
+    status = extraction_status(collection_id=col["id"], file_id=file_id, has_facts=has_facts, is_admin=is_admin)
+    if status is None:
+        return HTMLResponse("")
+
+    ctx = _build_context(
+        request,
+        user=user,
+        conn=conn,
+        is_admin=is_admin,
+        collection=col,
+        file=row,
+        graph=build_view(summary, status=status),
+    )
+    template = (
+        "library_file_graph_section.html"
+        if request.headers.get("X-Requested-With") == "fetch"
+        else "library_file_graph_standalone.html"
+    )
+    return templates.TemplateResponse(request, template, ctx)
 
 
 # Facts section page size (spec §13.2 "Collection detail" — a paged per-fact
@@ -5375,6 +5482,7 @@ def library_detail(
     from app.resource_types import ResourceType
     from app.services.library_sharing import visibility_for
 
+    _refuse_restricted_principal(user, "collection_not_found")
     col = file_corpora_repo().get_by_slug(slug)
     # Return 404 for both "missing" and "access denied" so an unprivileged
     # caller can't distinguish the two and probe for collection existence
@@ -5608,6 +5716,7 @@ def library_graph_section(
     """
     from app.auth.access import can_access_collection
 
+    _refuse_restricted_principal(user, "collection_not_found")
     col = file_corpora_repo().get_by_slug(slug)
     if not col:
         raise HTTPException(status_code=404, detail="collection_not_found")
@@ -6768,6 +6877,11 @@ async def studio_index(
     )
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/admin/studio/suggestions",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/admin/studio/suggestions", response_class=HTMLResponse)
 async def studio_suggestions_admin(
     request: Request,
@@ -6776,10 +6890,19 @@ async def studio_suggestions_admin(
     """Admin moderation queue for authoring-studio suggestions.
 
     Registered BEFORE ``/admin/studio/{domain}`` so the static ``suggestions``
-    path wins over the dynamic domain matcher.
+    path wins over the dynamic domain matcher. A React build exists for this
+    page (``web/src/routes/admin/studio/suggestions.tsx``) but its
+    ``web/spa-routes.json`` entry stays ``spa: false``, so this Jinja handler
+    is still what answers `/admin/studio/suggestions` in production; the
+    ``/_legacy`` mirror above is the pre-flip parity target every other route
+    in the manifest already carries (`test_spa_role_parity.py` forces every
+    manifest entry to ``spa: True`` and diffs it against this same handler).
+    Redirect is an explicit 302, matching the SPA shell's own guard
+    (`GUARDS["studio"]`, `app/web/spa.py`) rather than `RedirectResponse`'s
+    307 default, so the two twins' status codes agree.
     """
     if not get_studio_enabled():
-        return RedirectResponse("/")
+        return RedirectResponse("/", status_code=302)
     return templates.TemplateResponse(request, "admin_studio_suggestions.html", _chrome_ctx(request, user))
 
 
