@@ -28,25 +28,26 @@ export function NewDesignSystemPanel({
   const [slug, setSlug] = useState('')
   const [name, setName] = useState('')
   const [description, setDescription] = useState('')
+  const [wasOpen, setWasOpen] = useState(open)
   const slugId = useId()
   const nameId = useId()
   const descriptionId = useId()
   const slugValid = SLUG_PATTERN.test(slug)
   const canSubmit = slugValid && name.trim() !== '' && !busy
 
-  const reset = () => {
-    setSlug('')
-    setName('')
-    setDescription('')
+  if (open !== wasOpen) {
+    setWasOpen(open)
+    if (!open) {
+      setSlug('')
+      setName('')
+      setDescription('')
+    }
   }
 
   return (
     <SidePanel
       open={open}
-      onOpenChange={(next) => {
-        if (!next) reset()
-        onOpenChange(next)
-      }}
+      onOpenChange={onOpenChange}
       title="New design system"
       subtitle="Creates an empty design system. Push a bundle version onto it afterwards."
       footer={

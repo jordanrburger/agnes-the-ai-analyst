@@ -30,6 +30,8 @@
   margin-top: auto; padding-top: 10px; border-top: 1px solid var(--ds-border);
   font-size: 12px; color: var(--ds-text-muted);
 }
+.index-card__body > .dsg-card__desc,
+.index-card__body > .dsg-card__foot { margin-top: 10px; }
 .dsg-card__owner { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 24ch; }
 
 .pub-dialog .modal-card { width: min(480px, 94vw); }

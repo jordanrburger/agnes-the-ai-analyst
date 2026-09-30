@@ -182,4 +182,39 @@ describe('DesignSystemsRoute', () => {
     await screen.findByText('slug taken')
     expect(screen.getByLabelText('Slug')).toBeInTheDocument()
   })
+
+  it('reopens the panel empty after a successful create', async () => {
+    mount({
+      overrides: {
+        'POST /api/design-systems': () =>
+          json({ id: 'ds3', slug: 'new-one', name: 'New one', description: null }, 201),
+      },
+    })
+    await screen.findByText('Acme brand')
+    await userEvent.click(screen.getByRole('button', { name: 'New design system' }))
+    await userEvent.type(screen.getByLabelText('Slug'), 'new-one')
+    await userEvent.type(screen.getByLabelText('Name'), 'New one')
+    await userEvent.click(screen.getByRole('button', { name: 'Create' }))
+    await screen.findByText('Design system created')
+    await userEvent.click(screen.getByRole('button', { name: 'New design system' }))
+    expect(await screen.findByLabelText('Slug')).toHaveValue('')
+    expect(screen.getByLabelText('Name')).toHaveValue('')
+  })
+
+  it('reopens the panel empty after Cancel', async () => {
+    mount()
+    await screen.findByText('Acme brand')
+    await userEvent.click(screen.getByRole('button', { name: 'New design system' }))
+    await userEvent.type(screen.getByLabelText('Slug'), 'draft-one')
+    await userEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+    await userEvent.click(screen.getByRole('button', { name: 'New design system' }))
+    expect(await screen.findByLabelText('Slug')).toHaveValue('')
+  })
+
+  it('renders each gallery card inside a single frame', async () => {
+    const { container } = mount()
+    await screen.findByText('Acme brand')
+    expect(container.querySelectorAll('.index-card').length).toBeGreaterThan(0)
+    expect(container.querySelector('.index-card .dsg-card')).toBeNull()
+  })
 })

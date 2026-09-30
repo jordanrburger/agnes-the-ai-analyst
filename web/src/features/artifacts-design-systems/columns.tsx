@@ -61,7 +61,7 @@ export function DesignSystemCard({
   hostConfigured: boolean
 }) {
   return (
-    <article className="dsg-card" data-design-system={row.slug}>
+    <>
       <div className="dsg-card__head">
         <div>
           <h2 className="dsg-card__name">{row.name}</h2>
@@ -71,7 +71,7 @@ export function DesignSystemCard({
       </div>
       {row.description && <p className="dsg-card__desc">{row.description}</p>}
       <DesignSystemFoot row={row} hostConfigured={hostConfigured} />
-    </article>
+    </>
   )
 }
 
