@@ -1,0 +1,130 @@
+from __future__ import annotations
+
+import io
+import json
+import re
+from pathlib import Path
+
+import pytest
+
+from scripts.frontend_mirror_notice import main, notices_for
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+MIRRORS = REPO_ROOT / "web" / "mirrors.json"
+SPA_ROUTES = REPO_ROOT / "web" / "spa-routes.json"
+GATE_PAGES = REPO_ROOT / "web" / "gates" / "pages.json"
+
+
+def _mirrors() -> list[dict]:
+    return json.loads(MIRRORS.read_text())["mirrors"]
+
+
+def _spa_routes() -> list[dict]:
+    return json.loads(SPA_ROUTES.read_text())["routes"]
+
+
+def _paths_of(entry: dict) -> list[str]:
+    return [entry["heads"]["jinja"], *entry["heads"]["react"], *(s["path"] for s in entry["shared"])]
+
+
+def test_every_mirrored_route_is_a_flipped_spa_route() -> None:
+    by_path = {r["path"]: r for r in _spa_routes()}
+    for m in _mirrors():
+        route = by_path.get(m["route"])
+        assert route is not None, f"{m['route']} is in mirrors.json but not in spa-routes.json"
+        assert route["spa"] is True, f"{m['route']} has a mirror entry but is not served as SPA"
+        assert route.get("legacy", True) is True, (
+            f"{m['route']} declares legacy:false (no Jinja twin) yet has a mirror entry"
+        )
+
+
+def test_every_flipped_route_with_a_jinja_twin_is_registered() -> None:
+    registered = {m["route"] for m in _mirrors()}
+    missing = [r["path"] for r in _spa_routes() if r["spa"] and r.get("legacy", True) and r["path"] not in registered]
+    assert not missing, (
+        "flipped pages with a Jinja twin and no web/mirrors.json entry: "
+        + ", ".join(missing)
+        + " — add the entry in the PR that flips the page (docs/frontend-spa.md → Mirrors)"
+    )
+
+
+def test_every_registered_path_exists_and_every_shared_file_says_why() -> None:
+    for m in _mirrors():
+        for rel in _paths_of(m):
+            assert (REPO_ROOT / rel).exists(), f"{m['route']}: {rel} does not exist"
+        for shared in m["shared"]:
+            assert shared["note"].strip(), f"{m['route']}: {shared['path']} has no note"
+
+
+def test_mirror_metadata_is_well_formed() -> None:
+    routes = [m["route"] for m in _mirrors()]
+    assert len(routes) == len(set(routes)), "a route has two mirrors.json entries"
+    for m in _mirrors():
+        assert m["legacy_route"] == f"/_legacy{m['route']}", m["route"]
+        assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", m["flipped"]), m["route"]
+        assert isinstance(m["heads"]["react"], list) and m["heads"]["react"], m["route"]
+
+
+def test_every_stylesheet_the_route_declares_is_registered_as_shared() -> None:
+    by_path = {r["path"]: r for r in _spa_routes()}
+    for m in _mirrors():
+        declared = {f"app/web/static/{s.lstrip('/')}" for s in by_path[m["route"]].get("stylesheets", [])}
+        registered = {s["path"] for s in m["shared"]}
+        missing = sorted(declared - registered)
+        assert not missing, (
+            f"{m['route']} links {missing} from spa-routes.json but mirrors.json does not list them as shared"
+        )
+
+
+def test_both_heads_are_covered_by_the_gates(shared_app) -> None:
+    gated = {p["path"] for p in json.loads(GATE_PAGES.read_text())["pages"]}
+    served = {getattr(r, "path", None) for r in shared_app.routes}
+    for m in _mirrors():
+        assert m["route"] in gated, f"{m['route']} is not in web/gates/pages.json"
+        assert m["legacy_route"] in served, f"{m['legacy_route']} is not registered in app/web/router.py"
+
+
+def test_notice_fires_for_every_registered_path() -> None:
+    registry = _mirrors()
+    for m in registry:
+        for rel in _paths_of(m):
+            out = "\n".join(notices_for(rel, registry))
+            assert m["route"] in out, f"no notice for {rel}"
+            assert m["legacy_route"] in out, f"the notice for {rel} does not name the Jinja twin"
+
+
+def test_notice_fires_for_a_file_inside_a_registered_directory_and_an_absolute_path() -> None:
+    registry = _mirrors()
+    feature_dir = next(p for p in registry[0]["heads"]["react"] if p.endswith("/"))
+    assert notices_for(f"{feature_dir}Anything.tsx", registry)
+    assert notices_for(str(REPO_ROOT / registry[0]["heads"]["jinja"]), registry)
+
+
+def test_notice_is_silent_for_an_unrelated_file() -> None:
+    registry = _mirrors()
+    assert notices_for("src/db.py", registry) == []
+    assert notices_for("app/web/static/css/icon_btn.css.bak", registry) == []
+
+
+def test_hook_mode_emits_additional_context_only_for_a_mirrored_file(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    jinja = _mirrors()[0]["heads"]["jinja"]
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"tool_input": {"file_path": jinja}})))
+    assert main(["frontend_mirror_notice.py", "--hook"]) == 0
+    payload = json.loads(capsys.readouterr().out)
+    assert payload["hookSpecificOutput"]["hookEventName"] == "PostToolUse"
+    assert _mirrors()[0]["legacy_route"] in payload["hookSpecificOutput"]["additionalContext"]
+
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"tool_input": {"file_path": "src/db.py"}})))
+    assert main(["frontend_mirror_notice.py", "--hook"]) == 0
+    assert capsys.readouterr().out == ""
+
+    monkeypatch.setattr("sys.stdin", io.StringIO("not json"))
+    assert main(["frontend_mirror_notice.py", "--hook"]) == 0
+
+
+def test_the_notice_is_wired_as_a_post_edit_hook() -> None:
+    settings = json.loads((REPO_ROOT / ".claude" / "settings.json").read_text())
+    commands = [h["command"] for entry in settings["hooks"]["PostToolUse"] for h in entry["hooks"]]
+    assert any("frontend_mirror_notice.py" in c and "--hook" in c for c in commands)

@@ -1,0 +1,88 @@
+#!/usr/bin/env python3
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+REPO_ROOT = Path(__file__).resolve().parents[1]
+MIRRORS_PATH = REPO_ROOT / "web" / "mirrors.json"
+
+
+def load_registry(path: Path = MIRRORS_PATH) -> list[dict]:
+    try:
+        return json.loads(path.read_text())["mirrors"]
+    except (OSError, ValueError, KeyError):
+        return []
+
+
+def _relative(path: str) -> str:
+    p = Path(path)
+    if p.is_absolute():
+        try:
+            p = p.resolve().relative_to(REPO_ROOT.resolve())
+        except ValueError:
+            return path
+    return p.as_posix()
+
+
+def _covers(entry_path: str, edited: str) -> bool:
+    entry_path = entry_path.rstrip("/")
+    return edited == entry_path or edited.startswith(f"{entry_path}/")
+
+
+def _heads(entry: dict) -> list[tuple[str, str, str]]:
+    return [
+        *(("react head", p, "") for p in entry["heads"]["react"]),
+        ("jinja head", entry["heads"]["jinja"], ""),
+        *(("shared file", s["path"], s["note"]) for s in entry["shared"]),
+    ]
+
+
+def notices_for(path: str, registry: list[dict] | None = None) -> list[str]:
+    edited = _relative(path)
+    out: list[str] = []
+    for m in registry if registry is not None else load_registry():
+        hit = next((h for h in _heads(m) if _covers(h[1], edited)), None)
+        if hit is None:
+            continue
+        kind, _, note = hit
+        lines = [
+            f"frontend-mirror: {edited} is a {kind} of a page that currently has TWO heads.",
+            f"  {m['route']}  (React, flipped {m['flipped']})",
+            f"  {m['legacy_route']}  (Jinja twin)",
+            f"  jinja:  {m['heads']['jinja']}",
+            *(f"  react:  {p}" for p in m["heads"]["react"]),
+        ]
+        if note:
+            lines.append(f"  why:    {note}")
+        lines.append(f'  verify: pnpm --dir web gates -- --grep "{m["route"]}"')
+        lines.append("  Change both heads, or say in the PR body why one side is deliberately different.")
+        out.append("\n".join(lines))
+    return out
+
+
+def _hook_payload_path(raw: str) -> str:
+    try:
+        return str(json.loads(raw).get("tool_input", {}).get("file_path", ""))
+    except (ValueError, AttributeError):
+        return ""
+
+
+def main(argv: list[str]) -> int:
+    if argv[1:] == ["--hook"]:
+        path = _hook_payload_path(sys.stdin.read())
+        notices = notices_for(path) if path else []
+        if notices:
+            context = "\n\n".join(notices)
+            print(json.dumps({"hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": context}}))
+        return 0
+    if len(argv) != 2:
+        return 0
+    for notice in notices_for(argv[1]):
+        print(notice, file=sys.stderr)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main(sys.argv))
