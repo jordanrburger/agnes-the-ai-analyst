@@ -117,11 +117,7 @@ _CHUNK_BYTES = 64 * 1024
 #:
 #: Derived from the same source of truth as the host side rather than
 #: re-typed, so a new template entry cannot be filtered on one surface and
-#: leak on the other. ``uploads`` stays IN this set — see the matching
-#: comment in ``app/api/chat_session_files.py``: it is one shared per-user
-#: directory with no chat id recorded, so listing it here would surface an
-#: upload from one conversation inside every other one until TEAG-212 scopes
-#: uploads per chat (TEAG-211).
+#: leak on the other.
 _TEMPLATE_ENTRIES = frozenset(WORKSPACE_LINK_ENTRIES)
 
 
