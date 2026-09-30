@@ -1630,15 +1630,6 @@ def _merged_json_member(template_bytes: bytes | None, key: str, additions: dict[
     template's own file untouched. A template file that is not a JSON object is
     left alone too — overwriting an operator's settings with a synthesized one
     would be a worse failure than not delivering hooks.
-
-    ``sort_keys`` so the bytes do not depend on the order the plugins were
-    merged in. ``resolve_user_marketplace`` does document a deterministic order
-    (admin entries by registration time + name, then Store entries by entity
-    id), but the engine re-fetches this archive on every SDK respawn and
-    compares bytes — resting that on an ordering guarantee three modules away is
-    the kind of coupling that breaks quietly. List order inside a block is
-    untouched: a hook array's order is the author's execution order. Found by
-    Devin Review on #1552.
     """
     if not additions:
         return None
