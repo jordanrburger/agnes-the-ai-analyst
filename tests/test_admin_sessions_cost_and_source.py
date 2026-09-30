@@ -1165,3 +1165,16 @@ class TestTheSparklineDrawsGapsRatherThanZeroes:
         body = text[start : text.index("\n  }", start)]
         assert "const known = pts.filter(v => v != null);" in body
         assert "Math.max(...known)" in body
+
+
+def test_a_split_session_total_is_rounded_once_not_per_model():
+    from app.api.admin_sessions import _split_pricing
+
+    part = {"input_tokens": 0, "output_tokens": 0, "cache_read_tokens": 1, "cache_creation_tokens": 0}
+    cost, basis, _, models = _split_pricing(
+        [{**part, "model": "claude-opus-4-7"}, {**part, "model": "claude-sonnet-4-6"}]
+    )
+
+    assert basis == "per_model"
+    assert all(m["cost_usd"] == 0 for m in models)
+    assert cost == 0.000001

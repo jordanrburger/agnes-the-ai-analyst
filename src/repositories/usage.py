@@ -897,6 +897,58 @@ class UsageRepository:
             for r in rows
         ]
 
+    def sessions_priced_token_groups(self, filters: dict, *, unit: str | None = None) -> list[dict]:
+        if unit is not None and unit not in self._BUCKET_UNITS:
+            raise ValueError(f"unit must be one of {self._BUCKET_UNITS}, got {unit!r}")
+        where_sql, params = self._sessions_where(filters)
+        if unit is None:
+            bucket_expr = "CAST(NULL AS TIMESTAMP)"
+        else:
+            bucket_expr = f"date_trunc('{unit}', {self._anchor_col(filters.get('anchor'))})"
+        rows = self.conn.execute(
+            f"""SELECT {bucket_expr} AS bucket,
+                      primary_model,
+                      SUM(COALESCE(input_tokens, 0)),
+                      SUM(COALESCE(output_tokens, 0)),
+                      SUM(COALESCE(cache_read_tokens, 0)),
+                      SUM(COALESCE(cache_creation_tokens, 0)),
+                      SUM(CASE WHEN ({self._TOKENS_SUM}) > 0 THEN 1 ELSE 0 END)
+               FROM usage_session_summary WHERE {where_sql}
+               GROUP BY 1, 2 ORDER BY 1, 2""",
+            params,
+        ).fetchall()
+        return [
+            {
+                "bucket": r[0],
+                "model": r[1],
+                "basis": "primary_model",
+                "input_tokens": int(r[2] or 0),
+                "output_tokens": int(r[3] or 0),
+                "cache_read_tokens": int(r[4] or 0),
+                "cache_creation_tokens": int(r[5] or 0),
+                "measured_sessions": int(r[6] or 0),
+            }
+            for r in rows
+        ]
+
+    def sessions_cost_basis_counts(self, filters: dict, unpriced_models: list[str | None]) -> dict:
+        where_sql, params = self._sessions_where(filters)
+        named = [m for m in unpriced_models if m is not None]
+        terms = ["primary_model IS NULL"] if None in unpriced_models else []
+        if named:
+            terms.append(f"primary_model IN ({', '.join('?' for _ in named)})")
+        if not terms:
+            return {"per_model_sessions": 0, "default_priced_sessions": 0}
+        row = self.conn.execute(
+            f"""SELECT COUNT(*) FROM usage_session_summary
+               WHERE {where_sql} AND ({self._TOKENS_SUM}) > 0 AND ({" OR ".join(terms)})""",
+            [*params, *named],
+        ).fetchone()
+        return {"per_model_sessions": 0, "default_priced_sessions": int(row[0] or 0) if row else 0}
+
+    def sessions_model_split(self, session_files: list[str]) -> dict[str, list[dict]]:
+        return {}
+
     def sessions_duration_percentiles(self, filters: dict) -> dict:
         """``{p50, p95}`` of active seconds — ``None`` on an empty window.
 
