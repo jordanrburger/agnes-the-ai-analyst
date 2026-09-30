@@ -851,24 +851,29 @@ def _first_added_line(start: int, end: int | None, added_linenos: set[int]) -> i
     return next((n for n in range(start, (end or start) + 1) if n in added_linenos), None)
 
 
+def _first_added_in(spans: list[tuple[int, int | None]], added_linenos: set[int]) -> int | None:
+    hits = [n for start, end in spans if (n := _first_added_line(start, end, added_linenos)) is not None]
+    return min(hits) if hits else None
+
+
 def _cloud_module(name: str) -> bool:
     return any(name == prefix or name.startswith(prefix + ".") for prefix in _CLOUD_MODULE_PREFIXES)
 
 
-def _cloud_signals_of(node: ast.AST) -> list[tuple[str, int, int | None]]:
+def _cloud_signals_of(node: ast.AST) -> list[tuple[str, list[tuple[int, int | None]]]]:
     if isinstance(node, ast.Import):
-        return [(alias.name, alias.lineno, alias.end_lineno) for alias in node.names if _cloud_module(alias.name)]
+        return [(alias.name, [(alias.lineno, alias.end_lineno)]) for alias in node.names if _cloud_module(alias.name)]
     if isinstance(node, ast.ImportFrom) and node.module and not node.level:
         if _cloud_module(node.module):
-            return [(node.module, node.lineno, node.lineno)]
+            return [(node.module, [(node.lineno, node.lineno)])]
         return [
-            (f"{node.module}.{alias.name}", alias.lineno, alias.end_lineno)
+            (f"{node.module}.{alias.name}", [(node.lineno, node.lineno), (alias.lineno, alias.end_lineno)])
             for alias in node.names
             if _cloud_module(f"{node.module}.{alias.name}")
         ]
     if isinstance(node, ast.Constant) and isinstance(node.value, str):
         endpoint = _CLOUD_ENDPOINT_RE.search(node.value)
-        return [(endpoint.group(0), node.lineno, node.end_lineno)] if endpoint else []
+        return [(endpoint.group(0), [(node.lineno, node.end_lineno)])] if endpoint else []
     return []
 
 
@@ -883,8 +888,8 @@ def _python_cloud_signals(lines: list[tuple[int, str]], source: str | None) -> l
     added_linenos = {n for n, _ in lines}
     signals: dict[int, str] = {}
     for node in ast.walk(tree):
-        for signal, start, end in _cloud_signals_of(node):
-            lineno = _first_added_line(start, end, added_linenos)
+        for signal, spans in _cloud_signals_of(node):
+            lineno = _first_added_in(spans, added_linenos)
             if lineno is not None:
                 signals.setdefault(lineno, signal)
     return sorted(signals.items())
@@ -929,7 +934,7 @@ class _OsBindings:
 
 def _os_bindings(tree: ast.Module) -> _OsBindings:
     os_names, getenv_names, environ_names = {"os"}, set(), set()
-    for node in ast.walk(tree):
+    for node in tree.body:
         if isinstance(node, ast.Import):
             os_names.update(alias.asname or alias.name for alias in node.names if alias.name == "os")
         elif isinstance(node, ast.ImportFrom) and node.module == "os" and not node.level:
@@ -969,7 +974,10 @@ def _env_read_signal(node: ast.AST, bindings: _OsBindings) -> tuple[ast.expr, as
             )
             or (isinstance(func, ast.Name) and func.id in bindings.getenv)
         )
-        return (func, node.args[0] if node.args else None) if is_read else None
+        if not is_read:
+            return None
+        keyword = next((kw.value for kw in node.keywords if kw.arg == "key"), None)
+        return func, node.args[0] if node.args else keyword
     if isinstance(node, ast.Subscript) and isinstance(node.ctx, ast.Load) and _is_environ(node.value, bindings):
         return node.value, node.slice
     if (
@@ -981,18 +989,19 @@ def _env_read_signal(node: ast.AST, bindings: _OsBindings) -> tuple[ast.expr, as
     return None
 
 
-def _python_env_reads(tree: ast.Module) -> list[tuple[ast.expr, str | None]]:
+def _python_env_reads(tree: ast.Module) -> list[tuple[list[tuple[int, int | None]], str | None]]:
     bindings = _os_bindings(tree)
-    reads: list[tuple[ast.expr, str | None]] = []
+    reads: list[tuple[list[tuple[int, int | None]], str | None]] = []
     for node in ast.walk(tree):
         signal = _env_read_signal(node, bindings)
         if signal is None:
             continue
         operation, argument = signal
-        if isinstance(argument, ast.Constant) and isinstance(argument.value, str):
-            reads.append((argument, argument.value))
-        else:
-            reads.append((argument or operation, None))
+        spans = [(operation.lineno, operation.end_lineno)]
+        if argument is not None:
+            spans.append((argument.lineno, argument.end_lineno))
+        name = argument.value if isinstance(argument, ast.Constant) and isinstance(argument.value, str) else None
+        reads.append((spans, name))
     return reads
 
 
@@ -1019,8 +1028,8 @@ def _added_env_reads(lines: list[tuple[int, str]], source: str | None) -> list[t
         return [(n, name) for n, text in lines for name in _env_read_names(text)]
     added_linenos = {n for n, _ in lines}
     reads: list[tuple[int, str | None]] = []
-    for node, name in _python_env_reads(tree):
-        lineno = _first_added_line(node.lineno, node.end_lineno, added_linenos)
+    for spans, name in _python_env_reads(tree):
+        lineno = _first_added_in(spans, added_linenos)
         if lineno is not None:
             reads.append((lineno, name))
     return sorted(reads, key=lambda read: read[0])

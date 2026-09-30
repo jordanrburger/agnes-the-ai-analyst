@@ -347,3 +347,26 @@ def test_names_imported_from_os_are_environment_reads():
     added, sources = _py("app/helpers.py", source, added=[2, 3])
     findings = check_new_env_reads(added, _never_existed, sources=sources)
     assert [f.line for f in findings] == [2, 3]
+
+
+def test_callee_changed_to_an_environment_read_is_reported():
+    added, sources = _py("app/api/foo.py", 'x = os.getenv(\n    "AGNES_NEW",\n)\n', added=[1])
+    assert [f.line for f in check_new_env_reads(added, _never_existed, sources=sources)] == [1]
+
+
+def test_environment_name_passed_as_keyword_is_read():
+    added, sources = _py("app/api/foo.py", 'x = os.getenv(\n    key="AGNES_NEW",\n)\n', added=[2])
+    findings = check_new_env_reads(added, _never_existed, sources=sources)
+    assert [(f.line, "AGNES_NEW" in f.message) for f in findings] == [(2, True)]
+
+
+def test_module_changed_into_a_cloud_parent_is_reported():
+    added, sources = _py("src/foo.py", "from google import (\n    cloud,\n)\n", added=[1])
+    findings = check_cloud_provider_dependencies(added, sources=sources)
+    assert [(f.line, "google.cloud" in f.message) for f in findings] == [(1, True)]
+
+
+def test_os_alias_imported_inside_one_function_does_not_bind_other_scopes():
+    source = "def a():\n    import os as client\n    return client\n\ndef b(client):\n    return client.getenv('AGNES_NEW')\n"
+    added, sources = _py("app/helpers.py", source, added=[6])
+    assert check_new_env_reads(added, _never_existed, sources=sources) == []
