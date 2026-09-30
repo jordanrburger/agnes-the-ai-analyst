@@ -1519,7 +1519,6 @@ class TestArchiveRestoreDelete:
 
 
 class TestMutationResponsesAreTyped:
-
     def test_pin_response_matches_the_model(self, web_client, admin_cookie, monkeypatch):
         from app.api.chat import SessionPinnedResponse
 
