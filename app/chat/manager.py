@@ -9380,6 +9380,36 @@ def session_token_budget_message(used: int, cap: int) -> str:
     )
 
 
+def daily_spend_usd(repo: ChatRepository, sender: str) -> float:
+    """What ``sender`` has spent today (UTC) in the terms the daily cap
+    compares against ``chat.daily_anthropic_spend_usd`` — see
+    ``daily_token_totals`` for the counter. One function so the send gate and
+    the ``/agents`` Boundaries readout can never disagree on the number: a
+    page that promised headroom the gate then refused would be worse than
+    no readout.
+    """
+    tokens_in, tokens_out = daily_token_totals(repo, sender)
+    # `model=None` resolves to llm_pricing.DEFAULT_PRICE — the most
+    # expensive general-purpose tier. Deliberate: the day's spend arrives here
+    # as a two-bucket token counter with no model attached (a session's model
+    # is whatever the sandbox's CLI resolved, recorded per message, and one
+    # day can mix several), so a cap that must guess guesses in the direction
+    # that stops sooner. It previously guessed Sonnet 4.6's $3/$15 and let an
+    # Opus-running instance spend ~3x its configured cap. Exact, per-model
+    # cost is the measured readout's job (`cost_breakdown` + this module),
+    # not this guardrail's.
+    #
+    # `tokens_in` already carries the day's cache-write tokens (see
+    # ChatManager._record_daily_tokens), priced here at the plain input rate
+    # rather than 1.25x: the counter keeps one in-bucket, so the small
+    # under-price is stated rather than hidden.
+    return cost_usd(
+        model=None,
+        input_tokens=tokens_in,
+        output_tokens=tokens_out,
+    )
+
+
 async def enforce_sender_limits(
     repo: ChatRepository,
     config: ChatConfig,
@@ -9402,26 +9432,7 @@ async def enforce_sender_limits(
     # disables it, and then the day's counters are not even read (no
     # coordination round trip, no DB re-seed).
     if config.daily_anthropic_spend_usd > 0:
-        tokens_in, tokens_out = daily_token_totals(repo, sender)
-        # `model=None` resolves to llm_pricing.DEFAULT_PRICE — the most
-        # expensive general-purpose tier. Deliberate: the day's spend arrives here
-        # as a two-bucket token counter with no model attached (a session's model
-        # is whatever the sandbox's CLI resolved, recorded per message, and one
-        # day can mix several), so a cap that must guess guesses in the direction
-        # that stops sooner. It previously guessed Sonnet 4.6's $3/$15 and let an
-        # Opus-running instance spend ~3x its configured cap. Exact, per-model
-        # cost is the measured readout's job (`cost_breakdown` + this module),
-        # not this guardrail's.
-        #
-        # `tokens_in` already carries the day's cache-write tokens (see
-        # ChatManager._record_daily_tokens), priced here at the plain input rate
-        # rather than 1.25x: the counter keeps one in-bucket, so the small
-        # under-price is stated rather than hidden.
-        spent_usd = cost_usd(
-            model=None,
-            input_tokens=tokens_in,
-            output_tokens=tokens_out,
-        )
+        spent_usd = daily_spend_usd(repo, sender)
         if spent_usd >= config.daily_anthropic_spend_usd:
             if on_limit is not None:
                 await on_limit(
