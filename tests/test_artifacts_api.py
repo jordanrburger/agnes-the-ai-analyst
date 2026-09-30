@@ -69,6 +69,9 @@ class FakeArtifactsRepo:
         self._user_grants: dict[tuple[str, str], dict] = {}
         self._next_id = 0
 
+    def has_stale_index(self) -> bool:
+        return False
+
     def _new_id(self, prefix: str) -> str:
         self._next_id += 1
         return f"{prefix}{self._next_id}"

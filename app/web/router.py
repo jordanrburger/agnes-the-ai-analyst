@@ -15250,6 +15250,7 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
     from app.artifacts.access import require_person
     from app.auth.access import is_user_admin
     from app.services.library_sharing import share_group_ids_by_resource, visibility_from_group_ids
+    from src.artifacts.links import enqueue_index, snippet_html
     from src.grant_scopes import EVERYONE_TARGET_ID, EVERYONE_TARGET_LABEL
     from src.repositories import RequiresPostgresBackend
 
@@ -15264,12 +15265,13 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
     view_keys = {k for k, _ in views}
     view = qp.get("view") if qp.get("view") in view_keys else "all"
     group_by = "owner" if qp.get("group") == "owner" else "group"
-    sort = qp.get("sort") if qp.get("sort") in dict(_ARTIFACT_LIST_SORTS) else "updated"
     status = qp.get("status") if qp.get("status") in ("draft", "final", "trashed") else None
     live = qp.get("live") == "1"
     # "Watching": only artifacts the caller watches (any of their channels).
     watching = qp.get("watching") == "1"
     q = (qp.get("q") or "").strip()[:200]
+    explicit_sort = qp.get("sort") in dict(_ARTIFACT_LIST_SORTS)
+    sort = qp.get("sort") if explicit_sort else "updated"
     # Exact "filter by owner": unlike `q` (which ORs an owner name/email
     # substring in with title/summary/tags), `owner` is a single
     # `owner_user_id` and clears `q` on the link that sets it — see the
@@ -15305,6 +15307,8 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
 
     grouped = view == "shared"
     limit = _ARTIFACT_LIST_GROUPED_PAGE if grouped else _ARTIFACT_LIST_PAGE
+    if q and svc.repo.has_stale_index():
+        enqueue_index()
     rows, total = svc.repo.list_view(
         uid,
         group_ids=_group_ids(uid),
@@ -15317,11 +15321,14 @@ async def artifacts_list_page(request: Request, user: dict = Depends(get_current
         include_trashed=status == "trashed",
         has_live_data=True if live else None,
         watching=watching,
-        sort=sort,
+        sort="relevance" if q and not explicit_sort else sort,
         limit=limit,
         offset=offset,
         owner=owner,
     )
+    for row in rows:
+        escaped = snippet_html(row.get("search_snippet"))
+        row["search_snippet"] = Markup(escaped) if escaped else None
 
     # The caller's tag cloud (the sidebar "folders"). Decorative next to the
     # list itself: a backend without the table renders the list untagged

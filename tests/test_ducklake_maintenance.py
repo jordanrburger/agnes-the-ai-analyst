@@ -148,6 +148,7 @@ class TestRegistration:
             "artifacts-blob-delete",
             "artifacts-reserved-expire",
             "artifacts-reconcile",
+            "artifacts-index",
             "artifacts-expiry-reminders",
             "artifacts-usage-telemetry-flush",
             "artifacts-usage-daily",

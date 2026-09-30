@@ -1124,7 +1124,7 @@ def test_list_row_shows_the_head_summary_as_one_muted_line(web_client, owner_hea
     ) in r.text
     assert ".art-summary {" in r.text and "text-overflow: ellipsis" in r.text
     assert 'placeholder="Search artifacts or owners"' in r.text
-    assert 'title="Searches title, summary, keywords, owner or your tags"' in r.text
+    assert 'title="Searches title, document text, summary, keywords, owner or your tags"' in r.text
 
 
 def test_list_row_without_a_summary_has_no_summary_line(web_client, owner_headers, fake_service):

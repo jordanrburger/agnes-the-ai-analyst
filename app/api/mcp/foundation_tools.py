@@ -914,6 +914,9 @@ FOUNDATION_TOOL_NAMES: tuple[str, ...] = (
     "artifact_read",
     "artifact_query",
     "artifact_reads",
+    "artifact_links",
+    "artifact_link_add",
+    "artifact_link_remove",
     "artifact_webhook_add",
     "artifact_webhook_test",
     "design_system_list",
@@ -7127,7 +7130,7 @@ def register_foundation_tools(
         offset: int = 0,
         keyword: str | None = None,
         owner: str | None = None,
-        sort: Literal["updated", "created", "opens", "title"] = "updated",
+        sort: Literal["updated", "created", "opens", "title", "relevance"] | None = None,
         has_live_data: bool | None = None,
     ) -> dict:
         """List artifacts you can read — yours, and those shared with you.
@@ -7140,9 +7143,11 @@ def register_foundation_tools(
                     reachable through one of your groups, a Commenter/Editor
                     role or instance-wide visibility), ``"all"`` (both,
                     default), ``"instance"`` (every artifact — admins only).
-            q:      Search title, owner name/email, your own tags and the
-                    current version's summary and keywords
-                    (case-insensitive substring).
+            q:      Search title, owner name/email, your own tags, the
+                    current version's summary and keywords and the text of
+                    the current document. Ranked by relevance; each row then
+                    carries ``search_snippet`` (an HTML-escaped excerpt with
+                    the matches in ``<mark>``).
             tag:    Only artifacts carrying this one of your private tags
                     (see ``artifact_tag``).
             offset: Skip this many rows — page with ``limit``/``offset``
@@ -7152,8 +7157,9 @@ def register_foundation_tools(
             owner:  Only artifacts owned by exactly this user id
                     (``owner_user_id`` from a row) — unlike ``q``, an exact
                     match, not a substring search of the owner's name/email.
-            sort:   ``"updated"`` (default, newest change first),
-                    ``"created"``, ``"opens"`` (most-read first) or ``"title"``.
+            sort:   ``"updated"`` (default without ``q``, newest change first),
+                    ``"relevance"`` (default with ``q``), ``"created"``,
+                    ``"opens"`` (most-read first) or ``"title"``.
             has_live_data: ``True`` for only artifacts that carry live-data
                     queries (the list page's "Live data" filter), ``False``
                     for only those without. Omit for both.
@@ -7181,7 +7187,7 @@ def register_foundation_tools(
             params["keyword"] = keyword
         if owner:
             params["owner"] = owner
-        if sort != "updated":
+        if sort is not None:
             params["sort"] = sort
         if has_live_data is not None:
             params["has_live_data"] = has_live_data
@@ -7875,6 +7881,76 @@ def register_foundation_tools(
             )
             _raise_for_status_with_detail(r)
             return r.json()
+
+    @tool(read_only=True, title="Get Artifact Links")
+    async def artifact_links(artifact_id: str) -> dict:
+        """List what an artifact is connected to: related artifacts, those it references and those that reference it.
+
+        Args:
+            artifact_id: The artifact's id, share id, or reader link.
+
+        Returns ``{"related": [...], "references": [...], "referenced_by":
+        [...]}``, each item ``{"id", "title", "status", "kind",
+        "source_version", "created_at"}``. A reference is found in the
+        document's own links; a related link is added by an Editor. Artifacts
+        you cannot read are left out entirely. Mirrors
+        ``GET /api/artifacts/{id}/links`` and ``agnes artifact connections``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        async with httpx.AsyncClient() as c:
+            r = await c.get(
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/links", headers=headers_fn(), timeout=30
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, title="Link Related Artifact")
+    async def artifact_link_add(artifact_id: str, target: str) -> dict:
+        """Link another artifact as related — Editor of ``artifact_id``, and you must be able to read ``target``.
+
+        Args:
+            artifact_id: The artifact to add the link on (id, share id or link).
+            target:      The artifact to relate it to (id, share id or link).
+
+        Returns ``{"id", "title", "status", "created"}`` for the target;
+        ``created`` is ``false`` when they were already linked. The link
+        shows on both artifacts. Mirrors ``POST /api/artifacts/{id}/related``
+        and ``agnes artifact link add``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        async with httpx.AsyncClient() as c:
+            r = await c.post(
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/related",
+                json={"target": target},
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+            return r.json()
+
+    @tool(read_only=False, title="Unlink Related Artifact")
+    async def artifact_link_remove(artifact_id: str, target: str) -> dict:
+        """Remove a related link between two artifacts — Editor of ``artifact_id``.
+
+        Args:
+            artifact_id: The artifact to remove the link from (id, share id or link).
+            target:      The linked artifact (id, share id or link).
+
+        Returns ``{"artifact_id", "target", "removed": true}``. A reference
+        found in a document cannot be removed here; edit the document.
+        Mirrors ``DELETE /api/artifacts/{id}/related/{target}`` and
+        ``agnes artifact link remove``.
+        """
+        artifact_id = await _artifact_id(artifact_id)
+        target_id = await _artifact_id(target)
+        async with httpx.AsyncClient() as c:
+            r = await c.delete(
+                f"{base_url}/api/artifacts/{_path_segment(artifact_id)}/related/{_path_segment(target_id)}",
+                headers=headers_fn(),
+                timeout=30,
+            )
+            _raise_for_status_with_detail(r)
+        return {"artifact_id": artifact_id, "target": target_id, "removed": True}
 
     @tool(read_only=False)
     async def artifact_webhook_add(

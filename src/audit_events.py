@@ -2079,6 +2079,12 @@ CATALOG: dict[str, AuditEvent] = {
         "mutation",
         "A manager sent one test delivery to an artifact's change webhook (an outbound request).",
     ),
+    "artifact.related.add": AuditEvent(
+        "artifact.related.add", "mutation", "An Editor linked an artifact to another as related."
+    ),
+    "artifact.related.remove": AuditEvent(
+        "artifact.related.remove", "mutation", "An Editor removed a related link between two artifacts."
+    ),
     "artifact.tags.update": AuditEvent(
         "artifact.tags.update", "mutation", "A user changed their own private tags on an artifact."
     ),

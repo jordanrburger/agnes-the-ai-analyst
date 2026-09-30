@@ -48,13 +48,16 @@ from app.api.artifacts_models import (
     ArtifactDataSettings,
     ArtifactDetail,
     ArtifactDiffJson,
+    ArtifactContextResponse,
     ArtifactEmbedCodesResponse,
+    ArtifactLinksResponse,
     ArtifactListResponse,
     ArtifactOut,
     ArtifactPeopleSearchResponse,
     ArtifactQueryResult,
     ArtifactReadsResponse,
     ArtifactRefreshQueued,
+    ArtifactRelatedCreated,
     ArtifactSummarySuggestion,
     ArtifactTagsResponse,
     ArtifactTagsUpdateResponse,
@@ -66,10 +69,12 @@ from app.api.artifacts_models import (
     DeliveryTestResult,
 )
 from app.artifacts import access as pub_access
+from app.artifacts import links_view
 from app.artifacts.access import human_id, require_agent_read_level, require_artifact_level
 from app.auth.dependencies import get_current_user
 from app.instance_config import artifacts_config
 from src.artifacts.errors import ArtifactError
+from src.artifacts.links import enqueue_index, snippet_html
 from src.artifacts.service import public_webhook
 from src.audit_helpers import log_safe
 
@@ -297,6 +302,10 @@ class PasswordUpdate(BaseModel):
     password: str
 
 
+class RelatedAdd(BaseModel):
+    target: str = Field(min_length=1, max_length=2000, description="Artifact id, share id or link.")
+
+
 class HeadUpdate(BaseModel):
     mode: Literal["latest", "pinned"]
     number: int | None = None
@@ -306,7 +315,7 @@ class HeadUpdate(BaseModel):
 # collection (no artifact_id yet)
 # ---------------------------------------------------------------------------
 ListView = Literal["mine", "shared", "all", "instance"]
-ListSort = Literal["updated", "created", "opens", "title"]
+ListSort = Literal["updated", "created", "opens", "title", "relevance"]
 
 
 def _normalized_tag_or_400(tag: str) -> str:
@@ -379,7 +388,7 @@ def list_artifacts(
     owner: str | None = Query(default=None, max_length=200),
     has_live_data: bool | None = None,
     include_trashed: bool = True,
-    sort: ListSort = "updated",
+    sort: ListSort | None = None,
     limit: int = Query(default=50, ge=1, le=200),
     offset: int = Query(default=0, ge=0),
     user: Any = Depends(get_current_user),
@@ -391,7 +400,9 @@ def list_artifacts(
     Commenter/Editor role or instance-wide visibility, not owned), ``all``
     (both — the default), ``instance`` (every artifact; admins only, ``403``
     otherwise). ``q`` searches title, owner name/email, the caller's own
-    tags and the head version's summary and keywords; ``tag`` filters to one
+    tags, the head version's summary and keywords and the text of the head
+    document, ranked by relevance unless ``sort`` says otherwise (each row
+    then carries ``search_snippet``); ``tag`` filters to one
     of the caller's tags, ``keyword`` to one keyword of the head version.
     ``owner`` is an exact ``owner_user_id`` filter (unlike ``q``, which only
     ORs an owner name/email substring in with other fields) — an unknown id,
@@ -406,6 +417,10 @@ def list_artifacts(
     is_admin = pub_access._is_admin(user)
     scope = pub_access.restricted_principal_scope(user)
     narrowed = {} if scope is None else {"principal_ids": scope[0], "principal_agent_id": scope[1]}
+    searching = bool(q and q.strip())
+    sort = sort or ("relevance" if searching else "updated")
+    if searching and svc.repo.has_stale_index():
+        enqueue_index()
     if view == "instance" and not is_admin:
         raise HTTPException(
             status_code=403,
@@ -441,6 +456,7 @@ def list_artifacts(
         **narrowed,
     )
     for row in rows:
+        row["search_snippet"] = snippet_html(row.get("search_snippet"))
         # ``caller_edits`` is the PERSON's Editor-or-better on the row (the
         # repository's ``_EDITS``); a restricted principal is narrowed again
         # by its own level in ``_principal_row`` — the same manage-or-better
@@ -857,6 +873,50 @@ def set_head(body: HeadUpdate, ctx: Any = Depends(_require_manage), svc: Any = D
         params={"mode": body.mode, "number": body.number},
     )
     return updated
+
+
+@router.get("/{artifact_id}/links", response_model=ArtifactLinksResponse, response_model_exclude_unset=True)
+def get_links(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
+    """The artifact's related links, the artifacts it references and those that reference it.
+
+    Only artifacts the caller may read appear; an unreadable one is left out
+    entirely, with no title and no count.
+    """
+    user, pub, _level = ctx
+    return links_view.public_links(links_view.visible_links(svc.repo, user, pub["id"]))
+
+
+@router.get("/{artifact_id}/context", response_model=ArtifactContextResponse, response_model_exclude_unset=True)
+def get_context(ctx: Any = Depends(_require_read), svc: Any = Depends(_service)) -> dict:
+    """One-hop graph around the artifact: nodes and edges over the links the caller may read."""
+    user, pub, _level = ctx
+    return links_view.context_graph(svc.repo, user, pub)
+
+
+@router.post(
+    "/{artifact_id}/related",
+    status_code=201,
+    response_model=ArtifactRelatedCreated,
+    response_model_exclude_unset=True,
+)
+def add_related(body: RelatedAdd, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> dict:
+    """Link another artifact as related. Editor of this artifact; the caller must be able to read the target."""
+    user, pub, _level = ctx
+    try:
+        svc._refuse_if_trashed(pub)
+        return links_view.add_related(svc.repo, user, pub, body.target, human_id(user))
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
+
+
+@router.delete("/{artifact_id}/related/{target_id}", status_code=204)
+def remove_related(target_id: str, ctx: Any = Depends(_require_manage), svc: Any = Depends(_service)) -> None:
+    """Remove a related link between this artifact and another."""
+    _user, pub, _level = ctx
+    try:
+        links_view.remove_related(svc.repo, pub, target_id)
+    except ArtifactError as exc:
+        raise _translate(exc) from exc
 
 
 @router.get("/{artifact_id}/diff/{spec}", response_model=ArtifactDiffJson, response_model_exclude_unset=True)
