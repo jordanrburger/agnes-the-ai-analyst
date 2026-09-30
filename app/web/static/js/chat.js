@@ -1564,7 +1564,67 @@ function _showBesideChat(item) {
   _artifactDock.show(target);
 }
 
+function _syncNewArtifactConversationButton(subject) {
+  const btn = $("chat-subject-new");
+  if (!btn) return;
+  btn.hidden = !(subject && subject.kind === "artifact" && _boundDiscussMeta() && window.ArtifactDock
+    && window.ArtifactDock.targetFrom(subject));
+}
+
+function _legacyCompanionMeta() {
+  const meta = currentChatId ? _sessionsCache.find(s => s.id === currentChatId) : null;
+  if (!meta || !meta.artifact_chat || meta.artifact_chat.bound !== true) return null;
+  return meta.profile_context && meta.profile_context.version !== undefined ? meta : null;
+}
+
+function _syncLegacyCompanionButton() {
+  const btn = $("chat-subject-legacy");
+  if (btn) btn.hidden = !_legacyCompanionMeta();
+}
+
+function _errorCode(err) {
+  if (!err) return "";
+  if (err.code) return String(err.code);
+  const d = err.detail;
+  return d && typeof d === "object" && typeof d.error === "string" ? d.error : "";
+}
+
+function _continueLegacyCompanionInNewChat() {
+  const meta = _legacyCompanionMeta();
+  const btn = $("chat-subject-legacy");
+  if (!meta || (btn && btn.disabled)) return;
+  if (btn) btn.disabled = true;
+  api(`/api/chat/sessions/${encodeURIComponent(meta.id)}/open-in-full-chat`, { method: "POST" })
+    .then((res) => {
+      const url = res && typeof res.url === "string" ? res.url : "";
+      if (url.indexOf("/chat?session=") !== 0) throw new Error("open_in_full_chat_failed");
+      window.location.href = url;
+    })
+    .catch((err) => {
+      if (btn) btn.disabled = false;
+      if (handleExpiredSession(err)) return;
+      const busy = _errorCode(err) === "companion_busy";
+      showToast(
+        busy
+          ? "An answer is still being written. Try again once it has finished."
+          : "This conversation could not be continued in a new chat.",
+        "error",
+      );
+    });
+}
+
+function _startNewBoundArtifactConversation() {
+  const meta = _boundDiscussMeta();
+  const target = meta && meta.subject && window.ArtifactDock ? window.ArtifactDock.targetFrom(meta.subject) : null;
+  if (!target) return;
+  Promise.resolve(newChat(null, target.ref, { ask: true })).catch((err) => {
+    if (!handleExpiredSession(err)) showToast(_artifactStartMessage(err), "error");
+  });
+}
+
 function _syncArtifactDock(subject) {
+  _syncNewArtifactConversationButton(subject);
+  _syncLegacyCompanionButton();
   if (!_artifactDock) return;
   const bound = _artifactDockAvailable() && subject && subject.kind === "artifact";
   if (!bound) {
@@ -1626,22 +1686,49 @@ function _renderArtifactChatClosed(reason) {
   });
 }
 
-async function _adoptOrCreateBoundArtifactChat(ref) {
+async function _adoptOrCreateBoundArtifactChat(ref, { fresh = false, version = null } = {}) {
   let rows = [];
-  try {
-    rows = await api(`/api/chat/sessions?profile=artifact-discuss&subject=${encodeURIComponent(ref)}`);
-  } catch (err) {
-    if (err && err.status === 401) throw err;
-    rows = [];
+  if (!fresh) {
+    try {
+      rows = await api(`/api/chat/sessions?profile=artifact-discuss&subject=${encodeURIComponent(ref)}`);
+    } catch (err) {
+      if (err && err.status === 401) throw err;
+      rows = [];
+    }
   }
   const row = Array.isArray(rows) ? rows.find(r => r && r.id && r.artifact_chat && r.artifact_chat.bound === true) : null;
+  let result;
   if (row && !row.artifact_chat.refused) {
     if (!_sessionsCache.some(s => s.id === row.id)) _sessionsCache.unshift(row);
     await openSession(row.id);
-    return { sessionId: row.id, created: false };
+    result = { sessionId: row.id, created: false };
+  } else {
+    let sessionId;
+    try {
+      sessionId = await newChat(null, ref, { ask: true });
+    } catch (err) {
+      if (!err || err.status !== 501) throw err;
+      return { sessionId: await newChat(null, ref), created: true };
+    }
+    result = { sessionId, created: true };
   }
-  const sessionId = await newChat(null, ref, { ask: true });
-  return { sessionId, created: true };
+  _dockRequestedVersion(version, result.sessionId);
+  return result;
+}
+
+function _dockRequestedVersion(version, sessionId) {
+  if (!Number.isInteger(version) || version < 1) return;
+  if (!sessionId || currentChatId !== sessionId) return;
+  const meta = _boundDiscussMeta();
+  if (!meta || !meta.subject || meta.subject.kind !== "artifact") return;
+  _showBesideChat(Object.assign({}, meta.subject, { version }));
+}
+
+{
+  const newBtn = $("chat-subject-new");
+  if (newBtn) newBtn.addEventListener("click", _startNewBoundArtifactConversation);
+  const legacyBtn = $("chat-subject-legacy");
+  if (legacyBtn) legacyBtn.addEventListener("click", _continueLegacyCompanionInNewChat);
 }
 
 if (_artifactDock) {
@@ -4114,6 +4201,23 @@ function _takeArtifactAskFromUrl() {
     return ask === "1";
   } catch (_) {
     return false;
+  }
+}
+
+const ARTIFACT_VERSION_MAX = 2147483647;
+
+function _takeArtifactVersionFromUrl() {
+  try {
+    const url = new URL(window.location.href);
+    const raw = url.searchParams.get("v");
+    if (raw === null) return null;
+    url.searchParams.delete("v");
+    window.history.replaceState({}, "", url.toString());
+    if (!/^[1-9][0-9]{0,9}$/.test(raw)) return null;
+    const n = Number(raw);
+    return n <= ARTIFACT_VERSION_MAX ? n : null;
+  } catch (_) {
+    return null;
   }
 }
 
@@ -15686,11 +15790,12 @@ if (_recoveredDraftAttachments.length) {
   // comment: the same session, a different pre-filled (never sent) request.
   const _foldCommentId = _takeFoldCommentIdFromUrl();
   const _artifactAsk = _takeArtifactAskFromUrl();
+  const _artifactVersion = _artifactId ? _takeArtifactVersionFromUrl() : null;
   if ((_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession) {
     if (_artifactId && _artifactAsk) {
       hideCapabilities();
       const _composerGenAtStart = _composerInputGen;
-      _adoptOrCreateBoundArtifactChat(_artifactId)
+      _adoptOrCreateBoundArtifactChat(_artifactId, { fresh: !!_foldCommentId, version: _artifactVersion })
         .then(({ sessionId, created }) => {
           if (created && sessionId) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId, _composerGenAtStart);
         })
