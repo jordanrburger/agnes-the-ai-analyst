@@ -1,28 +1,4 @@
 #!/usr/bin/env python3
-"""Generate the Codex layer of the development kit from .claude/.
-
-.claude/ is the only hand-edited kit. This script derives what Codex needs:
-
-  .agents/skills/<skill>                 symlink to ../../.claude/skills/<skill>
-  .agents/skills/<command>/SKILL.md      thin skill pointing at .claude/commands/<command>.md
-  .agents/skills/<command>/agents/openai.yaml   explicit-only policy
-  .agents/skills/<rule>/SKILL.md         thin skill pointing at .claude/rules/<rule>.md
-  .claude/skills/<skill>/agents/openai.yaml     explicit-only policy for
-                                         skills with disable-model-invocation
-  .codex/agents/<agent>.toml             custom agent pointing at .claude/agents/<agent>.md
-
-Generated files carry MARKER; generated symlinks are recognized by their
-target. Anything else under those directories is left alone, and a hand-written
-file or symlink sitting at a path this script would write is never replaced:
-the run stops before changing anything and names the path.
-
-Usage:
-  scripts/dev/sync_codex_kit.py            # write the layer
-  scripts/dev/sync_codex_kit.py --check    # report drift and exit 1; write nothing
-
-tests/test_codex_kit.py runs the --check equivalent in CI. See
-docs/codex-development.md.
-"""
 
 from __future__ import annotations
 
@@ -46,8 +22,8 @@ OPENAI_YAML = f"# {MARKER}. Do not edit.\npolicy:\n  allow_implicit_invocation: 
 
 @dataclass(frozen=True)
 class Output:
-    kind: str  # "file" or "symlink"
-    value: str  # file content, or the symlink target
+    kind: str
+    value: str
 
 
 def frontmatter(path: Path) -> dict:
@@ -56,12 +32,11 @@ def frontmatter(path: Path) -> dict:
         raise ValueError(f"{path}: no YAML frontmatter")
     data = yaml.safe_load(match.group(1)) or {}
     if not isinstance(data, dict):
-        raise ValueError(f"{path}: frontmatter is not a mapping")  # noqa: TRY004 -- callers (main) handle ValueError as "invalid kit"
+        raise ValueError(f"{path}: frontmatter is not a mapping")  # noqa: TRY004
     return data
 
 
 def _quote(value: str) -> str:
-    # JSON strings are valid YAML double-quoted scalars and TOML basic strings.
     return json.dumps(value, ensure_ascii=False)
 
 
@@ -161,7 +136,6 @@ def _is_generated_file(path: Path) -> bool:
 
 
 def _collision(repo: Path, rel: str, want: Output) -> str | None:
-    """Why the entry at rel must not be replaced: the generator did not put it there."""
     path = repo / rel
     if want.kind == "symlink":
         if path.is_symlink():
@@ -232,10 +206,6 @@ def _prune_empty(repo: Path, directory: Path) -> None:
 
 
 def apply(repo: Path, outputs: dict[str, Output]) -> list[str]:
-    """Bring the layer in line with outputs; return the drift that was fixed.
-
-    Refuses, before touching anything, when a path it would write holds something it did not generate.
-    """
     collisions = [c for rel, want in sorted(outputs.items()) if (c := _collision(repo, rel, want))]
     if collisions:
         raise ValueError("\n".join(collisions))

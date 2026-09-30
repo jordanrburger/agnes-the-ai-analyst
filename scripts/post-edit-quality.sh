@@ -4,9 +4,8 @@
 # --fix (blocking) + prettier --write + tsc (advisory); for a template or
 # design-system CSS, the design-system contract tests (blocking). Invoked by
 # Claude Code's PostToolUse hook (.claude/settings.json) after
-# Edit/Write/MultiEdit, and by Codex once per edited file through
-# scripts/codex_hook.py (.codex/hooks.json). Reads the tool-input JSON from
-# stdin (Claude Code hook contract).
+# Edit/Write/MultiEdit. Reads the tool-input JSON from stdin (Claude Code hook
+# contract).
 #
 # Exit 0 = continue. Non-zero = Claude sees the failure as a tool result and must
 # address it before its next action. mypy is advisory and never blocks (mirrors

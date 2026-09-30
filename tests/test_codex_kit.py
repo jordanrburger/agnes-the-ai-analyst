@@ -1,12 +1,3 @@
-"""Guard: the Codex layer of the development kit matches .claude/.
-
-Codex reads CLAUDE.md through the AGENTS.md symlink, discovers skills in
-.agents/skills/, spawns agents from .codex/agents/ and runs hooks from
-.codex/hooks.json. All of it derives from .claude/; this guard fails when the
-two drift apart. Fix: run scripts/dev/sync_codex_kit.py and commit the result.
-Background: docs/codex-development.md.
-"""
-
 from __future__ import annotations
 
 import importlib.util
@@ -31,7 +22,6 @@ def _load(name: str, rel: str):
 sync = _load("sync_codex_kit", "scripts/dev/sync_codex_kit.py")
 codex_hook = _load("codex_hook", "scripts/codex_hook.py")
 
-# Claude hook events deliberately not ported to Codex, with the reason.
 HOOK_EVENTS_NOT_PORTED: dict[str, str] = {}
 
 
@@ -83,9 +73,6 @@ def _only_command(entries: list) -> tuple[str, str]:
     return entries[0].get("matcher", ""), entries[0]["hooks"][0]["command"]
 
 
-# The guard below compares commands only: Claude's entry has no matcher (runs
-# on every source) while Codex's is narrowed to `startup|resume` on purpose,
-# and the link script is idempotent either way.
 def test_session_start_hook_runs_the_claude_command():
     _, claude = _only_command(_hooks(".claude/settings.json")["SessionStart"])
     _, codex = _only_command(_hooks(".codex/hooks.json")["SessionStart"])

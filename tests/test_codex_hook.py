@@ -1,12 +1,3 @@
-"""Behavior tests for scripts/codex_hook.py, the Codex hook dispatcher.
-
-Codex reads project hooks from the main checkout's .codex/hooks.json even in a
-linked worktree, so that file only dispatches here. These tests pin the
-dispatcher: which files an apply_patch touched, how quality-script exit codes
-map to Codex feedback, that path rules are injected once per session, and that
-no malformed input can block a session.
-"""
-
 from __future__ import annotations
 
 import ast
@@ -31,9 +22,6 @@ _spec.loader.exec_module(codex_hook)
 
 def _root(tmp_path: pathlib.Path) -> str:
     return os.path.realpath(tmp_path)
-
-
-# ── paths_from_patch ─────────────────────────────────────────────────────────
 
 
 def test_collects_add_update_move_and_skips_delete(tmp_path):
@@ -89,8 +77,6 @@ def test_paths_with_spaces_are_kept_and_duplicates_collapse(tmp_path):
     patch = "*** Add File: dir with space/a b.py\n*** Update File: dir with space/a b.py"
     assert codex_hook.paths_from_patch(patch, root, root) == [os.path.join(root, "dir with space", "a b.py")]
 
-
-# ── post_tool_use ────────────────────────────────────────────────────────────
 
 PATCH = "*** Begin Patch\n*** Update File: a.py\n@@\n-x\n+x\n*** Add File: b.py\n+y = 2\n*** End Patch"
 
@@ -206,7 +192,6 @@ def test_every_failing_file_keeps_a_share_of_the_feedback(tmp_path):
 
 
 def _feedback(tmp_path, outputs: list[tuple[int, str]]) -> tuple[int, str]:
-    """post_tool_use over one file per (exit code, output) pair, in order."""
     root = _quality_root(tmp_path)
     by_name = {}
     for index, (code, text) in enumerate(outputs):
@@ -282,9 +267,9 @@ def test_pack_invariants_hold_on_seeded_random_inputs():
         packed = codex_hook._pack(messages, budget, "failing files")
         assert len(packed) <= budget
         if sum(map(len, messages)) + 2 * (count - 1) <= budget:
-            assert packed == "\n\n".join(messages)  # nothing is clipped when everything fits
+            assert packed == "\n\n".join(messages)
         elif budget >= 40:
-            assert packed  # and something is always said
+            assert packed
 
 
 def test_post_tool_use_skips_missing_quality_script(tmp_path):
@@ -318,8 +303,6 @@ def test_post_tool_use_skips_files_that_no_longer_exist(tmp_path):
     codex_hook.post_tool_use({"cwd": root, "tool_input": {"command": patch}}, root, runner)
     assert calls == [os.path.join(root, "moved.py")]
 
-
-# ── rules and pre_tool_use ───────────────────────────────────────────────────
 
 RULE = '---\npaths: ["web/src/**"]\n---\n\n# Frontend patterns\n\nUse the typed client.\n'
 
@@ -399,9 +382,6 @@ def test_session_ids_cannot_escape_the_state_directory(tmp_path):
     assert all(p.parent == state for p in state.iterdir())
 
 
-# ── main (subprocess, real git) ──────────────────────────────────────────────
-
-
 def _git_repo_with_failing_quality(tmp_path: pathlib.Path) -> str:
     subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
     script = tmp_path / "scripts" / "post-edit-quality.sh"
@@ -463,9 +443,6 @@ def test_main_rejects_unknown_subcommand():
     result = _run(["bogus"], "{}")
     assert result.returncode == 1
     assert "usage" in result.stderr
-
-
-# ── portability ──────────────────────────────────────────────────────────────
 
 
 def test_source_parses_as_python_39():

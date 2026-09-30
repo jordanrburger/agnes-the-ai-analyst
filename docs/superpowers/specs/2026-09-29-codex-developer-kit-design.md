@@ -266,8 +266,7 @@ inside the git toplevel.
     gets what is left, so a long advisory never pushes out a diagnostic the
     model has to fix.
 
-  `scripts/post-edit-quality.sh` is unchanged apart from a header line naming
-  the Codex caller.
+  `scripts/post-edit-quality.sh` is unchanged.
 - **`pre-tool-use`** delivers path-scoped rules.
   1. For each `.claude/rules/*.md` whose `paths` globs match a file in the
      patch, it prints `hookSpecificOutput.additionalContext` with that rule's

@@ -1,11 +1,3 @@
-"""Behavior tests for scripts/dev/sync_codex_kit.py on a throwaway kit.
-
-The generator derives the Codex layer (.agents/skills/, agents/openai.yaml,
-.codex/agents/*.toml) from .claude/. These tests build a minimal .claude/ tree
-in tmp_path and pin what is written, what --check reports, and that anything
-the generator did not write is left alone.
-"""
-
 from __future__ import annotations
 
 import importlib.util
@@ -162,7 +154,6 @@ def test_hand_written_file_with_a_generated_name_is_never_overwritten(kit, capsy
     assert sync.main(["--repo", str(kit)]) == 2
     assert "did not generate" in capsys.readouterr().err
     assert (kit / rel).read_text() == "hand-written, keep me\n"
-    # Refused before anything was written or pruned, not half-way through.
     assert not (kit / ".agents" / "skills" / "alpha").is_symlink()
     assert sync.main(["--check", "--repo", str(kit)]) == 1
     assert "did not generate" in capsys.readouterr().err
