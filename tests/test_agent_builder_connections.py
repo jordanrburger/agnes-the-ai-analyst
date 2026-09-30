@@ -1,12 +1,3 @@
-"""TEAG-208 (#2824) — the /agents builder can attach MCP sources ("connections").
-
-`connections` on `POST/PUT /api/v1/agents` writes `connection` rows into the
-agent's scope through the same `_sync_builder_scope` + write-gate as the rest
-of the builder. Unsent leaves the stored rows untouched (older clients, the
-CLI's `agnes agent scope set`); a list — even `[]` — makes the builder the
-owner of that axis for the save.
-"""
-
 from __future__ import annotations
 
 import pytest
@@ -48,7 +39,6 @@ def env(tmp_path, monkeypatch, shared_app):
             description="test",
         )
         tools.add_grant(f"{source_id}.lookup", grp["id"])
-    # A source the owner has no grant on.
     sources.upsert(id="secret", name="secret", transport="stdio", command="/bin/true", args=[])
     tools.upsert(
         tool_id="secret.lookup",
@@ -107,8 +97,6 @@ def test_empty_list_clears_connections(env):
 
 
 def test_unsent_connections_are_preserved_across_a_builder_save(env):
-    """A client that never mentions connections (or a CLI-set row) survives a
-    knowledge/plugins save — the pre-existing governance contract."""
     created = _create(env, connections=["asana"])
     r = env["client"].put(
         f"/api/v1/agents/{created['id']}", json={"plugins": ["some-plugin"]}, headers=_auth(env["token"])

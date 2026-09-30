@@ -272,13 +272,6 @@ def _sync_builder_scope(
     themselves (403 ``scope_item_not_accessible`` otherwise). Preserved
     governance rows are NOT re-checked here — they were already gated when
     THEIR writer originally wrote them.
-
-    ``connections`` (MCP source ids) is the one axis a caller may leave
-    UNSENT: ``None`` keeps every stored ``connection`` row exactly as the
-    governance surface (CLI / ``PUT .../scope``) wrote it, so an older client
-    or a save that never mentions connections cannot wipe them. A list —
-    including ``[]`` — makes the builder the owner of that axis for this
-    save, and each id passes the same write-gate as any other data item.
     """
 
     repo = agents_repo()
@@ -375,13 +368,6 @@ def _hydrate_builder_axes(
 
 
 def _validated_connections(connections: list[str] | None, writer_user_id: str) -> list[str] | None:
-    """Clean a declared ``connections`` list and run the D-C2 write-gate on it.
-
-    Callable BEFORE the agent row is written, so a refused connection cannot
-    leave a created agent or half-applied settings behind. ``None`` (unsent)
-    passes through untouched. Ids matching no registered MCP source are
-    dropped, like unresolvable knowledge ids.
-    """
     if connections is None:
         return None
     from src.agent_scope_intersection import first_inaccessible_data_item
@@ -410,7 +396,6 @@ def _validated_connections(connections: list[str] | None, writer_user_id: str) -
 
 
 def _connection_ids(rows: list[dict]) -> list[str]:
-    """MCP source ids in an agent's ``connection`` scope rows."""
     return [r["item_id"] for r in rows if r.get("item_type") == "connection"]
 
 

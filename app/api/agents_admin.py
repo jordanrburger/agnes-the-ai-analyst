@@ -144,7 +144,6 @@ class CreateAgentRequest(BaseModel):
     greeting: str | None = None
     knowledge: list[str] | None = None
     plugins: list[str] | None = None
-    #: MCP source ids (`connection` scope rows). Unsent = leave them as they are.
     connections: list[str] | None = None
     surfaces: dict[str, bool] | None = None
     #: 'draft' | 'ready'. Omitted keeps the pre-existing v1 default
@@ -322,9 +321,6 @@ def _policied_tables_disclosure(knowledge: list[str], owner_user_id: str | None)
 
 
 def _serialized_connections(agent_id: str, scope_rows: list[dict[str, Any]] | None) -> list[str]:
-    """The MCP source ids an agent declares, read from its ``connection`` scope
-    rows (there is no JSON column for this axis). A failed read must not 500
-    a listing, so it degrades to none."""
     from app.api.agents_builder_shared import _connection_ids
 
     if scope_rows is None:
@@ -643,8 +639,6 @@ async def create_agent(
     system_prompt_given = payload.system_prompt if payload.system_prompt is not None else payload.instructions
     system_prompt = _field("instructions", system_prompt_given, "") or None
 
-    # Refuse an unreachable connection BEFORE the insert: the scope write below
-    # would 403 after the row exists, leaving an agent behind for a failed create.
     from app.api.agents_builder_shared import _validated_connections
 
     _validated_connections(payload.connections, user["id"])
@@ -929,7 +923,6 @@ async def update_agent(
     if new_slug:
         updates["slug"] = new_slug
 
-    # Same reason as create: a refused connection must not follow committed edits.
     if "connections" in supplied:
         from app.api.agents_builder_shared import _validated_connections
 

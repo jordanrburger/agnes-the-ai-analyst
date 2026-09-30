@@ -360,7 +360,7 @@
   var collapsed = {};           // sectionKey -> bool, per open agent
   var plugins = null;           // all marketplace items available to the caller
   var pluginsErr = false;
-  var connSources = null;       // MCP sources the caller can reach, with their tools: [{id,name,tools:[{name,mutating}]}]
+  var connSources = null;
   var connErr = false;
   var IS_ADMIN = !!(JSON.parse(document.getElementById('ag-viewer').textContent || '{}').is_admin);
   var query = { knowledge: '', capabilities: '' };  // picker search text
@@ -531,10 +531,6 @@
     return Promise.all([loadMarketplace(), loadConnections()]).then(function () {});
   }
 
-  /* The MCP sources this caller can reach, grouped from the passthrough tool
-     list — the same list (and the same RBAC) the agent sandbox is filtered
-     against, so the picker never offers a source whose tools the owner
-     could not call. */
   function conns(a) { return a.connections || (a.connections = []); }
   function loadConnections() {
     if (connSources !== null && !connErr) return Promise.resolve();
@@ -1439,8 +1435,6 @@
     '</div>';
   }
 
-  /* One MCP source. Its tools are listed by name; a source that can change
-     data says so, because an owner's groups need a write grant for it. */
   function connectionRow(a, c, mode) {
     var on = conns(a).indexOf(c.id) >= 0;
     var label = mode === 'pick' ? (on ? '✓ Added' : 'Add') : 'Remove';
