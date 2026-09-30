@@ -158,6 +158,13 @@ POSTURE: dict[str, str] = {
     # whether a job was actually force-finalized — more than the fallback
     # middleware could say (it never sees the response body's job details).
     "POST /api/admin/sharepoint/extraction/runs/{run_id}/cancel": "sharepoint_extraction_run.cancel",
+    # -- app.api.admin_processes (spec 2026-09-29) ------------------------------
+    # The handler writes its OWN row (log_safe) with the target, lane, the new
+    # request id and whether the serving process is itself a target.
+    "POST /api/admin/processes/restart": "process.restart.request",
+    # The scheduler's answer; the fallback middleware emits it with the
+    # request id from the path. App processes ack in the row directly.
+    "POST /api/admin/processes/restarts/{request_id}/ack": "process.restart.ack",
     # Per-connection override for extraction.facts.retry_mode (cost-levers
     # task, lever A). The handler writes its OWN row (log_safe) carrying the
     # requested value, the resolved value and its source — more than the
@@ -974,6 +981,9 @@ POSTURE: dict[str, str] = {
     "PUT /api/admin/artifacts/usage-telemetry/headers": "artifact.usage_telemetry.headers.set",
     "DELETE /api/admin/artifacts/usage-telemetry/headers": "artifact.usage_telemetry.headers.clear",
     "POST /api/admin/artifacts/usage-telemetry/test": "artifact.usage_telemetry.test",
+    # -- app.api.admin_otlp_headers (the OTLP trace collector's vault headers) --
+    "PUT /api/admin/observability/otlp-headers": "observability.otlp_headers.set",
+    "DELETE /api/admin/observability/otlp-headers": "observability.otlp_headers.clear",
 }
 
 
@@ -1118,6 +1128,12 @@ READ_POSTURE: dict[str, str] = {
     "GET /api/admin/sessions/views": "exempt:ui_support",
     "GET /api/admin/sessions/{username}/{session_file}/download": "session_download",
     "GET /api/admin/sessions/{username}/{session_file}/transcript": "session.transcript_view",
+    # -- app.api.admin_processes (spec 2026-09-29) ------------------------------
+    # Request history + this process's roles: ids, targets and timestamps,
+    # no data content.
+    "GET /api/admin/processes/restarts": "exempt:ui_support",
+    # The scheduler's once-per-tick poll for a newer restart request.
+    "GET /api/admin/processes/restart-signal": "exempt:noise",
     # -- app.api.admin_extraction (extraction observability, 2026-08-31 design §9) --
     # A1 is the source card's poll (3 s while a run is active, 30 s idle) and
     # returns run COUNTERS, no document content — the same class as
@@ -1762,6 +1778,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/linked-apps/new": "exempt:ui_support",
     "GET /admin/marketplaces": "exempt:ui_support",
     "GET /admin/mcp-sources": "exempt:ui_support",
+    "GET /_legacy/admin/mcp-sources": "exempt:ui_support",
     "GET /admin/mcp-sources/new": "exempt:ui_support",
     "GET /admin/mcp-sources/{source_id}/edit": "exempt:ui_support",
     "GET /admin/data-packages/{pkg_id}/edit": "exempt:ui_support",
@@ -1779,6 +1796,7 @@ READ_POSTURE: dict[str, str] = {
     "GET /admin/sessions/{username}/{session_file}": "exempt:ui_support",
     "GET /admin/store": "exempt:ui_support",
     "GET /admin/store/lint": "exempt:ui_support",
+    "GET /_legacy/admin/store/lint": "exempt:ui_support",
     "GET /admin/store/submissions": "exempt:ui_support",
     "GET /admin/store/submissions/{submission_id}": "exempt:ui_support",
     "GET /admin/studio": "exempt:ui_support",
@@ -2036,6 +2054,8 @@ READ_POSTURE: dict[str, str] = {
     # -- app.api.artifacts_usage_telemetry_admin (design 2026-09-26 §2, Task 4) --
     "GET /api/admin/artifacts/usage-telemetry/headers": "artifact.usage_telemetry.headers.read",
     "GET /api/admin/artifacts/usage-telemetry/status": "artifact.usage_telemetry.status.read",
+    # -- app.api.admin_otlp_headers --
+    "GET /api/admin/observability/otlp-headers": "observability.otlp_headers.read",
     "GET /{full_path:path}": "exempt:ui_support",
 }
 

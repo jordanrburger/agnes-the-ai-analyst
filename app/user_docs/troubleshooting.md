@@ -24,8 +24,9 @@ something is missing, it's usually for one of these reasons:
    group you're in.
 3. **You were just given access, but it hasn't shown up.** In the web app,
    reload the page. In the CLI, run `agnes pull`. If your instance signs you
-   in with Google, run `agnes auth refresh-groups` first so {{ brand }} picks
-   up your new group memberships.
+   in with Google, {{ brand }} picks up group changes made in Google on its
+   own within about 15 minutes of your next request; run
+   `agnes auth refresh-groups` first if you can't wait.
 
 **Tip:** when you ask an admin for access, give them the exact table or
 package name and what you need it for. That makes it much quicker for them to
@@ -126,7 +127,8 @@ trouble?** section on [How it works](/how-it-works#reference) lists more.
 ## Reporting a problem
 
 If your instance has issue reports turned on, you'll find **Report a
-problem** in the account menu. It opens a short form:
+problem** in the **Help** menu (the **Help** row in the navigation, or press
+`?`). It opens a short form:
 
 - **Title:** one line saying what's wrong.
 - **What happened:** what you were doing, what you expected and what

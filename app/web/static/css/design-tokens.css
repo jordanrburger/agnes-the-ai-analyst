@@ -385,7 +385,7 @@
     --ds-resource-skill-line: #cfb8f8;
 
     /* Plugin — azure blue. The one hue in this family that shares a
-       family with a brand primary (paper's sky #0284c7), so it is
+       family with a brand primary (paper's sky #0369a1), so it is
        deliberately pulled DEEPER and cooler than any --ds-primary the
        themes ship. What ultimately keeps the two apart is the hard rule
        above: an azure fill is never a button, so azure never appears
@@ -499,15 +499,16 @@
      --ds-text-primary  #0f172a → 15.5:1 ✓
      --ds-text-secondary #475569 → 7.4:1 ✓
      --ds-text-muted    #64748b → 4.8:1 ✓
-     --ds-primary-dark  #059669 → 3.2:1 (large text / fills only;
-                                  body-copy accents use --ds-agnes) */
+     --ds-primary       #0369a1 → 5.9:1 ✓ (white label on a primary fill;
+                                  sky-600 #0284c7 measured 4.1:1 and failed)
+     --ds-primary-dark  #075985 → 7.6:1 ✓ (hover, accent text) */
 :root[data-theme="paper"] {
     /* Brand — sky blue. Sky is the app's primary color under paper;
        hover darkens (see .btn skin in paper-skin.css), soft tint + hairline
        for selected states. Kept in lockstep with --ds-assistant so the whole app
        and the assistant read as one sky-blue identity. */
-    --ds-primary: #0284c7;
-    --ds-primary-dark: #0369a1;
+    --ds-primary: #0369a1;
+    --ds-primary-dark: #075985;
     --ds-primary-light: #e0f2fe;
     --ds-primary-ink: #ffffff;
     --ds-brand-accent: #7dd3fc;
@@ -625,9 +626,9 @@
     /* Legacy compat shims — flip the style-custom.css family so the
        header, footer, and not-yet-migrated pages re-skin together
        (same pattern as the dark theme). */
-    --primary: #0284c7;
-    --primary-dark: #0369a1;
-    --primary-light: rgba(2, 132, 199, 0.1);
+    --primary: #0369a1;
+    --primary-dark: #075985;
+    --primary-light: rgba(3, 105, 161, 0.1);
     --brand-accent: #7dd3fc;
     --hero-bg: #ffffff;
     --hero-ink: #111827;
@@ -757,6 +758,10 @@
     --ds-primary-dark: #2ea877;
     --ds-primary-light: rgba(78, 192, 150, 0.16);
     --ds-brand-accent: #76d6ad;
+    /* Label on a --ds-primary fill: white is ~2:1 on the lightened green
+       (and on the dark-blue variant's #4f9deb), so the label flips to the
+       dark canvas colour. The blue and paper dark variants inherit it. */
+    --ds-primary-ink: #0c1224;
 
     /* Light surface family flips to a navy-tinted dark stack so the
        page reads as a single tonal family with the existing hero. */

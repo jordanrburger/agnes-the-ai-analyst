@@ -78,6 +78,11 @@ _SKIP_SUBSTR = (
 # /api/graph/corrections/{subject_kind}/{subject_id}` are path-param routes,
 # out of scope for the same construction reason as `claims` above.
 _PG_ONLY_ROUTE_EXEMPTIONS: dict[str, str] = {
+    "POST /api/admin/processes/restart": (
+        "a restart request writes `process_restart_requests`, a PG-only table "
+        "(0174_process_restart_requests, spec 2026-09-29, A3 ratchet); the gate resolves before "
+        "body validation"
+    ),
     "POST /api/telemetry/web-journeys": (
         "storing a journey sample writes `web_journey_samples`, a PG-only table "
         "(0172_web_journey_samples, #2951, A3 ratchet); the gate resolves before body validation"

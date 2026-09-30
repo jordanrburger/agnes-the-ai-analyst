@@ -91,6 +91,8 @@ function _mkEl() {
   const el = {
     className: "", textContent: "", title: "", href: "", type: "", disabled: false,
     dataset: {}, kids: [],
+    // A deck chip's name is a button that marks itself (chat.js buildFileChip).
+    classList: { add() {}, remove() {}, toggle() {} },
     setAttribute() {}, addEventListener() {}, replaceWith() {},
     appendChild(c) { el.kids.push(c); if (el === _chipRow && c.dataset.path) chipped.push(c.dataset.path); return c; },
     querySelector() { return null; },
@@ -105,6 +107,8 @@ const _bubble = {
 const _article = { querySelector: () => _bubble };
 const document = {
   addEventListener(name, fn) { (_handlers[name] = _handlers[name] || []).push(fn); },
+  // The turn-end handler tells an open deck pane about the chat's decks.
+  dispatchEvent() { return true; },
   querySelectorAll(sel) { return sel.indexOf("msg-assistant") !== -1 ? [_article] : []; },
   createElement() { return _mkEl(); },
 };
@@ -545,9 +549,10 @@ def test_a_long_filename_can_ellipsize_inside_its_chip():
 
 
 def test_a_deck_saved_again_under_its_path_is_shown_again():
-    """A deck the agent rewrites keeps its path, so it is not fresh and gets no
-    second chip, but its slides changed: the pane opens on it. A deck the turn
-    left alone stays shut."""
+    """A deck the agent rewrites keeps its path, but its slides changed: the
+    pane opens on it, and the answer that saved it again gets a chip of its own
+    (that answer names it, and the pane may stay shut — closed, or a phone). A
+    deck the turn left alone stays shut and gets nothing."""
     res = _run_scenario(
         """
         currentChatId = "c1";
@@ -568,4 +573,62 @@ def test_a_deck_saved_again_under_its_path_is_shown_again():
     )
     assert res["untouched"] == 0, "a turn that rewrote nothing must not open the pane"
     assert res["deckOpens"] == [["c1", "outputs/report.pptx", True]]
-    assert res["chipped"] == [], "a rewritten deck already has its chip on an earlier answer"
+    assert res["chipped"] == ["outputs/report.pptx"], "the re-saving answer gets the rewritten deck's chip"
+
+
+def test_a_same_size_rewrite_is_a_new_version_of_the_deck():
+    """A host-backed deck rewritten at the same size: its moved ``modified_at``
+    makes it saved again, and the version the pane keys "closed" on moves too,
+    so a deck the reader closed still opens on its new save."""
+    res = _run_scenario(
+        """
+        currentChatId = "c1";
+        const v1 = { path: "outputs/report.pptx", modified_at: "t1", size_bytes: 100 };
+        const v2 = { path: "outputs/report.pptx", modified_at: "t2", size_bytes: 100 };
+        _nextFiles = () => [v1];
+        await fire("agnes:session-open", { chatId: "c1", switching: true });
+        _nextFiles = () => [v2];
+        await fire("agnes:turn-end");
+        const moved = saveStamp(v1) !== saveStamp(v2);
+        const switched = saveStamp({ ...v1, modified_at: null }) !== saveStamp(v1);
+        process.stdout.write(JSON.stringify({ deckOpens, moved, switched }));
+        """
+    )
+    assert res["deckOpens"] == [["c1", "outputs/report.pptx", True]]
+    assert res["moved"] is True, "the dismissal key must move with a same-size rewrite"
+    # A source switch moves the key too, which is harmless: no open is asked
+    # for without a real new save (test_a_listing_that_switches_source_…).
+    assert res["switched"] is True
+
+
+def test_a_listing_that_switches_source_is_not_a_new_save():
+    """Live engine entries carry no ``modified_at``; the harvested fallback
+    does. A deck that merely moved from one to the other is the same save."""
+    res = _run_scenario(
+        """
+        currentChatId = "c1";
+        _nextFiles = () => [{ path: "outputs/report.pptx", modified_at: null, size_bytes: 100 }];
+        await fire("agnes:session-open", { chatId: "c1", switching: true });
+        _nextFiles = () => [{ path: "outputs/report.pptx", modified_at: "2026-09-29T10:00:00Z", size_bytes: 100 }];
+        await fire("agnes:turn-end");
+        process.stdout.write(JSON.stringify({ deckOpens, chipped }));
+        """
+    )
+    assert res["deckOpens"] == []
+    assert res["chipped"] == []
+
+
+def test_an_engine_listing_without_mtimes_still_notices_a_resaved_deck():
+    """The engine's listing has no ``modified_at``: the size stands in, or a
+    deck the agent saved again would never be shown again."""
+    res = _run_scenario(
+        """
+        currentChatId = "c1";
+        _nextFiles = () => [{ path: "outputs/report.pptx", modified_at: null, size_bytes: 100 }];
+        await fire("agnes:session-open", { chatId: "c1", switching: true });
+        _nextFiles = () => [{ path: "outputs/report.pptx", modified_at: null, size_bytes: 140 }];
+        await fire("agnes:turn-end");
+        process.stdout.write(JSON.stringify({ deckOpens }));
+        """
+    )
+    assert res["deckOpens"] == [["c1", "outputs/report.pptx", True]]

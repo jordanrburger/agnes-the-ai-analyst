@@ -43,6 +43,17 @@ which is why pages with per-reader live data get an extra security review
   the page. Give it an accessible name (`aria-label` or a visually-hidden
   heading), put the underlying numbers in an adjacent `<table>`, and send
   them in `markdown_source` too.
+- **Bind charts and cards to their query (Ask Agnes).** A reader can click
+  a chart or drag a box in the companion page and send it with a question
+  — the chart's series, label and value plus its bound data, never a
+  picture of it; the server resolves the rows itself, but only from a
+  bound name. Put
+  `data-agnes-query="<query name>"` on every chart canvas/container, KPI
+  card and table that shows live data, and `data-agnes-key="<row key>"` on
+  anything that shows one row (a card, a `<tr>`, an SVG bar's `<g>`) — or
+  call `Agnes.bind(el, name, key?)` when the live-data helper is loaded.
+  Chart.js and cartesian ECharts charts name the clicked bar on their own;
+  a hand-rolled SVG needs the key on each bar's group.
 - **Verify after publishing.** Open the published link and confirm the
   visualization rendered with no CSP error in the browser console — a wrong
   `/_static/` name or a stray `https://` URL fails silently for the author

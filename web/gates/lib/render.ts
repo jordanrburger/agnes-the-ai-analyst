@@ -144,8 +144,133 @@ export async function settle(page: Page, entry: PageEntry): Promise<void> {
   await page.waitForTimeout(entry.settleMs ?? DEFAULT_SETTLE_MS)
 }
 
+/** The tallest viewport `capture` will grow to. Above it the page is captured the old way: that is
+ *  `/documentation/api` (~120,000 px) and, until this fix, `/setup-advanced` (`skipParity` in
+ *  pages.json — see below). */
+const MAX_CAPTURE_VIEWPORT_HEIGHT = 16_384
+/** One resize to the measured height, and two more if the page answered the new viewport by growing —
+ *  a lazy image arriving, then a layout rule reacting to it. A layout that grows with the viewport
+ *  forever never settles, and chasing it would only move the goalposts. */
+const MAX_CAPTURE_RESIZES = 3
+
+/** The document's height, measured the way Playwright measures it for a `fullPage` screenshot. */
+async function documentHeight(page: Page): Promise<number> {
+  return page.evaluate(() =>
+    Math.max(
+      document.body?.scrollHeight ?? 0,
+      document.documentElement.scrollHeight,
+      document.body?.offsetHeight ?? 0,
+      document.documentElement.offsetHeight,
+      document.body?.clientHeight ?? 0,
+      document.documentElement.clientHeight,
+    ),
+  )
+}
+
+/** Wait for two rendering opportunities: the first applies whatever just changed, the second is proof
+ *  it was presented. The 1 s cap is for a page that is not being rendered at all, which would
+ *  otherwise never call back. */
+async function presentedFrames(page: Page): Promise<void> {
+  await page.evaluate(
+    () =>
+      new Promise<void>((resolve) => {
+        setTimeout(resolve, 1000)
+        requestAnimationFrame(() => requestAnimationFrame(() => resolve()))
+      }),
+  )
+}
+
+/** Wait until nothing has been requested for `quietMs`, bounded by `timeoutMs`.
+ *
+ *  Not `page.waitForLoadState('networkidle')`: that primitive answers for activity since the last
+ *  *navigation*, and a resize is not one. Measured directly: a `loading="lazy"` image a resize just
+ *  brought into view fires its request 0-50 ms later, on no schedule `requestAnimationFrame` shares —
+ *  calling `networkidle` right after the resize (however many frames it has waited for first) sees
+ *  nothing in flight yet and an already-idle page, and returns before the request the resize itself
+ *  caused has even started. The listeners below are attached BEFORE the resize that is expected to
+ *  provoke one, so a request starting on its own schedule cannot be missed the way a one-shot check
+ *  can. The bound is what stops a page whose reaction never settles from wedging every capture behind
+ *  it forever — `capture` moves on with whatever state exists once it fires. */
+async function waitForNewRequestsToSettle(
+  page: Page,
+  quietMs = 500,
+  timeoutMs = 5000,
+): Promise<void> {
+  let pending = 0
+  let lastActivityAt = Date.now()
+  const onRequest = () => {
+    pending++
+    lastActivityAt = Date.now()
+  }
+  const onDone = () => {
+    pending = Math.max(0, pending - 1)
+    lastActivityAt = Date.now()
+  }
+  page.on('request', onRequest)
+  page.on('requestfinished', onDone)
+  page.on('requestfailed', onDone)
+  try {
+    const startedAt = Date.now()
+    for (;;) {
+      const now = Date.now()
+      if (pending === 0 && now - lastActivityAt >= quietMs) return
+      if (now - startedAt >= timeoutMs) return
+      await page.waitForTimeout(50)
+    }
+  } finally {
+    page.off('request', onRequest)
+    page.off('requestfinished', onDone)
+    page.off('requestfailed', onDone)
+  }
+}
+
+/** Photograph the whole page.
+ *
+ *  Not with `fullPage` alone. For a page taller than the viewport that asks Chromium to capture
+ *  "beyond the viewport": the layout stays 800 px tall, the rest of the document is rastered when
+ *  the screenshot asks for it, and the copy sometimes catches a raster whose pixel-snapped edges are
+ *  one row off. The clock, the masks and the settle cannot help — nothing on the page is different —
+ *  and it is not the layout either: two captures of ONE unchanged document differed. This is the
+ *  capture artifact `/setup-advanced`'s `skipParity` names: one `<pre>` block's bottom edge a row
+ *  taller or shorter, the same 914 pixels every time (ratio 0.00010), reproducing on CI and not
+ *  locally in the same Playwright image — consistent with a raster tile boundary that only a taller
+ *  viewport moves.
+ *
+ *  So grow the viewport to the document's height, wait for that to be presented, and take an ordinary
+ *  screenshot: everything is then inside the viewport and rastered as it would be for a reader.
+ *  What is photographed changes with it, uniformly — a `position: fixed` rail is as tall as the
+ *  viewport, so it now spans the capture instead of its first 800 px — which a comparison of a page
+ *  with itself, or with its twin, does not see. A page that is not taller than the viewport is not
+ *  resized and captures exactly as before, and one taller than the ceiling is captured the old way.
+ *  The viewport is put back afterwards: the next render of the same page starts from the configured one. */
 export async function capture(page: Page): Promise<Buffer> {
-  return page.screenshot({ fullPage: true, animations: 'disabled', caret: 'hide', scale: 'css' })
+  const original = page.viewportSize()
+  try {
+    if (original) {
+      for (let i = 0; i < MAX_CAPTURE_RESIZES; i++) {
+        const height = await documentHeight(page)
+        if (height <= (page.viewportSize()?.height ?? original.height)) break
+        if (height > MAX_CAPTURE_VIEWPORT_HEIGHT) break
+        // Listening starts before the resize that is expected to provoke a request, not after.
+        const settled = waitForNewRequestsToSettle(page)
+        await page.setViewportSize({ width: original.width, height })
+        // A bigger viewport is something the page reacts to: a `loading="lazy"` image below the
+        // fold starts loading, an IntersectionObserver fires. `settled` is already listening for
+        // that request; this is only for whatever the resize changes with no request behind it —
+        // a layout rule keyed on viewport size, say — which needs a render, not a network wait.
+        await presentedFrames(page)
+        await settled
+      }
+    }
+    return await page.screenshot({
+      fullPage: true,
+      animations: 'disabled',
+      caret: 'hide',
+      scale: 'css',
+    })
+  } finally {
+    if (original) await page.setViewportSize(original)
+  }
 }
 
 /** Run the page's optional seed module (web/gates/seed/<name>.ts) once, before the first capture,
@@ -276,4 +401,40 @@ export async function renderOnce(
   await preparePage(page, entry, manifest)
   await gotoSettled(page, path, entry)
   return capture(page)
+}
+
+/** Paths already given a throwaway warm-up render on this page, so a caller comparing two renders of
+ *  the SAME path doesn't warm it twice, and one comparing two DIFFERENT paths (the legacy comparison)
+ *  warms each once. */
+const warmedPaths = new WeakMap<Page, Set<string>>()
+
+/** One throwaway render of `path`, before the first of two renders that will be compared pixel for
+ *  pixel. Its result is discarded; only its side effect on the browser matters.
+ *
+ *  `installReturningReader` above exists because a fresh context's first navigation differs from
+ *  every later one in a way that has nothing to do with the page — there, a JS flag this shim fakes
+ *  as already set. The same shape shows up one layer down, in the browser's own HTTP cache, and
+ *  nothing can fake that in advance: the first fetch of a resource IS what populates it. On /home,
+ *  one lazy-loaded `<img>` decoded from its first, network-fresh fetch differs by a handful of
+ *  anti-aliased pixels at a rounded corner from every later decode of the same bytes served out of
+ *  cache — measured directly: three renders of one page, `1↔2` and `1↔3` landed on the same 84 px
+ *  (ratio 0.00001), `2↔3` on zero. Nothing about the PAGE differs between the compared pair; only
+ *  which fetch is the first one does. A real reader's first visit is exactly render 1's state, so it
+ *  is not the one to make deterministic — every render the gates compare is made to start from
+ *  render 2's state instead, the same way `installReturningReader` starts every capture past the
+ *  tour a genuine first-time reader would still see. */
+export async function warmUp(
+  page: Page,
+  path: string,
+  entry: PageEntry,
+  manifest: Manifest,
+): Promise<void> {
+  let done = warmedPaths.get(page)
+  if (!done) {
+    done = new Set()
+    warmedPaths.set(page, done)
+  }
+  if (done.has(path)) return
+  done.add(path)
+  await renderOnce(page, path, entry, manifest)
 }

@@ -43,8 +43,13 @@ from starlette.routing import compile_path
 
 from app.auth.access import require_admin
 from app.auth.dependencies import get_current_user, is_local_dev_mode
-from app.branding import brand_spa_tokens_css, get_brand, is_operator_brand
-from app.instance_config import get_instance_name, get_knowledge_digests_ui_enabled
+from app.branding import brand_spa_tokens_css, bundled_spa_theme, get_brand, is_operator_brand, spa_theme_tokens_css
+from app.instance_config import (
+    get_instance_brand,
+    get_instance_name,
+    get_instance_theme,
+    get_knowledge_digests_ui_enabled,
+)
 from app.web.admin_nav import resolve_section_tabs
 from app.web.router import _build_context, _get_or_mint_web_csrf, _set_web_csrf_cookie, templates
 
@@ -275,21 +280,75 @@ def _dev_server_base(dev_server: str) -> str | None:
     return str(escape(url)) + SPA_PUBLIC_BASE
 
 
-def _entry_tags(entry: Any) -> Markup | None:
+def _collect_css(manifest: Mapping[str, Any], key: str) -> list[str] | None:
+    """CSS hrefs for one manifest entry AND everything it (transitively) imports.
+
+    Vite only lists a stylesheet under the ``css`` key of the chunk it was
+    extracted from — a stylesheet several entries share (the design system's
+    compiled Tailwind bundle, imported by both ``main.tsx`` and the
+    ``deck-preview`` island) is hoisted onto its own shared chunk instead and
+    is reachable only by walking that chunk's own ``imports``. Reading only
+    the requested entry's own ``css`` silently drops every such shared
+    stylesheet: ``main.tsx`` has no ``css`` of its own (its static
+    ``import './styles.css'`` lands on the shared ``styles`` chunk instead,
+    since ``deck-preview`` imports the same file), so no SPA page or island
+    ever linked it — every ``@keboola/design`` component rendered with its
+    own layout classes (flex, items-center, sizing, spacing, its own
+    border/background) entirely missing from the page.
+
+    The walk is iterative with a visited set: a hand-edited or corrupted
+    manifest may hold a cyclic ``imports`` graph, or an acyclic chain deep
+    enough to exhaust the recursion limit, and either must take the fail-soft
+    path rather than raise on every request. Order is depth-first, imports
+    before the importing chunk's own sheets.
+    """
+    collected: list[str] = []
+    seen = {key}
+    # (chunk key, index of the next import to visit)
+    stack: list[tuple[str, int]] = [(key, 0)]
+    while stack:
+        current, index = stack[-1]
+        entry = manifest.get(current)
+        if not isinstance(entry, dict):
+            return None
+        css = entry.get("css", [])
+        if not isinstance(css, list) or any(type(sheet) is not str for sheet in css):
+            return None
+        imports = entry.get("imports", [])
+        if not isinstance(imports, list) or any(type(imported) is not str for imported in imports):
+            return None
+        if index < len(imports):
+            stack[-1] = (current, index + 1)
+            imported = imports[index]
+            if imported not in seen:
+                seen.add(imported)
+                stack.append((imported, 0))
+            continue
+        stack.pop()
+        for sheet in css:
+            if sheet not in collected:
+                collected.append(sheet)
+    return collected
+
+
+def _entry_tags(manifest: Mapping[str, Any], key: str) -> Markup | None:
     """Tags for one manifest entry, or ``None`` when its shape is not usable.
 
     Valid JSON is not a valid manifest: an interrupted or hand-edited file can
-    hold an entry with no ``file``, or a ``css`` that is not a list of paths.
-    Every SPA page builds its tags from this, so a bad shape takes the same
-    fail-soft path as no build at all instead of raising on every request.
+    hold an entry with no ``file``, or a ``css`` that is not a list of paths —
+    anywhere in the ``imports`` chain ``_collect_css`` walks, not just the
+    requested entry itself. Every SPA page builds its tags from this, so a
+    bad shape takes the same fail-soft path as no build at all instead of
+    raising on every request.
     """
+    entry = manifest.get(key)
     if not isinstance(entry, dict):
         return None
     file = entry.get("file")
-    css = entry.get("css", [])
     if type(file) is not str or not file:
         return None
-    if not isinstance(css, list) or any(type(sheet) is not str for sheet in css):
+    css = _collect_css(manifest, key)
+    if css is None:
         return None
     tags = [f'<link rel="stylesheet" href="{SPA_PUBLIC_BASE}{escape(sheet)}">' for sheet in css]
     tags.append(f'<script type="module" src="{SPA_PUBLIC_BASE}{escape(file)}"></script>')
@@ -330,7 +389,7 @@ def asset_tags(manifest: dict[str, Any] | None, dev_server: str | None = None) -
                 f'<script type="module" src="{base}@vite/client"></script>'
                 f'<script type="module" src="{base}{SPA_ENTRY}"></script>'
             )
-    tags = _entry_tags((manifest or {}).get(SPA_ENTRY))
+    tags = _entry_tags(manifest or {}, SPA_ENTRY)
     if tags is None:
         log.warning("SPA bundle missing: no usable %s in %s", SPA_ENTRY, MANIFEST_PATH)
         return Markup(_MISSING_BUILD)
@@ -371,7 +430,7 @@ def island_tags(entry: str) -> Markup:
                 f'<script type="module" src="{base}@vite/client"></script>'
                 f'<script type="module" src="{base}{escape(entry)}"></script>'
             )
-    tags = _entry_tags((read_manifest() or {}).get(entry))
+    tags = _entry_tags(read_manifest() or {}, entry)
     if tags is None:
         log.warning("SPA island bundle missing: no usable %s in %s", entry, MANIFEST_PATH)
         return Markup("")
@@ -436,7 +495,7 @@ def build_bootstrap(
             "is_admin": bool(user.get("is_admin", False)),
         },
         "csrf_token": csrf_token,
-        "instance": {"name": get_instance_name()},
+        "instance": {"name": get_instance_name(), "brand": get_instance_brand()},
         "route": route.path,
         "routes": [_route_entry(r, siblings or {}) for r in routes],
     }
@@ -448,25 +507,34 @@ def bootstrap_json(data: dict[str, Any]) -> Markup:
 
 
 def brand_tokens_css() -> str:
-    """The operator brand's SPA tokens, or "" when no operator brand is active.
+    """The effective brand's whole SPA theme — colours, dark-mode colours,
+    typography, radii and shadows — as scoped CSS custom properties.
 
-    The bundled default brand must stay a no-op here, exactly as it is for the
-    Jinja chrome (`app/branding.py::brand_css_overrides`). These are concrete
-    paper values emitted at `#agnes-spa` specificity, which outranks the design
-    system's own `:root` and `[data-theme=dark]` palettes — ungated they would
-    paint the React body paper on an instance whose chrome renders blue, navy
-    or dark. Gated, the design system tracks `<html data-theme>` as it does on
-    every other page.
+    Always on, bundled default included: unlike the Jinja chrome's `--ds-*`
+    overrides (`app/branding.py::brand_css_overrides`, which stay a no-op
+    without an operator brand because `_theme.html`'s selector matches every
+    `data-theme` value), the SPA has no palette of its own to protect — its
+    only source of colour is whatever @keboola/design ships, and that default
+    is the wrong one for Agnes. So the bundled default brand (paper) drives
+    the SPA exactly as an operator's would, landing on `#agnes-spa`, the
+    portals and every design-system component root under them
+    (`branding.SPA_TOKEN_SELECTOR`), at a specificity that outranks the design
+    system's own scoped `:root` / `[data-theme=dark]` palette. `paper` is
+    also the default Jinja `instance.theme` (Wave 0), so the un-configured
+    instance's SPA now matches its own Jinja chrome instead of the design
+    system's stock Keboola-blue look.
 
-    ONE resolution answers both the gate and the values. An operator can
-    rewrite the brand file while the server runs, so a second `get_brand()`
-    can hand back the fallback after the gate saw an operator brand — which is
-    the ungated case above, wearing the gate's approval.
+    Without an operator brand the bundled brand follows `instance.theme`:
+    `blue` and `navy` each have their own file, generated from the same
+    stylesheet blocks that paint that theme's Jinja chrome
+    (`scripts/brand_from_tokens.py`), so an instance on a legacy theme gets an
+    SPA in that theme too (`branding.bundled_spa_theme`). An operator brand
+    wins over the theme, as it does on the chrome.
     """
     brand = get_brand()
-    if not is_operator_brand(brand):
-        return ""
-    return brand_spa_tokens_css(brand)
+    if is_operator_brand(brand):
+        return brand_spa_tokens_css(brand)
+    return spa_theme_tokens_css(bundled_spa_theme(get_instance_theme()))
 
 
 def render_shell(request: Request, user: dict, route: SpaRoute, routes: list[SpaRoute]) -> Response:

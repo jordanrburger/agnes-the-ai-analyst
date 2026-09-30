@@ -1424,13 +1424,19 @@
     word-break: normal;
 }
 .home-mock .terminal-body .prompt {
-    color: var(--ds-primary);
     margin-right: 8px;
     user-select: none;
 }
 .home-mock .terminal-body .you { color: var(--ds-code-yellow); }
 .home-mock .terminal-body .cmd { color: var(--ds-code-yellow); }
-.home-mock .terminal-body .ai-name { color: var(--ds-primary); font-weight: 600; }
+/* The primary is tuned for white labels on light grounds; on the terminal's
+   dark ground it sank to 2.9:1. Lifted toward the code ink it keeps the
+   brand hue and reads at ~8:1. */
+.home-mock .terminal-body .prompt,
+.home-mock .terminal-body .ai-name {
+    color: color-mix(in srgb, var(--ds-primary) 45%, var(--ds-code-ink));
+}
+.home-mock .terminal-body .ai-name { font-weight: 600; }
 .home-mock .terminal-body .path { color: #8b9fe0; }
 .home-mock .terminal-body .dim { color: rgba(215, 228, 255, 0.55); }
 .home-mock .terminal-body strong { color: #ffffff; font-weight: 600; }

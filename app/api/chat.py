@@ -16,6 +16,7 @@ import duckdb
 from fastapi import APIRouter, Depends, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from pydantic import BaseModel, Field, ValidationError
 from sqlalchemy import exc as sa_exc
+from starlette.websockets import WebSocketState
 
 from app.auth.access import require_resource_access
 from app.auth.dependencies import _get_db
@@ -26,6 +27,7 @@ from app.chat.artifact_sources import (
     ArtifactResolver,
     attach_artifact_sources,
     conversation_artifacts,
+    derivation_guard,
 )
 from app.chat.audit import write_audit
 from app.chat.document_links import attach_document_urls
@@ -36,6 +38,7 @@ from app.chat.manager import (
     ChatManager,
     ChatShuttingDown,
     ConcurrencyCapHit,
+    Delivery,
     SessionNotFound,
     UserMessageClaimBusy,
     UserMessagePersistedButUndelivered,
@@ -49,7 +52,7 @@ from app.chat.profile_context import (
     profile_takes_context,
     render_profile_context,
 )
-from app.chat.profiles import ARTIFACT_COMPANION_SLUG, get_profile
+from app.chat.profiles import ARTIFACT_COMPANION_SLUG, ARTIFACT_DISCUSS_SLUG, get_profile
 from app.chat.replay import GapReplayGate, replay_since
 from app.chat.session_status import read_session_status, status_channel
 from app.chat.skills_catalog import (
@@ -251,6 +254,11 @@ class CreateSessionBody(BaseModel):
     #: the route, under the caller's identity, into the Markdown the manager
     #: appends to the profile's CLAUDE.md at spawn; see
     #: app/chat/profile_context.py. Refused for a profile that takes none.
+    #: For ``artifact-discuss``, ``{"artifact_id": <ref>, "ask": true}`` opts
+    #: into a conversation BOUND to the artifact's chat settings (its pinned
+    #: agent's instructions, closed when chat is turned off or the pin
+    #: changes — app/chat/artifact_chat.py); ``{"artifact_id": <ref>}``
+    #: alone keeps the unbound Discuss conversation.
     profile_context: dict[str, Any] | None = None
     #: Run one of the caller's OWN named agents in this session instead of
     #: their default. The runtime for this already existed and is surface-
@@ -406,6 +414,49 @@ def _companion_binding_for_create(body: CreateSessionBody, user: dict):
         raise refused.http() from refused
 
 
+def _artifact_chat_binding_for_create(body: CreateSessionBody, user: dict):
+    """What an artifact-bound Discuss conversation (``profile=artifact-
+    discuss`` with ``profile_context: {artifact_id, ask: true}``) is created
+    with — or the refusal. The companion's rules (#2983):
+
+    - ``agent_slug`` is refused (400): the conversation runs as the reader's
+      own default agent; the artifact's pin reaches it as instructions only.
+    - Only the interactive web surface (400): every write in an artifact
+      conversation goes to a human's approval card.
+    - The context is exactly ``{artifact_id, ask: true}`` (400
+      ``profile_context_invalid`` for anything else — a client-sent
+      ``agent_id`` or ``version`` included). The pin and its fingerprint are
+      derived server-side from one artifact snapshot and validated by the
+      ONE validator every turn runs (404 unreadable → 409 chat off / pin
+      gone). Off the event loop: synchronous artifact + agent reads.
+    """
+    from app.chat.artifact_chat import resolve_for_discuss_creation
+
+    if body.agent_slug:
+        raise HTTPException(
+            status_code=400,
+            detail={
+                "kind": "companion_agent_slug_unsupported",
+                "hint": "an artifact conversation runs as your default agent",
+            },
+        )
+    if body.surface != Surface.WEB.value:
+        raise HTTPException(
+            status_code=400,
+            detail={"kind": "companion_surface_unsupported", "hint": body.surface},
+        )
+    try:
+        return resolve_for_discuss_creation(body.profile_context or {}, user)
+    except ValidationError as exc:
+        first = exc.errors()[0] if exc.errors() else {}
+        raise HTTPException(
+            status_code=400,
+            detail={"kind": "profile_context_invalid", "hint": str(first.get("msg", ""))[:200]},
+        ) from exc
+    except CompanionRefused as refused:
+        raise refused.http() from refused
+
+
 @router.post("/sessions", status_code=201)
 async def create_session(
     body: CreateSessionBody,
@@ -427,8 +478,14 @@ async def create_session(
         )
     context_text: str | None = None
     companion = None
+    from app.chat.artifact_chat import is_bound_discuss_request
+
     if body.profile == ARTIFACT_COMPANION_SLUG:
         companion = await asyncio.to_thread(_companion_binding_for_create, body, user)
+    elif body.profile == ARTIFACT_DISCUSS_SLUG and is_bound_discuss_request(body.profile_context):
+        # The opt-in (`ask: true`): bound to the artifact's chat settings,
+        # stored as the row's binding, never as rendered text.
+        companion = await asyncio.to_thread(_artifact_chat_binding_for_create, body, user)
     elif body.profile_context is not None:
         if body.profile is None or not profile_takes_context(body.profile):
             raise HTTPException(
@@ -487,9 +544,16 @@ async def create_session(
         body.profile,
         profile_subject_id(body.profile or "", body.profile_context),
         user,
-        # The companion's line shows the PINNED version, not the head.
+        # The companion's line shows the PINNED version, not the head (a
+        # bound Discuss conversation binds none and shows the head).
         version=companion.binding.version if companion is not None else None,
     )
+    # From the request, not the row: the frozen DuckDB backend drops the
+    # `profile` marker, and whether the conversation is bound is decided
+    # here, by what was just stored.
+    from app.chat.artifact_chat import is_artifact_profile
+
+    artifact_chat = {"bound": companion is not None} if is_artifact_profile(body.profile) else None
     return {
         "id": s.id,
         "surface": s.surface.value,
@@ -502,6 +566,7 @@ async def create_session(
         # itself create.
         "agent_id": s.agent_id,
         "subject": subject,
+        **({"artifact_chat": artifact_chat} if artifact_chat is not None else {}),
         "ws_ticket": ticket,
         "ws_url": f"/api/chat/sessions/{s.id}/stream?ticket={ticket}",
     }
@@ -649,25 +714,90 @@ def _session_row(
         # reference): the companion page continues a conversation only on
         # the version it is showing. Absent on every other row.
         row["profile_context"] = {"version": bound}
+    artifact_chat = _artifact_chat_projection(s)
+    if artifact_chat is not None:
+        row["artifact_chat"] = artifact_chat
     return row
 
 
-def _companion_refusal(s: Any, user: dict) -> str | None:
-    """The reason the companion gate would refuse a turn on row ``s`` as
-    ``user`` right now, or ``None`` when it would pass (or ``s`` is not a
-    companion). Synchronous: artifact + agent reads."""
-    from app.chat.artifact_companion import CompanionBinding, is_companion_session, validate_binding
+def _artifact_chat_projection(s: Any) -> dict | None:
+    """``{"bound": bool}`` for a conversation about an artifact
+    (``artifact-discuss`` / ``artifact-companion``) — whether it carries the
+    artifact's chat settings (``app/chat/artifact_chat.py::is_artifact_
+    bound``) — or ``None`` for any other row. Nothing of the binding itself
+    (not the pin, not the stored reference) leaves the server. The finder
+    adds ``refused`` when the per-turn gate would refuse the row now."""
+    from app.chat.artifact_chat import is_artifact_bound, is_artifact_profile
 
-    if not is_companion_session(s):
+    if not is_artifact_profile(getattr(s, "profile", None)):
+        return None
+    return {"bound": is_artifact_bound(s)}
+
+
+def _companion_refusal(s: Any, user: dict, *, engine: bool = False) -> str | None:
+    """The reason the per-turn gate would refuse a turn on row ``s`` as
+    ``user`` right now, or ``None`` when it would pass (or ``s`` is not
+    artifact-bound — a companion or a bound Discuss conversation).
+
+    ``engine`` is whether the chat provider is one that cannot refresh a
+    running persona (the embedded kai-agent engine,
+    ``provides_own_credentials``): there the gate also refuses a pinned
+    conversation whose pin's instructions changed since it was created
+    (``companion_persona_changed`` — ``ChatManager._companion_persona_
+    stale_on_engine``), so the finder must not hand such a row back as
+    adoptable. Synchronous: artifact + agent reads."""
+    from app.chat.artifact_chat import ArtifactChatBinding, is_artifact_bound, validate_artifact_chat
+    from app.chat.artifact_companion import CompanionBinding, validate_binding
+
+    if not is_artifact_bound(s):
         return None
     try:
-        validate_binding(user, CompanionBinding.from_stored(getattr(s, "profile_context", None)))
+        if getattr(s, "profile", None) == ARTIFACT_COMPANION_SLUG:
+            resolution: Any = validate_binding(user, CompanionBinding.from_stored(getattr(s, "profile_context", None)))
+        else:
+            resolution = validate_artifact_chat(
+                user, ArtifactChatBinding.from_stored(getattr(s, "profile_context", None))
+            )
     except CompanionRefused as refused:
         return refused.reason
     except Exception:
         logger.warning("companion: could not validate row %s for the listing", getattr(s, "id", "?"), exc_info=True)
         return "companion_validation_failed"
+    if engine and resolution.pin_fingerprint != (resolution.binding.pin_fingerprint or ""):
+        return "companion_persona_changed"
     return None
+
+
+def _provider_cannot_refresh_persona(request: Request) -> bool:
+    """Whether this instance's chat provider keeps its own process and so
+    cannot be handed a fresh persona (the kai-agent engine) — the provider
+    ``ChatManager._companion_persona_stale_on_engine`` asks the same of."""
+    mgr = getattr(request.app.state, "chat_manager", None)
+    provider = getattr(mgr, "_provider", None)
+    return getattr(provider, "provides_own_credentials", False) is True
+
+
+def _artifact_subject_aliases(ref: str, user: dict) -> list[str]:
+    """Every identifier the caller may know ``ref``'s artifact by — its
+    internal id and CURRENT share id — when the caller can read it, else
+    ``[]`` (the finder then matches ``ref`` alone, only among the caller's
+    own rows, so nothing about an unreadable artifact is learned). A stale
+    share id is deliberately absent: a row bound through a rotated link is
+    refused by its own gate anyway. Synchronous: an artifact read + grant
+    check."""
+    from app.artifacts.access import agent_read_level, at_least, resolve_agent_artifact
+    from app.auth.session_principal import PRINCIPAL_TYPES
+
+    if isinstance(user, PRINCIPAL_TYPES) or not isinstance(user, dict):
+        return []
+    try:
+        pub = resolve_agent_artifact(ref)
+        if pub is None or not at_least(agent_read_level(user, pub, ref), "read"):
+            return []
+    except Exception:
+        logger.warning("chat: could not resolve the aliases of subject %s", ref, exc_info=True)
+        return []
+    return [str(v) for v in (pub.get("id"), pub.get("share_id")) if v and str(v) != ref]
 
 
 def _companion_bound_version(s: Any) -> int | None:
@@ -760,7 +890,13 @@ async def list_sessions(
     limit: int | None = Query(None, ge=1),
     cursor: str | None = Query(None),
     profile: str | None = Query(None, description="Find this builder's conversation instead of the history"),
-    subject: str | None = Query(None, description="What that builder is building (an agent id)"),
+    subject: str | None = Query(
+        None,
+        description=(
+            "What that builder is building (an agent id); for profile=artifact-discuss the artifact, "
+            "by its id or share id — the newest conversation bound to it is returned"
+        ),
+    ),
     version: int | None = Query(
         None, ge=1, description="With profile=artifact-companion: the bound artifact version the conversation is about"
     ),
@@ -800,9 +936,21 @@ async def list_sessions(
         # a page showing v3 never found v3's conversation once a v4 one
         # existed. Ignored for any other profile (nothing is bound there).
         bound = version if profile == ARTIFACT_COMPANION_SLUG else None
-        found = repo.find_profile_session(user["email"], profile, subject, version=bound)
+        if profile == ARTIFACT_DISCUSS_SLUG:
+            # The conversation BOUND to this artifact (#2983, PM decision
+            # 3: adopt the newest), matched by the internal id AND the
+            # share id the caller can reach it by — a reader opening the
+            # page by one must find the conversation started by the other.
+            aliases = await asyncio.to_thread(_artifact_subject_aliases, subject, user)
+            found = repo.find_profile_session(
+                user["email"], profile, subject, subject_aliases=aliases, artifact_bound=True
+            )
+        else:
+            found = repo.find_profile_session(user["email"], profile, subject, version=bound)
         if found is None:
             return []
+
+        engine = _provider_cannot_refresh_persona(request)
 
         def _project() -> dict:
             subject_map = _resolve_session_subjects([found], user)
@@ -812,9 +960,11 @@ async def list_sessions(
             # this subject — but a page that adopts it is trapped: every
             # send is refused. Say so, with the gate's own reason, so the
             # page starts afresh instead. Same validator as every turn.
-            refused = _companion_refusal(found, user)
+            refused = _companion_refusal(found, user, engine=engine)
             if refused is not None and isinstance(row.get("profile_context"), dict):
                 row["profile_context"]["refused"] = refused
+            if refused is not None and isinstance(row.get("artifact_chat"), dict):
+                row["artifact_chat"]["refused"] = refused
             return row
 
         return [await asyncio.to_thread(_project)]
@@ -2282,6 +2432,7 @@ def _message_sources(
         m.content or "",
         (prior_tool_calls or []) + (m.tool_calls or []),
         (prior_tool_results or []) + (parts_to_tool_results(m.parts) or []),
+        chat_id=getattr(m, "session_id", None),
     ).to_dict()
     if any(c.get("kind") == "document" for c in sources.get("claims", [])):
         attach_document_urls(sources, user)
@@ -2289,8 +2440,11 @@ def _message_sources(
     # tool record, resolved for THIS reader under the agent read rule; a
     # no-op (no lookup) for a turn that read no artifact. `artifact_cache`
     # is the request's one resolver, so a conversation that reads the same
-    # artifact on every turn resolves it once.
-    attach_artifact_sources(sources, getattr(m, "parts", None), user, cache=artifact_cache)
+    # artifact on every turn resolves it once. Fail-soft: a failure costs
+    # this row its artifact chips (and drops the model's own `artifact:`
+    # claims, never delivered raw), not the transcript.
+    with derivation_guard(getattr(m, "session_id", None), "history row", sources=sources):
+        attach_artifact_sources(sources, getattr(m, "parts", None), user, cache=artifact_cache)
     return sources
 
 
@@ -2422,12 +2576,16 @@ def _message_rows(
     last_assistant = next((row for row in reversed(out) if row.get("role") == "assistant"), None)
     if stamp_artifacts and last_assistant is not None:
         history = rows if history_rows is None else history_rows
-        last_assistant["artifacts"] = conversation_artifacts(
-            [getattr(m, "parts", None) for m in history if getattr(m, "role", None) == "assistant"],
-            user,
-            subject_ref=subject_ref,
-            cache=artifact_cache,
-        )
+        # Always stamped, an empty list included — the client clears the
+        # strip on `[]`; a failure stamps `[]` too (fail-soft, one warning).
+        last_assistant["artifacts"] = []
+        with derivation_guard(getattr(rows[0], "session_id", None) if rows else None, "conversation strip"):
+            last_assistant["artifacts"] = conversation_artifacts(
+                [getattr(m, "parts", None) for m in history if getattr(m, "role", None) == "assistant"],
+                user,
+                subject_ref=subject_ref,
+                cache=artifact_cache,
+            )
     return out
 
 
@@ -2437,7 +2595,7 @@ def _message_rows(
 #: (``app/chat/manager.py``, ``strip_prior_parts``) are pinned to ONE number:
 #: the reload folds the newest ``ARTIFACTS_WINDOW`` rows including the turn
 #: just answered, the live path the newest ``ARTIFACTS_WINDOW - 1`` prior
-#: rows plus the frame (Devin on #3017).
+#: rows plus the frame (review on #3017).
 
 
 def _artifact_history(repo: Any, chat_id: str, rows: list[Any]) -> list[Any]:
@@ -2700,6 +2858,25 @@ async def _send_companion_refusal(ws: WebSocket, chat_id: str, refused: Companio
     )
 
 
+async def _notify_question_answer_refusal(ws: WebSocket, chat_id: str, request_id: str, delivery: Delivery) -> None:
+    """Devin review follow-up on #2862 ("Question refusal permanently
+    disables answer controls"): the question card disables its Submit/
+    Dismiss the instant it sends the `question_answer` frame — before this,
+    a `Delivery(FAILED, "concurrency_cap")` (the answer never reached the
+    runner because the sender was at their cap) was silently dropped here,
+    so those controls stayed disabled until the gate's own timeout or a
+    reload. Named by `request_id` so only the ONE card that was refused
+    reopens — every other question card on screen, and every other refusal
+    reason (`unknown_request`: the runner already resolved it and a
+    `question_resolved` broadcast is what closes that card;
+    `companion_access_revoked`: access is gone, staying disabled is
+    correct), is untouched."""
+    if delivery.reason == "concurrency_cap":
+        await _send_answer_frame(
+            ws, chat_id, {"type": "question_answer_refused", "request_id": request_id, "reason": "concurrency_cap"}
+        )
+
+
 async def _close_companion_refused(ws: WebSocket, chat_id: str, refused: CompanionRefused) -> None:
     try:
         await _send_companion_refusal(ws, chat_id, refused)
@@ -2810,18 +2987,26 @@ async def _compose_user_msg(
     budget: _RefusalBudget | None = None,
 ) -> str | None:
     """The text ONE ``user_msg`` frame persists — ``text`` itself, or, for a
-    frame carrying a ``selection`` on an ``artifact-companion`` session, the
-    server-grounded block ahead of it (``app.chat.artifact_selection``:
-    caps re-applied, the quote verified against the BOUND version as the
-    reader, rendered inside the untrusted-content fence), or, for a frame
+    frame carrying a ``selection`` on an artifact-bound session (a
+    companion, or a bound ``artifact-discuss`` conversation whose selection
+    names its docked ``target`` — checked as the sender, who must own the
+    conversation), the server-grounded block ahead of it
+    (``app.chat.artifact_selection``: caps re-applied, the quote verified
+    against the BOUND/target version as the reader, rendered inside the
+    untrusted-content fence; a ``pick`` or
+    ``region`` kind — ``app.chat.artifact_selection_rich`` — also resolves
+    its bound queries as the reader), or, for a frame
     carrying ``artifacts`` (the composer's "+ → Artifact" chips, on ANY
     web session), the attached-artifacts block ahead of that
     (``app.chat.artifact_attachments``: every ref resolved as the sender
     under the Discuss rule, identifiers in the instruction, titles fenced).
     ``None`` when the frame was refused instead, in which case the refusal
     is already on the socket: a ``user_message_nack`` naming
-    ``selection_unsupported`` (not a companion — the field is refused,
-    never silently stripped) or ``selection_invalid`` (shape or caps), the
+    ``selection_unsupported`` (not artifact-bound — the field is refused,
+    never silently stripped), ``selection_invalid`` (shape or caps), or a
+    docked target the sender may not use (``artifact_not_found``,
+    ``artifact_chat_disabled``, ``selection_version_unavailable``,
+    ``selection_sender_not_owner``), the
     companion's own ``companion_access`` error + nack when the reader may
     no longer read the artifact by the stored reference, or an ``error``
     frame naming the submit + nack for ``artifact_not_found`` (one ref the
@@ -2913,18 +3098,13 @@ async def _compose_user_msg(
     if budget is not None:
         budget.note_accepted()
     if grounded is not None:
-        sel = grounded.selection
+        # Verdict, lengths and counts only — a text selection's quote, a
+        # pick's keys and rows are content and never enter ``params`` (each
+        # kind's ``audit_params`` keeps to that).
         log_safe(
             action="chat.companion_selection",
             resource=f"session:{chat_id}",
-            params={
-                "session_id": chat_id,
-                "version": grounded.version,
-                "verified": grounded.verified,
-                "occurrences": grounded.occurrences,
-                "exact_chars": len(sel.exact),
-                "context_chars": len(sel.prefix) + len(sel.suffix),
-            },
+            params=grounded.audit_params(chat_id),
         )
     if attached:
         log_safe(
@@ -3029,6 +3209,21 @@ async def _deliver_user_msg(
                     ws,
                     chat_id,
                     {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "companion_access"},
+                )
+            return
+        except ConcurrencyCapHit:
+            # TEAG-214: `send_user_message` refused to resume an idle/
+            # awaiting-answer conversation into a running turn because the
+            # sender is already at their cap. The manager already broadcast
+            # the `concurrency_cap` error frame to this socket (same shape
+            # `chat_errors.js` already renders for the cap) before raising —
+            # nothing was persisted, so this only ends the tracking, same as
+            # the sender-limit branch below.
+            if client_msg_id:
+                await _send_answer_frame(
+                    ws,
+                    chat_id,
+                    {"type": "user_message_nack", "client_msg_id": client_msg_id, "reason": "concurrency_cap"},
                 )
             return
         except inbound.InboundPublishFailed as exc:
@@ -3206,7 +3401,7 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                     dismissed = bool(frame.get("dismissed"))
                     if isinstance(rid, str) and rid and (dismissed or isinstance(answers, dict)):
                         try:
-                            await mgr.deliver_question_answer(
+                            delivery = await mgr.deliver_question_answer(
                                 chat_id_v,
                                 rid,
                                 answers=answers if isinstance(answers, dict) else None,
@@ -3215,8 +3410,20 @@ async def ws_stream(ws: WebSocket, chat_id: str, ticket: str, last_seq: int = 0)
                             )
                         except SessionNotFound:
                             pass
+                        else:
+                            await _notify_question_answer_refusal(ws, chat_id_v, rid, delivery)
         except WebSocketDisconnect:
             return
+        except RuntimeError:
+            # A sink send failed first (the client closed right after a
+            # frame, e.g. `cancel` then close on a preview Restart), which
+            # flips Starlette's state to DISCONNECTED; the next receive then
+            # raises RuntimeError("WebSocket is not connected") instead of
+            # WebSocketDisconnect. Same disconnect, so the same exit — any
+            # other RuntimeError is a real fault and propagates.
+            if WebSocketState.DISCONNECTED in (ws.application_state, ws.client_state):
+                return
+            raise
 
     try:
         await mgr.attach(chat_id_v, gate)
@@ -3363,7 +3570,7 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                     dismissed = bool(frame.get("dismissed"))
                     if isinstance(rid, str) and rid and (dismissed or isinstance(answers, dict)):
                         try:
-                            await mgr.deliver_question_answer(
+                            delivery = await mgr.deliver_question_answer(
                                 session_id,
                                 rid,
                                 answers=answers if isinstance(answers, dict) else None,
@@ -3372,6 +3579,8 @@ async def ws_join(ws: WebSocket, session_id: str, ticket: str, last_seq: int = 0
                             )
                         except SessionNotFound:
                             pass
+                        else:
+                            await _notify_question_answer_refusal(ws, session_id, rid, delivery)
         except WebSocketDisconnect:
             return
 

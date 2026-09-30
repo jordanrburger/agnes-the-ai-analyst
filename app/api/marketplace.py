@@ -61,8 +61,9 @@ from src.marketplace_filter import (
     resolve_allowed_plugins,
     resolve_manifest_name,
 )
-from src.marketplace_listing import _FRONTMATTER_RE, _parse_frontmatter
+from src.marketplace_listing import _parse_frontmatter
 from src.marketplace_urls import internal_asset_url, mirrored_url
+from src.store_guardrails._frontmatter import match_frontmatter
 
 logger = logging.getLogger(__name__)
 router = APIRouter(prefix="/api/marketplace", tags=["marketplace"])
@@ -498,8 +499,8 @@ def _invalidate_etag() -> None:
 
 
 def _frontmatter_body(text: str) -> str:
-    m = _FRONTMATTER_RE.match(text)
-    return text[m.end() :].lstrip("\n") if m else text
+    m = match_frontmatter(text)
+    return text[m[2] :].lstrip("\n") if m else text
 
 
 def _to_iso(value: Any) -> Optional[str]:

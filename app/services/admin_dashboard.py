@@ -182,10 +182,21 @@ def resolve_setup_rail(*, force: bool = False) -> Optional[dict]:
             if not setup.get("total"):
                 _setup_rail_value, _setup_rail_at = None, time.monotonic()
                 return None
+            _done = setup.get("done_count") or 0
             _setup_rail_value = {
-                "done": setup.get("done_count") or 0,
+                "done": _done,
                 "total": setup["total"],
+                # What the rail actually renders: how much is LEFT. The column
+                # shows a count on the Admin row rather than a checklist, and
+                # "3 left" is the number a reader acts on — "3 of 6 done" makes
+                # them do the subtraction to find out whether they are finished.
+                # Zero is falsy on purpose, so the template's `if` hides the
+                # count on a complete chain without a second condition.
+                "remaining": max(setup["total"] - _done, 0),
                 "complete": bool(setup.get("complete")),
+                # Kept even though the rail no longer draws them: /admin reads
+                # the same resolver, and a caller that wants the list should not
+                # have to pay a second six-area resolve to get it.
                 "steps": [
                     {
                         # `done_cta` is the verb for a finished step ("Add

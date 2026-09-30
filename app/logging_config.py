@@ -126,9 +126,9 @@ def setup_logging(service: str | None = None, level: str | None = None) -> None:
     access_logger.setLevel(logging.INFO if debug else logging.WARNING)
     access_logger.addFilter(_OAuthCallbackQueryRedactFilter())
     logging.getLogger("httpx").setLevel(logging.WARNING)
-    # Opt-in OTLP trace export shares this one entrypoint choke point, so a
-    # scheduler or collector process gets it with the same env vars as the
-    # app. No-op without OTEL_EXPORTER_OTLP_ENDPOINT; never fatal.
+    # OTLP trace export shares this one entrypoint choke point, so a scheduler
+    # or collector process follows the same observability.otlp settings as the
+    # app. Never fatal.
     try:
         from src.observability.otel import configure_otel
 

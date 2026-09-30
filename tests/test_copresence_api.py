@@ -280,7 +280,24 @@ def test_leave_unknown_session_404(co_api_joined):
     assert r.status_code == 404, r.text
 
 
-def test_a_companion_session_cannot_be_invited_into_a_co_session(co_api, monkeypatch):
+#: The artifact-bound rows these refusals cover (#2983): a companion, and an
+#: `artifact-discuss` conversation bound to the artifact's chat settings.
+_ARTIFACT_BOUND_ROWS = [
+    pytest.param(
+        "artifact-companion",
+        {"artifact_id": "shr_1", "version": 1, "agent_id": None, "pin_fingerprint": None},
+        id="companion",
+    ),
+    pytest.param(
+        "artifact-discuss",
+        {"kind": "artifact_chat", "artifact_id": "shr_1", "agent_id": None, "pin_fingerprint": None},
+        id="bound_discuss",
+    ),
+]
+
+
+@pytest.mark.parametrize(("profile", "context"), _ARTIFACT_BOUND_ROWS)
+def test_a_companion_session_cannot_be_invited_into_a_co_session(co_api, monkeypatch, profile, context):
     """B10: a companion transcript is private to the reader; no invite, no
     co-session conversion, so an artifact editor or a pin owner can never
     obtain another reader's conversation through co-presence."""
@@ -296,9 +313,9 @@ def test_a_companion_session_cannot_be_invited_into_a_co_session(co_api, monkeyp
         if row is not None and sid == s0:
             return dataclasses.replace(
                 row,
-                profile="artifact-companion",
+                profile=profile,
                 profile_subject_id="shr_1",
-                profile_context={"artifact_id": "shr_1", "version": 1, "agent_id": None, "pin_fingerprint": None},
+                profile_context=context,
             )
         return row
 

@@ -80,11 +80,13 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
 from app.chat.profiles import ChatProfile
+from app.chat.types import Surface
 from src.chat_upload_types import accepted_extensions
 
 logger = logging.getLogger(__name__)
@@ -620,6 +622,33 @@ you cannot name — when no tool call backs a figure, say so in the answer.
 """
 
 
+#: A line that OPENS a ```sources fence — what a prompt teaching the block
+#: shows the model. A passing mention ("never write ```sources here") is not
+#: the contract, so an inline occurrence does not count. Anchored per line,
+#: no nested quantifiers: linear over operator-authored text.
+_SOURCES_FENCE_LINE = re.compile(r"^[ \t]*```sources[ \t]*$", re.MULTILINE)
+
+
+def ensure_provenance_rails(claude_md: str) -> str:
+    """``claude_md`` with :data:`PROVENANCE_RAILS` appended when it does not
+    already ask for the ```sources block.
+
+    The renderer, the verdict and the push-sink strip are platform chrome and
+    run on every answer, but the instruction to write the block lived only
+    in text the platform authors. A workspace whose ``CLAUDE.md`` comes from
+    elsewhere — an operator's git template in override mode, which ships
+    verbatim, or an admin's editor-mode prompt — never learned it, so every
+    answer with a table in it rendered "Sources — none declared" while the
+    prose said "Source: …" one line above. A prompt that already carries the
+    block (the shipped template, a persona built by :func:`build_profile`,
+    an operator who copied the section) is returned unchanged, so no carrier
+    ends up with the contract twice.
+    """
+    if _SOURCES_FENCE_LINE.search(claude_md):
+        return claude_md
+    return claude_md.rstrip("\n") + "\n" + PROVENANCE_RAILS
+
+
 def _facts_rails_enabled() -> bool:
     """Whether this instance has the `facts` feature switched on — the sole
     gate for appending :data:`FACTS_ACCESS_RAILS`. See that constant's
@@ -802,8 +831,42 @@ def _context_skill(agent_row: dict, *, advertise_memory_write: bool = True) -> s
     return "".join(lines)
 
 
+#: Surfaces whose client shows the agent's ``greeting`` on an empty session
+#: (web chat and the builder preview render it client-side, never persisted).
+#: Only there is the model told it greeted (ADR-PV-2 in
+#: ``docs/superpowers/specs/2026-09-25-agent-builder-preview-pane-design.md``):
+#: on a surface that never showed it, the user's first message is not a reply
+#: to anything. A surface that starts showing the greeting joins this set in
+#: the same change.
+GREETING_SURFACES: frozenset[Surface] = frozenset({Surface.WEB})
+
+#: Stored default of ``agents.tone`` (the repositories' ``COALESCE``).
+_DEFAULT_TONE = "concise"
+
+
+def _tone_and_greeting(agent_row: dict, surface: Surface) -> str:
+    """The persona lines that sit between the authored instructions and the
+    rails: the tone on every surface, the greeting only on
+    :data:`GREETING_SURFACES`. ``role`` is deliberately absent — it describes
+    the agent to the people choosing it and is never passed to the model."""
+    tone = (agent_row.get("tone") or "").strip() or _DEFAULT_TONE
+    out = f"\n\nTone: {tone}.\n"
+    greeting = (agent_row.get("greeting") or "").strip()
+    if greeting and surface in GREETING_SURFACES:
+        out += (
+            "\nYou opened this conversation with the following greeting, which "
+            f"the user has already read: «{greeting}». Treat the user's first "
+            "message as a reply to it.\n"
+        )
+    return out
+
+
 def build_profile(
-    agent_row: dict, *, advertise_memory_write: bool = True, user_email: str | None = None
+    agent_row: dict,
+    *,
+    surface: Surface | str,
+    advertise_memory_write: bool = True,
+    user_email: str | None = None,
 ) -> ChatProfile | None:
     """Build a dynamic ``ChatProfile`` from an ``agents`` row.
 
@@ -813,7 +876,10 @@ def build_profile(
     any), so the default agent (always an empty prompt) never changes web
     chat's generic rails.
 
-    The returned ``claude_md`` is the authored persona followed by
+    The returned ``claude_md`` is the authored persona, then the agent's
+    ``Tone:`` line and — on :data:`GREETING_SURFACES` only — the paragraph
+    telling the model which greeting it opened with (see
+    :func:`_tone_and_greeting`), followed by
     :data:`DATA_ACCESS_RAILS` — see that constant for why a persona must
     never be able to silently drop the platform's data-access floor — then
     :data:`WRITING_LOCALE_RAILS` (the spelling convention, ungated — see
@@ -839,6 +905,9 @@ def build_profile(
     to the remember endpoint (the embedded kai-agent engine's workspace
     tarball, ``app/api/kai.py``).
 
+    ``surface`` is the session's surface, required: only the caller knows
+    whether the user saw the greeting. A string must be a ``Surface`` value.
+
     ``user_email`` threads into :func:`_semantic_layer_section` for the
     RBAC-filtered model summary — omit it (or pass ``None``) where the
     caller has no session identity handy; the persona still builds, just
@@ -849,11 +918,14 @@ def build_profile(
     # way the stored prompt is the fallback — never an empty persona.
     from src.initial_workspace import resolve_agent_prompt
 
+    surface = Surface(surface)
     system_prompt = (resolve_agent_prompt(agent_row) or agent_row.get("system_prompt") or "").strip()
+    # Tone and greeting alone make no persona: without instructions the agent
+    # keeps the full workspace prompt, which a tone line cannot replace.
     if not system_prompt:
         return None
     slug = agent_row.get("slug") or agent_row.get("id") or "agent"
-    claude_md = system_prompt + DATA_ACCESS_RAILS
+    claude_md = system_prompt + _tone_and_greeting(agent_row, surface) + DATA_ACCESS_RAILS
     claude_md += WRITING_LOCALE_RAILS
     claude_md += PERIOD_BOUND_RAILS
     if _facts_rails_enabled():

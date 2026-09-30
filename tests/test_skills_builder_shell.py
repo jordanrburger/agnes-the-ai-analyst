@@ -12,7 +12,10 @@ shell is lost the moment one page quietly forks a copy.
 
 from __future__ import annotations
 
+import json
 import re
+import shutil
+import subprocess
 from pathlib import Path
 
 import pytest
@@ -289,10 +292,123 @@ class TestTheLivePreview:
         """Carrying the socket across would leave the author talking to the
         previous template under the new one's name."""
         block = re.search(r"function chooseType\(k\) \{(.*?)\n  \}", markup, re.S)
-        assert block and "preview.reset()" in block.group(1)
+        # Restarted, so the old session is archived and frees its concurrency
+        # slot — nothing ever re-adopts a preview session.
+        assert block and "preview.restart();" in block.group(1)
+        assert "preview.reset()" not in block.group(1)
+        assert block.group(1).index("builderTab = 'create';") < block.group(1).index("preview.restart();")
+
+    def test_the_preview_is_the_shared_view(self, markup):
+        """/agents and /skills rendered near-copies of one preview pane, so
+        every fix had to be made twice. Both render the shell's now."""
+        assert "BuilderShell.previewPane({" in markup
+        assert "resolveLabel: 'Preparing the preview…'," in markup
+        assert "onHandBack: function (text) { handBack(text); }," in markup
+
+    def test_a_preview_update_redraws_the_transcript_not_the_composer(self, markup):
+        """A streamed token used to rebuild the whole pane — tab strip,
+        transcript and the composer the author was typing in."""
+        block = re.search(r"function renderPreviewUpdate\(\) \{(.*?)\n  \}", markup, re.S)
+        assert block, "renderPreviewUpdate not found"
+        body = block.group(1)
+        assert "BuilderShell.renderTranscript(view, 'sk-pv-conv'," in body
+        assert "BuilderShell.setComposerBusy(view, 'preview'," in body
+        assert "onUpdate: function () { renderPreviewUpdate(); }," in markup
+
+    def test_restart_is_wired(self, markup):
+        sel = re.search(r"var t = e\.target\.closest\((.*?)\);", markup, re.S)
+        assert sel and "[data-ag-restart]" in sel.group(1)
+        assert "function restartPreview()" in markup
+
+    def test_leaving_the_page_archives_the_preview(self, markup):
+        """A reload or a navigation left the preview session live, holding a
+        concurrency slot until its idle timeout."""
+        block = re.search(r"var preview = BuilderPreview\(\{(.*?)\n  \}\);", markup, re.DOTALL)
+        assert block and "archiveOnLeave: true," in block.group(1)
 
     def test_the_pane_says_the_template_has_no_data_access(self, markup):
         """The most important thing to know about a template preview: it runs
         with nothing, and so will whoever installs it. A preview that implied
         otherwise would flatter the template."""
         assert "no data access of its own" in markup
+
+
+class TestTheRenderedPageKnowsWhereHomeIs:
+    """`HOME` is read from `#sk-home` at boot, and `HOME.href` is the first
+    thing the builder dereferences. The `set` behind it sat inside
+    `{% block page_head %}` while the tag reading it sat in `page_surface` —
+    Jinja block scope rendered it `null`, the script threw, and /skills
+    painted nothing at all. Rendered, not grepped: the bug was in scoping."""
+
+    @pytest.mark.parametrize("path", ["/skills", "/skills?type=skill"])
+    def test_sk_home_is_an_object_with_a_destination(self, seeded_app, path):
+        import json
+
+        resp = seeded_app["client"].get(path, headers={"Authorization": f"Bearer {seeded_app['admin_token']}"})
+        assert resp.status_code == 200, resp.text
+        tag = re.search(r'<script type="application/json" id="sk-home">(.*?)</script>', resp.text, re.S)
+        assert tag, "#sk-home is not rendered"
+        home = json.loads(tag.group(1))
+        assert isinstance(home, dict), f"#sk-home rendered {tag.group(1)!r}"
+        assert home.get("href") and home.get("label")
+
+
+@pytest.mark.parametrize("page", [SKILLS, AGENTS], ids=lambda p: p.name)
+def test_every_preview_send_handles_its_rejection(page):
+    """`send()` rejects when the session cannot be opened. The pane already
+    shows why, so a render-only caller ignores it — but deliberately, with a
+    catch, never as an unhandled rejection in the console on every failure."""
+    text = page.read_text(encoding="utf-8")
+    calls = [m.end() for m in re.finditer(r"\bpreview\.send\(", text)]
+    assert calls, f"{page.name}: no preview.send( call — re-point this guard"
+    for end in calls:
+        rest = text[end : end + 200]
+        assert re.match(r"[^;]*?\)\.catch\(function", rest), f"{page.name}: preview.send( without a .catch"
+
+
+class TestASendClickKeepsTheBoxFocused:
+    """#2823 item 4: the text box lost focus while the agent was thinking. A
+    click on Send or Stop focuses that button, which the busy toggle then
+    hides (`data-busy`), so the focus fell to the page body. Enter never moved
+    it; a click now hands it back to the composer."""
+
+    def test_focus_composer_focuses_an_enabled_box_only(self, markup):
+        fn = re.search(r"(  function focusComposer\(kind\) \{.*?\n  \})", markup, re.DOTALL)
+        assert fn, "focusComposer not found"
+        node = shutil.which("node")
+        if not node:
+            pytest.skip("node not available")
+        script = fn.group(1) + r"""
+const focused = [];
+let box = { disabled: false, focus() { focused.push('box'); } };
+const view = { querySelector: (sel) => (sel.indexOf('data-ag-comp') >= 0 ? box : null) };
+focusComposer();
+box.disabled = true; focusComposer();
+box = null; focusComposer();
+console.log(JSON.stringify({ focused }));
+"""
+        out = subprocess.run([node, "-e", script], capture_output=True, text=True)
+        assert out.returncode == 0, out.stderr
+        assert json.loads(out.stdout.strip().splitlines()[-1]) == {"focused": ["box"]}
+
+    def test_the_send_and_stop_clicks_refocus_the_box(self, markup):
+        stop = re.search(r"else if \(t\.hasAttribute\('data-ag-stop'\)\) \{(.*?)\n    \}", markup, re.DOTALL)
+        send = re.search(r"else if \(t\.hasAttribute\('data-ag-send'\)\) \{(.*?)\n    \}", markup, re.DOTALL)
+        assert stop and "focusComposer(t.getAttribute('data-ag-stop'));" in stop.group(1)
+        assert send and "focusComposer(builderTab);" in send.group(1)
+
+
+class TestAStopIsNotAnError:
+    """A Stop on the one-shot Create turn rejects with kind `stopped`
+    (BuilderShell.turn). It was logged as "builder turn failed"; the author
+    stopped it, so it is not an error — and the message still comes back."""
+
+    @pytest.mark.parametrize("page, label", [(SKILLS, "skills"), (AGENTS, "agents")])
+    def test_a_stopped_turn_logs_nothing_and_hands_the_text_back(self, page, label):
+        text = page.read_text(encoding="utf-8")
+        line = f"if (err.kind !== 'stopped') console.error('{label}: builder turn failed', err);"
+        assert line in text
+        catch = text[text.index(line):][:1600]
+        assert "if (err.kind === 'stopped') convErr = null;" in catch
+        assert "if (text" in catch, "the message is still handed back after a Stop"
+
