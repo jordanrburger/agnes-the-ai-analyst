@@ -162,7 +162,8 @@ artifact.
 
 Good to know:
 
-- An uploaded file is available in the conversation you added it to. To use
+- An uploaded file is available in the conversation you added it to, and
+  is listed under `uploads/` in that conversation's **Files** panel. To use
   it in another conversation, pick it from **Previous upload** instead of
   uploading it again.
 - Some formats are not accepted — for example HEIC photos from a phone or

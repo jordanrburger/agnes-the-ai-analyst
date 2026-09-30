@@ -63,12 +63,12 @@ listing reflects agent-chosen filenames — adversarial-adjacent input).
 from __future__ import annotations
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Awaitable, Callable
 from dataclasses import dataclass
 
 import httpx
 
-from app.chat.workdir import WORKSPACE_LINK_ENTRIES
+from app.chat.workdir import UPLOADS_DIRNAME, WORKSPACE_LINK_ENTRIES
 
 logger = logging.getLogger(__name__)
 
@@ -117,11 +117,7 @@ _CHUNK_BYTES = 64 * 1024
 #:
 #: Derived from the same source of truth as the host side rather than
 #: re-typed, so a new template entry cannot be filtered on one surface and
-#: leak on the other. ``uploads`` stays IN this set — see the matching
-#: comment in ``app/api/chat_session_files.py``: it is one shared per-user
-#: directory with no chat id recorded, so listing it here would surface an
-#: upload from one conversation inside every other one until TEAG-212 scopes
-#: uploads per chat (TEAG-211).
+#: leak on the other.
 _TEMPLATE_ENTRIES = frozenset(WORKSPACE_LINK_ENTRIES)
 
 
@@ -164,13 +160,16 @@ async def fetch_engine_listing(
     chat_id: str,
     token: str,
     max_files: int,
+    resolve_visible_uploads: Callable[[], Awaitable[frozenset[str]]] | None = None,
     transport: httpx.AsyncBaseTransport | None = None,
 ) -> tuple[list[dict], bool] | None:
     """List the engine sandbox's files for ``chat_id``, flattened.
 
     Returns ``(entries, truncated)`` with entries shaped like the host
     listing's dicts (``path``/``name``/``size_bytes``; no ``modified_at`` —
-    the engine listing carries none), or ``None`` when the engine 404s or
+    the engine listing carries none), with ``uploads/`` reduced to the names
+    ``resolve_visible_uploads`` returns and dropped when there are none, or
+    ``None`` when the engine 404s or
     400s the listing (no files channel for this chat — see the module
     docstring for why a 400 belongs in this bucket too). Raises
     :class:`EngineFilesUnavailable` on any other failure.
@@ -180,6 +179,8 @@ async def fetch_engine_listing(
     # Breadth-first over directories; the engine returns one level per call.
     queue: list[tuple[str, int]] = [("", 0)]
     requests_made = 0
+    uploads_path: str | None = None
+    visible_uploads: frozenset[str] = frozenset()
 
     try:
         async with _client(base_url, token, transport) as client:
@@ -224,7 +225,16 @@ async def fetch_engine_listing(
                     # Template, not session output — drop the whole tree at the
                     # root (a directory the AGENT creates deeper keeps its name
                     # whatever it is called).
+                    if depth == 0 and name == UPLOADS_DIRNAME and kind == "dir" and resolve_visible_uploads:
+                        visible_uploads = await resolve_visible_uploads()
+                        if visible_uploads:
+                            uploads_path = path
+                            queue.append((path, depth + 1))
+                        continue
                     if depth == 0 and name in _TEMPLATE_ENTRIES:
+                        continue
+                    in_uploads = uploads_path is not None and dir_path == uploads_path
+                    if in_uploads and (kind != "file" or name not in visible_uploads):
                         continue
                     if kind == "dir":
                         if depth + 1 < _MAX_DEPTH:

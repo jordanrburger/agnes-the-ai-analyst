@@ -91,7 +91,8 @@ from app.chat.kai_engine_files import (
     fetch_engine_listing,
     open_engine_download,
 )
-from app.chat.workdir import WORKSPACE_LINK_ENTRIES, _safe_email_dir
+from app.chat.sandbox_uploads import visible_upload_names
+from app.chat.workdir import UPLOADS_DIRNAME, UPLOADS_SYNC_MARKER, WORKSPACE_LINK_ENTRIES, _safe_email_dir
 from app.resource_types import ResourceType
 from app.utils import get_data_dir
 from src import deck_preview
@@ -200,19 +201,6 @@ _SKIP_DIR_NAMES = frozenset({".git", "node_modules", "__pycache__", ".venv", "ve
 #: dot-directories for the same reason, so a deliverable under ``.claude/``
 #: was never going to be reachable there either. The workspace prompt now
 #: tells the agent to write deliverables to ``outputs/`` instead.
-#:
-#: ``uploads`` stays in this exclusion — do not special-case it out again
-#: without reading this first. It is symlinked the same way
-#: (``WORKSPACE_LINK_ENTRIES``), but at ONE shared per-user directory that
-#: every one of the user's sessions links to; ``POST /api/chat/uploads``
-#: writes there with no chat id recorded (TEAG-212 is the fix for that).
-#: TEAG-211 tried excluding only the template entries and keeping ``uploads``
-#: listed; a file uploaded in chat A immediately showed up in chat B's Files
-#: drawer too, offering preview and
-#: download of another conversation's — potentially another client's —
-#: document. That is a worse failure than the original "No files here yet"
-#: bug, so ``uploads`` stays excluded from this listing until TEAG-212 scopes
-#: uploads per chat and this directory actually is that session's own.
 _TEMPLATE_ENTRIES = frozenset(WORKSPACE_LINK_ENTRIES)
 
 #: Deliverables live here by convention (the workspace prompt says so, and the
@@ -687,6 +675,16 @@ def _resolve_file_or_404(email: str, chat_id: str, rel_path: str) -> Path:
     return resolved
 
 
+def _synced_uploads_dir(sdir: Path) -> Path | None:
+    uploads = sdir / UPLOADS_DIRNAME
+    try:
+        if uploads.is_symlink() or not (uploads / UPLOADS_SYNC_MARKER).is_file():
+            return None
+    except OSError:
+        return None
+    return uploads
+
+
 def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
     """Collect files reachable from the session dir (symlinks followed while
     they stay inside the containment bases), deliverables first, capped.
@@ -694,14 +692,18 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
     The workspace-template trees (``_TEMPLATE_ENTRIES``) are excluded at the
     top level — they are the operator's bundled skills/scaffolds, present in
     every session for every provider, and listing them buried the actual
-    deliverable. Within what remains, ``outputs/`` sorts ahead of everything
-    else and the rest is newest-first.
+    deliverable. ``uploads/`` is the exception: listed only when it is the
+    per-chat directory ``WorkdirManager._sync_visible_uploads`` builds, and
+    then only the files this chat may see. Within what remains, ``outputs/``
+    sorts ahead of everything else and the rest is newest-first.
     """
     sdir = _session_dir(email, chat_id)
     if not sdir.is_dir():
         return [], False
 
     bases = _containment_bases(email, chat_id)
+    uploads_dir = _synced_uploads_dir(sdir)
+    visible_uploads = visible_upload_names(email, chat_id) if uploads_dir is not None else frozenset()
     seen_dirs: set[Path] = set()
     collected: list[tuple[float, dict]] = []
     scanned = 0
@@ -712,9 +714,14 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
         # Prune in-place: skip noise dirs, dirs escaping containment, and
         # already-visited real dirs (symlink cycle guard).
         at_top = root_path == sdir
+        in_uploads = uploads_dir is not None and root_path == uploads_dir
+        if in_uploads:
+            dirs[:] = []
         kept_dirs = []
         for d in sorted(dirs):
-            if d in _SKIP_DIR_NAMES or (at_top and d in _TEMPLATE_ENTRIES):
+            if d in _SKIP_DIR_NAMES:
+                continue
+            if at_top and d in _TEMPLATE_ENTRIES and not (d == UPLOADS_DIRNAME and visible_uploads):
                 continue
             try:
                 real = (root_path / d).resolve()
@@ -732,8 +739,10 @@ def _walk_session_files(email: str, chat_id: str) -> tuple[list[dict], bool]:
                 break
             if at_top and fname in _TEMPLATE_ENTRIES:
                 continue
-            scanned += 1
             fpath = root_path / fname
+            if in_uploads and (fname not in visible_uploads or fpath.is_symlink()):
+                continue
+            scanned += 1
             try:
                 real = fpath.resolve()
                 if not _is_contained(real, bases) or not real.is_file():
@@ -1029,11 +1038,16 @@ async def _list_engine_files(user: dict, chat_id: str, cfg: object) -> SessionFi
     harvested for this session, which only the caller knows.
     """
     token = await _engine_token(user, chat_id)
+
+    async def _visible_uploads() -> frozenset[str]:
+        return await asyncio.to_thread(visible_upload_names, user["email"], chat_id)
+
     listing = await fetch_engine_listing(
         base_url=_engine_base_url(cfg),
         chat_id=chat_id,
         token=token,
         max_files=_MAX_LIST_FILES,
+        resolve_visible_uploads=_visible_uploads,
         transport=_ENGINE_TRANSPORT,
     )
     if listing is None:

@@ -237,26 +237,85 @@ def test_list_excludes_the_workspace_template(client: TestClient, session_dir: P
     )
 
 
-def test_list_still_excludes_uploads_pending_teag_212(client: TestClient, session_dir: Path) -> None:
-    """TEAG-211 tried listing ``uploads/`` (it is symlinked into every
-    session dir the same way ``.claude``/``scaffolds`` are, and a user's own
-    upload is not a template) — Devin Review caught that ``uploads/`` is ONE
-    shared per-user directory with no chat id recorded, so listing it here
-    made an upload in chat A immediately appear, previewable and
-    downloadable, in chat B's Files drawer too. That is worse than the
-    original "No files here yet" bug, so this stays excluded until TEAG-212
-    scopes uploads per chat. See the comment on ``_TEMPLATE_ENTRIES``."""
-    ws = session_dir.resolve().parent.parent / "workspace"
-    (ws / "uploads").mkdir(parents=True, exist_ok=True)
-    (ws / "uploads" / "deck.pptx").write_bytes(b"uploaded bytes")
-    link = session_dir / "uploads"
-    if not link.exists():
-        link.symlink_to(ws / "uploads")
+def _visible_uploads(monkeypatch: pytest.MonkeyPatch, *names: str) -> None:
+    import app.api.chat_session_files as mod
+
+    monkeypatch.setattr(mod, "visible_upload_names", lambda email, chat_id: frozenset(names))
+
+
+def _synced_uploads(session_dir: Path, **files: bytes) -> Path:
+    from app.chat.workdir import UPLOADS_SYNC_MARKER
+
+    uploads = session_dir / "uploads"
+    uploads.mkdir(exist_ok=True)
+    (uploads / UPLOADS_SYNC_MARKER).write_text("")
+    for name, data in files.items():
+        (uploads / name).write_bytes(data)
+    return uploads
+
+
+def test_list_shows_this_chats_synced_uploads(
+    client: TestClient, session_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    _synced_uploads(session_dir, **{"deck.pptx": b"uploaded bytes", "other.csv": b"a,b"})
+    _visible_uploads(monkeypatch, "deck.pptx")
 
     resp = client.get(f"/api/chat/sessions/{CHAT_ID}/files")
     assert resp.status_code == 200
     paths = {f["path"] for f in resp.json()["files"]}
-    assert "uploads/deck.pptx" not in paths, f"uploads/ leaked into another session's listing: {sorted(paths)}"
+    assert "uploads/deck.pptx" in paths
+    assert "uploads/other.csv" not in paths
+    assert not any(p.startswith("uploads/.") for p in paths)
+
+
+def test_list_skips_legacy_shared_uploads_symlink(
+    client: TestClient, session_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    from app.chat.workdir import UPLOADS_SYNC_MARKER
+
+    ws = session_dir.resolve().parent.parent / "workspace"
+    (ws / "uploads").mkdir(parents=True, exist_ok=True)
+    (ws / "uploads" / "deck.pptx").write_bytes(b"uploaded bytes")
+    (ws / "uploads" / UPLOADS_SYNC_MARKER).write_text("")
+    link = session_dir / "uploads"
+    if not link.exists():
+        link.symlink_to(ws / "uploads")
+    _visible_uploads(monkeypatch, "deck.pptx")
+
+    paths = {f["path"] for f in client.get(f"/api/chat/sessions/{CHAT_ID}/files").json()["files"]}
+    assert not any(p.startswith("uploads/") for p in paths), sorted(paths)
+
+
+def test_list_skips_uploads_dir_without_sync_marker(
+    client: TestClient, session_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    (session_dir / "uploads").mkdir()
+    (session_dir / "uploads" / "deck.pptx").write_bytes(b"uploaded bytes")
+    _visible_uploads(monkeypatch, "deck.pptx")
+
+    paths = {f["path"] for f in client.get(f"/api/chat/sessions/{CHAT_ID}/files").json()["files"]}
+    assert "uploads/deck.pptx" not in paths
+
+
+def test_list_skips_symlink_planted_under_a_visible_upload_name(
+    client: TestClient, session_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    ws = session_dir.resolve().parent.parent / "workspace"
+    (ws / "uploads").mkdir(parents=True, exist_ok=True)
+    (ws / "uploads" / "secret.pdf").write_bytes(b"another chat's upload")
+    uploads = _synced_uploads(session_dir)
+    (uploads / "deck.pptx").symlink_to(ws / "uploads" / "secret.pdf")
+    _visible_uploads(monkeypatch, "deck.pptx")
+
+    paths = {f["path"] for f in client.get(f"/api/chat/sessions/{CHAT_ID}/files").json()["files"]}
+    assert "uploads/deck.pptx" not in paths
+
+
+def test_list_skips_uploads_when_nothing_is_visible(client: TestClient, session_dir: Path) -> None:
+    _synced_uploads(session_dir, **{"deck.pptx": b"uploaded bytes"})
+
+    paths = {f["path"] for f in client.get(f"/api/chat/sessions/{CHAT_ID}/files").json()["files"]}
+    assert not any(p.startswith("uploads/") for p in paths)
 
 
 def test_outputs_sort_ahead_of_other_session_files(client: TestClient, session_dir: Path) -> None:
