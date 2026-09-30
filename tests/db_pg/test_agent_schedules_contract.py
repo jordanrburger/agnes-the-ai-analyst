@@ -387,3 +387,34 @@ def test_update_with_a_null_response_format_never_raises_and_leaves_none(repo):
     repo.create(id="s1", agent_id="a1", name="morning", schedule="daily 07:00", prompt="p", response_format=stored)
     repo.update("s1", response_format=None)
     assert repo.get("s1")["response_format"] is None
+
+
+def test_reanchor_moves_the_anchor_and_keeps_the_last_dispatch(repo):
+    """A cadence edit re-anchors (no catch-up run); the last REAL dispatch it
+    reported still happened, so its status and job stay."""
+    repo.create(id="s1", agent_id="a1", name="morning", schedule="daily 07:00", prompt="p")
+    repo.record_dispatch_result("s1", "enqueued", job_id="job_1")
+    now = datetime.now(timezone.utc)
+    repo.reanchor("s1", now)
+    row = repo.get("s1")
+    assert abs((_aware(row["last_run_at"]) - now).total_seconds()) < 1
+    assert row["last_status"] == "enqueued"
+    assert row["last_job_id"] == "job_1"
+
+
+def test_a_cadence_edit_moves_the_anchor_in_the_same_statement(repo):
+    """`update(..., reanchor_at=)`: the new cadence and its anchor land
+    together, so no sweep can read one without the other (Devin Review on
+    #3066)."""
+    repo.create(id="s1", agent_id="a1", name="morning", schedule="daily 07:00", prompt="p")
+    now = datetime.now(timezone.utc)
+    repo.update("s1", schedule="every 1h", reanchor_at=now)
+    row = repo.get("s1")
+    assert row["schedule"] == "every 1h"
+    assert abs((_aware(row["last_run_at"]) - now).total_seconds()) < 1
+    repo.update("s1", prompt="q")  # no reanchor_at: the anchor stays
+    assert abs((_aware(repo.get("s1")["last_run_at"]) - now).total_seconds()) < 1
+
+
+def _aware(value):
+    return value.replace(tzinfo=timezone.utc) if value.tzinfo is None else value

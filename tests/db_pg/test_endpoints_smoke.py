@@ -4621,6 +4621,11 @@ KNOWN_UNTESTED = {
     "POST /api/v1/agents/{slug}/schedules",
     "PATCH /api/v1/agents/{slug}/schedules/{schedule_id}",
     "DELETE /api/v1/agents/{slug}/schedules/{schedule_id}",
+    # Run now (scheduled-agents UX plan, Task 8) — the 202, the untouched
+    # cadence, the 409 while in flight, the draft agent, another owner's 404
+    # and the DuckDB typed 501 are covered against both backends by
+    # tests/db_pg/test_agent_schedule_run_now.py.
+    "POST /api/v1/agents/{slug}/schedules/{schedule_id}/runs",
     "POST /api/v1/agents/run-due",
     # Inbound agent triggers (0150, PG-only) — owner CRUD + the public signed
     # fire route. Auth matrix, validation, signatures, dedupe, rate limit and
@@ -5163,6 +5168,7 @@ class TestAgentRunsSmoke:
         "POST /api/v1/agents/{slug}/runs/{run_id}/acknowledge",
         "POST /api/v1/agents/{slug}/runs/{run_id}/outcome",
         "GET /api/v1/agent-runs/attention",
+        "POST /api/v1/agent-runs/attention/acknowledge",
     }
 
     @staticmethod
@@ -5268,6 +5274,36 @@ class TestAgentRunsSmoke:
 
         after = env["client"].get("/api/v1/agent-runs/attention", headers=headers)
         assert after.json()["count"] == 0
+
+    def test_dismiss_all_clears_every_schedule_in_one_request(self, seeded_app_both):
+        env = seeded_app_both
+        if env["backend"] == "duckdb":
+            r = env["client"].post("/api/v1/agent-runs/attention/acknowledge", headers=self._headers(env))
+            assert r.status_code == 501, r.text
+            assert r.json()["error"] == "requires_postgres_backend"
+            return
+        agent_id = self._seed_agent(env)
+        from src.repositories import agent_runs_repo, agent_schedules_repo
+
+        for sid in ("sch_a", "sch_b"):
+            agent_schedules_repo().create(id=sid, agent_id=agent_id, name=sid, schedule="daily 06:00", prompt="p")
+            agent_runs_repo().open_run(
+                id=f"run_{sid}", agent_id=agent_id, owner_user_id="analyst1", trigger_kind="schedule",
+                prompt="p", trigger_ref=sid,
+            )
+            agent_runs_repo().close_run(f"run_{sid}", "failed", error_code="boom")
+        headers = self._headers(env)
+
+        one = env["client"].post(
+            "/api/v1/agent-runs/attention/acknowledge", json={"schedule_id": "sch_a"}, headers=headers
+        )
+        assert one.status_code == 200, one.text
+        assert one.json() == {"acknowledged": 1, "count": 1}
+
+        rest = env["client"].post("/api/v1/agent-runs/attention/acknowledge", headers=headers)
+        assert rest.json() == {"acknowledged": 1, "count": 0}
+        # Dismissed, not rewritten: the run is still failed.
+        assert agent_runs_repo().get("run_sch_b")["status"] == "failed"
 
     def test_another_users_agent_is_not_readable(self, seeded_app_both):
         # The other half of the visibility contract: being able to read your

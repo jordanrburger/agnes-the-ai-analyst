@@ -1695,6 +1695,9 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agents/{slug}/webhooks/{webhook_id}": _AGENT_WEBHOOKS_REASON,
     "/api/v1/agents/{slug}/schedules": _AGENT_SCHEDULES_REASON,
     "/api/v1/agents/{slug}/schedules/{schedule_id}": _AGENT_SCHEDULES_REASON,
+    # Run now — CLI `agnes agent schedule run`; no MCP tool, for the schedules
+    # CRUD's own reason (starting unattended work is not an agent's to do).
+    "/api/v1/agents/{slug}/schedules/{schedule_id}/runs": _AGENT_SCHEDULES_REASON,
     "/api/v1/agents/run-due": _AGENT_SCHEDULES_RUN_DUE_REASON,
     "/api/v1/agents/{slug}/triggers": _AGENT_TRIGGERS_REASON,
     "/api/v1/agents/{slug}/triggers/{trigger_id}": _AGENT_TRIGGERS_REASON,
@@ -1710,6 +1713,10 @@ _EXEMPT: dict[str, str] = {
         "external sender is the only caller."
     ),
     "/api/v1/agents/{slug}/runs/{run_id}/acknowledge": _AGENT_RUN_ACK_REASON,
+    # "Dismiss all" is the same reader's gesture as the per-run acknowledge,
+    # over many runs at once — exempt for the same reason, and more so: one
+    # call would silence every notice the owner has.
+    "/api/v1/agent-runs/attention/acknowledge": _AGENT_RUN_ACK_REASON,
     "/api/v1/sessions/{session_id}": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/messages": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/cancel": _AGENT_SESSION_REASON,

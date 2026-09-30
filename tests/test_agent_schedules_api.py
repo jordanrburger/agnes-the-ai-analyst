@@ -203,11 +203,30 @@ def test_create_schedule_rejects_empty_prompt(owner_client):
     assert resp.json()["detail"]["code"] == "invalid_prompt"
 
 
-@pytest.mark.parametrize("name", ["", "has spaces", "has/slash", "a" * 65])
+@pytest.mark.parametrize(
+    "name", ["", "   ", "a" * 65, "line\nbreak", "tab\there", "nul\x00byte", "rev\u202eersed", "zero\u200bwidth"]
+)
 def test_create_schedule_rejects_invalid_name(owner_client, name):
     resp = owner_client.post("/api/v1/agents/briefing-bot/schedules", json={**_VALID_PAYLOAD, "name": name})
     assert resp.status_code == 400
     assert resp.json()["detail"]["code"] == "invalid_name"
+
+
+@pytest.mark.parametrize(
+    "name", ["Morning delivery check", "每日营收", "morning-briefing", "Q3 review / finance", "a" * 64, "👩\u200d💻 standup"]
+)
+def test_a_schedule_is_named_the_way_a_person_calls_it(owner_client, name):
+    """Human names are the row's title everywhere; every old slug stays valid."""
+    resp = owner_client.post("/api/v1/agents/briefing-bot/schedules", json={**_VALID_PAYLOAD, "name": name})
+    assert resp.status_code == 201, resp.text
+    assert resp.json()["name"] == name
+
+
+def test_a_name_is_trimmed(owner_client):
+    resp = owner_client.post(
+        "/api/v1/agents/briefing-bot/schedules", json={**_VALID_PAYLOAD, "name": "  Morning briefing  "}
+    )
+    assert resp.json()["name"] == "Morning briefing"
 
 
 def test_create_schedule_duplicate_name_returns_409(owner_client):
@@ -881,3 +900,121 @@ class TestTheOwnerWideListing:
         assert resp.status_code in (401, 403), (
             "an agent PAT reached its owner's whole schedule listing"
         )
+
+
+# ---------------------------------------------------------------------------
+# PATCH — a cadence edit never fires a catch-up run (scheduled-agents UX
+# plan, Task 6). `is_table_due` measures from `last_run_at`, so an edit that
+# made an old anchor look like a missed slot used to run on the next sweep.
+# ---------------------------------------------------------------------------
+
+
+def _anchor(schedule_id: str, at: datetime) -> None:
+    from src.repositories import agent_schedules_repo
+
+    repo = agent_schedules_repo()
+    row = repo.get(schedule_id)
+    assert row is not None
+    assert repo.claim_for_run(schedule_id, row["last_run_at"], at) is True
+
+
+def _is_due_now(schedule_id: str) -> bool:
+    from src.repositories import agent_schedules_repo
+    from src.scheduler import is_table_due
+
+    row = agent_schedules_repo().get(schedule_id)
+    last = row["last_run_at"]
+    last_iso = last.isoformat() if hasattr(last, "isoformat") else last
+    return is_table_due(row["schedule"], last_iso, now=datetime.now(timezone.utc))
+
+
+def test_a_cadence_edit_does_not_fire_a_catch_up_run(owner_client):
+    now = datetime.now(timezone.utc)
+    if now.hour < 2:
+        pytest.skip("the premise needs a slot earlier TODAY (UTC); rerun after 02:00 UTC")
+    created = owner_client.post(
+        "/api/v1/agents/briefing-bot/schedules", json={**_VALID_PAYLOAD, "schedule": "every 12h"}
+    ).json()
+    _anchor(created["id"], now - timedelta(hours=2))
+    earlier_today = (now - timedelta(hours=1)).strftime("%H:%M")
+    new_cadence = f"daily {earlier_today}"
+    # The premise: with the OLD anchor, the new cadence's slot an hour ago
+    # reads as missed, so the next sweep would run it at once.
+    from src.scheduler import is_table_due
+
+    assert is_table_due(new_cadence, (now - timedelta(hours=2)).isoformat(), now=now) is True
+
+    resp = owner_client.patch(
+        f"/api/v1/agents/briefing-bot/schedules/{created['id']}", json={"schedule": new_cadence}
+    )
+
+    assert resp.status_code == 200, resp.text
+    assert _is_due_now(created["id"]) is False, "the edit fired a run nobody asked for"
+
+
+def test_editing_only_the_prompt_keeps_the_anchor(owner_client):
+    created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
+    past = datetime.now(timezone.utc) - timedelta(hours=5)
+    _anchor(created["id"], past)
+    before = owner_client.get("/api/v1/agents/briefing-bot/schedules").json()["data"][0]["last_run_at"]
+
+    owner_client.patch(f"/api/v1/agents/briefing-bot/schedules/{created['id']}", json={"prompt": "new words"})
+
+    after = owner_client.get("/api/v1/agents/briefing-bot/schedules").json()["data"][0]["last_run_at"]
+    assert after == before, "a prompt edit must not delay the next run"
+
+
+def test_re_sending_the_same_cadence_keeps_the_anchor(owner_client):
+    created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
+    _anchor(created["id"], datetime.now(timezone.utc) - timedelta(hours=5))
+    before = owner_client.get("/api/v1/agents/briefing-bot/schedules").json()["data"][0]["last_run_at"]
+
+    owner_client.patch(
+        f"/api/v1/agents/briefing-bot/schedules/{created['id']}", json={"schedule": _VALID_PAYLOAD["schedule"]}
+    )
+
+    after = owner_client.get("/api/v1/agents/briefing-bot/schedules").json()["data"][0]["last_run_at"]
+    assert after == before
+
+
+def test_an_edit_keeps_the_schedule_s_identity(owner_client):
+    """Runs belong to a schedule by id. Editing, unlike the old delete-and-
+    recreate workaround, keeps the id, so the history stays attached."""
+    created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
+    resp = owner_client.patch(
+        f"/api/v1/agents/briefing-bot/schedules/{created['id']}",
+        json={"name": "evening-briefing", "schedule": "daily 18:00", "prompt": "evening"},
+    )
+    assert resp.json()["id"] == created["id"]
+
+
+def test_the_sweep_s_job_is_exactly_this(env, admin_client, owner_client):
+    """The WHOLE enqueued payload, pinned — so extracting the enqueue tail for
+    Run now (scheduled-agents UX plan, Task 8) provably changed nothing the
+    sweep sends."""
+    from src.repositories import jobs_repo
+
+    created = owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD).json()
+    _backdate(created["id"])
+    admin_client.post("/api/v1/agents/run-due")
+    row = owner_client.get("/api/v1/agents/briefing-bot/schedules").json()["data"][0]
+    job = jobs_repo().get(row["last_job_id"])
+
+    assert job["payload_json"] == {
+        "mode": "fresh",
+        "owner_user_id": "owner1",
+        "owner_email": "owner@test.com",
+        "agent_id": env["agent_id"],
+        "prompt": "invoke the briefing skill",
+        "metadata": {"trigger": "agent_schedule", "schedule_id": created["id"], "schedule_name": "morning-briefing"},
+        "response_format": None,
+    }
+
+
+
+def test_the_per_agent_list_says_whether_runs_are_recorded(owner_client):
+    """The builder hides Run now where it would always 501 (Devin Review on
+    #3066); these web tests run on the DuckDB backend, which records none."""
+    owner_client.post("/api/v1/agents/briefing-bot/schedules", json=_VALID_PAYLOAD)
+    body = owner_client.get("/api/v1/agents/briefing-bot/schedules").json()
+    assert body["runs_available"] is False

@@ -747,3 +747,96 @@ def filter_due_tables(
                 last_sync_iso,
             )
     return out
+
+_DAY_NAMES = (
+    "Sunday",
+    "Monday",
+    "Tuesday",
+    "Wednesday",
+    "Thursday",
+    "Friday",
+    "Saturday",
+)
+
+
+def _and_join(items: list[str]) -> str:
+    if len(items) <= 1:
+        return "".join(items)
+    return ", ".join(items[:-1]) + " and " + items[-1]
+
+
+def _hhmm(hour: int, minute: int) -> str:
+    return f"{hour:02d}:{minute:02d}"
+
+
+def _ordinal(n: int) -> str:
+    if 10 <= n % 100 <= 20:
+        return f"{n}th"
+    return f"{n}" + {1: "st", 2: "nd", 3: "rd"}.get(n % 10, "th")
+
+
+def describe_schedule(schedule: str | None) -> str:
+    """A cadence the way a person would say it — "Every hour", "Weekdays at
+    06:00 UTC", "Mondays at 09:00 UTC" — for DISPLAY beside (never instead of)
+    the stored expression, which stays the tooltip and the thing you edit.
+
+    Covers the shapes a schedule is almost always written in; anything else,
+    and anything that does not parse, comes back as the raw expression rather
+    than a guess — a wrong plain-English sentence is worse than an honest
+    cron line. Times are UTC because `is_table_due` evaluates UTC; the UI adds
+    the reader's own local time next to them.
+    """
+    raw = (schedule or "").strip()
+    if not raw or not is_valid_schedule(raw):
+        return raw
+    minutes = parse_interval_minutes(raw)
+    if minutes is not None:
+        if minutes <= 0:
+            return raw
+        if minutes % 60 == 0:
+            hours = minutes // 60
+            return "Every hour" if hours == 1 else f"Every {hours} hours"
+        return "Every minute" if minutes == 1 else f"Every {minutes} minutes"
+    daily = DAILY_PATTERN.match(raw)
+    if daily:
+        times = sorted({t.strip() for t in daily.group(1).split(",") if t.strip()})
+        return f"Every day at {_and_join(times)} UTC"
+    cron = CRON_PATTERN.match(raw)
+    if not cron:
+        return raw
+    parts = cron.group(1).split()
+    if len(parts) != 5:
+        return raw
+    minute, hour, dom, month, dow = parts
+    if not minute.isdigit():
+        return raw
+    if hour == "*" and dom == "*" and month == "*" and dow == "*":
+        return f"Every hour at :{int(minute):02d}"
+    if not hour.isdigit():
+        return raw
+    at = _hhmm(int(hour), int(minute))
+    if month != "*":
+        step = re.fullmatch(r"\*/(\d+)", month)
+        # Only a step that divides the year: `*/5` fires in Jan, Jun and Nov,
+        # then Jan again two months later, so "every 5 months" would be false.
+        if step and dom.isdigit() and dow == "*" and int(step.group(1)) > 1 and 12 % int(step.group(1)) == 0:
+            return f"Every {int(step.group(1))} months on the {_ordinal(int(dom))} at {at} UTC"
+        return raw
+    if dom == "*":
+        if dow == "*":
+            return f"Every day at {at} UTC"
+        if dow == "1-5":
+            return f"Weekdays at {at} UTC"
+        if dow in ("0,6", "6,0"):
+            return f"Weekends at {at} UTC"
+        days = dow.split(",")
+        if all(d.isdigit() and 0 <= int(d) <= 6 for d in days):
+            names = [
+                _DAY_NAMES[int(d)] + "s"
+                for d in sorted(set(days), key=lambda d: (int(d) + 6) % 7)
+            ]
+            return f"{_and_join(names)} at {at} UTC"
+        return raw
+    if dom.isdigit() and dow == "*":
+        return f"Monthly on the {_ordinal(int(dom))} at {at} UTC"
+    return raw

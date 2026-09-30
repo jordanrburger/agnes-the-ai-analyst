@@ -1,5 +1,7 @@
 # Scheduled Agents UX (Plan) — Implementation Plan
 
+> **Status (2026-09-29):** shipped as #3066, stacked on #3065. #3065 replaces #2512 and #3066 replaces #2931; both closed when their branches were renamed to `ek/…`. References to #2512 below mean #3065.
+
 > **For agentic workers:** implement task by task, in order. Each task lists
 > what the user sees, the files, the tests to write FIRST, and the regression
 > guards it must keep green. Steps use checkbox (`- [ ]`) syntax for tracking.
@@ -203,11 +205,13 @@ after a network blip can no longer happen.
   - an agent PAT gets `403`.
 - [ ] Registries: `agent.run.acknowledge_bulk` in the audit catalog, route
       posture, smoke list, api-reference, openapi snapshot.
-- [ ] CLI: `agnes agent runs --attention --dismiss [--schedule <name>]`,
-      named per the command-UX playbook. Prints how many were dismissed.
-- [ ] MCP: `agent_attention_dismiss(schedule_id="")`, added to
-      `FOUNDATION_TOOL_NAMES`, `AGENT_PROFILE_TOOL_NAMES`, `TITLE_OVERRIDES`,
-      `tests/test_mcp_http.py` and the triple-surface test.
+- [x] ~~CLI and MCP surfaces~~ — dropped during implementation: the per-run
+      acknowledge is deliberately REST+UI only (`_AGENT_RUN_ACK_REASON` in
+      `tests/test_documentation_api_triple_surface.py`: a tool an agent can
+      call would let it silence its owner's failure notices), and "dismiss
+      all" is the same gesture over every run at once. The route is exempt
+      with that reason and requires an interactive session
+      (`require_session_token`).
 - [ ] `agent_schedules.js` `dismissRow` calls the bulk endpoint with the
       row's `schedule_id` and deletes the sequential loop.
 
@@ -378,7 +382,7 @@ move.
       - The existing sweep tests must stay green untouched. Add one test
         asserting the sweep's enqueued payload is byte-identical before and
         after the refactor.
-- [ ] Endpoint: `POST /api/v1/agents/{slug}/schedules/{id}/run` returns
+- [ ] Endpoint: `POST /api/v1/agents/{slug}/schedules/{id}/runs` (a noun: creating a run — the API style guard refuses a verb path) returns
       `202 {run_id, job_id}`.
   - Owner only, like the other schedule writes.
   - `409 run_in_progress` while a run of this schedule is queued or running.

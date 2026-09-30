@@ -6058,6 +6058,127 @@
         "title": "AttachUploadResponse",
         "type": "object"
       },
+      "AttentionAcknowledgeOut": {
+        "properties": {
+          "acknowledged": {
+            "title": "Acknowledged",
+            "type": "integer"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "acknowledged",
+          "count"
+        ],
+        "title": "AttentionAcknowledgeOut",
+        "type": "object"
+      },
+      "AttentionAcknowledgeRequest": {
+        "description": "Body of `POST /api/v1/agent-runs/attention/acknowledge`.",
+        "properties": {
+          "schedule_id": {
+            "anyOf": [
+              {
+                "maxLength": 200,
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Id"
+          }
+        },
+        "title": "AttentionAcknowledgeRequest",
+        "type": "object"
+      },
+      "AttentionSummaryOut": {
+        "description": "One schedule's line in the Needs-you panel \u2014 see\n`app.services.agent_activity._attention_summary`.",
+        "properties": {
+          "all_failed": {
+            "default": false,
+            "title": "All Failed",
+            "type": "boolean"
+          },
+          "count": {
+            "title": "Count",
+            "type": "integer"
+          },
+          "first_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "First At"
+          },
+          "fix": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunFixOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "last_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last At"
+          },
+          "last_error_code": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Error Code"
+          },
+          "last_message": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Message"
+          },
+          "last_status": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Status"
+          }
+        },
+        "required": [
+          "count"
+        ],
+        "title": "AttentionSummaryOut",
+        "type": "object"
+      },
       "AudienceClassIn": {
         "description": "One per-scope audience-class row (2026-08-30 plan, Task 8; spec\n\u00a74.1-4.3) \u2014 ``name`` is the tag Slice 4b's ``claims.audience`` column\nwill carry (same identifier pattern that column's ingest validation\nuses), ``group_ids`` is the set of Agnes groups whose membership defines\n\"holds this class\". Order carries no ordinal field of its own \u2014 position\nin ``ConfirmScopeBody.audience_classes``'s list IS the privilege rank.",
         "properties": {
@@ -20019,6 +20140,68 @@
         "title": "RotateSecretRequest",
         "type": "object"
       },
+      "RunFixOut": {
+        "description": "The next step for a failed or waiting run \u2014 see `src.agent_runs.fix_for`.",
+        "properties": {
+          "href": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Href"
+          },
+          "kind": {
+            "enum": [
+              "section",
+              "retry",
+              "admin",
+              "conversation",
+              "agent"
+            ],
+            "title": "Kind",
+            "type": "string"
+          },
+          "label": {
+            "title": "Label",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "label"
+        ],
+        "title": "RunFixOut",
+        "type": "object"
+      },
+      "RunNowOut": {
+        "description": "Body of `POST /api/v1/agents/{slug}/schedules/{schedule_id}/runs`.",
+        "properties": {
+          "job_id": {
+            "title": "Job Id",
+            "type": "string"
+          },
+          "run_id": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Run Id"
+          }
+        },
+        "required": [
+          "job_id"
+        ],
+        "title": "RunNowOut",
+        "type": "object"
+      },
       "RunOutcomeRequest": {
         "description": "Body of `POST /api/v1/agents/{slug}/runs/{run_id}/outcome`.",
         "properties": {
@@ -20091,6 +20274,11 @@
             "title": "Agent Id",
             "type": "string"
           },
+          "asks_owner": {
+            "default": false,
+            "title": "Asks Owner",
+            "type": "boolean"
+          },
           "attention_reason": {
             "anyOf": [
               {
@@ -20101,6 +20289,21 @@
               }
             ],
             "title": "Attention Reason"
+          },
+          "cleared_by": {
+            "anyOf": [
+              {
+                "enum": [
+                  "person",
+                  "later_success"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Cleared By"
           },
           "cost_usd": {
             "anyOf": [
@@ -20160,6 +20363,16 @@
               }
             ],
             "title": "Finished At"
+          },
+          "fix": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunFixOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "id": {
             "title": "Id",
@@ -20480,6 +20693,16 @@
             "title": "Attention Run Ids",
             "type": "array"
           },
+          "attention_summary": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/AttentionSummaryOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "connection_issues": {
             "items": {
               "$ref": "#/components/schemas/ConnectionIssueOut"
@@ -20572,6 +20795,17 @@
           "schedule": {
             "title": "Schedule",
             "type": "string"
+          },
+          "schedule_label": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Schedule Label"
           }
         },
         "required": [
@@ -20603,6 +20837,11 @@
               }
             ],
             "title": "Acknowledged At"
+          },
+          "asks_owner": {
+            "default": false,
+            "title": "Asks Owner",
+            "type": "boolean"
           },
           "attention_reason": {
             "anyOf": [
@@ -20669,6 +20908,16 @@
               }
             ],
             "title": "Finished At"
+          },
+          "fix": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/RunFixOut"
+              },
+              {
+                "type": "null"
+              }
+            ]
           },
           "id": {
             "title": "Id",
@@ -86374,6 +86623,79 @@
         ]
       }
     },
+    "/api/v1/agent-runs/attention/acknowledge": {
+      "post": {
+        "description": "Dismiss every run asking you, or one schedule's, in one request.\n\nThe same set `GET /agent-runs/attention` lists (the repo reuses its\npredicate verbatim), so it can only clear what the badge is counting.\nA `schedule_id` that is not yours clears nothing and says so\n(`acknowledged: 0`), rather than a 404 that would confirm it exists.\nAcknowledging never changes a run's status. `count` is the badge's\nnumber afterwards \u2014 the same field the sibling GET returns.\n\nAn interactive session only \u2014 no PAT of any kind, and deliberately no CLI\nor MCP surface (`_AGENT_RUN_ACK_REASON` in\ntests/test_documentation_api_triple_surface.py). Dismissing is a reader's\n\"I have seen this\"; a tool an agent can call would let it silence the\nnotices that exist to reach its owner, all of them in one call.",
+        "operationId": "acknowledge_agent_run_attention_api_v1_agent_runs_attention_acknowledge_post",
+        "parameters": [
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/AttentionAcknowledgeRequest"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "title": "Body"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AttentionAcknowledgeOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Acknowledge Agent Run Attention",
+        "tags": [
+          "agent-runtime"
+        ]
+      }
+    },
     "/api/v1/agent-schedules": {
       "get": {
         "description": "Every schedule you own, across every agent \u2014 the activity view's read.\n\nNot `/api/v1/agents/schedules`, for the reason the module note above gives\nabout `/agents/attention`: `agents_admin` owns that prefix and declares\n`GET /{agent_id}`, so the path would resolve as `agent_id=\"schedules\"` and\n404. This sits beside `/agent-runs/attention`, which spans an owner's\nagents the same way.\n\nThe row shape, and why `last_dispatch_status` and `last_run` are two\nseparate fields rather than one, live in `app.services.agent_activity` \u2014\nthe `/agents/schedules` page server-renders from the same assembly, and the\ntwo must not be able to drift.",
@@ -88465,6 +88787,80 @@
           }
         },
         "summary": "Update Schedule",
+        "tags": [
+          "agent-schedules"
+        ]
+      }
+    },
+    "/api/v1/agents/{slug}/schedules/{schedule_id}/runs": {
+      "post": {
+        "description": "Run this schedule once, now \u2014 the way to test one without waiting for\nits next tick (scheduled-agents UX plan, Task 8).\n\nThe same job the sweep would send (`_enqueue_schedule_job`: the\nschedule's own prompt and `response_format`), with three differences,\neach on purpose:\n\n- it never touches the cadence: no claim, no `last_run_at` /\n  `last_status` write, so the next scheduled run happens when it would\n  have anyway (D4);\n- it runs a DISABLED schedule, and one on a DRAFT agent (D3): a person is\n  testing it while they watch, and the draft rule exists to stop runs\n  nobody watches;\n- the run records who started it (`triggered_by_user_id`), which keeps a\n  failure out of the owner's attention badge \u2014 the person who clicked is\n  looking at the result (D5).\n\n`409 run_in_progress` while this schedule's newest run is still queued or\nrunning. Owner only (404 for anyone else's agent, like every schedule\nroute), interactive session only. Postgres app-state only: without\n`agent_runs` there is no run to record or to show, so the DuckDB backend\nanswers the typed `501`.",
+        "operationId": "run_schedule_now_api_v1_agents__slug__schedules__schedule_id__runs_post",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "schedule_id",
+            "required": true,
+            "schema": {
+              "title": "Schedule Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "202": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RunNowOut"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "description": "Not authenticated"
+          },
+          "403": {
+            "description": "Insufficient permissions"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Run Schedule Now",
         "tags": [
           "agent-schedules"
         ]

@@ -19,7 +19,12 @@ def test_a_row_keeps_asking_while_the_server_count_says_so():
     assert "if (!remaining) {" in note and "row.dataset.attentionCount = String(left.length)" not in note
     dismiss = js[js.index("function dismissRow(row)") :]
     dismiss = dismiss[: dismiss.index("\n  }\n")]
-    assert "window.location.reload()" in dismiss and "!askingIds(row).length" in dismiss
+    # Either the per-run path reloads for the unlisted rest, or (the
+    # scheduled-agents UX follow-up) one server-side acknowledge clears the
+    # whole schedule, listed or not.
+    per_run = "window.location.reload()" in dismiss and "!askingIds(row).length" in dismiss
+    whole = "acknowledgeAttention(row.dataset.scheduleId)" in dismiss
+    assert per_run or whole
 
 
 def test_the_chat_header_is_resynced_once_the_list_loads():
