@@ -905,7 +905,12 @@ def _bare_hosts(toks: list[str]) -> list[str]:
 _MAX_SCAN_CHARS = 100_000
 
 
-_SHELL_EXPANDING = frozenset("${}*?[")
+_GLOB_OR_BRACE = frozenset("{}*?[")
+_FIND_LEAVES_ITS_ROOTS = frozenset({"-exec", "-execdir", "-ok", "-okdir", "-follow"})
+_MAX_RESOLVED_PATHS = 8
+_MAX_RESOLVED_PATHS_PER_COMMAND = 16
+_MAX_RESOLVED_PATH_CHARS = 1024
+_MAX_RESOLVED_PATH_PARTS = 24
 
 
 def _workdir() -> str:
@@ -914,23 +919,79 @@ def _workdir() -> str:
     return os.path.realpath(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
 
 
-def _stays_in_workdir(toks: list[str], workdir: str) -> bool:
+def _without_redirections(toks: list[str]) -> list[str]:
+    kept = []
+    i = 0
+    while i < len(toks):
+        if re.fullmatch(r"\d+", toks[i]) and i + 1 < len(toks) and re.fullmatch(r"&?[<>]{1,3}&?", toks[i + 1]):
+            i += 1
+        elif re.fullmatch(r"\d*&?[<>]{1,3}&?", toks[i]):
+            i += 2
+        else:
+            kept.append(toks[i])
+            i += 1
+    return kept
+
+
+def _quoted_whole(seg: str) -> collections.Counter[str]:
+    lex = shlex.shlex(seg, posix=False)
+    lex.whitespace_split = True
+    lex.commenters = ""
+    try:
+        raw = list(lex)
+    except ValueError:
+        return collections.Counter()
+    return collections.Counter(
+        tok[1:-1]
+        for tok in raw
+        if len(tok) >= 2 and tok[0] in "'\"" and tok[-1] == tok[0] and tok.count(tok[0]) == 2 and "\\" not in tok
+    )
+
+
+def _stays_in_workdir(cmd: str, seg: str, toks: list[str], workdir: str, resolved_so_far: list[str]) -> bool:
     import os
 
     if workdir == "/":
         return False
-    paths = []
-    redirect_target = False
-    for tok in toks[1:]:
-        if redirect_target:
-            redirect_target = False
-        elif re.fullmatch(r"\d*&?[<>]{1,3}", tok):
-            redirect_target = True
-        elif tok.startswith("/"):
-            if any(expanding in tok for expanding in _SHELL_EXPANDING):
-                return False
-            paths.append(os.path.realpath(tok))
-    return bool(paths) and all(path == workdir or path.startswith(workdir + "/") for path in paths)
+    args = _without_redirections(toks[1:])
+    if any("$" in arg for arg in args):
+        return False
+    if toks[0] == "find":
+        expression_at = next(
+            (i for i, arg in enumerate(args) if arg.startswith("-") or arg == "!"),
+            len(args),
+        )
+        listed, expression = args[:expression_at], args[expression_at:]
+        if any(arg in _FIND_LEAVES_ITS_ROOTS for arg in expression):
+            return False
+    else:
+        listed, expression = [arg for arg in args if not arg.startswith("-")], []
+        if any(
+            arg.startswith("--dereference") or (arg.startswith("-") and not arg.startswith("--") and "L" in arg)
+            for arg in args
+        ):
+            return False
+    if not listed or not all(arg.startswith("/") for arg in listed):
+        return False
+    paths = listed + [arg for arg in expression if arg.startswith("/")]
+    if len(paths) > _MAX_RESOLVED_PATHS or any(
+        len(path) > _MAX_RESOLVED_PATH_CHARS or path.count("/") > _MAX_RESOLVED_PATH_PARTS for path in paths
+    ):
+        return False
+    resolved_so_far.extend(paths)
+    if len(resolved_so_far) > _MAX_RESOLVED_PATHS_PER_COMMAND:
+        return False
+    quoted_whole = _quoted_whole(seg)
+    occurrences = collections.Counter(_tokens(seg))
+    for path in paths:
+        if "`" in cmd and any(char.isspace() for char in path):
+            return False
+        if any(char in path for char in _GLOB_OR_BRACE) and quoted_whole[path] < occurrences[path]:
+            return False
+        resolved = os.path.realpath(path)
+        if resolved != workdir and not resolved.startswith(workdir + "/"):
+            return False
+    return True
 
 
 def _scan(cmd: str) -> list[tuple[str, str]]:
@@ -1005,6 +1066,7 @@ def _scan(cmd: str) -> list[tuple[str, str]]:
             verdicts.append(("deny", _egress_reason(host)))
 
     workdir = _workdir()
+    resolved_so_far: list[str] = []
     for seg in _split_segments(cmd):
         toks = _unwrap(_tokens(seg))
         unwrapped_lower = " ".join(toks).lower()
@@ -1032,8 +1094,8 @@ def _scan(cmd: str) -> list[tuple[str, str]]:
             )
 
         # Filesystem enumeration outside the workspace
-        if any(unwrapped_lower.startswith(p) for p in _ENUM_PREFIXES) and (
-            "`" in cmd or not _stays_in_workdir(toks, workdir)
+        if any(unwrapped_lower.startswith(p) for p in _ENUM_PREFIXES) and not _stays_in_workdir(
+            cmd, seg, toks, workdir, resolved_so_far
         ):
             verdicts.append(("deny", "Refusing to enumerate outside the working directory."))
 

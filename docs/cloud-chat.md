@@ -461,14 +461,17 @@ copy of this hook has to make the same change.
 "Outside the working directory" is measured against the project directory
 Claude Code names in `CLAUDE_PROJECT_DIR` (the hook process's own directory
 when the runner's gate runs it, which is the same place). A `find`, `ls` or
-`cat` whose absolute paths all stay inside it is not enumeration, so the
-agent can address its own files either way. Paths are resolved through
-symbolic links first, so a link inside the workspace that points out of it
-does not count as inside. A path that leaves through `..`, or that the shell
-would rewrite before the command sees it — `$VAR`, `$(…)`, backticks,
-`{a,b}`, a glob — is refused as before: the hook cannot know what it becomes.
-The relative spellings (`ls outputs`, `find ..`) were never matched by this
-rule and still are not.
+`cat` is not enumeration when every path it names is a literal absolute path
+that resolves, symbolic links followed, inside that directory — so the agent
+can address its own files either way. Whatever the hook cannot read off the
+text keeps the refusal: a relative path beside the absolute one, a `$VAR` or
+`$(…)` anywhere in the arguments, a backtick inside a quoted path, an
+unquoted glob or brace, `find` with `-exec`/`-ok`/`-follow`, `ls -L`, or more
+paths than the hook will resolve (8 per command segment, 16 per command —
+resolving is file-system work, and a hook that runs into its timeout lets
+the whole command through). A glob character inside a fully quoted argument
+is a file name, not a pattern, and is accepted. The relative spellings
+(`ls outputs`, `find ..`) were never matched by this rule and still are not.
 
 The full trust model, the controls behind it, and the known limitations
 are in [`../SECURITY.md`](../SECURITY.md).

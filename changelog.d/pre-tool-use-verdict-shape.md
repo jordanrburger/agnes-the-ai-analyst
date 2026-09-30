@@ -10,10 +10,11 @@
   written as an absolute path.** `find /work/outputs …` or
   `ls /home/<user>/workspace/…` matched the "outside the working directory"
   rule on its string prefix alone. A `find`, `ls` or `cat` now passes when
-  every absolute path in it stays inside the project directory, symbolic
-  links resolved; a path that leaves it through `..`, a second root outside
-  it, or a path the shell would expand (`$VAR`, `$(…)`, backticks, `{a,b}`, a
-  glob) is still refused.
+  every path it names is a literal absolute path that resolves, symbolic links
+  followed, inside the project directory. A path that leaves through `..`, a
+  relative path or a second root beside it, a `$VAR`, a command substitution,
+  an unquoted glob or brace, and `find -exec` / `-follow` or `ls -L` are
+  still refused.
 
 ### Changed
 - **BREAKING** (`kai-agent` chat provider) **Commands the workspace guard
