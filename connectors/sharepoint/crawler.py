@@ -116,7 +116,6 @@ from connectors.sharepoint.drive_paths import (
     drive_relative_path,
     item_rel_path_endpoint,
     item_rel_path_from_body,
-    nested_under,
     scope_kind,
     under_prefix,
 )
@@ -3061,22 +3060,6 @@ async def _drive_targets(transport: GraphTransport, scope: Dict[str, Any]) -> Li
 
 @dataclass(frozen=True)
 class _ExclusionIndex:
-    """One scope's ``excluded_subtrees`` entries, split by the TWO different
-    match rules a ``kind`` demands (2026-08-31 sweep v2 / TCRD-284):
-
-    * ``kind=="folder"`` (or a legacy entry with no ``kind`` at all — the
-      exclusion semantics every entry had before kinds existed) excludes
-      everything AT OR UNDER its path — component-safe prefix, same rule
-      :func:`under_prefix` already applied.
-    * ``kind=="file"`` excludes EXACTLY that one item — matched by
-      drive-relative path AND by its stable id, never as a prefix, so a
-      sibling whose name merely starts with the excluded file's name is
-      never swept up with it (the bug a bare prefix test would have had).
-
-    Empty by default — a scope with nothing excluded, or
-    ``include_excluded_subtrees``, gets one with no members and every match
-    below is trivially false.
-    """
 
     folder_prefixes: Tuple[str, ...] = ()
     file_paths: "frozenset[str]" = frozenset()
@@ -3084,34 +3067,10 @@ class _ExclusionIndex:
 
 
 def _excluded_file(path: str, stable_id: str, index: _ExclusionIndex) -> bool:
-    """Whether one crawled item is a ``kind=="file"`` exclusion — checked by
-    stable id (the entry's own ``item_id``, the identifier this crawler
-    already keys everything on) OR by exact drive-relative path, per the
-    module's matching semantics. Never a prefix test: that is
-    :func:`under_prefix`'s job, reserved for folder-kind entries."""
     return stable_id in index.file_ids or (bool(path) and path in index.file_paths)
 
 
 async def _excluded_path_prefixes(transport: GraphTransport, scope: Dict[str, Any]) -> _ExclusionIndex:
-    """This scope's exclusions, resolved to drive-relative paths and split
-    into folder-prefix vs. file-exact matches (see :class:`_ExclusionIndex`).
-
-    Fast path (TCRD-284): an entry already carrying ``rel_path`` — every
-    entry the sweep has written since the rel-path/kind fields shipped — is
-    used AS-IS, no Graph call. A legacy entry (pre those fields, no
-    ``rel_path``) falls back to resolving its ``item_id`` against Graph
-    exactly as before, and is treated as a folder prefix (it predates
-    ``kind`` too).
-
-    Fail-closed: a legacy entry whose Graph resolution fails raises, and the
-    caller skips the whole scope. Crawling a scope whose exclusions could not
-    be applied would ingest exactly the content an admin excluded.
-
-    A scope carrying ``include_excluded_subtrees`` is exempt — the admin
-    decided that audience may see the content — matching the same override
-    ``app/api/admin_sharepoint.py::confirm_scope`` writes (spec §6.3's
-    ``should_not`` per-subtree override).
-    """
     if scope.get("include_excluded_subtrees"):
         return _ExclusionIndex()
     excluded = scope.get("excluded_subtrees")
@@ -7985,7 +7944,7 @@ def _plan_version(plan: Any) -> int:
 
 
 def _plan_is_current(plan: Any) -> bool:
-    return _plan_version(plan) >= PLAN_FORMAT_VERSION
+    return _plan_version(plan) >= PLAN_FORMAT_VERSION and not (plan or {}).get(PLAN_INVALIDATED_KEY)
 
 
 def _reusable_shard_plan(connection_id: str, scopes: Sequence[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
@@ -8012,7 +7971,7 @@ def _reusable_shard_plan(connection_id: str, scopes: Sequence[Dict[str, Any]]) -
         return None
     if persisted.get("scope_set_hash") != _scope_set_hash(scopes):
         return None
-    if not _plan_is_current(persisted) or persisted.get(PLAN_INVALIDATED_KEY):
+    if not _plan_is_current(persisted):
         return None
     return dict(persisted)
 
@@ -9100,57 +9059,6 @@ async def preview_shard_plan(
     only_scope_ids: Optional[List[str]] = None,
     min_modified_override: Optional[date] = None,
 ) -> Dict[str, Any]:
-    """Read-only preview of the automatic parallel-crawl plan for this
-    connection's site.
-
-    Runs the IDENTICAL two decisions :func:`_plan_or_run_inline` makes
-    before it ever enqueues anything (:func:`connectors.sharepoint.
-    shard_plan.compute_shard_plan`, over the same resolved
-    :func:`_drive_targets` AND the same :func:`_known_folder_counts` cheap
-    signal), so a FRESHLY COMPUTED preview and the plan an actual trigger
-    would build from never disagree. The one deliberate divergence
-    (2026-09-04 finding #65 item 2): this NEVER consults or reuses the
-    connection's persisted plan — a preview answering from a stale cached
-    plan while claiming to show "right now" would defeat its own purpose;
-    an actual trigger reuses it (see :func:`_reusable_shard_plan`) purely
-    for speed, never for correctness. Unlike :func:`_plan_or_run_inline`
-    this never falls back to "inline" on a Graph error — a scope-resolution
-    or Graph failure propagates as
-    :class:`CrawlError`/:class:`SharePointGraphError` for the caller
-    (``app.api.admin_sharepoint``) to translate into its own typed ``502``,
-    rather than a preview that silently looks like a small, healthy site.
-
-    Returns ``{"mode": "inline"|"sharded", "target_docs": int, "signal":
-    str, "shards": [...], "loose_root_files": [...]}``. ``mode ==
-    "inline"`` — with ``shards`` empty — exactly when
-    :func:`_plan_or_run_inline` would also stay inline: the active backend
-    is DuckDB (A3 ratchet), ``extraction.crawler.shard_target_docs`` is
-    ``0``, there is no confirmed scope to plan against, or the connection's
-    summed total stays at or under the target across every scope's every
-    drive. Each sharded entry: ``{"drive_id", "index", "label", "signal",
-    "expected", "targets_count"}`` — ``signal`` (2026-09-04 finding #65
-    item 1 — one of ``"known"``/``"child_count"``/``"search"``/``"none"``)
-    is the WORST (least certain) counting signal behind this shard's own
-    ``expected``, so the UI can say "≈" honestly per shard, not just for
-    the plan as a whole. ``targets_count`` (never the raw ``targets`` list
-    itself — no Graph item ids leave this module) is how many delta units
-    this shard packs. ``loose_root_files`` concatenates every drive's own
-    root-level files no folder-based shard will cover (design §4.1 point 3
-    — the remainder shard still gets them at crawl time; this is preview-
-    only visibility).
-
-    ``min_modified_override`` narrows every document count to this date
-    or later, for THIS preview call only — the exact "what if I backfilled
-    from here" question ``GET …/split-plan?min_modified=`` already answers
-    for the manual planner. ``None`` (the default) resolves the
-    connection's own configured DEFAULT cutoff (:func:`resolve_min_modified`,
-    no ``scope=``) uniformly across every scope in the plan — a scope with
-    its OWN override (TCRD-296 gap #80) is undercounted/overcounted here the
-    same bounded, display-only way :func:`_plan_or_run_inline`'s own shard
-    planning is (see its comment) — the actual triggered run still applies
-    each scope's correct effective filter regardless of what this preview
-    estimated.
-    """
     target_docs = _shard_target_docs()
 
     from src.repositories import use_pg

@@ -3390,20 +3390,6 @@ class TestExtractionTriggerShardRerun:
         assert (row["config"].get("extraction") or {}).get("stop_requested_at") == stamp
 
     def test_409_stale_shard_plan_when_the_persisted_plan_predates_the_fix(self, seeded_app, monkeypatch):
-        """A named re-run must apply the SAME staleness rule an ordinary
-        trigger does (`_reusable_shard_plan`), or it becomes the one door
-        left open onto a pre-fix plan: shard 2 here is a FOLDER scope's
-        remainder still pointing at the drive root, so running it by index
-        would crawl the whole drive instead of that folder's leftovers.
-
-        The scope id carries the kind structurally (`drive_paths.scope_kind`): "f!..."
-        has no comma and no "b!" prefix, so it is a folder — unlike the
-        "b!drive1" used by the sibling tests, whose remainder legitimately
-        has `root_item_id=None` too and must keep working. That negative
-        control is not repeated here: `test_named_shards_are_enqueued_as_a
-        _fresh_parent_run` below re-runs exactly such a drive-scope
-        remainder by index, so a guard that over-matched would fail it.
-        """
         monkeypatch.setattr("app.instance_config.get_value", _config_get_value(_ENABLED_EXTRACTION_CONFIG))
         self._idle_running_repo(monkeypatch)
         c = seeded_app["client"]

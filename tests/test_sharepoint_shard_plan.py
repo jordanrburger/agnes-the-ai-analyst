@@ -154,11 +154,6 @@ class TestPlanShardsFolderScopeRemainder:
         assert remainder["targets"] == [
             {"drive_id": "drv1", "root_item_id": "folder1", "state_key": "drv1:folder1", "path": "HR", "signal": "none"}
         ]
-        # exclude_prefixes must be FULL drive-relative paths (joined with
-        # root_path) — a bare "A"/"B" would never match the drive-relative
-        # path `drive_relative_path` computes for an item under "HR" at
-        # crawl time, and the remainder would silently re-walk its own
-        # already-packed siblings.
         assert remainder["exclude_prefixes"] == ["HR/A", "HR/B"]
 
     def test_packed_targets_also_carry_the_full_drive_relative_path(self):

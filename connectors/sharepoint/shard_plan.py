@@ -127,16 +127,6 @@ def _state_key(drive_id: str, root_item_id: Optional[str]) -> str:
 
 
 def _join_path(prefix: str, name: str) -> str:
-    """``prefix`` (a target's own drive-relative root path — ``""`` for a
-    whole-drive target) joined onto ``name`` (a path already computed
-    relative to THAT root). This is what makes a FOLDER-scoped target's
-    ``exclude_prefixes`` land as the SAME full drive-relative path
-    ``connectors.sharepoint.drive_paths.drive_relative_path`` computes for the
-    same item at crawl time — without it, a folder scope's own packed
-    child names (e.g. ``"Contracts"``) would never match the drive-relative
-    paths (``"HR/Contracts/..."``) the remainder's item-level exclusion
-    check actually sees, and the remainder would silently re-walk its own
-    already-packed siblings on every first enumeration."""
     return f"{prefix}/{name}" if prefix else name
 
 
