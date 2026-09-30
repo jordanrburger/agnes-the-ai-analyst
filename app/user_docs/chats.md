@@ -15,11 +15,16 @@ A few things on the new-chat page are worth knowing:
 
 - **Starter questions.** Under the message box you will often see suggested
   questions based on what you have access to. Click one to use it.
-- **Discussing an artifact.** A conversation opened from an artifact says
-  what it is about ("Discussing: …"), and if the artifact's Editor wrote
-  suggested questions they appear as chips there while the conversation is
-  empty. Clicking one fills the question into the message box for you to
-  edit and send — nothing is sent on its own — and the chips go away once
+- **Discussing an artifact.** **Ask {{ brand }}** and **Discuss in
+  {{ brand }}** on an artifact open its one conversation here, with the
+  document docked beside it (**Show beside chat** brings it back, or shows
+  another artifact you can read; see [Artifacts](/documentation/artifacts)).
+  Every write in it asks for your approval; it closes when the artifact's
+  chat is turned off or its pinned agent changes, and **New conversation**
+  starts over. It says what it is about ("Discussing: …"), and if the
+  artifact's Editor wrote suggested questions they appear as chips there
+  while the conversation is empty. Clicking one fills the question into the
+  message box for you to edit and send — nothing is sent on its own — and the chips go away once
   the conversation has its first message. See
   [Artifacts](/documentation/artifacts#suggested-questions).
 - **Choosing an agent.** If your instance has agents turned on and you can

@@ -242,3 +242,35 @@ console.log(JSON.stringify({ queries: last().queries, omitted: last().queries_om
 """
     )
     assert out["queries"] == [f"q{i}" for i in range(10)] and out["omitted"] == 3
+
+
+def _locate_loose() -> str:
+    src = HELPER.read_text()
+    start = src.index("  function locateLoose(text, needle) {")
+    end = src.index('  document.addEventListener("mouseup"')
+    return src[start:end]
+
+
+def _node_plain(script: str) -> dict:
+    node = shutil.which("node")
+    if not node:
+        pytest.skip("node not available")
+    out = subprocess.run([node, "-"], input=script, capture_output=True, text=True, check=False)
+    assert out.returncode == 0, out.stderr
+    return json.loads(out.stdout.strip().splitlines()[-1])
+
+
+def test_the_helper_locates_a_cell_selection_ignoring_whitespace():
+    out = _node_plain(
+        _locate_loose()
+        + r"""
+const flat = "RegionRevenueUS1,200EU800Total: 2,000";
+const hit = locateLoose(flat, "US\t1,200\nEU\t800\n");
+const miss = locateLoose(flat, "nowhere");
+const blank = locateLoose(flat, " \n\t");
+console.log(JSON.stringify({ hit, sliced: hit && flat.slice(hit.start, hit.end), prefix: hit && flat.slice(Math.max(0, hit.start - 5), hit.start), miss, blank }));
+"""
+    )
+    assert out["sliced"] == "US1,200EU800"
+    assert out["prefix"] == "venue"
+    assert out["miss"] is None and out["blank"] is None
