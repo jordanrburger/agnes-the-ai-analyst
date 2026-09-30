@@ -6,12 +6,19 @@
   nothing. The verdict is now nested under `hookSpecificOutput`, and a call
   the hook has no opinion on gets `{}` instead of `allow` — a PreToolUse
   `allow` would skip the permission prompt the call would otherwise raise.
+- **The workspace guard no longer refuses a listing of the working directory
+  written as an absolute path.** `find /work/outputs …` or
+  `ls /home/<user>/workspace/…` matched the "outside the working directory"
+  rule on its string prefix alone. A `find`, `ls` or `cat` now passes when
+  every absolute path in it stays inside the project directory; a path that
+  leaves it through `..`, a second root outside it, or a path the shell would
+  expand (`$VAR`, `{a,b}`) is still refused.
 
 ### Changed
 - **BREAKING** (`kai-agent` chat provider) **Commands the workspace guard
   refuses stop running, and commands it flags raise a permission request.**
   Refused: environment dumps (`env`, `printenv`), listing outside the working
-  directory (`find /…`, `ls /etc`, `ls /home…`, `cat /etc/…`, `cat /proc/…`),
+  directory (`find /…`, `ls /etc`, `ls /home/…`, `cat /etc/…`, `cat /proc/…`),
   any command whose text names an `http(s)://` host outside the guard's
   allowlist, and deletes under `workspace/snapshots/` or `workspace/scripts/`.
   Asked first: `rm -rf`, force pushes, `DROP`/`TRUNCATE` and piping a download

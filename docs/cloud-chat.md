@@ -458,6 +458,13 @@ permission question for the call, so it would switch off the prompt that
 call would otherwise have raised. An operator template that carries its own
 copy of this hook has to make the same change.
 
+"Outside the working directory" is measured against the project directory
+Claude Code names in `CLAUDE_PROJECT_DIR` (the hook process's own directory
+when the runner's gate runs it, which is the same place). A `find`, `ls` or
+`cat` whose absolute paths all stay inside it is not enumeration, so the
+agent can address its own files either way; a path that leaves through `..`
+or that the shell would expand (`$VAR`, `{a,b}`) is refused as before.
+
 The full trust model, the controls behind it, and the known limitations
 are in [`../SECURITY.md`](../SECURITY.md).
 

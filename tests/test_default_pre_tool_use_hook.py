@@ -1,4 +1,5 @@
 import json
+import os
 import subprocess
 import sys
 from pathlib import Path
@@ -8,13 +9,18 @@ import pytest
 HOOK = Path("app/initial_workspace_default/.claude/hooks/pre_tool_use.py")
 
 
-def _stdout(raw_stdin: str) -> tuple[int, dict]:
+def _stdout(raw_stdin: str, *, project_dir: str | None = None, cwd: str | None = None) -> tuple[int, dict]:
+    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_PROJECT_DIR"}
+    if project_dir is not None:
+        env["CLAUDE_PROJECT_DIR"] = project_dir
     proc = subprocess.run(
-        [sys.executable, str(HOOK)],
+        [sys.executable, str(HOOK.resolve())],
         input=raw_stdin,
         capture_output=True,
         text=True,
         timeout=5,
+        env=env,
+        cwd=cwd,
     )
     return proc.returncode, json.loads(proc.stdout)
 
@@ -66,6 +72,69 @@ def test_a_call_the_hook_has_no_opinion_on_gets_no_verdict_at_all(raw_stdin):
     rc, out = _stdout(raw_stdin)
     assert rc == 0
     assert out == {}
+
+
+_ENGINE_WORKDIR = "/home/kai/workspace"
+_ENUMERATION_REFUSAL = "Refusing to enumerate outside the working directory."
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ls /home/kai/workspace",
+        "ls /home/kai/workspace/outputs",
+        "find /home/kai/workspace -name '*.csv'",
+        "find /home/kai/workspace/outputs -type f 2>/dev/null",
+        "find /home/kai/workspace -name '*.csv' | head -5",
+        "sudo find /home/kai/workspace/outputs/../data -name '*.parquet'",
+        "ls /home/kai/workspace/outputs/*.csv",
+        "find /home/kai/workspace -name '*.tmp' -exec rm {} +",
+    ],
+)
+def test_listing_the_working_directory_by_absolute_path_is_not_enumeration(command):
+    rc, out = _stdout(_bash(command), project_dir=_ENGINE_WORKDIR)
+    assert rc == 0
+    assert out == {}
+
+
+@pytest.mark.parametrize(
+    "command",
+    [
+        "ls /home/kai",
+        "ls /home/kai/workspace-other",
+        "ls /home/kai/workspace/../.ssh",
+        "ls /home/kai/workspace /home/other",
+        "find / -name '*.pem'",
+        "find /home/kai/workspace/../.. -name id_rsa",
+        "find /home/kai/workspace /etc -name passwd",
+        "find /home/kai/workspace -newer /etc/passwd",
+        "find //home/kai/workspace -name x",
+        "find /home/kai/workspace/{a,../../etc} -name passwd",
+        "ls /home/kai/workspace/$TARGET",
+        "find /home/kai/workspace -exec cat /etc/shadow ;",
+        "ls /etc",
+        "cat /etc/passwd",
+        "cat /proc/cpuinfo",
+    ],
+)
+def test_listing_outside_the_working_directory_is_still_refused(command):
+    rc, out = _stdout(_bash(command), project_dir=_ENGINE_WORKDIR)
+    assert rc == 0
+    assert out["hookSpecificOutput"]["permissionDecision"] == "deny", command
+    assert out["hookSpecificOutput"]["permissionDecisionReason"] == _ENUMERATION_REFUSAL
+
+
+def test_a_working_directory_at_the_filesystem_root_exempts_nothing():
+    rc, out = _stdout(_bash("find / -name '*.pem'"), project_dir="/")
+    assert out["hookSpecificOutput"]["permissionDecisionReason"] == _ENUMERATION_REFUSAL
+
+
+def test_the_process_directory_is_the_working_directory_when_claude_code_names_none(tmp_path):
+    workdir = os.path.realpath(tmp_path)
+    rc, inside = _stdout(_bash(f"find {workdir}/outputs -type f"), cwd=workdir)
+    assert inside == {}
+    rc, outside = _stdout(_bash(f"find {os.path.dirname(workdir)} -type f"), cwd=workdir)
+    assert outside["hookSpecificOutput"]["permissionDecisionReason"] == _ENUMERATION_REFUSAL
 
 
 def test_refuses_rm_against_snapshots():

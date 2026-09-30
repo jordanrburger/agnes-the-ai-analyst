@@ -905,6 +905,31 @@ def _bare_hosts(toks: list[str]) -> list[str]:
 _MAX_SCAN_CHARS = 100_000
 
 
+def _workdir() -> str:
+    import os
+
+    return os.path.normpath(os.environ.get("CLAUDE_PROJECT_DIR") or os.getcwd())
+
+
+def _stays_in_workdir(toks: list[str], workdir: str) -> bool:
+    import os
+
+    if workdir == "/":
+        return False
+    paths = []
+    redirect_target = False
+    for tok in toks[1:]:
+        if redirect_target:
+            redirect_target = False
+        elif re.fullmatch(r"\d*&?[<>]{1,3}", tok):
+            redirect_target = True
+        elif tok.startswith("/"):
+            if any(expanding in tok for expanding in "${}"):
+                return False
+            paths.append(os.path.normpath(tok))
+    return bool(paths) and all(path == workdir or path.startswith(workdir + "/") for path in paths)
+
+
 def _scan(cmd: str) -> list[tuple[str, str]]:
     """Collect every (decision, reason) the command trips, across segments."""
     verdicts: list[tuple[str, str]] = []
@@ -976,6 +1001,7 @@ def _scan(cmd: str) -> list[tuple[str, str]]:
         if host not in ALLOWED_HOSTS:
             verdicts.append(("deny", _egress_reason(host)))
 
+    workdir = _workdir()
     for seg in _split_segments(cmd):
         toks = _unwrap(_tokens(seg))
         unwrapped_lower = " ".join(toks).lower()
@@ -1003,7 +1029,7 @@ def _scan(cmd: str) -> list[tuple[str, str]]:
             )
 
         # Filesystem enumeration outside the workspace
-        if any(unwrapped_lower.startswith(p) for p in _ENUM_PREFIXES):
+        if any(unwrapped_lower.startswith(p) for p in _ENUM_PREFIXES) and not _stays_in_workdir(toks, workdir):
             verdicts.append(("deny", "Refusing to enumerate outside the working directory."))
 
         # Floor: irreversible destruction
