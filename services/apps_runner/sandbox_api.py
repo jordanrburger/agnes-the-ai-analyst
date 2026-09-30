@@ -88,10 +88,12 @@ _STREAM_QUEUE_MAX = 1024
 #: the container's *next* start. The exit watcher polls the container this
 #: often, and once it is stopped waits for the reader to go quiet for
 #: ``_EXIT_DRAIN_IDLE_SECONDS`` (bounded by ``_EXIT_DRAIN_MAX_SECONDS``) so the
-#: replayed output is delivered before the socket is shut down.
+#: replayed output is delivered before the socket is shut down. A reader
+#: blocked on a full queue (a slow consumer) counts as busy, not idle, and the
+#: wait needs no hard cap: a stopped container's replay is finite and a
+#: dropped client sets ``stop``.
 _EXIT_POLL_SECONDS = 5.0
 _EXIT_DRAIN_IDLE_SECONDS = 1.0
-_EXIT_DRAIN_MAX_SECONDS = 10.0
 
 
 def _api():
@@ -570,6 +572,8 @@ async def sandbox_stream(
                 if stop.is_set():
                     fut.cancel()
                     return False
+                # Blocked on a full queue = frames pending delivery, i.e. busy.
+                last_frame[0] = time.monotonic()
             except Exception:
                 return False
 
@@ -594,6 +598,7 @@ async def sandbox_stream(
                 last_frame[0] = time.monotonic()
                 if not _enqueue(line):
                     return
+                last_frame[0] = time.monotonic()
         except Exception:  # noqa: BLE001, S110 — container gone / daemon blip ends the stream
             pass
         finally:
@@ -618,10 +623,8 @@ async def sandbox_stream(
                 stop.wait(_EXIT_POLL_SECONDS)
                 continue
             detected = time.monotonic()
-            deadline = detected + _EXIT_DRAIN_MAX_SECONDS
             while not stop.is_set():
-                now = time.monotonic()
-                if now >= deadline or now - max(last_frame[0], detected) >= _EXIT_DRAIN_IDLE_SECONDS:
+                if time.monotonic() - max(last_frame[0], detected) >= _EXIT_DRAIN_IDLE_SECONDS:
                     break
                 stop.wait(0.1)
             if not stop.is_set():

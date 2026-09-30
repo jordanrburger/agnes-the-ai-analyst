@@ -514,7 +514,6 @@ def test_stream_ends_when_the_container_had_already_exited(client, monkeypatch):
 
     monkeypatch.setattr(sandbox_api, "_EXIT_POLL_SECONDS", 0.05)
     monkeypatch.setattr(sandbox_api, "_EXIT_DRAIN_IDLE_SECONDS", 0.2)
-    monkeypatch.setattr(sandbox_api, "_EXIT_DRAIN_MAX_SECONDS", 2.0)
     c, fake, tmp = client
     _up(c, tmp)
     cont = fake.by_name[NAME]
@@ -535,6 +534,51 @@ def test_stream_ends_when_the_container_had_already_exited(client, monkeypatch):
 
 
 @pytest.mark.timeout(20)
+def test_stream_waits_out_a_slow_replay_of_a_stopped_container(client, monkeypatch):
+    """The replay of a stopped container's logs can trickle in. The watcher
+    must close the attach only once the reader has been quiet for the idle
+    window, never between two frames that arrive closer together than that."""
+    import socket as socketlib
+    import threading
+    import time
+    from types import SimpleNamespace
+
+    from services.apps_runner import sandbox_api
+
+    monkeypatch.setattr(sandbox_api, "_EXIT_POLL_SECONDS", 0.05)
+    monkeypatch.setattr(sandbox_api, "_EXIT_DRAIN_IDLE_SECONDS", 0.4)
+    c, fake, tmp = client
+    _up(c, tmp)
+    cont = fake.by_name[NAME]
+    cont.status = "exited"
+
+    writer, reader = socketlib.socketpair()
+    fp = reader.makefile("rb")
+    sio = fp.raw
+    sio._response = SimpleNamespace(raw=SimpleNamespace(_fp=SimpleNamespace(fp=fp)), close=fp.close)
+    cont.attach_socket = lambda params=None: sio
+
+    def _trickle():
+        for i in range(4):
+            time.sleep(0.2)  # shorter than the idle window
+            writer.sendall(_mux(1, f"line{i}\n".encode()))
+
+    t = threading.Thread(target=_trickle)
+    t.start()
+    try:
+        r = c.get(
+            f"/sandboxes/{NAME}/stream",
+            headers={"X-Runner-Token": "rrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrrr"},
+            params={"replay": "true"},
+        )
+    finally:
+        t.join()
+        writer.close()
+    frames = [base64.b64decode(json.loads(line)["data"]) for line in r.text.splitlines() if line.strip()]
+    assert frames == [f"line{i}\n".encode() for i in range(4)]
+
+
+@pytest.mark.timeout(20)
 def test_stream_ends_when_the_container_exits_mid_stream(client, monkeypatch):
     """The watcher runs for the life of the stream, so a container that dies
     AFTER a successful attach (the check → attach race) ends it too."""
@@ -542,7 +586,6 @@ def test_stream_ends_when_the_container_exits_mid_stream(client, monkeypatch):
 
     monkeypatch.setattr(sandbox_api, "_EXIT_POLL_SECONDS", 0.05)
     monkeypatch.setattr(sandbox_api, "_EXIT_DRAIN_IDLE_SECONDS", 0.2)
-    monkeypatch.setattr(sandbox_api, "_EXIT_DRAIN_MAX_SECONDS", 2.0)
     c, fake, tmp = client
     _up(c, tmp)
     cont = fake.by_name[NAME]
