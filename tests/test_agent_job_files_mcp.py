@@ -16,6 +16,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import uuid
+from types import SimpleNamespace
 
 import httpx
 import pytest
@@ -49,6 +50,10 @@ def env(tmp_path, monkeypatch, shared_app):
 
     agent_id = str(uuid.uuid4())
     agents_repo().create(id=agent_id, owner_user_id="owner1", name="Support Bot", slug="support-bot")
+
+    # app/chat/config.py's provider default is "kai-agent", not "docker" —
+    # these tests exercise the host-walk + harvested-fallback download path.
+    shared_app.state.chat_config = SimpleNamespace(provider="docker")
 
     app = shared_app
     _RealAsyncClient = httpx.AsyncClient
@@ -181,6 +186,7 @@ def test_download_small_file_returns_inline_base64(env, monkeypatch):
 def test_download_large_file_returns_download_url_not_inline(env, monkeypatch):
     from app.api.mcp.foundation_tools import _MCP_INLINE_MAX_BYTES
 
+    monkeypatch.setenv("AGNES_BASE_URL", "https://agnes.example.com")
     job_id = _enqueue_and_complete_job(env)
     store = FakeObjectStore()
     key = "agent-artifacts/s1/big.bin"
@@ -205,10 +211,46 @@ def test_download_large_file_returns_download_url_not_inline(env, monkeypatch):
     assert body["name"] == "big.bin"
     assert body["size_bytes"] == len(content)
     assert "content_base64" not in body
-    assert body["download_url"].endswith(f"/api/v1/jobs/{job_id}/files/download?path=outputs%2Fbig.bin")
+    assert body["download_url"] == (
+        f"https://agnes.example.com/api/v1/jobs/{job_id}/files/download?path=outputs%2Fbig.bin"
+    )
     # No secret rides in the URL query string.
     assert "token" not in body["download_url"].lower()
     assert "authorization" not in body["download_url"].lower()
+
+
+def test_download_large_file_with_no_pinned_url_returns_null_not_localhost(env, monkeypatch):
+    """Without AGNES_BASE_URL/SERVER_URL pinned, a remote Desktop/MCP client
+    could never reach a http://localhost:8000 download_url — an honest
+    null + note beats a link that looks valid and always fails (Devin
+    Review on #3082)."""
+    from app.api.mcp.foundation_tools import _MCP_INLINE_MAX_BYTES
+
+    monkeypatch.delenv("AGNES_BASE_URL", raising=False)
+    monkeypatch.delenv("SERVER_URL", raising=False)
+    job_id = _enqueue_and_complete_job(env)
+    store = FakeObjectStore()
+    key = "agent-artifacts/s1/big.bin"
+    content = b"x" * (_MCP_INLINE_MAX_BYTES + 1024)
+    store.put_bytes(key, content, "abc")
+    import app.api.chat_session_files as csf
+
+    monkeypatch.setattr(csf, "object_store", lambda: store)
+    _seed_harvested(
+        "s1",
+        env["agent_id"],
+        filename="big.bin",
+        object_key=key,
+        size_bytes=len(content),
+        content_type="application/octet-stream",
+    )
+
+    body = env["call_tool"](
+        "agent_job_file_download", as_token=env["owner_token"], job_id=job_id, path="outputs/big.bin"
+    )
+    assert body["inline"] is False
+    assert body["download_url"] is None
+    assert "public url" in body["note"].lower()
 
 
 def test_download_unknown_job_returns_404(env):

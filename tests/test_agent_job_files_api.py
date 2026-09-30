@@ -64,6 +64,12 @@ def env(tmp_path, monkeypatch, shared_app):
     other_agent_id = str(uuid.uuid4())
     agents_repo().create(id=other_agent_id, owner_user_id="owner1", name="Other Agent", slug="other-agent")
 
+    # app/chat/config.py's provider default is "kai-agent", not "docker";
+    # most tests below exercise the host-walk + harvested-fallback path,
+    # which only the engine tests near the bottom deliberately opt out of
+    # by overriding this again (see _KAI_CONFIG).
+    shared_app.state.chat_config = SimpleNamespace(provider="docker")
+
     return {
         "client": TestClient(shared_app),
         "owner_token": create_access_token("owner1", "owner@test.com"),
