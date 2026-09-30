@@ -527,6 +527,9 @@ export function ExclusiveFacetFilter({
           className="fbar-exclusive__opt"
           aria-controls={controls}
           disabled={o.disabled}
+          onFocus={() => {
+            if (o.value !== current) onChange(o.value)
+          }}
         >
           {o.label}
           {o.count !== undefined && <span className="fbar-exclusive__count">{o.count}</span>}

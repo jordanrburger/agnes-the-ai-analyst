@@ -456,7 +456,6 @@ describe('ExclusiveFacetFilter — an option whose value is empty', () => {
 
 it('keeps every option distinct whatever string its value is', async () => {
   const user = userEvent.setup()
-  const onChange = vi.fn()
   const facet: ExclusiveFacet = {
     key: 'k',
     label: 'K',
@@ -467,10 +466,67 @@ it('keeps every option distinct whatever string its value is', async () => {
     ],
     defaultValue: '',
   }
-  render(<ExclusiveFacetFilter facet={facet} value="" onChange={onChange} />)
+  function Harness() {
+    const [value, setValue] = useState('')
+    return (
+      <>
+        <ExclusiveFacetFilter facet={facet} value={value} onChange={setValue} />
+        <output data-testid="value">{JSON.stringify(value)}</output>
+      </>
+    )
+  }
+  render(<Harness />)
+  const checked = () =>
+    screen
+      .getAllByRole('radio')
+      .filter((r) => r.getAttribute('aria-checked') === 'true')
+      .map((r) => r.textContent)
   await user.click(screen.getByRole('radio', { name: 'Other' }))
-  expect(onChange).toHaveBeenLastCalledWith('\u0000empty')
+  expect(screen.getByTestId('value')).toHaveTextContent(JSON.stringify('\u0000empty'))
+  expect(checked()).toEqual(['Other'])
   await user.click(screen.getByRole('radio', { name: 'Zero' }))
-  expect(onChange).toHaveBeenLastCalledWith('0')
-  expect(screen.getByRole('radio', { name: 'All' })).toHaveAttribute('aria-checked', 'true')
+  expect(screen.getByTestId('value')).toHaveTextContent('"0"')
+  expect(checked()).toEqual(['Zero'])
+})
+
+describe('ExclusiveFacetFilter — keyboard', () => {
+  const facet: ExclusiveFacet = {
+    key: 'status',
+    label: 'Status',
+    options: [
+      { value: 'open', label: 'Open' },
+      { value: 'resolved', label: 'Resolved' },
+      { value: 'all', label: 'All' },
+    ],
+    defaultValue: 'open',
+  }
+  function Harness({ variant }: { variant?: 'segmented' | 'cards' }) {
+    const [value, setValue] = useState('open')
+    return (
+      <>
+        <ExclusiveFacetFilter facet={facet} value={value} onChange={setValue} variant={variant} />
+        <output data-testid="value">{value}</output>
+      </>
+    )
+  }
+
+  it('segmented: arrow keys select the option they move to, wrapping at the ends', async () => {
+    const user = userEvent.setup()
+    render(<Harness />)
+    await user.tab()
+    expect(screen.getByRole('radio', { name: 'Open' })).toHaveFocus()
+    await user.keyboard('{ArrowRight}')
+    expect(screen.getByTestId('value')).toHaveTextContent('resolved')
+    expect(screen.getByRole('radio', { name: 'Resolved' })).toHaveAttribute('aria-checked', 'true')
+    await user.keyboard('{ArrowLeft}{ArrowLeft}')
+    expect(screen.getByTestId('value')).toHaveTextContent('all')
+  })
+
+  it('cards: arrow keys only move focus', async () => {
+    const user = userEvent.setup()
+    render(<Harness variant="cards" />)
+    await user.tab()
+    await user.keyboard('{ArrowRight}')
+    expect(screen.getByTestId('value')).toHaveTextContent('open')
+  })
 })
