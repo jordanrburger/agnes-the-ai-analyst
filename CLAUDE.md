@@ -1040,7 +1040,7 @@ state machine in `src/db_state_machine.py` already reserves the enum value.
 ### New configuration values and secrets — runtime-resolved, no restart
 
 Configuration today is spread over seven layers with five precedence levels
-and three exceptions — see
+and four exceptions — see
 [`docs/planning/configuration-surface-map.md`](docs/planning/configuration-surface-map.md)
 for the map and its findings. The target is one registry-driven store
 ([proposal](docs/superpowers/specs/2026-09-21-single-source-config-design.md)),

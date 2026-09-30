@@ -4039,6 +4039,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/admin/jira-secrets": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List Jira Secrets */
+        get: operations["list_jira_secrets_api_admin_jira_secrets_get"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/admin/jira-secrets/{name}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /** Set Jira Secret */
+        put: operations["set_jira_secret_api_admin_jira_secrets__name__put"];
+        post?: never;
+        /** Delete Jira Secret */
+        delete: operations["delete_jira_secret_api_admin_jira_secrets__name__delete"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/admin/keboola/test-connection": {
         parameters: {
             query?: never;
@@ -6345,7 +6380,7 @@ export interface paths {
          *     Cadence: every 45 min by default (SCHEDULER_JIRA_SLA_POLL_INTERVAL) —
          *     long enough that a serial pass over every open ticket finishes before
          *     the next one is due; see the DEFAULTS comment in services/scheduler.
-         *     Skipped gracefully when JIRA_SLA_* env vars aren't set.
+         *     Skipped gracefully when Jira is not configured.
          */
         post: operations["run_jira_sla_poll_api_admin_run_jira_sla_poll_post"];
         delete?: never;
@@ -31100,6 +31135,36 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /** JiraSecretBody */
+        JiraSecretBody: {
+            /** Value */
+            value: string;
+        };
+        /** JiraSecretStatus */
+        JiraSecretStatus: {
+            /** Has Value */
+            has_value: boolean;
+            /** Name */
+            name: string;
+            /** Source */
+            source: string;
+            /** Usable */
+            usable: boolean;
+        };
+        /** JiraSecretsStatus */
+        JiraSecretsStatus: {
+            /** Secrets */
+            secrets: components["schemas"]["JiraSecretStatus"][];
+            /** Settings */
+            settings: components["schemas"]["JiraSettingStatus"][];
+        };
+        /** JiraSettingStatus */
+        JiraSettingStatus: {
+            /** Name */
+            name: string;
+            /** Source */
+            source: string;
+        };
         /**
          * JourneyUpdateBody
          * @description Partial update — every field optional; only the ones present change.
@@ -42840,6 +42905,145 @@ export interface operations {
                 content: {
                     "application/json": unknown;
                 };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    list_jira_secrets_api_admin_jira_secrets_get: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JiraSecretsStatus"];
+                };
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    set_jira_secret_api_admin_jira_secrets__name__put: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["JiraSecretBody"];
+            };
+        };
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Not authenticated */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Insufficient permissions */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Validation Error */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["HTTPValidationError"];
+                };
+            };
+        };
+    };
+    delete_jira_secret_api_admin_jira_secrets__name__delete: {
+        parameters: {
+            query?: never;
+            header?: {
+                authorization?: string | null;
+            };
+            path: {
+                name: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Successful Response */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not authenticated */
             401: {

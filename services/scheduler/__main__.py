@@ -231,7 +231,7 @@ _DEFAULTS = {
     "SCHEDULER_USAGE_PRUNE_INTERVAL": 86400,
     # Jira self-healing pair (parity with the legacy Data Broker
     # jira-sla-poll.timer / jira-consistency.timer). Both endpoints
-    # short-circuit when JIRA_* env vars are unset, so customers without
+    # short-circuit when Jira is not configured, so customers without
     # Jira ingest pay no cost for these jobs running on the default schedule.
     #
     # Consistency still matches its systemd unit (30min); the SLA poll
@@ -1199,8 +1199,8 @@ def build_jobs() -> list[JobRow | EnqueueJobRow]:
         ("usage-prune", _seconds_to_schedule(usageprune), "/api/admin/telemetry/prune", "POST", 60),
         # Jira self-healing pair (parity with the legacy Data Broker
         # ``jira-sla-poll.timer`` and ``jira-consistency.timer`` systemd
-        # units). Both endpoints short-circuit when the JIRA_* env vars
-        # are not set, so a customer without Jira ingest pays nothing
+        # units). Both endpoints short-circuit when Jira is not
+        # configured, so a customer without Jira ingest pays nothing
         # for these scheduler entries.
         #
         # poll-sla: refreshes elapsed_millis + status on open tickets

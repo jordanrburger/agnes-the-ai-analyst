@@ -31,6 +31,7 @@ from app.switches import SWITCHES
 from app.utils import resolve_local_parquet_glob
 from connectors.bigquery.access import BqAccess, get_bq_access
 from connectors.databricks.client import validate_workspace_host
+from connectors.jira import config as jira_config
 from connectors.snowflake.settings import (
     SF_PRIVATE_KEY_ENV,
     SF_PRIVATE_KEY_PASSPHRASE_ENV,
@@ -928,6 +929,9 @@ _SUPPORT_SECRET_KEYS = frozenset({"intake_secret", "push_secret"})
 #: never honored.
 _SUPPORT_RETRY_INTERVAL_MIN = support_config.RETRY_INTERVAL_STEP_SECONDS
 
+_JIRA_SETTING_KEYS = frozenset(jira_config.SETTING_ENV_NAMES)
+_JIRA_SECRET_KEYS = frozenset(jira_config.SECRET_NAMES)
+
 
 #: The only `artifacts` leaves this editor writes: the model the security check
 #: for per-reader live data uses. The rest of the section is startup-owned —
@@ -1340,6 +1344,35 @@ def _validate_support_section(sections: dict[str, dict[str, Any]]) -> None:
                 f"scheduler runs on whole minutes, got {interval!r}"
             ),
         )
+
+
+def _validate_jira_section(sections: dict[str, dict[str, Any]]) -> None:
+    patch = sections.get("jira")
+    if not isinstance(patch, dict):
+        return
+    secrets = sorted(
+        k for k in patch if k in _JIRA_SECRET_KEYS and not (patch[k] is None or str(patch[k]).strip() == "")
+    )
+    if secrets:
+        raise HTTPException(
+            status_code=422,
+            detail=(
+                f"jira.{secrets[0]} is not stored in instance.yaml. Store it in the vault "
+                "(PUT /api/admin/jira-secrets/{name}, `agnes admin jira-secret set`)."
+            ),
+        )
+    unknown = sorted(k for k in patch if k not in _JIRA_SETTING_KEYS | _JIRA_SECRET_KEYS)
+    if unknown:
+        raise HTTPException(
+            status_code=422,
+            detail=f"unknown jira key(s): {', '.join(unknown)}. Editable: {', '.join(sorted(_JIRA_SETTING_KEYS))}",
+        )
+
+
+def _resolve_jira_defaults(fields: dict[str, Any]) -> None:
+    jira = fields["jira"]
+    for key in _JIRA_SETTING_KEYS:
+        jira[key]["default"] = jira_config.setting(key)
 
 
 def _resolve_support_defaults(fields: dict[str, Any]) -> None:
@@ -1917,6 +1950,7 @@ _STATIC_EDITABLE_SECTIONS: tuple[str, ...] = (
     # secrets are never written here: `_validate_support_section` refuses
     # them and they live in the vault (`/api/admin/support-secrets`).
     "support",
+    "jira",
     # `retention` carries the opt-in retention-sweep windows
     # (`retention.<trail>_days`, `src/audit_retention.py`). Only
     # `web_journeys_days` is declared in `_KNOWN_FIELDS` (so the panel
@@ -2136,6 +2170,7 @@ _SECTION_BASELINE_EFFECT: dict[str, str] = {
     "extraction": "live",  # schedule/timeout_s (and the crawler/anonymization keys) are read per call; the on/off state lives on the `sharepoint` switch
     "artifacts": "live",  # its editable leaves, code_review.model (read per review job via review_config() -> artifacts_config() -> get_value()), status_bars.* (read per reader-host request in _status_tail), expiry_reminders.* (read per call via artifacts_config() in ArtifactsService.effective_reminder_days) and usage_telemetry.* (read per send in src/artifacts/usage_telemetry.py's _resolve_send_target()) and chat.enabled (read per call via app/instance_config.py's artifact_chat_enabled()), apply without a restart; _validate_artifacts_section refuses every restart-bound key (enabled/host/object_store)
     "observability": "live",  # its one editable leaf, otlp.endpoint, is read per span and per export batch (src/observability/otel.py::configured_endpoint -> get_value), and the exporter rebuilds itself when it changed
+    "jira": "live",
     "retention": "live",  # every get_*_retention_days() reader (app/instance_config.py) is a thin get_value() wrapper called fresh by the daily retention-prune sweep and by POST /api/admin/run-retention-prune's on-demand path; no window is cached past a save
     # --- restart: something under the section is built once at boot and
     # never rebuilt from a later save.
@@ -2579,6 +2614,50 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                 "The retry job is registered when the scheduler starts, so a change here, or "
                 "turning the mirror on for the first time, is retried on the new footing only "
                 "after a scheduler restart. Overridden by AGNES_SUPPORT_RETRY_INTERVAL."
+            ),
+        },
+    },
+    "jira": {
+        "domain": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Atlassian site host, e.g. your-org.atlassian.net. The API token and the webhook "
+                "secret are vault secrets (`agnes admin jira-secret set`), never fields here. "
+                "Falls back to JIRA_DOMAIN while this is empty."
+            ),
+        },
+        "email": {
+            "kind": "string",
+            "default": "",
+            "hint": "Account the API token belongs to. Falls back to JIRA_EMAIL while this is empty.",
+        },
+        "cloud_id": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Only for a scoped API token: routes calls through the api.atlassian.com gateway. "
+                "Empty = the site domain, with the cloud id looked up when needed. Falls back to "
+                "JIRA_CLOUD_ID while this is empty."
+            ),
+        },
+        "refresh_fields": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "Custom fields refreshed onto tickets: comma-separated field_id or field_id:column, "
+                "e.g. customfield_10328:first_response. Discover ids with "
+                "`python -m connectors.jira.scripts.verify_sla_access --list-fields`. Falls back to "
+                "JIRA_REFRESH_FIELDS while this is empty."
+            ),
+        },
+        "org_detail_fields": {
+            "kind": "string",
+            "default": "",
+            "hint": (
+                "JSM organization details copied onto the organizations table: comma-separated "
+                "detail_key or detail_key:column. Falls back to JIRA_ORG_DETAIL_FIELDS while this "
+                "is empty."
             ),
         },
     },
@@ -5206,6 +5285,7 @@ def _known_fields_resolved() -> dict:
 
     fields["instance"]["nav_style"]["default"] = get_nav_style()
     _resolve_support_defaults(fields)
+    _resolve_jira_defaults(fields)
     # Env-lock honesty (T3): mark the extraction leaves a deploy-time env var
     # currently pins so the panel renders them read-only instead of offering
     # a write path a save would silently never reach.
@@ -5706,6 +5786,7 @@ async def update_server_config(
     # masked `support.push_secret` must not be refused for a sentinel it
     # never typed.
     _validate_support_section(scrubbed_sections)
+    _validate_jira_section(scrubbed_sections)
     _validate_artifacts_section(scrubbed_sections)
     _validate_observability_section(scrubbed_sections)
     # A network call with a 30 s budget: off the event loop.
@@ -13853,7 +13934,7 @@ def run_jira_sla_poll(
     Cadence: every 45 min by default (SCHEDULER_JIRA_SLA_POLL_INTERVAL) —
     long enough that a serial pass over every open ticket finishes before
     the next one is due; see the DEFAULTS comment in services/scheduler.
-    Skipped gracefully when JIRA_SLA_* env vars aren't set.
+    Skipped gracefully when Jira is not configured.
     """
     from connectors.jira.scripts.poll_sla import run as _run_poll_sla
 
@@ -13862,7 +13943,6 @@ def run_jira_sla_poll(
     try:
         stats = _run_poll_sla(dry_run=False)
     except ValueError as e:
-        # Raised by load_config() when JIRA_SLA_* env vars are missing.
         # Scheduler-driven endpoints prefer a 200 skip over a 500 — the
         # operator sees the no-op in audit_log without alert noise.
         audit_repo().log(
