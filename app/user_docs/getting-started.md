@@ -65,7 +65,9 @@ If you are an admin and your instance is not fully set up yet, the row reads
 the steps — connect a source, choose tables, invite people and so on — each
 leading to the admin page where you do it; the panel's **Open setup on
 Admin** link takes you to the full setup checklist. Getting started takes its place
-once setup is complete.
+once setup is complete. **Hide setup steps** in the panel puts the row away
+for this browser without changing anything about the instance; **Show setup
+steps** in the **Help** menu brings it back.
 
 ### 3. Ask a first question
 
