@@ -4881,7 +4881,7 @@ export interface paths {
         };
         /**
          * Get Table Metadata
-         * @description Return column metadata for a table.
+         * @description Return column metadata for a table. Admin only.
          */
         get: operations["get_table_metadata_api_admin_metadata__table_id__get"];
         put?: never;

@@ -1,0 +1,6 @@
+### Fixed
+- `GET /api/admin/metadata/{table_id}` now requires an admin, like the `POST` routes beside
+  it. Previously any signed-in user could read the per-column metadata of any registered
+  table, including tables outside their stack. A non-admin now gets `403 Admin access
+  required`. Analysts keep reading column descriptions through `GET /api/v2/schema/{table}`,
+  which checks table access, and `agnes schema <table>`.

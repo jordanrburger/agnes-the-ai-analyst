@@ -42269,7 +42269,7 @@
     },
     "/api/admin/metadata/{table_id}": {
       "get": {
-        "description": "Return column metadata for a table.",
+        "description": "Return column metadata for a table. Admin only.",
         "operationId": "get_table_metadata_api_admin_metadata__table_id__get",
         "parameters": [
           {
