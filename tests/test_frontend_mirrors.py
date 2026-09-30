@@ -24,7 +24,7 @@ def _spa_routes() -> list[dict]:
 
 
 def _paths_of(entry: dict) -> list[str]:
-    return [entry["heads"]["jinja"], *entry["heads"]["react"], *(s["path"] for s in entry["shared"])]
+    return [*entry["heads"]["jinja"], *entry["heads"]["react"], *(s["path"] for s in entry["shared"])]
 
 
 def test_every_mirrored_route_is_a_flipped_spa_route() -> None:
@@ -63,6 +63,23 @@ def test_mirror_metadata_is_well_formed() -> None:
         assert m["legacy_route"] == f"/_legacy{m['route']}", m["route"]
         assert re.fullmatch(r"\d{4}-\d{2}-\d{2}", m["flipped"]), m["route"]
         assert isinstance(m["heads"]["react"], list) and m["heads"]["react"], m["route"]
+        assert isinstance(m["heads"]["jinja"], list) and m["heads"]["jinja"], m["route"]
+        assert m["heads"]["jinja"][0].startswith("app/web/templates/"), m["route"]
+
+
+_PAGE_SCRIPT = re.compile(r"static_url\(\s*['\"](js/[^'\"]+\.js)['\"]")
+
+
+def test_every_page_script_the_jinja_head_loads_is_registered() -> None:
+    for m in _mirrors():
+        template = (REPO_ROOT / m["heads"]["jinja"][0]).read_text()
+        loaded = {f"app/web/static/{s}" for s in _PAGE_SCRIPT.findall(template) if not s.startswith("js/components/")}
+        registered = {*m["heads"]["jinja"], *(s["path"] for s in m["shared"])}
+        missing = sorted(loaded - registered)
+        assert not missing, (
+            f"{m['route']}: the Jinja head loads {missing}, which mirrors.json does not list; "
+            "add a page-only script to heads.jinja, or to shared with a note when the React head also relies on it"
+        )
 
 
 def test_every_stylesheet_the_route_declares_is_registered_as_shared() -> None:
@@ -97,7 +114,7 @@ def test_notice_fires_for_a_file_inside_a_registered_directory_and_an_absolute_p
     registry = _mirrors()
     feature_dir = next(p for p in registry[0]["heads"]["react"] if p.endswith("/"))
     assert notices_for(f"{feature_dir}Anything.tsx", registry)
-    assert notices_for(str(REPO_ROOT / registry[0]["heads"]["jinja"]), registry)
+    assert notices_for(str(REPO_ROOT / registry[0]["heads"]["jinja"][0]), registry)
 
 
 def test_notice_is_silent_for_an_unrelated_file() -> None:
@@ -109,7 +126,7 @@ def test_notice_is_silent_for_an_unrelated_file() -> None:
 def test_hook_mode_emits_additional_context_only_for_a_mirrored_file(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
 ) -> None:
-    jinja = _mirrors()[0]["heads"]["jinja"]
+    jinja = _mirrors()[0]["heads"]["jinja"][0]
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps({"tool_input": {"file_path": jinja}})))
     assert main(["frontend_mirror_notice.py", "--hook"]) == 0
     payload = json.loads(capsys.readouterr().out)
@@ -134,7 +151,7 @@ def test_hook_mode_resolves_a_relative_path_against_the_payload_cwd(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
 ) -> None:
     m = _mirrors()[0]
-    jinja = Path(m["heads"]["jinja"])
+    jinja = Path(m["heads"]["jinja"][0])
     payload = {"cwd": str(REPO_ROOT / jinja.parent), "tool_input": {"file_path": jinja.name}}
     monkeypatch.chdir(tmp_path)
     monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
