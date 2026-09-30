@@ -138,4 +138,5 @@ code is not precedent
 | An on/off/mode knob | a `Switch` in `app/switches.py` `SWITCHES` | a `get_value`/environment pair |
 | An MCP tool | `app/api/mcp/foundation_tools.py` + `FOUNDATION_TOOL_NAMES` | a tool added to one transport module |
 | A server-rendered page | extend `base_page.html` or `base_ds.html`, `--ds-*` tokens | `base.html`, a raw `#hex`, `var(--primary)` |
+| A React SPA page (`web/`) | a `web/src/patterns/` archetype; a new page `"legacy": false`; a flipped page changes both heads (`web/mirrors.json`) | a one-off layout component next to the route, a `@keboola/design` import in a route file, a new global file under `app/web/static/css\|js/` |
 | A CHANGELOG entry | a `changelog.d/<slug>.md` fragment | editing `CHANGELOG.md` |

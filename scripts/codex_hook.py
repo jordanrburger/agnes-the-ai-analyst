@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import fnmatch
+import importlib.util
 import json
 import os
 import re
@@ -14,6 +15,7 @@ from pathlib import Path
 
 _PATCH_TARGETS = ("*** Add File: ", "*** Update File: ", "*** Move to: ")
 QUALITY_SCRIPT = os.path.join("scripts", "post-edit-quality.sh")
+MIRROR_SCRIPT = os.path.join("scripts", "frontend_mirror_notice.py")
 RULES_DIR = os.path.join(".claude", "rules")
 STATE_DIR = Path(tempfile.gettempdir()) / "agnes-codex-rules"
 _EVENTS = ("post-tool-use", "pre-tool-use")
@@ -107,17 +109,32 @@ def _pack(messages: list[str], budget: int, what: str) -> str:
     return note if len(note) <= budget else ""
 
 
+def mirror_notices(root: str, path: str) -> list[str]:
+    script = os.path.join(root, MIRROR_SCRIPT)
+    if not os.path.isfile(script):
+        return []
+    spec = importlib.util.spec_from_file_location("frontend_mirror_notice", script)
+    if spec is None or spec.loader is None:
+        return []
+    module = importlib.util.module_from_spec(spec)
+    try:
+        spec.loader.exec_module(module)
+        return list(module.notices_for(path))
+    except (OSError, ValueError, KeyError, AttributeError, SyntaxError, ImportError):
+        return []
+
+
 def post_tool_use(
     payload: dict, root: str, runner: Callable[[str, str], subprocess.CompletedProcess] = run_quality
 ) -> tuple[int, str]:
     script = os.path.join(root, QUALITY_SCRIPT)
-    if not os.access(script, os.X_OK):
-        return 0, ""
+    quality = os.access(script, os.X_OK)
     code = 0
     failures = []
     advisories = []
     for path in paths_from_patch(_patch_of(payload), _cwd_of(payload, root), root):
-        if not os.path.isfile(path):
+        advisories.extend(mirror_notices(root, path))
+        if not quality or not os.path.isfile(path):
             continue
         result = runner(script, path)
         message = _output_of(result)

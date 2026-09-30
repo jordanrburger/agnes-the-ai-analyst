@@ -413,20 +413,11 @@
   }
 
 .tok-filterbar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px 12px;
-  flex: 0 1 auto;
-  min-width: 0;
-}
-@media (max-width: 760px) {
-  .tok-filterbar,
-  .tok-filterbar .fbar-exclusive-cards {
-    flex-basis: 100%;
-  }
+  display: contents;
 }
 .tok-filterbar .fbar-exclusive-cards {
+  order: -1;
+  flex-basis: 100%;
   display: flex;
   flex-wrap: wrap;
   gap: 6px;

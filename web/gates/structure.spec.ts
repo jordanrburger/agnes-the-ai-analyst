@@ -23,7 +23,7 @@ test.describe('structure: extraction', () => {
 })
 
 test.describe('structure: React page matches its Jinja mirror', () => {
-  const pairs = loadSpaRoutes().filter((r) => r.spa)
+  const pairs = loadSpaRoutes().filter((r) => r.spa && r.legacy)
   // `test.skip(condition, reason)` only takes effect against a test IT RUNS INSIDE — with
   // zero `spa:true` routes the `for` below registers no test() at all, and a spec file with
   // no registered tests is not merely "all skipped": `playwright test structure` (this file

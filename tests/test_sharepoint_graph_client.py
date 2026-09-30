@@ -299,6 +299,45 @@ class TestGetItemByPath:
         assert exc_info.value.status_code == 404
 
 
+class TestGetItemRelPath:
+    def test_nested_folder_resolves_to_its_drive_relative_path(self, monkeypatch):
+        def handler(request: httpx.Request) -> httpx.Response:
+            assert request.url.path == "/v1.0/drives/drv1/items/item1"
+            assert request.url.params["$select"] == "id,name,parentReference,root"
+            return httpx.Response(
+                200,
+                json={"id": "item1", "name": "Client", "parentReference": {"path": "/drives/drv1/root:/Acme"}},
+            )
+
+        _install_transport(monkeypatch, handler)
+        assert asyncio.run(gc.get_item_rel_path("tok", "drv1", "item1")) == "Acme/Client"
+
+    def test_top_level_folder_is_just_its_name(self, monkeypatch):
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(
+                200, json={"id": "i", "name": "Client", "parentReference": {"path": "/drives/drv1/root:"}}
+            )
+
+        _install_transport(monkeypatch, handler)
+        assert asyncio.run(gc.get_item_rel_path("tok", "drv1", "i")) == "Client"
+
+    def test_a_body_without_a_parent_path_raises_rather_than_guessing_a_root(self, monkeypatch):
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(200, json={"id": "i", "name": "Client"})
+
+        _install_transport(monkeypatch, handler)
+        with pytest.raises(gc.SharePointGraphError):
+            asyncio.run(gc.get_item_rel_path("tok", "drv1", "i"))
+
+    def test_failure_raises_rather_than_guessing_a_root(self, monkeypatch):
+        def handler(request: httpx.Request) -> httpx.Response:
+            return httpx.Response(404, json={"error": {"code": "itemNotFound"}})
+
+        _install_transport(monkeypatch, handler)
+        with pytest.raises(gc.SharePointGraphError):
+            asyncio.run(gc.get_item_rel_path("tok", "drv1", "gone"))
+
+
 class TestGetSiteByPath:
     """`get_site_by_path` — the discovery-free, `Sites.Selected`-compatible
     way to reach one site: Graph's by-path addressing

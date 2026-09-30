@@ -109,7 +109,7 @@ describe('archetype guard', () => {
       return ok
         ? []
         : [
-            `${rel}: root is ${tags.join(', ') || 'nothing'} — compose IndexPage/DetailPage/FormPage imported from patterns, and declare no local component of that name (see .claude/rules/frontend-patterns.md)`,
+            `${rel}: root is ${tags.join(', ') || 'nothing'} — compose IndexPage/DetailPage imported from patterns, and declare no local component of that name (see .claude/rules/frontend-patterns.md)`,
           ]
     })
     expect(offenders).toEqual([])
