@@ -1771,26 +1771,20 @@ async def set_oauth_client_config(
 # ---------------------------------------------------------------------------
 
 
-def _same_endpoint(row: dict, stored: dict) -> bool:
-    if (row["transport"] or "") != (stored.get("transport") or ""):
+def _same_endpoint(payload: "PreviewIntrospectRequest", stored: dict) -> bool:
+    if (payload.transport or "") != (stored.get("transport") or ""):
         return False
-    if (row["auth_method"] or "") != (stored.get("auth_method") or ""):
+    if (payload.auth_method or "") != (stored.get("auth_method") or ""):
         return False
-    if (row["auth_secret_env"] or "") != (stored.get("auth_secret_env") or ""):
+    if (payload.auth_secret_env or "") != (stored.get("auth_secret_env") or ""):
         return False
-    if row["transport"] == "stdio":
-        return (
-            (row["command"] or "") == (stored.get("command") or "")
-            and list(row["args"] or []) == list(stored.get("args") or [])
-            and dict(row["env"] or {}) == dict(stored.get("env") or {})
-        )
-    return (row["url"] or "").strip() == (stored.get("url") or "").strip()
-
-
-def _needs_credential(row: dict) -> bool:
-    if (row["auth_method"] or "").lower() not in ("", "none"):
-        return True
-    return row["transport"] == "stdio" and bool(row["auth_secret_env"])
+    if payload.transport == "stdio":
+        if (payload.command or "") != (stored.get("command") or ""):
+            return False
+        if list(payload.args or []) != list(stored.get("args") or []):
+            return False
+        return payload.env is None or dict(payload.env) == dict(stored.get("env") or {})
+    return (payload.url or "").strip() == (stored.get("url") or "").strip()
 
 
 _AUTH_HEADER_VALUE = re.compile(r"(?i)(authorization|x-api-key|api-key)(['\"]?\s*[:=]\s*['\"]?)[^\r\n'\",;]*")
@@ -1885,19 +1879,11 @@ async def preview_introspect_mcp_source(
     caller_user_id = user["id"]
     if payload.source_id and not payload.secret_value:
         stored = mcp_sources_repo().get(payload.source_id)
-        if stored and not _same_endpoint(row, stored) and not _needs_credential(row):
-            stored = None
-        if stored:
-            if not _same_endpoint(row, stored):
-                raise HTTPException(
-                    status_code=400,
-                    detail=(
-                        "secret_required_for_changed_endpoint: the connection target differs from the "
-                        "saved source, so its stored secret is not used. Retype the token to check it."
-                    ),
-                )
+        if stored and _same_endpoint(payload, stored):
             row["id"] = stored["id"]
             row["scope"] = stored.get("scope") or "shared"
+            if payload.env is None:
+                row["env"] = stored.get("env") or {}
             caller_user_id = _probe_caller_user_id(stored, user)
     if payload.secret_value:
         row["_preview_secret"] = payload.secret_value

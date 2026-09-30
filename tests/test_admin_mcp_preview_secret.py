@@ -114,14 +114,6 @@ def _seed_stored(monkeypatch, **over):
     monkeypatch.setattr(repos, "shared_secrets_repo", lambda: _Vault())
 
 
-def test_changed_url_does_not_load_the_stored_secret(seeded_app, probe, audited, monkeypatch):
-    _seed_stored(monkeypatch)
-    r = _post(seeded_app, source_id="stored_src", url="https://other.vendor.example/mcp")
-    assert r.status_code == 400
-    assert "secret_required_for_changed_endpoint" in r.text
-    assert "row" not in probe
-
-
 def test_changed_url_with_typed_secret_is_allowed(seeded_app, probe, audited, monkeypatch):
     _seed_stored(monkeypatch)
     r = _post(seeded_app, source_id="stored_src", url="https://other.vendor.example/mcp", secret_value=SECRET)
@@ -159,22 +151,31 @@ def test_changed_url_on_unauthenticated_connection_dials_without_credential(seed
     assert probe["cred"] == (None, "none")
 
 
-def test_changed_url_on_bearer_connection_without_token_is_400(seeded_app, probe, audited, monkeypatch):
-    _seed_stored(monkeypatch, auth_method="bearer")
-    r = _post(seeded_app, source_id="stored_src", url="https://other.vendor.example/mcp", auth_method="bearer")
-    assert r.status_code == 400
+def test_changed_bearer_url_gets_no_vault_credential(seeded_app, probe, audited, monkeypatch):
+    _seed_stored(monkeypatch)
+    r = _post(seeded_app, source_id="stored_src", url="https://other.vendor.example/mcp")
+    assert r.status_code == 200, r.text
+    assert probe["row"]["id"] == ""
+    assert probe["cred"] == (None, "none")
 
 
-def test_stdio_changed_auth_secret_env_does_not_get_the_stored_token(seeded_app, probe, audited, monkeypatch):
-    _seed_stored(monkeypatch, transport="stdio", url=None, command="mcp-server", auth_secret_env="OLD_ENV")
-    r = _post(
-        seeded_app,
-        source_id="stored_src",
+def test_renamed_env_var_is_checked_through_the_env_path(seeded_app, probe, audited, monkeypatch):
+    _seed_stored(monkeypatch, auth_secret_env="OLD_ENV")
+    monkeypatch.setenv("NEW_ENV", "env-token")
+    r = _post(seeded_app, source_id="stored_src", auth_secret_env="NEW_ENV")
+    assert r.status_code == 200, r.text
+    assert probe["cred"] == ("env-token", "env")
+
+
+def test_unchanged_stdio_uses_stored_credential_and_env(seeded_app, probe, audited, monkeypatch):
+    _seed_stored(
+        monkeypatch,
         transport="stdio",
         url=None,
         command="mcp-server",
-        auth_method="bearer",
-        auth_secret_env="NEW_ENV",
+        env={"REGION": "eu"},
     )
-    assert r.status_code == 400
-    assert "row" not in probe
+    r = _post(seeded_app, source_id="stored_src", transport="stdio", url=None, command="mcp-server")
+    assert r.status_code == 200, r.text
+    assert probe["cred"] == ("stored-token", "shared")
+    assert probe["row"]["env"] == {"REGION": "eu"}
