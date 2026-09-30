@@ -420,11 +420,29 @@ def session_dir_for(user_email: str, chat_id: str) -> Path:
     return target
 
 
-def refresh_session_uploads(user_email: str, chat_id: str) -> bool:
+_PLAIN_UPLOAD_NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,199}$")
+
+
+def link_session_uploads(user_email: str, chat_id: str, names: list[str]) -> bool:
+    for name in names:
+        if not isinstance(name, str) or not _PLAIN_UPLOAD_NAME_RE.match(name):
+            raise ValueError("invalid upload name")
     sdir = session_dir_for(user_email, chat_id)
     if sdir.is_symlink() or not sdir.is_dir():
         return False
-    WorkdirManager._sync_visible_uploads(sdir, user_uploads_dir(user_email).parent, user_email, chat_id)
+    target_dir = sdir / UPLOADS_DIRNAME
+    if target_dir.is_symlink():
+        raise OSError("the session uploads entry is a symlink")
+    if not target_dir.exists():
+        return False
+    if not target_dir.is_dir():
+        raise OSError("the session uploads entry is not a directory")
+    src_dir = user_uploads_dir(user_email)
+    for name in names:
+        src = src_dir / name
+        if src.is_symlink() or not src.is_file():
+            raise OSError("the staged upload is not a regular file")
+        os.link(src, target_dir / name)
     return True
 
 

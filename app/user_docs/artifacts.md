@@ -244,8 +244,7 @@ can read there instead. The pane has its own **Select** control:
   numbers. A chart drawn as SVG sends its text and bound data only; its
   chip says the image is unavailable. A chart that cannot be copied (blank,
   or drawn from another site's images) is sent without a picture the same
-  way. Your administrator can lower how many pictures a selection sends,
-  or turn them off.
+  way. Your administrator can lower how many pictures a selection sends.
 - A question {{ brand }} refuses because of its selection (the version is
   gone, or you can no longer read that artifact) stays in the conversation
   marked **Not sent**, with the reason. **Restore** puts the question back

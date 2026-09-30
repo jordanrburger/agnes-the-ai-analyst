@@ -418,6 +418,7 @@ def pending_turn_uploads(
     *,
     budget_bytes: int = MAX_TURN_UPLOAD_BYTES,
     visible_names: frozenset[str] | None = None,
+    priority_names: frozenset[str] = frozenset(),
 ) -> tuple[list[UploadEntry], list[UploadEntry]]:
     """``(ship_now, too_big)`` for one turn, given what this sandbox already has.
 
@@ -436,6 +437,7 @@ def pending_turn_uploads(
     ``visible_names`` — see :func:`list_uploads`: the per-chat scoping gate.
     """
     fresh = [e for e in list_uploads(uploads_dir, visible_names=visible_names) if delivered.get(e.name) != e.stamp]
+    fresh.sort(key=lambda e: e.name not in priority_names)
     too_big = [e for e in fresh if e.size > MAX_TURN_UPLOAD_BYTES]
     ship, _deferred = within_budget([e for e in fresh if e.size <= MAX_TURN_UPLOAD_BYTES], budget_bytes)
     return ship, too_big

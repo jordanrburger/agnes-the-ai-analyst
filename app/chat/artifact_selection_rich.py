@@ -33,10 +33,6 @@ by the same rule, "the frame points, the server resolves":
 * **chart** (a Chart.js / ECharts hit: series, label, value) and
   **section** are rendered as untrusted hints.
 
-Chart IMAGES are not part of this: a chart pick carries the chart's
-series, label and value plus its bound data. (Capturing the picture is a
-separate follow-up.)
-
 The rendered block is the text kind's block with more keys: ONE JSON object
 inside the same nonce-fenced untrusted envelope, its ``quote`` the element
 text so ``split_grounded`` (and its JS mirror) show the restored row as a

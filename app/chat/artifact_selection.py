@@ -469,14 +469,4 @@ def prepare_selection(session: Any, user: Any, raw_selection: Any, text: str) ->
 def compose_user_text(
     session: Any, user: Any, raw_selection: Any, text: str, *, staging: Any = None, wrap: Any = None
 ) -> tuple[str, Any]:
-    """What the WS route persists for one ``user_msg`` frame: ``text`` as
-    is when the frame carried no ``selection``; otherwise the grounded block
-    ahead of it, paired with the grounded object (a
-    :class:`GroundedSelection` or a ``GroundedRich``; both answer
-    ``audit_params(session_id)`` with counts and lengths only). Raises
-    :class:`SelectionRefused` (not an artifact-bound session, bad shape, a
-    docked target the sender may not use) or :class:`CompanionRefused` (the
-    stored binding is malformed, or the conversation's own artifact may no
-    longer be read). Synchronous: artifact and object-store reads, and for
-    a pick/region the image files — call it off the event loop."""
     return prepare_selection(session, user, raw_selection, text).finish(staging=staging, wrap=wrap)

@@ -11,6 +11,6 @@
   fits it into the per-turn upload budget, and hands it to the sandbox
   through the ordinary chat upload path only after everything that can
   still refuse the question has run; a question that is never saved leaves
-  no file behind. `artifacts.chat.selection_images` (0-3, default 3, in
-  `/admin/server-config`) sets how many pictures one selection may send; 0
-  turns them off. See `docs/artifacts.md` → *Pick and Region*.
+  no file behind. `artifacts.chat.selection_images` (1-3, default 3, in
+  `/admin/server-config`) sets how many pictures one selection may send.
+  See `docs/artifacts.md` → *Pick and Region*.

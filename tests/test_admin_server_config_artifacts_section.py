@@ -231,6 +231,7 @@ def test_a_saved_chat_switch_is_used_by_the_next_call_without_a_restart(seeded_a
         {"chat": None},
         {"chat": True},
         {"chat": {"selection_images": -1}},
+        {"chat": {"selection_images": 0}},
         {"chat": {"selection_images": 4}},
         {"chat": {"selection_images": "3"}},
         {"chat": {"selection_images": True}},
@@ -251,12 +252,12 @@ def test_a_saved_selection_image_limit_is_used_by_the_next_call_without_a_restar
     assert r.status_code == 200, r.text
     assert r.json()["sections_effect"]["artifacts"] == "live"
     assert artifact_chat_selection_images() == 1
-    assert _post(seeded_app, {"chat": {"selection_images": 0}}).status_code == 200
-    assert artifact_chat_selection_images() == 0
-    assert _overlay(seeded_app)["artifacts"]["chat"] == {"selection_images": 0}
+    assert _post(seeded_app, {"chat": {"selection_images": 2}}).status_code == 200
+    assert artifact_chat_selection_images() == 2
+    assert _overlay(seeded_app)["artifacts"]["chat"] == {"selection_images": 2}
 
 
-@pytest.mark.parametrize(("stored", "expected"), [(2, 2), (0, 0), (9, 3), (-4, 0), ("two", 3), (True, 3), (None, 3)])
+@pytest.mark.parametrize(("stored", "expected"), [(2, 2), (0, 1), (9, 3), (-4, 1), ("two", 3), (True, 3), (None, 3)])
 def test_the_selection_image_limit_reads_clamped(monkeypatch, stored, expected):
     from app import instance_config
 

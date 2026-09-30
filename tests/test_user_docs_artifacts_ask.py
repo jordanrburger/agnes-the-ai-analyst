@@ -47,7 +47,7 @@ def test_the_guide_says_which_charts_send_a_picture():
     assert "drawn on a canvas (Chart.js, ECharts)" in flat
     assert "up to three of them" in flat
     assert "A chart drawn as SVG sends its text and bound data only" in flat
-    assert "turn them off" in flat
+    assert "Your administrator can lower how many pictures a selection sends" in flat
 
 
 def test_the_guide_promises_nothing_is_staged_without_the_readers_own_gesture():

@@ -8,7 +8,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from app.chat.workdir import UPLOADS_DIRNAME, refresh_session_uploads, session_dir_for, user_uploads_dir
+from app.chat.workdir import UPLOADS_DIRNAME, link_session_uploads, session_dir_for, user_uploads_dir
 
 logger = logging.getLogger(__name__)
 
@@ -100,7 +100,7 @@ def _write(user_email: str, chat_id: str, pngs: list[bytes]) -> list[str | None]
     if not written:
         return slots
     try:
-        refresh_session_uploads(user_email, chat_id)
+        link_session_uploads(user_email, chat_id, written)
     except Exception:
         logger.warning("selection images: could not expose images to the session of %s", chat_id, exc_info=True)
         _remove(user_email, chat_id, written, repo)

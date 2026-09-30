@@ -1141,9 +1141,9 @@ def _validate_artifacts_section(sections: dict[str, dict[str, Any]]) -> None:
             raise HTTPException(status_code=422, detail="artifacts.chat.enabled must be a boolean")
         if "selection_images" in chat:
             limit = chat["selection_images"]
-            if isinstance(limit, bool) or not isinstance(limit, int) or not 0 <= limit <= 3:
+            if isinstance(limit, bool) or not isinstance(limit, int) or not 1 <= limit <= 3:
                 raise HTTPException(
-                    status_code=422, detail="artifacts.chat.selection_images must be an integer from 0 to 3"
+                    status_code=422, detail="artifacts.chat.selection_images must be an integer from 1 to 3"
                 )
 
 
@@ -2878,10 +2878,10 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
                     "kind": "int",
                     "default": 3,
                     "hint": (
-                        "How many canvas chart pictures one Pick or Region selection may send "
-                        "with the reader's question, 0 to 3 (a Pick sends at most one). 0 sends "
-                        "none: the selection then carries the chart's text and data only. Read "
-                        "per call, so a save applies immediately."
+                        "How many canvas chart pictures one Region selection may send with the "
+                        "reader's question, 1 to 3 (a Pick sends at most one). Pictures beyond "
+                        "the limit are left out and the selection says so. Read per call, so a "
+                        "save applies immediately."
                     ),
                 },
             },

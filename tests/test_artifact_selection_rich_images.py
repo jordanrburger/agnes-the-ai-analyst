@@ -149,11 +149,10 @@ def test_the_configured_limit_caps_the_images_a_selection_sends(world, uploads, 
     assert len(payload["images"]) == 1 and payload["image_errors"] == ["over_limit", "over_limit"]
     assert len(_workspace_files(tmp_path)) == 1
 
-    monkeypatch.setattr("app.instance_config.artifact_chat_selection_images", lambda: 0)
-    text0, _ = compose_user_text(_session(), USER, _image_pick(), "q", staging=SelectionImageStaging(EMAIL, CHAT))
-    _, payload0, _ = _fenced_payload(text0)
-    assert "images" not in payload0 and payload0["image_errors"] == ["over_limit"]
-    assert len(_workspace_files(tmp_path)) == 1
+    text1, _ = compose_user_text(_session(), USER, _image_pick(), "q", staging=SelectionImageStaging(EMAIL, CHAT))
+    _, payload1, _ = _fenced_payload(text1)
+    assert len(payload1["images"]) == 1 and "image_errors" not in payload1
+    assert len(_workspace_files(tmp_path)) == 2
 
 
 def test_the_re_encode_is_bounded_per_image_and_per_selection(world, uploads, monkeypatch):
@@ -216,11 +215,11 @@ def test_without_a_staging_owner_nothing_is_written_and_the_block_says_so(world,
 def test_a_failed_stage_is_reported_and_the_question_names_no_file(world, uploads, tmp_path, monkeypatch):
     from app.chat import artifact_selection_images as staging_mod
 
-    def _broken(email, chat_id):
+    def _broken(email, chat_id, names):
         raise OSError("mount gone")
 
     (tmp_path / "data" / "users" / EMAIL / "sessions" / CHAT / "uploads").mkdir(parents=True)
-    monkeypatch.setattr(staging_mod, "refresh_session_uploads", _broken)
+    monkeypatch.setattr(staging_mod, "link_session_uploads", _broken)
     text, _grounded = compose_user_text(
         _session(), USER, _image_pick(), "q", staging=SelectionImageStaging(EMAIL, CHAT)
     )

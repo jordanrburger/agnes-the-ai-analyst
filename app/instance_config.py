@@ -3416,7 +3416,7 @@ def artifact_chat_selection_images() -> int:
     raw = get_value("artifacts", "chat", "selection_images", default=ARTIFACT_CHAT_SELECTION_IMAGES_DEFAULT)
     if isinstance(raw, bool) or not isinstance(raw, int):
         return ARTIFACT_CHAT_SELECTION_IMAGES_DEFAULT
-    return max(0, min(ARTIFACT_CHAT_SELECTION_IMAGES_MAX, raw))
+    return max(1, min(ARTIFACT_CHAT_SELECTION_IMAGES_MAX, raw))
 
 
 def artifacts_object_store_config() -> dict | None:

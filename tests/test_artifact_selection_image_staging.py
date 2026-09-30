@@ -7,7 +7,7 @@ import pytest
 
 from app.chat import artifact_selection_images as staging_mod
 from app.chat.artifact_selection_images import SelectionImageStaging
-from app.chat.workdir import UPLOADS_SYNC_MARKER, WorkdirManager, refresh_session_uploads, session_dir_for
+from app.chat.workdir import UPLOADS_SYNC_MARKER, WorkdirManager, link_session_uploads, session_dir_for
 
 EMAIL = "reader@example.com"
 CHAT = "chat_0123abcd"
@@ -90,20 +90,72 @@ def test_session_dir_for_names_the_managers_session_dir(tmp_path, monkeypatch, g
     assert session_dir_for(EMAIL, good) == (mgr.user_sessions_root(EMAIL) / good).resolve()
 
 
-def test_refresh_links_a_new_upload_into_a_prepared_session_dir(tmp_path, uploads):
+def test_linking_adds_exactly_the_named_uploads_to_a_prepared_session_dir(tmp_path, uploads):
     mgr = _manager(tmp_path)
     sdir = mgr.prepare_session_dir(EMAIL, CHAT)
-    assert [p.name for p in (sdir / "uploads").iterdir()] == [UPLOADS_SYNC_MARKER]
     ws_uploads = _workspace_uploads(tmp_path)
     (ws_uploads / "late.png").write_bytes(PNG)
-    uploads.rows["late.png"] = {CHAT}
-    assert refresh_session_uploads(EMAIL, CHAT) is True
+    (ws_uploads / "other.png").write_bytes(PNG)
+    assert link_session_uploads(EMAIL, CHAT, ["late.png"]) is True
     assert (sdir / "uploads" / "late.png").stat().st_ino == (ws_uploads / "late.png").stat().st_ino
+    assert not (sdir / "uploads" / "other.png").exists()
 
 
-def test_refresh_without_a_session_dir_prepares_nothing(tmp_path, uploads):
-    assert refresh_session_uploads(EMAIL, CHAT) is False
+def test_linking_without_a_session_dir_prepares_nothing(tmp_path, uploads):
+    assert link_session_uploads(EMAIL, CHAT, ["x.png"]) is False
     assert not (tmp_path / "data" / "users" / EMAIL / "sessions").exists()
+
+
+@pytest.mark.parametrize("bad", ["../escape.png", ".hidden.png", "a/b.png", ""])
+def test_linking_refuses_a_name_that_is_not_one_plain_file(tmp_path, uploads, bad):
+    _manager(tmp_path).prepare_session_dir(EMAIL, CHAT)
+    with pytest.raises(ValueError):
+        link_session_uploads(EMAIL, CHAT, [bad])
+
+
+def test_linking_refuses_a_session_uploads_entry_that_is_not_a_real_directory(tmp_path, uploads):
+    sdir = _manager(tmp_path).prepare_session_dir(EMAIL, CHAT)
+    (_workspace_uploads(tmp_path) / "late.png").write_bytes(PNG)
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    import shutil
+
+    shutil.rmtree(sdir / "uploads")
+    (sdir / "uploads").symlink_to(elsewhere)
+    with pytest.raises(OSError):
+        link_session_uploads(EMAIL, CHAT, ["late.png"])
+    assert list(elsewhere.iterdir()) == []
+
+
+def test_a_chart_capture_keeps_files_the_agent_wrote_in_the_session(tmp_path, uploads):
+    sdir = _manager(tmp_path).prepare_session_dir(EMAIL, CHAT)
+    (sdir / "uploads" / "analysis.csv").write_text("region,revenue\n")
+    paths = SelectionImageStaging(EMAIL, CHAT).stage([PNG])
+    assert paths[0] and (sdir / "uploads" / paths[0].split("/", 1)[1]).is_file()
+    assert (sdir / "uploads" / "analysis.csv").read_text() == "region,revenue\n"
+
+
+def test_exposure_does_not_depend_on_reading_the_visibility_table(tmp_path, uploads):
+    sdir = _manager(tmp_path).prepare_session_dir(EMAIL, CHAT)
+
+    def _unreadable(owner_email, chat_id):
+        raise RuntimeError("visibility read timed out")
+
+    uploads.visible_filenames = _unreadable
+    paths = SelectionImageStaging(EMAIL, CHAT).stage([PNG])
+    assert paths[0] and (sdir / "uploads" / paths[0].split("/", 1)[1]).read_bytes() == PNG
+
+
+def test_a_link_that_cannot_be_made_fails_the_image_and_rolls_it_back(tmp_path, uploads):
+    sdir = _manager(tmp_path).prepare_session_dir(EMAIL, CHAT)
+    import shutil
+
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    shutil.rmtree(sdir / "uploads")
+    (sdir / "uploads").symlink_to(elsewhere)
+    assert SelectionImageStaging(EMAIL, CHAT).stage([PNG]) == [None]
+    assert uploads.rows == {} and list(_workspace_uploads(tmp_path).iterdir()) == []
 
 
 def test_stage_writes_scopes_and_names_each_image(tmp_path, uploads):
@@ -140,13 +192,13 @@ def test_a_running_docker_session_sees_a_staged_image_at_once(tmp_path, uploads)
 
 def test_an_exposure_failure_takes_every_copy_back_and_reports_the_images_failed(tmp_path, uploads, monkeypatch):
     sdir = _manager(tmp_path).prepare_session_dir(EMAIL, CHAT)
-    real = staging_mod.refresh_session_uploads
+    real = staging_mod.link_session_uploads
 
-    def _partial(email, chat_id):
-        real(email, chat_id)
+    def _partial(email, chat_id, names):
+        real(email, chat_id, names[:1])
         raise OSError("link failed half way")
 
-    monkeypatch.setattr(staging_mod, "refresh_session_uploads", _partial)
+    monkeypatch.setattr(staging_mod, "link_session_uploads", _partial)
     staging = SelectionImageStaging(EMAIL, CHAT)
     assert staging.stage([PNG, PNG + b"2"]) == [None, None]
     assert uploads.rows == {}

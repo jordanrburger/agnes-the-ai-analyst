@@ -2637,7 +2637,7 @@ the docked pane in `/chat`; where they say "the page", read the docked pane.
   `app/chat/artifact_selection_images.py`). The parser checks only the
   prefix and a 2.1 M-character string cap; everything else waits until
   every refusal has run. At most `artifacts.chat.selection_images`
-  images per selection (0–3, default 3, a pick at most one; editable in
+  images per selection (1–3, default 3, a pick at most one; editable in
   `/admin/server-config`, read per call) are decoded — PNG magic and the
   IHDR's 2048-a-side / 2048 × 2048 pixel bound checked from the header
   before Pillow opens the file, a strict base64 decode under 1.5 MB — and
@@ -2658,9 +2658,12 @@ the docked pane in `/chat`; where they say "the page", read the docked pane.
   duplicate stages nothing), then the images are written to the reader's
   `uploads/`, scoped to this chat with `chat_uploads_repo().record_upload`
   (the ordinary upload path) and exposed to an ALREADY RUNNING docker
-  session by the same per-chat hard-link sync `prepare_session_dir` runs
-  (`refresh_session_uploads`; the engine provider picks them up as turn
-  `file` parts). A failure to scope or expose removes that selection's
+  session with per-file hard links like the ones `prepare_session_dir` makes
+  (`link_session_uploads`: add-only hard links of exactly this
+  selection's names into the session's `uploads/`, nothing else touched or
+  pruned, no visibility read; the engine provider picks them up as turn
+  `file` parts and ships the uploads the current message names before any
+  other pending upload, so queued turns each get their own image). A failure to scope or expose removes that selection's
   workspace files, session-dir links and rows and reports the image as
   `failed`, so the question never names a file the sandbox cannot open.
   One `try/finally` owner keeps the files only when the manager reports a
