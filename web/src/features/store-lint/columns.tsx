@@ -67,6 +67,7 @@ export function lintFindingRowActions(
   f: LintFinding,
   onDismiss: (f: LintFinding) => void,
   disabled: boolean,
+  dismissed = false,
 ) {
   return (
     <button
@@ -74,10 +75,10 @@ export function lintFindingRowActions(
       type="button"
       data-entity={f.entity_id}
       data-rule={f.rule_id}
-      disabled={disabled}
+      disabled={disabled || dismissed}
       onClick={() => onDismiss(f)}
     >
-      Dismiss
+      {dismissed ? 'Dismissed' : 'Dismiss'}
     </button>
   )
 }

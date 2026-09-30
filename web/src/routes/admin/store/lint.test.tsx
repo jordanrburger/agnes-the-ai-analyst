@@ -81,7 +81,7 @@ function rowOf(text: string) {
   return screen.getByText(text).closest('tr') as HTMLElement
 }
 
-function mount(overrides: Record<string, Handler> = {}) {
+function mount(overrides: Record<string, Handler> = {}, entry: string = PILOT) {
   handlers.set('GET /api/admin/store/lint-findings', () =>
     json({ findings: FINDINGS, last_run: LAST_RUN }),
   )
@@ -97,7 +97,7 @@ function mount(overrides: Record<string, Handler> = {}) {
     route: PILOT,
     routes: [{ path: PILOT, spa: true }],
   }
-  const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [PILOT] }))
+  const router = createAppRouter(bootstrap, api, createMemoryHistory({ initialEntries: [entry] }))
   return render(
     <QueryClientProvider client={queryClient}>
       <RouterProvider router={router} />
@@ -261,6 +261,48 @@ describe('StoreLintPage', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Show dismissed' }))
     await screen.findByRole('button', { name: 'Hide dismissed' })
     await waitFor(() => expect(seenIncludeDismissed).toEqual(['false', 'true']))
+  })
+
+  it('reports an audit that could not list skills as a failure', async () => {
+    mount({
+      'POST /api/admin/store/lint-audit': () =>
+        json({ run_id: 'r2', trigger: 'admin', error: 'failed_to_list_skills' }),
+    })
+    await screen.findByText('This skill is unusually long for its purpose.')
+    await userEvent.click(screen.getByRole('button', { name: 'Audit now' }))
+    expect(await screen.findByText('Audit failed: failed_to_list_skills')).toHaveClass(
+      'toast',
+      'error',
+    )
+    expect(screen.queryByText(/^Audited /)).toBeNull()
+  })
+
+  it('opens the dismissed view from a bookmarked ?include_dismissed=true', async () => {
+    const seenIncludeDismissed: string[] = []
+    mount(
+      {
+        'GET /api/admin/store/lint-findings': (req) => {
+          seenIncludeDismissed.push(new URL(req.url).searchParams.get('include_dismissed') ?? '')
+          return json({ findings: FINDINGS, last_run: LAST_RUN })
+        },
+      },
+      `${PILOT}?include_dismissed=true`,
+    )
+    await screen.findByRole('button', { name: 'Hide dismissed' })
+    expect(seenIncludeDismissed).toEqual(['true'])
+  })
+
+  it('does not offer Dismiss again once the inclusive view refetches the row', async () => {
+    mount(
+      { 'POST /api/admin/store/lint-dismiss': () => json({ dismissed: true }) },
+      `${PILOT}?include_dismissed=true`,
+    )
+    await screen.findByText('This skill is unusually long for its purpose.')
+    await userEvent.click(within(rowOf('bloat')).getByRole('button', { name: 'Dismiss' }))
+    await screen.findByText('Dismissed.')
+    const button = await within(rowOf('bloat')).findByRole('button', { name: 'Dismissed' })
+    await waitFor(() => expect(calls.filter((c) => c.method === 'GET').length).toBe(2))
+    expect(button).toBeDisabled()
   })
 
   it('shows the legacy failure text and toast when the list request fails', async () => {

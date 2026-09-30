@@ -99,10 +99,11 @@ class LintDismissResult(BaseModel):
     dismissed: bool
 
 
-def _enrich_finding(f: Dict[str, Any], entities: Any) -> Dict[str, Any]:
+def _enrich_finding(f: Dict[str, Any], entities: Dict[str, Dict[str, Any]]) -> Dict[str, Any]:
     """Add ``entity_name``/``entity_type`` to a raw finding dict — the same
     lookup ``store_lint_admin_page`` does per group, done per finding here so
-    the flat list the API returns still carries what the entity is."""
+    the flat list the API returns still carries what the entity is.
+    ``entities`` is the caller's per-request cache, keyed by entity id."""
     ent = entities.get(f["entity_id"]) or {}
     return {
         **f,
@@ -119,8 +120,14 @@ async def list_lint_findings(
     """Every entity's current-generation findings, plus the most recent
     audit run (of any trigger) for the admin UI's "last checked" chip."""
     repo = store_lint_repo()
-    entities = store_entities_repo()
+    entities_repo = store_entities_repo()
     findings = repo.all_latest_findings(include_dismissed=include_dismissed)
+    # One lookup per distinct entity, not per finding: several rules can flag
+    # the same skill, and each ``get`` is a database read.
+    entities = {
+        entity_id: entities_repo.get(entity_id) or {}
+        for entity_id in {f["entity_id"] for f in findings}
+    }
     return {
         "findings": [_enrich_finding(f, entities) for f in findings],
         "last_run": repo.last_run(),

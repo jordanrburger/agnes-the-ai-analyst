@@ -28,7 +28,19 @@ const without = (targets: readonly string[], one: string) => {
   return at < 0 ? targets : [...targets.slice(0, at), ...targets.slice(at + 1)]
 }
 
+type LintSearch = { include_dismissed?: true }
+
+// Read the way the Jinja handler reads it (app/web/router.py
+// `store_lint_admin_page`), so a bookmarked `?include_dismissed=true` opens
+// the same view. TanStack's default parser JSON-decodes each value, so the
+// flag arrives as a boolean; the string form is accepted too.
+function validateSearch(raw: Record<string, unknown>): LintSearch {
+  const value = raw.include_dismissed
+  return value === true || value === 'true' ? { include_dismissed: true } : {}
+}
+
 export const Route = createFileRoute('/admin/store/lint')({
+  validateSearch,
   component: StoreLintRoute,
 })
 
@@ -37,7 +49,15 @@ function StoreLintRoute() {
   const client = useMemo(() => storeLintApi(api), [api])
   const queryClient = useQueryClient()
   const { toasts, toast } = useToasts()
-  const [includeDismissed, setIncludeDismissed] = useState(false)
+  const navigate = Route.useNavigate()
+  // Normalised again here: the root route validates nothing, so its raw
+  // search is merged into this route's.
+  const includeDismissed = validateSearch(Route.useSearch()).include_dismissed === true
+  // Findings dismissed on this page. The inclusive view refetches a dismissed
+  // finding straight back, so its button must not offer the same dismiss
+  // again; a completed audit clears the set, since a changed skill can bring
+  // a dismissed finding back as an active one.
+  const [dismissed, setDismissed] = useState<readonly string[]>([])
   // One entry per dismiss in flight, so a second row's dismiss is not guarded
   // by the first's — React Query's own `isPending` reports only the most
   // recent mutation call, which would disable the wrong row's button.
@@ -66,6 +86,13 @@ function StoreLintRoute() {
     // the audit's results, so the button stays "Auditing…" and disabled
     // until then rather than re-enabling before the new findings arrive.
     onSuccess: (result) => {
+      // A 200 can still carry a run that never started: listing the skills
+      // failed and nothing was linted, so it is reported as a failure.
+      if (result.error) {
+        toast('Audit failed: ' + result.error, 'error')
+        return
+      }
+      if (!result.skipped) setDismissed([])
       toast(
         result.skipped
           ? 'Skipped — a recent audit already ran.'
@@ -83,7 +110,8 @@ function StoreLintRoute() {
     onMutate: (f: LintFinding) => beginWrite(dismissTarget(f)),
     onSettled: (_result, _error, f: LintFinding) => endWrite(dismissTarget(f)),
     mutationFn: (f: LintFinding) => client.dismiss(f.entity_id, f.rule_id),
-    onSuccess: () => {
+    onSuccess: (_result, f: LintFinding) => {
+      setDismissed((current) => [...current, dismissTarget(f)])
       toast('Dismissed.', 'success')
       return invalidateAll()
     },
@@ -102,7 +130,11 @@ function StoreLintRoute() {
             auditing={audit.isPending}
             onAudit={() => audit.mutate()}
             includeDismissed={includeDismissed}
-            onToggleDismissed={() => setIncludeDismissed((v) => !v)}
+            onToggleDismissed={() =>
+              void navigate({
+                search: includeDismissed ? {} : { include_dismissed: true },
+              })
+            }
             lastRun={findings.data?.last_run}
           />
         ),
@@ -117,7 +149,12 @@ function StoreLintRoute() {
         columns: LINT_FINDING_COLUMNS,
         rowKey: (f) => f.id,
         rowActions: (f) =>
-          lintFindingRowActions(f, dismiss.mutate, writing.includes(dismissTarget(f))),
+          lintFindingRowActions(
+            f,
+            dismiss.mutate,
+            writing.includes(dismissTarget(f)),
+            dismissed.includes(dismissTarget(f)),
+          ),
         pinnedActions: true,
         actionsColumn: LINT_ACTIONS_COLUMN,
         messages: {
