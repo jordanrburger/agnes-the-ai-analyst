@@ -4758,10 +4758,12 @@ dst's claims are gone. Same detection re-runs at read time in
 caller-scoped: a dst the caller cannot independently read (its own claim
 AND the edge's own claim both readable, the same discipline
 `possible_duplicate_of` review items get) never appears. Ingest also emits `attribute_conflict` items (`type` discriminator) when
-claims written by the batch disagree on one attribute at the same
-`document_date`: `{type, subject_id, key, document_date, values}` for a node,
-and for an edge the same keys plus `edge_id`, `src`, `edge_type`, `dst`
-(the producer's ids, as on `possible_duplicate_of`).
+claims on a subject the batch wrote disagree on one attribute at that
+attribute's latest `document_date` (the read projection's rule, so a
+disagreement a later dated claim has superseded is not reported):
+`{type, subject_id, key, document_date, values}` for a node, and for an
+edge the same keys plus `edge_id`, `src`, `edge_type`, `dst` (the producer's
+ids, as on `possible_duplicate_of`).
 Response is the
 run report: `{claims_written, claims_accepted_via_identity,
 claims_rejected: [{row, reason}], deferred: [...], subjects_created,
