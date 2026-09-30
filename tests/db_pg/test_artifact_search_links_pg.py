@@ -266,3 +266,51 @@ def test_reversed_related_link_is_not_duplicated(state_backend, seeded_app_both)
     assert repo.add_related_link(a["id"], b["id"], None) is True
     assert repo.add_related_link(b["id"], a["id"], None) is False
     assert len(repo.link_rows(a["id"])["related"]) == 1
+
+
+def test_a_sweep_where_everything_fails_does_not_chain(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    for n in range(3):
+        _create(c, me, f"Doc {n}", "body")
+    monkeypatch.setattr("src.artifacts.links.SWEEP_BATCH", 1)
+    monkeypatch.setattr("src.artifacts.links.SWEEP_BATCHES_PER_RUN", 2)
+    chained = []
+    monkeypatch.setattr("src.artifacts.links.enqueue_index", lambda *a, **k: chained.append(k))
+
+    def boom(svc, artifact_id):
+        raise RuntimeError("store down")
+
+    monkeypatch.setattr("src.artifacts.links.index_artifact", boom)
+    result = run_index_job({})
+    assert result["errors"] == 2 and chained == []
+
+
+def test_a_sweep_that_hits_its_limit_with_progress_chains(state_backend, seeded_app_both, monkeypatch):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    for n in range(3):
+        _create(c, me, f"Doc {n}", "body")
+    monkeypatch.setattr("src.artifacts.links.SWEEP_BATCH", 1)
+    monkeypatch.setattr("src.artifacts.links.SWEEP_BATCHES_PER_RUN", 2)
+    chained = []
+    monkeypatch.setattr("src.artifacts.links.enqueue_index", lambda *a, **k: chained.append(k))
+    run_index_job({})
+    assert chained == [{"continuation": True}]
+
+
+def test_html_only_and_markdown_only_links_both_become_references(state_backend, seeded_app_both):
+    _skip_unless_pg(state_backend)
+    c, me = seeded_app_both["client"], _auth(seeded_app_both["analyst_token"])
+    in_html = _create(c, me, "In html")
+    in_markdown = _create(c, me, "In markdown")
+    body = {
+        "html": f'<html><body><a href="https://hub.agnes.example.com/artifacts/{in_html["id"]}">x</a></body></html>',
+        "markdown_source": f"see https://hub.agnes.example.com/artifacts/{in_markdown['id']}",
+        "title": "Both",
+    }
+    r = c.post("/api/artifacts", json=body, headers=me)
+    assert r.status_code == 201, r.text
+    _index()
+    out = c.get(f"/api/artifacts/{r.json()['id']}/links", headers=me).json()
+    assert {x["id"] for x in out["references"]} == {in_html["id"], in_markdown["id"]}
