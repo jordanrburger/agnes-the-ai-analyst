@@ -22,6 +22,7 @@ import logging
 import posixpath
 import re
 import zipfile
+from collections.abc import Iterator
 from dataclasses import dataclass, field
 from pathlib import Path
 from urllib.parse import unquote
@@ -95,11 +96,69 @@ _EPUB_DOC_SUFFIXES = (".xhtml", ".html", ".htm")
 # ``id`` does not match inside ``data-id``.
 _ELEM = r"<(?:[\w.-]+:)?%s\b"
 _ATTR = r"""(?:^|\s)%s\s*=\s*(["'])([^"']*)\1"""
-_RE_ROOTFILE = re.compile(_ELEM % "rootfile" + r"[^>]*" + _ATTR % "full-path", re.IGNORECASE)
-_RE_ITEM = re.compile(_ELEM % "item" + r"[^>]*>", re.IGNORECASE)
-_RE_ITEMREF = re.compile(_ELEM % "itemref" + r"[^>]*" + _ATTR % "idref", re.IGNORECASE)
+_ATTR_HEAD = r"""\s%s\s*=\s*(["'])"""
+_RE_ROOTFILE_OPEN = re.compile(_ELEM % "rootfile", re.IGNORECASE)
+_RE_ITEM_OPEN = re.compile(_ELEM % "item", re.IGNORECASE)
+_RE_ITEMREF_OPEN = re.compile(_ELEM % "itemref", re.IGNORECASE)
+_RE_FULL_PATH_HEAD = re.compile(_ATTR_HEAD % "full-path", re.IGNORECASE)
+_RE_IDREF_HEAD = re.compile(_ATTR_HEAD % "idref", re.IGNORECASE)
+_RE_ATTR_VALUE_END = re.compile(r"""([^"']*)(["'])""")
 _RE_ATTR_ID = re.compile(_ATTR % "id", re.IGNORECASE)
 _RE_ATTR_HREF = re.compile(_ATTR % "href", re.IGNORECASE)
+
+
+def _last_attribute(text: str, head: re.Pattern[str], start: int, stop: int) -> re.Match[str] | None:
+    last = None
+    for opening in head.finditer(text, start, stop):
+        value = _RE_ATTR_VALUE_END.match(text, opening.end())
+        if value is not None and value.group(2) == opening.group(1):
+            last = value
+    return last
+
+
+def _rootfile_path(text: str) -> str | None:
+    pos = 0
+    while True:
+        opener = _RE_ROOTFILE_OPEN.search(text, pos)
+        if opener is None:
+            return None
+        close = text.find(">", opener.end())
+        found = _last_attribute(text, _RE_FULL_PATH_HEAD, opener.end(), len(text) if close == -1 else close)
+        if found is not None:
+            return found.group(1)
+        if close == -1:
+            return None
+        pos = close
+
+
+def _item_tags(text: str) -> Iterator[str]:
+    pos = 0
+    while True:
+        opener = _RE_ITEM_OPEN.search(text, pos)
+        if opener is None:
+            return
+        close = text.find(">", opener.end())
+        if close == -1:
+            return
+        yield text[opener.start() : close + 1]
+        pos = close + 1
+
+
+def _itemref_ids(text: str) -> Iterator[str]:
+    pos = 0
+    while True:
+        opener = _RE_ITEMREF_OPEN.search(text, pos)
+        if opener is None:
+            return
+        close = text.find(">", opener.end())
+        found = _last_attribute(text, _RE_IDREF_HEAD, opener.end(), len(text) if close == -1 else close)
+        if found is not None:
+            yield found.group(1)
+            pos = found.end()
+        elif close == -1:
+            return
+        else:
+            pos = close
 
 
 @dataclass
@@ -286,10 +345,10 @@ def _epub_spine_order(zf: zipfile.ZipFile) -> list[str]:
     if "META-INF/container.xml" not in names:
         return []
     container = _epub_member_bytes(zf, "META-INF/container.xml", _EPUB_MAX_MANIFEST_BYTES)
-    root = _RE_ROOTFILE.search(container.decode("utf-8", errors="replace"))
-    if not root:
+    rootfile_path = _rootfile_path(container.decode("utf-8", errors="replace"))
+    if rootfile_path is None:
         return []
-    opf_name = posixpath.normpath(unquote(root.group(2)).lstrip("/"))
+    opf_name = posixpath.normpath(unquote(rootfile_path).lstrip("/"))
     if opf_name not in names:
         return []
     opf = _epub_member_bytes(zf, opf_name, _EPUB_MAX_MANIFEST_BYTES).decode("utf-8", errors="replace")
@@ -299,22 +358,23 @@ def _epub_spine_order(zf: zipfile.ZipFile) -> list[str]:
     # appear in either order, and a single pattern spanning them would need a
     # backtracking-prone alternation.
     href_by_id = {}
-    for tag in _RE_ITEM.finditer(opf):
-        chunk = tag.group(0)
+    for chunk in _item_tags(opf):
         item_id = _RE_ATTR_ID.search(chunk)
         href = _RE_ATTR_HREF.search(chunk)
         if item_id and href:
             href_by_id[item_id.group(2)] = href.group(2)
 
     ordered: list[str] = []
-    for ref in _RE_ITEMREF.finditer(opf):
-        href = href_by_id.get(ref.group(2))
+    seen: set[str] = set()
+    for idref in _itemref_ids(opf):
+        href = href_by_id.get(idref)
         if not href:
             continue
         # An href is relative to the OPF's own directory and may be
         # percent-encoded; a fragment addresses a spot inside the document.
         target = posixpath.normpath(posixpath.join(base, unquote(href.split("#", 1)[0])))
-        if target in names and target not in ordered:
+        if target in names and target not in seen:
+            seen.add(target)
             ordered.append(target)
     return ordered
 
