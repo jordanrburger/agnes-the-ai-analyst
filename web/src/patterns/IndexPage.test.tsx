@@ -222,6 +222,46 @@ describe('IndexPage — view switch', () => {
     window.localStorage.clear()
   })
 
+  it('opens on the declared default view until the viewer picks one', () => {
+    window.localStorage.clear()
+    const props = cardProps()
+    render(<IndexPage {...props} cards={{ ...props.cards, defaultView: 'cards' as const }} />)
+    expect(screen.getByRole('radio', { name: 'Cards view' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    )
+    expect(screen.queryByRole('table')).toBeNull()
+  })
+
+  it('lets a remembered choice outrank the default view', () => {
+    window.localStorage.setItem('agnes.indexView:rows-test', 'table')
+    const props = cardProps()
+    render(<IndexPage {...props} cards={{ ...props.cards, defaultView: 'cards' as const }} />)
+    expect(screen.getByRole('table')).toBeInTheDocument()
+    window.localStorage.clear()
+  })
+
+  it('falls back to the default view when the remembered value is unknown', () => {
+    window.localStorage.setItem('agnes.indexView:rows-test', 'grid')
+    const props = cardProps()
+    render(<IndexPage {...props} cards={{ ...props.cards, defaultView: 'cards' as const }} />)
+    expect(screen.queryByRole('table')).toBeNull()
+    window.localStorage.clear()
+  })
+
+  it('adds the row class to each table row and each card', async () => {
+    window.localStorage.clear()
+    const user = userEvent.setup()
+    const props = cardProps()
+    const rowClassName = (r: Row) => (r.name === 'beta' ? 'is-revoked' : undefined)
+    render(<IndexPage {...props} body={{ ...props.body, rowClassName }} />)
+    expect(screen.getByText('beta').closest('tr')).toHaveClass('is-revoked')
+    expect(screen.getByText('alpha').closest('tr')).not.toHaveAttribute('class', 'is-revoked')
+    await user.click(screen.getByRole('radio', { name: 'Cards view' }))
+    expect(screen.getByText('beta card').closest('article')).toHaveClass('index-card', 'is-revoked')
+    expect(screen.getByText('alpha card').closest('article')).toHaveAttribute('class', 'index-card')
+  })
+
   it('shows the state message instead of cards while loading', () => {
     window.localStorage.setItem('agnes.indexView:rows-test', 'cards')
     render(<IndexPage {...cardProps()} query={{ isPending: true, isError: false }} />)

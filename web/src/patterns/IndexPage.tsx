@@ -41,8 +41,11 @@ interface IndexPageBase {
 export interface IndexCards<T> {
   card: (row: T) => ReactNode
   /** Remembers the viewer's choice in this browser (per page); a missing or
-      blocked `localStorage` just falls back to the table. */
+      blocked `localStorage` just falls back to `defaultView`. */
   storageKey?: string
+  /** The view shown until the viewer picks one — `'cards'` for a page whose
+      legacy twin was a card grid. Defaults to `'table'`. */
+  defaultView?: IndexView
 }
 
 export interface IndexPageSingle<T> {
@@ -120,12 +123,13 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
 
 const VIEW_KEY_PREFIX = 'agnes.indexView:'
 
-function readView(storageKey: string | undefined): IndexView {
-  if (!storageKey) return 'table'
+function readView(storageKey: string | undefined, fallback: IndexView): IndexView {
+  if (!storageKey) return fallback
   try {
-    return window.localStorage.getItem(VIEW_KEY_PREFIX + storageKey) === 'cards' ? 'cards' : 'table'
+    const stored = window.localStorage.getItem(VIEW_KEY_PREFIX + storageKey)
+    return stored !== null && isView(stored) ? stored : fallback
   } catch {
-    return 'table'
+    return fallback
   }
 }
 
@@ -172,7 +176,9 @@ function ViewSwitch({ view, onChange }: { view: IndexView; onChange: (v: IndexVi
 }
 
 function SingleList<T>({ query, search, filter, primaryAction, cards, body }: IndexPageSingle<T>) {
-  const [view, setView] = useState<IndexView>(() => (cards ? readView(cards.storageKey) : 'table'))
+  const [view, setView] = useState<IndexView>(() =>
+    cards ? readView(cards.storageKey, cards.defaultView ?? 'table') : 'table',
+  )
   const all = query.data ?? []
   const term = search?.value ?? ''
   const rows = search && term.trim() !== '' ? all.filter((row) => search.matches(row, term)) : all

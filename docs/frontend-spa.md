@@ -86,8 +86,12 @@ entry is still `spa: false` and React ships unflipped.
   `ToggleGroup`): in cards mode each row becomes a card in a fluid grid (`auto-fill`, 360px minimum track) with
   `body.rowActions` in its footer, and the loading/empty/failed states render
   as a plain message. The choice is kept per viewer in `localStorage` under
-  `agnes.indexView:<storageKey>` when a key is given. `/admin/studio/
-  suggestions` is the example.
+  `agnes.indexView:<storageKey>` when a key is given. `cards.defaultView`
+  (`'table'` unless set) is the view shown until the viewer picks one — a
+  page whose legacy twin was a card grid opens on `'cards'`.
+  `body.rowClassName(row)` adds classes to that record's `<tr>` or card
+  `<article>` (a revoked or expired record's tint), alongside the pattern's
+  own. `/admin/studio/suggestions` is the example.
 - **Sections** — `sections`, a fragment of `<IndexSection>` elements, and no
   `query`/`body`. Use it when one index inventories **more than one kind of
   row** (packages and memory domains on one page). Elements rather than an
