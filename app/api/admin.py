@@ -2390,7 +2390,7 @@ _KNOWN_FIELDS: dict[str, dict[str, dict]] = {
             "default": _flag_default("chat", "approvals_enabled", True),
             "hint": (
                 "ON by default: a tool call the agent asks about is routed to an "
-                "approval card. Turning it OFF auto-allows those calls instead. "
+                "approval card. Turning it OFF denies those calls instead — the agent cannot run them. "
                 "Resolved from the same overlay-only source as chat.enabled."
             ),
         },
