@@ -11,7 +11,9 @@ the other is the characteristic defect of this migration.
 
 **Which pages, and which files:** `web/mirrors.json`. Do not keep a copy of
 that list here — the registry changes with every flip and this file must not
-grow with it.
+grow with it. It lists page-level shared files only; a change to an asset every
+page inherits (design-system tokens, `base_ds.html`, the SPA shell, global JS)
+gets no notice and is verified by running the gates on every page.
 
 **You do not have to remember the list.** Editing a file that belongs to a
 mirrored page hands you a `frontend-mirror:` notice naming the twin

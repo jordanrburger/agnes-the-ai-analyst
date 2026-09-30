@@ -423,7 +423,13 @@ filter input that lost its border because a design-system token shadowed a
 legacy `:root` name (see *Gotchas*).
 
 `web/mirrors.json` lists every page in that state, both heads, and each shared
-file with a note saying what the dependency is. Two things read it:
+file with a note saying what the dependency is. The shared files are
+**page-level** only: the page's own CSS and legacy JS, and every stylesheet its
+`web/spa-routes.json` entry declares. Assets every page inherits — the
+design-system tokens, `base_ds.html`, the SPA shell and the global JS it loads
+— are not listed per entry: a change there touches every page on both heads,
+and is verified by running the gates across all of them, not by the notice.
+Two things read it:
 
 - `scripts/frontend_mirror_notice.py`, a `PostToolUse` hook in
   `.claude/settings.json`, hands the agent the twin as additional context when

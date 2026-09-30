@@ -467,3 +467,27 @@ def test_runs_under_old_system_python(tmp_path):
         check=False,
     )
     assert result.returncode == 0, result.stderr
+
+
+def test_post_tool_use_adds_the_frontend_mirror_notice():
+    mirrors = json.loads((REPO_ROOT / "web" / "mirrors.json").read_text())["mirrors"]
+    jinja = mirrors[0]["heads"]["jinja"]
+    payload = {"cwd": str(REPO_ROOT), "tool_input": {"command": f"*** Update File: {jinja}"}}
+    code, message = codex_hook.post_tool_use(payload, str(REPO_ROOT), _fixed(0))
+    assert code == 0
+    assert "frontend-mirror:" in message
+    assert mirrors[0]["legacy_route"] in message
+
+
+def test_post_tool_use_adds_the_mirror_notice_without_a_quality_script(tmp_path):
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "frontend_mirror_notice.py").write_text(
+        "def notices_for(path):\n    return ['frontend-mirror: ' + path]\n"
+    )
+    (tmp_path / "page.html").write_text("x")
+    root = _root(tmp_path)
+    payload = {"cwd": root, "tool_input": {"command": "*** Update File: page.html"}}
+    assert codex_hook.post_tool_use(payload, root, _fixed(1)) == (
+        0,
+        f"frontend-mirror: {os.path.join(root, 'page.html')}",
+    )

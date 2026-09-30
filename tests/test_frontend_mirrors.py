@@ -128,3 +128,16 @@ def test_the_notice_is_wired_as_a_post_edit_hook() -> None:
     settings = json.loads((REPO_ROOT / ".claude" / "settings.json").read_text())
     commands = [h["command"] for entry in settings["hooks"]["PostToolUse"] for h in entry["hooks"]]
     assert any("frontend_mirror_notice.py" in c and "--hook" in c for c in commands)
+
+
+def test_hook_mode_resolves_a_relative_path_against_the_payload_cwd(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], tmp_path: Path
+) -> None:
+    m = _mirrors()[0]
+    jinja = Path(m["heads"]["jinja"])
+    payload = {"cwd": str(REPO_ROOT / jinja.parent), "tool_input": {"file_path": jinja.name}}
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setattr("sys.stdin", io.StringIO(json.dumps(payload)))
+    assert main(["frontend_mirror_notice.py", "--hook"]) == 0
+    context = json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
+    assert m["legacy_route"] in context

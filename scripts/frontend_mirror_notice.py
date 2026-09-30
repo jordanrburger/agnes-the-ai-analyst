@@ -64,9 +64,14 @@ def notices_for(path: str, registry: list[dict] | None = None) -> list[str]:
 
 def _hook_payload_path(raw: str) -> str:
     try:
-        return str(json.loads(raw).get("tool_input", {}).get("file_path", ""))
+        payload = json.loads(raw)
+        path = str(payload.get("tool_input", {}).get("file_path", ""))
+        cwd = payload.get("cwd")
     except (ValueError, AttributeError):
         return ""
+    if path and isinstance(cwd, str) and cwd and not Path(path).is_absolute():
+        return str(Path(cwd) / path)
+    return path
 
 
 def main(argv: list[str]) -> int:
