@@ -4896,6 +4896,11 @@ async def semantic_layer_object(
     return templates.TemplateResponse(request, "semantic_layer_object.html", ctx)
 
 
+@router.get(
+    f"{LEGACY_MIRROR_PREFIX}/catalog/p/{{slug}}",
+    response_class=HTMLResponse,
+    include_in_schema=False,
+)
 @router.get("/catalog/p/{slug}", response_class=HTMLResponse)
 async def catalog_package_detail(
     slug: str,

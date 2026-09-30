@@ -98,6 +98,15 @@
       "admin": false,
       "entity": "table",
       "stylesheets": ["css/section_card.css", "css/catalog_table_detail.css"]
+    },
+    {
+      "path": "/catalog/p/{slug}",
+      "spa": false,
+      "title": "Data package",
+      "chrome": "app",
+      "admin": false,
+      "entity": "data_package_by_slug",
+      "stylesheets": ["css/section_card.css", "css/catalog_package_detail.css"]
     }
   ]
 }

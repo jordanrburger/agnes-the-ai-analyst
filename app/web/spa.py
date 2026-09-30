@@ -147,10 +147,17 @@ def _table_exists(table_id: str) -> bool:
     return table_registry_repo().get(table_id) is not None
 
 
+def _data_package_slug_exists(slug: str) -> bool:
+    from src.repositories import data_packages_repo
+
+    return data_packages_repo().get_by_slug(slug) is not None
+
+
 # name in spa-routes.json "entity" -> lookup; a parameterized route must name one
 ENTITIES: dict[str, EntityLookup] = {
     "data_package": EntityLookup(exists=_data_package_exists, not_found="data_package_not_found"),
     "table": EntityLookup(exists=_table_exists, not_found="table_not_found"),
+    "data_package_by_slug": EntityLookup(exists=_data_package_slug_exists, not_found="data_package_not_found"),
 }
 
 

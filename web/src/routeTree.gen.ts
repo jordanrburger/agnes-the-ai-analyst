@@ -19,6 +19,7 @@ import { Route as AdminDataPackagesPackage_idRouteImport } from './routes/admin/
 import { Route as AdminStoreLintRouteImport } from './routes/admin/store/lint'
 import { Route as AdminStoreSubmissionsRouteImport } from './routes/admin/store/submissions'
 import { Route as AdminStudioSuggestionsRouteImport } from './routes/admin/studio/suggestions'
+import { Route as CatalogPSlugRouteImport } from './routes/catalog/p/$slug'
 import { Route as CatalogTTable_idRouteImport } from './routes/catalog/t/$table_id'
 
 const AdminIssuesRoute = AdminIssuesRouteImport.update({
@@ -72,6 +73,11 @@ const AdminStudioSuggestionsRoute = AdminStudioSuggestionsRouteImport.update({
   path: '/admin/studio/suggestions',
   getParentRoute: () => rootRouteImport,
 } as any)
+const CatalogPSlugRoute = CatalogPSlugRouteImport.update({
+  id: '/catalog/p/$slug',
+  path: '/catalog/p/$slug',
+  getParentRoute: () => rootRouteImport,
+} as any)
 const CatalogTTable_idRoute = CatalogTTable_idRouteImport.update({
   id: '/catalog/t/$table_id',
   path: '/catalog/t/$table_id',
@@ -88,6 +94,7 @@ export interface FileRoutesByFullPath {
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/store/submissions': typeof AdminStoreSubmissionsRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
+  '/catalog/p/$slug': typeof CatalogPSlugRoute
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
 }
@@ -101,6 +108,7 @@ export interface FileRoutesByTo {
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/store/submissions': typeof AdminStoreSubmissionsRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
+  '/catalog/p/$slug': typeof CatalogPSlugRoute
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
   '/admin/data-packages': typeof AdminDataPackagesIndexRoute
 }
@@ -115,6 +123,7 @@ export interface FileRoutesById {
   '/admin/store/lint': typeof AdminStoreLintRoute
   '/admin/store/submissions': typeof AdminStoreSubmissionsRoute
   '/admin/studio/suggestions': typeof AdminStudioSuggestionsRoute
+  '/catalog/p/$slug': typeof CatalogPSlugRoute
   '/catalog/t/$table_id': typeof CatalogTTable_idRoute
   '/admin/data-packages/': typeof AdminDataPackagesIndexRoute
 }
@@ -130,6 +139,7 @@ export interface FileRouteTypes {
     | '/admin/store/lint'
     | '/admin/store/submissions'
     | '/admin/studio/suggestions'
+    | '/catalog/p/$slug'
     | '/catalog/t/$table_id'
     | '/admin/data-packages/'
   fileRoutesByTo: FileRoutesByTo
@@ -143,6 +153,7 @@ export interface FileRouteTypes {
     | '/admin/store/lint'
     | '/admin/store/submissions'
     | '/admin/studio/suggestions'
+    | '/catalog/p/$slug'
     | '/catalog/t/$table_id'
     | '/admin/data-packages'
   id:
@@ -156,6 +167,7 @@ export interface FileRouteTypes {
     | '/admin/store/lint'
     | '/admin/store/submissions'
     | '/admin/studio/suggestions'
+    | '/catalog/p/$slug'
     | '/catalog/t/$table_id'
     | '/admin/data-packages/'
   fileRoutesById: FileRoutesById
@@ -170,6 +182,7 @@ export interface RootRouteChildren {
   AdminStoreLintRoute: typeof AdminStoreLintRoute
   AdminStoreSubmissionsRoute: typeof AdminStoreSubmissionsRoute
   AdminStudioSuggestionsRoute: typeof AdminStudioSuggestionsRoute
+  CatalogPSlugRoute: typeof CatalogPSlugRoute
   CatalogTTable_idRoute: typeof CatalogTTable_idRoute
   AdminDataPackagesIndexRoute: typeof AdminDataPackagesIndexRoute
 }
@@ -246,6 +259,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AdminStudioSuggestionsRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/catalog/p/$slug': {
+      id: '/catalog/p/$slug'
+      path: '/catalog/p/$slug'
+      fullPath: '/catalog/p/$slug'
+      preLoaderRoute: typeof CatalogPSlugRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/catalog/t/$table_id': {
       id: '/catalog/t/$table_id'
       path: '/catalog/t/$table_id'
@@ -266,6 +286,7 @@ const rootRouteChildren: RootRouteChildren = {
   AdminStoreLintRoute: AdminStoreLintRoute,
   AdminStoreSubmissionsRoute: AdminStoreSubmissionsRoute,
   AdminStudioSuggestionsRoute: AdminStudioSuggestionsRoute,
+  CatalogPSlugRoute: CatalogPSlugRoute,
   CatalogTTable_idRoute: CatalogTTable_idRoute,
   AdminDataPackagesIndexRoute: AdminDataPackagesIndexRoute,
 }
