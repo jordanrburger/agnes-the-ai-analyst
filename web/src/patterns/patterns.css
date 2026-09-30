@@ -26,6 +26,73 @@
   max-width: 360px;
 }
 
+/* The view switch and the primary action, pushed to the row's far end. */
+.index-toolbar__end {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-left: auto;
+}
+
+/* Table / Cards — a two-segment toggle, one bordered group. */
+.index-view {
+  display: inline-flex;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-btn);
+  overflow: hidden;
+}
+
+.index-view__opt {
+  padding: 5px 12px;
+  border: 0;
+  background: var(--ds-surface);
+  color: var(--ds-text-secondary);
+  font-size: 13px;
+  cursor: pointer;
+}
+
+.index-view__opt + .index-view__opt {
+  border-left: 1px solid var(--ds-border);
+}
+
+.index-view__opt.is-active {
+  background: var(--ds-surface-dim);
+  color: var(--ds-text-primary);
+  font-weight: 600;
+}
+
+/* Cards view: a fluid grid — as many ~360px columns as the page fits, one on
+   a phone. `min(100%, …)` keeps a single card from overflowing a narrow
+   viewport. */
+.index-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 360px), 1fr));
+  gap: 12px;
+}
+
+.index-card {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  padding: 14px 16px;
+  border: 1px solid var(--ds-border);
+  border-radius: var(--ds-radius-btn);
+  background: var(--ds-surface);
+}
+
+.index-card__body {
+  min-width: 0;
+}
+
+.index-card__actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  margin-top: auto;
+}
+
 /* Sections mode: the rhythm between stacked `IndexSection`s, as the legacy
    `.adp-section + .adp-section` (admin_data_packages.html). */
 .index-section + .index-section {

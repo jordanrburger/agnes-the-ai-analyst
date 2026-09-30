@@ -12,10 +12,9 @@ export function fmtTime(t: string | null | undefined): string {
   }
 }
 
-// One wide "details" column carrying the legacy card's domain badge, meta
-// line and payload block — composed from IndexBody's arbitrary-cell escape
-// hatch rather than a bespoke card grid, since this route ships unflipped
-// (`spa: false`) and owes no pixel parity to its Jinja twin.
+// Table view: a Domain column and one wide Suggestion column carrying the
+// legacy card's meta line and payload block. The Cards view
+// (`suggestionCard`) lays the same three pieces out as the legacy card does.
 export const SUGGESTION_COLUMNS: Column<AuthoringSuggestion>[] = [
   {
     id: 'domain',
@@ -35,6 +34,23 @@ export const SUGGESTION_COLUMNS: Column<AuthoringSuggestion>[] = [
     ),
   },
 ]
+
+/** One suggestion in the Cards view — the legacy `.sug-card`'s head (domain
+    badge, meta line pushed right) and payload block; the actions come from
+    `suggestionRowActions` in the card footer. */
+export function suggestionCard(s: AuthoringSuggestion) {
+  return (
+    <>
+      <div className="sug-head">
+        <span className="sug-domain">{s.domain}</span>
+        <span className="sug-meta">
+          {s.created_by || ''} · {fmtTime(s.created_at)}
+        </span>
+      </div>
+      <pre className="sug-payload">{JSON.stringify(s.payload, null, 2)}</pre>
+    </>
+  )
+}
 
 export function suggestionRowActions(
   s: AuthoringSuggestion,

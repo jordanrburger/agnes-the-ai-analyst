@@ -21,9 +21,16 @@ export {
   type Facet,
   type FacetSelection,
 } from './facets'
-export { IndexBody, type ActionsColumn, type Column, type IndexBodyProps } from './IndexBody'
+export {
+  IndexBody,
+  type ActionsColumn,
+  type Column,
+  type IndexBodyProps,
+  type IndexView,
+} from './IndexBody'
 export {
   IndexPage,
+  type IndexCards,
   type IndexPageProps,
   type IndexPageSections,
   type IndexPageSingle,

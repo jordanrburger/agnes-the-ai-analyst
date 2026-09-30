@@ -1,11 +1,12 @@
 import { createFileRoute } from '@tanstack/react-router'
 import { useEffect, useMemo, useState } from 'react'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ToastStack, useToasts } from '../../../components/Toaster'
+import { useAppToast } from '../../../components/Toaster'
 import { ExclusiveFacetFilter, IndexPage, type ExclusiveFacet } from '../../../patterns'
 import { studioSuggestionsApi } from '../../../features/studio-suggestions/api'
 import {
   SUGGESTION_COLUMNS,
+  suggestionCard,
   suggestionRowActions,
 } from '../../../features/studio-suggestions/columns'
 import type {
@@ -48,7 +49,9 @@ function StudioSuggestionsRoute() {
   const { api, bootstrap } = Route.useRouteContext()
   const client = useMemo(() => studioSuggestionsApi(api), [api])
   const queryClient = useQueryClient()
-  const { toasts, toast } = useToasts()
+  // The Jinja twin reports through the global `window.appToast`, not a page
+  // `.toast-stack` of its own — so this page does too.
+  const toast = useAppToast()
   const [status, setStatus] = useState<SuggestionStatus>('pending')
   // One entry per write in flight, so approving one row does not disable
   // another's buttons — React Query's own `isPending` reports only the most
@@ -112,13 +115,14 @@ function StudioSuggestionsRoute() {
         title: 'Studio suggestions',
         subtitle: SUBJECT,
       }}
-      intro={
+      filter={
         <ExclusiveFacetFilter
           facet={STATUS_FACET}
           value={status}
           onChange={(next) => setStatus(next as SuggestionStatus)}
         />
       }
+      cards={{ card: suggestionCard, storageKey: 'studio-suggestions' }}
       primaryAction={{
         label: 'Run memory mining',
         // `PrimaryAction` has no disabled affordance (see IndexPage.tsx); the
@@ -153,8 +157,6 @@ function StudioSuggestionsRoute() {
           failed: suggestions.error ? 'Failed to load: ' + suggestions.error.message : undefined,
         },
       }}
-    >
-      <ToastStack toasts={toasts} />
-    </IndexPage>
+    />
   )
 }

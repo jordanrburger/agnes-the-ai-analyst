@@ -26,9 +26,26 @@ function json(body: unknown, status = 200) {
   })
 }
 
+// The page reports through the shared legacy toast (`window.appToast`, from
+// app.js), which the SPA shell loads but the test DOM does not — the stub
+// renders the message and records its kind so the assertions stay textual.
+const toasts: { msg: string; kind?: string }[] = []
+
 beforeEach(() => {
   handlers.clear()
   calls.length = 0
+  toasts.length = 0
+  window.localStorage.clear()
+  // testing-library's cleanup unmounts the render root, not what the stub
+  // appended to <body>, so a previous test's toast would match twice.
+  document.querySelectorAll('[data-test-toast]').forEach((el) => el.remove())
+  vi.stubGlobal('appToast', (opts: { msg: string; kind?: string }) => {
+    toasts.push(opts)
+    const el = document.createElement('div')
+    el.dataset.testToast = ''
+    el.textContent = opts.msg
+    document.body.appendChild(el)
+  })
   vi.stubGlobal('fetch', async (input: RequestInfo | URL, init?: RequestInit) => {
     const req = new Request(input, init)
     const url = new URL(req.url)
@@ -194,7 +211,26 @@ describe('StudioSuggestionsPage', () => {
     )
     await userEvent.click(screen.getByRole('button', { name: 'Run memory mining' }))
     await screen.findByText('Mining run: 1 candidate(s), 1 skipped (PII)')
+    expect(toasts.at(-1)).toEqual({
+      msg: 'Mining run: 1 candidate(s), 1 skipped (PII)',
+      kind: 'success',
+    })
     expect(screen.getByRole('tab', { name: 'Pending' })).toHaveAttribute('aria-selected', 'true')
+  })
+
+  it('switches to the cards view with the same actions and remembers it', async () => {
+    mount()
+    await screen.findByText('mcp')
+    await userEvent.click(screen.getByRole('button', { name: 'Cards' }))
+    const card = screen.getByText('mcp').closest('article') as HTMLElement
+    expect(card).toHaveClass('index-card')
+    expect(screen.queryByRole('table')).toBeNull()
+    handlers.set('POST /api/admin/authoring-suggestions/s1/approve', () =>
+      json({ ...PENDING_ONE, status: 'approved' }),
+    )
+    await userEvent.click(within(card).getByRole('button', { name: 'Approve' }))
+    await screen.findByText('Approved: s1')
+    expect(window.localStorage.getItem('agnes.indexView:studio-suggestions')).toBe('cards')
   })
 
   it('shows the instance brand in the eyebrow, like the legacy page', async () => {

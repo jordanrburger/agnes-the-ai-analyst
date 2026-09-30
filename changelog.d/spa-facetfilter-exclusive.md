@@ -8,3 +8,8 @@
   until a follow-up flips it. Its `/_legacy` parity mirror now redirects with
   an explicit 302 (was the framework's 307 default) when Studio is disabled,
   matching the SPA shell guard's own redirect.
+- The SPA `IndexPage` pattern gained a `filter` toolbar slot and an optional
+  Table/Cards view switch (a fluid card grid, remembered per viewer). Its
+  primary action now sits right-aligned in the toolbar, as on the legacy
+  pages, which also moves it on the live `/admin/mcp-sources` and
+  `/admin/knowledge-digests` SPA pages.

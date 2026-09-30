@@ -76,8 +76,18 @@ entry is still `spa: false` and React ships unflipped.
 
 `IndexPage` has two modes, chosen by its props (a discriminated union):
 
-- **Single list** — `query`, `search?`, `primaryAction?`, `body`. One table
-  under the page header; the pilot `/admin/knowledge-digests` is the example.
+- **Single list** — `query`, `search?`, `filter?`, `primaryAction?`,
+  `cards?`, `body`. One table under the page header; the pilot
+  `/admin/knowledge-digests` is the example. The toolbar reads search, then
+  `filter` (e.g. an `ExclusiveFacetFilter`), then a right-aligned group
+  holding the view switch and the primary action — the legacy toolbars'
+  `space-between` layout. `cards` (`{ card: (row) => ReactNode,
+  storageKey? }`) adds a Table/Cards switch: in cards mode each row becomes
+  a card in a fluid grid (`auto-fill`, 360px minimum track) with
+  `body.rowActions` in its footer, and the loading/empty/failed states render
+  as a plain message. The choice is kept per viewer in `localStorage` under
+  `agnes.indexView:<storageKey>` when a key is given. `/admin/studio/
+  suggestions` is the example.
 - **Sections** — `sections`, a fragment of `<IndexSection>` elements, and no
   `query`/`body`. Use it when one index inventories **more than one kind of
   row** (packages and memory domains on one page). Elements rather than an

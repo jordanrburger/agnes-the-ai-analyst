@@ -1,6 +1,6 @@
 import { Button, SearchInput } from '@keboola/design'
-import type { ReactNode } from 'react'
-import { IndexBody, type IndexBodyProps } from './IndexBody'
+import { useState, type ReactNode } from 'react'
+import { IndexBody, type IndexBodyProps, type IndexView } from './IndexBody'
 import { PageHeader, type PageHeaderProps } from './PageHeader'
 import type { ViewState } from './StateView'
 
@@ -34,11 +34,25 @@ interface IndexPageBase {
   children?: ReactNode // dialogs (ConfirmAction, the page's edit dialog) and toasts
 }
 
+/** Offers a Table / Cards switch in the toolbar. `card` renders one record's
+    content; the row actions render in the card's footer, so a page supplies
+    one `rowActions` for both views. */
+export interface IndexCards<T> {
+  card: (row: T) => ReactNode
+  /** Remembers the viewer's choice in this browser (per page); a missing or
+      blocked `localStorage` just falls back to the table. */
+  storageKey?: string
+}
+
 export interface IndexPageSingle<T> {
   query: QueryLike<T[]>
   search?: IndexSearch<T>
+  /** A control on the toolbar's leading side, after the search — e.g. an
+      `ExclusiveFacetFilter` that picks which rows the query loads. */
+  filter?: ReactNode
   primaryAction?: PrimaryAction
-  body: Omit<IndexBodyProps<T>, 'rows' | 'state'>
+  cards?: IndexCards<T>
+  body: Omit<IndexBodyProps<T>, 'rows' | 'state' | 'view' | 'card'>
   sections?: never
 }
 
@@ -48,7 +62,9 @@ export interface IndexPageSections {
   sections: ReactNode
   query?: never
   search?: never
+  filter?: never
   primaryAction?: never
+  cards?: never
   body?: never
 }
 
@@ -101,14 +117,62 @@ export function IndexPage<T>(props: IndexPageProps<T>) {
   )
 }
 
-function SingleList<T>({ query, search, primaryAction, body }: IndexPageSingle<T>) {
+const VIEW_KEY_PREFIX = 'agnes.indexView:'
+
+function readView(storageKey: string | undefined): IndexView {
+  if (!storageKey) return 'table'
+  try {
+    return window.localStorage.getItem(VIEW_KEY_PREFIX + storageKey) === 'cards' ? 'cards' : 'table'
+  } catch {
+    return 'table'
+  }
+}
+
+function writeView(storageKey: string | undefined, view: IndexView) {
+  if (!storageKey) return
+  try {
+    window.localStorage.setItem(VIEW_KEY_PREFIX + storageKey, view)
+  } catch {
+    // A private window or blocked site data: the choice lasts this visit only.
+  }
+}
+
+const VIEWS: { value: IndexView; label: string }[] = [
+  { value: 'table', label: 'Table' },
+  { value: 'cards', label: 'Cards' },
+]
+
+function ViewSwitch({ view, onChange }: { view: IndexView; onChange: (v: IndexView) => void }) {
+  return (
+    <div className="index-view" role="group" aria-label="View">
+      {VIEWS.map((v) => (
+        <button
+          key={v.value}
+          type="button"
+          className={v.value === view ? 'index-view__opt is-active' : 'index-view__opt'}
+          aria-pressed={v.value === view}
+          onClick={() => onChange(v.value)}
+        >
+          {v.label}
+        </button>
+      ))}
+    </div>
+  )
+}
+
+function SingleList<T>({ query, search, filter, primaryAction, cards, body }: IndexPageSingle<T>) {
+  const [view, setView] = useState<IndexView>(() => (cards ? readView(cards.storageKey) : 'table'))
   const all = query.data ?? []
   const term = search?.value ?? ''
   const rows = search && term.trim() !== '' ? all.filter((row) => search.matches(row, term)) : all
   const state = deriveState(query, rows, term)
+  const chooseView = (next: IndexView) => {
+    setView(next)
+    writeView(cards?.storageKey, next)
+  }
   return (
     <>
-      {(search || primaryAction) && (
+      {(search || filter || primaryAction || cards) && (
         <div className="index-toolbar">
           {search && (
             <SearchInput
@@ -123,10 +187,26 @@ function SingleList<T>({ query, search, primaryAction, body }: IndexPageSingle<T
               onValueChange={search.onChange}
             />
           )}
-          {primaryAction && <PrimaryActionButton action={primaryAction} />}
+          {filter}
+          {/* The trailing group sits at the row's far end, as every legacy
+              index toolbar lays it out (`justify-content: space-between` in
+              `.mcp-toolbar`, `.kd-toolbar`; `margin-left: auto` on the
+              studio page's button). */}
+          {(cards || primaryAction) && (
+            <div className="index-toolbar__end">
+              {cards && <ViewSwitch view={view} onChange={chooseView} />}
+              {primaryAction && <PrimaryActionButton action={primaryAction} />}
+            </div>
+          )}
         </div>
       )}
-      <IndexBody {...body} rows={rows} state={state} />
+      <IndexBody
+        {...body}
+        rows={rows}
+        state={state}
+        view={cards ? view : 'table'}
+        card={cards?.card}
+      />
     </>
   )
 }
