@@ -1,3 +1,4 @@
+import { Select, type SelectItem } from '@keboola/design'
 import { computeStatus } from './status'
 import type { AdminToken, TokenSort, TokenStatusFilter } from './types'
 
@@ -8,7 +9,7 @@ const STATUS_ORDER: { value: Exclude<TokenStatusFilter, 'all'>; label: string }[
   { value: 'revoked', label: 'Revoked' },
 ]
 
-const SORT_OPTIONS: { value: string; label: string }[] = [
+const SORT_OPTIONS: SelectItem[] = [
   { value: 'created_at:desc', label: 'Newest first' },
   { value: 'created_at:asc', label: 'Oldest first' },
   { value: 'last_used_at:desc', label: 'Recently used' },
@@ -90,21 +91,17 @@ export function TokenFilterBar({
           </button>
         ))}
       </div>
-      <select
+      <Select
         className="tok-sort-select"
         aria-label="Sort tokens"
+        sizing="small"
+        items={SORT_OPTIONS}
         value={`${sort.key}:${sort.dir}`}
-        onChange={(e) => {
-          const [key, dir] = e.target.value.split(':')
+        onValueChange={(value) => {
+          const [key, dir] = value.split(':')
           onSortChange({ key: key as TokenSort['key'], dir: (dir || 'desc') as TokenSort['dir'] })
         }}
-      >
-        {SORT_OPTIONS.map((o) => (
-          <option key={o.value} value={o.value}>
-            {o.label}
-          </option>
-        ))}
-      </select>
+      />
     </div>
   )
 }

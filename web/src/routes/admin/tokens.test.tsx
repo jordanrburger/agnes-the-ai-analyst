@@ -211,7 +211,8 @@ describe('AdminTokensPage', () => {
     // cards, so switch first.
     await userEvent.click(screen.getByRole('radio', { name: 'Table view' }))
     expect(screen.getAllByRole('row')).toHaveLength(5) // header + 4 tokens
-    await userEvent.selectOptions(screen.getByLabelText('Sort tokens'), 'user_email:asc')
+    await userEvent.click(screen.getByRole('combobox', { name: 'Sort tokens' }))
+    await userEvent.click(await screen.findByRole('option', { name: 'Owner A–Z' }))
     const rows = screen.getAllByRole('row').slice(1)
     const owners = rows.map((r) => within(r).getByText(/@example\.com/).textContent)
     expect(owners).toEqual([
