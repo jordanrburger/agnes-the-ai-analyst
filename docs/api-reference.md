@@ -4757,7 +4757,12 @@ dst's claims are gone. Same detection re-runs at read time in
 `collection_graph_summary` (surfaced on the collection detail page),
 caller-scoped: a dst the caller cannot independently read (its own claim
 AND the edge's own claim both readable, the same discipline
-`possible_duplicate_of` review items get) never appears. Response is the
+`possible_duplicate_of` review items get) never appears. Ingest also emits `attribute_conflict` items (`type` discriminator) when
+claims written by the batch disagree on one attribute at the same
+`document_date`: `{type, subject_id, key, document_date, values}` for a node,
+and for an edge the same keys plus `edge_id`, `src`, `edge_type`, `dst`
+(the producer's ids, as on `possible_duplicate_of`).
+Response is the
 run report: `{claims_written, claims_accepted_via_identity,
 claims_rejected: [{row, reason}], deferred: [...], subjects_created,
 subjects_deleted, corrections_active: [...], review_items: [...]}`.

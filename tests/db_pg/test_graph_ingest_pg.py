@@ -993,6 +993,82 @@ def test_eq4_same_date_conflict_keeps_both_and_creates_a_review_item(pg_env, rep
     assert subject["attrs"]["sponsor"]["conflicted"] is True
 
 
+def _seed_two_edge_docs(*, date_a: str, date_b: str) -> list:
+    _seed_collection(collection_id=CORPUS_A)
+    _seed_corpus_file(file_id="cf_a1")
+    _seed_corpus_file(file_id="cf_a2")
+    _seed_chunk(file_id="cf_a1", text="Alice Adams is the lead on the rollout.")
+    _seed_chunk(file_id="cf_a2", text="Alice Adams is the sponsor on the rollout.")
+    _seed_source_mapping(file_id="cf_a1", source_doc_id="doc1")
+    _seed_source_mapping(file_id="cf_a2", source_doc_id="doc2")
+    return [
+        {"doc_id": "doc1", "corpus_id": CORPUS_A, "modified": date_a},
+        {"doc_id": "doc2", "corpus_id": CORPUS_A, "modified": date_b},
+    ]
+
+
+def _role_edge(doc_id: str, role: str, quote: str) -> dict:
+    return {
+        "type": "staffed_by",
+        "src": "engagement:acme-rollout",
+        "dst": "person:alice-adams",
+        "attrs": {"role": role},
+        "evidence": [{"doc_id": doc_id, "quote": quote}],
+    }
+
+
+def test_same_date_edge_attribute_conflict_creates_a_review_item(pg_env, repo):
+    same_day = "2026-03-01T00:00:00Z"
+    report = repo.ingest_batch(
+        documents=_seed_two_edge_docs(date_a=same_day, date_b=same_day),
+        edges=[
+            _role_edge("doc1", "lead", "Alice Adams is the lead"),
+            _role_edge("doc2", "sponsor", "Alice Adams is the sponsor"),
+        ],
+    )
+    assert report["claims_written"] == 2
+    conflicts = [ri for ri in report["review_items"] if ri["type"] == "attribute_conflict"]
+    assert len(conflicts) == 1
+    item = conflicts[0]
+    with pg_env.connect() as conn:
+        edge_id = conn.execute(sa.text("SELECT id FROM edges")).scalar_one()
+    assert item["edge_id"] == edge_id
+    assert item["subject_id"] == edge_id
+    assert (item["src"], item["edge_type"], item["dst"]) == (
+        "engagement:acme-rollout",
+        "staffed_by",
+        "person:alice-adams",
+    )
+    assert item["key"] == "role"
+    assert item["document_date"] == "2026-03-01"
+    assert sorted(item["values"]) == ["lead", "sponsor"]
+
+
+def test_different_date_edge_attribute_succession_creates_no_review_item(pg_env, repo):
+    report = repo.ingest_batch(
+        documents=_seed_two_edge_docs(date_a="2026-01-01T00:00:00Z", date_b="2026-06-01T00:00:00Z"),
+        edges=[
+            _role_edge("doc1", "lead", "Alice Adams is the lead"),
+            _role_edge("doc2", "sponsor", "Alice Adams is the sponsor"),
+        ],
+    )
+    assert report["claims_written"] == 2
+    assert not any(ri["type"] == "attribute_conflict" for ri in report["review_items"])
+
+
+def test_same_date_edge_agreeing_values_creates_no_review_item(pg_env, repo):
+    same_day = "2026-03-01T00:00:00Z"
+    report = repo.ingest_batch(
+        documents=_seed_two_edge_docs(date_a=same_day, date_b=same_day),
+        edges=[
+            _role_edge("doc1", "lead", "Alice Adams is the lead"),
+            _role_edge("doc2", "lead", "Alice Adams is the sponsor"),
+        ],
+    )
+    assert report["claims_written"] == 2
+    assert not any(ri["type"] == "attribute_conflict" for ri in report["review_items"])
+
+
 # ---------------------------------------------------------------------------
 # EQ5 — different-date succession: later wins, no review item.
 # ---------------------------------------------------------------------------

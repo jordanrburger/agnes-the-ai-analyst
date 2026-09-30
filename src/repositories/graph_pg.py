@@ -6236,6 +6236,7 @@ class GraphPgRepository:
         review_items: List[Dict[str, Any]] = []
         corrections_active: List[Dict[str, Any]] = []
         touched_fact_ids: set = set()
+        touched_edge_ids: dict[str, tuple[str, str, str]] = {}
         touched_edge_pairs: set = set()
         # Edges skipped because `create_edge` hit `EdgeEndpointMissing` — an
         # endpoint fact resolved fine but was gone by the time the edge
@@ -6260,6 +6261,7 @@ class GraphPgRepository:
             conn: Connection,
             row_attrs: Optional[Dict[str, Any]] = None,
             alias_targets: Optional[List[Tuple[str, str]]] = None,
+            edge_key: tuple[str, str, str] | None = None,
         ) -> None:
             """``alias_targets`` — ``[(type, natural_key), ...]`` — names
             the alias(es) THIS evidence is establishing/reinforcing:
@@ -6422,6 +6424,8 @@ class GraphPgRepository:
                         claims_accepted_via_identity += 1
                     if kind == "fact":
                         touched_fact_ids.add(subject_id)
+                    elif kind == "edge" and edge_key is not None:
+                        touched_edge_ids[subject_id] = edge_key
 
         # ---- nodes: alias resolution + evidence.
         node_fact_ids: Dict[str, str] = {}
@@ -6566,6 +6570,7 @@ class GraphPgRepository:
                         # from here, or it stays permanently admin-only despite
                         # being visible and findable by existence.
                         alias_targets=[(src_res["type"], src_id), (dst_res["type"], dst_id)],
+                        edge_key=(src_id, edge_type, dst_id),
                     )
             except EdgeEndpointMissing:
                 edges_skipped_missing_endpoint += 1
@@ -6667,6 +6672,40 @@ class GraphPgRepository:
                     {
                         "type": "attribute_conflict",
                         "subject_id": r["fact_id"],
+                        "key": r["key"],
+                        "document_date": r["document_date"].isoformat(),
+                        "values": _decode_jsonb(r["values"]),
+                    }
+                )
+        if touched_edge_ids:
+            with self._engine.connect() as conn:
+                edge_conflict_rows = (
+                    conn.execute(
+                        sa.text(
+                            """
+                            SELECT c.edge_id, kv.key, c.document_date, jsonb_agg(DISTINCT kv.value) AS values
+                            FROM claims c
+                            CROSS JOIN LATERAL jsonb_each(c.attrs) AS kv(key, value)
+                            WHERE c.edge_id = ANY(:ids) AND c.document_date IS NOT NULL
+                            GROUP BY c.edge_id, kv.key, c.document_date
+                            HAVING COUNT(DISTINCT kv.value) > 1
+                            """
+                        ),
+                        {"ids": list(touched_edge_ids)},
+                    )
+                    .mappings()
+                    .all()
+                )
+            for r in edge_conflict_rows:
+                e_src, e_type, e_dst = touched_edge_ids[r["edge_id"]]
+                review_items.append(
+                    {
+                        "type": "attribute_conflict",
+                        "subject_id": r["edge_id"],
+                        "edge_id": r["edge_id"],
+                        "src": e_src,
+                        "edge_type": e_type,
+                        "dst": e_dst,
                         "key": r["key"],
                         "document_date": r["document_date"].isoformat(),
                         "values": _decode_jsonb(r["values"]),
