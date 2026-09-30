@@ -304,6 +304,46 @@ def test_cloud_names_in_comments_are_not_dependencies():
     assert check_cloud_provider_dependencies(added, sources=sources) == []
 
 
-def test_multiline_cloud_import_reports_the_added_line():
-    added, sources = _py("src/foo.py", "from google.cloud import (\n    storage,\n)\n", added=[2])
-    assert [f.line for f in check_cloud_provider_dependencies(added, sources=sources)] == [2]
+def test_new_multiline_cloud_import_reports_its_module_line():
+    added, sources = _py("src/foo.py", "from google.cloud import (\n    storage,\n)\n")
+    assert [f.line for f in check_cloud_provider_dependencies(added, sources=sources)] == [1]
+
+
+def test_new_name_from_an_existing_cloud_import_is_not_a_new_dependency():
+    added, sources = _py("src/foo.py", "from google.cloud import (\n    storage,\n    pubsub,\n)\n", added=[3])
+    assert check_cloud_provider_dependencies(added, sources=sources) == []
+
+
+def test_new_alias_beside_an_existing_cloud_import_is_not_reported():
+    source = "import boto3, \\\n    json\n"
+    added = {"src/foo.py": [(2, "    json")]}
+    assert check_cloud_provider_dependencies(added, sources={"src/foo.py": source}) == []
+
+
+def test_changing_only_the_fallback_of_an_existing_read_is_not_reported():
+    added, sources = _py("app/api/foo.py", 'x = os.getenv(\n    "AGNES_OLD",\n    "new-default",\n)\n', added=[3])
+    assert check_new_env_reads(added, _never_existed, sources=sources) == []
+
+
+def test_augmented_assignment_reads_the_environment():
+    added, sources = _py("src/foo.py", 'import os\nos.environ["AGNES_NEW"] += ":extra"\n', added=[2])
+    findings = check_new_env_reads(added, _never_existed, sources=sources)
+    assert [(f.line, "AGNES_NEW" in f.message) for f in findings] == [(2, True)]
+
+
+def test_plain_environment_assignment_is_still_a_write():
+    added, sources = _py("src/foo.py", 'import os\nos.environ["AGNES_NEW"] = "1"\n', added=[2])
+    assert check_new_env_reads(added, _never_existed, sources=sources) == []
+
+
+def test_local_getenv_and_environ_helpers_are_not_environment_reads():
+    source = 'def getenv(name):\n    return SETTINGS[name]\nenviron = {}\nx = getenv("AGNES_NEW")\ny = environ.get("AGNES_NEW")\n'
+    added, sources = _py("app/helpers.py", source, added=[4, 5])
+    assert check_new_env_reads(added, _never_existed, sources=sources) == []
+
+
+def test_names_imported_from_os_are_environment_reads():
+    source = 'from os import environ as env, getenv\nx = getenv("AGNES_A")\ny = env.get("AGNES_B")\n'
+    added, sources = _py("app/helpers.py", source, added=[2, 3])
+    findings = check_new_env_reads(added, _never_existed, sources=sources)
+    assert [f.line for f in findings] == [2, 3]
