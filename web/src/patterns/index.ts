@@ -1,6 +1,6 @@
 import './patterns.css'
 
-export const ARCHETYPES = ['IndexPage', 'DetailPage'] as const
+export const ARCHETYPES = ['IndexPage', 'DetailPage', 'FormPage'] as const
 
 export { ConfirmAction, type ConfirmActionProps } from './ConfirmAction'
 export { DetailPage, type DetailPageProps, type DetailSection } from './DetailPage'
