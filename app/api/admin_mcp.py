@@ -32,7 +32,9 @@ the four connector helpers (introspect/classify/test/materialize).
 from __future__ import annotations
 
 import asyncio
+import base64
 import logging
+import re
 import uuid
 from typing import Any
 
@@ -1769,6 +1771,29 @@ async def set_oauth_client_config(
 # ---------------------------------------------------------------------------
 
 
+def _same_endpoint(row: dict, stored: dict) -> bool:
+    if (row["transport"] or "") != (stored.get("transport") or ""):
+        return False
+    if row["transport"] == "stdio":
+        return (row["command"] or "") == (stored.get("command") or "") and list(row["args"] or []) == list(
+            stored.get("args") or []
+        )
+    return (row["url"] or "").strip() == (stored.get("url") or "").strip()
+
+
+_AUTH_HEADER_VALUE = re.compile(r"(?i)(authorization|x-api-key|api-key)(['\"]?\s*[:=]\s*['\"]?)[^\r\n'\",;]*")
+
+
+def _redact_secret(text: str, secret: str | None) -> str:
+    text = _AUTH_HEADER_VALUE.sub(lambda m: m.group(1) + m.group(2) + "[redacted]", text)
+    if not secret:
+        return text
+    forms = {secret, base64.b64encode(secret.encode()).decode()}
+    for form in sorted(forms, key=len, reverse=True):
+        text = text.replace(form, "[redacted]")
+    return text
+
+
 class PreviewIntrospectRequest(BaseModel):
     """A connection the admin has typed but not yet registered."""
 
@@ -1845,11 +1870,21 @@ async def preview_introspect_mcp_source(
         "scope": "shared",
         "enabled": True,
     }
-    if payload.source_id:
+    caller_user_id = user["id"]
+    if payload.source_id and not payload.secret_value:
         stored = mcp_sources_repo().get(payload.source_id)
         if stored:
+            if not _same_endpoint(row, stored):
+                raise HTTPException(
+                    status_code=400,
+                    detail=(
+                        "secret_required_for_changed_endpoint: the connection target differs from the "
+                        "saved source, so its stored secret is not used. Retype the token to check it."
+                    ),
+                )
             row["id"] = stored["id"]
             row["scope"] = stored.get("scope") or "shared"
+            caller_user_id = _probe_caller_user_id(stored, user)
     if payload.secret_value:
         row["_preview_secret"] = payload.secret_value
     await _check_source_url_or_400(row)
@@ -1871,11 +1906,9 @@ async def preview_introspect_mcp_source(
         },
     )
     try:
-        tools = await mcp_extractor.introspect_source_async(row, caller_user_id=user["id"])
+        tools = await mcp_extractor.introspect_source_async(row, caller_user_id=caller_user_id)
     except Exception as exc:
-        summary = _exc_summary(exc)
-        if payload.secret_value:
-            summary = summary.replace(payload.secret_value, "[redacted]")
+        summary = _redact_secret(_exc_summary(exc), payload.secret_value)
         logger.warning("preview introspect failed: %s", summary)
         raise HTTPException(status_code=502, detail=f"introspect_failed: {summary}")
     return {"tools": tools}

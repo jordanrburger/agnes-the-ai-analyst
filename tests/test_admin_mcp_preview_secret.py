@@ -1,9 +1,3 @@
-"""preview-introspect dials with the secret the admin typed but has not saved.
-
-Save requires a passing check and the vault write happens on Save, so the probe
-must be able to carry the typed value — for that one dial only.
-"""
-
 from __future__ import annotations
 
 import json
@@ -33,11 +27,11 @@ def _post(seeded_app, **over):
 
 @pytest.fixture
 def probe(monkeypatch):
-    """Capture the row and the credential the dial would use."""
     seen = {}
 
     async def fake(row, *, caller_user_id=None):
         seen["row"] = dict(row)
+        seen["caller"] = caller_user_id
         seen["cred"] = mcp_client.resolve_source_credential(row, caller_user_id=caller_user_id)
         return [{"name": "t", "description": "", "input_schema": {}, "read_only": True}]
 
@@ -102,3 +96,57 @@ def test_edit_mode_source_id_uses_the_stored_vault_secret(seeded_app, probe, aud
     r = _post(seeded_app, source_id="stored_src")
     assert r.status_code == 200, r.text
     assert probe["cred"] == ("stored-token", "shared")
+
+
+def _seed_stored(monkeypatch, **over):
+    conn = get_system_db()
+    fields = {"id": "stored_src", "name": "stored_src", "transport": "http", "url": URL}
+    fields.update(over)
+    MCPSourceRepository(conn).upsert(**fields)
+    conn.close()
+
+    class _Vault:
+        def get(self, sid):
+            return "stored-token" if sid == "stored_src" else None
+
+    import src.repositories as repos
+
+    monkeypatch.setattr(repos, "shared_secrets_repo", lambda: _Vault())
+
+
+def test_changed_url_does_not_load_the_stored_secret(seeded_app, probe, audited, monkeypatch):
+    _seed_stored(monkeypatch)
+    r = _post(seeded_app, source_id="stored_src", url="https://other.vendor.example/mcp")
+    assert r.status_code == 400
+    assert "secret_required_for_changed_endpoint" in r.text
+    assert "row" not in probe
+
+
+def test_changed_url_with_typed_secret_is_allowed(seeded_app, probe, audited, monkeypatch):
+    _seed_stored(monkeypatch)
+    r = _post(seeded_app, source_id="stored_src", url="https://other.vendor.example/mcp", secret_value=SECRET)
+    assert r.status_code == 200, r.text
+    assert probe["cred"] == (SECRET, "preview")
+
+
+def test_per_user_source_probes_like_the_registered_introspect(seeded_app, probe, audited, monkeypatch):
+    _seed_stored(monkeypatch, scope="per_user")
+    r = _post(seeded_app, source_id="stored_src")
+    assert r.status_code == 200, r.text
+    assert probe["caller"] is None
+    assert probe["cred"] == ("stored-token", "shared")
+
+
+def test_echoed_basic_and_base64_credentials_are_redacted(seeded_app, monkeypatch, audited):
+    import base64
+
+    basic = base64.b64encode(f"user:{SECRET}".encode()).decode()
+    plain = base64.b64encode(SECRET.encode()).decode()
+
+    async def boom(row, *, caller_user_id=None):
+        raise RuntimeError(f"bad Authorization: Basic {basic} and {plain}")
+
+    monkeypatch.setattr(mcp_extractor, "introspect_source_async", boom)
+    r = _post(seeded_app, secret_value=SECRET)
+    assert r.status_code == 502
+    assert basic not in r.text and plain not in r.text and SECRET not in r.text

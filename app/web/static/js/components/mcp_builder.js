@@ -381,6 +381,8 @@
 
   /* ── Check connection ──────────────────────────────────────────────── */
 
+  var secretRev = 0;
+
   function checkConnection() {
     if (checking) return;
     checking = true; checkErr = null;
@@ -391,7 +393,7 @@
     // never the secret value.
     var probedOver = JSON.stringify(connectionPayload(), function (k, v) {
       return typeof v === 'string' ? v.trim() : v;
-    });
+    }) + '|secret-rev:' + secretRev;
     var probeBody = connectionPayload();
     if (draft.secret_value && draft.secret_value.trim()) probeBody.secret_value = draft.secret_value;
     if (editing && editing.id) probeBody.source_id = editing.id;
@@ -1378,6 +1380,7 @@
       }
       var f = el.getAttribute && el.getAttribute('data-mcp-field');
       if (f) {
+        if (f === 'secret_value') secretRev += 1;
         draft[f] = f === 'args' ? el.value.split('\n').map(function (s) { return s.trim(); }).filter(Boolean)
                                 : el.value;
         // Typed values change what Save would do, not what the panel looks
