@@ -1,6 +1,6 @@
 ---
 name: agnes-rc-regression
-description: Run the manual release regression of an Agnes release candidate deployed on a test instance — scope from the diff since the last tag, seed, charter agents C1–C8 plus an ISTQB wave, 2-repro findings, regression triage in code, a bilingual report and a go/no-go comment for a person to decide on the cut PR. Use only when a person explicitly asks to regression-test a release candidate before a release.
+description: Run the manual release regression of an Agnes release candidate deployed on a test instance — scope from the diff since the last tag, seed, charter agents C1–C8 plus an ISTQB wave, 2-repro findings, regression triage against a baseline instance that runs the previous release (code comparison as the fallback), a bilingual report and a go/no-go comment for a person to decide on the cut PR. Use only when a person explicitly asks to regression-test a release candidate before a release.
 disable-model-invocation: true
 allowed-tools: Bash, Read, Write, Edit, Grep, Glob, Agent
 ---
@@ -14,28 +14,75 @@ hand for one release candidate. Its output is information. **A person decides**
 with the label `rc-decision: go` or `rc-decision: no-go` on the release-cut PR;
 the agent never labels, approves, merges or tags.
 
-Throughout, `<instance>` is the test instance's base URL, `<rc>` the release
-candidate (e.g. `1.5.0-rc1`), `<prev>` the previous release tag (e.g. `v1.4.0`)
-and `$RUN` the run directory, **outside the repository**
-(e.g. `~/agnes-rc-runs/<date>-<rc>`). Nothing from a run is committed except the
+Throughout, `<rc-instance>` is the base URL of the test instance that runs the
+release candidate, `<baseline-instance>` the base URL of a second test instance
+that runs the release customers run now, `<rc>` the release candidate
+(e.g. `1.5.0-rc1`), `<prev>` the previous release tag (e.g. `v1.4.0`) and `$RUN`
+the run directory, **outside the repository**
+(e.g. `~/agnes-rc-runs/<date>-<rc>`). The directory `$RUN/baseline/` and the
+charter `baseline` mean the deterministic suite run, not the baseline instance.
+Nothing from a run is committed except the
 ratchet tests (step 10).
 
 ## 1. Preconditions — stop if one fails
 
-1. The RC is deployed on `<instance>`: `curl -s <instance>/api/version | jq '{version, commit}'`
-   matches the cut PR's version and head commit.
-2. Credentials live in an env file outside the repo, mode 0600
-   (e.g. `~/.config/<instance>-rc/env` with `AGNES_RC_URL`, `AGNES_RC_TOKEN`
-   (an admin service-account PAT, ≤ 365 days)). Load it with
+1. The RC is deployed on `<rc-instance>`: `curl -s <rc-instance>/api/version | jq '{version, image_tag, build_tag}'`
+   matches the cut PR's version and build.
+2. Credentials live in one env file per instance outside the repo, mode 0600
+   (e.g. `~/.config/<rc-instance>-rc/env` and `~/.config/<baseline-instance>-rc/env`,
+   each with `AGNES_RC_URL`, `AGNES_RC_TOKEN` (an admin service-account PAT of
+   that instance, ≤ 365 days)). Load it with
    `set -a; . <file>; set +a` inside the command that needs it. **Never print,
    echo, cat, grep or log any value from it**, and never pass one to a subagent
    in a prompt. Check presence with `[ -n "$AGNES_RC_TOKEN" ] && echo set`.
 3. The RC source is checked out read-only at the deployed commit
    (`git worktree add --detach $RUN/src <commit>`), and `<prev>` is fetched.
-4. The deterministic suite has run once against the RC and its summary is at
-   hand: `pytest tests/remote -m "remote and not llm" -p no:cacheprovider --junitxml=$RUN/baseline/junit.xml`,
-   then `python scripts/rc/summarize_junit.py --junit $RUN/baseline/junit.xml --known tests/remote/known_issues.yaml --version <rc>`.
-   Its new failures are the first findings (charter `baseline`).
+4. The baseline instance is valid (see "Baseline instance" below):
+   `curl -s <baseline-instance>/api/version | jq '{version, image_tag, build_tag}'`
+   shows `<prev>`, and its `image_tag` and `build_tag` both differ from the
+   RC's. If they are the same (or both `unknown`), the baseline comparison is
+   invalid: say so in `$RUN/baseline/baseline-instance.md` and in the report,
+   skip every baseline step below and classify with the code comparison of
+   step 6 only.
+5. The deterministic suite has run against both instances with the same test
+   code, from the RC checkout (`$RUN/src`), and the compared summary is at hand:
+
+   ```bash
+   cd $RUN/src
+   (set -a; . <rc-env-file>; set +a
+    AGNES_RC_EXPECTED_VERSION=<rc> pytest tests/remote -m "remote and not llm" -p no:cacheprovider \
+      --junitxml=$RUN/baseline/junit.xml)
+   (set -a; . <baseline-env-file>; set +a
+    AGNES_RC_EXPECTED_VERSION=<prev without v> pytest tests/remote -m "remote and not llm" -p no:cacheprovider \
+      --junitxml=$RUN/baseline/junit.baseline-instance.xml)
+   python scripts/rc/summarize_junit.py --junit $RUN/baseline/junit.xml \
+     --baseline-junit $RUN/baseline/junit.baseline-instance.xml \
+     --known tests/remote/known_issues.yaml --version <rc> --baseline-version <prev> \
+     --out $RUN/baseline/summary.md
+   ```
+
+   Each new failure is already classified: regressions (fail on the RC, pass on
+   the baseline) come first, then failures the baseline could not run (skipped
+   or absent there, usually a new feature), then pre-existing ones (fail on
+   both), then tests fixed in the RC. A known issue labelled
+   `baseline passed: regression` is a regression even though it is known.
+   A test added since `<prev>` (`git diff --name-only <prev>..<commit> -- tests/remote`)
+   that fails on both is a new feature the baseline lacks, not pre-existing,
+   and one that is "fixed in RC" simply works. These results are the first
+   findings (charter `baseline`).
+
+### Baseline instance
+
+- It runs the release customers run now (`<prev>`), with the same
+  configuration as `<rc-instance>`: the same flags and switch values, auth mode,
+  chat provider, backend and data sources. Record its non-secret
+  `/admin/server-config` into `$RUN/baseline/server-config.baseline-instance.json`
+  and list every difference to the RC's in `$RUN/baseline/baseline-instance.md`;
+  a difference that explains a result is named in that finding.
+- Nothing else is tested on it. It exists to answer "did `<prev>` do the same?"
+  for the deterministic suite and for exploratory findings, nothing more.
+- It is seeded the same way as the RC (step 3, with its own env file and the
+  same `AGNES_RC_RUN_ID`) and cleaned up the same way (step 11).
 
 ## 2. Scope from the diff
 
@@ -61,7 +108,8 @@ check that names a route, persona and expected result, and cites its PR.
 
 ## 3. Seed
 
-Reuse the deterministic suite's seed, do not write a second one.
+Reuse the deterministic suite's seed, do not write a second one. Seed both
+instances, each with its own env file.
 `tests/remote/_seed.py` creates the personas, groups, collections, data package
 and grants, all prefixed `rcqa-<run_id>-`. To keep them for the charter agents:
 
@@ -74,8 +122,9 @@ Read `tests/remote/_seed.py` for the exact names it creates. Persona
 credentials the agents need (passwords, PATs, session JWTs) are minted by the
 lead through the admin API into `$RUN/state.json` (mode 0600) with `jq`, so no
 value ever reaches the terminal; agents read fields from it inside the same
-command that uses them. Record in `$RUN/baseline/seed.md` which ids exist
-(no secrets).
+command that uses them. The baseline instance's persona credentials go into
+`$RUN/state.baseline-instance.json` (mode 0600) the same way. Record in
+`$RUN/baseline/seed.md` which ids exist on each instance (no secrets).
 
 ## 4. Charters
 
@@ -112,16 +161,28 @@ in the format of [`references/findings.md`](references/findings.md).
 the lead re-runs every major or blocker once more before triage. A check that
 did not run is `blocked: <reason>`, never `pass`.
 
+**Every exploratory finding is then reproduced on `<baseline-instance>`** with
+the same steps and persona before it is classified, and the result goes into
+the finding's `baseline_result` (`reproduces`, `does-not-reproduce` or
+`cannot-run: <reason>`, with evidence under `$RUN/<charter>/evidence/baseline/`).
+Only the reproduction happens there; no new exploration.
+
 ## 6. Triage — is it a regression?
 
-For every confirmed major or security-relevant finding, decide in code, not by
-impression, whether it is new in this release:
+For every confirmed finding, decide from evidence, not by impression, whether
+it is new in this release. The class comes from the baseline result; the code
+comparison is the fallback only when the baseline could not run it (or the
+baseline comparison is invalid, precondition 4). The mapping is in
+[`references/findings.md`](references/findings.md):
 
-1. Locate the code path (`suspected_area`, `file:line` in `$RUN/src`).
-2. `git show <prev>:<path>` and a function-level diff against the RC. Did the
-   route exist? Is the logic identical?
-3. Classify: `regression` (worked in `<prev>`, broken now; name the PR),
-   `pre-existing` (same code in `<prev>`), `new-feature-defect`, or `unknown`.
+1. `baseline_result: does-not-reproduce` → `regression`; find the PR that
+   changed it (`git log <prev>..<commit> -- <path>`) and name it.
+2. `baseline_result: reproduces` → `pre-existing`.
+3. `baseline_result: cannot-run` (the route, page or flag does not exist in
+   `<prev>`) → `new-feature-defect` when the feature is new in `<rc>`;
+   otherwise fall back to code: locate the code path (`suspected_area`,
+   `file:line` in `$RUN/src`), `git show <prev>:<path>` and a function-level
+   diff against the RC, then classify as above or `unknown`.
 4. Cluster duplicates under one root cause; record overrides in
    `$RUN/triage/lead.jsonl` (`id` + changed fields) and the clusters in
    `$RUN/triage/triage.md`.
@@ -149,7 +210,8 @@ Do not add the label yourself.
 ## 9. Rules for agents
 
 The full template is [`references/rules.md`](references/rules.md). The core:
-one host only (`<instance>`), every created name prefixed
+two hosts only (`<rc-instance>`, and `<baseline-instance>` for reproductions),
+every created name prefixed
 `rcqa-<run_id>-<charter>-`, `@example.com` addresses only, flags restored to
 their recorded values, no restarts unless the charter requires one (announced
 with a timestamp), secrets never printed, and a permission denial is recorded
@@ -176,10 +238,11 @@ This goes into a normal PR against `main` with a `changelog.d/` fragment
 ## 11. Cleanup
 
 Each agent deletes what it created and lists what it could not in
-`cleanup.md`. The lead then removes the seed (re-run
+`cleanup.md`. The lead then removes the seed on both instances (re-run
 `pytest tests/remote/test_smoke.py -m remote` with the same `AGNES_RC_RUN_ID`
 and without `AGNES_RC_KEEP_SEED`: the seed is idempotent and the teardown
 deletes everything under the run's prefix; list the prefix afterwards to prove
 it), revokes every persona PAT it minted, restores flags to
-`server-config.before.json`, deletes `$RUN/state.json`, and records the result
+`server-config.before.json`, deletes `$RUN/state.json` and
+`$RUN/state.baseline-instance.json`, and records the result
 in `$RUN/triage/final_cleanup.md`.

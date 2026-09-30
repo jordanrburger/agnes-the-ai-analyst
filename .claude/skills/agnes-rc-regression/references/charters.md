@@ -23,7 +23,7 @@ connector OAuth token), **cli** (the `agnes` CLI with a PAT), **anon**.
 Every charter file starts with its personas, surfaces and preconditions
 (flags that must be on or off, backend, replica topology). A section whose
 precondition the instance cannot meet is recorded once as
-`n/a: <flag/topology> on <instance>`, not silently dropped.
+`n/a: <flag/topology> on <rc-instance>`, not silently dropped.
 
 ## C1 — Route and page sweep
 

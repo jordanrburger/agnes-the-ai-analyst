@@ -18,6 +18,7 @@ One JSON object per line:
 | `evidence` | list of paths | files under `$RUN/<charter>/evidence/` or `shots/` |
 | `repro_count` | integer | independent reproductions |
 | `suspected_area` | string or null | `file:line` in `$RUN/src` if known |
+| `baseline_result` | string or null | the same steps on `<baseline-instance>`: `reproduces`, `does-not-reproduce` or `cannot-run: <reason>`; null when the baseline comparison is invalid |
 | `regression_of` | string or null | the scope item or PR it regresses, or the triage verdict text |
 | `status` | `confirmed` \| `unconfirmed` | set by the confirmation rule |
 
@@ -45,19 +46,38 @@ Severity is about impact; whether it is new is a separate field.
 
 ## Regression classes (set in triage)
 
-Decided in code against `<prev>` (`git show <prev>:<path>`, function-level diff):
+The class comes from the baseline instance, which runs `<prev>` with the same
+configuration as the RC. Every confirmed finding is reproduced there with the
+same steps and persona before it is classified:
 
-| Class | `regression_of` starts with | Meaning |
-|---|---|---|
-| regression | `regression` | worked in `<prev>`, broken in the RC; name the PR |
-| pre-existing | `pre-existing` | the same code and behaviour exist in `<prev>` |
-| new-feature-defect | `new in <version>` | a defect in a feature `<prev>` did not have |
-| unknown | anything else / null | not compared yet |
+| Class | `regression_of` starts with | Set by the baseline when | Meaning |
+|---|---|---|---|
+| regression | `regression` | `baseline_result: does-not-reproduce` | worked in `<prev>`, broken in the RC; name the PR |
+| pre-existing | `pre-existing` | `baseline_result: reproduces` | `<prev>` behaves the same |
+| new-feature-defect | `new in <version>` | `baseline_result: cannot-run`, because the feature does not exist in `<prev>` | a defect in a feature `<prev>` did not have |
+| unknown | anything else / null | not reproduced on the baseline and not compared in code | not compared yet |
+
+The code comparison against `<prev>` (`git show <prev>:<path>`, a
+function-level diff, `git log <prev>..<commit> -- <path>` for the PR) is the
+fallback only: when the baseline cannot run it for another reason (a flag or
+topology it lacks, a persona it cannot have), or when the baseline comparison
+is invalid because both instances report the same `image_tag` or `build_tag`
+on `/api/version`. A finding classified that way says so in `lead_note`
+(`classified in code: <reason>`).
+
+For the deterministic suite the same classes come from
+`scripts/rc/summarize_junit.py --baseline-junit`: a new failure that passes on
+the baseline is a regression, one that fails there too is pre-existing, one
+the baseline skipped or does not have could not be compared (usually a new
+feature; a test added since `<prev>` that fails on both is the same case), and
+a baseline failure that passes on the RC is fixed in the RC. Known issues keep
+their list, labelled with the baseline outcome; `baseline passed: regression`
+on a known issue makes it a regression.
 
 ## Triage overrides — `$RUN/triage/lead.jsonl`
 
 One object per line with `id` and only the fields the lead changes
-(`severity`, `status`, `regression_of`, `lead_note`, `repro_count`). The report
+(`severity`, `status`, `baseline_result`, `regression_of`, `lead_note`, `repro_count`). The report
 applies them over the charter's row.
 
 ## Plain-language text — `$RUN/triage/plain/findings_plain.json`

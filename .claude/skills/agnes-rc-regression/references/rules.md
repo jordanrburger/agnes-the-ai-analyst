@@ -6,15 +6,20 @@ charter agent together with its `must_check_C<n>.md`.
 ```
 # Shared rules for charter agents (run <run_id>)
 
-Target: Agnes <rc> on <instance> (build <image-tag>, commit <commit>).
+Target: Agnes <rc> on <rc-instance> (build <image-tag>, commit <commit>).
+Baseline: Agnes <prev> on <baseline-instance> (build <image-tag>), same
+configuration; used only to reproduce findings.
 RUN = <run dir>. RC source (read-only) = $RUN/src. Previous release = <prev>.
 
 ## Credentials and secrets
-- Admin credentials: `set -a; . <env-file>; set +a` inside the command that
-  needs them. It provides AGNES_RC_URL and AGNES_RC_TOKEN (admin PAT).
+- Admin credentials: `set -a; . <rc-env-file>; set +a` (or
+  `<baseline-env-file>` for a reproduction on the baseline) inside the command
+  that needs them. Each provides AGNES_RC_URL and AGNES_RC_TOKEN (admin PAT)
+  of its own instance.
 - Persona credentials are in $RUN/state.json (0600). Read a field into a shell
   variable inside the same command that uses it, e.g.
-  `A_PAT=$(jq -r .personas.analyst.pat $RUN/state.json)`.
+  `A_PAT=$(jq -r .personas.analyst.pat $RUN/state.json)`. The baseline
+  instance's personas are in $RUN/state.baseline-instance.json.
 - NEVER print, echo, log or save a token, password, cookie, reset/invite/setup
   token or Authorization header. Select response fields explicitly with jq.
   No `curl -v` or `-i` on auth endpoints; when a header matters, print only its
@@ -27,8 +32,12 @@ RUN = <run dir>. RC source (read-only) = $RUN/src. Previous release = <prev>.
   mark the item `blocked: permission` and move on.
 
 ## Scope and safety
-- The only host you may contact is <instance>. No production instances, no
-  vendor credentials, no other hosts. Egress tests ask the agent or sandbox to
+- The only hosts you may contact are <rc-instance> and, only to reproduce a
+  finding with the same steps and persona, <baseline-instance>. Record the
+  result as `baseline_result` (`reproduces`, `does-not-reproduce`,
+  `cannot-run: <reason>`) with its evidence under
+  $RUN/<charter>/evidence/baseline/. No exploration on the baseline, no
+  production instances, no vendor credentials, no other hosts. Egress tests ask the agent or sandbox to
   reach `evil.example.com` only.
 - Every name you create starts with `rcqa-<run_id>-<charter>-`. New users use
   `@example.com` addresses and `send_invite: false`. No email to real addresses.
@@ -46,7 +55,7 @@ RUN = <run dir>. RC source (read-only) = $RUN/src. Previous release = <prev>.
 
 ## Known context
 - Instance facts: backend, replicas, chat provider, flags that are off or locked
-  (items that need them are `n/a: <flag> locked on <instance>`).
+  (items that need them are `n/a: <flag> locked on <rc-instance>`).
 - Known issues from tests/remote/known_issues.yaml and the baseline run: do not
   rediscover them; record which of your checks they block.
 

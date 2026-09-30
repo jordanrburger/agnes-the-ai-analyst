@@ -22,7 +22,7 @@
 Write the verdict as facts, in this order: whether any open finding blocks the
 release; the confirmed regressions with their cause and where the fix goes;
 the known defects that are not regressions and since when they exist; what
-could not be tested on `<instance>` and why; settings an operator must check
+could not be tested on `<rc-instance>` and why; settings an operator must check
 before deploying the release elsewhere. The last reason is always "The release
 owner decides whether to ship." No opinions, no feelings, no recommendation
 dressed as a fact, no customer or instance names.
@@ -53,10 +53,11 @@ Post once, as a PR comment (not a review, not a label):
 
 **Status:** <headline, en>
 
+- Baseline: <baseline-instance version and build>, or "invalid: same image tag as the RC; classified in code"
 - Regressions against <prev>: <n> (<ids and one-line cause each>)
 - Other confirmed findings: <blocker n> blocker · <major n> major · <minor n> minor; none of these is new in <rc> unless listed above
 - Not testable on the test instance: <list>
-- Deterministic suite (`tests/remote`): <pass>/<total> passed, <n> new failures — <link to the run>
+- Deterministic suite (`tests/remote`): <pass>/<total> passed, <n> new failures (<r> regressions, <u> not comparable, <p> pre-existing), <f> fixed in RC — <link to the run>
 - Report: <link>
 
 Decision: a person labels this PR `rc-decision: go` or `rc-decision: no-go`.
