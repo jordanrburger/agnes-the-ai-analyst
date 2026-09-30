@@ -98,15 +98,14 @@ function Usage({ t }: { t: AdminToken }) {
   )
 }
 
-function TokenName({ t, status }: { t: AdminToken; status: TokenStatus }) {
-  // Revoked reads struck-through, like the legacy `.is-revoked .token-name` —
-  // applied to the text itself, since neither `Column` nor `IndexCards` gives
-  // a cell renderer a hook onto its row's own `<tr>`/`<article>` (see the
-  // route's top-of-file note for the rest of what that limits).
-  const style = status === 'revoked' ? { textDecoration: 'line-through' } : undefined
+function TokenName({ t }: { t: AdminToken }) {
+  // Revoked reads struck-through via the row/card's own `is-revoked` class
+  // (`admin_tokens.css`'s `.is-revoked .token-name` rule), set by
+  // `rowStatusClass` in `body.rowClassName` / `cards.defaultView` — no
+  // per-cell style needed here.
   return (
     <span className="token-text">
-      <span className="token-name" style={style} title={t.name}>
+      <span className="token-name" title={t.name}>
         {t.name}
       </span>
       <TokenMeta t={t} now={Date.now()} />
@@ -119,7 +118,7 @@ export const TOKEN_COLUMNS: Column<AdminToken>[] = [
   {
     id: 'name',
     header: 'Token',
-    cell: (t) => <TokenName t={t} status={computeStatus(t, Date.now())} />,
+    cell: (t) => <TokenName t={t} />,
   },
   { id: 'usage', header: 'Usage', cell: (t) => <Usage t={t} /> },
   {
@@ -146,7 +145,7 @@ export function tokenCard(t: AdminToken) {
   return (
     <div className="token-card-body">
       <Owner t={t} />
-      <TokenName t={t} status={status} />
+      <TokenName t={t} />
       <Usage t={t} />
       <span title={statusTooltip(t, status)}>
         <StatusPill status={status} />

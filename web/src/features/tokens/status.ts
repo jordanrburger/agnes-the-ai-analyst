@@ -76,6 +76,17 @@ export function computeStatus(
   return 'active'
 }
 
+/** `rowStatusClass` — the whole-row/whole-card tint class, matching the
+    legacy `.token-card.is-revoked`/`.is-expired` (`admin_tokens.html`'s
+    `card.className` assignment): revoked and expired both sink the row,
+    only revoked also strikes through the name/owner (see
+    `admin_tokens.css`). Active/expiring rows carry no extra class. */
+export function rowStatusClass(status: TokenStatus): string | undefined {
+  if (status === 'revoked') return 'is-revoked'
+  if (status === 'expired') return 'is-expired'
+  return undefined
+}
+
 /** `statusTooltip` — the title text shown over the status pill. */
 export function statusTooltip(
   t: { revoked_at: string | null; expires_at: string | null },

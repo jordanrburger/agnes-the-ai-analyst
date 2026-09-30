@@ -84,8 +84,13 @@ const REVOKED = {
 }
 const ALL = [ACTIVE, EXPIRING, EXPIRED, REVOKED]
 
+// The page opens on the cards view (matching the legacy page), so a
+// "row" is an `<article>` by default; a test that switches to the table
+// view finds a `<tr>` instead — either way it's the one wrapper around
+// that token's whole record.
 function rowOf(text: string) {
-  return screen.getByText(text).closest('tr') as HTMLElement
+  const el = screen.getByText(text)
+  return (el.closest('tr') ?? el.closest('article')) as HTMLElement
 }
 
 function mount(overrides: Record<string, Handler> = {}) {
@@ -195,6 +200,9 @@ describe('AdminTokensPage', () => {
   it('sorts oldest first when the sort select is changed', async () => {
     mount()
     await screen.findByText('CI token')
+    // Row order is easiest to read off the table view; the page opens on
+    // cards, so switch first.
+    await userEvent.click(screen.getByRole('radio', { name: 'Table view' }))
     expect(screen.getAllByRole('row')).toHaveLength(5) // header + 4 tokens
     await userEvent.selectOptions(screen.getByLabelText('Sort tokens'), 'user_email:asc')
     const rows = screen.getAllByRole('row').slice(1)
@@ -268,18 +276,46 @@ describe('AdminTokensPage', () => {
     ).toBeDisabled()
   })
 
-  it('switches to the cards view with the same actions and remembers it', async () => {
-    mount({ 'DELETE /auth/admin/tokens/t1': () => new Response(null, { status: 204 }) })
+  it('opens on the cards view by default, like the legacy page', async () => {
+    mount()
     await screen.findByText('CI token')
-    await userEvent.click(screen.getByRole('radio', { name: 'Cards view' }))
+    expect(screen.getByRole('radio', { name: 'Cards view' })).toHaveAttribute(
+      'aria-checked',
+      'true',
+    )
+    expect(screen.queryByRole('table')).toBeNull()
     const card = screen.getByText('CI token').closest('article') as HTMLElement
     expect(card).toHaveClass('index-card')
-    expect(screen.queryByRole('table')).toBeNull()
-    await userEvent.click(within(card).getByRole('button', { name: /Revoke token CI token/ }))
+  })
+
+  it('switches to the table view with the same actions and remembers it', async () => {
+    mount({ 'DELETE /auth/admin/tokens/t1': () => new Response(null, { status: 204 }) })
+    await screen.findByText('CI token')
+    await userEvent.click(screen.getByRole('radio', { name: 'Table view' }))
+    expect(screen.getByRole('table')).toBeInTheDocument()
+    await userEvent.click(
+      within(rowOf('CI token')).getByRole('button', { name: /Revoke token CI token/ }),
+    )
     const dialog = screen.getByRole('dialog', { name: 'Revoke this token?' })
     await userEvent.click(within(dialog).getByRole('button', { name: 'Revoke token' }))
     await screen.findByText('Token revoked')
-    expect(window.localStorage.getItem('agnes.indexView:admin-tokens')).toBe('cards')
+    expect(window.localStorage.getItem('agnes.indexView:admin-tokens')).toBe('table')
+  })
+
+  it('tints a revoked or expired record in both views, like the legacy page', async () => {
+    mount()
+    await screen.findByText('CI token')
+    // Cards view (the default): whole-card class.
+    expect(rowOf('Pulled token')).toHaveClass('index-card', 'is-revoked')
+    expect(rowOf('Dead token')).toHaveClass('index-card', 'is-expired')
+    expect(rowOf('CI token')).toHaveClass('index-card')
+    expect(rowOf('CI token')).not.toHaveClass('is-revoked', 'is-expired')
+
+    // Table view: same classes, on the `<tr>` instead.
+    await userEvent.click(screen.getByRole('radio', { name: 'Table view' }))
+    expect(rowOf('Pulled token')).toHaveClass('is-revoked')
+    expect(rowOf('Dead token')).toHaveClass('is-expired')
+    expect(rowOf('CI token')).not.toHaveClass('is-revoked', 'is-expired')
   })
 
   it('shows the legacy failure text and toast when the list request fails', async () => {

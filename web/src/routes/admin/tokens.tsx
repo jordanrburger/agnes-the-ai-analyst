@@ -7,7 +7,7 @@ import { ConfirmAction, IndexPage, SectionTabs } from '../../patterns'
 import { adminTokensApi } from '../../features/tokens/api'
 import { TOKEN_COLUMNS, tokenCard, tokenRowActions } from '../../features/tokens/columns'
 import { TokenFilterBar } from '../../features/tokens/TokenFilterBar'
-import { computeStatus } from '../../features/tokens/status'
+import { computeStatus, rowStatusClass } from '../../features/tokens/status'
 import { sortTokens } from '../../features/tokens/sort'
 import type { AdminToken, TokenSort, TokenStatusFilter } from '../../features/tokens/types'
 
@@ -16,16 +16,11 @@ import type { AdminToken, TokenSort, TokenStatusFilter } from '../../features/to
 // serves production). Legacy strings and logic ported verbatim from that
 // template's inline script.
 //
-// Two things the archetype does not (yet) give a cell renderer: a hook onto
-// its own `<tr>`/`<article>`, and a way to make `cards` the initial view.
 // The legacy page tints the WHOLE revoked/expired card/row (`.is-revoked`,
-// `.is-expired` on `.token-card`); `Column`/`IndexCards` have no per-row or
-// per-card className passthrough, so only the token name itself strikes
-// through here (see `columns.tsx`'s `TokenName`) — reported to the
-// orchestrator rather than patched into the shared pattern. Likewise the
-// initial view is `'table'`, matching every other page built on this
-// archetype (`IndexPage`'s `readView` has no way to default to `'cards'`),
-// even though the legacy page is cards-only.
+// `.is-expired`) and opens on the card grid, not the table — both now
+// reproduced via `cards.defaultView` and `body.rowClassName`
+// (web/src/patterns/IndexBody.tsx, from PR #3095), rather than the
+// per-page workarounds this route used before that landed.
 const SUBTITLE =
   'Personal access tokens across all users — for incident response and offboarding. ' +
   'A token carries the issuing user’s own access: whatever they can reach through ' +
@@ -115,11 +110,12 @@ function AdminTokensRoute() {
           onSortChange={setSort}
         />
       }
-      cards={{ card: tokenCard, storageKey: 'admin-tokens' }}
+      cards={{ card: tokenCard, storageKey: 'admin-tokens', defaultView: 'cards' }}
       body={{
         columns: TOKEN_COLUMNS,
         rowKey: (t) => t.id,
         rowActions: (t) => tokenRowActions(t, setRevoking, writing.includes(t.id)),
+        rowClassName: (t) => rowStatusClass(computeStatus(t, Date.now())),
         messages: {
           loading: 'Loading tokens…',
           empty: 'No tokens issued yet.',

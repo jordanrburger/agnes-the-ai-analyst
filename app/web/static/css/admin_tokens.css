@@ -504,3 +504,23 @@
   gap: 12px 20px;
   flex-wrap: wrap;
 }
+
+/* SPA twin (web/src/routes/admin/tokens.tsx): the row/card tint above,
+   reproduced on `IndexBody`'s own row wrappers (`web/src/patterns/
+   IndexBody.tsx`, `rowClassName` from PR #3095) instead of `.token-card` —
+   `.index-card` in the cards view (the SPA page's default), `tr` in the
+   table view. Same rule: revoked and expired both sink the row, only
+   revoked also strikes through the name/owner. */
+.index-card.is-revoked,
+.index-card.is-expired,
+tr.is-revoked,
+tr.is-expired {
+  background: var(--ds-surface-sunken);
+}
+.index-card.is-revoked .token-name,
+.index-card.is-revoked .owner-email,
+tr.is-revoked .token-name,
+tr.is-revoked .owner-email {
+  text-decoration: line-through;
+  color: var(--ds-text-secondary);
+}
