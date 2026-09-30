@@ -4,9 +4,12 @@ sync) to the exact wire shape the untyped routes used to emit.
 
 Each test builds a representative row/report the way the route's own
 ``_annotated`` / ``ImportReport``/``ProjectionReport`` dataclasses would, runs
-it through ``fastapi.encoders.jsonable_encoder`` (what FastAPI emits for an
-untyped return value) and through the new Pydantic model, and asserts the two
-dumps are identical — so adding the model could not have changed a field.
+it through ``fastapi.encoders.jsonable_encoder`` with the app's own datetime
+encoder (``app.serialization.encode_datetime`` — what ``AgnesJSONResponse``
+actually emits for an untyped return value, in production and not just in a
+test process that happens to not have imported ``app.serialization`` yet) and
+through the new Pydantic model, and asserts the two dumps are identical — so
+adding the model could not have changed a field.
 """
 
 from __future__ import annotations
@@ -21,8 +24,13 @@ from app.api.semantic_models import (
     SemanticSourceSummary,
     SemanticSourceSyncReport,
 )
+from app.serialization import encode_datetime
 from src.semantic.importer import ImportReport
 from src.semantic.projection import ProjectionReport
+
+
+def _old_untyped(value: object) -> object:
+    return jsonable_encoder(value, custom_encoder={datetime: encode_datetime})
 
 
 class TestSemanticSourceSummaryTyping:
@@ -44,7 +52,7 @@ class TestSemanticSourceSummaryTyping:
             "owned_model_source_ref": "ss_abc123456789",
             "scan_scope": "PUBLIC as ANALYST_ROLE",
         }
-        old_untyped = jsonable_encoder(row)
+        old_untyped = _old_untyped(row)
         typed = SemanticSourceSummary.model_validate(row).model_dump(mode="json")
         assert typed == old_untyped
 
@@ -68,7 +76,7 @@ class TestSemanticSourceSummaryTyping:
             "owned_model_source_ref": None,
             "scan_scope": None,
         }
-        old_untyped = jsonable_encoder(row)
+        old_untyped = _old_untyped(row)
         typed = SemanticSourceSummary.model_validate(row).model_dump(mode="json")
         assert typed == old_untyped
 
@@ -92,13 +100,13 @@ class TestSemanticSourceSyncReportTyping:
             ),
             detached_excluded=True,
         )
-        old_untyped = jsonable_encoder(asdict(report))
+        old_untyped = _old_untyped(asdict(report))
         typed = SemanticSourceSyncReport.model_validate(asdict(report)).model_dump(mode="json")
         assert typed == old_untyped
 
     def test_the_default_report_with_no_projection_round_trips_unchanged(self):
         report = ImportReport()
-        old_untyped = jsonable_encoder(asdict(report))
+        old_untyped = _old_untyped(asdict(report))
         typed = SemanticSourceSyncReport.model_validate(asdict(report)).model_dump(mode="json")
         assert typed == old_untyped
 

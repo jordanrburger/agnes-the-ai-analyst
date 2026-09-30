@@ -39,6 +39,7 @@ from app.auth.access import require_admin
 from app.auth.dependencies import _get_db, get_current_user
 from app.instance_config import get_studio_enabled
 from app.resource_types import ResourceType
+from app.serialization import encode_datetime
 from src.audit_helpers import client_kind_from_user
 from src.repositories import (
     RequiresPostgresBackend,
@@ -238,7 +239,7 @@ class SemanticSourceSummary(BaseModel):
 
     @field_serializer("last_sync_at", "created_at", "updated_at", when_used="json")
     def _isoformat(self, value: datetime | None) -> str | None:
-        return value.isoformat() if value is not None else None
+        return encode_datetime(value) if value is not None else None
 
 
 class SemanticSourceProjectionReport(BaseModel):
