@@ -17,7 +17,6 @@ shape as ``app/api/artifacts_usage_telemetry_admin.py``'s headers endpoints.
 from __future__ import annotations
 
 import os
-import re
 import time
 from urllib.parse import urlsplit
 
@@ -189,20 +188,23 @@ def send_otlp_test(request: Request, user: dict = Depends(require_admin)) -> dic
     return result
 
 
-#: RFC 9110 ``token`` and ``field-value``: what the SDK exporter's HTTP
-#: client will put on the wire. Unlike a vault row, which the guarded
-#: exporter holds to a stricter policy, an internal tab is legal here.
-_HEADER_NAME_RE = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
-_HEADER_VALUE_RE = re.compile(r"[^\x00-\x08\x0a-\x1f\x7f]*")
-
-
 def _sendable_header_set(raw: str) -> bool:
-    """Whether the SDK exporter could send every header of an
-    ``OTEL_EXPORTER_OTLP_*HEADERS`` value."""
-    headers = otel.parse_otlp_headers(raw)
-    return bool(headers) and all(
-        _HEADER_NAME_RE.fullmatch(k) and _HEADER_VALUE_RE.fullmatch(v) for k, v in headers.items()
-    )
+    """Whether the SDK exporter the fallback builds could send an
+    ``OTEL_EXPORTER_OTLP_*HEADERS`` value: parsed the way the SDK parses it
+    (which trims whitespace around a value) and checked the way Requests,
+    its HTTP client, checks a header before sending. Asking the two
+    libraries keeps the status from disagreeing with the exporter."""
+    from opentelemetry.util.re import parse_env_headers
+    from requests.exceptions import InvalidHeader  # type: ignore[import-untyped]
+    from requests.utils import check_header_validity  # type: ignore[import-untyped]
+
+    headers = parse_env_headers(raw, liberal=True)
+    try:
+        for item in headers.items():
+            check_header_validity(item)
+    except InvalidHeader:
+        return False
+    return bool(headers)
 
 
 #: The per-signal headers variable the SDK's trace exporter reads before

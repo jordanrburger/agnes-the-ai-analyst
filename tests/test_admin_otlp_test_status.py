@@ -289,10 +289,12 @@ def test_status_in_the_fallback_flags_unsafe_env_headers(seeded_app, monkeypatch
     assert body["headers_valid"] is False
 
 
-def test_status_in_the_fallback_accepts_an_internal_tab(seeded_app, monkeypatch):
+@pytest.mark.parametrize("value", ["X-Key=a%09b", "X-Key=%09token", "X-Key=%20token"])
+def test_status_in_the_fallback_accepts_what_the_sdk_sends(seeded_app, monkeypatch, value):
+    # An internal tab is legal; whitespace around a value the SDK trims.
     monkeypatch.setattr(otel, "_config_endpoint", lambda: "")
     monkeypatch.setenv(otel.ENDPOINT_VAR, "https://generic.example")
-    monkeypatch.setenv(otel.HEADERS_VAR, "X-Key=a%09b")
+    monkeypatch.setenv(otel.HEADERS_VAR, value)
     body = seeded_app["client"].get(STATUS_PATH, headers=_auth(seeded_app["admin_token"])).json()
     assert body["headers_valid"] is True
 
