@@ -179,8 +179,6 @@
          commenter text, set with textContent by chat.js and never part of
          the request itself. Empty otherwise. #}
       <span id="chat-subject-comment" class="cloud-chat-subject-comment"></span>
-      {# Brings the docked artifact back after the reader hid it (#2983);
-         shown only for a conversation bound to its artifact. #}
       <button type="button" id="chat-subject-dock" class="cloud-chat-artifact-dock-btn" hidden>Show beside chat</button>
     </p>
     {# Suggested questions (issue #2983) — the artifact Editor's chips under
@@ -207,20 +205,6 @@
       <button type="button" id="chat-artifacts-more" class="cloud-chat-artifacts-more" aria-expanded="false" hidden></button>
     </div>
 
-    {# The artifact docked BESIDE the conversation (#2983) — shown for a
-       conversation bound to an artifact's chat settings (`artifact_chat.
-       bound`), and for any readable artifact the reader puts there with
-       "Show beside chat". The files-drawer pattern: docked to the trailing
-       edge where there is room (pushing the conversation), stacked above
-       the transcript where there is not. js/artifact_dock.js owns it.
-
-       Trust boundary: the frame is the reader host's ask-mode embed,
-       opened with a one-time code minted per load; the author's document
-       runs sandboxed with scripts only (no allow-same-origin, so an opaque
-       origin) and sends no referrer. It can reach this page only by
-       postMessage, which counts only from THIS frame's window; a selection
-       is staged as a text-only chip above the composer and leaves only when
-       the reader presses Send. #}
     <aside id="chat-artifact-dock" class="cloud-chat-artifact-dock" hidden
            role="complementary" aria-labelledby="chat-artifact-dock-title">
       <header class="cloud-chat-artifact-dock-head">
@@ -669,10 +653,6 @@
          author-written strings, never innerHTML). #}
       <div id="chat-artifact-chips" class="cloud-chat-attachments" hidden
            aria-live="polite" aria-label="Attached artifacts"></div>
-      {# The selection staged in the docked artifact (#2983): what rides
-         with the next message, shown in full before Send — text only
-         (`textContent`), the full text behind "Show all" when the excerpt
-         cut it. Filled by js/artifact_dock.js. #}
       <div id="chat-artifact-selection" class="cloud-chat-artifact-selection" hidden aria-live="polite">
         <span id="chat-artifact-selection-label" class="cloud-chat-artifact-selection-label">Selected</span>
         <span id="chat-artifact-selection-text" class="cloud-chat-artifact-selection-text"></span>
@@ -1256,9 +1236,6 @@
      quote chip + the question. Classic script, defined before the module. #}
   <script src="{{ static_url('js/grounded_selection.js') }}"></script>
   <script src="{{ static_url('js/chat_artifact_picker.js') }}"></script>
-  {# The docked artifact (#2983): the shared selection panel, then the dock
-     that frames the artifact beside the conversation. Classic scripts,
-     defined before the chat.js module reads window.ArtifactDock. #}
   <script src="{{ static_url('js/artifact_selection_panel.js') }}"></script>
   <script src="{{ static_url('js/artifact_dock.js') }}"></script>
 

@@ -490,12 +490,6 @@ function renderMarkdownSafe(text, parseOptions) {
   return window.AgnesMarkdown.render(text, _markdownDecorator(), parseOptions);
 }
 
-/** The decorator `renderMarkdownSafe` hands the sanitizer: the icon pass,
- *  and — in a conversation about an artifact (#2983) — the output-channel
- *  guard: a remote image in the answer becomes a link and never loads (an
- *  answer can repeat author text, and an image URL sends data out without a
- *  click; the Ask Agnes page blocked it by CSP, /chat has none). Runs on the
- *  inert <template>, so nothing has fetched yet. */
 function _markdownDecorator() {
   if (!window.ArtifactDock || !_isArtifactConversation()) return applyInlineIcons;
   return (fragment) => {
@@ -1370,7 +1364,6 @@ const SUBJECT_TITLE_MAX = 120;
  *  The title is untrusted author text: textContent only, never innerHTML.
  *  The link takes only an http(s) URL, set via `href`. */
 function _syncSubjectLine(subject) {
-  // The docked artifact (#2983) follows the same subject, on every path.
   _syncArtifactDock(subject);
   const line = $("chat-subject");
   const link = $("chat-subject-link");
@@ -1460,15 +1453,11 @@ function _artifactRow(item) {
     badge.textContent = text;
     row.appendChild(badge);
   }
-  // Beside the chat (#2983): only in a bound conversation, only for a row
-  // the reader host can frame. The mint decides whether it opens.
   const dockBtn = _showBesideChatButton(item, "cloud-chat-artifact-dock-btn");
   if (dockBtn) row.appendChild(dockBtn);
   return row;
 }
 
-/** The strip's last list, redrawn when the conversation turns out to be
- *  bound (its rows then offer "Show beside chat"). */
 let _lastArtifactsStrip = null;
 
 /** Draw (or hide) the strip. `items` is the server's list — `null`/empty
@@ -1521,19 +1510,6 @@ function _artifactsFromHistory(history) {
 }
 // ---------- end artifacts strip ------------------------------------------
 
-// ---------- Docked artifact (#2983) ---------------------------------------
-// A conversation bound to an artifact's chat settings (`artifact_chat.bound`
-// on its row — only a client that asked for one with `ask: true` creates it)
-// shows the artifact BESIDE the transcript: the reader host's ask-mode embed,
-// minted per load, sandboxed, through js/artifact_dock.js. The default target
-// is the conversation's subject at its head; any artifact the reader can read
-// can be put there with "Show beside chat" on its strip row or its staged
-// "+ → Artifact" chip (the mint's 404 / 409 decides, and its sentence is
-// shown). A selection staged in the frame rides with the next message as
-// `selection: {...payload, target: {artifact, version}}`, which the server
-// re-checks as the sender. Unbound conversations never show the dock: the
-// server refuses a selection there (`selection_unsupported`).
-
 const _artifactReaderOrigin = document.body ? document.body.dataset.artifactReaderOrigin || "" : "";
 const _artifactDock = window.ArtifactDock && window.ArtifactSelectionPanel && $("chat-artifact-dock")
   ? window.ArtifactDock.create({
@@ -1553,15 +1529,9 @@ const _artifactDock = window.ArtifactDock && window.ArtifactSelectionPanel && $(
       brand: _brandName(),
     })
   : null;
-/** The conversation the dock was last set up for, and whether the reader
- *  hid it there — a sidebar refresh re-syncs the subject line and must
- *  neither reload the frame nor reopen a dock the reader closed. */
 let _dockChatId = null;
 let _dockDismissed = false;
 
-/** The open conversation's row when it is a BOUND Discuss conversation:
- *  `artifact_chat.bound`, and not a legacy Ask Agnes companion (whose row
- *  says which version it is pinned to, `profile_context.version`). */
 function _boundDiscussMeta() {
   const meta = currentChatId ? _sessionsCache.find(s => s.id === currentChatId) : null;
   if (!meta || !meta.artifact_chat || meta.artifact_chat.bound !== true) return null;
@@ -1569,7 +1539,6 @@ function _boundDiscussMeta() {
   return meta;
 }
 
-/** Whether "Show beside chat" can be offered in the open conversation. */
 function _artifactDockAvailable() {
   return !!(_artifactDock && _artifactReaderOrigin && _boundDiscussMeta());
 }
@@ -1583,7 +1552,6 @@ function _setArtifactDockOpen(open) {
   if (reopen) reopen.hidden = open || !_artifactDockAvailable();
 }
 
-/** Put `item` (a subject, a strip row, a staged chip) in the dock. */
 function _showBesideChat(item) {
   if (!_artifactDockAvailable()) return;
   const target = window.ArtifactDock.targetFrom(item);
@@ -1596,8 +1564,6 @@ function _showBesideChat(item) {
   _artifactDock.show(target);
 }
 
-/** Called with the subject every time the "Discussing" line is synced — a
- *  conversation opened, created, reset or refreshed. */
 function _syncArtifactDock(subject) {
   if (!_artifactDock) return;
   const bound = _artifactDockAvailable() && subject && subject.kind === "artifact";
@@ -1619,11 +1585,9 @@ function _syncArtifactDock(subject) {
   const target = window.ArtifactDock.targetFrom(subject);
   _setArtifactDockOpen(true);
   _artifactDock.show(target);
-  // The strip's "Show beside chat" depends on the conversation being bound.
   _syncArtifactsStrip(_lastArtifactsStrip);
 }
 
-/** The "Show beside chat" button a strip row / staged chip carries. */
 function _showBesideChatButton(item, cls) {
   if (!_artifactDockAvailable() || !window.ArtifactDock.targetFrom(item)) return null;
   const btn = document.createElement("button");
@@ -1634,23 +1598,16 @@ function _showBesideChatButton(item, cls) {
   return btn;
 }
 
-/** The staged selection for a send (`{staged, wire}`), taken — the chip
- *  clears with the text — or null. Only in a bound conversation. */
 function _takeDockSelection() {
   if (!_artifactDock || !_boundDiscussMeta()) return null;
   return _artifactDock.take();
 }
 
-/** Put a selection back onto the dock after a send that never left, or on
- *  Restore — only onto the same artifact and version it came from. */
 function _restoreDockSelection(entry) {
   if (!_artifactDock || !entry) return false;
   return _artifactDock.restore(entry);
 }
 
-/** A closed artifact conversation, in the full chat's words: which
- *  artifact, why, and the way on — a NEW conversation about the same
- *  artifact (a new bound one when its reference is known). */
 function _renderArtifactChatClosed(reason) {
   const meta = _boundDiscussMeta();
   const subject = meta && meta.subject;
@@ -1669,10 +1626,6 @@ function _renderArtifactChatClosed(reason) {
   });
 }
 
-/** `/chat?artifact=<ref>&ask=1`: continue the reader's newest bound
- *  conversation about the artifact, or start one. A row the server flags
- *  `refused` (its binding no longer holds — every turn would be refused) is
- *  not adopted. Resolves the session id and whether it was created. */
 async function _adoptOrCreateBoundArtifactChat(ref) {
   let rows = [];
   try {
@@ -1684,7 +1637,6 @@ async function _adoptOrCreateBoundArtifactChat(ref) {
   const row = Array.isArray(rows) ? rows.find(r => r && r.id && r.artifact_chat && r.artifact_chat.bound === true) : null;
   if (row && !row.artifact_chat.refused) {
     if (!_sessionsCache.some(s => s.id === row.id)) _sessionsCache.unshift(row);
-    // Opened the way a rail click opens it: the address bar then names it.
     await openSession(row.id);
     return { sessionId: row.id, created: false };
   }
@@ -1715,7 +1667,6 @@ if (_artifactDock) {
     });
   }
 }
-// ---------- end docked artifact ------------------------------------------
 
 //: The first question a Discuss conversation is pre-filled with — when the
 //: artifact's Editor wrote no suggested questions of their own.
@@ -4153,10 +4104,6 @@ function _takeArtifactIdFromUrl() {
   }
 }
 
-/** `&ask=1` next to `?artifact=` (#2983): the conversation is to be BOUND
- * to the artifact's chat settings — the newest bound one is continued, or
- * one is started (`_adoptOrCreateBoundArtifactChat`). Consumed and stripped
- * like `?artifact=`; on its own it means nothing. */
 function _takeArtifactAskFromUrl() {
   try {
     const url = new URL(window.location.href);
@@ -5444,9 +5391,6 @@ async function newChat(agentSlug, artifactId, { ask = false } = {}) {
     // Seeds a normal, full-tool session that knows which artifact it is
     // about — see `_takeArtifactIdFromUrl` and `app/chat/profile_context.py`.
     body.profile = "artifact-discuss";
-    // `ask: true` binds it to the artifact's chat settings (#2983): the
-    // pinned agent's instructions, the artifact docked beside it, closed
-    // when chat is turned off or the pin changes.
     body.profile_context = ask ? { artifact_id: artifactId, ask: true } : { artifact_id: artifactId };
   }
   const created = await api("/api/chat/sessions", {
@@ -6586,8 +6530,6 @@ function handleFrame(frame) {
       // submit back — text to the composer, chips re-staged — instead of
       // marking it "not sent" with a Resend that would carry the same
       // unreadable reference again.
-      // A refused docked-artifact selection (`selection_*`) the same way:
-      // resending the same selection would only be refused again.
       if (answersSubmit && !frame.persisted && /^(artifact|selection_)/.test(String(frame.kind || ""))) {
         _takeBackRefusedArtifacts(currentChatId, frame.client_msg_id);
       }
@@ -6615,9 +6557,6 @@ function handleFrame(frame) {
       // An older server sends no flag at all, which reads as false and
       // leaves the sentence that tells them to type it.
       const canResume = /human_input_timeout/i.test(String(frame.kind || "")) && frame.resumable === true;
-      // A bound Discuss conversation closed by the server (#2983): the
-      // server's sentence is the Ask Agnes page's; this conversation lives
-      // here, so it is worded here, from the refusal's reason.
       if (frame.kind === "companion_access" && _boundDiscussMeta() && window.ArtifactDock) {
         _renderArtifactChatClosed(frame.reason);
         setTurnInFlight(false);
@@ -11445,11 +11384,6 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
   // implied by sending it) — so is a document ("read this") — so an empty box
   // is only empty when nothing came with it.
   if (!text && !pendingAttachments.length && !pendingArtifacts.length) return;
-  // A selection staged in the docked artifact (#2983) rides with the words:
-  // taken with them (the chip clears in the same tick), sent as `selection`
-  // (with its `target`), and put back by every path below that never sends.
-  // A resend hands its own back in. Only with words — a selection is the
-  // context of a question, never a message on its own.
   const pendingSelection = _resendSelections.get(submitId) || (!keepComposer && text ? _takeDockSelection() : null);
   _resendSelections.delete(submitId);
   const _restoreSelection = () => {
@@ -11860,8 +11794,6 @@ async function submitUserMessage(text, { echo = true, submitId: givenId = null, 
     // the server resolves each as the sender and refuses the whole message
     // (an `error` frame naming this submit) when one is not readable — see
     // `_takeBackRefusedArtifacts`.
-    // `selection` (the docked artifact's staged quote, with its `target`)
-    // rides the same way; the server re-checks it as the sender (#2983).
     ws.send(JSON.stringify({ type: "user_msg", text, client_msg_id: submitId, ..._artifactsField(picker, pendingArtifacts), ...(pendingSelection ? { selection: pendingSelection.wire } : {}) }));
     _dropDraft();
   } catch (_) {
@@ -11899,12 +11831,8 @@ const _resendArtifacts = new Map();
  *  refusal of the resent message still finds them on the new entry. */
 const _resendAttachments = new Map();
 
-/** The docked-artifact selection a resend hands back to `submitUserMessage`,
- *  keyed by its submit id — the same handoff as `_resendArtifacts`. */
 const _resendSelections = new Map();
 
-/** Record the selection a tracked submit carried (`{staged, wire}`), so a
- *  refused one's Restore can stage it again and a Resend sends it again. */
 function _attachSubmitSelection(submitId, selection) {
   const p = _pendingUndeliveredSubmits.get(submitId);
   if (!p || !selection || !selection.wire) return;
@@ -11912,8 +11840,6 @@ function _attachSubmitSelection(submitId, selection) {
   _persistPendingSubmits(p.chatId);
 }
 
-/** The quote a message was sent with, as a text-only chip on its echo —
- *  the persisted row shows the server's grounded block the same way. */
 function _decorateSelectionQuote(el, selection) {
   if (!el || !selection || !selection.staged || el.querySelector(".msg-selection-quote")) return;
   const body = el.querySelector(".msg-body") || el;
@@ -12071,7 +11997,6 @@ function _restoreRefusedSubmit(id) {
   }
   for (const f of files) ChatAttachments.addUploaded({ uploadName: f.uploadName, path: f.path, kind: f.kind });
   if (picker && arts.length) picker.restore(arts);
-  // The docked selection comes back only onto the artifact it came from.
   if (p.selection) _restoreDockSelection(p.selection);
   return true;
 }
@@ -13602,7 +13527,6 @@ if (window.ChatArtifactPicker) {
   window.ChatArtifactPicker.bindStrip(
     $("chat-artifact-chips"),
     (name) => iconEl(name),
-    // "Show beside chat" on a staged chip, in a bound conversation (#2983).
     (item) => _showBesideChatButton(item, "cloud-chat-artifact-dock-btn is-chip"),
   );
 }
@@ -15764,9 +15688,6 @@ if (_recoveredDraftAttachments.length) {
   const _artifactAsk = _takeArtifactAskFromUrl();
   if ((_agentSlug || _artifactId) && !currentChatId && !_hadInitialSession) {
     if (_artifactId && _artifactAsk) {
-      // `/chat?artifact=<ref>&ask=1` (#2983) — continue the reader's newest
-      // bound conversation about the artifact, or start one; only a NEW one
-      // is offered a first question. Plain `?artifact=` is the branch below.
       hideCapabilities();
       const _composerGenAtStart = _composerInputGen;
       _adoptOrCreateBoundArtifactChat(_artifactId)
@@ -15783,17 +15704,8 @@ if (_recoveredDraftAttachments.length) {
         });
     } else {
       hideCapabilities();
-      // Captured before `newChat` starts: anything typed or sent during its
-      // awaits moves the composer's input generation, and the prefill below
-      // then stands down instead of overwriting the person's conversation.
       const _composerGenAtStart = _composerInputGen;
       newChat(_artifactId ? null : _agentSlug || null, _artifactId || null)
-        // The conversation is open and its "Discussing" line drawn (from the
-        // created row); offer the first question without sending it.
-        // Pinned to the session `newChat` created, not to whatever is current
-        // once its awaits settle — the reader may have opened another chat.
-        // (Whether the Editor's suggested questions stand in for the generic
-        // starter is `_prefillArtifactStarter`'s own decision, issue #2983.)
         .then((sessionId) => { if (_artifactId && sessionId) _prefillArtifactStarter(_artifactId, _foldCommentId, sessionId, _composerGenAtStart); })
         .catch((err) => {
           console.error("chat: could not start a session for this deep link", err);
@@ -15801,12 +15713,6 @@ if (_recoveredDraftAttachments.length) {
             const msg = _artifactId ? _artifactStartMessage(err) : _agentStartMessage(err);
             window.appToast({ kind: requestErrorTone(err.status, err.code || err.message), msg });
           }
-          // Put the page back. The dashboard was hidden one line up in anticipation
-          // of a conversation that never opened, and nothing else was going to
-          // restore it — so a stale link (a renamed or deleted agent, which answers
-          // 404, or the concurrency cap, which answers 429) left a BLANK chat page
-          // behind a toast that fades. Same posture as submitUserMessage's own
-          // failure path: nothing started, so hand back the state we came from.
           showCapabilities();
           _syncAgentIdentity();
         });

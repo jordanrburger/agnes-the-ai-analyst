@@ -1,50 +1,3 @@
-/* =====================================================================
- * artifact_dock.js — the artifact docked beside a /chat conversation
- * (#2983, the unified Ask Agnes / Discuss conversation).
- *
- * The frame half of the Ask Agnes page (`artifact_ask.js`), extracted for
- * the full chat. That page keeps its own copy until its chat half is
- * retired; the two follow the same rules, and the selection itself lives in
- * the one shared module (`artifact_selection_panel.js`), used unchanged.
- *
- *  1. THE FRAME. One artifact version at a time, shown through the reader
- *     host's ask-mode embed with a one-time code minted per load
- *     (`POST /api/artifacts/{ref}/embed-codes`, purpose "ask", exactly one
- *     version; single-use, 120 s). The mint is authoritative: a 404 (not
- *     readable, not live) or a 409 (the instance switch is off) is shown as
- *     a sentence and nothing is framed. The frame is `sandbox="allow-scripts"`
- *     with no `allow-same-origin` and `referrerpolicy="no-referrer"`, and
- *     only a URL on the reader host's origin is ever framed.
- *
- *  2. THE MESSAGES. The author's document has an opaque origin and reaches
- *     this page only by `postMessage`. A message counts only when
- *     `event.source` is the CURRENT frame's window and `event.origin` is
- *     "null" (the sandboxed frame) or the reader host's origin. Showing
- *     another artifact REPLACES the iframe element, so a message still in
- *     flight from the previous document names a window that is no longer
- *     ours and is dropped; it also resets the mode and clears the staged
- *     chip, so a selection can never ride with a question about a
- *     different document than the one it came from. Mode, validation,
- *     caps, the capture ids and the user-activation gate are the panel's.
- *
- *  3. THE CHIP. A staged selection is shown above the composer as text only
- *     (`textContent`), with the full text behind "Show all" when the
- *     excerpt cut it — what rides with the question is on screen before
- *     Send. `payload()` is what the `user_msg` frame carries as
- *     `selection`: the panel's payload plus `target: {artifact, version}`,
- *     the reference the frame was minted with and its version, which the
- *     server re-checks as the sender (`app/chat/artifact_selection.py`).
- *
- * Also here, because the chat page needs them for artifact conversations:
- * `neutraliseRemoteImages` (an assistant answer's remote image becomes a
- * link and never loads — the Ask page had a CSP for that, /chat has none)
- * and `refusalCopy` (a closed artifact conversation, in the full chat's
- * words rather than the Ask Agnes page's).
- *
- * Classic script (no module syntax): chat.js (a module) reads
- * `window.ArtifactDock` after this ran.
- * ===================================================================== */
-
 (function (window) {
   "use strict";
 
@@ -62,8 +15,6 @@
     return typeof url === "string" && /^https:\/\//.test(url) ? url : "";
   }
 
-  /* The share id at the end of a reader URL (`https://<host>/p/<share>`),
-     or "". */
   function shareIdFromUrl(url) {
     var u = httpUrl(url);
     if (!u) return "";
@@ -71,12 +22,6 @@
     return m ? m[1] : "";
   }
 
-  /* A dock target — `{ref, version, title, url}` — from anything that names
-     an artifact: the conversation's subject, a strip row, a staged "+ →
-     Artifact" chip. The reference is the share id when there is one (it
-     mints for a grant holder and for a public-link reader alike, and a
-     rotated link cuts both off), else the ref the item carries. Null when
-     there is nothing that can be framed: no reader URL or no version. */
   function targetFrom(item) {
     if (!item || typeof item !== "object") return null;
     var url = httpUrl(item.url);
@@ -92,7 +37,6 @@
     return !!a && !!b && a.ref === b.ref && a.version === b.version;
   }
 
-  /* What a failed mint says, keyed by the server's error code. */
   function mintErrorCopy(status, code) {
     if (code === "artifact_chat_disabled") return "Chat about artifacts is turned off on this instance, so the document cannot be shown here.";
     if (code === "version_not_found") return "That version of the artifact is no longer available.";
@@ -103,9 +47,6 @@
     return "The document could not be opened (" + (code || "HTTP " + status) + "). Try again, or reload the page.";
   }
 
-  /* Why an artifact conversation was closed — the server's refusal reason
-     (the companion's vocabulary, shared with bound Discuss conversations),
-     in the full chat's words. Never names the Ask Agnes page. */
   var REFUSAL_CLAUSE = {
     artifact_not_found: "you no longer have access to the artifact",
     artifact_chat_disabled: "chat about this artifact was turned off",
@@ -123,10 +64,6 @@
     return "This conversation " + about + "was closed because " + clause + ". Start a new conversation to go on.";
   }
 
-  /* ---- output channel: remote images never load ----------------------- */
-
-  /* True for a URL that stays on this page's origin or is inline data — the
-     same set the Ask page's `img-src 'self' data:` allowed. */
   function isLocalUrl(value, pageOrigin) {
     var v = String(value || "").trim();
     if (!v) return true;
@@ -135,21 +72,12 @@
     if (/^[a-z][a-z0-9+.-]*:/i.test(v) || /^\/\//.test(v)) {
       try { return new URL(v).origin === pageOrigin; } catch (_) { return false; }
     }
-    // Relative ("img.png", "./x") resolves against this page.
     return true;
   }
 
   var LOADING_ATTRS = ["src", "href", "xlink:href", "poster", "background", "srcset", "data"];
   var LOADING_TAGS = ["img", "image", "video", "audio", "source", "track", "input", "picture", "use", "feimage"];
 
-  /* Walk a sanitized fragment (the inert <template> content
-     `AgnesMarkdown.render` hands its decorator) and make sure nothing in it
-     fetches from another origin once it is inserted: an <img> becomes a
-     link that shows where it points; any other element that would load
-     (`<video poster>`, SVG `<image href>`, a legacy `background=`) loses the
-     attribute. An answer in an artifact conversation can carry author text
-     the model repeated, and an image URL is a way to send data out without
-     a click. */
   function neutraliseRemoteImages(root, pageOrigin) {
     if (!root || typeof root.querySelectorAll !== "function") return 0;
     var origin = pageOrigin || (window.location && window.location.origin) || "";
@@ -189,19 +117,6 @@
     return changed;
   }
 
-  /* ---- the dock ---------------------------------------------------------- */
-
-  /* `opts`:
-       frame      — the <iframe> the template carries (its attributes are
-                    re-asserted here); replaced on every switch
-       status     — the status line
-       title      — where the docked artifact's title goes
-       modeBox    — the fieldset with the Off / Text / Pick / Region radios
-       chip       — {box, label, text, more, full, clear}: the staged chip
-       readerOrigin, brand
-       fetch      — defaults to window.fetch
-       readerActing — the user-activation probe (default: navigator)
-       onChange(what) — "target" | "staged" | "cleared" | "mode" | "error" */
   function create(opts) {
     var o = opts || {};
     var readerOrigin = o.readerOrigin || "";
@@ -223,7 +138,7 @@
 
     var panel = window.ArtifactSelectionPanel.create({ mode: DEFAULT_MODE, readerActing: probe });
 
-    function notify(what) { try { onChange(what); } catch (_) { /* the page's handler is its own */ } }
+    function notify(what) { try { onChange(what); } catch (_) { return; } }
 
     function setStatus(text) {
       if (!o.status) return;
@@ -238,8 +153,6 @@
       return el;
     }
 
-    /* A NEW iframe element: a message from the previous document's window
-       can no longer match `event.source`. */
     function freshFrame() {
       if (!frame) return null;
       var next = frame.cloneNode(false);
@@ -285,8 +198,6 @@
 
     function sendMode() {
       if (!frame || !frame.contentWindow) return;
-      /* "*" on purpose: the sandboxed frame's origin is null and nothing
-         else can address it; the message carries only the mode. */
       frame.contentWindow.postMessage({ type: "ask-mode", mode: panel.mode() }, "*");
     }
 
@@ -321,10 +232,6 @@
       try { return new URL(url).origin === readerOrigin; } catch (_) { return false; }
     }
 
-    /* Show `target` ({ref, version, title, url}). Resolves true when the
-       frame was pointed at it, false when the mint (or the target) refused
-       — the status line then says why. A later `show` supersedes an earlier
-       one still minting. */
     function show(target) {
       var gen = ++generation;
       var t = target && typeof target === "object" ? target : null;
@@ -427,9 +334,6 @@
       handleMessage: onMessage,
       staged: function () { return panel.staged(); },
       clear: clearStaged,
-      /* Put a selection back (a send that never left, Restore on a refused
-         one) — only onto the SAME artifact and version, and never over a
-         newer chip. -> true when staged. */
       restore: function (entry) {
         if (!entry || !entry.staged || !entry.wire || !current) return false;
         var tgt = entry.wire.target || {};
@@ -440,10 +344,7 @@
         notify("staged");
         return true;
       },
-      /* What the next `user_msg` carries as `selection`, or undefined. */
       payload: payload,
-      /* Take the staged selection for a send: `{staged, wire}` (the chip
-         clears with the text, in the same tick), or null. */
       take: function () {
         var staged = panel.staged();
         var wire = payload();

@@ -6668,10 +6668,6 @@ span.cloud-chat-cite-ref.is-dead {
   outline-offset: var(--ds-focus-outline-offset);
 }
 
-/* ---- Docked artifact (#2983) ------------------------------------------
-   The artifact beside a bound conversation: the files-drawer pattern —
-   docked to the trailing edge where there is room (the conversation is
-   pushed, never covered), stacked above the transcript where there is not. */
 .cloud-chat-artifact-dock {
   display: flex;
   flex-direction: column;
@@ -6762,7 +6758,6 @@ span.cloud-chat-cite-ref.is-dead {
   outline: var(--ds-focus-outline);
   outline-offset: var(--ds-focus-outline-offset);
 }
-/* The selection staged in the docked artifact, above the composer. */
 .cloud-chat-artifact-selection {
   display: flex;
   flex-wrap: wrap;
@@ -6792,5 +6787,4 @@ span.cloud-chat-cite-ref.is-dead {
   overflow-wrap: anywhere;
 }
 .cloud-chat-artifact-selection-full[hidden] { display: none; }
-/* A remote image in an artifact conversation's answer, shown as its link. */
 .msg-image-link { overflow-wrap: anywhere; }

@@ -1,21 +1,3 @@
-"""`artifact_dock.js` under node — the artifact docked beside a /chat
-conversation (#2983). Pinned as behaviour:
-
-- a frame message counts only from the CURRENT frame's window and from the
-  origin "null" or the reader host's;
-- showing another artifact replaces the iframe, so a message from the
-  previous document is dropped, and it resets the mode and clears the
-  staged chip;
-- the payload the `user_msg` carries is the panel's plus
-  `target: {artifact, version}`;
-- the mint is authoritative: a 404 / 409 frames nothing and says why;
-- a late mint for a target the reader already switched away from frames
-  nothing;
-- a URL off the reader host is never framed;
-- remote images in a rendered answer become links; local ones stay;
-- the closed-conversation copy never names the Ask Agnes page.
-"""
-
 from __future__ import annotations
 
 import json
@@ -163,7 +145,6 @@ const chipHiddenAfter = chip.box.hidden;
 const stagedAfterSwitch = dock.staged();
 const modeAfter = dock.mode();
 const checked = modeBox.children.filter((i) => i.checked).map((i) => i.value);
-// A late message from the previous document, in a mode that would take it:
 dock.handleMessage({ source: oldWin, origin: 'null', data: { type: 'ask-select', exact: 'from the old document' } });
 const staleStaged = dock.staged();
 dock.handleMessage({ source: dock.frame().contentWindow, origin: 'null', data: { type: 'ask-select', exact: 'from B' } });

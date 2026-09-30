@@ -366,8 +366,6 @@ def test_a_turn_is_refused_before_persist_when_the_binding_no_longer_holds(manag
         frames = [f for f in ws.sent if f.get("type") == "error" and f.get("kind") == "companion_access"]
         assert len(frames) == 1 and frames[0]["message"]
         denied = _denials(world)
-        # The frame names the reason, so a client can word the closure itself
-        # (the full chat does not say "Ask Agnes"); the same reason the audit row records.
         assert frames[0]["reason"] == denied[0]["params"]["reason"]
         assert len(denied) == 1
         assert denied[0]["resource"] == f"session:{s.id}"

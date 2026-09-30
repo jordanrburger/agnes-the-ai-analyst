@@ -94,8 +94,6 @@
       title: typeof row.title === "string" ? row.title : "",
       version: Number.isInteger(row.head_version) ? row.head_version : null,
     };
-    /* The reader URL, when the list carries one: what "Show beside chat"
-       frames (#2983). Never sent — the wire is refs only (`toWire`). */
     if (typeof row.url === "string" && /^https:\/\//.test(row.url)) item.url = row.url;
     return item;
   }
@@ -255,8 +253,6 @@
      is author-written text reaching the DOM. `makeIcon` (chat.js hands in
      its inline-icon factory) may return null; the chip then carries a
      text glyph. */
-  /* `extraAction(item)` (optional) returns a node to add to a chip — the
-     chat page's "Show beside chat" (#2983) — or null. */
   function bindStrip(strip, makeIcon, extraAction) {
     if (!strip) return;
     var doc = strip.ownerDocument || window.document;
