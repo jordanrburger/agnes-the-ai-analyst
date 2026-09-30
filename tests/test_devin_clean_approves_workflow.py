@@ -1,31 +1,3 @@
-"""The Devin bridge approves an org member's PR exactly when Devin's findings are answered.
-
-Project: Agnes — platform for analyzing structured data with extraction,
-  facts, and semantic search; operates offline, in-app.
-Module: tests/test_devin_clean_approves_workflow.py
-Deps:   pytest, PyYAML, bash, jq, .github/workflows/devin-clean-approves.yml
-Tested: —
-
-Key responsibilities:
-- Runs the workflow's own step script against a fake ``gh`` that serves one
-  pull request's reviews, threads and compare status, and records every
-  approval and dismissal the script would make.
-- Pins the case that stranded PRs: Devin's latest verdict lists issues at the
-  current head and the author answered every finding and resolved its thread
-  without pushing (a description fix, a question) — nothing but an empty commit
-  could ever approve it.
-- Pins that such a verdict stays open while a finding thread is unresolved, or
-  when the verdict claims more findings than it has resolved threads.
-- Pins that a Devin verdict landing while the bridge decides is never
-  outvoted: before the approval it stops the approval, during it the approval
-  this run created is dismissed at once, and a dismissal that keeps failing
-  fails the run.
-
-Design constraints:
-- Only the head == reviewed commit and head "ahead" paths run here: the rebase
-  path reads commit-status timestamps with GNU ``date -d``.
-"""
-
 from __future__ import annotations
 
 import json
@@ -109,13 +81,15 @@ def devin_review(review_id: int, body: str, commit: str) -> dict:
     }
 
 
-def thread(resolved: bool, review_id: int | None) -> dict:
+def thread(resolved: bool, review_id: int | None, finding: bool = True) -> dict:
+    marker = '<!-- devin-review-comment {"id": "BUG_0001", "kind": "bug"} -->\n' if finding else ""
     return {
         "isResolved": resolved,
         "comments": {
             "nodes": [
                 {
                     "author": {"login": "devin-ai-integration"},
+                    "body": f"{marker}A remark.",
                     "pullRequestReview": {"databaseId": review_id},
                 }
             ]
@@ -312,3 +286,50 @@ def test_an_approval_that_cannot_be_dismissed_fails_the_run(tmp_path: Path) -> N
         expected_returncode=1,
     )
     assert actions == ["APPROVE", "7"]
+
+
+def test_a_resolved_thread_that_is_not_a_finding_does_not_answer_one(tmp_path: Path) -> None:
+    actions = run_bridge(
+        tmp_path,
+        reviews=[devin_review(VERDICT_ID, ONE_ISSUE, HEAD)],
+        threads=[thread(True, VERDICT_ID, finding=False)],
+    )
+    assert actions == []
+
+
+def test_a_newer_clean_verdict_before_the_approval_still_approves(tmp_path: Path) -> None:
+    clean = devin_review(VERDICT_ID, CLEAN, HEAD)
+    actions = run_bridge(
+        tmp_path,
+        reviews=[clean],
+        threads=[],
+        reviews_after=[clean, devin_review(VERDICT_ID + 1, CLEAN, HEAD)],
+        switch_at_review_call=2,
+    )
+    assert actions == ["APPROVE", "7"]
+
+
+def test_a_newer_clean_verdict_during_the_approval_keeps_it(tmp_path: Path) -> None:
+    clean = devin_review(VERDICT_ID, CLEAN, HEAD)
+    actions = run_bridge(
+        tmp_path,
+        reviews=[clean],
+        threads=[],
+        reviews_after=[clean, devin_review(VERDICT_ID + 1, CLEAN, HEAD)],
+        switch_at_review_call=3,
+    )
+    assert actions == ["APPROVE", "7"]
+
+
+def test_a_newer_clean_verdict_about_an_older_commit_does_not_cover_the_head(
+    tmp_path: Path,
+) -> None:
+    clean = devin_review(VERDICT_ID, CLEAN, HEAD)
+    actions = run_bridge(
+        tmp_path,
+        reviews=[clean],
+        threads=[],
+        reviews_after=[clean, devin_review(VERDICT_ID + 1, CLEAN, REVIEWED)],
+        switch_at_review_call=2,
+    )
+    assert actions == []

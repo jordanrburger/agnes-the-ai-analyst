@@ -11,9 +11,6 @@ name: Devin clean verdict approves org members' PRs
 #   author is an org member AND Devin's latest verdict is clean -> approve
 #   ... or its latest verdict listed issues, every Devin review thread is
 #       resolved and the branch has moved past the reviewed commit  -> approve
-#   ... or its latest verdict listed issues at the current head, every
-#       Devin review thread is resolved and that review has a
-#       resolved thread for each finding it counted                -> approve
 #   ... or its latest verdict listed issues, every Devin review thread is
 #       resolved and Devin ANALYSED the current head without posting
 #       a single issue at it (a rebased branch, see below)          -> approve
@@ -195,12 +192,16 @@ jobs:
           issues_re='found [1-9][0-9]* (new )?potential issue|Devin Review: [1-9][0-9]* security issue'
           verdict_re='Devin Review: No Issues Found|found [0-9]+ (new )?potential issue|Devin Review: [0-9]+ security issue'
 
-          latest_verdict_id() {
-            gh api --paginate "repos/$REPO/pulls/$1/reviews?per_page=100" --jq '.[] | @json' \
-              | jq -rs --arg re "$verdict_re" '[.[]
+          verdict_still_holds() {
+            local latest
+            latest=$(gh api --paginate "repos/$REPO/pulls/$1/reviews?per_page=100" --jq '.[] | @json' \
+              | jq -cs --arg re "$verdict_re" '[.[]
                   | select(.user.login == "devin-ai-integration[bot]")
                   | select((.body // "") | test("This report is out of date") | not)
-                  | select((.body // "") | test($re))] | last | .id // ""'
+                  | select((.body // "") | test($re))] | last // {}') || return 1
+            [ "$(jq -r '.id // ""' <<<"$latest")" = "$verdict_id" ] && return 0
+            jq -e --arg clean "$clean_re" --arg head "$head" \
+              '((.body // "") | test($clean)) and .commit_id == $head' <<<"$latest" >/dev/null
           }
 
           stale_approvals=$(mktemp)
@@ -237,9 +238,6 @@ jobs:
                 | select(.state == "APPROVED" and (.user.login == $me or .user.login == "github-actions[bot]")) | .id] | last // ""')
             headline=$(printf '%s' "$verdict" | grep -oE 'Devin Review: No Issues Found|found [0-9]+ (new )?potential issues?|Devin Review: [0-9]+ security issues?' | head -1 || true)
 
-            # Findings answered but never re-verdicted: all of Devin's threads resolved,
-            # and commits after the reviewed one or, at the reviewed commit itself, a
-            # resolved thread for every finding. Not for security verdicts (no threads).
             if printf '%s' "$verdict" | grep -Eq 'found [1-9][0-9]* (new )?potential issue' \
                && [ -n "$verdict_sha" ]; then
               # "Moved past" means the head DESCENDS from the reviewed commit (compare
@@ -261,11 +259,12 @@ jobs:
                     query($owner: String!, $name: String!, $number: Int!) {
                       repository(owner: $owner, name: $name) { pullRequest(number: $number) {
                         reviewThreads(first: 100) { totalCount nodes { isResolved comments(first: 1) {
-                          nodes { author { login } pullRequestReview { databaseId } } } } } } } }' \
+                          nodes { author { login } body pullRequestReview { databaseId } } } } } } } }' \
                     --jq ".data.repository.pullRequest.reviewThreads
                           | if .totalCount > (.nodes | length) then \"unknown\"
                             else ([.nodes[] | select(.isResolved
-                                     and .comments.nodes[0].pullRequestReview.databaseId == $verdict_id)] | length | tostring)
+                                     and .comments.nodes[0].pullRequestReview.databaseId == $verdict_id
+                                     and (.comments.nodes[0].body // \"\" | startswith(\"<!-- devin-review-comment \")))] | length | tostring)
                             end")
                 fi
                 if [[ "$answered" =~ ^[0-9]+$ ]] && [ "$answered" -ge "$claimed" ]; then
@@ -351,12 +350,12 @@ jobs:
               fi
             elif printf '%s' "$verdict" | grep -Eq "$clean_re"; then
               if [ -n "$ours" ]; then echo "#$n: Devin says \"$headline\"; already approved ($ours)"; continue; fi
-              if [ "$(latest_verdict_id "$n" || echo lookup-failed)" != "$verdict_id" ]; then
+              if ! verdict_still_holds "$n"; then
                 echo "#$n: Devin's latest verdict changed while this run decided; the next poll decides again"
                 continue
               fi
               approval=$(gh api -X POST "repos/$REPO/pulls/$n/reviews" -f event=APPROVE -f body="Approved for an organization member's pull request on Devin's verdict \"$headline\" (PR head ${head:0:9}; see .github/workflows/devin-clean-approves.yml). Dismissed again if a later Devin review lists issues." --jq '.id')
-              if [ "$(latest_verdict_id "$n" || echo lookup-failed)" != "$verdict_id" ]; then
+              if ! verdict_still_holds "$n"; then
                 dismissed=""
                 for attempt in 1 2 3; do
                   if gh api -X PUT "repos/$REPO/pulls/$n/reviews/$approval/dismissals" \
