@@ -179,7 +179,7 @@ class AgentSchedulesPgRepository:
             )
         return [d for d in (_decode(r) for r in rows) if d is not None]
 
-    def update(self, id: str, **fields: Any) -> None:
+    def update(self, id: str, *, reanchor_at: Optional[datetime] = None, **fields: Any) -> None:
         bad = set(fields) - _UPDATABLE
         if bad:
             raise ValueError(f"cannot update non-whitelisted field(s): {sorted(bad)}")
@@ -199,6 +199,10 @@ class AgentSchedulesPgRepository:
                 )
             else:
                 set_clauses.append(f"{col} = :{col}")
+        if reanchor_at is not None:
+            # Same statement as the cadence edit — see the DuckDB sibling.
+            set_clauses.append("last_run_at = :reanchor_at")
+            params["reanchor_at"] = reanchor_at
         set_clauses.append("updated_at = :updated_at")
         params["updated_at"] = datetime.now(timezone.utc)
         params["id"] = id
@@ -216,6 +220,14 @@ class AgentSchedulesPgRepository:
         """See ``AgentSchedulesRepository.delete_for_agent``'s docstring."""
         with self._engine.begin() as conn:
             conn.execute(sa.text("DELETE FROM agent_schedules WHERE agent_id = :agent_id"), {"agent_id": agent_id})
+
+    def reanchor(self, id: str, now: datetime) -> None:
+        """See ``AgentSchedulesRepository.reanchor``'s docstring."""
+        with self._engine.begin() as conn:
+            conn.execute(
+                sa.text("UPDATE agent_schedules SET last_run_at = :now, updated_at = :now WHERE id = :id"),
+                {"now": now, "id": id},
+            )
 
     def claim_for_run(self, id: str, expected_last_run_at: Optional[datetime], now: datetime) -> bool:
         """See ``AgentSchedulesRepository.claim_for_run``'s docstring — same

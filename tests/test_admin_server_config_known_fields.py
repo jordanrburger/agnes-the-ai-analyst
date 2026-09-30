@@ -578,3 +578,13 @@ def test_saving_a_readable_interval_persists(seeded_app, tmp_path, monkeypatch):
         assert loaded["session_analysis"]["interval"] == "1 week"
     finally:
         ic._instance_config = None
+
+
+def test_the_approvals_switch_hint_says_off_denies():
+    """Off denies a gated call instantly (runner gate and the engine handle
+    both); the hint once claimed it auto-allows, the opposite."""
+    from app.api.admin import _KNOWN_FIELDS
+
+    hint = _KNOWN_FIELDS["chat"]["approvals_enabled"]["hint"]
+    assert "denies" in hint
+    assert "auto-allow" not in hint

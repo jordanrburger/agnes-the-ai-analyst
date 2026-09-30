@@ -346,12 +346,24 @@ verified against the CLI's init handshake, not assumed:
 | MCP server | `plugin:kbl:probe-mcp` | `probe-mcp` |
 
 `GET /api/chat/skills` reports the token for the running provider, which is what
-keeps the composer's slash menu honest. Two notes on the flattened shape: a
-plugin hook whose command needs `${CLAUDE_PLUGIN_ROOT}` is dropped (there is no
-installed plugin root to resolve, so shipping it would fail mid-turn instead),
-and its MCP servers are added to `enabledMcpjsonServers` — without that
-allow-list entry the CLI never spawns a project-scope server, and nobody can
-approve one interactively in a headless sandbox.
+keeps the composer's slash menu honest. Three notes on the flattened shape:
+
+- **Hooks are added, never replaced.** Each plugin's `hooks/hooks.json` is
+  merged into the workspace template's `.claude/settings.json` per event: the
+  template's own matcher groups come first, then each plugin's in the
+  marketplace resolver's order. A plugin that ships a `PreToolUse` hook
+  therefore runs next to the bundled safety hook
+  (`.claude/hooks/pre_tool_use.py`) and next to every other plugin's hooks for
+  that event.
+- **A hook whose command needs `${CLAUDE_PLUGIN_ROOT}` is dropped** (there is
+  no installed plugin root to resolve, so shipping it would fail mid-turn
+  instead). The drop is per hook: the plugin's other hooks under the same event
+  still ship, and a matcher group is removed only when none of its hooks is
+  left.
+- **Its MCP servers are added to `enabledMcpjsonServers`** — without that
+  allow-list entry the CLI never spawns a project-scope server, and nobody can
+  approve one interactively in a headless sandbox. Two plugins declaring the
+  same server name resolve last-wins.
 
 Delivery is gated by `chat.bootstrap_marketplace` (the
 `chat_bootstrap_marketplace` switch), **on** by default. Turning it off also

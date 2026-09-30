@@ -1551,6 +1551,21 @@ _EXEMPT: dict[str, str] = {
         "exemption in CONTRIBUTING.md, PUT/DELETE the 'admin credential-provisioning "
         "writes' one — same reasoning as `/api/admin/artifacts/usage-telemetry/headers`"
     ),
+    "/api/admin/observability/otlp-test": (
+        "one synthetic span sent to the configured OTLP trace collector now "
+        "(TEAG-176) — CLI-reachable via `agnes admin telemetry otlp-test`, "
+        "deliberately never MCP-exposed per the 'admin credential-provisioning "
+        "writes' standing exemption in CONTRIBUTING.md (same reasoning as "
+        "`/api/admin/artifacts/usage-telemetry/test`: it validates the endpoint "
+        "and headers the writes above provision, against the live collector)"
+    ),
+    "/api/admin/observability/otlp-status": (
+        "trace export posture: collector source/host, header presence and the "
+        "content-export policy summary (TEAG-176) — CLI-reachable via `agnes "
+        "admin telemetry otlp-status`, deliberately never MCP-exposed per the "
+        "'operator security-posture diagnostics' standing exemption in "
+        "CONTRIBUTING.md"
+    ),
     "/api/admin/artifacts/usage-telemetry/test": (
         "one synthetic OTLP record sent to the admin-configured collector "
         "now (design 2026-09-26 §2) — CLI-reachable via `agnes admin "
@@ -1680,6 +1695,9 @@ _EXEMPT: dict[str, str] = {
     "/api/v1/agents/{slug}/webhooks/{webhook_id}": _AGENT_WEBHOOKS_REASON,
     "/api/v1/agents/{slug}/schedules": _AGENT_SCHEDULES_REASON,
     "/api/v1/agents/{slug}/schedules/{schedule_id}": _AGENT_SCHEDULES_REASON,
+    # Run now — CLI `agnes agent schedule run`; no MCP tool, for the schedules
+    # CRUD's own reason (starting unattended work is not an agent's to do).
+    "/api/v1/agents/{slug}/schedules/{schedule_id}/runs": _AGENT_SCHEDULES_REASON,
     "/api/v1/agents/run-due": _AGENT_SCHEDULES_RUN_DUE_REASON,
     "/api/v1/agents/{slug}/triggers": _AGENT_TRIGGERS_REASON,
     "/api/v1/agents/{slug}/triggers/{trigger_id}": _AGENT_TRIGGERS_REASON,
@@ -1695,6 +1713,10 @@ _EXEMPT: dict[str, str] = {
         "external sender is the only caller."
     ),
     "/api/v1/agents/{slug}/runs/{run_id}/acknowledge": _AGENT_RUN_ACK_REASON,
+    # "Dismiss all" is the same reader's gesture as the per-run acknowledge,
+    # over many runs at once — exempt for the same reason, and more so: one
+    # call would silence every notice the owner has.
+    "/api/v1/agent-runs/attention/acknowledge": _AGENT_RUN_ACK_REASON,
     "/api/v1/sessions/{session_id}": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/messages": _AGENT_SESSION_REASON,
     "/api/v1/sessions/{session_id}/cancel": _AGENT_SESSION_REASON,

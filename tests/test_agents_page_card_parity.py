@@ -94,6 +94,7 @@ def rendered() -> dict:
             extract_function(template_src, "trailingControlHtml"),
             extract_function(template_src, "agentMarkHtml"),
             extract_function(template_src, "agentName"),
+            extract_function(template_src, "attentionLineHtml"),
             extract_function(template_src, "agentCard"),
             "",
             "const rows = JSON.parse(require('fs').readFileSync(process.argv[2], 'utf8'));",

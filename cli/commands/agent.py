@@ -560,7 +560,9 @@ def agent_runs(
             typer.echo(f"Try: agnes agent ask {slug} '<prompt>'   |   agnes agent schedule list {slug}")
         return
     if attention:
-        typer.echo(f"{body.get('count', len(rows))} run(s) waiting on you:")
+        # `count` is SCHEDULES with something waiting (distinct causes), the
+        # badge's number; the rows below are every run behind them.
+        typer.echo(f"{body.get('count', len(rows))} schedule(s) need you — {len(rows)} run(s):")
     for row in rows:
         _print_run_row(row)
     if body.get("has_more"):
@@ -1150,7 +1152,11 @@ def _print_schedule(row: dict) -> None:
     # already scoped to it, so printing "agent: None" there would be noise.
     if row.get("agent_name"):
         typer.echo(f"agent:       {row.get('agent_name')} ({row.get('agent_slug')})")
-    typer.echo(f"schedule:    {row.get('schedule')}")
+    label = row.get("schedule_label")
+    raw = row.get("schedule")
+    # The cadence the way a person says it, with the stored expression beside
+    # it when they differ — the expression is what `schedule edit` takes.
+    typer.echo(f"schedule:    {label} ({raw})" if label and label != raw else f"schedule:    {raw}")
     typer.echo(f"prompt:      {row.get('prompt')}")
     typer.echo(f"enabled:     {row.get('enabled')}")
     if "next_run_at" in row:
@@ -1284,10 +1290,28 @@ def _skill_templated_prompt(skill: str) -> str:
     return f"Run the {label} skill" + (f": {description}" if description else ".")
 
 
+def _fail_schedule_write(resp) -> None:
+    """`_fail` for a schedule CHANGE. Every one of them (add, edit, run,
+    remove, enable, disable) needs an interactive session and the server
+    refuses a personal access token, which is what `agnes auth login` stores
+    — so the bare 403 left a CLI user with nothing to do. Say where the
+    change can be made instead."""
+    if resp.status_code == 403 and "interactive session" in (resp.text or ""):
+        from cli.config import get_server_url
+
+        typer.echo(
+            "Error: changing a schedule needs a browser sign-in; the CLI's token can only read schedules.\n"
+            f"Make this change on the Schedules tab: {get_server_url().rstrip('/')}/agents/schedules",
+            err=True,
+        )
+        raise typer.Exit(1)
+    _fail(resp)
+
+
 @schedule_app.command("add")
 def schedule_add(
     slug: str = typer.Argument(..., help="Agent slug"),
-    name: str = typer.Option(..., "--name", help="Run-type label, unique per agent (e.g. morning-briefing)"),
+    name: str = typer.Option(..., "--name", help="What you call it, unique per agent (e.g. 'Morning briefing')"),
     schedule: str = typer.Option(
         ...,
         "--schedule",
@@ -1316,12 +1340,80 @@ def schedule_add(
     payload = {"name": name, "schedule": schedule, "prompt": prompt, "enabled": not disabled}
     resp = api_post(f"/api/v1/agents/{slug}/schedules", json=payload)
     if resp.status_code != 201:
-        _fail(resp)
+        _fail_schedule_write(resp)
     row = resp.json()
     if as_json:
         typer.echo(json.dumps(row, indent=2))
         return
     typer.echo(f"Created schedule id={row.get('id')} name={row.get('name')} schedule={row.get('schedule')}")
+
+
+@schedule_app.command("edit")
+def schedule_edit(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    name: str = typer.Argument(..., help="Schedule name"),
+    new_name: str | None = typer.Option(None, "--name", help="Rename the schedule"),
+    schedule: str | None = typer.Option(
+        None,
+        "--schedule",
+        help="New cadence: 'every Nm'/'every Nh', 'daily HH:MM[,HH:MM]' (UTC), or 'cron <5-field expr>' (UTC)",
+    ),
+    prompt: str | None = typer.Option(None, "--prompt", help="New prompt sent to the agent on each run"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Change a scheduled run's name, cadence or prompt — its run history stays.
+
+    A changed cadence counts from now: the next run is the new cadence's next
+    tick, never an immediate catch-up. Maps to
+    `PATCH /api/v1/agents/{slug}/schedules/{id}`."""
+    payload = {k: v for k, v in (("name", new_name), ("schedule", schedule), ("prompt", prompt)) if v is not None}
+    if not payload:
+        typer.echo("Nothing to change — pass --name, --schedule and/or --prompt.", err=True)
+        typer.echo(f"Try: agnes agent schedule edit {slug} '{name}' --prompt '<new prompt>'", err=True)
+        raise typer.Exit(2)
+    row = _resolve_schedule(slug, name)
+    resp = api_patch(f"/api/v1/agents/{slug}/schedules/{row['id']}", json=payload)
+    if resp.status_code != 200:
+        _fail_schedule_write(resp)
+    out = resp.json()
+    if as_json:
+        typer.echo(json.dumps(out, indent=2))
+        return
+    changed = ", ".join(sorted(payload))
+    typer.echo(f"Updated schedule {out.get('name')} ({changed}).")
+    if "schedule" in payload:
+        typer.echo(f"Its next run is the next tick of '{out.get('schedule')}' from now.")
+
+
+@schedule_app.command("run")
+def schedule_run(
+    slug: str = typer.Argument(..., help="Agent slug"),
+    name: str = typer.Argument(..., help="Schedule name"),
+    as_json: bool = typer.Option(False, "--json"),
+):
+    """Run a scheduled run once, now — to test it without waiting for its tick.
+
+    The next scheduled run is not moved, and a failure here does not count
+    towards what needs you: you are watching this one. Works on a paused
+    schedule and on a draft agent. Maps to
+    `POST /api/v1/agents/{slug}/schedules/{id}/runs`."""
+    row = _resolve_schedule(slug, name)
+    resp = api_post(f"/api/v1/agents/{slug}/schedules/{row['id']}/runs", json={})
+    if resp.status_code == 409:
+        detail = (resp.json() or {}).get("detail") or {}
+        typer.echo(f"{name} is already running. Wait for it to finish.", err=True)
+        if detail.get("run_id"):
+            typer.echo(f"Follow it: agnes agent run {slug} {detail['run_id']}", err=True)
+        raise typer.Exit(1)
+    if resp.status_code != 202:
+        _fail_schedule_write(resp)
+    out = resp.json()
+    if as_json:
+        typer.echo(json.dumps(out, indent=2))
+        return
+    typer.echo(f"Started {name}.")
+    if out.get("run_id"):
+        typer.echo(f"Follow it: agnes agent run {slug} {out['run_id']}")
 
 
 @schedule_app.command("remove")
@@ -1338,7 +1430,7 @@ def schedule_remove(
             raise typer.Abort()
     resp = api_delete(f"/api/v1/agents/{slug}/schedules/{row['id']}")
     if resp.status_code != 204:
-        _fail(resp)
+        _fail_schedule_write(resp)
     typer.echo(f"Deleted schedule {name}")
 
 
@@ -1346,7 +1438,7 @@ def _set_schedule_enabled(slug: str, name: str, enabled: bool) -> None:
     row = _resolve_schedule(slug, name)
     resp = api_patch(f"/api/v1/agents/{slug}/schedules/{row['id']}", json={"enabled": enabled})
     if resp.status_code != 200:
-        _fail(resp)
+        _fail_schedule_write(resp)
     typer.echo(f"Schedule {name} {'enabled' if enabled else 'disabled'}")
 
 

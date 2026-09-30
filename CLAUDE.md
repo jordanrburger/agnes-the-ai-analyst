@@ -783,6 +783,28 @@ fix/format + mypy on every edited Python file.
 Design rationale: `docs/superpowers/specs/2026-05-15-agnes-agents-design.md`,
 `docs/superpowers/specs/2026-06-05-agnes-dev-agent-kit-design.md`.
 
+## Codex and other agents
+
+Codex reads this file through `AGENTS.md`, a symlink to it; other tools that
+read `AGENTS.md` get the same text. The Claude Code kit above is the source of
+truth, and `scripts/dev/sync_codex_kit.py` derives the Codex layer from it:
+`.agents/skills/` (every skill, plus `agnes-review` and `agnes-build` as
+explicit-only skills) and `.codex/agents/` (every agent, by the same name).
+`tests/test_codex_kit.py` fails when that layer is stale. `.codex/config.toml`
+and `.codex/hooks.json` are hand-maintained; the hooks dispatch to
+`scripts/codex_hook.py`, which runs `post-edit-quality.sh` after an edit and
+adds `.claude/rules/` text before one. Setup, trust and known gaps:
+[`docs/codex-development.md`](docs/codex-development.md).
+
+Where the kit names a Claude Code tool, use the Codex equivalent:
+
+| Claude Code | Codex |
+|---|---|
+| the `Skill` tool, `/agnes-review`, `/agnes-build` | a `$skill` mention: `$agnes-review`, `$agnes-build` |
+| `Task`, `TeamCreate`, a named agent | spawn the Codex subagent of the same name |
+| `ccd_pr` (the desktop app's CI monitor) | `gh pr checks <N>` and `gh api 'repos/{owner}/{repo}/pulls/<N>/reviews'` |
+| `CLAUDE.local.md` | nothing; it is a personal Claude Code file |
+
 ## Project conventions
 
 ### Security invariants (untrusted input)

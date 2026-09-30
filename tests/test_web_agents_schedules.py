@@ -17,7 +17,8 @@ Three contracts:
 from __future__ import annotations
 
 import re
-from datetime import UTC, datetime
+from pathlib import Path
+from datetime import UTC, datetime, timedelta
 from typing import ClassVar
 
 import pytest
@@ -553,6 +554,9 @@ class TestTheBadgeCountsSchedules:
             def count_runs_by_schedule(self, owner):
                 return {"s_noisy": 900, "s_quiet": 40}
 
+            def attention_span_by_schedule(self, owner):
+                return {}
+
         monkeypatch.setattr(svc, "agent_runs_repo", lambda: FakeRuns())
         monkeypatch.setattr(agent_runs_pg, "MAX_LIMIT", 200, raising=False)
 
@@ -581,6 +585,9 @@ class TestTheBadgeCountsSchedules:
 
             def count_runs_by_schedule(self, owner):
                 return self.count_attention_by_schedule(owner)
+
+            def attention_span_by_schedule(self, owner):
+                return {}
 
             def latest_for_trigger(self, kind, ref):
                 return None
@@ -627,7 +634,8 @@ class TestTheBadgeCountsSchedules:
         body = body[: body.index("\n  }\n")]
         # The decrement sits INSIDE the "row has nothing left asking" branch.
         assert body.index("if (!remaining) {") < body.index("setAttentionTotal(attentionTotal() - 1)")
-        assert "schedule needs you" in js and "schedules need you" in js
+        shared = Path("app/web/static/js/components/run_status.js").read_text(encoding="utf-8")
+        assert "schedule needs you" in shared and "schedules need you" in shared
 
 
 class TestTheToolbar:
@@ -867,19 +875,37 @@ class TestTheRailBadge:
     def test_no_count_on_the_tab_when_nothing_is_waiting(self, web_client, admin_cookie):
         assert "tab-strip__count" not in self._rail(web_client, admin_cookie)
 
-    def test_the_builder_page_carries_no_alert_banner(self, web_client, admin_cookie, monkeypatch):
-        """A full-width notice used to say this in a sentence on /agents. Three
-        things wrong with it: it hijacked the BUILDER page with an operational
-        alert, it pushed the whole page down each time it appeared or cleared,
-        and it still left the reader to find the row it was about."""
+    def test_the_page_the_badge_lands_on_says_what_it_counts(self, web_client, admin_cookie, monkeypatch):
+        """Decision D2 (scheduled-agents UX plan): the badge keeps landing on
+        /agents, so /agents has to say what the number is and hand the reader
+        straight to it. This REVERSES an earlier round that removed a banner
+        here; that banner moved the page as it came and went and left the
+        reader to find the row. This one is server-rendered (it changes only
+        on a page load — Dismiss happens on the Schedules tab) and its Review
+        opens the Schedules tab already on "Needs you"."""
         import app.web.router as wr
 
         monkeypatch.setattr(wr, "_agent_attention_count", lambda user: 2)
 
         html = self._rail(web_client, admin_cookie)
 
-        assert "ag-attn-note" not in html
-        assert "Nobody was watching when it happened" not in html
+        assert 'id="ag-attention-notice"' in html
+        assert "2 schedules need you" in html
+        assert 'href="/agents/schedules?show=attention"' in html
+
+    def test_no_notice_when_nothing_needs_you(self, web_client, admin_cookie):
+        assert 'id="ag-attention-notice"' not in self._rail(web_client, admin_cookie)
+
+    def test_each_card_is_told_its_share(self, web_client, admin_cookie, monkeypatch):
+        """The notice says how many; the cards say WHICH agent. The map rides
+        to the page as JSON the card renderer reads."""
+        import app.services.agent_activity as svc
+
+        monkeypatch.setattr(svc, "attention_by_agent", lambda owner: {"a1": 2})
+
+        html = self._rail(web_client, admin_cookie)
+
+        assert '<script type="application/json" id="ag-attention-data">{"a1": 2}</script>' in html
 
     def test_the_badge_is_named_for_a_screen_reader(self, web_client, admin_cookie, monkeypatch):
         """The badge itself is aria-hidden — a bare "3" read aloud is noise —
@@ -1198,8 +1224,8 @@ class TestTheOrderTheRowsArriveIn:
         return sorted(out, key=svc._order)
 
     def test_a_failure_comes_first_and_a_quiet_paused_schedule_last(self):
-        ok = {"id": "r", "status": "succeeded", "started_at": datetime(2026, 3, 15, tzinfo=UTC)}
-        bad = {"id": "r", "status": "failed", "started_at": datetime(2026, 3, 15, tzinfo=UTC)}
+        ok = {"id": "r", "status": "succeeded", "trigger_kind": "schedule", "started_at": datetime(2026, 3, 15, tzinfo=UTC)}
+        bad = {"id": "r", "status": "failed", "trigger_kind": "schedule", "started_at": datetime(2026, 3, 15, tzinfo=UTC)}
         seen = {**bad, "acknowledged_at": datetime(2026, 3, 15, 1, tzinfo=UTC)}
         order = [
             r["name"]
@@ -1221,8 +1247,8 @@ class TestTheOrderTheRowsArriveIn:
         rows. Sinking one because its schedule is paused puts the thing they
         were sent to find underneath the things that are fine — and paused
         BECAUSE it broke is the likeliest order of events."""
-        ok = {"id": "r", "status": "succeeded", "started_at": datetime(2026, 3, 15, tzinfo=UTC)}
-        bad = {"id": "r", "status": "failed", "started_at": datetime(2026, 3, 15, tzinfo=UTC)}
+        ok = {"id": "r", "status": "succeeded", "trigger_kind": "schedule", "started_at": datetime(2026, 3, 15, tzinfo=UTC)}
+        bad = {"id": "r", "status": "failed", "trigger_kind": "schedule", "started_at": datetime(2026, 3, 15, tzinfo=UTC)}
         order = [
             r["name"]
             for r in self._rows(
@@ -1433,6 +1459,9 @@ class TestEveryUnseenFailureIsFindable:
             def count_runs_by_schedule(self, owner):
                 return self.count_attention_by_schedule(owner)
 
+            def attention_span_by_schedule(self, owner):
+                return {}
+
             def latest_for_trigger(self, kind, ref):
                 return dict(TestEveryUnseenFailureIsFindable.LATEST_SUCCESS)
 
@@ -1515,8 +1544,16 @@ class TestDismissMovesEveryCount:
         js = self._js()
         body = js[js.index("function setAttentionTotal") :]
         body = body[: body.index("\n  }\n")]
+        # The page keeps its own number and hands the three restatements to
+        # the ONE shared setter the builder uses too (components/run_status.js).
+        assert "window.runStatus.setAttentionCount(n)" in body
+        from pathlib import Path
+
+        shared = Path("app/web/static/js/components/run_status.js").read_text(encoding="utf-8")
+        setter = shared[shared.index("function setAttentionCount") :]
+        setter = setter[: setter.index("\n  }\n")]
         for needle in (".rail-i-attn", ".tab-strip__count", "nav-agents"):
-            assert needle in body, f"setAttentionTotal no longer moves {needle}"
+            assert needle in setter, f"setAttentionCount no longer moves {needle}"
 
     def test_every_dismiss_goes_through_it(self):
         """Both doors — the row menu and the opened history — settle a run
@@ -1529,11 +1566,19 @@ class TestDismissMovesEveryCount:
 
     def test_the_row_menu_dismisses_every_run_the_row_counts(self):
         """One of two cleared and the dot left on is a control that looks like
-        it worked."""
+        it worked — so the row's Dismiss is ONE request for the whole schedule
+        (it can no longer half-succeed across a dropped connection), and the
+        badge takes the server's own count afterwards."""
         js = self._js()
         body = js[js.index("function dismissRow") :]
         body = body[: body.index("\n  }\n")]
-        assert "askingIds(row)" in body and "reduce(" in body
+        assert "acknowledgeAttention(row.dataset.scheduleId)" in body
+        assert "settleRowDismissed(row)" in body and "setAttentionTotal(res.count)" in body
+        assert "reduce(" not in body, "back to one request per run"
+        settle = js[js.index("function settleRowDismissed") :]
+        settle = settle[: settle.index("\n  }\n")]
+        assert "askingIds(row)" in settle and "noteRowDismissed(row, id)" in settle
+        assert '"/api/v1/agent-runs/attention/acknowledge"' in js
 
     def test_older_unseen_failures_are_fetched_by_id(self):
         """A failure six successes ago is off the recent-runs page and still
@@ -1574,8 +1619,12 @@ class TestTheRowMenuFollowsTheRow:
     def test_dismissing_clears_the_tab_count_too(self):
         """The count and the row dots are the same set. A number that outlives
         what it counted sends the reader back to a page with nothing to find."""
+        from pathlib import Path
+
         js = self._js()
-        assert "tab-strip__count" in js
+        assert "window.runStatus.setAttentionCount(n)" in js
+        shared = Path("app/web/static/js/components/run_status.js").read_text(encoding="utf-8")
+        assert "tab-strip__count" in shared
 
 
 class TestADraftAgentsSchedules:
@@ -1776,7 +1825,23 @@ class TestEditScheduleLandsOnSchedules:
         page = self._page()
         assert "params.get('section')" in page
         assert "params.delete('section')" in page, "the param survives into the address bar"
-        assert "openBuilder(openId, wantSection" in page
+        assert "var openOpts = wantSection ? { section: wantSection, tool: wantTool } : undefined;" in page
+        assert "openBuilder(openId, openOpts)" in page
+
+    def test_edit_opens_that_schedule_not_just_its_section(self):
+        """The row menu names ONE schedule; the builder opens its edit form."""
+        js = self._js()
+        assert '"&section=schedules&schedule="' in js
+        page = self._page()
+        assert "params.get('schedule')" in page and "params.delete('schedule')" in page
+        assert "if (opts && opts.schedule) focus = startScheduleEdit(opts.schedule);" in page
+
+    def test_save_sends_only_what_changed(self):
+        page = self._page()
+        save = page[page.index("function saveScheduleEdit") :]
+        save = save[: save.index("\n  }\n")]
+        assert "if (next[k] !== o[k]) body[k] = next[k];" in save
+        assert "method: 'PATCH'" in save
 
     def test_an_unknown_section_is_ignored_not_thrown(self):
         """A stale link opens the builder plainly rather than erroring."""
@@ -1787,3 +1852,459 @@ class TestEditScheduleLandsOnSchedules:
         assert "pendingSection" in page
         assert "scrollIntoView" in page
         assert "prefers-reduced-motion" in page, "the scroll ignores a reduced-motion preference"
+
+
+class TestTheNeedsYouPanel:
+    """One line per schedule the badge counts, above the table — the answer to
+    "clearing failures one by one is too much clicking". Built from the SAME
+    rows as the table (`attention_summary` is set exactly when
+    `attention_count` is), so its lines, the dotted rows, the tab count and
+    the rail badge are one number."""
+
+    @staticmethod
+    def _asking(rid, sid, status="failed", *, hours, msg="warehouse unreachable", reason=None):
+        return {
+            "id": rid,
+            "status": status,
+            "acknowledged_at": None,
+            "trigger_kind": "schedule",
+            "trigger_ref": sid,
+            "agent_id": "a1",
+            "error_message": msg if status == "failed" else None,
+            "attention_reason": reason,
+            "started_at": NOW - timedelta(hours=hours),
+        }
+
+    def _page(self, web_client, admin_cookie, monkeypatch, specs):
+        """`specs`: [(schedule_id, name, [asking runs])]."""
+        import app.services.agent_activity as svc
+
+        def fake(owner_user_id, *, now=None, connections=None):
+            rows = []
+            for sid, name, runs in specs:
+                base = {
+                    "id": sid,
+                    "agent_id": "a1",
+                    "agent_name": "Delivery Health",
+                    "agent_slug": "delivery-health",
+                    "agent_is_default": False,
+                    "name": name,
+                    "schedule": "every 1h",
+                    "prompt": "p",
+                    "enabled": True,
+                    "last_run_at": None,
+                }
+                span = (runs[-1]["started_at"], runs[0]["started_at"]) if runs else None
+                rows.append(
+                    svc._row(base, runs[0] if runs else None, runs, (), now=NOW,
+                             attention_count=len(runs), attention_span=span)
+                )
+            return svc.OwnerSchedules(
+                rows=rows, runs_available=True, attention_total=sum(1 for r in rows if r["attention_count"])
+            )
+
+        monkeypatch.setattr(svc, "owner_schedules", fake)
+        return _get(web_client, admin_cookie)
+
+    def test_no_panel_when_nothing_is_asking(self, web_client, admin_cookie, monkeypatch):
+        html = self._page(web_client, admin_cookie, monkeypatch, [("s1", "morning", [])])
+        assert 'id="act-needs"' not in html
+
+    def test_one_line_per_schedule_however_many_runs(self, web_client, admin_cookie, monkeypatch):
+        seven = [self._asking(f"r{i}", "s1", hours=i + 1) for i in range(7)]
+        html = self._page(
+            web_client, admin_cookie, monkeypatch, [("s1", "Hourly freshness", seven), ("s2", "calm", [])]
+        )
+        assert html.count('data-needs-schedule="') == 1
+        assert "Failed 7 times" in html and "data-act-since" in html
+        assert '<span data-needs-count>1</span> <span data-needs-noun>schedule needs</span> you' in html
+        # One number: the panel's lines equal the rows carrying the dot.
+        assert html.count('data-needs-schedule="') == html.count('data-needs-attention="1"')
+
+    def test_a_mix_of_failures_and_questions_is_not_called_failed(self, web_client, admin_cookie, monkeypatch):
+        runs = [
+            self._asking("r1", "s1", "needs_input", hours=1, reason="Include the archived sources?"),
+            self._asking("r2", "s1", hours=3),
+        ]
+        html = self._page(web_client, admin_cookie, monkeypatch, [("s1", "lineage", runs)])
+        assert "2 runs need you" in html and "failed 2 times" not in html
+        # The NEWEST run's own words: here, the question.
+        assert "Include the archived sources?" in html
+
+    def test_a_single_problem_says_what_happened_and_when(self, web_client, admin_cookie, monkeypatch):
+        html = self._page(
+            web_client, admin_cookie, monkeypatch, [("s1", "morning", [self._asking("r1", "s1", hours=2)])]
+        )
+        assert "Failed <time" in html and "data-act-when" in html
+        assert "warehouse unreachable" in html
+
+    def test_the_message_is_escaped(self, web_client, admin_cookie, monkeypatch):
+        run = self._asking("r1", "s1", hours=1, msg="<img src=x onerror=alert(1)>")
+        html = self._page(web_client, admin_cookie, monkeypatch, [("s1", "morning", [run])])
+        assert "<img src=x onerror" not in html
+        assert "&lt;img src=x onerror=alert(1)&gt;" in html
+
+    def test_more_than_five_wait_behind_show_more(self, web_client, admin_cookie, monkeypatch):
+        specs = [(f"s{i}", f"sched {i}", [self._asking(f"r{i}", f"s{i}", hours=i + 1)]) for i in range(7)]
+        html = self._page(web_client, admin_cookie, monkeypatch, specs)
+        assert html.count('data-needs-schedule="') == 7
+        assert html.count("data-needs-overflow") == 2
+        assert "Show 2 more" in html
+        assert "Dismiss all" in html
+
+
+class TestTheNeedsYouPanelScript:
+    @staticmethod
+    def _js() -> str:
+        from pathlib import Path
+
+        return (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_schedules.js").read_text(
+            encoding="utf-8"
+        )
+
+    def test_every_dismiss_door_removes_the_line(self):
+        """The line, the row menu and a run inside the opened history all end
+        in `noteRowDismissed`; that is where the panel line goes, so no door
+        can leave the panel claiming a schedule nobody is asked about."""
+        js = self._js()
+        note = js[js.index("function noteRowDismissed") :]
+        note = note[: note.index("\n  }\n")]
+        assert "removeNeedsLine(row.dataset.scheduleId)" in note
+
+    def test_dismiss_all_is_one_request_and_asks_first(self):
+        js = self._js()
+        wire = js[js.index("function wireNeeds") :]
+        wire = wire[: wire.index("\n  }\n")]
+        assert "acknowledgeAttention(null)" in wire
+        assert "window.confirm(" in wire
+        assert "setAttentionTotal(res.count)" in wire
+
+    def test_since_times_are_hydrated(self):
+        js = self._js()
+        assert 'querySelectorAll("time[data-act-when], time[data-act-since]")' in js
+
+
+class TestTheCardCountsAddUpToTheBadge:
+    """`attention_by_agent` splits the badge's own per-schedule count by agent,
+    so the cards on /agents sum to the rail's number."""
+
+    def _patch(self, monkeypatch, counts, schedules, *, raise_=None):
+        import app.services.agent_activity as svc
+
+        class Runs:
+            def count_attention_by_schedule(self, owner):
+                if raise_:
+                    raise raise_
+                return counts
+
+        class Schedules:
+            def list_for_owner(self, owner):
+                return schedules
+
+        monkeypatch.setattr(svc, "agent_runs_repo", lambda: Runs())
+        monkeypatch.setattr(svc, "agent_schedules_repo", lambda: Schedules())
+        return svc
+
+    def test_schedules_are_counted_per_agent(self, monkeypatch):
+        svc = self._patch(
+            monkeypatch,
+            {"s1": 7, "s2": 1, "s3": 2},
+            [
+                {"id": "s1", "agent_id": "a1"},
+                {"id": "s2", "agent_id": "a1"},
+                {"id": "s3", "agent_id": "a2"},
+                {"id": "s4", "agent_id": "a2"},
+            ],
+        )
+        out = svc.attention_by_agent("u1")
+        assert out == {"a1": 2, "a2": 1}, "schedules, not runs: seven failures of s1 are one"
+        assert sum(out.values()) == 3
+
+    def test_unanswerable_means_no_marks(self, monkeypatch):
+        from src.repositories import RequiresPostgresBackend
+
+        svc = self._patch(monkeypatch, {}, [], raise_=RequiresPostgresBackend("agent_runs"))
+        assert svc.attention_by_agent("u1") == {}
+        svc = self._patch(monkeypatch, {}, [], raise_=RuntimeError("boom"))
+        assert svc.attention_by_agent("u1") == {}
+
+
+class TestAShowLinkOpensTheRightView:
+    @staticmethod
+    def _js() -> str:
+        from pathlib import Path
+
+        return (Path(__file__).resolve().parents[1] / "app" / "web" / "static" / "js" / "agent_schedules.js").read_text(
+            encoding="utf-8"
+        )
+
+    def test_the_url_wins_over_the_remembered_view(self):
+        js = self._js()
+        wire = js[js.index("  function wire() {") :]
+        assert wire.index("restoreView();") < wire.index("applyUrlView();"), "the link must be applied last"
+        apply = js[js.index("function applyUrlView") :]
+        apply = apply[: apply.index("\n  }\n")]
+        assert 'get("show")' in apply and 'toolbar.setFacet("state"' in apply
+        assert "if (!opt) return;" in apply, "an unknown value must not leave an empty filter"
+
+
+class TestNewScheduleFromTheSchedulesTab:
+    """"New schedule" on the toolbar: a door into the builder's one form —
+    straight in with one agent, a pick of agents with several."""
+
+    def _page(self, web_client, admin_cookie, monkeypatch, agents):
+        import app.services.agent_activity as svc
+
+        base = {
+            "id": "s1", "agent_id": "a1", "agent_name": "Default", "agent_slug": "default",
+            "agent_is_default": True, "name": "Morning", "schedule": "daily 06:00", "prompt": "p",
+            "enabled": True, "last_run_at": None,
+        }
+        monkeypatch.setattr(
+            svc, "owner_schedules",
+            lambda owner_user_id, *, now=None, connections=None: svc.OwnerSchedules(
+                rows=[svc._row(base, None, (), (), now=NOW)], runs_available=True
+            ),
+        )
+        monkeypatch.setattr(svc, "owner_agents", lambda owner: agents)
+        return _get(web_client, admin_cookie)
+
+    _A = {"id": "a1", "name": "Delivery Health", "status": "ready", "kind": "named", "initials": "DH"}
+    _B = {"id": "a2", "name": "Default", "status": "ready", "kind": "default", "initials": ""}
+    _C = {"id": "a3", "name": "Weekly Digest", "status": "draft", "kind": "named", "initials": "WD"}
+
+    def test_one_agent_is_still_a_choice_with_a_new_agent(self, web_client, admin_cookie, monkeypatch):
+        """Always a menu: besides the agent there is, a schedule can be for an
+        agent that does not exist yet."""
+        html = self._page(web_client, admin_cookie, monkeypatch, [self._A])
+        menu = html[html.index('id="act-new-menu"') :]
+        assert 'href="/agents?open=a1&amp;new_schedule=1"' in menu
+        assert 'href="/agents?new=1"' in menu and "Build a new agent" in menu
+
+    def test_it_is_the_librarys_primary_button(self, web_client, admin_cookie, monkeypatch):
+        html = self._page(web_client, admin_cookie, monkeypatch, [self._A])
+        btn = html[html.index('id="act-new-btn"') - 120 :]
+        btn = btn[: btn.index("</button>")]
+        assert 'class="cc-btn cc-btn--primary act-new"' in btn and "+ New schedule" in btn
+        assert "css/catalog_card.css" in html
+
+    def test_several_agents_are_a_choice_with_drafts_marked(self, web_client, admin_cookie, monkeypatch):
+        html = self._page(web_client, admin_cookie, monkeypatch, [self._A, self._B, self._C])
+        assert 'id="act-new-menu"' in html
+        for aid in ("a1", "a2", "a3"):
+            assert f'href="/agents?open={aid}&amp;new_schedule=1"' in html
+        menu = html[html.index('id="act-new-menu"') :]
+        menu = menu[: menu.index("</div>\n    </div>")]
+        assert "Draft" in menu
+
+    def test_the_default_agent_is_called_by_the_brand(self, web_client, admin_cookie, monkeypatch):
+        """Its stored name is the word "Default", which no other surface shows —
+        the card and the conversation list say the instance's short brand."""
+        html = self._page(web_client, admin_cookie, monkeypatch, [self._A, self._B])
+        menu = html[html.index('id="act-new-menu"') :]
+        assert '<span class="act-new-agent__name">Default</span>' not in menu
+        row = html[html.index('class="act-agent"') :]
+        assert not row[: row.index("</a>")].endswith(">Default")
+
+    def test_no_agents_means_no_button(self, web_client, admin_cookie, monkeypatch):
+        html = self._page(web_client, admin_cookie, monkeypatch, [])
+        assert "act-new" not in html
+
+    def test_a_click_on_the_label_does_not_close_what_it_opened(self):
+        """The button holds a label and a caret, so a mouse click's target is
+        one of THEM: an outside-click check comparing the target to the button
+        itself closed the menu in the same click that opened it (keyboard, whose
+        target is the button, worked — which is how it shipped unnoticed)."""
+        from pathlib import Path
+
+        js = (Path(__file__).resolve().parents[1] / "app/web/static/js/agent_schedules.js").read_text(encoding="utf-8")
+        wire = js[js.index("function wireNewSchedule") :]
+        wire = wire[: wire.index("\n  }\n")]
+        assert "!btn.contains(e.target)" in wire and "e.target !== btn" not in wire
+
+    def test_the_builder_focuses_the_add_form(self):
+        from pathlib import Path
+
+        page = (Path(__file__).resolve().parents[1] / "app" / "web" / "templates" / "agents.html").read_text(
+            encoding="utf-8"
+        )
+        assert "params.get('new_schedule')" in page and "params.delete('new_schedule')" in page
+        assert "else if (opts && opts.newSchedule) focus = true;" in page
+
+
+class TestRunNowOnBothPages:
+    @staticmethod
+    def _read(rel: str) -> str:
+        from pathlib import Path
+
+        return (Path(__file__).resolve().parents[1] / rel).read_text(encoding="utf-8")
+
+    def test_the_schedules_row_menu_offers_it_and_follows_the_run(self):
+        js = self._read("app/web/static/js/agent_schedules.js")
+        assert 'id: "run-now"' in js and 'label: "Run now"' in js
+        run = js[js.index("function runNow") :]
+        run = run[: run.index("\n  }\n")]
+        assert '"/runs"' in run and "followRun(" in run and "paintLastRun(row" in run
+        assert "res.status === 409" in run, "a second press must say it is already running"
+
+    def test_the_builder_rows_offer_it(self):
+        page = self._read("app/web/templates/agents.html")
+        assert "data-ag-sch-run=" in page
+        assert "t.hasAttribute('data-ag-sch-run')" in page
+        run = page[page.index("function runScheduleNow") :]
+        run = run[: run.index("\n  }\n")]
+        assert "/runs'" in run and "loadSchedules(a).then(refreshSchedulesRows)" in run
+
+
+class TestOneStatusVocabulary:
+    def test_the_server_cell_and_the_shared_script_colour_a_status_alike(self):
+        """The Last run cell is server-rendered from a Jinja map; everything
+        drawn later (the opened history, the builder) goes through
+        components/run_status.js. The two must agree pair for pair."""
+        import json
+        import re
+        from pathlib import Path
+
+        tpl = Path("app/web/templates/agents_schedules.html").read_text(encoding="utf-8")
+        m = re.search(r"set tone = (\{.*?\})\.get\(st", tpl, re.S)
+        assert m, "the Jinja tone map moved"
+        jinja = json.loads(m.group(1).replace("'", '"'))
+        js = Path("app/web/static/js/components/run_status.js").read_text(encoding="utf-8")
+        block = js[js.index("var TONE = {") : js.index("};", js.index("var TONE = {"))]
+        shared = dict(re.findall(r"(\w+): \"(\w+)\"", block))
+        assert jinja == shared
+
+
+class TestEveryFailureSaysWhatFixesIt:
+    def _page(self, web_client, admin_cookie, monkeypatch, code):
+        import app.services.agent_activity as svc
+
+        run = {
+            "id": "r1", "status": "failed", "acknowledged_at": None, "trigger_kind": "schedule",
+            "trigger_ref": "s1", "agent_id": "a1", "error_code": code, "error_message": "boom",
+            "started_at": NOW - timedelta(hours=1),
+        }
+        base = {
+            "id": "s1", "agent_id": "a1", "agent_name": "Delivery Health", "agent_slug": "dh",
+            "agent_is_default": False, "name": "Morning", "schedule": "daily 06:00", "prompt": "p",
+            "enabled": True, "last_run_at": None,
+        }
+        monkeypatch.setattr(
+            svc, "owner_schedules",
+            lambda owner_user_id, *, now=None, connections=None: svc.OwnerSchedules(
+                rows=[svc._row(base, run, [run], (), now=NOW, attention_count=1,
+                               attention_span=(run["started_at"], run["started_at"]))],
+                runs_available=True, attention_total=1,
+            ),
+        )
+        return _get(web_client, admin_cookie)
+
+    def test_a_fixable_cause_links_to_the_builder_section(self, web_client, admin_cookie, monkeypatch):
+        html = self._page(web_client, admin_cookie, monkeypatch, "run_budget_exhausted")
+        assert '<a class="act-fix" href="/agents?open=a1&amp;section=execution" title="Raise the run budget">Raise the run budget<svg' in html
+
+    def test_a_passing_cause_offers_run_now(self, web_client, admin_cookie, monkeypatch):
+        html = self._page(web_client, admin_cookie, monkeypatch, "rate_limit")
+        assert 'data-needs-run-now="s1"' in html and "the model was busy" in html
+
+    def test_the_button_says_the_verb_and_the_reason_stays_beside_it(self, web_client, admin_cookie, monkeypatch):
+        """The line already shows the run's own message, so the button is the
+        verb alone; the full "Try again — …" sentence is its tooltip."""
+        html = self._page(web_client, admin_cookie, monkeypatch, "rate_limit")
+        btn = html[html.index('data-needs-run-now="s1"') :]
+        btn = btn[: btn.index("</button>")]
+        assert btn.rstrip().endswith("Try again") and 'title="Try again — the model was busy.' in html
+
+    def test_the_line_shows_what_kind_of_problem_it_is(self, web_client, admin_cookie, monkeypatch):
+        html = self._page(web_client, admin_cookie, monkeypatch, "rate_limit")
+        assert 'class="act-needs__item act-needs__item--failed"' in html and 'href="#circle-x"' in html
+
+    def test_a_question_nothing_can_answer_is_not_a_dead_end(self, web_client, admin_cookie, monkeypatch):
+        """A `needs_input` run with no conversation has nowhere to be answered;
+        the card offers the schedule's prompt instead of only Dismiss."""
+        import app.services.agent_activity as svc
+
+        run = {
+            "id": "r1", "status": "needs_input", "acknowledged_at": None, "trigger_kind": "schedule",
+            "trigger_ref": "s1", "agent_id": "a1", "attention_reason": "Include archived sources?",
+            "started_at": NOW - timedelta(hours=1),
+        }
+        base = {
+            "id": "s1", "agent_id": "a1", "agent_name": "Delivery Health", "agent_slug": "dh",
+            "agent_is_default": False, "name": "Morning", "schedule": "daily 06:00", "prompt": "p",
+            "enabled": True, "last_run_at": None,
+        }
+        monkeypatch.setattr(
+            svc, "owner_schedules",
+            lambda owner_user_id, *, now=None, connections=None: svc.OwnerSchedules(
+                rows=[svc._row(base, run, [run], (), now=NOW, attention_count=1,
+                               attention_span=(run["started_at"], run["started_at"]))],
+                runs_available=True, attention_total=1,
+            ),
+        )
+        html = _get(web_client, admin_cookie)
+        assert 'href="/agents?open=a1&amp;section=schedules&amp;schedule=s1&amp;focus=prompt"' in html
+        assert "Edit the prompt" in html and "Answer in chat" not in html, "no conversation, so no chat to answer in"
+        assert 'act-needs__item--question' in html
+
+    def test_the_history_shows_what_a_waiting_run_is_waiting_about(self):
+        js = (Path(__file__).resolve().parents[1] / "app/web/static/js/agent_schedules.js").read_text(encoding="utf-8")
+        assert "run.summary || run.error_message || run.attention_reason" in js
+        assert 'run.status === "needs_input" && run.asks_owner && run.agent_id' in js and "Edit the prompt →" in js
+        assert '"&focus=prompt"' in js and '"Answer in chat →"' in js
+        assert "It stays failed." not in js
+
+    def test_an_admin_cause_links_an_admin_to_the_setting(self, web_client, admin_cookie, monkeypatch):
+        """The viewer IS an admin, so "Needs an admin" would be a dead end."""
+        html = self._page(web_client, admin_cookie, monkeypatch, "daily_budget")
+        assert 'href="/admin/server-config#cfg-s-chat"' in html and "Raise the daily budget" in html
+        assert 'data-viewer-admin="1"' in html
+
+    def test_an_admin_cause_is_said_without_a_link_to_everyone_else(self):
+        tpl = (Path(__file__).resolve().parents[1] / "app/web/templates/agents_schedules.html").read_text(encoding="utf-8")
+        branch = tpl[tpl.index("{%- elif a.fix and _viewer_admin -%}") :]
+        branch = branch[: branch.index("{%- endif -%}")]
+        assert '<span class="act-fix act-fix--note" title="{{ a.fix.label }}">' in branch and "Needs an admin" in branch
+        assert "'member' not in (dev_preview_on | default([]))" in tpl, "the member preview must see the member view"
+
+    def test_a_question_with_a_conversation_offers_both_answers(self, web_client, admin_cookie, monkeypatch):
+        """The chat answers THIS run; the prompt answers every run after it."""
+        import app.services.agent_activity as svc
+
+        run = {
+            "id": "r1", "status": "needs_input", "acknowledged_at": None, "trigger_kind": "schedule",
+            "trigger_ref": "s1", "agent_id": "a1", "attention_reason": "EU or US?", "session_id": "chat_1",
+            "started_at": NOW - timedelta(hours=1),
+        }
+        base = {
+            "id": "s1", "agent_id": "a1", "agent_name": "Delivery Health", "agent_slug": "dh",
+            "agent_is_default": False, "name": "Morning", "schedule": "daily 06:00", "prompt": "p",
+            "enabled": False, "last_run_at": None,
+        }
+        monkeypatch.setattr(
+            svc, "owner_schedules",
+            lambda owner_user_id, *, now=None, connections=None: svc.OwnerSchedules(
+                rows=[svc._row(base, run, [run], (), now=NOW, attention_count=1,
+                               attention_span=(run["started_at"], run["started_at"]))],
+                runs_available=True, attention_total=1,
+            ),
+        )
+        html = _get(web_client, admin_cookie)
+        line = html[html.index('data-needs-schedule="s1"') :]
+        line = line[: line.index("</li>")]
+        assert 'href="/chat?session=chat_1"' in line and "Answer in chat" in line
+        assert "focus=prompt" in line and "Edit the prompt" in line
+        assert line.index("Answer in chat") < line.index("Edit the prompt")
+        assert '<span class="act-needs__tag"' in line and ">Paused<" in line, "a paused schedule says so"
+
+
+class TestRunNowOnlyWhereARunCanBeRecorded:
+    def test_the_page_tells_the_script_when_run_history_is_missing(self, web_client, admin_cookie):
+        """The web tests run on the DuckDB backend, which records no runs:
+        Run now would always answer 501 there, so the menu must not offer it."""
+        _agent("a1", "Delivery Health", "delivery-health")
+        _schedule("s1", "a1", "Morning")
+        html = _get(web_client, admin_cookie)
+        assert 'data-runs-available="0"' in html
+        js = (Path(__file__).resolve().parents[1] / "app/web/static/js/agent_schedules.js").read_text(encoding="utf-8")
+        assert "runsAvailable()\n          ? {\n              id: \"run-now\"" in js

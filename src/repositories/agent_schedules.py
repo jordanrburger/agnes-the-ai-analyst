@@ -159,7 +159,7 @@ class AgentSchedulesRepository:
         ).fetchall()
         return self._rows_to_dicts(rows)
 
-    def update(self, id: str, **fields: Any) -> None:
+    def update(self, id: str, *, reanchor_at: Optional[datetime] = None, **fields: Any) -> None:
         # `response_format` is a real, whitelisted field on the PG sibling
         # but has no column here (see the module docstring's A3 note). A
         # non-null value is refused up front — before any other field is
@@ -175,6 +175,13 @@ class AgentSchedulesRepository:
             return
         set_clauses = [f"{col} = ?" for col in fields]
         params: List[Any] = list(fields.values())
+        # `reanchor_at`: move the cadence anchor in the SAME statement as a
+        # cadence edit (see `reanchor`). Two statements left a window where a
+        # sweep read the new cadence against the old anchor and fired a
+        # catch-up run.
+        if reanchor_at is not None:
+            set_clauses.append("last_run_at = ?")
+            params.append(reanchor_at)
         set_clauses.append("updated_at = ?")
         params.append(datetime.now(timezone.utc))
         params.append(id)
@@ -189,6 +196,23 @@ class AgentSchedulesRepository:
     def delete_for_agent(self, agent_id: str) -> None:
         """Cascade leg of agent delete — schedules die with the agent."""
         self.conn.execute("DELETE FROM agent_schedules WHERE agent_id = ?", [agent_id])
+
+    def reanchor(self, id: str, now: datetime) -> None:
+        """Move the cadence anchor to ``now`` without recording a run.
+
+        Called when a schedule's CADENCE changes. ``is_table_due`` measures
+        from ``last_run_at``, so without this an edit can make the very next
+        sweep tick fire a run nobody asked for: "every 1h" edited to
+        "daily 07:00" at 08:00, with the last run at 06:00, reads as a missed
+        07:00 slot and catches up at once. Re-anchoring applies the rule a
+        NEW schedule already follows (its first run is the next cadence tick,
+        never an immediate one). ``last_status`` / ``last_job_id`` are left
+        alone: they describe the last real dispatch, which still happened.
+        """
+        self.conn.execute(
+            "UPDATE agent_schedules SET last_run_at = ?, updated_at = ? WHERE id = ?",
+            [now, now, id],
+        )
 
     def claim_for_run(self, id: str, expected_last_run_at: Optional[datetime], now: datetime) -> bool:
         """Atomically set ``last_run_at = now`` iff it still equals
