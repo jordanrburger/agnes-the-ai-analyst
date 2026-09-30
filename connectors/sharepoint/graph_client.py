@@ -20,6 +20,7 @@ credential — not the private key alone.
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import fnmatch
 import logging
@@ -27,6 +28,7 @@ import re
 import time
 import unicodedata
 import uuid
+import weakref
 from collections import deque
 from datetime import datetime, timezone
 from typing import Any, Callable, Dict, List, Optional, Tuple
@@ -527,20 +529,34 @@ async def list_item_children_with_url(access_token: str, drive_id: str, item_id:
 #: from the 400 that names its own (see :func:`search_document_count`).
 _DEFAULT_SEARCH_REGION = "NAM"
 
-#: Learned Graph Search region per tenant id, for the life of the process.
-#: A tenant's data location does not change under a running instance, and a
-#: wrong entry corrects itself: the next 400 names the right region.
-_SEARCH_REGION_BY_TENANT: Dict[str, str] = {}
+#: Learned Graph Search regions per tenant id, for the life of the process —
+#: one for most tenants, several for a multi-geo tenant whose rejection lists
+#: them. A tenant's data locations do not change under a running instance,
+#: and a wrong entry corrects itself: the next 400 names the right regions.
+_SEARCH_REGIONS_BY_TENANT: Dict[str, Tuple[str, ...]] = {}
+
+#: Per event loop, per tenant: the lock that lets ONE cold count learn a
+#: tenant's regions while its concurrent siblings wait (an ``asyncio.Lock``
+#: is bound to the loop it is first contended on; weak keys drop a closed
+#: loop's locks with it).
+_REGION_DISCOVERY_LOCKS: "weakref.WeakKeyDictionary[asyncio.AbstractEventLoop, Dict[str, asyncio.Lock]]" = (
+    weakref.WeakKeyDictionary()
+)
 
 # Graph's rejection names the valid region(s): "... Only valid regions are
-# EUR." (or "EUR, GBR"). Bounded, anchored on fixed text — linear-time.
-_VALID_REGIONS_RE = re.compile(r"[Oo]nly valid regions? (?:are|is):? ?([A-Z]{3})\b")
+# EUR." or "... are EUR, GBR." Anchored on fixed text, no ambiguous
+# repetition — linear-time.
+_VALID_REGIONS_RE = re.compile(r"[Oo]nly valid regions? (?:are|is):? ?([A-Z]{3}(?:,? ?(?:and |or )?[A-Z]{3})*)\b")
+
+#: Upper bound on regions honoured from one rejection — Microsoft's whole
+#: multi-geo list is well under this; it only caps the fan-out per count.
+_MAX_SEARCH_REGIONS = 32
 
 
 def _search_region_cache_key(access_token: str) -> Optional[str]:
     """The tenant id (``tid``) an Entra-issued Graph token carries, or
     ``None`` for a token that is not a decodable JWT. Read unverified and
-    used ONLY as a cache key for the tenant's search region — never to
+    used ONLY as a cache key for the tenant's search regions — never to
     decide who the caller is (Graph verifies the token on every request)."""
     try:
         claims = pyjwt.decode(access_token, options={"verify_signature": False})
@@ -550,10 +566,58 @@ def _search_region_cache_key(access_token: str) -> Optional[str]:
     return str(tid) if tid else None
 
 
-def _region_named_by_rejection(body_text: str) -> Optional[str]:
-    """The first region a Graph Search 400 names as valid, or ``None``."""
+def _regions_named_by_rejection(body_text: str) -> Tuple[str, ...]:
+    """Every region a Graph Search 400 names as valid, in order, or ``()``."""
     match = _VALID_REGIONS_RE.search(body_text[:2000])
-    return match.group(1) if match else None
+    if not match:
+        return ()
+    return tuple(dict.fromkeys(re.findall(r"[A-Z]{3}", match.group(1))))[:_MAX_SEARCH_REGIONS]
+
+
+def _region_discovery_lock(tenant_key: str) -> asyncio.Lock:
+    per_loop = _REGION_DISCOVERY_LOCKS.setdefault(asyncio.get_running_loop(), {})
+    return per_loop.setdefault(tenant_key, asyncio.Lock())
+
+
+def _hits_total(resp: httpx.Response) -> int:
+    """The ``total`` of a 200 search response, ``0`` for a malformed body."""
+    try:
+        total = resp.json()["value"][0]["hitsContainers"][0].get("total")
+        return int(total) if isinstance(total, (int, float)) else 0
+    except (KeyError, IndexError, TypeError, ValueError):
+        return 0
+
+
+async def _count_across_regions(
+    client: httpx.AsyncClient,
+    access_token: str,
+    query: str,
+    regions: Tuple[str, ...],
+    tenant_key: Optional[str],
+    *,
+    may_relearn: bool = True,
+) -> int:
+    """Sum the query's hit total over every one of ``regions``. A site lives
+    in exactly one region and the query is ``path:``-scoped to it, so the
+    sum is exact on a multi-geo tenant (the other regions answer 0). A 400
+    naming a different region set is retried ONCE with that set; any other
+    failure in any region fails the whole count (``0`` — an undercount would
+    read as a real, smaller folder). The regions are cached only once every
+    one of them answered."""
+    total = 0
+    for region in regions:
+        resp = await _post_search_count(client, access_token, query, region)
+        if resp.status_code == 400 and may_relearn:
+            named = _regions_named_by_rejection(resp.text)
+            if named and set(named) != set(regions):
+                return await _count_across_regions(client, access_token, query, named, tenant_key, may_relearn=False)
+        if resp.status_code != 200:
+            logger.warning("sharepoint search document-count failed: HTTP %s %s", resp.status_code, resp.text[:500])
+            return 0
+        total += _hits_total(resp)
+    if tenant_key:
+        _SEARCH_REGIONS_BY_TENANT[tenant_key] = regions
+    return total
 
 
 async def _post_search_count(client: httpx.AsyncClient, access_token: str, query: str, region: str) -> httpx.Response:
@@ -599,11 +663,16 @@ async def search_document_count(
     region not found. Only valid regions are EUR.``). Nothing on the
     connection records the tenant's region, so it is learned from that
     rejection: the first call tries :data:`_DEFAULT_SEARCH_REGION`, and a
-    400 that names the valid region is retried once with it. The learned
-    region is cached per tenant (the token's ``tid``,
-    :func:`_search_region_cache_key`) for the life of the process, so a
-    non-NAM tenant pays one extra round trip per process, not one per
-    folder.
+    400 that names the valid region(s) is retried once with them — every
+    one of them, summed, when a multi-geo tenant's rejection lists several
+    (:func:`_count_across_regions`). The learned regions are cached per
+    tenant (the token's ``tid``, :func:`_search_region_cache_key`) for the
+    life of the process, and a cold tenant's concurrent counts wait on ONE
+    of them learning it (:func:`_region_discovery_lock`), so a non-NAM
+    tenant pays one extra round trip per process, not one per folder.
+    Known limit: a multi-geo tenant whose regions include ``NAM`` has
+    ``NAM`` accepted, so its other regions are never named and never
+    searched — the same undercount the pinned ``NAM`` always had there.
 
     Query: ``path:"<web_url>" AND IsDocument:1``, optionally narrowed by
     ``AND LastModifiedTime>=<min_modified>`` (an admin-supplied
@@ -630,29 +699,18 @@ async def search_document_count(
         excluded = " OR ".join(f"fileextension:{ext}" for ext in sorted(exclude_extensions))
         query += f" AND NOT ({excluded})"
     tenant_key = _search_region_cache_key(access_token)
-    region = _SEARCH_REGION_BY_TENANT.get(tenant_key, _DEFAULT_SEARCH_REGION) if tenant_key else _DEFAULT_SEARCH_REGION
     try:
         async with _http_client() as client:
-            resp = await _post_search_count(client, access_token, query, region)
-            if resp.status_code == 400:
-                named = _region_named_by_rejection(resp.text)
-                if named and named != region:
-                    region = named
-                    resp = await _post_search_count(client, access_token, query, region)
-        if resp.status_code != 200:
-            logger.warning("sharepoint search document-count failed: HTTP %s %s", resp.status_code, resp.text[:500])
-            return 0
-        if tenant_key:
-            _SEARCH_REGION_BY_TENANT[tenant_key] = region
-        data = resp.json()
+            cached = _SEARCH_REGIONS_BY_TENANT.get(tenant_key) if tenant_key else None
+            if cached or not tenant_key:
+                return await _count_across_regions(
+                    client, access_token, query, cached or (_DEFAULT_SEARCH_REGION,), tenant_key
+                )
+            async with _region_discovery_lock(tenant_key):
+                regions = _SEARCH_REGIONS_BY_TENANT.get(tenant_key) or (_DEFAULT_SEARCH_REGION,)
+                return await _count_across_regions(client, access_token, query, regions, tenant_key)
     except Exception:  # noqa: BLE001 — best-effort balancing signal, must never fail the planner
         logger.warning("sharepoint search document-count raised", exc_info=True)
-        return 0
-    try:
-        containers = data["value"][0]["hitsContainers"]
-        total = containers[0].get("total")
-        return int(total) if isinstance(total, (int, float)) else 0
-    except (KeyError, IndexError, TypeError, ValueError):
         return 0
 
 

@@ -944,7 +944,14 @@ own data location (`region`: `NAM`, `EUR`, `APC`, `GBR`, …) — any other
 value is a 400. Nothing on the connection records it: the first count for
 a tenant tries `NAM`, and a 400 that names the valid region
 (`Only valid regions are EUR.`) is retried once with it; the learned
-region is then cached per tenant for the life of the process. The same
+region is then cached per tenant for the life of the process, and a
+tenant's concurrent first counts wait on one of them learning it rather
+than each spending a rejected request. When a multi-geo tenant's
+rejection lists several regions, every one is searched and the counts
+summed: a site lives in exactly one region and the query is scoped to
+its path, so the other regions answer 0. Known limit: a multi-geo tenant
+whose regions include `NAM` has `NAM` accepted outright, so its other
+regions are never named and a site outside `NAM` still counts 0. The same
 count feeds the site-split planner's folder balancing, so both
 `expected` here and a split plan's per-folder sizes are right for a
 tenant outside North America. Before this, the region was pinned to

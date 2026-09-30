@@ -7,5 +7,7 @@
   `expected: 0` and split plans balanced on nothing (the crawl itself was
   unaffected). The region is now taken from Graph's own rejection, which names
   the valid one: the call is retried once with it, and the region is cached per
-  tenant for the life of the process. See `docs/sharepoint-extraction.md` →
+  tenant for the life of the process. A multi-geo tenant whose rejection lists
+  several regions is searched in all of them and the counts summed. See
+  `docs/sharepoint-extraction.md` →
   *Verifying completeness*.

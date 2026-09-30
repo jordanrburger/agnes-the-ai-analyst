@@ -1198,7 +1198,7 @@ class TestSearchDocumentCountRegion:
 
     @pytest.fixture(autouse=True)
     def _fresh_region_cache(self, monkeypatch):
-        monkeypatch.setattr(gc, "_SEARCH_REGION_BY_TENANT", {})
+        monkeypatch.setattr(gc, "_SEARCH_REGIONS_BY_TENANT", {})
 
     def test_retries_with_the_region_graph_names(self, monkeypatch):
         regions: List[str] = []
@@ -1293,19 +1293,73 @@ class TestSearchDocumentCountRegion:
         assert total == 0
         assert regions == ["NAM", "GBR"]
 
-    def test_first_of_several_named_regions_is_used(self, monkeypatch):
+    def test_every_named_region_is_searched_and_summed(self, monkeypatch):
+        """A multi-geo tenant's rejection can list several regions, and a site
+        lives in exactly one of them. The ``path:`` filter pins the count to
+        one site, so searching every listed region and summing is exact —
+        picking one region would undercount every site in the others."""
+        site_region = {
+            "https://example.sharepoint.com/sites/eu": ("EUR", 5),
+            "https://example.sharepoint.com/sites/uk": ("GBR", 7),
+        }
         regions: List[str] = []
 
         def handler(request: httpx.Request) -> httpx.Response:
-            region = json.loads(request.content)["requests"][0]["region"]
+            req = json.loads(request.content)["requests"][0]
+            region = req["region"]
             regions.append(region)
-            if region == "NAM":
+            if region not in ("EUR", "GBR"):
                 return _region_rejection("EUR, GBR")
-            return httpx.Response(200, json={"value": [{"hitsContainers": [{"total": 9}]}]})
+            url = re.search(r'path:"([^"]+)"', req["query"]["queryString"]).group(1)
+            home, count = site_region[url]
+            return httpx.Response(
+                200, json={"value": [{"hitsContainers": [{"total": count if home == region else 0}]}]}
+            )
 
         _install_transport(monkeypatch, handler)
-        total = asyncio.run(
-            gc.search_document_count(_tenant_token("t-multi"), "https://example.sharepoint.com/sites/s")
-        )
-        assert total == 9
-        assert regions == ["NAM", "EUR"]
+        token = _tenant_token("t-multi-geo")
+        eu = asyncio.run(gc.search_document_count(token, "https://example.sharepoint.com/sites/eu"))
+        uk = asyncio.run(gc.search_document_count(token, "https://example.sharepoint.com/sites/uk"))
+        assert (eu, uk) == (5, 7)
+        assert regions == ["NAM", "EUR", "GBR", "EUR", "GBR"]
+
+    def test_a_failed_region_fails_the_whole_multi_region_count(self, monkeypatch):
+        def handler(request: httpx.Request) -> httpx.Response:
+            region = json.loads(request.content)["requests"][0]["region"]
+            if region == "NAM":
+                return _region_rejection("EUR, GBR")
+            if region == "GBR":
+                return httpx.Response(503, text="unavailable")
+            return httpx.Response(200, json={"value": [{"hitsContainers": [{"total": 5}]}]})
+
+        _install_transport(monkeypatch, handler)
+        total = asyncio.run(gc.search_document_count(_tenant_token("t-mg"), "https://example.sharepoint.com/sites/s"))
+        assert total == 0
+
+    def test_concurrent_cold_counts_probe_the_wrong_region_once(self, monkeypatch):
+        """The completeness check and the planners count folders
+        concurrently. On a tenant whose region is not cached yet, only ONE of
+        them may spend a request learning it; the rest wait and go straight
+        to the learned region."""
+        regions: List[str] = []
+
+        async def handler(request: httpx.Request) -> httpx.Response:
+            region = json.loads(request.content)["requests"][0]["region"]
+            regions.append(region)
+            await asyncio.sleep(0.01)
+            if region != "EUR":
+                return _region_rejection("EUR")
+            return httpx.Response(200, json={"value": [{"hitsContainers": [{"total": 3}]}]})
+
+        _install_transport(monkeypatch, handler)
+        token = _tenant_token("t-cold")
+
+        async def _eight():
+            return await asyncio.gather(
+                *(gc.search_document_count(token, f"https://example.sharepoint.com/sites/s/F{i}") for i in range(8))
+            )
+
+        totals = asyncio.run(_eight())
+        assert totals == [3] * 8
+        assert regions.count("NAM") == 1
+        assert regions.count("EUR") == 8
