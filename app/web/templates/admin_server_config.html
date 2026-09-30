@@ -3268,7 +3268,9 @@ async function otlpStatusLoad() {
       ? "unset"
       : s.headers_valid
         ? '<span style="color: var(--ds-accent-success-ink);">✓ set</span>'
-        : '<span style="color: var(--ds-accent-danger-ink);">set, but unreadable — save them again</span>';
+        : s.source === "environment"
+          ? '<span style="color: var(--ds-accent-danger-ink);">set, but not a sendable header set</span>'
+          : '<span style="color: var(--ds-accent-danger-ink);">set, but unreadable — save them again</span>';
     const headersNote = s.source === "environment"
       ? ' <span style="color: var(--ds-text-muted);">(from <code>OTEL_EXPORTER_OTLP_*HEADERS</code>; the headers stored here apply once the endpoint is set in the instance)</span>'
       : "";

@@ -17,6 +17,7 @@ shape as ``app/api/artifacts_usage_telemetry_admin.py``'s headers endpoints.
 from __future__ import annotations
 
 import os
+import re
 import time
 from urllib.parse import urlsplit
 
@@ -188,17 +189,20 @@ def send_otlp_test(request: Request, user: dict = Depends(require_admin)) -> dic
     return result
 
 
-def _safe_header_set(raw: str) -> bool:
-    """The same check a vault row must pass: at least one header, token
-    keys, no control characters in a key or value."""
-    from src.artifacts.usage_telemetry import InvalidHeaders, validate_headers
+#: RFC 9110 ``token`` and ``field-value``: what the SDK exporter's HTTP
+#: client will put on the wire. Unlike a vault row, which the guarded
+#: exporter holds to a stricter policy, an internal tab is legal here.
+_HEADER_NAME_RE = re.compile(r"[!#$%&'*+\-.^_`|~0-9A-Za-z]+")
+_HEADER_VALUE_RE = re.compile(r"[^\x00-\x08\x0a-\x1f\x7f]*")
 
+
+def _sendable_header_set(raw: str) -> bool:
+    """Whether the SDK exporter could send every header of an
+    ``OTEL_EXPORTER_OTLP_*HEADERS`` value."""
     headers = otel.parse_otlp_headers(raw)
-    try:
-        validate_headers(headers)
-    except InvalidHeaders:
-        return False
-    return bool(headers)
+    return bool(headers) and all(
+        _HEADER_NAME_RE.fullmatch(k) and _HEADER_VALUE_RE.fullmatch(v) for k, v in headers.items()
+    )
 
 
 #: The per-signal headers variable the SDK's trace exporter reads before
@@ -226,7 +230,7 @@ def get_otlp_status(user: dict = Depends(require_admin)) -> dict:
     if source == "environment":
         raw_headers = os.environ.get(_TRACES_HEADERS_VAR, "").strip() or os.environ.get(otel.HEADERS_VAR, "").strip()
         headers_set = bool(raw_headers)
-        headers_valid = not raw_headers or _safe_header_set(raw_headers)
+        headers_valid = not raw_headers or _sendable_header_set(raw_headers)
     else:
         headers_set = system_secrets_repo().has(HEADERS_SECRET_NAME)
         headers_valid = otel.configured_headers() is not None
