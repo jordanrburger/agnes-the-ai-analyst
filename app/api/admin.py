@@ -13993,12 +13993,7 @@ def run_jira_consistency_check(
 
 
 class StoreSubmissionAdminItem(BaseModel):
-    """One ``store_submissions`` row as ``list_for_admin`` returns it today —
-    the raw columns plus the entity-lifecycle fields it LEFT JOINs in and the
-    ``version_no`` it derives. Typed for the SPA migration of
-    ``/admin/store/submissions`` (built at ``spa: false``); no behavior
-    change — the route still returns a plain dict, this only describes it
-    for OpenAPI/``pnpm gen:api``."""
+    """One store submission with its entity lifecycle fields."""
 
     id: str
     entity_id: str | None = None

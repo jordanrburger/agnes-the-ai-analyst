@@ -21,11 +21,6 @@ afterEach(cleanup)
 // fresh flaky-test investigation.
 configure({ asyncUtilTimeout: 5000 })
 
-// jsdom implements neither pointer capture nor scrollIntoView, and the Radix
-// primitives under `@keboola/design`'s Select (and its other listbox-style
-// controls) call both on open — without these a test that opens one fails
-// with `target.hasPointerCapture is not a function`. No-ops are faithful
-// enough: jsdom does no layout, so there is nothing to capture or scroll.
 if (typeof Element !== 'undefined') {
   Element.prototype.hasPointerCapture ??= () => false
   Element.prototype.setPointerCapture ??= () => {}

@@ -1,10 +1,6 @@
 import type { Column } from '../../patterns'
 import type { StoreSubmissionAdminItem } from './types'
 
-/** `_SUBMISSION_STATUS_LABEL` in app/web/router.py, duplicated here so the
-    "Status" column reads the same friendly word the Jinja twin renders — a
-    status this map does not cover (a future addition to the review
-    pipeline) falls back to the raw value, exactly like the Python side. */
 const STATUS_LABEL: Record<string, string> = {
   pending_inline: 'In review',
   pending_llm: 'In review',
@@ -18,16 +14,10 @@ const STATUS_LABEL: Record<string, string> = {
   unpublished: 'Unpublished',
 }
 
-/** `strip_archive_suffix` (src/store_naming.py), duplicated here for the
-    same reason as STATUS_LABEL above: strips the internal
-    `__archived__<epoch>` rename marker so an Archived-chip row shows its
-    original name. No-op on a plain name. */
 export function storeDisplayName(name: string): string {
   return name.replace(/__archived__\d+$/, '')
 }
 
-/** `studio_suggestions.js`'s own `fmtTime` shape — a parse failure falls
-    back to the raw string, never throws. */
 export function fmtTime(t: string | null | undefined): string {
   if (!t) return ''
   try {
@@ -37,7 +27,6 @@ export function fmtTime(t: string | null | undefined): string {
   }
 }
 
-/** `fmt_size` macro in admin_store_submissions.html. */
 export function fmtSize(bytes: number | null | undefined): string {
   if (bytes === null || bytes === undefined) return '—'
   if (bytes < 1024) return `${bytes} B`
@@ -45,11 +34,6 @@ export function fmtSize(bytes: number | null | undefined): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
-// `inline_checks`/`llm_findings` are untyped JSON columns on the API side
-// (OpenAPI describes them as `{[key: string]: unknown} | null` — see
-// StoreSubmissionAdminItem in src/api/schema.d.ts), so the shape below is a
-// local, best-effort read of the same fields the Jinja template's
-// `{% for %}` loops iterate, not a server-verified contract.
 interface InlineChecksShape {
   static_security?: {
     findings?: Array<{ severity: string; file: string; line: number; reason: string }>
@@ -62,8 +46,6 @@ interface LlmFindingsShape {
   error?: string
 }
 
-/** One row's Findings cell text — `inline_checks`/`llm_findings` summarized
-    the same way the Jinja template's `{% for %}` loops do. */
 export function findingsText(item: StoreSubmissionAdminItem): string {
   const lines: string[] = []
   const inlineChecks = item.inline_checks as InlineChecksShape | null | undefined
@@ -89,10 +71,6 @@ export function findingsText(item: StoreSubmissionAdminItem): string {
 
 export type SortKey = 'created_at' | 'name' | 'status' | 'file_size'
 
-/** A clickable column header that reports the SAME key again (toggling
-    asc/desc) or a new key (starting desc, matching the legacy `sort_link`
-    macro's own default). `Column.header` is already `ReactNode` — no pattern
-    change needed for a sortable header, only page-local behavior. */
 function SortHeader({
   label,
   sortKey,

@@ -1,14 +1,7 @@
 import type { AdminToken, TokenSort } from './types'
 
-// An absent date is the FAR end of both sort directions, not the empty
-// string that would otherwise sort first — "expiring soonest" must not lead
-// with the tokens that never expire, and "recently used" must not lead with
-// the ones never used. U+FFFF sorts after every real ISO timestamp or email.
 const ABSENT = '￿'
 
-/** `sortItems`, ported verbatim (`admin_tokens.html`'s inline script): both
-    never-cases pin to the bottom whichever direction is chosen, so the
-    answer to "what needs attention?" is always at the top. */
 export function sortTokens(items: AdminToken[], sort: TokenSort): AdminToken[] {
   const { key, dir } = sort
   const mul = dir === 'asc' ? 1 : -1

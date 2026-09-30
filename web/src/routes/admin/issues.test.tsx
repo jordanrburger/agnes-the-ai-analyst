@@ -7,11 +7,6 @@ import { createApiClient } from '../../api/client'
 import type { Bootstrap } from '../../bootstrap'
 import { createAppRouter } from '../../router'
 
-// Rendered at its real route so the recomposed page — hooks plus one
-// <IndexPage> — is exercised exactly as production mounts it (see
-// suggestions.test.tsx for the same pattern). The bootstrap below declares
-// `spa: true` for THIS TEST ONLY, so the router has a screen to render;
-// web/spa-routes.json itself keeps the path `spa: false` in production.
 const PILOT = '/admin/issues'
 
 type Handler = (req: Request) => Response | Promise<Response>

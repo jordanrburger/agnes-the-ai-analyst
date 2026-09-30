@@ -7,13 +7,6 @@ import { createApiClient } from '../../../api/client'
 import type { Bootstrap } from '../../../bootstrap'
 import { createAppRouter } from '../../../router'
 
-// Rendered at its real route so the recomposed page — hooks plus one
-// <IndexPage> — is exercised exactly as production mounts it (see
-// admin/store/lint.test.tsx for the same pattern). The bootstrap below
-// declares `spa: true` for THIS TEST ONLY, so the router has a screen to
-// render; web/spa-routes.json itself keeps the path `spa: false` in
-// production, since the detail page (/admin/store/submissions/{id}) that a
-// row links to stays Jinja-only.
 const PILOT = '/admin/store/submissions'
 
 type Handler = (req: Request) => Response | Promise<Response>
@@ -105,10 +98,8 @@ describe('StoreSubmissionsPage', () => {
     mount()
     await screen.findByText('weekly-report')
     const table = screen.getByRole('table')
-    expect(screen.getByText('monthly-report')).toBeInTheDocument() // archive suffix stripped
+    expect(screen.getByText('monthly-report')).toBeInTheDocument()
     expect(within(table).getByText('In review')).toBeInTheDocument()
-    // "Approved" also labels the status facet's own tab — scope to the table
-    // to check the row, not the filter bar.
     expect(within(table).getByText('Approved')).toBeInTheDocument()
     expect(within(table).getByText('v3')).toBeInTheDocument()
     expect(within(table).getByText('v1')).toBeInTheDocument()
@@ -162,7 +153,6 @@ describe('StoreSubmissionsPage', () => {
   it('flips order when the already-active "When" column (the default sort) is clicked', async () => {
     mount()
     await screen.findByText('weekly-report')
-    // Default filters sort by created_at desc, so "When" starts active.
     await userEvent.click(screen.getByRole('button', { name: /^When/ }))
     await waitFor(() =>
       expect(

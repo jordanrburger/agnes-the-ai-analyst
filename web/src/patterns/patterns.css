@@ -15,8 +15,6 @@
   margin: 14px 0;
 }
 
-/* Below the legacy `.fbar` breakpoint (filter_toolbar.css, 760px) the row
-   wraps: search takes a full line, filters and actions flow beneath it. */
 @media (max-width: 760px) {
   .index-toolbar {
     flex-wrap: wrap;
@@ -193,12 +191,6 @@
   flex: 0 0 auto;
 }
 
-/* ExclusiveFacetFilter — the legacy segmented control (`.fbar-seg` in
-   filter_toolbar.css, the issue queue's status tabs), restated here because
-   that stylesheet is loaded per page and this pattern must not depend on it.
-   On a narrow screen the options wrap inside the track: a sideways-scrolling
-   track hides the trailing options, and its nowrap min-content width pushed
-   the whole toolbar past a phone's viewport. */
 .fbar-exclusive {
   flex: 0 1 auto;
   display: inline-flex;

@@ -6836,17 +6836,6 @@ async def admin_issues_page(
     admin mode — no new REST surface. Same Postgres-only gate as
     ``/me/issues``: a DuckDB-backed instance redirects home rather than
     rendering a queue that would 501 on load.
-
-    A React build exists for this page's list (``web/src/routes/admin/
-    issues.tsx``, no detail drawer) but its ``web/spa-routes.json`` entry
-    stays ``spa: false``, so this Jinja handler is still what answers
-    ``/admin/issues`` in production; the ``/_legacy`` mirror above is the
-    pre-flip parity target every manifest entry already carries
-    (``test_spa_role_parity.py`` forces every entry to ``spa: True`` and
-    diffs it against this same handler). The explicit 302 (rather than
-    ``RedirectResponse``'s 307 default) matches the SPA shell's own guard
-    (``GUARDS["issue_reports"]``, ``app/web/spa.py``) so the two twins'
-    status codes agree.
     """
     if not _issue_reporting_available():
         return RedirectResponse("/", status_code=302)
@@ -11695,14 +11684,6 @@ async def admin_store_submissions_page(
     actions (override, retry, delete) hit the JSON admin endpoints under
     ``/api/admin/store/submissions``.
 
-    A React build exists for the list view
-    (``web/src/routes/admin/store/submissions.tsx``) but its
-    ``web/spa-routes.json`` entry stays ``spa: false``, so this Jinja handler
-    is still what answers ``/admin/store/submissions`` in production; the
-    ``/_legacy`` mirror above is the pre-flip parity target every other route
-    in the manifest already carries (``test_spa_role_parity.py`` forces every
-    manifest entry to ``spa: True`` and diffs it against this same handler).
-
     Filters AND together; URL is bookmarkable. Pagination via ``skip`` /
     ``limit`` (default 50, clamped to [1, 200] for the UI page-size
     selector).
@@ -12192,13 +12173,6 @@ async def admin_tokens_page(
     Admin-only. No create form here (admins mint their own PATs via /me/profile).
     URL param ?user=<email> pre-fills the owner filter (deep-link from
     /admin/users "Tokens" action).
-
-    A React build exists for this page (``web/src/routes/admin/tokens.tsx``)
-    but its ``web/spa-routes.json`` entry stays ``spa: false``, so this Jinja
-    handler is still what answers ``/admin/tokens`` in production; the
-    ``/_legacy`` mirror above is the pre-flip parity target every manifest
-    entry carries (``test_spa_role_parity.py`` forces every entry to
-    ``spa: True`` and diffs it against this same handler).
     """
     ctx = _build_context(request, user=user)
     return templates.TemplateResponse(request, "admin_tokens.html", ctx)

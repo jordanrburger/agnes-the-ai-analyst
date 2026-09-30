@@ -1,8 +1,5 @@
 import { ExclusiveFacetFilter, type ExclusiveFacet } from '../../patterns'
 
-// Same chip tokens as the legacy `.subs-status-chips` row
-// (admin_store_submissions.html) — comma-joined verdict groups, passed
-// straight through to `?status=`.
 const STATUS_FACET: ExclusiveFacet = {
   key: 'status',
   label: 'Filter by status',
@@ -44,10 +41,6 @@ export interface FilterBarProps {
   onClearSubmitter: () => void
 }
 
-/** The queue's filter toolbar — two `ExclusiveFacetFilter`s (status, type),
-    name/version substring inputs and a submitter-clear chip, composed as
-    page-local pieces in `IndexPage`'s `filter` slot rather than a new
-    pattern: each element here is already a slot the archetype exposes. */
 export function SubmissionsFilterBar({
   status,
   onStatusChange,

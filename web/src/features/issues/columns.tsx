@@ -1,10 +1,6 @@
 import type { Column } from '../../patterns'
 import type { IssueQueueRow } from './types'
 
-/** `issue_pages.js::fmtTime` (via `window.AgnesTime`, loaded only on the
-    Jinja twin) has no equivalent in the SPA bundle — `toLocaleString()` with
-    the same raw-string fallback on a parse failure, as the other migrated
-    pages already do (see `features/studio-suggestions/columns.tsx`). */
 export function fmtTime(t: string | null | undefined): string {
   if (!t) return ''
   try {
@@ -14,19 +10,10 @@ export function fmtTime(t: string | null | undefined): string {
   }
 }
 
-/** The identifier a reporter can quote — `issue_pages.js::issueRef`. The
-    tracker's own key once a send has landed, `#<number>` otherwise; never a
-    placeholder in between. */
 export function issueRef(row: IssueQueueRow): string {
   return row.external_key || '#' + row.number
 }
 
-/** `?report=<ref>` is the deep-link `issue_pages.js` reads (`REPORT_PARAM`)
-    to open its detail drawer on load. The drawer is out of scope for this
-    list page, so a title click leaves for the Jinja twin at `/_legacy` —
-    once this path flips to `spa: true`, `/admin/issues` itself is this
-    route, and a link to it would reload the list without ever opening the
-    report. */
 export function issueDetailHref(row: IssueQueueRow): string {
   return '/_legacy/admin/issues?report=' + encodeURIComponent(issueRef(row))
 }
@@ -52,12 +39,6 @@ function statusBadge(row: IssueQueueRow) {
   )
 }
 
-/** ID / Title / Reporter / (Category) / Status / Updated / Created — the
-    same columns and order as `admin_issues.html`'s `<thead>` /
-    `issue_pages.js::renderRow`. Reporter and the "Parked" badge are
-    admin-only in the legacy page too, so unconditional here (this page is
-    admin-only end to end). Category is included only when the caller passes
-    `showCategory` (mirrors `support_tracker_categorizes`). */
 export function issueColumns(showCategory: boolean): Column<IssueQueueRow>[] {
   const columns: Column<IssueQueueRow>[] = [
     { id: 'id', header: 'ID', cell: (r) => issueRef(r) },

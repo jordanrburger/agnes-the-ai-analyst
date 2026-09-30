@@ -1,39 +1,7 @@
-/* Access tokens admin page — extracted verbatim from
-   app/web/templates/admin_tokens.html so the React twin
-   (web/src/features/tokens/, web/src/routes/admin/tokens.tsx) shares one
-   stylesheet with the Jinja page it has not yet replaced. */
-
-  /* ─────────────────────────────────────────────────────────────────────────
-     /admin/tokens — ALL tokens across users for incident response + offboarding.
-     Admin-only. Card-stack layout with owner column, a count strip that IS the
-     status filter, owner search + sort select in the shared `.fbar`, and a
-     confirm-with-owner revoke modal. No "new token" button here — admins use
-     /me/profile for their own.
-
-     The toolbar used to be three page-local rows (STATUS pills, SORT BY pills,
-     a full-width search with `Clear filters` stranded at its far end) in a chip
-     style nothing else on the platform speaks — stacked directly under a count
-     strip repeating the same four numbers. Folded to two objects:
-       - the counts became the status filter (the strip was already the best
-         summary of the list; now it is also the control, so the numbers appear
-         once and every one of them is actionable);
-       - search + sort moved into the shared `.fbar`, with refinements restated
-         as removable `.fbar-chip`s — which is where `Clear filters` lives, so
-         it exists only while there is something to clear.
-     ───────────────────────────────────────────────────────────────────────── */
-
-  /* Width + gutters come from the canonical `.container` in
-     style-custom.css. `.tokens-page` is just a font-family scope. */
   .tokens-page {
     font-family: var(--font-primary, 'Inter', system-ui, -apple-system, BlinkMacSystemFont, sans-serif);
   }
 
-  /* ── Counts strip — the status filter ──────────────────────────────────
-     Five cards: Total, then the four statuses. Each is a toggle button;
-     pressing one filters the list to that status, pressing it again (or
-     pressing Total) returns to everything. The pressed state speaks the
-     platform's "on" vocabulary (`--ds-primary` border + tint, same as
-     .fbar-toggle.is-active), never colour alone — aria-pressed carries it. */
   .tokens-counts {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
@@ -62,8 +30,6 @@
     outline: var(--ds-focus-outline);
     outline-offset: var(--ds-focus-outline-offset);
   }
-  /* A status with no tokens is not worth a click — dim it and take it out of
-     the interaction, but keep it rendered: the zero is the information. */
   .tokens-counts .count-chip[disabled] { opacity: 0.5; cursor: default; }
   .tokens-counts .count-chip .dot {
     width: 8px; height: 8px; border-radius: 50%;
@@ -94,11 +60,9 @@
     flex-direction: column;
   }
 
-  /* ── Toolbar — page-local hooks over the shared `.fbar` ────────────────── */
   .toolbar { margin-bottom: 14px; }
   .toolbar .fbar { margin-bottom: 10px; }
 
-  /* Hidden legacy select controls — kept for test backcompat. */
   .sr-only {
     position: absolute !important;
     width: 1px; height: 1px;
@@ -107,7 +71,6 @@
     white-space: nowrap; border: 0;
   }
 
-  /* ── Card list ─────────────────────────────────────────────────────────── */
   .tokens-list {
     list-style: none;
     padding: 0;
@@ -129,11 +92,8 @@
   }
   .token-card:hover {
     box-shadow: var(--ds-shadow-sm);
-    /* One step stronger than the resting border, in both themes. */
     border-color: var(--ds-text-disabled);
   }
-  /* Dead tokens read as recessed, not as a lighter card — the sunken token
-     has both theme values (see #1193 on the profile sibling). */
   .token-card.is-revoked,
   .token-card.is-expired {
     background: var(--ds-surface-sunken);
@@ -166,9 +126,6 @@
     text-transform: uppercase;
   }
   .token-text { min-width: 0; }
-  /* Name and meta ellipsize against the flex track (`min-width: 0` above),
-     not against a fixed max-width: the old 380/420px caps chopped "Revoked
-     12 days ago" mid-word while the card sat in half a page of whitespace. */
   .token-name {
     display: block;
     font-size: 15px;
@@ -203,8 +160,6 @@
   }
 
   .token-usage {
-    /* Shrinkable basis, not a fixed 200px: a fixed basis is min-content the
-       card cannot go below. */
     flex: 0 1 200px;
     min-width: 0;
     display: flex;
@@ -226,8 +181,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
   }
-  /* "Never used" is an answer, not a missing value — say it in the main slot,
-     muted, instead of the orphan "Last used —" the em-dash fallback printed. */
   .token-usage.never .usage-main { color: var(--ds-text-muted); font-weight: 400; }
 
   .token-aside {
@@ -238,7 +191,6 @@
     margin-left: auto;
   }
 
-  /* ── Status pill ───────────────────────────────────────────────────────── */
   .status-pill {
     display: inline-flex;
     align-items: center;
@@ -264,7 +216,6 @@
   .status-pill.status-revoked    { background: var(--ds-surface-dim); color: var(--ds-text-secondary); }
   .status-pill.status-revoked    .pill-dot { background: var(--ds-text-muted); }
 
-  /* ── Revoke button ─────────────────────────────────────────────────────── */
   .revoke-btn {
     display: inline-flex;
     align-items: center;
@@ -302,7 +253,6 @@
     border-color: var(--ds-accent-danger-line);
   }
 
-  /* ── Empty / loading ───────────────────────────────────────────────────── */
   .tokens-empty, .tokens-loading {
     text-align: center;
     padding: 48px 24px;
@@ -345,7 +295,6 @@
     background: color-mix(in srgb, var(--ds-primary) 4%, transparent);
   }
 
-  /* ── Modal ─────────────────────────────────────────────────────────────── */
   .modal-backdrop {
     position: fixed; inset: 0;
     background: rgba(15, 23, 42, 0.55);
@@ -419,15 +368,10 @@
     margin-top: 24px;
   }
 
-  /* ── Toast ─────────────────────────────────────────────────────────────── */
   .toast-stack {
     position: fixed; bottom: 24px; right: 24px; z-index: 2000;
     display: flex; flex-direction: column; gap: 8px; pointer-events: none;
   }
-  /* The dark code surface is the one token pair that stays a dark chip with
-     light ink under BOTH themes — exactly what a floating toast wants. Kind
-     is a coloured leading edge, never a full tinted body (the accent inks
-     flip with the theme; the code pair does not). */
   .toast {
     background: var(--ds-code-bg);
     color: var(--ds-code-ink);
@@ -447,7 +391,6 @@
   .toast.success { border-left-color: var(--ds-accent-success-line); }
   .toast.error   { border-left-color: var(--ds-accent-danger-line); }
 
-  /* ── Responsive ────────────────────────────────────────────────────────── */
   @media (max-width: 720px) {
     .token-card {
       flex-direction: column;
@@ -460,7 +403,7 @@
     .token-usage {
       flex: 1 1 auto;
       width: 100%;
-      padding-left: 44px; /* align under avatar */
+      padding-left: 44px; 
     }
     .token-aside {
       width: 100%;
@@ -469,25 +412,6 @@
     }
   }
 
-/* ─────────────────────────────────────────────────────────────────────────
-   React-only additions below — the IndexPage archetype (web/src/patterns/)
-   owns the toolbar/table/cards shell and its own CSS; these rules style only
-   the page-local pieces that shell has no equivalent for: the folded
-   count-strip + sort select (`TokenFilterBar`) and the Cards-view body.
-   Nothing above this line changed from the legacy extraction.
-   ───────────────────────────────────────────────────────────────────────── */
-
-/* `TokenFilterBar` — the count strip and the sort select side by side in
-   IndexPage's toolbar row, between the search box and the view switch.
-
-   The legacy strip above is a full-width `auto-fit` grid of cards. Dropped
-   into the toolbar's (non-wrapping) flex row it gets only its content width,
-   so `auto-fit` resolves to ONE 150px column and the five cards stack
-   vertically. Inside the toolbar it is a row of compact chips instead; the
-   chips wrap onto a second line only when the toolbar is genuinely narrow.
-   The bar itself wraps too: a nowrap chip cannot fit a strip squeezed below
-   its own width, so without it the strip shrank under the fixed-width sort
-   select and its chips painted over it on a phone. */
 .tok-filterbar {
   display: flex;
   flex-wrap: wrap;
@@ -496,8 +420,6 @@
   flex: 0 1 auto;
   min-width: 0;
 }
-/* Below the toolbar's own wrap breakpoint (patterns.css, 760px) the bar takes
-   a full line and the counts a full row of it, with sorting beneath. */
 @media (max-width: 760px) {
   .tok-filterbar,
   .tok-filterbar .tokens-counts {
@@ -524,15 +446,11 @@
 .tok-filterbar .tokens-counts .count-chip .count-value { font-size: 14px; }
 .tok-filterbar .tokens-counts .count-chip .count-label { margin-top: 0; }
 
-/* The sort control is the design-system Select, which styles itself; this
-   only keeps its trigger from shrinking to its current label's width. */
 .tok-sort-select {
   flex: 0 0 auto;
   width: 13rem;
 }
 
-/* Cards view — `.token-card`'s original flex layout, minus the
-   background/border/padding `.index-card` already supplies. */
 .token-card-body {
   display: flex;
   align-items: center;
@@ -540,12 +458,6 @@
   flex-wrap: wrap;
 }
 
-/* SPA twin (web/src/routes/admin/tokens.tsx): the row/card tint above,
-   reproduced on `IndexBody`'s own row wrappers (`web/src/patterns/
-   IndexBody.tsx`, `rowClassName` from PR #3095) instead of `.token-card` —
-   `.index-card` in the cards view (the SPA page's default), `tr` in the
-   table view. Same rule: revoked and expired both sink the row, only
-   revoked also strikes through the name/owner. */
 .index-card.is-revoked,
 .index-card.is-expired,
 tr.is-revoked,

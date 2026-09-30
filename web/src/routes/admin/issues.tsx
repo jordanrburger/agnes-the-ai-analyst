@@ -7,11 +7,6 @@ import { issuesApi } from '../../features/issues/api'
 import { issueColumns } from '../../features/issues/columns'
 import type { IssueQueueRow, IssueQueueStatus } from '../../features/issues/types'
 
-// Built and tested but not yet flipped (web/spa-routes.json keeps this path
-// `spa: false`; app/web/templates/admin_issues.html still serves
-// production). LIST ONLY: the detail drawer, reply, resolve and the
-// external-tracker unlink action stay on the Jinja twin — see
-// issueDetailHref in features/issues/columns.tsx.
 const SUBJECT = 'Everything reported from inside the product, across every reporter.'
 
 const STATUS_FACET: ExclusiveFacet = {
@@ -46,10 +41,6 @@ function AdminIssuesRoute() {
     if (issues.error) toast('Failed to load: ' + issues.error.message, 'error')
   }, [issues.error, toast])
 
-  // Instance-wide, like the legacy page (`_support_tracker_categorizes`, which
-  // the list endpoint now reports) — so the column does not appear and vanish
-  // as the status tab changes. Only a server too old to report it falls back
-  // to the rows in view.
   const rows = issues.data?.rows
   const showCategory =
     issues.data?.categorizes ?? (rows ?? []).some((r) => Boolean(r.external_category))

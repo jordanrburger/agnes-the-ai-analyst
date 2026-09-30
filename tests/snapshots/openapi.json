@@ -14258,7 +14258,7 @@
         "type": "object"
       },
       "IssueQueueEnvelope": {
-        "description": "``_envelope``'s shape for ``GET /api/admin/issues`` only.",
+        "description": "One page of the admin issue queue.",
         "properties": {
           "categorizes": {
             "anyOf": [
@@ -14301,7 +14301,7 @@
         "type": "object"
       },
       "IssueQueueRow": {
-        "description": "One ``issue_reports`` row as ``IssueReportsPgRepository.list_all``\nreturns it (``src/repositories/issue_reports_pg.py::_row`` \u2014 ``r.*`` plus\nthe joined ``comment_count``) \u2014 every stored column, so declaring this\ntype changes nothing about what ``GET /api/admin/issues`` already\nanswers. Scoped to that ONE route: ``/api/issues/mine`` shares\n``_envelope`` but is untyped here, out of this page's scope.",
+        "description": "One report in the admin issue queue.",
         "properties": {
           "body": {
             "anyOf": [
@@ -22923,7 +22923,7 @@
         "type": "object"
       },
       "StoreSubmissionAdminItem": {
-        "description": "One ``store_submissions`` row as ``list_for_admin`` returns it today \u2014\nthe raw columns plus the entity-lifecycle fields it LEFT JOINs in and the\n``version_no`` it derives. Typed for the SPA migration of\n``/admin/store/submissions`` (built at ``spa: false``); no behavior\nchange \u2014 the route still returns a plain dict, this only describes it\nfor OpenAPI/``pnpm gen:api``.",
+        "description": "One store submission with its entity lifecycle fields.",
         "properties": {
           "bundle_purged_at": {
             "anyOf": [
@@ -29795,7 +29795,7 @@
     },
     "/admin/issues": {
       "get": {
-        "description": "The issue-report queue across every reporter \u2014 step 3 of the issue-\nreporting design, pulled forward on its own (see ``/me/issues`` above and\ndocs/superpowers/specs/2026-09-09-issue-reporting-step1-design.md).\n\nSame static-shell shape as ``/me/issues``: list, filter, detail, reply,\nresolve and clearing a report's external-tracker link all run against the\nEXISTING JSON API (``GET /api/admin/issues``, ``GET /api/issues/{id}``,\n``POST /api/issues/{id}/comments``, ``POST\n/api/admin/issues/{id}/resolve``, ``POST\n/api/admin/issues/{id}/unlink-external``) via ``issue_pages.js`` in its\nadmin mode \u2014 no new REST surface. Same Postgres-only gate as\n``/me/issues``: a DuckDB-backed instance redirects home rather than\nrendering a queue that would 501 on load.\n\nA React build exists for this page's list (``web/src/routes/admin/\nissues.tsx``, no detail drawer) but its ``web/spa-routes.json`` entry\nstays ``spa: false``, so this Jinja handler is still what answers\n``/admin/issues`` in production; the ``/_legacy`` mirror above is the\npre-flip parity target every manifest entry already carries\n(``test_spa_role_parity.py`` forces every entry to ``spa: True`` and\ndiffs it against this same handler). The explicit 302 (rather than\n``RedirectResponse``'s 307 default) matches the SPA shell's own guard\n(``GUARDS[\"issue_reports\"]``, ``app/web/spa.py``) so the two twins'\nstatus codes agree.",
+        "description": "The issue-report queue across every reporter \u2014 step 3 of the issue-\nreporting design, pulled forward on its own (see ``/me/issues`` above and\ndocs/superpowers/specs/2026-09-09-issue-reporting-step1-design.md).\n\nSame static-shell shape as ``/me/issues``: list, filter, detail, reply,\nresolve and clearing a report's external-tracker link all run against the\nEXISTING JSON API (``GET /api/admin/issues``, ``GET /api/issues/{id}``,\n``POST /api/issues/{id}/comments``, ``POST\n/api/admin/issues/{id}/resolve``, ``POST\n/api/admin/issues/{id}/unlink-external``) via ``issue_pages.js`` in its\nadmin mode \u2014 no new REST surface. Same Postgres-only gate as\n``/me/issues``: a DuckDB-backed instance redirects home rather than\nrendering a queue that would 501 on load.",
         "operationId": "admin_issues_page_admin_issues_get",
         "parameters": [
           {
@@ -30952,7 +30952,7 @@
     },
     "/admin/store/submissions": {
       "get": {
-        "description": "Triage page for flea-market guardrail submissions.\n\nLists every submission row newest-first with the inline-check verdicts,\nLLM findings, and override action buttons. Server-side render keeps the\npage accessible without JS for the read-only inspect path; mutating\nactions (override, retry, delete) hit the JSON admin endpoints under\n``/api/admin/store/submissions``.\n\nA React build exists for the list view\n(``web/src/routes/admin/store/submissions.tsx``) but its\n``web/spa-routes.json`` entry stays ``spa: false``, so this Jinja handler\nis still what answers ``/admin/store/submissions`` in production; the\n``/_legacy`` mirror above is the pre-flip parity target every other route\nin the manifest already carries (``test_spa_role_parity.py`` forces every\nmanifest entry to ``spa: True`` and diffs it against this same handler).\n\nFilters AND together; URL is bookmarkable. Pagination via ``skip`` /\n``limit`` (default 50, clamped to [1, 200] for the UI page-size\nselector).",
+        "description": "Triage page for flea-market guardrail submissions.\n\nLists every submission row newest-first with the inline-check verdicts,\nLLM findings, and override action buttons. Server-side render keeps the\npage accessible without JS for the read-only inspect path; mutating\nactions (override, retry, delete) hit the JSON admin endpoints under\n``/api/admin/store/submissions``.\n\nFilters AND together; URL is bookmarkable. Pagination via ``skip`` /\n``limit`` (default 50, clamped to [1, 200] for the UI page-size\nselector).",
         "operationId": "admin_store_submissions_page_admin_store_submissions_get",
         "parameters": [
           {
@@ -31501,7 +31501,7 @@
     },
     "/admin/tokens": {
       "get": {
-        "description": "Admin \u2014 list of ALL tokens for incident response + offboarding.\n\nAdmin-only. No create form here (admins mint their own PATs via /me/profile).\nURL param ?user=<email> pre-fills the owner filter (deep-link from\n/admin/users \"Tokens\" action).\n\nA React build exists for this page (``web/src/routes/admin/tokens.tsx``)\nbut its ``web/spa-routes.json`` entry stays ``spa: false``, so this Jinja\nhandler is still what answers ``/admin/tokens`` in production; the\n``/_legacy`` mirror above is the pre-flip parity target every manifest\nentry carries (``test_spa_role_parity.py`` forces every entry to\n``spa: True`` and diffs it against this same handler).",
+        "description": "Admin \u2014 list of ALL tokens for incident response + offboarding.\n\nAdmin-only. No create form here (admins mint their own PATs via /me/profile).\nURL param ?user=<email> pre-fills the owner filter (deep-link from\n/admin/users \"Tokens\" action).",
         "operationId": "admin_tokens_page_admin_tokens_get",
         "parameters": [
           {

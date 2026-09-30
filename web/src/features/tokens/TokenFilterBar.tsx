@@ -21,11 +21,6 @@ const SORT_OPTIONS: SelectItem[] = [
 ]
 
 export interface TokenFilterBarProps {
-  /** Every token, unfiltered — counts are always over ALL tokens, never the
-      filtered view (see `updateCounts`'s comment in the legacy script): a
-      count that shrank as you filtered would answer a question nobody
-      asked, and "Expired 0" is exactly the fact worth knowing before
-      clicking. */
   tokens: AdminToken[]
   status: TokenStatusFilter
   onStatusChange: (status: TokenStatusFilter) => void
@@ -33,11 +28,6 @@ export interface TokenFilterBarProps {
   onSortChange: (sort: TokenSort) => void
 }
 
-/** The legacy count-strip that IS the status filter (`admin_tokens.html`
-    `#tokens-counts`) plus the sort select from the shared `.fbar` — folded
-    into one page-local component (per the decomposer: this is not
-    `ExclusiveFacetFilter` semantics, since a second click on the active
-    status returns to "all"), passed through `IndexPage`'s `filter` slot. */
 export function TokenFilterBar({
   tokens,
   status,
@@ -76,8 +66,6 @@ export function TokenFilterBar({
             type="button"
             className={'count-chip ' + s.value}
             aria-pressed={status === s.value}
-            // Never disable the card the caller is standing on — that would
-            // strand them on an empty list with no way back from it.
             disabled={status !== s.value && counts[s.value] === 0}
             aria-label={`Show only ${s.label.toLowerCase()} tokens`}
             title={`Show only ${s.label.toLowerCase()} tokens`}
