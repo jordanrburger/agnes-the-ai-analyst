@@ -132,7 +132,7 @@ A Claim Graph Ingest holds back because its Document is known but not yet ready 
 _Avoid_: Pending claim
 
 **Rejected Claim**:
-A Claim Graph Ingest refuses for good, because its Document is unknown or its Quote is not found verbatim in it. Unlike a Deferred Claim, sending it again does not help.
+A Claim Graph Ingest refuses because its Document is unknown or its Quote is not found verbatim in it. Unlike a Deferred Claim, it is not expected back on its own: sending it again helps only once the cause is fixed, such as the missing Document arriving.
 _Avoid_: Rejected fact
 
 ## Collections
