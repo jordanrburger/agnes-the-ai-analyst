@@ -1847,6 +1847,9 @@ READ_POSTURE: dict[str, str] = {
     "GET /library/facets/{facet}": "exempt:ui_support",
     "GET /library/{slug}": "exempt:ui_support",
     "GET /library/{slug}/f/{file_id}": "exempt:ui_support",
+    # The file page's graph card (TEAG-237), split out like the collection
+    # Facts section below and gated on the same file access as the page.
+    "GET /library/{slug}/f/{file_id}/facts": "exempt:ui_support",
     # The Facts section of `GET /library/{slug}`, split into its own HTML
     # fragment so the page no longer waits on the fact-graph read. Same
     # collection-access gate and same read as the section it replaced, so it

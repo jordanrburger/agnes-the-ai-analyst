@@ -93550,6 +93550,74 @@
         ]
       }
     },
+    "/library/{slug}/f/{file_id}/facts": {
+      "get": {
+        "description": "The file page's \"Knowledge graph\" card (what the graph learned from\nthis file), fetched after paint (TEAG-237). The file-scoped twin of\n`library_graph_section`, with the same contract: an EMPTY body when the\ngraph is off, the backend is DuckDB, the read fails, or there is nothing\nto say about this file (an uploaded file the graph never looks at), so\nthe client removes the placeholder and no empty shell is left behind.\n\nSame gate as the page (`_resolve_library_file`). A caller who reached the\nfile through its own share rather than its collection is told so to the\nrepository, which then reads this file's evidence (and only this file's)\nfor them \u2014 the decision recorded on TEAG-237.\n\nPlain `def`: blocking DB work, no awaits \u2014 it belongs in the thread pool\n(`tests/test_event_loop_offload_guard.py`).",
+        "operationId": "library_file_graph_section_library__slug__f__file_id__facts_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "slug",
+            "required": true,
+            "schema": {
+              "title": "Slug",
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "file_id",
+            "required": true,
+            "schema": {
+              "title": "File Id",
+              "type": "string"
+            }
+          },
+          {
+            "in": "header",
+            "name": "authorization",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Authorization"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "text/html": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          }
+        },
+        "summary": "Library File Graph Section",
+        "tags": [
+          "web"
+        ]
+      }
+    },
     "/library/{slug}/facts": {
       "get": {
         "description": "The Facts section of one collection's detail page, on its own.\n\nSplit out of `library_detail` because deriving it was 4.9s of that\nroute's 6.2s render on a 292k-file / 805k-fact collection (production\nmeasurement, 2026-09-08, caught mid-render in `pg_stat_activity`) \u2014 the\npage now paints without it and this fills it in, the same lazy shape\n`/library/{slug}/peek` uses for a folder's file rows.\n\nReturns an EMPTY body \u2014 never a heading with nothing under it \u2014 when the\nfacts flag is off, the backend is DuckDB, the caller can read no facts\nhere, or the read fails. The client removes the placeholder in that\ncase, so the resulting DOM matches what the inline version rendered:\nno section at all.\n\n`files_page`/`q`/`status` are carried only so the Facts pager this\nrenders links back to the page as the reader left it; they select\nnothing here.\n\nSame 404-for-missing-and-for-forbidden contract as `library_detail`, so\nthis route cannot be used to probe which collections exist.\n\nPlain `def` for the same reason as `library_detail` and\n`library_folder_peek_rows`: blocking DB work, no `await`s, so it belongs\nin the thread pool rather than on the single event loop.",

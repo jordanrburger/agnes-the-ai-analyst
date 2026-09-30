@@ -4437,6 +4437,11 @@ KNOWN_UNTESTED = {
     # covered by tests/test_web_library_files_folders.py (DuckDB) and, for the
     # repository layer, tests/db_pg/test_corpus_files_contract.py.
     "GET /library/{slug}/f/{file_id}",
+    # The file page's graph card (TEAG-237) — behaviourally covered on
+    # Postgres by tests/db_pg/test_library_file_graph_card_pg.py (placeholder,
+    # collection reader, file-share-only viewer, 404, extraction states, the
+    # empty body for an uploaded file and for the graph switched off).
+    "GET /library/{slug}/f/{file_id}/facts",
     "POST /api/collections/{collection_id}/files/{file_id}/move",
     # Library: agent registry (v103) + owner-initiated sharing — covered by
     # tests/test_web_library_sharing.py (DuckDB) and, for the repository layer,
