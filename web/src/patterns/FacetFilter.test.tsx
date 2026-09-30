@@ -298,6 +298,16 @@ describe('ExclusiveFacetFilter', () => {
     expect(screen.getByRole('tab', { name: 'Rejected' })).toHaveAttribute('aria-selected', 'false')
   })
 
+  it.each([
+    ['unset', ''],
+    ['stale', 'archived'],
+  ])('falls back to the default option when the value is %s', (_, initial) => {
+    render(<Harness initial={initial} />)
+    const pending = screen.getByRole('tab', { name: 'Pending' })
+    expect(pending).toHaveAttribute('aria-selected', 'true')
+    expect(pending).toHaveAttribute('tabIndex', '0')
+  })
+
   it('switches selection on click', () => {
     render(<Harness />)
     fireEvent.click(screen.getByRole('tab', { name: 'Approved' }))

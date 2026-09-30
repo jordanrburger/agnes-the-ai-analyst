@@ -94,18 +94,24 @@ export function IndexBody<T>({
   const messageKey = state === 'ready' ? undefined : MESSAGE_BY_STATE[state]
   const message = messageKey ? messages[messageKey] : undefined
   if (view === 'cards' && card) {
-    if (state !== 'ready') {
-      return message === undefined ? null : <StateView state={state} message={message} />
-    }
+    // `footer` follows the grid exactly as it follows the table: after the
+    // state message or the rows, in every state.
     return (
-      <div className="index-cards">
-        {(rows ?? []).map((row) => (
-          <article className="index-card" key={rowKey(row)}>
-            <div className="index-card__body">{card(row)}</div>
-            {rowActions && <div className="index-card__actions">{rowActions(row)}</div>}
-          </article>
-        ))}
-      </div>
+      <>
+        {state !== 'ready' ? (
+          message !== undefined && <StateView state={state} message={message} />
+        ) : (
+          <div className="index-cards">
+            {(rows ?? []).map((row) => (
+              <article className="index-card" key={rowKey(row)}>
+                <div className="index-card__body">{card(row)}</div>
+                {rowActions && <div className="index-card__actions">{rowActions(row)}</div>}
+              </article>
+            ))}
+          </div>
+        )}
+        {footer}
+      </>
     )
   }
   const cols = [...columns.map((c) => c.col), ...(rowActions ? [actionsColumn?.col] : [])]

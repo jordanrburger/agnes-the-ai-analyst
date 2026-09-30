@@ -197,6 +197,20 @@ describe('IndexPage — view switch', () => {
     expect(within(card).getByRole('button', { name: 'Open alpha' })).toBeInTheDocument()
   })
 
+  it('keeps the body footer below the cards', async () => {
+    window.localStorage.clear()
+    const user = userEvent.setup()
+    render(
+      <IndexPage
+        {...cardProps()}
+        body={{ ...cardProps().body, footer: <button>Next page</button> }}
+      />,
+    )
+    await user.click(screen.getByRole('radio', { name: 'Cards view' }))
+    expect(screen.getByText('alpha card')).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Next page' })).toBeInTheDocument()
+  })
+
   it('restores the remembered view on the next mount', () => {
     window.localStorage.setItem('agnes.indexView:rows-test', 'cards')
     render(<IndexPage {...cardProps()} />)

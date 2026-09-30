@@ -479,6 +479,14 @@ export function ExclusiveFacetFilter({
   controls,
 }: ExclusiveFacetFilterProps) {
   const optionRefs = useRef<(HTMLButtonElement | null)[]>([])
+  // An unset or stale `value` (a restored choice whose option is gone) still
+  // shows one selected, tabbable option: the facet's default, else the first.
+  const has = (v: string) => facet.options.some((o) => o.value === v)
+  const current = has(value)
+    ? value
+    : has(facet.defaultValue)
+      ? facet.defaultValue
+      : facet.options[0]?.value
 
   const selectAt = (index: number) => {
     const n = facet.options.length
@@ -492,7 +500,7 @@ export function ExclusiveFacetFilter({
   return (
     <div className="fbar-exclusive" role="tablist" aria-label={facet.label}>
       {facet.options.map((o, i) => {
-        const selected = o.value === value
+        const selected = o.value === current
         return (
           <button
             key={o.value}
